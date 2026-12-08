@@ -25,8 +25,8 @@ fn document(visible: bool) -> io::Result<Document> {
         .expect("properties");
     doc.edits.clear();
     for (i, (name, value, key)) in [
-        ("type", "markdown.paragraph", "root.type"),
-        ("tags", "#review", "root.tags"),
+        ("type", "markdown.paragraph", "system.root.type"),
+        ("tags", "#review", "system.root.tags"),
         ("priority", "7", "review.priority"),
     ]
     .into_iter()
@@ -55,7 +55,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     select(&mut browser, "> ⚬ inline: true", &load);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
-    for key in [Backspace, Backspace, Backspace, Backspace, Char('x')] {
+    for key in [Char('x'), Backspace, Char('t')] {
         press(&mut browser, key);
     }
     browser.handle_key(
@@ -85,7 +85,7 @@ fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding(
     assert!(!browser.typing());
     assert!(screen(&browser).contains("> ⚬ inline: true"));
     press(&mut browser, Char('e'));
-    press(&mut browser, Char('k'));
+    press(&mut browser, KeyCode::Up);
     browser.handle_key(
         KeyEvent::from(Enter),
         &Paging::default(),
@@ -182,13 +182,15 @@ fn following_an_action_switches_from_the_tag_border_to_magenta() {
         );
         assert!(screen.contains(&format!("name: {verb}")), "{screen}");
         assert!(
-            screen.lines().any(|line| line.contains("type: #action ")),
+            screen
+                .lines()
+                .any(|line| line.contains("type: #system.action ")),
             "{screen}"
         );
         assert!(screen.contains("arguments:"), "{screen}");
         browser.key(Char('t'), 5, false, &load);
         let tag = snapshot(&browser, 90, 32).0.join("\n");
-        assert!(tag.contains("┌─#action properties─"), "{tag}");
+        assert!(tag.contains("┌─#system.action properties─"), "{tag}");
         browser.key(Esc, 5, false, &load);
         select(&mut browser, "> ▸ arguments:", &load);
         browser.key(Right, 5, false, &load);
@@ -226,7 +228,7 @@ fn edit_an_unset_member_in_the_tag_catalog_while_builtins_remain_read_only() {
     }
     browser.select_inspector_path(&["review.priority"], &load);
     press(&mut browser, Char('p'));
-    browser.select_inspector_path(&["property.inline"], &load);
+    browser.select_inspector_path(&["system.property.inline"], &load);
     assert_border(&browser, Color::Yellow);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
@@ -498,7 +500,7 @@ tag-definitions:
     color: '#123456'
     properties: {priority: integer}";
     let tag = format!(
-        "{tag_without_children}\n    children: [params]\n    child-defaults: {{params: {{review.priority: 2, root.description: note}}}}"
+        "{tag_without_children}\n    children: [params]\n    child-defaults: {{params: {{review.priority: 2, system.root.description: note}}}}"
     );
     let definitions = RefCell::new(
         Config::from_yaml(&tag)
@@ -520,13 +522,13 @@ tag-definitions:
         press(&mut browser, key);
     }
     assert_border(&browser, Color::LightBlue);
-    browser.select_inspector_path(&["tag.children"], &load);
+    browser.select_inspector_path(&["system.tag.children"], &load);
     press(&mut browser, Char('p'));
     assert!(
         snapshot(&browser, 90, 32)
             .0
             .join("\n")
-            .contains("⁘tag.children properties")
+            .contains("⁘system.tag.children properties")
     );
     press(&mut browser, Esc);
     press(&mut browser, Right);
@@ -542,15 +544,15 @@ tag-definitions:
         snapshot(&browser, 90, 32)
             .0
             .join("\n")
-            .contains("type: #node")
+            .contains("type: #system.node")
     );
     assert_border(&browser, Color::LightBlue);
     select(&mut browser, "> ⚬ description: note", &load);
     browser.handle_key(KeyEvent::from(Char('x')), &Paging::default(), &load, |target, text, _| {
         assert!(text.is_empty());
         assert!(matches!(target.kind.writer(), EditKind::ChildDefault { local: Some(previous), .. } if previous == "note"));
-        assert_eq!(target.kind.unset_declaration(), Some("root.description"));
-        definitions.borrow_mut().reset_child_default("review", "params", "root.description").map_err(io::Error::other)?;
+        assert_eq!(target.kind.unset_declaration(), Some("system.root.description"));
+        definitions.borrow_mut().reset_child_default("review", "params", "system.root.description").map_err(io::Error::other)?;
         let (sender, pending) = mpsc::channel();
         sender.send(Ok(None)).expect("live receiver");
         Ok(pending)
@@ -661,7 +663,7 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
     let draft = snapshot(&browser, 110, 50).0.join("\n");
     assert!(
         draft.find("priority: 7").expect("inherited row")
-            < draft.find("root.name:").expect("new declaration")
+            < draft.find("system.root.name:").expect("new declaration")
     );
     press(&mut browser, Esc);
     assert!(!browser.typing());
@@ -687,7 +689,7 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
         snapshot(&browser, 110, 50)
             .0
             .join("\n")
-            .contains("property.value-type: Integer")
+            .contains("system.property.value-type: Integer")
     );
     press(&mut browser, Down);
     press(&mut browser, Enter);
@@ -719,6 +721,123 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
 }
 
 #[test]
+fn the_property_name_picker_creates_first_or_copies_a_project_definition() -> io::Result<()> {
+    use ratatui::backend::Backend;
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.tag_definitions = Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  review: {}\n  severity: {type: system.property, fields: {system.property.value-type: Integer, system.property.inline: true}}",
+        ).map_err(io::Error::other)?.tag_definitions;
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.property_editor = ardent_core::config::PropertyEditor::Vim;
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Char('o'), Enter] {
+        press(&mut browser, key);
+    }
+    let mut terminal = Terminal::new(TestBackend::new(110, 50)).expect("test terminal");
+    terminal
+        .draw(|frame| {
+            crate::render::draw(frame, &browser);
+        })
+        .expect("draw the name input");
+    let position = terminal
+        .backend_mut()
+        .get_cursor_position()
+        .expect("visible caret");
+    let buffer = terminal.backend().buffer();
+    let before_caret: String = (0..position.x)
+        .map(|x| buffer[(x, position.y)].symbol())
+        .collect();
+    assert!(before_caret.ends_with("name: "), "{before_caret:?}");
+    assert_eq!(buffer[position].symbol(), " ");
+    for key in [Char('x'), KeyCode::Left, Char('s'), KeyCode::Delete] {
+        press(&mut browser, key);
+    }
+    let frame = snapshot(&browser, 110, 50).0.join("\n");
+    assert!(
+        frame.find("Create #s").expect("new property")
+            < frame.find("#severity").expect("project property")
+    );
+    press(&mut browser, Enter);
+    assert!(
+        snapshot(&browser, 110, 50)
+            .0
+            .join("\n")
+            .contains("system.property.value-type")
+    );
+    press(&mut browser, Esc);
+    press(&mut browser, Char('o'));
+    for key in "se".chars().map(Char).chain([Down]) {
+        press(&mut browser, key);
+    }
+    let saved = Cell::new(false);
+    browser.handle_key(
+        KeyEvent::from(Enter),
+        &Paging::default(),
+        &load,
+        |target, _, _| {
+            assert_eq!(target.field, "severity");
+            let EditKind::AddProperty {
+                owner: PropertyOwner::Node { .. },
+                member,
+            } = &target.kind
+            else {
+                unreachable!("selected project property copied to the node")
+            };
+            let def = member.property_definition();
+            assert_eq!(def.kind(), Some(ValueType::Integer));
+            assert!(def.inline);
+            saved.set(true);
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(saved.get());
+    Ok(())
+}
+
+#[test]
+fn cancelling_catalog_lookup_discards_its_buffered_keys() -> io::Result<()> {
+    use std::time::{Duration, Instant};
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        doc.property_catalog = Some(Arc::new(|_| Ok(Default::default())));
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [
+        Down,
+        Char('p'),
+        Char('o'),
+        Char('a'),
+        Enter,
+        Esc,
+        Char('o'),
+        Char('b'),
+    ] {
+        browser.key(key, 5, false, &load);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let queued = loop {
+        if let Some(keys) = browser.poll_property_catalog() {
+            break keys;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second property lookup timed out"
+        );
+        std::thread::yield_now();
+    };
+    assert_eq!(queued, [KeyEvent::from(Char('b'))]);
+    Ok(())
+}
+
+#[test]
 fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_insert() {
     use ardent_core::config::PropertyEditor;
 
@@ -730,13 +849,9 @@ fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_inse
     for key in [Down, Char('p'), Char('o'), Char('n'), Esc] {
         press(&mut browser, key);
     }
-    let frame = snapshot(&browser, 110, 50).0.join("\n");
-    assert!(
-        frame.contains("root.name: n") && frame.contains("NORMAL"),
-        "{frame}"
-    );
+    assert!(!browser.typing());
     for key in [
-        Char('r'),
+        Char('o'),
         Char('m'),
         Enter,
         Enter,
@@ -751,7 +866,7 @@ fn vim_declaration_preserves_text_on_escape_and_starts_each_blank_option_in_inse
     }
     let frame = snapshot(&browser, 110, 50).0.join("\n");
     for expected in [
-        "root.name: m",
+        "system.root.name: m",
         "allowed value: x",
         "allowed value: y",
         "INSERT",
@@ -825,8 +940,7 @@ fn list_creation_asks_for_a_scalar_item_type_before_its_restriction() {
             .expect("creation draft")
             .value_choices()
             .expect("type picker")
-            .options()
-            .0
+            .values()
             .to_vec()
     };
     let scalars = ["String", "Boolean", "Integer", "Number", "Tag", "Reference"];
@@ -870,7 +984,7 @@ fn node_property_title_uses_its_owners_current_name() -> io::Result<()> {
             .get_mut(&1)
             .expect("fields");
         for (key, name, value) in [
-            ("root.name", "name", owner.get()),
+            ("system.root.name", "name", owner.get()),
             ("@self:abc.review-note", "review-note", ""),
         ] {
             doc.declarations.insert((1, rows.len()), key.into());
@@ -904,7 +1018,8 @@ fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_own
         let rows = Arc::make_mut(&mut doc.properties)
             .get_mut(&1)
             .expect("fields");
-        doc.declarations.insert((1, rows.len()), "tag.final".into());
+        doc.declarations
+            .insert((1, rows.len()), "system.tag.final".into());
         rows.push(Property {
             name: "final".into(),
             value: "true".into(),
@@ -940,9 +1055,9 @@ fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_own
     if browser.property_cursor().is_none() {
         press(&mut browser, Char('p'));
     }
-    browser.select_inspector_path(&["root.tags"], &load);
+    browser.select_inspector_path(&["system.root.tags"], &load);
     press(&mut browser, Right);
-    browser.select_inspector_path(&["root.tags", "review"], &load);
+    browser.select_inspector_path(&["system.root.tags", "review"], &load);
     press(&mut browser, Char('t'));
     press(&mut browser, Char('o'));
     assert!(browser.typing());
@@ -1084,7 +1199,7 @@ tag-definitions:
     press(&mut browser, Char('p'));
     let declaration = screen(&browser);
     assert!(declaration.contains("target-tag: review"), "{declaration}");
-    browser.select_inspector_path(&["property.allowed-values"], &load);
+    browser.select_inspector_path(&["system.property.allowed-values"], &load);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
     press(&mut browser, Right);
@@ -1097,7 +1212,7 @@ tag-definitions:
         .as_ref()
         .expect("reference item");
     assert_eq!(
-        append.value_choices().expect("eligible items").options().0,
+        append.value_choices().expect("eligible items").values(),
         ["@[notes.md]"]
     );
     assert_eq!(attempts.load(Ordering::Relaxed), 1);
@@ -1116,8 +1231,7 @@ tag-definitions:
         .expect("reference editor")
         .value_choices()
         .expect("eligible references")
-        .options()
-        .0;
+        .values();
     assert_eq!(choices, ["@[notes.md]"]);
     let _ = screen(&browser);
     assert_eq!(attempts.load(Ordering::Relaxed), 3);
@@ -1188,7 +1302,7 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
             }
             browser.select_inspector_path(&[key], &load);
             browser.key(Char('p'), 5, false, &load);
-            browser.select_inspector_path(&["property.value-type"], &load);
+            browser.select_inspector_path(&["system.property.value-type"], &load);
             browser.key(Right, 5, false, &load);
             let screen = snapshot(&browser, 110, 50).0.join("\n");
             assert!(
@@ -1197,7 +1311,7 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
                     && screen.contains("max:"),
                 "{screen}"
             );
-            browser.select_inspector_path(&["property.value-type", setting.name], &load);
+            browser.select_inspector_path(&["system.property.value-type", setting.name], &load);
             let submit = if action == Char('e') {
                 browser.key(action, 5, false, &load);
                 assert!(browser.typing());
@@ -1276,9 +1390,9 @@ fn provider_owned_integer_bound_rows_are_visible_and_read_only() {
     }
     browser.select_inspector_path(&["format.rank"], &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["property.value-type"], &load);
+    browser.select_inspector_path(&["system.property.value-type"], &load);
     browser.key(Right, 5, false, &load);
-    browser.select_inspector_path(&["property.value-type", "min"], &load);
+    browser.select_inspector_path(&["system.property.value-type", "min"], &load);
     browser.key(Char('e'), 5, false, &load);
     assert!(!browser.typing());
     let saved = Cell::new(false);
@@ -1346,11 +1460,11 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         press(&mut browser, Char('p'));
         browser.select_inspector_path(&[key], &load);
         press(&mut browser, Char('p'));
-        browser.select_inspector_path(&["property.allowed-values"], &load);
+        browser.select_inspector_path(&["system.property.allowed-values"], &load);
         press(&mut browser, Char('e'));
         assert!(!browser.typing());
         press(&mut browser, Char('l'));
-        browser.select_inspector_path(&["property.allowed-values", "@item/0"], &load);
+        browser.select_inspector_path(&["system.property.allowed-values", "@item/0"], &load);
         assert_eq!(lookups.load(Ordering::Relaxed), 0);
         press(&mut browser, Char('e'));
         assert!(browser.typing());
@@ -1388,13 +1502,13 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         press(&mut browser, Esc);
         for (row, field, inputs, expected) in [
             (
-                "property.inherit-value",
+                "system.property.inherit-value",
                 DeclarationField::PropertyInheritValue,
                 vec![KeyCode::Home],
                 "false",
             ),
             (
-                "property.target-tag",
+                "system.property.target-tag",
                 DeclarationField::PropertyTargetTag,
                 "review".chars().map(Char).collect(),
                 "review",
@@ -1432,6 +1546,15 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
     let saved = RefCell::new(vec!["first".to_owned(), "x,y".to_owned()]);
     let load = |_: &str| {
         let mut doc = document(false)?;
+        doc.property_uses = crate::PropertyUses::new(
+            |_| {
+                Ok(ardent_core::properties::ChoiceUses {
+                    values: vec![FieldValue::Text("first".into()); 2],
+                    ..Default::default()
+                })
+            },
+            |_| Ok(Default::default()),
+        );
         let choices = saved
             .borrow()
             .iter()
@@ -1454,7 +1577,7 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
     press(&mut browser, Char('p'));
     browser.select_inspector_path(&["review.state"], &load);
     press(&mut browser, Char('p'));
-    browser.select_inspector_path(&["property.allowed-values"], &load);
+    browser.select_inspector_path(&["system.property.allowed-values"], &load);
     press(&mut browser, Char('e'));
     assert!(!browser.typing());
     press(&mut browser, Char('a'));
@@ -1495,16 +1618,36 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
         assert!(browser.poll_save(&load));
         assert_eq!(*saved.borrow(), expected);
     };
-    browser.select_inspector_path(&["property.allowed-values"], &load);
+    browser.select_inspector_path(&["system.property.allowed-values"], &load);
     press(&mut browser, Char('a'));
     press(&mut browser, Char('z'));
     submit(&mut browser, Enter, &["first", "x,y", "z"]);
-    browser.select_inspector_path(&["property.allowed-values", "@item/1"], &load);
+    browser.select_inspector_path(&["system.property.allowed-values", "@item/1"], &load);
     press(&mut browser, Char('e'));
     press(&mut browser, Char('!'));
     submit(&mut browser, Enter, &["first", "x,y!", "z"]);
-    browser.select_inspector_path(&["property.allowed-values", "@item/0"], &load);
-    submit(&mut browser, Char('d'), &["x,y!", "z"]);
+    browser.select_inspector_path(&["system.property.allowed-values", "@item/0"], &load);
+    for cancel in [true, false] {
+        press(&mut browser, Char('d'));
+        assert!(
+            snapshot(&browser, 110, 30)
+                .0
+                .join("\n")
+                .contains("Choose a replacement")
+        );
+        press(&mut browser, Enter);
+        let screen = snapshot(&browser, 110, 30).0.join("\n");
+        assert!(screen.contains("Confirm replacement"), "{screen}");
+        assert!(
+            screen.contains(r#"Replace "first" with "x,y!" in 2 saved uses?"#),
+            "{screen}"
+        );
+        if cancel {
+            press(&mut browser, Esc);
+            assert_eq!(*saved.borrow(), ["first", "x,y!", "z"]);
+        }
+    }
+    submit(&mut browser, Enter, &["x,y!", "z"]);
 }
 
 #[test]
@@ -1545,7 +1688,7 @@ fn rename_a_project_or_local_declaration_from_its_name_row() {
         press(&mut browser, Char('p'));
         browser.select_inspector_path(&[&original_key], &load);
         press(&mut browser, Char('p'));
-        browser.select_inspector_path(&["root.name"], &load);
+        browser.select_inspector_path(&["system.root.name"], &load);
         press(&mut browser, Char('e'));
         assert!(browser.typing());
         for key in [Backspace, Char('u'), Char('s')] {
@@ -1596,9 +1739,9 @@ fn the_builtin_property_name_has_no_rename_writer() {
     browser.enter(&load);
     browser.key(Down, 5, false, &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["root.type"], &load);
+    browser.select_inspector_path(&["system.root.type"], &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["root.name"], &load);
+    browser.select_inspector_path(&["system.root.name"], &load);
     browser.key(Char('e'), 5, false, &load);
     assert!(!browser.typing());
 }
@@ -1624,7 +1767,7 @@ fn confirming_inheritance_renders_the_saved_boolean_while_the_edit_is_pending() 
     browser.key(Char('p'), 5, false, &load);
     browser.select_inspector_path(&["review.priority"], &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["property.inherit-value"], &load);
+    browser.select_inspector_path(&["system.property.inherit-value"], &load);
     for key in [Char('e'), KeyCode::Home, Enter] {
         browser.key(key, 5, false, &load);
     }
@@ -1699,6 +1842,16 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
     );
     press(&mut browser, Esc);
     assert!(!browser.typing());
+    press(&mut browser, Char('p'));
+    press(&mut browser, Char('d'));
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("Delete property words")
+    );
+    press(&mut browser, Esc);
+    press(&mut browser, Esc);
     press(&mut browser, Char('d'));
     browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
         Err(io::Error::other("Deletion failed"))
@@ -1779,7 +1932,7 @@ fn only_the_declaring_tag_can_delete_its_property() {
     for key in [Down, Char('p')] {
         press(&mut browser, key);
     }
-    for key in ["root.type", "review.priority"] {
+    for key in ["system.root.type", "review.priority"] {
         browser.select_inspector_path(&[key], &load);
         press(&mut browser, Char('d'));
         assert!(!browser.typing());
@@ -1803,18 +1956,34 @@ fn only_the_declaring_tag_can_delete_its_property() {
     );
     assert!(browser.poll_save(&load));
     assert!(removed.get());
-    browser.select_inspector_path(&["root.tags"], &load);
+    browser.select_inspector_path(&["system.root.tags"], &load);
     press(&mut browser, Right);
-    browser.select_inspector_path(&["root.tags", "urgent"], &load);
+    browser.select_inspector_path(&["system.root.tags", "urgent"], &load);
     press(&mut browser, Char('t'));
     browser.select_inspector_path(&["review.priority"], &load);
     press(&mut browser, Char('d'));
     assert!(!browser.typing());
-    browser.select_inspector_path(&["root.tags"], &load);
+    press(&mut browser, Char('p'));
+    press(&mut browser, Char('d'));
+    assert!(
+        !browser.typing(),
+        "an inherited declaration remains owned by its tag"
+    );
+    press(&mut browser, Esc);
+    browser.select_inspector_path(&["system.root.tags"], &load);
     press(&mut browser, Right);
-    browser.select_inspector_path(&["root.tags", "review"], &load);
+    browser.select_inspector_path(&["system.root.tags", "review"], &load);
     press(&mut browser, Char('t'));
     browser.select_inspector_path(&["review.priority"], &load);
+    press(&mut browser, Char('d'));
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("Delete property review.priority")
+    );
+    press(&mut browser, Esc);
+    press(&mut browser, Char('p'));
     press(&mut browser, Char('d'));
     assert!(
         snapshot(&browser, 110, 30)

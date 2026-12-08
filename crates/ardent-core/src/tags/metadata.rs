@@ -6,7 +6,10 @@ use std::ops::Range;
 use indexmap::{IndexMap, IndexSet};
 
 use super::ValueType;
-use super::{ActionVerb, AssignmentError, FormatTag, NODE, ROOT, TAG, TagDefinitions, builtins};
+use super::{
+    ActionVerb, AssignmentError, FormatTag, MemberDefinition, NODE, ROOT, TAG, TagDefinitions,
+    builtins,
+};
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
@@ -79,22 +82,25 @@ impl TagDefinitions {
             return builtins::default_value(key).map(str::to_owned);
         }
         match key {
-            "node.edit-action" => self
-                .edit_action_from(type_tag, tags)
-                .map(|(_, edit)| match edit.action {
-                    PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
-                    PrimaryAction::SetContents => "@set-contents".into(),
-                }),
-            "root.show-when-empty" => Some(self.visibility_from(type_tag, tags).value.to_string()),
-            _ if key == "tag.color" || self.project_property_source(key).is_some() => {
-                let value = self.prototype_field_value(type_tag, tags, key)?;
-                if key == "tag.color" {
-                    ValueType::String.display(&value)
-                } else {
-                    definition.kind()?.display(&value)
-                }
+            "system.node.edit-action" => {
+                self.edit_action_from(type_tag, tags)
+                    .map(|(_, edit)| match edit.action {
+                        PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
+                        PrimaryAction::SetContents => "@set-contents".into(),
+                    })
             }
-            _ => builtins::default_value(key).map(str::to_owned),
+            "system.root.show-when-empty" => {
+                Some(self.visibility_from(type_tag, tags).value.to_string())
+            }
+            _ => {
+                let Some(value) = self.prototype_field_value(type_tag, tags, key) else {
+                    return builtins::default_value(key).map(str::to_owned);
+                };
+                if key == "system.tag.color" {
+                    return ValueType::String.display(&value);
+                }
+                definition.kind()?.display(&value)
+            }
         }
     }
 
@@ -115,7 +121,7 @@ impl TagDefinitions {
                 .into_iter()
                 .chain(tags.iter().map(String::as_str)),
             |owner| {
-                if key == "tag.color" {
+                if key == "system.tag.color" {
                     if let Some(tag) = self.custom.get(owner) {
                         inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
                     }
@@ -201,6 +207,11 @@ impl TagDefinitions {
         self.deferred_tags.clone_from(&resolved.deferred_tags);
     }
 
+    /// Validate a candidate project configuration against the already loaded plugin declarations.
+    pub fn resolve_with_metadata(&mut self, resolved: &Self) -> Result<(), String> {
+        self.resolve_formats(resolved.formats.clone(), resolved.deferred_tags.clone())
+    }
+
     /// Primary source edit from the node type and its contributing tags. Per-node discovery verifies applicability.
     pub fn edit_action(&self, type_tag: &str) -> Option<NodeEditDeclaration> {
         self.edit_action_source(type_tag).map(|(_, action)| action)
@@ -225,7 +236,7 @@ impl TagDefinitions {
                     action = Some((
                         NODE,
                         NodeEditDeclaration {
-                            action: PrimaryAction::SetProperty("root.name".into()),
+                            action: PrimaryAction::SetProperty("system.root.name".into()),
                             editor: ArgumentEditor::SingleLine,
                         },
                     ));
@@ -393,23 +404,35 @@ impl TagDefinitions {
         self.visit_graph(
             std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
             edges,
-            |owner| {
-                keys.extend(
-                    super::builtins::properties(owner)
-                        .iter()
-                        .map(|(key, _, _)| (*key).to_owned()),
-                );
-                for members in self
-                    .declaration(owner)
-                    .map(|(_, p)| p)
-                    .into_iter()
-                    .chain(self.extensions.get(owner).map(|ext| &ext.properties))
-                {
-                    keys.extend(members.keys().map(|name| format!("{owner}.{name}")));
-                }
-            },
+            |owner| keys.extend(self.declared_property_keys(owner)),
         )?;
         Ok(keys.into_iter().collect())
+    }
+
+    /// Qualified keys declared directly on this owner, including its project extension.
+    pub fn declared_property_keys(&self, owner: &str) -> impl Iterator<Item = String> {
+        builtins::properties(owner)
+            .iter()
+            .map(|(key, _, _)| (*key).to_owned())
+            .chain(
+                self.declared_members(owner)
+                    .map(move |(name, _)| format!("{owner}.{name}")),
+            )
+    }
+
+    pub(super) fn declared_members(
+        &self,
+        owner: &str,
+    ) -> impl Iterator<Item = (&String, &MemberDefinition)> {
+        self.declaration(owner)
+            .map(|(_, properties)| properties)
+            .into_iter()
+            .chain(
+                self.extensions
+                    .get(owner)
+                    .map(|extension| &extension.properties),
+            )
+            .flat_map(|properties| properties.iter())
     }
 
     pub fn inspect_tag(&self, id: &str) -> Option<TagMetadata> {

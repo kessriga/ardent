@@ -10,7 +10,7 @@ without a breadcrumb on screen.
 #### Scenario: Follow a property through two levels
 
 - **WHEN** a reader inspects the type of a Rust function and then its tag definition
-- **THEN** the respective titles are `⁘root.type properties` and `#rust.fn properties`
+- **THEN** the respective titles are `⁘system.root.type properties` and `#rust.fn properties`
 - **AND** returning restores the previous selection and folds
 
 ### Requirement: Open a tag definition explicitly

@@ -16,34 +16,43 @@ fn direct_tag_edits_index_the_authored_members_of_the_displayed_list() -> io::Re
     .expect("project tag")
     .tag_definitions;
     let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
-    target.field = "root.tags".into();
+    target.field = "system.root.tags".into();
     target.kind = EditKind::AssignedTags {
         type_tag: doc.outline.nodes[1].type_tag.clone(),
         fingerprint: doc.outline.nodes[1].fingerprint.clone(),
         original: vec!["review".into()],
         tags: vec!["review".into()],
     };
-    doc.declarations.insert((1, 2), "root.tags".into());
+    doc.declarations.insert((1, 2), "system.root.tags".into());
     doc.tags.insert(1, vec!["implied".into(), "review".into()]);
     let mut page = Page::new(doc)?;
     page.tree.navigate(Action::Next);
     page.show_properties();
-    unfold(&mut page, &["root.tags"]);
+    unfold(&mut page, &["system.root.tags"]);
     for (tag, index) in [("implied", None), ("review", Some(0))] {
-        focus(&mut page, &["root.tags", tag]);
+        focus(&mut page, &["system.root.tags", tag]);
         let current = page.cursor.as_ref().expect("viewer");
         let (owner, position) = page.list_row(current).expect("tag item");
         assert!(owner.is_some());
         assert_eq!(position, index);
     }
-    unfold(&mut page, &["root.tags", "review"]);
-    focus(&mut page, &["root.tags", "review", "root.name"]);
+    unfold(&mut page, &["system.root.tags", "review"]);
+    focus(
+        &mut page,
+        &["system.root.tags", "review", "system.root.name"],
+    );
     let current = page.cursor.as_ref().expect("viewer");
     assert!(page.list_row(current).is_none());
     assert!(page.list_for_append(current).is_some());
-    focus(&mut page, &["root.tags", "review", "root.tags"]);
+    focus(
+        &mut page,
+        &["system.root.tags", "review", "system.root.tags"],
+    );
     let current = page.cursor.as_ref().expect("viewer");
-    assert!(page.list_for_append(current).is_none());
+    assert!(
+        matches!(page.list_for_append(current).map(|target| target.kind),
+        Some(EditKind::AppendDeclaredTag { owner, original }) if owner == "review" && original.is_empty())
+    );
     Ok(())
 }
 
@@ -125,9 +134,9 @@ tag-definitions:
   audit: {color: '#abcdef', properties: {note: string, actions: string}}
   reviewed: {color: '#123456', tags: [audit]}
 tag-extensions:
-  action: {tags: [{tag: reviewed, required: false}]}
-  argument: {tags: [reviewed]}
-  property: {tags: [reviewed]}",
+  system.action: {tags: [{tag: reviewed, required: false}]}
+  system.argument: {tags: [reviewed]}
+  system.property: {tags: [reviewed]}",
     )
     .expect("valid declarations")
     .tag_definitions;
@@ -142,13 +151,23 @@ tag-extensions:
     );
     assert!(
         tag.iter()
-            .any(|f| f.0 == "tag.actions" && f.2.as_deref() == Some("tag.actions"))
+            .any(|f| f.0 == "system.tag.actions" && f.2.as_deref() == Some("system.tag.actions"))
     );
-    let tag_type = tag_fields("tag", schema.inspect_tag("tag").expect("tag"), &schema);
-    assert!(tag_type.iter().any(|f| f.2.as_deref() == Some("tag.final")));
+    let tag_type = tag_fields(
+        "system.tag",
+        schema.inspect_tag("system.tag").expect("system.tag"),
+        &schema,
+    );
+    assert!(
+        tag_type
+            .iter()
+            .any(|f| f.2.as_deref() == Some("system.tag.final"))
+    );
     let actions = actions::declarations(
-        "tag",
-        &schema.action_declarations("tag", &[]).expect("tag grants"),
+        "system.tag",
+        &schema
+            .action_declarations("system.tag", &[])
+            .expect("tag grants"),
         &schema,
     );
     let set = actions
@@ -159,7 +178,7 @@ tag-extensions:
         unreachable!()
     };
     let assert_fields = |fields: &[Field]| {
-        for (key, value) in [("tag.final", "false"), ("audit.note", "")] {
+        for (key, value) in [("system.tag.final", "false"), ("audit.note", "")] {
             assert!(
                 fields
                     .iter()
@@ -170,7 +189,7 @@ tag-extensions:
     assert_fields(fields);
     let Contents::Fields(arguments) = &fields
         .iter()
-        .find(|f| f.2.as_deref() == Some("action.arguments"))
+        .find(|f| f.2.as_deref() == Some("system.action.arguments"))
         .expect("arguments")
         .3
     else {
@@ -183,13 +202,13 @@ tag-extensions:
     assert!(
         fields
             .iter()
-            .any(|f| f.2.as_deref() == Some("root.tags") && f.1.value == "#reviewed")
+            .any(|f| f.2.as_deref() == Some("system.root.tags") && f.1.value == "#reviewed")
     );
     assert_fields(&property_fields(
         schema
-            .property_definition("action.enabled")
+            .property_definition("system.action.enabled")
             .expect("enabled"),
-        "action.enabled",
+        "system.action.enabled",
         &schema,
     ));
 }
@@ -213,7 +232,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     let rows = actions::instances(
         ActionOwner::Instance {
             node: target.into(),
-            tag: "root".into(),
+            tag: "system.root".into(),
         },
         offered.iter(),
         &[],
@@ -224,7 +243,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     };
     let field = |key| fields.iter().find(|f| f.0 == key).expect("action field");
     assert!(fields.iter().all(|f| f.0 != "offered"));
-    let Contents::Fields(inputs) = &field("action.arguments").3 else {
+    let Contents::Fields(inputs) = &field("system.action.arguments").3 else {
         unreachable!()
     };
     let Contents::Argument(_, direction) = &inputs[0].3 else {
@@ -233,7 +252,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     assert!(
         direction
             .iter()
-            .any(|f| f.0 == "argument.allowed-values" && f.1.value == "before, after")
+            .any(|f| f.0 == "system.argument.allowed-values" && f.1.value == "before, after")
     );
     let Contents::Argument(_, sibling) = &inputs[1].3 else {
         unreachable!()
@@ -241,14 +260,18 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     assert!(
         sibling
             .iter()
-            .any(|f| f.0 == "argument.value-type" && f.1.value == "NodePath")
+            .any(|f| f.0 == "system.argument.value-type" && f.1.value == "NodePath")
     );
     assert!(
         sibling
             .iter()
-            .any(|f| f.0 == "argument.required" && f.1.value == "true")
+            .any(|f| f.0 == "system.argument.required" && f.1.value == "true")
     );
-    assert!(!sibling.iter().any(|f| f.0 == "argument.allowed-values"));
+    assert!(
+        !sibling
+            .iter()
+            .any(|f| f.0 == "system.argument.allowed-values")
+    );
 }
 
 #[test]
@@ -271,7 +294,7 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
     );
     let owner = ActionOwner::Instance {
         node: path.into(),
-        tag: "root".into(),
+        tag: "system.root".into(),
     };
     let actions = actions::instances(
         owner.clone(),
@@ -352,7 +375,7 @@ fn delete_properties_explain_the_subtree_once() {
     let rows = actions::instances(
         ActionOwner::Instance {
             node: target.into(),
-            tag: "root".into(),
+            tag: "system.root".into(),
         },
         offered.iter(),
         &[],
@@ -368,10 +391,10 @@ fn delete_properties_explain_the_subtree_once() {
             .map(|f| f.1.value.as_str())
     };
     assert_eq!(
-        value("root.description"),
+        value("system.root.description"),
         Some("Deletes the node and its descendants from the source file.")
     );
-    assert_eq!(value("action.arguments"), Some(""));
+    assert_eq!(value("system.action.arguments"), Some(""));
     assert_eq!(value("signature"), None);
     assert_eq!(value("scope"), None);
 }
@@ -399,7 +422,7 @@ fn primary_edit_label_distinguishes_a_format_name_from_root_name() {
     let fields = tag_fields("sample.param", metadata, &definitions);
     let (_, edit, _, _) = fields
         .iter()
-        .find(|(id, ..)| id == "node.edit-action")
+        .find(|(id, ..)| id == "system.node.edit-action")
         .expect("primary edit");
     assert_eq!(edit.value, "@set-property param.name");
 }
@@ -431,7 +454,7 @@ fn structural_create_choices_match_plugin_grants_and_can_be_empty() {
         let fields = tag_fields(id, tag, &definitions);
         let actions = fields
             .iter()
-            .find(|f| f.0 == "tag.actions")
+            .find(|f| f.0 == "system.tag.actions")
             .expect("actions");
         let Contents::Fields(groups) = &actions.3 else {
             unreachable!()
@@ -445,7 +468,7 @@ fn structural_create_choices_match_plugin_grants_and_can_be_empty() {
         };
         let inputs = properties
             .iter()
-            .find(|f| f.0 == "action.arguments")
+            .find(|f| f.0 == "system.action.arguments")
             .expect("arguments");
         let Contents::Fields(entries) = &inputs.3 else {
             unreachable!()
@@ -455,7 +478,7 @@ fn structural_create_choices_match_plugin_grants_and_can_be_empty() {
         };
         let allowed = selector
             .iter()
-            .find(|f| f.0 == "argument.allowed-values")
+            .find(|f| f.0 == "system.argument.allowed-values")
             .expect("allowed types");
         match &allowed.3 {
             Contents::Fields(choices) => {
@@ -473,18 +496,19 @@ fn action_catalogs_follow_tag_and_node_while_root_only_supplies_a_name_grant() -
     let page = Page::new(function_document(false))?;
     let definitions = &page.document.tag_definitions;
     let grants = definitions
-        .action_declarations("root", &[])
+        .action_declarations("system.root", &[])
         .expect("root grants");
     assert!(
-        grants.iter().any(
-            |a| a.verb == ardent_core::tags::ActionVerb::SetProperty && a.target == "root.name"
-        )
+        grants
+            .iter()
+            .any(|a| a.verb == ardent_core::tags::ActionVerb::SetProperty
+                && a.target == "system.root.name")
     );
     for (tag, expected) in [
-        ("root", &[][..]),
-        ("tag", &["@add-property", "@set-property"][..]),
+        ("system.root", &[][..]),
+        ("system.tag", &["@add-property", "@set-property"][..]),
         (
-            "node",
+            "system.node",
             &[
                 "@add-property",
                 "@create-node",
@@ -495,16 +519,16 @@ fn action_catalogs_follow_tag_and_node_while_root_only_supplies_a_name_grant() -
         ),
     ] {
         let mut folds = Folds::default();
-        folds.opened.insert(vec!["tag.actions".into()]);
+        folds.opened.insert(vec!["system.tag.actions".into()]);
         let rows = page.fold_rows(PropertyList::Modal, Some(InspectionRows::Tag(tag)), &folds);
         assert_eq!(
             rows.iter()
-                .any(|r| r.declaration.as_deref() == Some("tag.actions")),
-            tag != "root"
+                .any(|r| r.declaration.as_deref() == Some("system.tag.actions")),
+            tag != "system.root"
         );
         let mut verbs: Vec<_> = rows
             .iter()
-            .filter(|r| r.path.len() == 2 && r.path[0] == "tag.actions")
+            .filter(|r| r.path.len() == 2 && r.path[0] == "system.tag.actions")
             .map(|r| r.property.value.as_str())
             .collect();
         verbs.sort_unstable();
@@ -561,14 +585,20 @@ fn function_document(show_where: bool) -> Document {
         doc.hidden_empty_nodes.insert(2);
     }
     for (node, rows) in [
-        (1, vec![("root.type", "rust.fn"), ("root.tags", "#layout")]),
+        (
+            1,
+            vec![
+                ("system.root.type", "rust.fn"),
+                ("system.root.tags", "#layout"),
+            ],
+        ),
         (
             2,
             vec![
-                ("root.type", "rust.where"),
-                ("root.tags", "#review"),
+                ("system.root.type", "rust.where"),
+                ("system.root.tags", "#review"),
                 (
-                    "root.show-when-empty",
+                    "system.root.show-when-empty",
                     if show_where { "true" } else { "false" },
                 ),
                 ("legacy.owner", "Ada"),
@@ -577,23 +607,23 @@ fn function_document(show_where: bool) -> Document {
         (
             3,
             vec![
-                ("root.type", "rust.fn"),
-                ("root.description", "first helper"),
+                ("system.root.type", "rust.fn"),
+                ("system.root.description", "first helper"),
             ],
         ),
         (
             4,
             vec![
-                ("root.type", "rust.fn"),
-                ("root.description", "second helper"),
+                ("system.root.type", "rust.fn"),
+                ("system.root.description", "second helper"),
             ],
         ),
         (
             5,
             vec![
-                ("root.type", "root"),
-                ("root.tags", "#review"),
-                ("root.show-when-empty", "true"),
+                ("system.root.type", "system.root"),
+                ("system.root.tags", "#review"),
+                ("system.root.show-when-empty", "true"),
             ],
         ),
     ] {
@@ -652,7 +682,7 @@ fn indirect_tags_stay_with_the_direct_route_and_tag_folds_match_tag_inspection()
     let visible = rows(&page);
     assert!(!visible.iter().any(|row| matches!(
         row.section.as_deref(),
-        Some("#rust.base" | "#rust.intermediate" | "#tag")
+        Some("#rust.base" | "#rust.intermediate" | "#system.tag")
     )));
     let children: Vec<_> = visible
         .iter()
@@ -671,11 +701,11 @@ fn indirect_tags_stay_with_the_direct_route_and_tag_folds_match_tag_inspection()
         ]
     );
     for (prefix, id) in [
-        (vec!["root.type"], "rust.fn"),
-        (vec!["root.tags", "layout"], "layout"),
+        (vec!["system.root.type"], "rust.fn"),
+        (vec!["system.root.tags", "layout"], "layout"),
     ] {
         if prefix.len() == 2 {
-            unfold(&mut page, &["root.tags"]);
+            unfold(&mut page, &["system.root.tags"]);
         }
         unfold(&mut page, &prefix);
         let cursor = page.cursor.as_ref().expect("tag cursor");
@@ -808,18 +838,18 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     page(&mut browser).show_properties();
     assert!(browser.poll_instance_actions());
     let subject = page(&mut browser);
-    unfold(subject, &["root.type"]);
-    unfold(subject, &["root.tags"]);
-    unfold(subject, &["root.tags", "layout"]);
+    unfold(subject, &["system.root.type"]);
+    unfold(subject, &["system.root.tags"]);
+    unfold(subject, &["system.root.tags", "layout"]);
     for (prefix, section, action, grantor) in [
         (
-            vec!["root.type"],
+            vec!["system.root.type"],
             "@actions/rust.fn",
             "set-property",
-            "root",
+            "system.root",
         ),
         (
-            vec!["root.tags", "layout"],
+            vec!["system.root.tags", "layout"],
             "@actions/layout",
             "create-node",
             "layout",
@@ -829,7 +859,7 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
             path.push(if path.is_empty() {
                 section
             } else {
-                "tag.actions"
+                "system.tag.actions"
             });
             let mut item_path = path.clone();
             item_path.push(action);
@@ -837,7 +867,7 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
             unfold(subject, &path);
             path.push(action);
             unfold(subject, &path);
-            path.push("action.granted-by");
+            path.push("system.action.granted-by");
             let visible = rows(subject);
             let row = visible
                 .iter()
@@ -856,13 +886,13 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     unfold(page(&mut browser), &child_path);
     child_path.push("set-property");
     unfold(page(&mut browser), &child_path);
-    for name in ["action.arguments", "property"] {
+    for name in ["system.action.arguments", "property"] {
         child_path.push(name);
         unfold(page(&mut browser), &child_path);
     }
-    child_path.push("argument.allowed-values");
+    child_path.push("system.argument.allowed-values");
     unfold(page(&mut browser), &child_path);
-    let child_name = format!("root.name on {child}");
+    let child_name = format!("system.root.name on {child}");
     child_path.push(&child_name);
     unfold(page(&mut browser), &child_path);
     child_path.push("enabled");
@@ -902,7 +932,7 @@ fn structural_leaf_keeps_its_empty_children_declaration() -> io::Result<()> {
         .iter()
         .find(|row| row.path == ["@children/rust.fn", child.as_str(), "@children/rust.where"])
         .expect("leaf inherits the fixed-children declaration");
-    assert_eq!(children.declaration.as_deref(), Some("tag.children"));
+    assert_eq!(children.declaration.as_deref(), Some("system.tag.children"));
     assert!(children.property.value.is_empty());
     assert!(!children.expandable());
     Ok(())
@@ -928,8 +958,8 @@ fn inspecting_a_hidden_child_retains_its_own_values_and_type_on_refresh() -> io:
             .find(|row| row.declaration.as_deref() == Some(key))
             .map(|row| row.property.value.as_str())
     };
-    assert_eq!(value("root.type"), Some("rust.where"));
-    assert_eq!(value("root.show-when-empty"), Some("true"));
+    assert_eq!(value("system.root.type"), Some("rust.where"));
+    assert_eq!(value("system.root.show-when-empty"), Some("true"));
     Ok(())
 }
 
@@ -948,18 +978,18 @@ fn t_follows_the_type_of_actions_arguments_and_concrete_children() -> io::Result
 
     let tag = InspectionRows::Tag("rust.fn");
     let mut folds = Folds::default();
-    let action_path = ["tag.actions", "set-property"];
+    let action_path = ["system.tag.actions", "set-property"];
     for (path, expected) in [
-        (action_path.as_slice(), "action"),
+        (action_path.as_slice(), "system.action"),
         (
             [
-                "tag.actions",
+                "system.tag.actions",
                 "set-property",
-                "action.arguments",
+                "system.action.arguments",
                 "property",
             ]
             .as_slice(),
-            "argument",
+            "system.argument",
         ),
     ] {
         folds.selected = path.iter().map(|id| (*id).into()).collect();
@@ -990,7 +1020,7 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
     unfold(&mut page, &["@children/rust.fn", &child]);
     focus(
         &mut page,
-        &["@children/rust.fn", &child, "root.show-when-empty"],
+        &["@children/rust.fn", &child, "system.root.show-when-empty"],
     );
     assert_eq!(page.tree.selected, 1);
     // Keep the open child and its selected property through a change to the child's own value.
@@ -1010,7 +1040,7 @@ fn hidden_child_uses_its_own_type_tags_visibility_and_declarations() -> io::Resu
             .as_ref()
             .and_then(|c| c.inspections.last())
             .map(|e| e.title.as_str()),
-        Some("root.show-when-empty")
+        Some("system.root.show-when-empty")
     );
     refreshed.cursor.as_mut().expect("cursor").inspections.pop();
     focus(
@@ -1109,7 +1139,7 @@ fn repeated_fixed_children_keep_their_own_values_and_omit_outline_only_siblings(
         let visible = rows(&page);
         let row = visible
             .iter()
-            .find(|row| row.path == ["@children/rust.fn", &path, "root.description"])
+            .find(|row| row.path == ["@children/rust.fn", &path, "system.root.description"])
             .expect("helper description");
         assert_eq!(row.property.value, description);
         assert_eq!(row.node_property, Some((index, 1)));
@@ -1221,7 +1251,10 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
         .collect();
     assert_eq!(
         remaining,
-        [vec!["root.type".to_owned()], vec!["root.tags".to_owned()]]
+        [
+            vec!["system.root.type".to_owned()],
+            vec!["system.root.tags".to_owned()]
+        ]
     );
     renamed.navigate_property(Action::ToggleGroups);
     assert!(
@@ -1250,15 +1283,13 @@ fn expanding_a_rust_module_type_keeps_all_nested_rows_under_the_open_top_group()
     let mut page = Page::new(doc)?;
     page.tree.navigate(Action::Next);
     page.show_properties();
-    unfold(&mut page, &["root.type"]);
-    unfold(&mut page, &["root.type", "root.type"]);
-    focus(&mut page, &["root.type", "tag.final"]);
+    unfold(&mut page, &["system.root.type"]);
+    unfold(&mut page, &["system.root.type", "system.root.type"]);
+    focus(&mut page, &["system.root.type", "system.tag.final"]);
     let visible = rows(&page);
-    assert!(
-        visible.iter().any(
-            |r| r.path == ["root.type", "root.type", "root.name"] && r.property.value == "node"
-        )
-    );
+    assert!(visible.iter().any(|r| r.path
+        == ["system.root.type", "system.root.type", "system.root.name"]
+        && r.property.value == "system.node"));
     assert!(
         visible
             .iter()
@@ -1273,7 +1304,7 @@ fn expanding_a_rust_module_type_keeps_all_nested_rows_under_the_open_top_group()
     page.navigate_property(Action::ToggleGroup);
     assert_eq!(
         page.cursor.as_ref().expect("viewer").folds.selected,
-        ["root.type", "tag.final"]
+        ["system.root.type", "system.tag.final"]
     );
     assert_eq!(
         rows(&page).iter().map(row_signature).collect::<Vec<_>>(),
@@ -1301,11 +1332,11 @@ fn a_recursive_create_choice_keeps_reference_details_without_an_expansion_arrow(
     let page = Page::new(doc)?;
     let inspection = InspectionRows::Tag("rust.mod");
     let path: Vec<String> = [
-        "tag.actions",
+        "system.tag.actions",
         "create-node",
-        "action.arguments",
+        "system.action.arguments",
         "child-type",
-        "argument.allowed-values",
+        "system.argument.allowed-values",
         "rust.mod",
     ]
     .map(String::from)
@@ -1336,12 +1367,10 @@ fn a_recursive_create_choice_keeps_reference_details_without_an_expansion_arrow(
         Some(reference.source()),
         &Folds::default(),
     );
-    assert!(
-        details
-            .iter()
-            .any(|r| r.declaration.as_deref() == Some("action.granted-by")
-                && r.property.value == "rust.mod")
-    );
+    assert!(details.iter().any(
+        |r| r.declaration.as_deref() == Some("system.action.granted-by")
+            && r.property.value == "rust.mod"
+    ));
     Ok(())
 }
 
@@ -1361,7 +1390,7 @@ fn shared_values_follow_the_first_direct_route_and_keep_their_edit_target_across
             .expect("function");
         properties[1].value = order.map(|id| format!("#{id}")).join(" ");
         for (key, name, value) in [
-            ("root.show-when-empty", "show-when-empty", "true"),
+            ("system.root.show-when-empty", "show-when-empty", "true"),
             ("rust.fn.modifier.visibility", "visibility", "pub"),
             ("issue.priority", "issue.priority", "3"),
             ("review.priority", "review.priority", "1"),
@@ -1507,15 +1536,15 @@ fn refresh_keeps_a_child_value_when_its_owning_tag_changes() -> io::Result<()> {
 #[test]
 fn a_tag_without_local_values_still_unfolds_its_definition_after_refresh() -> io::Result<()> {
     let mut page = function_view(false)?;
-    unfold(&mut page, &["root.tags"]);
-    unfold(&mut page, &["root.tags", "layout"]);
+    unfold(&mut page, &["system.root.tags"]);
+    unfold(&mut page, &["system.root.tags", "layout"]);
     let mut doc = function_document(false);
     doc.tag_definitions
         .extend_format_metadata([("layout".into(), FormatTag::default())].into());
     let mut refreshed = Page::new(doc)?;
     refreshed.restore(page);
     let cursor = refreshed.cursor.as_ref().expect("selected tag");
-    assert_eq!(cursor.folds.selected, ["root.tags", "layout"]);
+    assert_eq!(cursor.folds.selected, ["system.root.tags", "layout"]);
     let visible = rows(&refreshed);
     assert!(visible[cursor.folds.position(&visible, cursor.row)].expandable());
     refreshed.navigate_property(Action::Fold);
@@ -1527,7 +1556,7 @@ fn a_tag_without_local_values_still_unfolds_its_definition_after_refresh() -> io
             .expect("selected list")
             .folds
             .selected,
-        ["root.tags"]
+        ["system.root.tags"]
     );
     Ok(())
 }
@@ -1597,17 +1626,22 @@ fn action_tag_displays_its_declared_children_and_actions_in_the_tag_group() -> i
     let page = Page::new(function_document(false))?;
     let rows = page.fold_rows(
         PropertyList::Modal,
-        Some(InspectionRows::Tag("action")),
+        Some(InspectionRows::Tag("system.action")),
         &Folds::default(),
     );
     assert_eq!(rows.first().and_then(|row| row.section.as_deref()), None);
-    assert!(!rows.iter().any(|row| row.section.as_deref() == Some("#root") || row.property.name == "properties"));
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.section.as_deref() == Some("#system.root")
+                || row.property.name == "properties")
+    );
     for key in [
-        "tag.final",
-        "tag.children",
-        "tag.actions",
-        "root.name",
-        "root.show-when-empty",
+        "system.tag.final",
+        "system.tag.children",
+        "system.tag.actions",
+        "system.root.name",
+        "system.root.show-when-empty",
     ] {
         let row = rows
             .iter()
@@ -1617,13 +1651,13 @@ fn action_tag_displays_its_declared_children_and_actions_in_the_tag_group() -> i
             .iter()
             .rev()
             .find_map(|r| r.section.as_deref())
-            .unwrap_or("#root");
+            .unwrap_or("#system.root");
         assert_eq!(
             section,
-            if key.starts_with("tag.") {
-                "#tag"
+            if key.starts_with("system.tag.") {
+                "#system.tag"
             } else {
-                "#root"
+                "#system.root"
             },
             "{key}"
         );
@@ -1647,7 +1681,7 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
     let groups = actions::instances(
         ActionOwner::Instance {
             node: path.into(),
-            tag: "root".into(),
+            tag: "system.root".into(),
         },
         offers.iter(),
         &[],
@@ -1661,17 +1695,17 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
     let rows = page.fold_rows(PropertyList::Modal, Some(inspected), &folds);
     assert!(
         rows.iter()
-            .any(|row| row.section.as_deref() == Some("#action"))
+            .any(|row| row.section.as_deref() == Some("#system.action"))
     );
     assert!(
         !rows
             .iter()
-            .any(|row| matches!(row.section.as_deref(), Some("#tag" | "#root")))
+            .any(|row| matches!(row.section.as_deref(), Some("#system.tag" | "#system.root")))
     );
     assert!(rows.iter().all(|r| r.property.name != "offered"));
     let inherited = rows
         .iter()
-        .find(|r| r.path == ["tag.actions"])
+        .find(|r| r.path == ["system.tag.actions"])
         .expect("action catalog");
     assert!(inherited.property.value.contains("@set-property"));
     let mut expanded = Folds::default();
@@ -1680,7 +1714,7 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
     assert!(
         nested
             .iter()
-            .any(|r| r.path == ["tag.actions", "set-property"])
+            .any(|r| r.path == ["system.tag.actions", "set-property"])
     );
     let row = rows
         .iter()
@@ -1695,15 +1729,12 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
             &folds,
         )
         .expect("declaration viewer");
-    assert_eq!(info.title, "action.enabled");
+    assert_eq!(info.title, "system.action.enabled");
     let metadata = page.fold_rows(PropertyList::Modal, Some(info.source()), &folds);
-    assert!(
-        metadata
-            .iter()
-            .any(|r| r.declaration.as_deref() == Some("property.value-type")
-                && r.property.name == "value-type"
-                && r.property.value == "Boolean")
-    );
+    assert!(metadata.iter().any(|r| r.declaration.as_deref()
+        == Some("system.property.value-type")
+        && r.property.name == "value-type"
+        && r.property.value == "Boolean"));
     Ok(())
 }
 
@@ -1715,10 +1746,10 @@ fn the_tags_field_shows_prototypes_and_each_references_own_requirement() -> io::
     ).map_err(io::Error::other)?.tag_definitions;
     let page = Page::new(doc)?;
     let mut folds = Folds::default();
-    folds.opened.insert(vec!["root.tags".into()]);
+    folds.opened.insert(vec!["system.root.tags".into()]);
     folds
         .opened
-        .insert(vec!["root.tags".into(), "review".into()]);
+        .insert(vec!["system.root.tags".into(), "review".into()]);
     let rows = page.fold_rows(
         PropertyList::Modal,
         Some(InspectionRows::Tag("owner")),
@@ -1726,13 +1757,13 @@ fn the_tags_field_shows_prototypes_and_each_references_own_requirement() -> io::
     );
     let tags = rows
         .iter()
-        .find(|row| row.path == ["root.tags"])
+        .find(|row| row.path == ["system.root.tags"])
         .expect("tags row");
-    assert_eq!(tags.declaration.as_deref(), Some("root.tags"));
+    assert_eq!(tags.declaration.as_deref(), Some("system.root.tags"));
     assert_eq!(tags.property.value, "#base #review");
     let reference = rows
         .iter()
-        .find(|row| row.path == ["root.tags", "review"])
+        .find(|row| row.path == ["system.root.tags", "review"])
         .expect("tag reference");
     let mut selected = folds;
     selected.selected.clone_from(&reference.path);
@@ -1758,7 +1789,7 @@ fn the_tags_field_shows_prototypes_and_each_references_own_requirement() -> io::
         .collect();
     let nested: Vec<_> = rows
         .iter()
-        .filter(|row| row.path.len() == 3 && row.path[..2] == ["root.tags", "review"])
+        .filter(|row| row.path.len() == 3 && row.path[..2] == ["system.root.tags", "review"])
         .map(row_signature)
         .collect();
     assert_eq!(

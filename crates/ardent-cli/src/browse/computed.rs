@@ -283,7 +283,7 @@ mod tests {
                 inline: false,
             }],
         );
-        Arc::make_mut(&mut source.declarations).insert((1, 0), "node.content".into());
+        Arc::make_mut(&mut source.declarations).insert((1, 0), "system.node.content".into());
         let engine = Ok(CelEngine::new(None)?);
         let mut settings = ComputedRule {
             properties: BTreeMap::from([(

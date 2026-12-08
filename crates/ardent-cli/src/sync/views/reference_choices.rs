@@ -24,8 +24,8 @@ struct Target {
 
 pub(super) struct Targets(BTreeMap<String, Target>);
 
-/// A node's own reference properties can need format tags that do not appear in project config.
-pub(in crate::sync) fn needs_catalog(root: &Path) -> io::Result<bool> {
+/// Node assignments and local properties can reference tags absent from the project configuration.
+pub(in crate::sync) fn needs_catalog(root: &Path, tags: &TagDefinitions) -> io::Result<bool> {
     let (files, _) = files::discover_matching(
         root,
         CacheNames::default(),
@@ -36,6 +36,7 @@ pub(in crate::sync) fn needs_catalog(root: &Path) -> io::Result<bool> {
         .values()
         .flat_map(|file| &file.view.entries)
         .any(|entry| {
+            matches!(entry.fields.get("tags"), Some(FieldValue::Texts(ids)) if ids.iter().any(|id| !tags.contains_tag(id))) ||
             entry.properties.values().any(|member| {
                 let definition = member.property_definition();
                 definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
@@ -192,6 +193,15 @@ pub(in crate::sync) struct CreationChoices {
 }
 
 impl CreationChoices {
+    pub(in crate::sync) fn capture_project_config(&self, text: &str) -> io::Result<String> {
+        let index = AnchorIndex::new(
+            self.outlines
+                .iter()
+                .map(|(path, outline)| (path.as_str(), outline)),
+        );
+        config_references::resolve_text(text, &index, false)
+    }
+
     pub(in crate::sync) fn from_outlines(
         root: &Path,
         outlines: BTreeMap<String, Outline>,

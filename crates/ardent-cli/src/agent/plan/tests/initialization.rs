@@ -6,12 +6,12 @@ fn sample(field: &DraftProperty) -> &'static str {
     match field.declaration.as_str() {
         "rust.generic.declaration" => "U: Send",
         "rust.where-predicate.declaration" => "T: Copy",
-        "root.name" if field.owner == "first-field" => "first",
-        "root.name" => "Fresh",
+        "system.root.name" if field.owner == "first-field" => "first",
+        "system.root.name" => "Fresh",
         "rust.trait-impl.trait" => "Display",
         "rust.receiver.receiver-form" => "&mut self",
         "rust.attribute.meta" => "allow(unused)",
-        "node.content" => "title: Notes",
+        "system.node.content" => "title: Notes",
         "rust.extern.abi" => "C",
         "markdown.code.code" => "first\r\nsecond",
         key if key.ends_with(".declared-type") => "u32",
@@ -218,7 +218,7 @@ tag-extensions:
     let tagfile = metadata.join("views/a.rs/@tags.yaml");
     fs::create_dir_all(metadata.join("views/a.rs"))?;
     let original = format!(
-        "schema: 1\nentries:\n- id: 8m2tw4g6kp\n  created: 2026-11-30T00:00:00Z\n  anchor: {{path: a.rs, fingerprint: '{}', status: confirmed}}\n  fields: {{root.description: keep}}\n",
+        "schema: 1\nentries:\n- id: 8m2tw4g6kp\n  created: 2026-11-30T00:00:00Z\n  anchor: {{path: a.rs, fingerprint: '{}', status: confirmed}}\n  fields: {{system.root.description: keep}}\n",
         outline.nodes[0].fingerprint
     );
     fs::write(&tagfile, &original)?;

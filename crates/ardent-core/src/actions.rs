@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 
+use crate::project_tags::TagHost;
 use crate::tags::ValueType;
 use crate::view::FieldValue;
 use serde::{Deserialize, Serialize};
@@ -63,7 +64,10 @@ pub struct PropertyEdit {
 impl PropertyEdit {
     /// The declaration key used to resolve grants and bind the display row.
     pub fn key(&self) -> String {
-        if matches!(self.property.as_str(), "root.name" | "node.content") {
+        if matches!(
+            self.property.as_str(),
+            "system.root.name" | "system.node.content"
+        ) {
             return self.property.clone();
         }
         format!("{}.{}", self.target_type, self.property)
@@ -188,6 +192,9 @@ pub struct Created {
 
 /// Actions available for the source revision displayed by an interactive caller.
 pub trait SourceActions {
+    fn project_tags(&self) -> Option<Box<dyn TagHost + Send>> {
+        None
+    }
     fn available(
         &mut self,
         node: &str,

@@ -47,7 +47,7 @@ fn document(name: &str) -> Document {
             (
                 "sample.param".into(),
                 schema(Some(NodeEditDeclaration {
-                    action: PrimaryAction::SetProperty("root.name".into()),
+                    action: PrimaryAction::SetProperty("system.root.name".into()),
                     editor: ArgumentEditor::SingleLine,
                 })),
             ),
@@ -78,7 +78,8 @@ fn document(name: &str) -> Document {
                 inline: false,
             }],
         );
-        doc.declarations.insert((node, 0), "root.type".into());
+        doc.declarations
+            .insert((node, 0), "system.root.type".into());
     }
     let properties = Arc::make_mut(&mut doc.properties)
         .get_mut(&1)
@@ -89,7 +90,7 @@ fn document(name: &str) -> Document {
         value: name.into(),
         inline: false,
     });
-    doc.declarations.insert((1, row), "root.name".into());
+    doc.declarations.insert((1, row), "system.root.name".into());
     doc.edits.insert(
         (1, row),
         ardent_core::properties::EditTarget {
@@ -101,7 +102,7 @@ fn document(name: &str) -> Document {
             plugin: "sample".into(),
             entry: String::new(),
             field: "name".into(),
-            row_name: "root.name".into(),
+            row_name: "system.root.name".into(),
             original: name.into(),
         },
     );
@@ -160,7 +161,7 @@ fn outline_and_property_editor_rename_through_the_same_field_and_follow_its_resu
                 assert_eq!(target.original, "x");
                 assert_eq!(target.file, "src/#test.txt");
                 assert_eq!(target.field, "name");
-                assert_eq!(target.row_name, "root.name");
+                assert_eq!(target.row_name, "system.root.name");
                 assert!(matches!(target.kind, EditKind::Source { .. }));
                 assert_eq!(text, "xq");
                 text.clone_into(&mut name.borrow_mut());
@@ -246,7 +247,8 @@ fn document_with_body_description() -> Document {
             inline: false,
         }],
     );
-    doc.declarations.insert((2, 0), "root.description".into());
+    doc.declarations
+        .insert((2, 0), "system.root.description".into());
     doc.edits.insert(
         (2, 0),
         EditTarget {
@@ -255,8 +257,8 @@ fn document_with_body_description() -> Document {
             node: doc.outline.nodes[2].path.clone(),
             plugin: "@tags".into(),
             entry: "original".into(),
-            field: "root.description".into(),
-            row_name: "root.description".into(),
+            field: "system.root.description".into(),
+            row_name: "system.root.description".into(),
             original: "old".into(),
         },
     );
@@ -411,7 +413,10 @@ fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
         assert!(rows.contains(selected), "{rows}");
         browser.key(Char('p'), 6, false, &load);
         let rows = snapshot(&browser, 100, 40).0.join("\n");
-        assert!(rows.contains("⁘node.edit-action properties"), "{rows}");
+        assert!(
+            rows.contains("⁘system.node.edit-action properties"),
+            "{rows}"
+        );
     }
 }
 

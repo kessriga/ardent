@@ -20,12 +20,24 @@ pub struct DraftProperty {
     pub owner: String,
     pub declaration: String,
     pub description: Option<String>,
+    #[serde(serialize_with = "draft_value_type")]
     pub value_type: ValueType,
     pub allowed_values: Option<Vec<FieldValue>>,
     pub constraint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_value: Option<String>,
     pub required: bool,
+}
+
+fn draft_value_type<S: serde::Serializer>(
+    kind: &ValueType,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match kind {
+        ValueType::TypeReference => serializer.serialize_str("TypeReference"),
+        ValueType::NodePath | ValueType::Property => serializer.serialize_str(kind.type_name()),
+        _ => kind.serialize(serializer),
+    }
 }
 
 impl DraftProperty {

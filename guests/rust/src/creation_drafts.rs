@@ -31,12 +31,16 @@ impl Guest for Component {
             .ok_or("expected Rust child type")?;
         let mut root = Node::new(".", &child_type, &[]);
         if !inputs.iter().any(|arg| arg == "name") {
-            root.supplied.push("root.name".into());
+            root.supplied.push("system.root.name".into());
         }
         let mut nodes = vec![root];
         if child == "fn" {
             for part in ["generic-params", "params", "where", "body"] {
-                nodes.push(Node::new(part, &format!("rust.{part}"), &["root.name"]));
+                nodes.push(Node::new(
+                    part,
+                    &format!("rust.{part}"),
+                    &["system.root.name"],
+                ));
             }
         }
         if child == "union" {
@@ -45,9 +49,9 @@ impl Guest for Component {
         let mut properties = Vec::new();
         for input in inputs {
             let (owner, declaration) = match (child, input.as_str()) {
-                ("doc-comment", "content") => (".", "node.content".into()),
-                (_, "name") => (".", "root.name".into()),
-                ("union", "field-name") => ("first-field", "root.name".into()),
+                ("doc-comment", "content") => (".", "system.node.content".into()),
+                (_, "name") => (".", "system.root.name".into()),
+                ("union", "field-name") => ("first-field", "system.root.name".into()),
                 ("union", "declared-type") => ("first-field", "rust.field.declared-type".into()),
                 ("inherent-impl" | "trait-impl", "declared-type") => {
                     (".", "rust.impl.declared-type".into())

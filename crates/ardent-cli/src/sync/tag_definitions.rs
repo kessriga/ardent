@@ -108,8 +108,9 @@ impl ViewDeclarations {
         package: &str,
         formats: &mut BTreeMap<String, FormatTag>,
     ) -> Result<(), String> {
-        for id in formats.keys() {
+        for (id, tag) in formats.iter_mut() {
             self.check(id, package)?;
+            tag.format_plugin = Some(package.to_owned());
         }
         self.apply(formats)?;
         formats.extend(self.tags);
@@ -142,7 +143,7 @@ pub(super) fn resolve(
     }
     let catalog = matches!(request, Catalog::All)
         || definitions.needs_tag_catalog()
-        || super::views::reference_choices::needs_catalog(dir)
+        || super::views::reference_choices::needs_catalog(dir, definitions)
             .map_err(|error| error.to_string())?;
     let views = packages.views;
     let mut format_namespaces = BTreeMap::new();
@@ -182,7 +183,7 @@ pub(super) fn resolve(
             Sources::Synced(_) => cache::declarations(dir, plugin, errors),
             Sources::Live(..) => plugin.tag_definitions(),
         };
-        let declarations = match declarations {
+        let mut declarations = match declarations {
             Ok(declarations) => declarations,
             Err(error) => {
                 errors.push(format!("format plugin {}: {error}", plugin.name));
@@ -192,8 +193,9 @@ pub(super) fn resolve(
         deferred.retain(|id| !missing.contains(id));
         // Scanner-only packages declare their implicit kinds through their outlines.
         let collect_kinds = (catalog || shared) && declarations.len() == 1;
-        for id in declarations.keys() {
+        for (id, tag) in &mut declarations {
             views.check(id, &plugin.name)?;
+            tag.format_plugin = Some(plugin.name.clone());
         }
         schemas.extend(declarations);
         missing.retain(|id| !schemas.contains_key(*id) && !views.tags.contains_key(*id));
@@ -232,7 +234,8 @@ pub(super) fn resolve(
             for node in nodes {
                 if missing.remove(node.type_tag.as_str()) || collect_kinds {
                     views.check(&node.type_tag, &plugin.name)?;
-                    schemas.entry(node.type_tag).or_default();
+                    schemas.entry(node.type_tag).or_default().format_plugin =
+                        Some(plugin.name.clone());
                 }
             }
         }
@@ -257,6 +260,7 @@ pub(super) fn resolve(
 
 pub(crate) fn extend_document(
     definitions: &mut TagDefinitions,
+    package: &str,
     mut formats: BTreeMap<String, FormatTag>,
     outline: &Outline,
 ) {
@@ -265,6 +269,9 @@ pub(crate) fn extend_document(
     }
     // Resolved types already include mixins from enabled views.
     formats.retain(|id, _| !definitions.contains_tag(id));
+    for tag in formats.values_mut() {
+        tag.format_plugin = Some(package.to_owned());
+    }
     definitions.extend_format_metadata(formats);
 }
 
@@ -272,7 +279,7 @@ pub(crate) fn extend_document(
 mod tests {
     use super::*;
     use ardent_core::config::Config;
-    use ardent_core::tags::{MemberDefinition, ValueType};
+    use ardent_core::tags::{MemberDefinition, TagSource, ValueType};
     use ardent_core::view::{FieldValue, Fields};
 
     #[test]
@@ -303,10 +310,42 @@ mod tests {
         views.apply(&mut formats)?;
         let tag = &formats[target];
         assert_eq!(tag.tags, [TagReference::Prototype(mixin.into())]);
-        formats.extend(views.tags);
+        views.include_in_document("company-parser", &mut formats)?;
         let mut resolved = Config::from_yaml("schema: 1\nformats: {markdown: {}}\ntag-definitions: {review: {tags: [markdown.task], color: '#123456'}}\ntag-extensions: {markdown.task: {properties: {note: string}}}\n")?.tag_definitions;
         resolved.resolve_formats(formats, BTreeSet::new())?;
-        extend_document(&mut resolved, source_types, &Outline { nodes: vec![] });
+        extend_document(
+            &mut resolved,
+            "markdown",
+            source_types,
+            &Outline { nodes: vec![] },
+        );
+        assert_eq!(
+            resolved.tag_source(target),
+            Some(TagSource::Format("company-parser"))
+        );
+        assert_eq!(
+            resolved.tag_source(mixin),
+            Some(TagSource::View("markdown-task"))
+        );
+        assert_eq!(resolved.tag_source("system.node"), Some(TagSource::Builtin));
+        assert_eq!(resolved.tag_source("review"), Some(TagSource::Project));
+        for id in ["review", target, mixin] {
+            assert!(resolved.assignable_tags().any(|tag| tag == id));
+        }
+        let fields = Fields::from([(
+            "tags".into(),
+            FieldValue::Texts(vec!["review".into(), mixin.into()]),
+        )]);
+        let assigned = resolved.assignment_for_type(Some(target), &fields)?;
+        assert_eq!(
+            assigned
+                .tags
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["review", mixin]
+        );
+        assert_eq!(resolved.property_view(deadline), Some("markdown-task"));
         let checkbox = resolved.inspect_tag(target).ok_or("missing checkbox")?;
         assert_eq!(checkbox.tags, [mixin]);
         assert!(resolved.required_tags(target)?.is_empty());

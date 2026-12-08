@@ -11,6 +11,19 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use super::{Integer, IntegerBounds, ValueType};
 
 const PLAIN_TYPES: &[(&str, ValueType)] = &[
+    ("action", ValueType::Action),
+    ("argument", ValueType::Argument),
+    ("node", ValueType::Node),
+    ("value", ValueType::Value),
+    ("color", ValueType::Color),
+    ("dyn", ValueType::Dyn),
+    ("valuetype", ValueType::TypeReference),
+    ("nodepath", ValueType::NodePath),
+    ("property", ValueType::Property),
+    ("list<action>", ValueType::ActionList),
+    ("list<argument>", ValueType::ArgumentList),
+    ("list<node>", ValueType::NodeList),
+    ("list<value>", ValueType::ValueList),
     ("string", ValueType::String),
     ("boolean", ValueType::Boolean),
     ("integer", ValueType::Integer),
@@ -24,6 +37,19 @@ const PLAIN_TYPES: &[(&str, ValueType)] = &[
     ("list<tag>", ValueType::TagList),
     ("list<reference>", ValueType::ReferenceList),
 ];
+
+impl ValueType {
+    /// Resolve a type selector to a value type accepted by stored member declarations.
+    pub fn from_member_type_name(name: &str) -> Option<Self> {
+        if name.eq_ignore_ascii_case("TypeReference") {
+            return Some(Self::TypeReference);
+        }
+        PLAIN_TYPES
+            .iter()
+            .map(|(_, kind)| *kind)
+            .find(|kind| kind.type_name().eq_ignore_ascii_case(name))
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -154,6 +180,14 @@ mod tests {
             assert_eq!(serde_json::from_value::<ValueType>(json!(name))?, kind);
             assert_eq!(
                 serde_saphyr::from_str::<ValueType>(&yaml::to_string(&kind)?)?,
+                kind
+            );
+        }
+        for name in ValueType::TYPE_NAMES {
+            let kind = ValueType::from_member_type_name(name).ok_or("missing picker type")?;
+            assert_eq!(kind.type_name(), *name);
+            assert_eq!(
+                serde_json::from_value::<ValueType>(serde_json::to_value(kind)?)?,
                 kind
             );
         }

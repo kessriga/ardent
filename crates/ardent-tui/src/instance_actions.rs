@@ -165,6 +165,9 @@ impl Page {
     }
 
     fn next_action_subject(&self) -> Option<usize> {
+        if self.document.is_tag_catalog() {
+            return None;
+        }
         let selected = self.tree.selected;
         if matches!(self.instance_actions(selected), InstanceActions::Loading(_)) {
             return Some(selected);
@@ -354,11 +357,9 @@ fn inherited_grants(
             if let Some(index) = indices.get(&identity) {
                 let (contributors, _, existing) = &mut rows[*index];
                 // The primary type already contributes the built-in grants.
-                if grant
-                    .granted_by
-                    .iter()
-                    .any(|owner| !matches!(owner.as_str(), "root" | "node" | "tag"))
-                    && !contributors.contains(tag)
+                if grant.granted_by.iter().any(|owner| {
+                    !matches!(owner.as_str(), "system.root" | "system.node" | "system.tag")
+                }) && !contributors.contains(tag)
                 {
                     contributors.push(tag.to_owned());
                 }

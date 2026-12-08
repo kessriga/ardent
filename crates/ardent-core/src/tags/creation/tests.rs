@@ -45,7 +45,7 @@ fn signature(ty: &str) -> CreateSignature {
         nodes: vec![DraftNode {
             owner: ".".into(),
             node_type: ty.into(),
-            supplied: vec!["root.name".into()],
+            supplied: vec!["system.root.name".into()],
         }],
         properties: Vec::new(),
     }
@@ -137,17 +137,19 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
 fn creation_accepts_inherited_node_content_as_a_source_binding() -> Result<(), String> {
     let defs = schema()?;
     let mut draft = signature("demo.other");
-    draft.properties.push(field(".", "node.content"));
+    draft.properties.push(field(".", "system.node.content"));
     defs.resolve_creation(&mut draft)?;
     assert_eq!(draft.properties.len(), 1);
     assert!(!draft.properties[0].stored);
     assert!(!draft.properties[0].required);
     let mut supplied = signature("demo.other");
-    supplied.nodes[0].supplied.push("node.content".into());
+    supplied.nodes[0]
+        .supplied
+        .push("system.node.content".into());
     defs.resolve_creation(&mut supplied)?;
     assert!(supplied.properties.is_empty());
-    let mut non_node = signature("property");
-    non_node.properties.push(field(".", "node.content"));
+    let mut non_node = signature("system.property");
+    non_node.properties.push(field(".", "system.node.content"));
     assert!(defs.resolve_creation(&mut non_node).is_err());
     Ok(())
 }
@@ -169,13 +171,14 @@ fn recursively_resolves_a_fixed_child_and_its_required_application() -> Result<(
         ["slot"]
     );
     assert!(
-        defs.property_definition("root.name")
+        defs.property_definition("system.root.name")
             .is_some_and(|p| p.required)
     );
-    assert!(
-        defs.inspect_tag("property")
-            .is_some_and(|tag| tag.properties.iter().any(|p| p == "property.required"))
-    );
+    assert!(defs.inspect_tag("system.property").is_some_and(|tag| {
+        tag.properties
+            .iter()
+            .any(|p| p == "system.property.required")
+    }));
     let mut part = signature("demo.part");
     defs.resolve_creation(&mut part)?;
     assert_eq!(part.properties.len(), 1);
@@ -213,7 +216,10 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
         node_type: "demo.part".into(),
         supplied: Vec::new(),
     });
-    draft.properties = vec![field(".", "root.name"), field("variable", "root.name")];
+    draft.properties = vec![
+        field(".", "system.root.name"),
+        field("variable", "system.root.name"),
+    ];
     defs.resolve_creation(&mut draft)?;
     assert!(draft.properties.iter().all(|field| field.required));
     assert!(draft.properties[2].stored);
@@ -227,8 +233,8 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
         ])
     );
     for (owner, key) in [
-        ("missing", "root.name"),
-        ("variable", "root.name"),
+        ("missing", "system.root.name"),
+        ("variable", "system.root.name"),
         (".", "review.priority"),
         (".", "missing.property"),
     ] {
@@ -240,7 +246,7 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
     wrong.nodes.push(DraftNode {
         owner: "slot".into(),
         node_type: "demo.other".into(),
-        supplied: vec!["root.name".into()],
+        supplied: vec!["system.root.name".into()],
     });
     assert!(defs.resolve_creation(&mut wrong).is_err());
     Ok(())
@@ -344,7 +350,7 @@ tag-extensions:
     draft.nodes.push(DraftNode {
         owner: "slot".into(),
         node_type: "demo.part".into(),
-        supplied: vec!["root.name".into()],
+        supplied: vec!["system.root.name".into()],
     });
     defs.resolve_creation(&mut draft)?;
     assert!(draft.properties.is_empty());
@@ -397,7 +403,7 @@ fn stored_requirements_respect_each_owner_and_never_replace_a_native_binding() -
     draft.nodes.push(DraftNode {
         owner: "nested".into(),
         node_type: "demo.part".into(),
-        supplied: vec!["root.name".into()],
+        supplied: vec!["system.root.name".into()],
     });
     defs.resolve_creation(&mut draft)?;
     assert_eq!(
@@ -424,7 +430,7 @@ fn stored_requirements_respect_each_owner_and_never_replace_a_native_binding() -
     assert!(
         defs.resolve_creation(&mut unbound)
             .expect_err("missing native name")
-            .contains("root.name")
+            .contains("system.root.name")
     );
     for spoof in [false, true] {
         let mut invalid = signature("demo.part");
@@ -440,7 +446,7 @@ fn stored_requirements_respect_each_owner_and_never_replace_a_native_binding() -
 
 #[test]
 fn tag_applications_accept_only_assignable_custom_tags() {
-    for target in ["root", "demo.part", "unknown"] {
+    for target in ["system.root", "demo.part", "unknown"] {
         let config = format!(
             "schema: 1\nformats: {{demo: {{}}}}\ntag-extensions:\n  demo.part: {{tags: [{{tag: {target}, required: false}}]}}"
         );
@@ -536,19 +542,19 @@ fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_cre
     let unrestricted = defs
         .property_definition("review.any")
         .expect("unrestricted tag");
-    for name in ["root", "demo.other", "review"] {
+    for name in ["system.root", "demo.other", "review"] {
         assert!(unrestricted.parse(name).is_some());
     }
     assert!(unrestricted.parse("missing").is_none());
     let assignment: Fields = [
         ("tags".into(), FieldValue::Texts(vec!["review".into()])),
         ("review.priority".into(), FieldValue::Text("review".into())),
-        ("review.any".into(), FieldValue::Text("root".into())),
+        ("review.any".into(), FieldValue::Text("system.root".into())),
     ]
     .into();
     for (key, value, accepted) in [
         ("review.priority", "demo.other", true),
-        ("review.priority", "root", false),
+        ("review.priority", "system.root", false),
         ("review.any", "demo.part", true),
         ("review.any", "demo.unknown", false),
     ] {
@@ -572,7 +578,7 @@ fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_cre
     for (tag, accepted) in [
         ("review", true),
         ("demo.other", true),
-        ("root", false),
+        ("system.root", false),
         ("demo.unknown", false),
     ] {
         let bindings = part.bind_positional(&[tag.into()])?;
@@ -616,7 +622,7 @@ tag-extensions:
     let scanned = definitions.scanned_creation_fields(
         "demo.part",
         ".",
-        |key| (key == "root.name").then_some("parse"),
+        |key| (key == "system.root.name").then_some("parse"),
         |key| (key == "review.priority").then_some("3"),
     )?;
     assert_eq!(scanned[0].default_value.as_deref(), Some("3"));

@@ -163,7 +163,7 @@ after approval.
 #### Scenario: Create a function and set its return type
 
 - **WHEN** the agent previews creation on an eligible impl with the `rust.fn` tag as its `child-type` argument
-- **THEN** preview requests the function's `root.name` with its identifier constraint
+- **THEN** preview requests the function's `system.root.name` with its identifier constraint
 - **WHEN** the reader approves a plan supplying `reset` for that property and `set-property` with
   `["return-type", "u32"]` on the first step's result
 - **THEN** the host applies those exact requests in order and sync shows the new function's return type
@@ -240,3 +240,26 @@ that exact placement at the reviewed revision and return the moved node's result
 - **WHEN** another reader swaps two byte-identical checklist items with distinct saved deadlines after a plan was
   reviewed
 - **THEN** the host rejects the stale approval even though the source bytes still match
+
+### Requirement: Propose creation of a project tag
+
+The hosted agent SHALL be able to discover the available tag types and propose creation of a project tag through the
+host. Preview SHALL use the same name checks, type default, eligible types and required properties as the reader's
+creation draft. The review SHALL identify the project tag, chosen type and supplied values. Only approval of that exact
+step SHALL authorize the host to save it in the open project.
+
+#### Scenario: Approve creation without a node assignment
+
+- **GIVEN** `#issue` declares required `severity`
+- **WHEN** an agent previews creation of `#bug` with type `#issue`
+- **THEN** the host requests the missing severity and the reader can review the completed values before any write
+- **WHEN** the reader approves
+- **THEN** the new tag appears in the Project group after reopening, ready for assignment, and the originating node
+  keeps its current tags
+
+#### Scenario: Reject a stale or cancelled creation
+
+- **WHEN** the reader dismisses a proposal to create a tag with default type `#system.tag`
+- **THEN** no tag is created
+- **WHEN** another reader takes the proposed name or changes the type's requirements after preview and before execution
+- **THEN** execution rejects the stale step, reports why, and preserves the other reader's change

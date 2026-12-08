@@ -2,8 +2,7 @@
 
 use std::cell::RefCell;
 
-use ardent_core::properties::{DeclarationField, EditKind, Property};
-use ardent_core::theme::Rgb;
+use ardent_core::properties::{EditKind, Property};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -84,7 +83,7 @@ pub(super) fn draw(
                 | EditKind::TagField { .. },
             ) => Color::LightBlue,
             _ => match inspection.map(|entry| &entry.subject) {
-                Some(InspectionSubject::Property(_) | InspectionSubject::Reference(_)) => {
+                Some(InspectionSubject::Property { .. } | InspectionSubject::Reference(_)) => {
                     Color::Yellow
                 }
                 Some(InspectionSubject::Tag(_) | InspectionSubject::Child { .. }) => {
@@ -103,7 +102,7 @@ pub(super) fn draw(
                 | InspectionSubject::Action { .. }
                 | InspectionSubject::Argument(_)
                 | InspectionSubject::Reference(_) => "",
-                InspectionSubject::Property(_) => "⁘",
+                InspectionSubject::Property { .. } => "⁘",
                 InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
             };
             let style = title
@@ -132,9 +131,9 @@ pub(super) fn draw(
             controls::RowActions {
                 list: open.list_controls(&rows, selected),
                 can_add_property: open.can_add_property(cursor),
-                can_delete_property: rows
-                    .get(selected)
-                    .is_some_and(|row| row.owned_property_key(&open.document).is_some()),
+                can_delete_property: rows.get(selected).is_some_and(|row| {
+                    row.deletable_property(&open.document, inspection).is_some()
+                }),
                 can_edit_action: rows
                     .get(selected)
                     .is_some_and(|row| row.action_enabled_node().is_some()),
@@ -146,22 +145,19 @@ pub(super) fn draw(
     let inset = u16::from(body.width > 1);
     let mut list = Rect::new(body.x, body.y, body.width - inset, body.height);
     let mut paging = Paging::default();
-    if let Some(row) = rows.get(selected)
-        && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
-        && list.height > 2
+    if list.height > 2
+        && let Some(row) = rows.get(selected)
+        && let Some((color, label)) = row.color_preview(
+            &open.document,
+            cursor.draft.as_ref().map(|draft| draft.text.as_str()),
+        )
     {
-        let text = cursor
-            .draft
-            .as_ref()
-            .map_or(&row.property.value, |draft| &draft.text);
-        if let Ok(color) = Rgb::try_from(text.clone()) {
-            list.height -= 1;
-            let sample = Line::from(vec![
-                Span::raw("Preview "),
-                Span::styled(format!("■ #{}", printable(owner)), super::rgb(&color)),
-            ]);
-            frame.render_widget(sample, Rect::new(list.x, list.bottom(), list.width, 1));
-        }
+        list.height -= 1;
+        let sample = Line::from(vec![
+            Span::raw("Preview "),
+            Span::styled(format!("■ {}", printable(&label)), super::rgb(&color)),
+        ]);
+        frame.render_widget(sample, Rect::new(list.x, list.bottom(), list.width, 1));
     }
     let height = usize::from(list.height);
     let start = (selected + 1).saturating_sub(height);
@@ -188,7 +184,7 @@ pub(super) fn draw(
                 }
                 let draft = cursor.draft.as_ref().filter(|draft| {
                     index == selected
-                        && draft.delete_confirmation().is_none()
+                        && draft.confirmation_question().is_none()
                         && (!matches!(draft.kind(), EditKind::ActionEnabled { .. })
                             || row.action_enabled_node().is_some())
                 });
@@ -276,6 +272,7 @@ pub(super) fn draw(
                 column,
                 choices,
                 &open.document.orphaned_references,
+                browser.dropdown_visible_rows,
             );
         }
     }
@@ -399,6 +396,7 @@ mod tests {
                 0,
                 &ValueChoices::from_values(ValueType::String, vec![], ""),
                 &Default::default(),
+                7,
             )
         })?;
         let cells = terminal.backend().buffer().content();
@@ -418,6 +416,7 @@ mod tests {
                 0,
                 &ValueChoices::from_values(ValueType::String, choices.to_vec(), "(empty)"),
                 &Default::default(),
+                7,
             )
         })?;
         let text: String = terminal
@@ -461,6 +460,7 @@ mod tests {
                         &choices[selected],
                     ),
                     &Default::default(),
+                    7,
                 )
             })?;
             let buffer = terminal.backend().buffer();
@@ -679,7 +679,7 @@ mod tests {
             value: "very-long-format-tag".repeat(12),
             inline: false,
         };
-        let key = Some("root.type");
+        let key = Some("system.root.type");
         let (_, page) = value.page(
             "▸ ",
             &display_property(&property, key),
@@ -703,8 +703,8 @@ mod tests {
                 .get_mut(&1)
                 .expect("node");
             fields[0].name = "type".into();
-            fields[0].value = "action".into();
-            doc.declarations.insert((1, 0), "root.type".into());
+            fields[0].value = "system.action".into();
+            doc.declarations.insert((1, 0), "system.root.type".into());
             Ok(doc)
         };
         let mut browser = Browser::new(files(None));
@@ -714,14 +714,14 @@ mod tests {
             press(&mut browser, key);
         }
         let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
-        assert!(screen(&browser).contains("#action properties"));
-        assert!(screen(&browser).contains("type: #tag"));
+        assert!(screen(&browser).contains("#system.action properties"));
+        assert!(screen(&browser).contains("type: #system.tag"));
         assert!(!screen(&browser).contains("properties:"));
-        browser.select_inspector_path(&["root.type"], &load);
+        browser.select_inspector_path(&["system.root.type"], &load);
         press(&mut browser, Char('p'));
         let display = screen(&browser);
         assert!(
-            display.contains("⁘root.type properties") && display.contains("value-type: Tag"),
+            display.contains("⁘system.root.type properties") && display.contains("value-type: Tag"),
             "{display}"
         );
     }
@@ -912,8 +912,8 @@ mod tests {
                 .expect("node");
             let hidden_index = usize::from(collision.get());
             doc.declarations
-                .insert((1, hidden_index), "root.description".into());
-            doc.declarations.insert((1, 2), "root.name".into());
+                .insert((1, hidden_index), "system.root.description".into());
+            doc.declarations.insert((1, 2), "system.root.name".into());
             let checked = &mut rows[1];
             if collision.get() {
                 checked.name = "checkbox.checked".into();

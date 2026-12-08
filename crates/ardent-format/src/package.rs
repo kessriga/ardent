@@ -117,6 +117,9 @@ impl Manifest {
         check_manifest_name(path, name, directory_name)?;
         config::check_plugin_name(manifest.namespace())
             .map_err(|error| invalid(path, format!("invalid plugin namespace: {error}")))?;
+        if manifest.namespace() == "system" {
+            return Err(invalid(path, "the system namespace belongs to Ardent"));
+        }
         if let Self::View { tags, .. } = &manifest {
             view_tags::validate(tags).map_err(|message| invalid(path, message))?;
         }
@@ -1111,6 +1114,7 @@ mod tests {
 
         for declarations in [
             "namespace: demo.task",
+            "namespace: system",
             "tags: {demo.task: {}}",
             "tags: {task: {applies-to: [checkbox]}}",
             "tags: {task: {applies-to: [demo.checkbox.flag]}}",

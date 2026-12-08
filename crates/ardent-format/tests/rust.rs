@@ -29,7 +29,7 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
         .find(|s| s.child_type == "rust.fn")
         .ok_or("missing signature")?;
     assert_eq!(signature.child_type, "rust.fn");
-    assert_eq!(signature.properties[0].declaration, "root.name");
+    assert_eq!(signature.properties[0].declaration, "system.root.name");
     assert!(signature.properties[0].required);
     assert_eq!(
         signature.properties[0].description.as_deref(),
@@ -76,7 +76,10 @@ fn a_created_field_exposes_its_writable_declared_type() -> Result<(), Box<dyn Er
             .iter()
             .map(|a| (a.declaration.as_str(), a.required))
             .collect::<Vec<_>>(),
-        [("root.name", true), ("rust.field.declared-type", true)]
+        [
+            ("system.root.name", true),
+            ("rust.field.declared-type", true)
+        ]
     );
     let (offset, insert) =
         rust.prepare_create(&bytes, 1, "rust.field", &["count".into(), "u32".into()])?;
@@ -165,7 +168,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
         assert!(
             !editable
                 .get(&index)
-                .is_some_and(|keys| keys.iter().any(|key| key == "root.name")),
+                .is_some_and(|keys| keys.iter().any(|key| key == "system.root.name")),
             "fixed child {} offers a name edit",
             node.path
         );
@@ -188,7 +191,7 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
         .iter()
         .position(|node| node.label == "fn observe")
         .ok_or("missing trait method")?;
-    let (range, bytes) = rust.prepare_property(method, index, "root.name", "record")?;
+    let (range, bytes) = rust.prepare_property(method, index, "system.root.name", "record")?;
     assert_eq!(&method[range.clone()], b"observe");
     let mut renamed = method.to_vec();
     renamed.splice(range, bytes);
@@ -211,21 +214,21 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     {
         let editable_name = editable
             .get(&index)
-            .is_some_and(|keys| keys.iter().any(|key| key == "root.name"));
+            .is_some_and(|keys| keys.iter().any(|key| key == "system.root.name"));
         assert_eq!(editable_name, outline.nodes[index].label == "value");
         if editable_name {
             let edit = rust
                 .property_edits(source, index)?
                 .into_iter()
-                .find(|e| e.property == "root.name")
+                .find(|e| e.property == "system.root.name")
                 .ok_or("missing name range")?;
             assert_eq!(&source[edit.range.clone()], b"value");
             assert_eq!(
-                rust.prepare_property(source, index, "root.name", "r#match")?,
+                rust.prepare_property(source, index, "system.root.name", "r#match")?,
                 (edit.range, b"r#match".to_vec())
             );
             assert!(
-                rust.prepare_property(source, index, "root.name", "mut value")
+                rust.prepare_property(source, index, "system.root.name", "mut value")
                     .is_err()
             );
         }

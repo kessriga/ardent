@@ -42,7 +42,7 @@ impl Tags {
             let mut repeated = BTreeSet::new();
             for key in members.get(&node).into_iter().flatten() {
                 // An absent built-in content value must not qualify a legacy format row.
-                if key != "node.content"
+                if key != "system.node.content"
                     && let Some((_, name)) = key.rsplit_once('.')
                     && !names.insert(name)
                 {
@@ -140,9 +140,11 @@ impl Runtime {
                         .enumerate()
                         .map(|(i, n)| (i, n.kind.as_str())),
                 )?;
-                if let Some(content) = TagDefinitions::default().property_definition("node.content")
+                if let Some(content) =
+                    TagDefinitions::default().property_definition("system.node.content")
                 {
-                    rows.definitions.insert("node.content".into(), content);
+                    rows.definitions
+                        .insert("system.node.content".into(), content);
                 }
             }
             return Ok(rows);
@@ -168,8 +170,10 @@ impl Runtime {
             let mut definitions = self
                 .descriptions(names, &registry)?
                 .properties(format, &tags.declarations)?;
-            if let Some(content) = TagDefinitions::default().property_definition("node.content") {
-                definitions.insert("node.content".into(), content);
+            if let Some(content) =
+                TagDefinitions::default().property_definition("system.node.content")
+            {
+                definitions.insert("system.node.content".into(), content);
             }
             definitions
         } else {
@@ -333,10 +337,7 @@ impl<'a> Registry<'a> {
         let mut children = BTreeMap::<&str, Vec<&str>>::new();
         for decl in declarations {
             let name = decl.name.as_str();
-            if !segment(name)
-                || matches!(name, "root" | "tag")
-                || registry.members.contains_key(name)
-            {
+            if !segment(name) || registry.members.contains_key(name) {
                 return Err(RuntimeError::Invalid(
                     "invalid or duplicate format tag declaration",
                 ));
@@ -358,8 +359,8 @@ impl<'a> Registry<'a> {
             if tags.len() != decl.tags.len() {
                 return Err(RuntimeError::Invalid("duplicate contributing format tag"));
             }
-            let node = tags.remove("#node");
-            if tags.remove("#tag") {
+            let node = tags.remove("#system.node");
+            if tags.remove("#system.tag") {
                 if node || name == "file" {
                     return Err(RuntimeError::Invalid("incompatible format prototype"));
                 }
@@ -430,7 +431,7 @@ impl<'a> Registry<'a> {
         else {
             return Ok(None);
         };
-        if matches!(key, "root.name" | "node.content") {
+        if matches!(key, "system.root.name" | "system.node.content") {
             return Ok(Some(Core::String));
         }
         let Some((owner, name)) = key
@@ -491,7 +492,7 @@ impl<'a> Registry<'a> {
     ) -> Result<Vec<String>, RuntimeError> {
         let mut keys = Vec::new();
         if !self.mixins.contains(tag) {
-            keys.push("node.content".to_owned());
+            keys.push("system.node.content".to_owned());
         }
         self.visit_tags(tag, budget, |owner, budget| {
             for member in self
@@ -534,9 +535,6 @@ impl<'a> Registry<'a> {
     }
 
     fn includes(&self, tag: &str, owner: &str, work: &mut usize) -> Result<bool, RuntimeError> {
-        if owner == "root" {
-            return Ok(true);
-        }
         let mut pending = vec![tag];
         let mut seen = BTreeSet::new();
         while let Some(current) = pending.pop() {
@@ -603,12 +601,15 @@ fn validate(
                 .get(field.owner.as_str())
                 .and_then(|m| m.get(field.name.as_str()));
             let (owner, (kind, inline)) = match (field.owner.as_str(), field.name.as_str(), local) {
-                ("root", "name", _) => (FieldOwner::Builtin("root.name"), (ValueType::Text, false)),
+                ("system.root", "name", _) => (
+                    FieldOwner::Builtin("system.root.name"),
+                    (ValueType::Text, false),
+                ),
                 (name, _, Some(member)) if registry.includes(&group.tag, name, &mut work)? => {
                     (FieldOwner::Format(field.owner.clone()), *member)
                 }
-                ("node", "content", _) => (
-                    FieldOwner::Builtin("node.content"),
+                ("system.node", "content", _) => (
+                    FieldOwner::Builtin("system.node.content"),
                     (ValueType::Text, false),
                 ),
                 _ => {
@@ -673,24 +674,28 @@ mod tests {
         use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 
         let declarations = [
-            decl("base", &[], true),
-            decl("derived", &["base"], true),
-            decl("other", &[], true),
+            decl("tag", &[], true),
+            decl("derived", &["tag"], true),
+            decl("root", &[], true),
         ];
         let registry = Registry::new(&declarations)?;
         let mut budget = MAX_SOURCE_BYTES;
         let mut select =
             |tag, key: &str| registry.primary_property("demo", tag, key.into(), &mut budget);
-        for key in ["root.name", "demo.base.priority", "demo.derived.priority"] {
+        for key in [
+            "system.root.name",
+            "demo.tag.priority",
+            "demo.derived.priority",
+        ] {
             assert_eq!(
                 select("derived", key)?.action,
                 PrimaryAction::SetProperty(key.into())
             );
         }
-        for key in ["priority", "demo.other.priority", "demo.base.missing"] {
+        for key in ["priority", "demo.root.priority", "demo.base.missing"] {
             assert!(select("derived", key).is_err());
         }
-        assert!(select("absent", "root.name").is_err());
+        assert!(select("absent", "system.root.name").is_err());
         let mut tags = [("demo.derived".into(), FormatTag::default())].into();
         let body = NodeEditDeclaration {
             action: PrimaryAction::SetContents,
@@ -701,7 +706,7 @@ mod tests {
             node_edits::install_primary_edit(
                 &mut tags,
                 "demo.derived",
-                select("derived", "demo.base.priority")?
+                select("derived", "demo.tag.priority")?
             )
             .is_err()
         );
@@ -713,7 +718,7 @@ mod tests {
     fn primary_edits_from_either_interface_require_a_structural_type() -> Result<(), RuntimeError> {
         use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 
-        let declarations = [decl("mixin", &["#tag"], true)];
+        let declarations = [decl("mixin", &["#system.tag"], true)];
         let registry = Registry::new(&declarations)?;
         let key = "demo.mixin.priority";
         let mixin = FormatTag {
@@ -731,7 +736,7 @@ mod tests {
                 editor: ArgumentEditor::Multiline,
             },
             NodeEditDeclaration {
-                action: PrimaryAction::SetProperty("root.name".into()),
+                action: PrimaryAction::SetProperty("system.root.name".into()),
                 editor: ArgumentEditor::SingleLine,
             },
             primary_property,
@@ -772,8 +777,8 @@ mod tests {
     fn wire_prototypes_preserve_contributors_and_restrict_content_to_nodes()
     -> Result<(), RuntimeError> {
         let declarations = [
-            decl("scope", &["#tag"], true),
-            decl("concrete", &["#node", "scope"], false),
+            decl("scope", &["#system.tag"], true),
+            decl("concrete", &["#system.node", "scope"], false),
             decl("legacy", &[], false),
         ];
         let registry = Registry::new(&declarations)?;
@@ -784,13 +789,13 @@ mod tests {
             assert!(
                 registry
                     .member_keys("demo", tag, &mut budget)?
-                    .contains(&"node.content".into())
+                    .contains(&"system.node.content".into())
             );
             assert_eq!(
                 registry.draft_property(
                     "demo",
                     &format!("demo.{tag}"),
-                    "node.content",
+                    "system.node.content",
                     &mut budget
                 )?,
                 Some(CoreType::String)
@@ -798,29 +803,34 @@ mod tests {
         }
         assert!(
             registry
-                .draft_property("demo", "demo.scope", "node.content", &mut budget)?
+                .draft_property("demo", "demo.scope", "system.node.content", &mut budget)?
                 .is_none()
         );
         assert!(
             registry
-                .primary_property("demo", "scope", "node.content".into(), &mut budget)
+                .primary_property("demo", "scope", "system.node.content".into(), &mut budget)
                 .is_err()
         );
         assert!(
             registry
-                .primary_property("demo", "concrete", "node.content".into(), &mut budget)
+                .primary_property(
+                    "demo",
+                    "concrete",
+                    "system.node.content".into(),
+                    &mut budget
+                )
                 .is_ok()
         );
         for invalid in [
-            vec![decl("x", &["#node", "#tag"], false)],
-            vec![decl("x", &["#node", "#node"], false)],
-            vec![decl("x", &["#tag", "#tag"], false)],
-            vec![decl("file", &["#tag"], false)],
+            vec![decl("x", &["#system.node", "#system.tag"], false)],
+            vec![decl("x", &["#system.node", "#system.node"], false)],
+            vec![decl("x", &["#system.tag", "#system.tag"], false)],
+            vec![decl("file", &["#system.tag"], false)],
             vec![
-                decl("x", &["#tag", "n"], false),
-                decl("n", &["#node"], false),
+                decl("x", &["#system.tag", "n"], false),
+                decl("n", &["#system.node"], false),
             ],
-            vec![decl("x", &["#node", "unknown"], false)],
+            vec![decl("x", &["#system.node", "unknown"], false)],
         ] {
             assert!(Registry::new(&invalid).is_err());
         }
@@ -839,31 +849,39 @@ mod tests {
         let declarations = [
             local,
             decl("old", &["node"], false),
-            decl("new", &["#node"], false),
-            decl("scope", &["#tag"], false),
+            decl("new", &["#system.node"], false),
+            decl("scope", &["#system.tag"], false),
         ];
-        let content = |tag: &str, data| Group {
+        let content = |tag: &str, owner: &str, data| Group {
             node: 0,
             tag: tag.into(),
             fields: vec![Field {
-                owner: "node".into(),
+                owner: owner.into(),
                 name: "content".into(),
                 data,
             }],
         };
         let builtin = validate(
             &declarations,
-            vec![content("new", Value::Text("body".into()))],
+            vec![content("new", "system.node", Value::Text("body".into()))],
             2,
         )?;
-        assert_eq!(builtin.owners[&(1, 0)], FieldOwner::Builtin("node.content"));
+        assert_eq!(
+            builtin.owners[&(1, 0)],
+            FieldOwner::Builtin("system.node.content")
+        );
         assert!(!builtin.rows[&1][0].inline);
-        let legacy = validate(&declarations, vec![content("old", Value::Integer(3))], 2)?;
+        let legacy = validate(
+            &declarations,
+            vec![content("old", "node", Value::Integer(3))],
+            2,
+        )?;
         assert_eq!(legacy.owners[&(1, 0)], FieldOwner::Format("node".into()));
         assert!(legacy.rows[&1][0].inline);
         for invalid in [
-            content("new", Value::Integer(1)),
-            content("scope", Value::Text("body".into())),
+            content("new", "system.node", Value::Integer(1)),
+            content("new", "node", Value::Text("body".into())),
+            content("scope", "system.node", Value::Text("body".into())),
         ] {
             assert!(validate(&declarations, vec![invalid], 2).is_err());
         }
@@ -886,11 +904,11 @@ mod tests {
         let registry = Registry::new(&declarations)?;
         for (tag, owners, expected) in [
             ("note", vec!["note"], vec!["content"]),
-            ("note", vec!["node"], vec!["content"]),
+            ("note", vec!["system.node"], vec!["content"]),
             (
                 "note",
-                vec!["note", "node"],
-                vec!["demo.note.content", "node.content"],
+                vec!["note", "system.node"],
+                vec!["demo.note.content", "system.node.content"],
             ),
             ("nested", vec!["note"], vec!["demo.note.content"]),
         ] {
@@ -915,8 +933,8 @@ mod tests {
                 expected
             );
             for (index, row) in rows.iter().enumerate() {
-                let key = if row.value == "node" {
-                    "node.content"
+                let key = if row.value == "system.node" {
+                    "system.node.content"
                 } else {
                     "demo.note.content"
                 };
@@ -948,7 +966,7 @@ mod tests {
         assert_eq!(
             rows[&2],
             [
-                "node.content",
+                "system.node.content",
                 "demo.shared.priority",
                 "demo.right.zulu",
                 "demo.right.priority",
@@ -996,7 +1014,10 @@ mod tests {
         assert_eq!(rows[&3][0].value, "true");
         assert_eq!(rows[&4][0].value, "false");
         assert_eq!(rows[&6][0].value, "2");
-        assert_eq!(members[&3], ["node.content", "markdown.checkbox.checked"]);
+        assert_eq!(
+            members[&3],
+            ["system.node.content", "markdown.checkbox.checked"]
+        );
         assert!(definitions["markdown.checkbox.checked"].required);
         assert_eq!(definitions["markdown.heading.level"].value_type, "Integer");
         assert!(!definitions["markdown.heading.level"].inline);
@@ -1012,9 +1033,9 @@ mod tests {
             Some("Whether the task marker is checked.")
         );
         assert_eq!(declarations[&(3, 0)], "markdown.checkbox.checked");
-        assert_eq!(declarations[&(3, 1)], "node.content");
+        assert_eq!(declarations[&(3, 1)], "system.node.content");
         assert_eq!(rows[&3][1].value, "Done");
-        assert_eq!(definitions["node.content"].value_type, "String");
+        assert_eq!(definitions["system.node.content"].value_type, "String");
         outline.nodes[3].type_tag = "markdown.item".into();
         assert!(
             runtime
@@ -1057,12 +1078,15 @@ mod tests {
         assert_eq!(
             rows.members[&1],
             [
-                "node.content",
+                "system.node.content",
                 "rust.vis-item.visibility",
                 "rust.fn.return-type"
             ]
         );
-        assert_eq!(rows.declarations, [((1, 0), "root.name".to_owned())].into());
+        assert_eq!(
+            rows.declarations,
+            [((1, 0), "system.root.name".to_owned())].into()
+        );
         assert_eq!(rows.properties[&1][0].value, "private");
         let schema = runtime.tag_definitions(TagNamespace {
             package: "rust",

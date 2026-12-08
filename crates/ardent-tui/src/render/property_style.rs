@@ -40,10 +40,13 @@ pub(super) fn display_property<'a>(
     declaration: Option<&str>,
 ) -> Cow<'a, Property> {
     let mut display = Cow::Borrowed(property);
-    if declaration == Some("root.type") && !property.name.is_empty() && !property.value.is_empty() {
+    if declaration == Some("system.root.type")
+        && !property.name.is_empty()
+        && !property.value.is_empty()
+    {
         display.to_mut().value.insert(0, '#');
     }
-    if declaration == Some("root.tags") && !property.name.is_empty() {
+    if declaration == Some("system.root.tags") && !property.name.is_empty() {
         display.to_mut().value = list_label(property.value.split_whitespace());
     }
     display

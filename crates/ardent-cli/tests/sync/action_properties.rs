@@ -19,7 +19,7 @@ entries:
 - anchor: {path: 'local.rs#fn checked', fingerprint: '0000000000000000', status: confirmed}
   fields: {tags: [review]}
 - anchor: {path: 'local.rs#fn checked/comment', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}
-  fields: {disabled-actions: [set-property root.name]}
+  fields: {disabled-actions: [set-property system.root.name]}
 ",
     )?;
     project.sync()?.assert_success();
@@ -78,7 +78,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     let pending: serde_json::Value = serde_json::from_slice(&pending.stdout)?;
     assert_eq!(pending["status"], "outstanding");
     let name = &pending["properties"][0];
-    assert_eq!(name["declaration"], "root.name");
+    assert_eq!(name["declaration"], "system.root.name");
     let scope = pending["scope"].as_str().expect("scope");
     let binding = serde_json::json!({"owner":name["owner"],"declaration":name["declaration"],"value":"reset"}).to_string();
     let ready = action(&[
@@ -382,7 +382,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         ),
         (
             "engine.rs#impl Engine/fn reset/params/n",
-            "set-property root.name",
+            "set-property system.root.name",
             &["set-property", "name", "unexpected"],
         ),
         (

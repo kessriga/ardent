@@ -132,7 +132,7 @@ tag-definitions:
     children: [note, reminder]
     properties: {priority: number}
     child-defaults:
-      note: &base {root.description: "initial", root.show-when-empty: false}
+      note: &base {system.root.description: "initial", system.root.show-when-empty: false}
       reminder: {<<: *base, review.priority: 3}
 "##;
 
@@ -164,11 +164,11 @@ tag-definitions:
     fn resetting_a_named_default_saves_a_local_empty_and_preserves_a_restriction() -> io::Result<()>
     {
         let config = CONFIG.replace("priority: number", "priority: {value-type: number, allowed-values: [3]}, choice: tag, other: reference")
-            .replace("root.description: \"initial\"", "review.choice: review, review.other: '@[a.md]', root.description: \"initial\"");
+            .replace("system.root.description: \"initial\"", "review.choice: review, review.other: '@[a.md]', system.root.description: \"initial\"");
         let defs = Config::browse_settings(&config)
             .map_err(io::Error::other)?
             .tag_definitions;
-        for key in ["root.description", "review.choice", "review.other"] {
+        for key in ["system.root.description", "review.choice", "review.other"] {
             let mut field = target(&config, "reminder", key)?;
             field.kind = EditKind::UnsetValue {
                 declaration: key.into(),
@@ -221,16 +221,16 @@ tag-definitions:
         fs::create_dir(&dir)?;
         let config = dir.join(config::FILE_NAME);
         fs::write(&config, CONFIG)?;
-        let edit = target(CONFIG, "note", "root.description")?;
+        let edit = target(CONFIG, "note", "system.root.description")?;
         let session = sync::Project::new(root);
         views::save_edit(&session, &edit, "current", &|| true)?;
         let saved = fs::read_to_string(config)?;
         assert_eq!(
-            target(&saved, "note", "root.description")?.original,
+            target(&saved, "note", "system.root.description")?.original,
             "current"
         );
         assert_eq!(
-            target(&saved, "reminder", "root.description")?.original,
+            target(&saved, "reminder", "system.root.description")?.original,
             "initial"
         );
         Ok(())
@@ -257,33 +257,33 @@ tag-definitions:
         assert!(local_clear.contains("<<: *base"));
         assert!(target(&local_clear, "reminder", "review.priority").is_err());
         assert!(definition_edit::edit(&local_clear, &numeric, "2", &definitions).is_err());
-        let clear = target(&updated, "reminder", "root.show-when-empty")?;
+        let clear = target(&updated, "reminder", "system.root.show-when-empty")?;
         let cleared = definition_edit::edit(&updated, &clear, "", &definitions)?;
-        let inherited = target(&cleared, "reminder", "root.show-when-empty")?;
+        let inherited = target(&cleared, "reminder", "system.root.show-when-empty")?;
         assert_eq!(inherited.original, "true");
         let changed_root =
-            format!("{cleared}\ntag-extensions: {{root: {{show-when-empty: false}}}}");
+            format!("{cleared}\ntag-extensions: {{system.root: {{show-when-empty: false}}}}");
         assert_eq!(
-            target(&changed_root, "reminder", "root.show-when-empty")?.original,
+            target(&changed_root, "reminder", "system.root.show-when-empty")?.original,
             "false"
         );
         assert!(definition_edit::edit(&changed_root, &inherited, "true", &definitions).is_err());
         assert_eq!(
-            target(&cleared, "note", "root.show-when-empty")?.original,
+            target(&cleared, "note", "system.root.show-when-empty")?.original,
             "false"
         );
         assert_eq!(
-            target(&cleared, "reminder", "root.description")?.original,
+            target(&cleared, "reminder", "system.root.description")?.original,
             "initial"
         );
         assert_eq!(
             target(&cleared, "reminder", "review.priority")?.original,
             "1.25"
         );
-        let text = target(&cleared, "reminder", "root.description")?;
+        let text = target(&cleared, "reminder", "system.root.description")?;
         let edited = definition_edit::edit(&cleared, &text, "true", &definitions)?;
         assert_eq!(
-            target(&edited, "reminder", "root.description")?.original,
+            target(&edited, "reminder", "system.root.description")?.original,
             "true"
         );
         Ok(())

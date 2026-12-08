@@ -766,7 +766,7 @@ preceding selection without a breadcrumb on screen.
 #### Scenario: Follow a property through two levels
 
 - **WHEN** a reader inspects the type of a Rust function and then its tag definition
-- **THEN** the respective titles are `⁘root.type properties` and `#rust.fn properties`
+- **THEN** the respective titles are `⁘system.root.type properties` and `#rust.fn properties`
 - **AND** returning restores the previous selection and folds
 
 ### Requirement: Omit empty rows from outline navigation
@@ -798,7 +798,7 @@ individual tag entries SHALL display `#` before the tag name. Each entry SHALL s
 - **WHEN** a reader unfolds `type: #rust.fn` on a public function and on a private function
 - **THEN** both show the same Rust function tag definition, including its action grants and declared children
 - **AND** pressing `t` on either type row opens that same definition
-- **AND** pressing `p` on the type row opens the declaration of `root.type`
+- **AND** pressing `p` on the type row opens the declaration of `system.root.type`
 
 #### Scenario: Follow an applied tag
 
@@ -809,10 +809,10 @@ individual tag entries SHALL display `#` before the tag name. Each entry SHALL s
 
 ### Requirement: Inspect children contributed by a node’s tags
 
-The `tag.children` property SHALL list the fixed children declared by a type or tag, including hidden children. Pressing
-`p` on the list SHALL open its declaration. Pressing `p` on a child SHALL open its defaults in a tag definition or its
-own properties on a concrete node. Esc SHALL return to that child in the list. Inspection SHALL preserve the outline
-selection and source preview.
+The `system.tag.children` property SHALL list the fixed children declared by a type or tag, including hidden children.
+Pressing `p` on the list SHALL open its declaration. Pressing `p` on a child SHALL open its defaults in a tag definition
+or its own properties on a concrete node. Esc SHALL return to that child in the list. Inspection SHALL preserve the
+outline selection and source preview.
 
 #### Scenario: Inspect an omitted Rust clause
 
@@ -823,7 +823,7 @@ selection and source preview.
 #### Scenario: Inspect a project contribution
 
 - **WHEN** a function carries `review` and the reader opens its fixed `review` child under `children`
-- **THEN** the reader can inspect the child's type `node` and its own visibility value
+- **THEN** the reader can inspect the child's type `system.node` and its own visibility value
 
 #### Scenario: Inspect a struct with fields
 
@@ -844,7 +844,7 @@ type. Esc SHALL restore the selected row.
 #### Scenario: Follow a property, action, argument or child to its type
 
 - **WHEN** a reader presses `t` on an ordinary property, an action entry or an argument entry
-- **THEN** the viewer opens `#property`, `#action` or `#argument`, respectively
+- **THEN** the viewer opens `#system.property`, `#system.action` or `#system.argument`, respectively
 - **AND** pressing `t` on a fixed child opens its node type
 - **AND** pressing `t` on `type: #markdown.checkbox` opens `#markdown.checkbox`
 
@@ -1043,7 +1043,8 @@ Enter.
 - **WHEN** several child types are permitted
 - **THEN** the draft displays `child-type:` and aligns the dropdown with its value. The menu has a distinct background,
   a highlighted selection, one cell of horizontal padding, and no title or border.
-- **AND** the reader can move with `j`/`k` or Down/Up, choose with Enter, and dismiss the menu with Escape
+- **AND** the reader can filter by typing, move with Ctrl+j/Ctrl+k or Down/Up, choose with Enter, and dismiss the menu
+  with Escape
 - **AND** the confirmed draft lists supplied values with the property viewer's circle glyph, with qualified owner labels
   where needed
 - **AND** a complete preview leaves it ready for Enter without writing source
@@ -1249,8 +1250,8 @@ SHALL provide configurable bindings to toggle one group (Tab) or all groups with
 
 #### Scenario: Fold the selected property's group
 
-- **WHEN** a reader selects `final` in the `#tag` group of the `#action` definition and presses Tab
-- **THEN** the group’s properties disappear and `>` selects its separator, which reads `#tag...`
+- **WHEN** a reader selects `final` in the `#system.tag` group of the `#system.action` definition and presses Tab
+- **THEN** the group’s properties disappear and `>` selects its separator, which reads `#system.tag...`
 - **AND** pressing Tab on the folded separator reopens the group and keeps `>` on that separator
 - **AND** pressing Tab on the open separator folds the group again and keeps the separator selected
 
@@ -1278,7 +1279,7 @@ SHALL provide configurable bindings to toggle one group (Tab) or all groups with
 
 - **WHEN** a reader unfolds `actions` and then `@set-property`
 - **THEN** the action row reads `@set-property: Sets a source property on a node.`
-- **AND** the expanded rows include `tag.final` in the same order as opening the action with `p`
+- **AND** the expanded rows include `system.tag.final` in the same order as opening the action with `p`
 - **AND** the expansion and any further inline expansions show no separators
 
 #### Scenario: Read a long description
@@ -1370,8 +1371,8 @@ text fields SHALL keep the text editor. These dropdowns SHALL use the same borde
 - **AND** a Tag property without a restriction offers the known tag IDs
 - **AND** a nonempty fixed list restricts choices in declaration order. An empty fixed list uses the ordinary editor or
   eligible Tag choices
-- **AND** inspecting `root.tags` shows `List<Tag>` and `allowed-values: []`. The picker offers current tags, including
-  newly declared ones
+- **AND** inspecting `system.root.tags` shows `List<Tag>` and `allowed-values: []`. The picker offers current tags,
+  including newly declared ones
 - **AND** a required property omits the empty string even if it appears in the declared choices
 - **AND** an unset constrained String has a blank value inline and in the viewer. Editing it shows its choices. Saving a
   permitted empty String displays `(empty)` after saving and reopening
@@ -1392,10 +1393,11 @@ follow the ordinary preview and confirmation flow.
 #### Scenario: Inspect a selector and choose a Rust function
 
 - **WHEN** a reader inspects `@create-node → arguments → child-type` on an inline module
-- **THEN** its type is `#argument`, its value type is Tag, and its allowed values include a reference to `#rust.fn`
+- **THEN** its type is `#system.argument`, its value type is Tag, and its allowed values include a reference to
+  `#rust.fn`
 - **WHEN** the reader chooses `rust.fn` in the action picker
-- **THEN** the form requests the new function's `root.name` and displays its context-specific description, “The name of
-  the function”
+- **THEN** the form requests the new function's `system.root.name` and displays its context-specific description, “The
+  name of the function”
 
 #### Scenario: Create and edit a field in the outline
 
@@ -1466,9 +1468,10 @@ Unfolding the row SHALL make the complete path available.
 ### Requirement: Add a declaration from the property viewer
 
 The property viewer SHALL provide `@add-property` for the node or tag inspected at its current level. The action SHALL
-take no arguments. Its default key SHALL be `o`. The draft SHALL require `root.name` and `property.value-type` on the
-new `#property` declaration and allow the reader to specify allowed values. The viewer SHALL place the draft and the
-saved row last in the owner's group, including when this is its first declaration.
+take no arguments. Its default key SHALL be `o`. The draft SHALL require `system.root.name` and
+`system.property.value-type` on the new `#system.property` declaration and allow the reader to specify allowed values.
+The viewer SHALL place the draft and the saved row last in the owner's group, including when this is its first
+declaration.
 
 #### Scenario: Declare a property while an inherited row is selected
 
@@ -1730,3 +1733,166 @@ to edit or clear an optional setting on a writable declaration and inspect the s
 - **THEN** the viewer shows `min` and `max`, including when both are empty
 - **WHEN** the reader sets both bounds, clears one with `x` and reopens the viewer
 - **THEN** the remaining bound still applies
+
+### Requirement: Browse tags in the outline
+
+By default, `T` SHALL open the project's tag catalog in the outline pane. The outline SHALL show all available tags,
+including unused tags, under foldable System, Project, and plugin groups. Each plugin group SHALL display the supplying
+package name with dashes replaced by spaces and the first letter of each word capitalized. Normal outline navigation and
+property inspection SHALL work on the corresponding rows. The reader SHALL be able to return to the source outline.
+
+#### Scenario: Browse two packages with the same namespace
+
+- **WHEN** a reader opens Tags in a project with the Markdown format plugin, the markdown-task view plugin and an unused
+  project tag
+- **THEN** expanding Markdown shows `#markdown.checkbox`, expanding Markdown Task shows `#markdown.task`, and expanding
+  Project shows the unused tag
+- **AND** folding one group hides its rows while the other expanded groups remain visible
+
+#### Scenario: Distinguish project properties and actions by type
+
+- **WHEN** a reader unfolds Project
+- **THEN** a project tag whose type derives directly or indirectly from `#system.property` appears with `⁘`, one whose
+  type derives from `#system.action` appears with `@`, and other project tags appear with `#`
+- **AND** inspection, rename and delete resolve the selected tag by its full ID
+
+#### Scenario: Sort entries inside a source group
+
+- **WHEN** a reader unfolds a source group containing actions, properties and ordinary tags
+- **THEN** the rows appear directly under the source, ordered by kind (actions, properties, tags) and then by full ID
+  within each kind
+
+#### Scenario: Unfold direct property declarations
+
+- **WHEN** a reader unfolds a tag, property or action in the catalog
+- **THEN** its children are exactly the properties declared on that entry, including additions from a project extension
+- **AND** each child is a leaf whose property viewer opens the corresponding qualified declaration
+- **AND** an entry with no direct declarations has no children, even if its prototypes supply properties
+
+#### Scenario: Manage a definition using outline commands
+
+- **WHEN** the reader presses `o` anywhere in the tag outline
+- **THEN** Project unfolds and the new tag draft appears after its last tag, in view
+- **WHEN** the reader completes the required fields and confirms
+- **THEN** the new tag appears under Project even if no node carries it
+- **WHEN** the reader presses `p` on `#review`
+- **THEN** the property viewer title identifies `#review` with a single leading hash
+- **WHEN** the reader opens its properties with `p` and adds a property using the existing declaration editor
+- **THEN** nodes carrying the tag show that property
+- **AND** the reader can edit the project tag's name and invoke deletion with `d`. Built-in and plugin declarations keep
+  their supplied identities.
+
+#### Scenario: Rename a project tag with the Vim editor
+
+- **WHEN** the reader presses `e` on a project tag with the Vim editor enabled
+- **THEN** the edit shows a vertical cursor at the insertion position
+
+### Requirement: Assign or create a tag inline
+
+With a node selected in the source outline, `t` SHALL open a tag name field on that node. The field SHALL accept a
+qualified name with or without a leading `#`. Enter on an existing choice SHALL append the tag to the node's direct
+assignments and refresh the outline immediately. A valid unused name SHALL offer creation even when longer names match.
+
+#### Scenario: Assign an existing tag
+
+- **WHEN** the reader presses `t`, types `#review` and confirms the existing `#review` on a node carrying `#urgent`
+- **THEN** the outline immediately shows both tags in assignment order, the node retains its type, and reopening
+  restores both tags
+- **AND** pressing `t` on a tag reference in the property viewer still opens its definition
+
+#### Scenario: Create a shorter name inline
+
+- **GIVEN** `#reviewer` exists and `#review` does not
+- **WHEN** the reader types `review`
+- **THEN** the first, selected choice is `Create #review`, followed by `#reviewer`
+- **WHEN** the reader chooses creation
+- **THEN** the required type field initially selects `#system.tag`. Enter accepts it, or the reader can select any
+  existing tag
+- **AND** the draft prompts for outstanding required properties as it does for a new child
+- **WHEN** the reader completes the draft
+- **THEN** the new tag and its assignment appear immediately and survive reopening
+- **AND** cancelling before submission leaves both the catalog and the node as they were
+
+### Requirement: Search dropdown choices by partial names
+
+Dropdowns SHALL fuzzy-match every search term against eligible names, ignoring case. Matches SHALL rank by score, with
+ties in declaration order. Tag choices SHALL show full names and accept an optional `#`. Plain j/k SHALL enter text.
+Ctrl+j or Down SHALL select the next match, Ctrl+k or Up the previous. Enter SHALL accept and Esc SHALL cancel. The
+personal setting SHALL default to seven visible suggestions. Scrolling SHALL reach every match.
+
+#### Scenario: Filter across the full list
+
+- **GIVEN** a property editor has more than seven eligible tags and `#markdown.checkbox` is outside the initial visible
+  rows
+- **WHEN** the reader types `m` and continues to `markdown.ch`
+- **THEN** the menu narrows with each letter and shows `#markdown.checkbox` by its full name
+- **AND** changing the visible limit to three shows up to three suggestions at once and permits scrolling to later
+  matches
+
+#### Scenario: Find a qualified name from two fragments
+
+- **WHEN** the reader types `sys ro` in a tag dropdown
+- **THEN** the suggestions include `#system.root` and Enter on that choice selects the full tag ID
+
+#### Scenario: Use the same keys in other drafts
+
+- **WHEN** a fixed-choice field, a property editor or a child creation dropdown has focus
+- **THEN** typing `j` or `k` filters its choices, Ctrl+j/Ctrl+k and the arrow keys move the highlight, and Enter submits
+  only an eligible choice
+- **AND** cancelling a search with no match preserves the prior value
+
+### Requirement: Copy a property onto an entity
+
+Add Property SHALL open an empty name field, in Insert mode with a visible caret when Vim editing is enabled.
+Suggestions SHALL include built-in, enabled format and view plugin, project, computed and node-local declarations. The
+reader SHALL be able to search by local or qualified name, create a property, or copy a declaration once onto the
+current owner. Later edits SHALL affect only the edited declaration and its own uses.
+
+#### Scenario: Start with an empty search
+
+- **WHEN** a reader opens Add Property with Vim editing enabled and presses Enter before typing or selecting a row
+- **THEN** the empty field stays open in Insert mode and the owner gains no declaration
+- **WHEN** the reader types a prefix and navigates to another suggestion
+- **THEN** the typed text remains available for further editing
+
+#### Scenario: Copy a built-in property or a declaration from another source
+
+- **WHEN** a reader searches for `color` and chooses `⁘system.tag.color`
+- **THEN** the owner gains an independent Color property named `color`
+- **AND** the reader can also choose a declaration belonging to an enabled plugin unused by the current source, or one
+  belonging to a node in another source
+
+#### Scenario: Remove a copy immediately
+
+- **WHEN** a reader copies `#qa-field` and deletes the new declaration from the owner's list or its property details
+- **THEN** cancelling preserves the copy and confirming removes it, while `#qa-field` remains available to other owners
+
+#### Scenario: Create or copy from a prefix
+
+- **GIVEN** a project property `#severity` with integer values and inline display
+- **WHEN** the reader types `sev` in the add-property name field
+- **THEN** the first choice creates a new local declaration named `sev`, and the reader can move down to `#severity`
+- **WHEN** the reader selects `#severity` and reopens the viewer
+- **THEN** the entity owns an inline integer property named `severity`
+
+### Requirement: Confirm destructive edits in a modal
+
+A destructive edit requiring confirmation SHALL show a modal identifying the proposed change and its known effects.
+While the modal is open, input SHALL go to the confirmation. The reader SHALL be able to cancel before any write.
+
+#### Scenario: Cancel deletion of a project tag
+
+- **WHEN** the reader presses `d` on a project tag used in two places
+- **THEN** the modal names the tag and reports two uses
+- **WHEN** the reader cancels
+- **THEN** both uses and the tag definition remain available
+
+### Requirement: Append a prototype in a tag's property viewer
+
+The reader SHALL be able to append an existing tag from a definition's `tags` list, including when that list is empty.
+Ardent SHALL save the prototype in project configuration and reject duplicate and cyclic references.
+
+#### Scenario: Extend a project tag from its property list
+
+- **WHEN** the reader presses `a` on the empty `tags` row of `#issue`, selects `#reviewer` and presses Enter
+- **THEN** reopening `#issue` shows `#reviewer` in its list of contributing tags

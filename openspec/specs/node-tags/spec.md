@@ -10,9 +10,9 @@ inherited from a common base.
 ### Requirement: Type and additional tags
 
 Every source node SHALL have one immutable type supplied by its format plugin. A child supplied solely by a project tag
-SHALL have the built-in type `node`. Both kinds of node MAY carry additional custom tags. The type and additional tags
-supply property and child definitions. Applying a tag SHALL preserve the receiving node’s type, path, label, kind and
-fingerprint.
+SHALL have the built-in type `system.node`. Both kinds of node MAY carry additional tags chosen from the resolved
+catalog. The type and additional tags supply property and child definitions. Applying a tag SHALL preserve the receiving
+node’s type, path, label, kind and fingerprint.
 
 #### Scenario: Two checkboxes share a type
 
@@ -20,24 +20,30 @@ fingerprint.
 - **THEN** each has type `markdown.checkbox` and its own checkbox state, and only the second has the two extra tags
 - **AND** a stored assignment attempting to replace the type produces a diagnostic and leaves the plugin type in effect
 
+#### Scenario: Assign a qualified plugin tag
+
+- **WHEN** a reader adds an existing plugin tag to a node with another direct assignment
+- **THEN** the node retains both assignments and its original type after reopening. Its source bytes and the plugin's
+  declaration stay intact.
+
 ### Requirement: Built-in tag hierarchy
 
-The type of `#node` SHALL be `#tag`, whose type is `#root`. The root SHALL have no type. Structural format types,
-including file types, SHALL have type `#node`. Format mixins, custom tags, `#action`, `#argument` and `#property` SHALL
-have type `#tag`. Each declaration MAY list other prototypes in `tags`. Every inheritance path SHALL end at `#root`. The
-`#tag` prototype SHALL declare `tag.color`, `tag.actions` and `tag.children`. Each custom tag SHALL supply its own
-color.
+`#system.root` SHALL have no type. Its direct subtype is `#system.tag`, which declares `system.tag.color`,
+`system.tag.actions` and `system.tag.children`. Format mixins, `#system.node`, `#system.action`, `#system.argument` and
+`#system.property` have type `#system.tag`. Structural format types, including file types, have type `#system.node`.
+Resolution SHALL follow the type and all contributing `tags`. Every inheritance path SHALL end at `#system.root`.
 
 #### Scenario: Validate a project tag declaration
 
-- **WHEN** a project declares `urgent` with base `[tag]` and a valid color
-- **THEN** it can label a node, while the definitions of `root`, `tag` and `markdown.checkbox` require no color value
+- **WHEN** a project declares `urgent` with the default type and a valid color
+- **THEN** it can label a node, while the definitions of `system.root`, `system.tag` and `markdown.checkbox` require no
+  color value
 - **AND** a node carrying `urgent` uses that tag's color for its suffix without acquiring a color value of its own
 
 #### Scenario: Reject an invalid hierarchy
 
-- **WHEN** a project redefines a reserved tag, references an unknown base, introduces a cycle, or declares a custom tag
-  without a path to `tag` or without a valid color
+- **WHEN** a project redefines a reserved tag, references an unknown type or prototype, introduces a cycle through type
+  or tags, or supplies an invalid color
 - **THEN** Ardent identifies the offending declaration and reason and preserves the authored YAML
 
 ### Requirement: Identity of an inherited property
@@ -56,23 +62,23 @@ and value types match. Adding another route to a declaration SHALL preserve the 
 
 ### Requirement: Describe entities and property declarations
 
-The sole root `#root` SHALL declare an optional String property named `description`. Each entity owns its description. A
-property declaration SHALL have immutable type `property`. The predefined `#property` SHALL have type `#tag` and declare
-`value-type` and Boolean `inline`. The latter opts a property into inline display. The inherited `show-when-empty` flag
-determines whether an inline property appears beneath the node when empty. The full property viewer SHALL show empty
-properties.
+`#system.root` SHALL declare optional String `description`. Each entity owns its description. A property declaration
+SHALL have immutable type `system.property`. `#system.property` SHALL have type `#system.tag` and declare `value-type`
+and Boolean `inline`. The latter opts a property into inline display. The inherited `show-when-empty` flag determines
+whether an inline property appears beneath the node when empty. The full property viewer SHALL show empty properties.
 
 #### Scenario: Describe a property inherited along two paths
 
 - **WHEN** a node inherits a described integer priority from a common base through two tags
-- **THEN** its priority declaration has type `property`, value type Integer and its own visibility and description
+- **THEN** its priority declaration has type `system.property`, value type Integer and its own visibility and
+  description
 - **AND** the node's description and priority value remain independent from that declaration
 
 ### Requirement: Permission to extend a tag
 
-`#tag` SHALL declare a Boolean `final`. A final tag SHALL reject additional property and child declarations. Setting the
-values of its declared properties SHALL remain possible. A tag referenced through its `tags` property SHALL retain
-ownership of the declarations it contributes.
+`#system.tag` SHALL declare a Boolean `final`. A final tag SHALL reject additional property and child declarations.
+Setting the values of its declared properties SHALL remain possible. A tag referenced through its `tags` property SHALL
+retain ownership of the declarations it contributes.
 
 #### Scenario: Exercise the permissions separately
 
@@ -113,9 +119,9 @@ source children and authored data.
 
 ### Requirement: Inherited visibility of empty nodes
 
-`#root` SHALL declare the Boolean property `show-when-empty` with a default of true. A node SHALL use its explicit
-value, then its parent tag’s default for the named child, then its type’s effective default. The property SHALL govern
-how the browser displays an empty node.
+`#system.root` SHALL declare the Boolean property `show-when-empty` with a default of true. A node SHALL use its
+explicit value, then its parent tag’s default for the named child, then its type’s effective default. The property SHALL
+govern how the browser displays an empty node.
 
 #### Scenario: An ordinary empty project child
 
@@ -145,7 +151,7 @@ target, including an insertion point for the requested child.
 
 - **WHEN** an inherent impl and an additional tag both grant creation of `rust.fn`
 - **THEN** the effective list contains one `rust.fn` choice with both declaring tags, and choosing it on the impl
-  previews a function with an outstanding `root.name` property
+  previews a function with an outstanding `system.root.name` property
 
 #### Scenario: A grant reaches an unsupported parent
 
@@ -185,16 +191,16 @@ members.
 
 #### Scenario: Retain an explicit visibility choice
 
-- **WHEN** a function supplies `root.show-when-empty: true` for `params` and one empty parameter list has an explicit
-  false
+- **WHEN** a function supplies `system.root.show-when-empty: true` for `params` and one empty parameter list has an
+  explicit false
 - **THEN** the browser hides that list and shows the other empty parameter lists under matching functions
 
 ### Requirement: Inherit an intrinsic name
 
-Nodes, tags and property declarations SHALL expose `root.name` as a string. A format MAY supply the intrinsic source
-name. The fallback name SHALL omit any sibling position added by the outline. A computed display name SHALL remain
-independently addressable. The `#root` prototype SHALL grant `set-property root.name`. A node SHALL inherit this grant
-even when its plugin supplies no writable name range.
+Nodes, tags and property declarations SHALL expose `system.root.name` as a string. A format MAY supply the intrinsic
+source name. The fallback name SHALL omit any sibling position added by the outline. A computed display name SHALL
+remain independently addressable. The `#system.root` prototype SHALL grant `set-property system.root.name`. A node SHALL
+inherit this grant even when its plugin supplies no writable name range.
 
 #### Scenario: Inspect the name of a method and a declaration
 
@@ -204,22 +210,22 @@ even when its plugin supplies no writable name range.
 
 ### Requirement: Inherit structural actions from the node prototype
 
-The `#tag` prototype SHALL supply `@set-property` through `tag.actions`. The `#node` prototype SHALL inherit it and add
-`@create-node`, `@move-node` and `@delete-node`. Creation SHALL require a grant for the requested child type. Deletion
-SHALL remove the selected node and its descendants as one unit. Discovery SHALL offer deletion once when enabled and
-supported. Disabling it on a node SHALL restrict direct deletion of that node.
+The `#system.tag` prototype SHALL supply `@set-property` through `system.tag.actions`. The `#system.node` prototype
+SHALL inherit it and add `@create-node`, `@move-node` and `@delete-node`. Creation SHALL require a grant for the
+requested child type. Deletion SHALL remove the selected node and its descendants as one unit. Discovery SHALL offer
+deletion once when enabled and supported. Disabling it on a node SHALL restrict direct deletion of that node.
 
 #### Scenario: Compare a mixin with a structural type
 
-- **WHEN** a reader inspects a mixin whose type is `#tag` and a format type whose type is `#node`
-- **THEN** both inherit `@set-property` from `#tag`
-- **AND** only the structural type inherits the creation, movement and deletion actions from `#node`
+- **WHEN** a reader inspects a mixin whose type is `#system.tag` and a format type whose type is `#system.node`
+- **THEN** both inherit `@set-property` from `#system.tag`
+- **AND** only the structural type inherits the creation, movement and deletion actions from `#system.node`
 
 #### Scenario: Inspect an inherited grant
 
 - **WHEN** a reader inspects the actions of a Rust impl or a Markdown heading that supports deletion
-- **THEN** the inspector identifies `#node` as the declaring tag for `delete-node` and shows its subtree scope without a
-  project tag assignment
+- **THEN** the inspector identifies `#system.node` as the declaring tag for `delete-node` and shows its subtree scope
+  without a project tag assignment
 
 #### Scenario: Disable a method while its impl remains eligible
 
@@ -229,15 +235,16 @@ supported. Disabling it on a node SHALL restrict direct deletion of that node.
 
 ### Requirement: Inspect the properties of an action
 
-Every action SHALL have type `#action`, whose type is `#tag` and whose ancestors include `#root`. Its common properties
-SHALL include Boolean `enabled`, `granted-by` (tag references) and `arguments` (ordered argument instances). The sole
-argument of `create-node`, `child-type`, SHALL be required and take one Tag reference. The required `property` selector
-SHALL take one qualified property declaration reference. Each selector SHALL expose its choices in `allowed-values`.
+Every action SHALL have type `#system.action`, whose type is `#system.tag` and whose ancestors include `#system.root`.
+Its common properties SHALL include Boolean `enabled`, `granted-by` (tag references) and `arguments` (ordered argument
+instances). The sole argument of `create-node`, `child-type`, SHALL be required and take one Tag reference. The required
+`property` selector SHALL take one qualified property declaration reference. Each selector SHALL expose its choices in
+`allowed-values`.
 
 #### Scenario: Inspect a property inherited through the action's type and tags
 
 - **WHEN** a reader inspects `@set-property`
-- **THEN** the inspector shows `tag.final` through `#action` and `#tag`
+- **THEN** the inspector shows `system.tag.final` through `#system.action` and `#system.tag`
 - **AND** it shows property declarations reached through every entry in `tags` at each level, including optional entries
 - **AND** multiple paths to the same qualified declaration produce one row
 
@@ -246,8 +253,8 @@ SHALL take one qualified property declaration reference. Each selector SHALL exp
 - **WHEN** the reader inspects `set-property` on a Rust function
 - **THEN** its properties include its root name and type, common action properties and the property selector with its
   allowed references
-- **AND** the choices identify `root.name` from `#root`, `rust.vis-item.visibility` from `#rust.vis-item` and
-  `rust.fn.return-type` from `#rust.fn`
+- **AND** the choices identify `system.root.name` from `#system.root`, `rust.vis-item.visibility` from `#rust.vis-item`
+  and `rust.fn.return-type` from `#rust.fn`
 
 #### Scenario: Inspect a move with several eligible placements
 
@@ -264,14 +271,14 @@ SHALL take one qualified property declaration reference. Each selector SHALL exp
 
 ### Requirement: Describe an argument with its own type
 
-Each argument SHALL have type `#argument`, whose type is `#tag`. It SHALL inherit `name` and `description`, declare a
-Boolean `required` flag and a `value-type`, and expose any applicable allowed values. The action SHALL own its
-arguments.
+Each argument SHALL have type `#system.argument`, whose type is `#system.tag`. It SHALL inherit `name` and
+`description`, declare a Boolean `required` flag and a `value-type`, and expose any applicable allowed values. The
+action SHALL own its arguments.
 
 #### Scenario: Inspect creation on an inline module
 
 - **WHEN** a reader expands the arguments of `create-node` on an inline module
-- **THEN** the only row is `child-type`, a required `#argument` with value type Tag
+- **THEN** the only row is `child-type`, a required `#system.argument` with value type Tag
 - **AND** its allowed values include the existing `#rust.fn` tag reference
 
 ### Requirement: Resolve required declarations on a prospective node
@@ -283,7 +290,7 @@ permission to edit or create.
 
 #### Scenario: Inherit a required name
 
-- **WHEN** a node inherits `root.name`
+- **WHEN** a node inherits `system.root.name`
 - **THEN** it inherits the requirement for a name
 - **AND** a named Rust function still requires a written identifier, while the format supplies a tuple field's name
 
@@ -327,43 +334,44 @@ a selector computes zero eligible targets, it SHALL offer no selection.
 
 ### Requirement: Inspect structural node properties
 
-The `#node` prototype SHALL declare `node.content` as an optional String and `node.edit-action` as the primary source
-action for its instances. A format MAY supply a content value for a node or choose a more specific primary edit. The
-default primary edit SHALL be the single-line `@set-property root.name` action.
+The `#system.node` prototype SHALL declare `system.node.content` as an optional String and `system.node.edit-action` as
+the primary source action for its instances. A format MAY supply a content value for a node or choose a more specific
+primary edit. The default primary edit SHALL be the single-line `@set-property system.root.name` action.
 
 #### Scenario: Inspect a structural type and a mixin
 
 - **WHEN** a reader inspects `#rust.fn` and then its contributing mixin `#rust.vis-item`
-- **THEN** their types are `#node` and `#tag`, respectively
-- **AND** both expose `tag.actions` and identify the mixin as the grantor of its visibility edit
+- **THEN** their types are `#system.node` and `#system.tag`, respectively
+- **AND** both expose `system.tag.actions` and identify the mixin as the grantor of its visibility edit
 
 #### Scenario: Keep a type's existing content visibility setting
 
 - **WHEN** a project overrides `show-when-empty` on `markdown.paragraph.text` and installs the bundled component that
-  supplies `node.content`
+  supplies `system.node.content`
 - **THEN** the paragraph keeps that visibility setting and other types use the shared default
-- **AND** inspecting `node.content` opens its shared declaration and edits the `content` override on `#node`
+- **AND** inspecting `system.node.content` opens its shared declaration and edits the `content` override on
+  `#system.node`
 
 #### Scenario: Read a source text value through an existing formula or template
 
 - **WHEN** a formula, template or view plugin reads the former short name `text` on a bundled type that now supplies
-  `node.content`
+  `system.node.content`
 - **THEN** both `text` and `content` resolve to the original source value
 - **AND** an earlier component that still declares its own local `text` property keeps that declaration
 
 #### Scenario: Inspect content on a leaf and a container
 
 - **WHEN** a reader inspects a Markdown paragraph followed by a list
-- **THEN** the paragraph shows its written text in `node.content` and the list leaves that property unset
-- **AND** an action instance with type `#action` inherits `tag.actions` without inheriting the structural content or
-  primary edit properties
+- **THEN** the paragraph shows its written text in `system.node.content` and the list leaves that property unset
+- **AND** an action instance with type `#system.action` inherits `system.tag.actions` without inheriting the structural
+  content or primary edit properties
 
 ### Requirement: Resolve property and action values from their declarations
 
-The host SHALL define property and action values only on `#root`, `#node`, `#action`, `#property` and `#tag`. Format
-plugins and users SHALL supply all other domain values. The inspector SHALL follow the entity's `type` and every listed
-tag transitively for values whose declarations permit value inheritance. An absent value SHALL stay unset unless a
-declaration or instance supplies it.
+The host SHALL define property and action values only on `#system.root`, `#system.node`, `#system.action`,
+`#system.property` and `#system.tag`. Format plugins and users SHALL supply all other domain values. The inspector SHALL
+follow the entity's `type` and every listed tag transitively for values whose declarations permit value inheritance. An
+absent value SHALL stay unset unless a declaration or instance supplies it.
 
 #### Scenario: Inspect a plugin type with an unset property
 
@@ -392,9 +400,9 @@ identity SHALL include its declaring tag's full ID.
 
 ### Requirement: Control value inheritance on a property declaration
 
-`#property` SHALL declare Boolean `inherit-value`, defaulting to true. The viewer and action eligibility SHALL resolve
-the same value. An entity follows its provider until its first local edit. When inheritance is off, lookup SHALL skip
-prototype values from both type and tags. The declaration, type, constraints, local value, explicit default for the
+`#system.property` SHALL declare Boolean `inherit-value`, defaulting to true. The viewer and action eligibility SHALL
+resolve the same value. An entity follows its provider until its first local edit. When inheritance is off, lookup SHALL
+skip prototype values from both type and tags. The declaration, type, constraints, local value, explicit default for the
 entity and property default SHALL remain available.
 
 #### Scenario: Edit or unset an inherited value
@@ -414,7 +422,7 @@ entity and property default SHALL remain available.
 
 #### Scenario: Review an inheritance change across formats
 
-- **GIVEN** `#node` applies a project tag that supplies an optional property, and Markdown and Rust are enabled
+- **GIVEN** `#system.node` applies a project tag that supplies an optional property, and Markdown and Rust are enabled
 - **WHEN** a reader turns off value inheritance for the property
 - **THEN** the preview includes linked types and nodes from both formats
 - **AND** confirmation detaches each entity listed in that preview
@@ -422,7 +430,7 @@ entity and property default SHALL remain available.
 #### Scenario: An open function has a final type
 
 - **WHEN** a reader inspects a fresh function `parse` with final type `rust.fn`
-- **THEN** the function shows `tag.final` as false and accepts its own declaration of `review-note`
+- **THEN** the function shows `system.tag.final` as false and accepts its own declaration of `review-note`
 - **AND** inspecting `rust.fn` shows true and adding a declaration directly to it fails
 - **AND** applying an additional final tag to the function also leaves its own final value false
 
@@ -435,15 +443,16 @@ entity and property default SHALL remain available.
 
 #### Scenario: Descriptions, named child defaults and actions
 
-- **WHEN** a type has its own `root.description` and grants actions through several tags
+- **WHEN** a type has its own `system.root.description` and grants actions through several tags
 - **THEN** a fresh node has an empty description and inherits the action grants under the existing combination rules
 - **AND** an explicit description default for this named child still supplies the child's description
 - **AND** a description authored on the child takes precedence over that default
 
 #### Scenario: Inspect or change the inheritance setting
 
-- **WHEN** the reader inspects the declarations of `tag.final`, `root.description` and `tag.actions`
-- **THEN** their `property.inherit-value` values are false, false and true respectively
+- **WHEN** the reader inspects the declarations of `system.tag.final`, `system.root.description` and
+  `system.tag.actions`
+- **THEN** their `system.property.inherit-value` values are false, false and true respectively
 - **WHEN** a project declares a property with `inherit-value: false` and a prototype supplies a value for it
 - **THEN** the instance can inspect the declaration and supply its own value without receiving the prototype's value
 
@@ -566,3 +575,65 @@ List of Integer. The host SHALL apply bounds alongside fixed choices on creation
 - **THEN** the host reports the conflict and preserves the declaration and its values
 - **WHEN** min exceeds max
 - **THEN** the host rejects the edit
+
+### Requirement: Choose the type of a project tag
+
+A project tag SHALL have one type. The reader MAY choose any existing tag as its type. Omitting the type selects
+`#system.tag`. A project tag MAY omit its color and list additional contributing prototypes in `tags`.
+
+#### Scenario: Create a project hierarchy
+
+- **WHEN** a reader creates `#bug` with type `#issue`, which declares a required `severity` with no default
+- **THEN** creation requests that value, the reader can inspect it after reopening, and the type link opens `#issue`
+- **AND** a different new tag may choose a structural type such as `#markdown.checkbox` or the built-in `#system.root`
+
+### Requirement: Reserve the system tag namespace
+
+Ardent SHALL reserve the `system` namespace and allow project tags to use the six short names independently. Built-in
+member IDs SHALL use their full owner ID. A project migration SHALL rewrite references to the old built-ins while
+preserving unrelated text.
+
+#### Scenario: Reuse the short name
+
+- **WHEN** a reader defines a project tag called `node` after migrating an existing project
+- **THEN** `#node` identifies that project tag and all migrated references to the built-in still identify `#system.node`
+
+### Requirement: Rename a project tag by identity
+
+Renaming a project tag SHALL preserve all project-owned typed references to it, its declarations and their saved values.
+Ardent SHALL reject a conflicting or invalid name before changing any data.
+
+#### Scenario: Follow a renamed tag after reopening
+
+- **GIVEN** `#bug` has type `#issue`, a node carries `#issue` with `issue.priority = 3`, and another node has a saved
+  priority hidden after detaching `#issue`
+- **WHEN** the reader renames `#issue` to `#ticket` and reopens
+- **THEN** the type and assignment now name `#ticket`, the priority is still 3, and reassigning `#ticket` on the second
+  node reveals its saved priority
+- **AND** typed Tag values follow the rename. Unrelated declarations and literal String values containing `issue` keep
+  their values.
+
+### Requirement: Confirm deletion and retire a project tag
+
+Before deleting a project tag, Ardent SHALL show how many other places use it and ask for confirmation, including when
+the count is zero. Confirmation SHALL remove the definition, unlink its uses, and retire stored values owned by its
+declarations, including hidden values. Each entity that directly names the deleted tag as its type SHALL receive type
+`#system.tag`. A later tag with the same name SHALL start fresh. Removing only a node assignment SHALL retain the
+existing reapplication behavior.
+
+#### Scenario: Delete a base and keep the rest of the hierarchy
+
+- **GIVEN** the only uses of `#issue` are one node assignment and the type of `#bug`, and `#defect` has type `#bug`
+- **WHEN** the reader requests deletion of `#issue`
+- **THEN** the prompt reports two places, and cancellation preserves both
+- **WHEN** the reader confirms that deletion
+- **THEN** the assignment disappears, `#bug.type` becomes `#system.tag`, and `#defect.type` remains `#bug` after
+  reopening
+
+#### Scenario: Reuse the name after deletion
+
+- **GIVEN** a node previously stored `issue.priority = 3` and later detached the tag, and another declaration owns a
+  distinct priority
+- **WHEN** the reader confirms deletion, recreates `#issue` with an integer priority and assigns it to the node
+- **THEN** the old 3 does not return and the other declaration's value survives
+- **AND** sync and reopening preserve this result

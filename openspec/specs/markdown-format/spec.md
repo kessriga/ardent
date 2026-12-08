@@ -270,9 +270,9 @@ depth, front matter placement and the surrounding line endings.
 ### Requirement: Edit Markdown source properties
 
 The Markdown plugin SHALL grant `markdown.checkbox.checked` on an item with its own task marker. A heading with editable
-title text SHALL offer its inherited `root.name` when the plugin can preserve the heading level, content and surrounding
-structure. `markdown.heading.level` SHALL remain readable and absent from the editable choices on ATX and setext
-headings.
+title text SHALL offer its inherited `system.root.name` when the plugin can preserve the heading level, content and
+surrounding structure. `markdown.heading.level` SHALL remain readable and absent from the editable choices on ATX and
+setext headings.
 
 #### Scenario: Set a checkbox and preserve its text
 
@@ -289,14 +289,15 @@ headings.
 
 ### Requirement: Expose written Markdown text as node content
 
-The Markdown component SHALL supply its written text values as `node.content` on paragraphs, list items, checkboxes,
-quotes and front matter. It SHALL preserve the text extraction for each kind and leave the property unset on nodes
-without their own text value.
+The Markdown component SHALL supply its written text values as `system.node.content` on paragraphs, list items,
+checkboxes, quotes and front matter. It SHALL preserve the text extraction for each kind and leave the property unset on
+nodes without their own text value.
 
 #### Scenario: Read a checkbox's content
 
 - **WHEN** the scanner reads `- [x] Calibration complete`
-- **THEN** the checkbox supplies `Calibration complete` as `node.content` and `true` as `markdown.checkbox.checked`
+- **THEN** the checkbox supplies `Calibration complete` as `system.node.content` and `true` as
+  `markdown.checkbox.checked`
 
 ### Requirement: Reorder every source-backed Markdown sibling sequence
 

@@ -49,7 +49,8 @@ pub(super) fn validate(rules: &ComputedRules) -> Result<(), ConfigError> {
     Ok(())
 }
 
-pub(crate) fn valid_property_name(name: &str) -> bool {
+/// Whether a name can identify a single property within its owner.
+pub fn valid_property_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()

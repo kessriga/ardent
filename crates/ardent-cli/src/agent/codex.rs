@@ -253,6 +253,7 @@ fn read_turn(
     turn_id: &str,
 ) -> io::Result<String> {
     let mut output = None;
+    let read_tools = contract::dynamic_tools();
     loop {
         let msg = server.receive(tools)?;
         let params = &msg["params"];
@@ -275,7 +276,10 @@ fn read_turn(
                 return Err(io::Error::other("Codex requested an unexpected capability"));
             }
             let name = string(params, "/tool")?;
-            if !matches!(name, "list_files" | "read_file" | "actions" | "outline") {
+            if !read_tools
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
+            {
                 return Err(io::Error::other(
                     "Codex requested a tool outside the project read tools",
                 ));
@@ -346,7 +350,9 @@ mod tests {
                 Some("read_file"),
                 Some("outline"),
                 Some("actions"),
-                Some("preview")
+                Some("preview"),
+                Some("list_tags"),
+                Some("preview_tag")
             ]
         );
     }

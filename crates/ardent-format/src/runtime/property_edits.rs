@@ -187,8 +187,8 @@ impl Runtime {
             let tag = tags
                 .get_mut(&owner)
                 .ok_or(RuntimeError::Invalid("unknown tag in set-property grant"))?;
-            let builtin =
-                grant.property == "root.name" || (tag.is_node && grant.property == "node.content");
+            let builtin = grant.property == "system.root.name"
+                || (tag.is_node && grant.property == "system.node.content");
             if !builtin && !tag.properties.contains_key(&grant.property) {
                 return Err(RuntimeError::Invalid(
                     "set-property grant names an undeclared source property",
@@ -249,8 +249,10 @@ impl Runtime {
                 .ok_or(RuntimeError::Invalid(
                     "invalid source property edit target type",
                 ))?;
-            if !(matches!(edit.property.as_str(), "root.name" | "node.content")
-                || tags::segment(&edit.property))
+            if !(matches!(
+                edit.property.as_str(),
+                "system.root.name" | "system.node.content"
+            ) || tags::segment(&edit.property))
                 || !names.insert(edit.property.clone())
                 || edit.constraint.is_empty()
             {

@@ -47,10 +47,48 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.dialog_key(key, frame) {
+        if self.queue_property_lookup_key(key) || self.dialog_key(key, frame) {
+            return false;
+        }
+        if self
+            .property_cursor()
+            .is_some_and(|cursor| cursor.confirming_change())
+        {
+            match (plain, key.code) {
+                (true, KeyCode::Enter) if !frame.more => {
+                    self.edit_key(KeyCode::Enter, submit);
+                }
+                (true, KeyCode::Esc) => {
+                    self.edit_key(KeyCode::Esc, submit);
+                }
+                _ => {
+                    if let Some(action @ (Action::PageUp | Action::PageDown)) =
+                        self.keymap.resolve(context, key)
+                    {
+                        self.navigate(action, frame);
+                    }
+                }
+            }
+            return false;
+        }
+        if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
+            && let Some(input) = page.tag_input.as_mut().filter(|input| input.deleting())
+        {
+            if let Some(action @ (Action::PageUp | Action::PageDown)) =
+                self.keymap.resolve(context, key)
+            {
+                scroll(&mut input.confirmation_scroll, action, frame);
+            } else if plain
+                && (key.code == KeyCode::Esc || (key.code == KeyCode::Enter && !frame.more))
+            {
+                self.handle_tag_key(key, context, load);
+            }
             return false;
         }
         if self.focus == Focus::Outline && self.create_key(key, frame) {
+            return false;
+        }
+        if self.handle_tag_key(key, context, load) {
             return false;
         }
         if plain && key.code == KeyCode::Char('q') && context != Context::Editor {
@@ -62,6 +100,16 @@ impl Browser {
                 return false;
             }
             return true;
+        }
+        if context == Context::Editor
+            && self
+                .property_cursor()
+                .and_then(|cursor| cursor.draft.as_ref()?.value_choices())
+                .is_some()
+            && let Some(direction) = crate::value_choices::navigation_key(key)
+        {
+            self.edit_key(direction, submit);
+            return false;
         }
         let action = self.keymap.resolve(context, key);
         if action == Some(Action::ToggleHints) {
@@ -84,7 +132,7 @@ impl Browser {
         let cursor = self.property_cursor();
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting
-            || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_deletion());
+            || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_change());
         let multiline = cursor
             .and_then(|cursor| cursor.draft.as_ref())
             .is_some_and(|draft| draft.multiline_name().is_some());
@@ -141,6 +189,9 @@ impl Browser {
                 match action {
                     _ if key.code == KeyCode::Esc && key.modifiers.is_empty() => {
                         cursor.inspections.pop();
+                        if cursor.inspections.is_empty() && page.document.is_tag_catalog() {
+                            page.cursor = None;
+                        }
                     }
                     Some(action @ (Action::PageUp | Action::PageDown)) => {
                         if cursor.error.is_some() {
@@ -174,7 +225,7 @@ impl Browser {
             Some(action @ (Action::PageUp | Action::PageDown)) if context == Context::Editor => {
                 if self
                     .property_cursor()
-                    .is_some_and(|cursor| cursor.error.is_some() || cursor.confirming_deletion())
+                    .is_some_and(|cursor| cursor.error.is_some() || cursor.confirming_change())
                 {
                     self.navigate(action, frame);
                 }
@@ -331,7 +382,7 @@ impl Browser {
             _ => {}
         }
         if let Some(cursor) = &mut page.cursor
-            && (cursor.error.is_some() || cursor.confirming_deletion())
+            && (cursor.error.is_some() || cursor.confirming_change())
         {
             if paging {
                 scroll(&mut cursor.error_scroll, action, frame);
@@ -470,8 +521,9 @@ mod tests {
         use KeyCode::{Char, Down, Tab};
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
-            doc.declarations.insert((1, 0), "root.description".into());
-            doc.declarations.insert((1, 1), "root.name".into());
+            doc.declarations
+                .insert((1, 0), "system.root.description".into());
+            doc.declarations.insert((1, 1), "system.root.name".into());
             Ok(doc)
         };
         for start in [Tab, Char('p')] {

@@ -684,9 +684,10 @@ The backlink index SHALL cover the links of stored entries only. It SHALL NOT li
 
 ### Requirement: Custom tag declarations and stored values
 
-Each project tag SHALL have implicit type `tag`, a six-digit `#RRGGBB` color and named, typed members. It MAY list
-contributing prototypes in `tags`. Entries SHALL store tag IDs in `fields.tags` and values under declaration-qualified
-keys in `fields`. Ardent SHALL validate references and value types and preserve invalid data for correction.
+A project tag definition SHALL accept a `type` tag ID, an optional six-digit `#RRGGBB` color and named, typed members.
+Omitting `type` SHALL select `system.tag`. It MAY list contributing prototypes in `tags`. Entries SHALL store tag IDs in
+`fields.tags` and values under declaration-qualified keys in `fields`. Ardent SHALL validate references and value types
+and preserve invalid data for correction.
 
 #### Scenario: Declare a member
 
@@ -698,7 +699,7 @@ keys in `fields`. Ardent SHALL validate references and value types and preserve 
 #### Scenario: Store a reference to a tag
 
 - **WHEN** a project member declares `value-type: tag`
-- **THEN** its value is a tag ID from the resolved catalog of built-in, project and format tags
+- **THEN** its value is a tag ID from the resolved catalog of built-in, project, format plugin and view plugin tags
 - **AND** an explicit `allowed-values` list restricts that choice to the listed tags
 - **AND** an attempt to write an unknown or disallowed tag fails and preserves the stored value
 
@@ -715,7 +716,7 @@ keys in `fields`. Ardent SHALL validate references and value types and preserve 
 - **WHEN** a project uses the earlier `type` and `visible` member keys
 - **THEN** Ardent reads them as `value-type` and `inline`
 - **AND** tag and member descriptions live with their declarations, while an authored node description lives in its
-  per-source entry as `root.description`
+  per-source entry as `system.root.description`
 
 #### Scenario: An obsolete base key is present
 
@@ -727,6 +728,21 @@ keys in `fields`. Ardent SHALL validate references and value types and preserve 
 - **WHEN** a tag declares `state: {value-type: string, required: true, allowed-values: [todo, done]}`
 - **THEN** a new node carrying that tag requires one of those two strings, and the declaration can be inspected on older
   nodes without rewriting their stored fields
+
+#### Scenario: Round-trip an explicit type beside an older declaration
+
+- **GIVEN** project configuration declares `issue` without `type`
+- **WHEN** a reader creates `bug` with type `#issue`, syncs and reopens the project
+- **THEN** the definition of `bug` records `type: issue`, its inspector shows `#issue`, and the older declaration still
+  resolves to `#system.tag`
+- **AND** omitting a color permits the ordinary uncolored presentation
+
+#### Scenario: Store a copy of a built-in declaration
+
+- **WHEN** a reader copies a property with a host type onto a tag or node, including Color, ValueType, NodePath,
+  Property or Dyn
+- **THEN** the stored member retains the declared type and settings after reopening
+- **AND** copying a declaration copies its metadata. Its local values use the ordinary member writer.
 
 ### Requirement: Store tag child declarations and extension permissions
 
@@ -772,10 +788,10 @@ tag-definitions:
 ### Requirement: Store visibility defaults and values
 
 Project tag definitions and tag extensions MAY supply a Boolean `show-when-empty` default. A stored tag assignment MAY
-supply `root.show-when-empty` under `fields` for its anchored node. Ardent SHALL validate the property as a Boolean and
-preserve authored files when reporting an invalid value. A project MAY set `show-when-empty` on an individual format
-property under the declaring tag's `property-overrides`. The override changes presentation even if the tag forbids
-custom properties.
+supply `system.root.show-when-empty` under `fields` for its anchored node. Ardent SHALL validate the property as a
+Boolean and preserve authored files when reporting an invalid value. A project MAY set `show-when-empty` on an
+individual format property under the declaring tag's `property-overrides`. The override changes presentation even if the
+tag forbids custom properties.
 
 #### Scenario: Show empty parameter lists in one project
 
@@ -815,7 +831,7 @@ values, and properties owned by source. A default SHALL NOT create a stored view
 
 #### Scenario: Configure the parameter list on every Rust function
 
-- **WHEN** a project sets `tag-extensions.rust.fn.child-defaults.params.root.show-when-empty` to true
+- **WHEN** a project sets `tag-extensions.rust.fn.child-defaults.params.system.root.show-when-empty` to true
 - **THEN** Ardent accepts the setting and preserves the Rust source and other tag settings
 
 ### Requirement: Store a local deletion restriction
@@ -1105,14 +1121,21 @@ prior revision or absence, and its intended contents.
 
 ### Requirement: Encode typed list declarations and values
 
-Project config and local view declarations SHALL use schema 1 for a typed list declaration. The value type SHALL be
-`list<string>`, `list<boolean>`, `list<integer>`, `list<number>`, `list<tag>` or `list<reference>`. A supplied list
-value SHALL be a flat YAML sequence of items of the declared type.
+Project config and local view declarations SHALL use schema 1 for a typed list declaration. The value type SHALL accept
+`list<string>`, `list<boolean>`, `list<integer>`, `list<number>`, `list<tag>`, `list<reference>`, `list<action>`,
+`list<argument>`, `list<node>` and `list<value>`. A supplied list value SHALL be a flat YAML sequence of items of the
+declared type.
 
 #### Scenario: Round-trip a typed list
 
 - **WHEN** a reader saves a list containing repeated integers or String items containing commas
 - **THEN** reopening restores the same sequence, item types and boundaries
+
+#### Scenario: Copy an action list
+
+- **WHEN** a reader copies `system.tag.actions` onto a node and saves action references on that copy
+- **THEN** reopening restores its List<Action> declaration and the saved references in order
+- **AND** the copy contributes no action grants
 
 ### Requirement: Store typed field values on a format tag extension
 

@@ -68,10 +68,27 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     }
     if let Some(cursor) = browser.property_cursor()
         && let Some(draft) = &cursor.draft
-        && draft.value_choices().is_none()
+        && (draft.value_choices().is_none() || draft.editing_property_name())
     {
-        if let Some(question) = draft.delete_confirmation() {
-            let question_page = delete_confirmation(frame, area, question, draft, cursor);
+        if let Some(question) = draft.confirmation_question() {
+            let hint = if draft.saving() {
+                "Saving…"
+            } else {
+                "Enter confirm · Esc cancel"
+            };
+            let scroll = if cursor.error.is_some() {
+                0
+            } else {
+                cursor.error_scroll
+            };
+            let question_page = confirmation(
+                frame,
+                area,
+                draft.confirmation_title(),
+                question,
+                hint,
+                scroll,
+            );
             return status_paging.unwrap_or(question_page);
         }
         if let Some(name) = draft.multiline_name() {
@@ -80,41 +97,64 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         }
         if draft.vim_insert() {
             // Both editors mark the visible caret cell after scrolling and wrapping.
-            let buffer = frame.buffer_mut();
-            if let Some(pos) = area
-                .positions()
-                .find(|&pos| buffer[pos].modifier.contains(Modifier::REVERSED))
-            {
-                buffer[pos].modifier.remove(Modifier::REVERSED);
-                frame.set_cursor_position(pos);
-            }
+            show_bar_cursor(frame, area);
         }
+    }
+    if let Some(Screen::Outline(open)) = browser.screen()
+        && let Some(input) = open.tag_input.as_ref().filter(|input| input.deleting())
+    {
+        return confirmation(
+            frame,
+            area,
+            " Confirm deletion ",
+            input.label().trim_start(),
+            "Enter confirm · Esc cancel",
+            input.confirmation_scroll,
+        );
     }
     status_paging.unwrap_or(paging)
 }
 
-fn delete_confirmation(
+fn show_bar_cursor(frame: &mut Frame<'_>, area: Rect) {
+    let buffer = frame.buffer_mut();
+    if let Some(pos) = area
+        .positions()
+        .find(|&pos| buffer[pos].modifier.contains(Modifier::REVERSED))
+    {
+        buffer[pos].modifier.remove(Modifier::REVERSED);
+        frame.set_cursor_position(pos);
+    }
+}
+
+const CONFIRMATION_WIDTH: u16 = 56;
+
+pub(super) fn confirmation_text_width(screen: Rect) -> u16 {
+    let width = screen.width.min(CONFIRMATION_WIDTH);
+    let borders = if screen.height >= 5 { 2 } else { 0 };
+    width.saturating_sub(borders + 1)
+}
+
+pub(super) fn confirmation(
     frame: &mut Frame<'_>,
     screen: Rect,
+    title: &str,
     question: &str,
-    draft: &Draft,
-    cursor: &PropertyCursor,
+    hint: &str,
+    scroll: usize,
 ) -> Paging {
-    let width = screen.width.min(56);
-    let border_width = if screen.height >= 5 && width >= 3 {
-        2
-    } else {
-        0
-    };
-    let content_width = width - border_width;
-    let left_padding = u16::from(content_width > 1);
-    let inner_width = usize::from((content_width - left_padding).max(1));
-    let hint = if draft.saving() {
-        "Deleting…"
-    } else if screen.width < 26 && screen.height < 6 {
+    if screen.height < 2 || screen.width < 11 {
+        frame.render_widget(Paragraph::new("Resize to confirm"), screen);
+        return Paging {
+            more: true,
+            ..Paging::default()
+        };
+    }
+    let width = screen.width.min(CONFIRMATION_WIDTH);
+    let inner_width = usize::from(confirmation_text_width(screen));
+    let hint = if hint == "Enter confirm · Esc cancel" && screen.width < 26 && screen.height < 6 {
         "Enter/Esc"
     } else {
-        "Enter confirm · Esc cancel"
+        hint
     };
     let messages = || wrapped(question, inner_width).map(Line::from);
     let hints: Vec<_> = wrapped(hint, inner_width).map(Line::from).collect();
@@ -131,36 +171,36 @@ fn delete_confirmation(
         pane_with_border(
             frame,
             area,
-            Line::from(" Confirm deletion "),
+            Line::from(title),
             Style::default().fg(Color::Yellow),
         )
     } else {
         area
     };
     let body = Rect {
-        x: body.x + left_padding,
-        width: body.width - left_padding,
+        x: body.x + 1,
+        width: body.width - 1,
         ..body
     };
     let footer_height = (hints.len() as u16).min(body.height.saturating_sub(1));
     let [message, footer] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(body);
-    frame.render_widget(Paragraph::new(hints), footer);
-    let scroll = if cursor.error.is_some() {
-        0
-    } else {
-        cursor.error_scroll
-    };
     let mut rows = messages().skip(scroll).peekable();
-    if scroll > 0 && rows.peek().is_none() {
-        let start = messages()
+    let start = if scroll > 0 && rows.peek().is_none() {
+        messages()
             .count()
-            .saturating_sub(usize::from(message.height));
-        let mut paging = page(frame, message, messages().skip(start));
-        paging.first_row = Some(start);
-        return paging;
+            .saturating_sub(usize::from(message.height))
+    } else {
+        scroll
+    };
+    let mut paging = page(frame, message, messages().skip(start));
+    paging.first_row = Some(start);
+    if paging.more {
+        frame.render_widget(Paragraph::new("PgDn: more"), footer);
+    } else {
+        frame.render_widget(Paragraph::new(hints), footer);
     }
-    page(frame, message, rows)
+    paging
 }
 
 fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
@@ -279,6 +319,29 @@ fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    if browser.open_path() == Some(crate::TAG_CATALOG) {
+        let body = pane(frame, area, "Tags", browser.focus == Focus::Outline);
+        let Some(Screen::Outline(open)) = browser.screen() else {
+            if let Some(Screen::Unavailable { message, .. }) = browser.screen() {
+                frame.render_widget(message.as_str(), body);
+            }
+            return Paging::default();
+        };
+        let body = if browser.focus == Focus::Outline {
+            pane_hints::draw(frame, body, browser)
+        } else {
+            body
+        };
+        outline_rows(
+            frame,
+            body,
+            open,
+            &browser.theme.colors,
+            None,
+            browser.dropdown_visible_rows,
+        );
+        return Paging::default();
+    }
     let title = browser.open_path().map_or_else(
         || "Outline".to_owned(),
         |path| format!("Outline  {}", printable(path)),
@@ -312,7 +375,14 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         if browser.focus == Focus::Source {
             return source_content(frame, area, open, browser);
         }
-        outline_rows(frame, area, open, &browser.theme.colors, outline_cursor);
+        outline_rows(
+            frame,
+            area,
+            open,
+            &browser.theme.colors,
+            outline_cursor,
+            browser.dropdown_visible_rows,
+        );
         return Paging::default();
     }
     let minimized = browser.minimized;
@@ -339,7 +409,14 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         } else {
             body
         };
-        outline_rows(frame, body, open, &browser.theme.colors, outline_cursor);
+        outline_rows(
+            frame,
+            body,
+            open,
+            &browser.theme.colors,
+            outline_cursor,
+            browser.dropdown_visible_rows,
+        );
     }
     if minimized == Some(Focus::Source) {
         minimized_pane(frame, source_area, "Source (minimized)");
@@ -372,6 +449,7 @@ fn outline_rows(
     open: &Page,
     theme: &Theme,
     outline_cursor: Option<&PropertyCursor>,
+    dropdown_visible_rows: u16,
 ) {
     let rows = || {
         open.tree.visible().flat_map(|index| {
@@ -392,6 +470,49 @@ fn outline_rows(
         });
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
+    if let Some(input) = open.tag_input.as_ref().filter(|input| !input.deleting()) {
+        if nodes.is_empty() {
+            return;
+        }
+        let (position, indent) = if input.creates_in_project_group() {
+            let end = open.tree.subtree_end(selected);
+            (
+                rows().take_while(|(index, _)| *index < end).count(),
+                outline_indent(open.tree.row_prefix(selected).0 + 1, nodes.width.into()),
+            )
+        } else {
+            (node_position + 1, 0)
+        };
+        let start = position.saturating_sub(height.saturating_sub(1));
+        let line = |(index, property)| {
+            outline_line(open, index, property, nodes.width, theme, focused_row)
+        };
+        let visible = rows()
+            .take(position)
+            .skip(start)
+            .map(line)
+            .chain(std::iter::once(
+                input.line(indent, usize::from(nodes.width.saturating_sub(2))),
+            ))
+            .chain(rows().skip(position).map(line))
+            .take(height);
+        selected_list(frame, nodes, visible, position - start);
+        if input.renaming() {
+            show_bar_cursor(
+                frame,
+                Rect::new(nodes.x, nodes.y + (position - start) as u16, nodes.width, 1),
+            );
+        }
+        input.draw(
+            frame,
+            nodes,
+            position - start,
+            indent + 2,
+            dropdown_visible_rows,
+            &open.document.orphaned_references,
+        );
+        return;
+    }
     if let Some(draft) = &open.create {
         let insertion = node_position + 1;
         let position = insertion + draft.focused_row();
@@ -421,18 +542,7 @@ fn outline_rows(
             .chain(after)
             .take(height);
         selected_list(frame, nodes, visible, position - start);
-        if let Some((types, chosen)) = draft.type_choices() {
-            dropdown::draw(
-                frame,
-                nodes,
-                position - start,
-                column,
-                types
-                    .iter()
-                    .map(|kind| Line::raw(printable(&kind.child_type))),
-                Some(chosen),
-            );
-        } else if let Some(choices) = draft.value_choices() {
+        if let Some(choices) = draft.value_choices() {
             dropdown::values(
                 frame,
                 nodes,
@@ -440,6 +550,7 @@ fn outline_rows(
                 column,
                 choices,
                 &open.document.orphaned_references,
+                dropdown_visible_rows,
             );
         }
         return;
@@ -488,6 +599,7 @@ fn outline_rows(
             column,
             values,
             &open.document.orphaned_references,
+            dropdown_visible_rows,
         );
     }
 }
@@ -515,6 +627,16 @@ fn outline_line(
     focused_row: Option<(usize, usize)>,
 ) -> Line<'static> {
     let (depth, marker) = open.tree.row_prefix(index);
+    let marker = if index == open.tree.selected
+        && open
+            .tag_input
+            .as_ref()
+            .is_some_and(|input| input.creates_in_project_group())
+    {
+        '-'
+    } else {
+        marker
+    };
     let width = usize::from(width);
     let node_indent = outline_indent(depth, width);
     if let Some((row, property)) = property {
@@ -525,7 +647,7 @@ fn outline_line(
             .as_ref()
             .filter(|_| focused)
             .and_then(|cursor| cursor.draft.as_ref())
-            .filter(|draft| draft.delete_confirmation().is_none());
+            .filter(|draft| draft.confirmation_question().is_none());
         let read_only = !open.document.edits.contains_key(&(index, row));
         let declaration = open
             .document
@@ -612,8 +734,11 @@ fn property_line(
         } else {
             format!("{row_prefix}{}: ", printable(&property.name))
         };
-        if let Some(choices) = draft.value_choices() {
-            let value = choices.value().map_or_else(String::new, dropdown::label);
+        if let Some(choices) = draft
+            .value_choices()
+            .filter(|_| !draft.editing_property_name())
+        {
+            let value = choices.field_label();
             return style.preview(&(label + &value), width.saturating_sub(2));
         }
         return editable_line(
@@ -899,6 +1024,8 @@ mod tests {
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            tag_choices: None,
+            property_catalog: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),
@@ -1005,7 +1132,7 @@ mod tests {
         let mut theme = Theme::default();
         theme.outline.insert("paragraph".into(), Rgb(1, 2, 3));
         let mut terminal = Terminal::new(TestBackend::new(40, 2))?;
-        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None))?;
+        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None, 7))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(!line(0).contains('#'));
@@ -1292,6 +1419,8 @@ mod tests {
                 empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                tag_choices: None,
+                property_catalog: None,
                 property_uses: Default::default(),
                 source_unsets: Default::default(),
                 orphaned_references: Default::default(),
@@ -1344,6 +1473,8 @@ mod tests {
                 empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
+                tag_choices: None,
+                property_catalog: None,
                 property_uses: Default::default(),
                 source_unsets: Default::default(),
                 orphaned_references: Default::default(),
@@ -1395,6 +1526,8 @@ mod tests {
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
+            tag_choices: None,
+            property_catalog: None,
             property_uses: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),
@@ -1418,6 +1551,7 @@ mod tests {
                 &open,
                 &Theme::default(),
                 None,
+                7,
             );
             source::draw(
                 frame,
@@ -1453,6 +1587,7 @@ mod tests {
                 &open,
                 &Theme::default(),
                 None,
+                7,
             );
             source::draw(
                 frame,
@@ -1480,6 +1615,7 @@ mod tests {
                 &open,
                 &Theme::default(),
                 None,
+                7,
             );
             source::draw(
                 frame,

@@ -113,10 +113,11 @@ fn event_loop(
 ) -> io::Result<Option<i32>> {
     let save = Arc::new(save);
     let mut paint = |browser: &Browser| -> io::Result<Paging> {
-        let insert = browser
-            .property_cursor()
-            .and_then(|cursor| cursor.draft.as_ref())
-            .is_some_and(|draft| draft.vim_insert());
+        let insert = browser.renaming_tag()
+            || browser
+                .property_cursor()
+                .and_then(|cursor| cursor.draft.as_ref())
+                .is_some_and(|draft| draft.vim_insert());
         if insert != *bar {
             let style = if insert {
                 SetCursorStyle::SteadyBar
@@ -149,18 +150,30 @@ fn event_loop(
         if let Some(signal) = interrupted() {
             return Ok(Some(signal));
         }
-        if let Some(update) = refresh(browser.open_path())? {
-            browser.apply(update, &load);
+        let watched_path = if browser.reading_tag_choices() {
+            Some(crate::TAG_CATALOG)
+        } else {
+            browser.open_path()
+        };
+        let mut queued = Vec::new();
+        if let Some(update) = refresh(watched_path)? {
+            queued = browser.apply(update, &load);
             frame = paint(&browser)?;
         }
         let expired = browser.expire_confirmation(Instant::now());
         let saved = browser.poll_save(&load);
         let dialog_updated = browser.poll_dialog(&load);
         let actions_updated = browser.poll_instance_actions();
-        if let Some(keys) = browser.poll_actions(&load) {
+        let properties = browser.poll_property_catalog();
+        let completed = browser.poll_actions(&load);
+        if !queued.is_empty() || completed.is_some() || properties.is_some() {
             frame = paint(&browser)?;
-            for key in keys {
-                // Replay outline input against the selection returned by the completed action.
+            for key in queued
+                .into_iter()
+                .chain(properties.into_iter().flatten())
+                .chain(completed.into_iter().flatten())
+            {
+                // Replay input against the selection and editor returned by the completed operation.
                 if browser
                     .dialog
                     .as_ref()

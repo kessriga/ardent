@@ -15,7 +15,7 @@ impl TagNamespace<'_> {
     }
 
     pub fn property(self, key: &str) -> Result<String, RuntimeError> {
-        if matches!(key, "root.name" | "node.content") {
+        if matches!(key, "system.root.name" | "system.node.content") {
             return Ok(key.to_owned());
         }
         let (owner, member) = key

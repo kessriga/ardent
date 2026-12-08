@@ -7,7 +7,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, mpsc};
 use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError};
@@ -117,6 +117,12 @@ fn hash_part(hash: &mut blake3::Hasher, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum TagEditLock {
+    Wait,
+    Try,
+}
+
 /// The project and the format instances shared by its sync, preview and action workers.
 #[derive(Clone)]
 pub(crate) struct Project {
@@ -124,6 +130,8 @@ pub(crate) struct Project {
     formats: Arc<FormatSession>,
     pub(crate) browse_conflicts: Arc<RwLock<BTreeSet<String>>>,
     pub(crate) positions: views::identity::Snapshot,
+    pub(crate) saved_tag_definitions: Option<mpsc::Sender<TagDefinitions>>,
+    pub(crate) tag_edit_lock: TagEditLock,
 }
 
 impl Project {
@@ -133,6 +141,8 @@ impl Project {
             formats: Arc::default(),
             browse_conflicts: Arc::default(),
             positions: Default::default(),
+            saved_tag_definitions: None,
+            tag_edit_lock: TagEditLock::Wait,
         }
     }
 }
@@ -180,6 +190,12 @@ pub(crate) fn initial_browse(
     )
 }
 
+/// Finish both journals under the project lock before inspecting or writing tag views.
+fn recover_interrupted_edits(root: &Path) -> io::Result<()> {
+    creation_store::recover(root)?;
+    views::reorder::recover(root)
+}
+
 fn run_with_lock(
     project: &Project,
     mode: Run,
@@ -205,12 +221,10 @@ fn run_with_lock(
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
     };
-    creation_store::recover(root)
-        .and_then(|()| views::reorder::recover(root))
-        .map_err(|source| SyncError::Io {
-            path: ardent_dir.clone(),
-            source,
-        })?;
+    recover_interrupted_edits(root).map_err(|source| SyncError::Io {
+        path: ardent_dir.clone(),
+        source,
+    })?;
     // A competing edit or an interrupted reorder can change the config before we acquire the lock.
     let path = ardent_dir.join(config::FILE_NAME);
     if fs::read_to_string(&path).map_err(|source| SyncError::Io { path, source })? != text {
@@ -432,6 +446,14 @@ fn run_with_lock(
         match &mode {
             Run::Edit { target, .. }
                 if matches!(
+                    target.kind.writer(),
+                    EditKind::AssignedTags { .. } | EditKind::AppendDeclaredTag { .. }
+                ) =>
+            {
+                tag_definitions::Catalog::All
+            }
+            Run::Edit { target, .. }
+                if matches!(
                     target.kind,
                     EditKind::FixedChoices { .. }
                         | EditKind::RenameProperty { .. }
@@ -533,6 +555,7 @@ fn run_with_lock(
                 })
             }
             EditKind::Declaration { .. }
+            | EditKind::AppendDeclaredTag { .. }
             | EditKind::AddProperty {
                 owner: PropertyOwner::Tag(_),
                 ..
@@ -622,10 +645,17 @@ pub(crate) fn find_root(working_dir: &Path) -> Result<PathBuf, SyncError> {
 }
 
 pub(super) fn validate_config(root: &Path) -> Result<(), SyncError> {
-    let path = root.join(ARDENT_DIR).join(config::FILE_NAME);
-    let config = settings::read(&path, |text| {
-        settings::project(&root.join(ARDENT_DIR), text, settings::Read::Full)
-    })?;
+    let dir = root.join(ARDENT_DIR);
+    let config = settings::read(
+        &dir.join(config::FILE_NAME),
+        |text| match settings::project(&dir, text, settings::Read::Full) {
+            Err(error @ ConfigError::InvalidTags(_)) => {
+                views::tag_lifecycle::migration::preview_update_config(&dir, text)
+                    .map_err(|_| error)
+            }
+            result => result,
+        },
+    )?;
     validate_patterns(root, &config)
 }
 

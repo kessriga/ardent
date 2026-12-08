@@ -22,18 +22,7 @@ impl Arguments {
         self.choices = properties
             .iter()
             .zip(&self.values)
-            .map(|(property, value)| {
-                if property.value_type.item_type().is_some() {
-                    return None;
-                }
-                ValueChoices::new(
-                    property.value_type,
-                    property.allowed_values.as_deref(),
-                    property.required,
-                    tags,
-                    value,
-                )
-            })
+            .map(|(property, value)| ValueChoices::for_creation_field(property, tags, value))
             .collect();
     }
 
@@ -96,7 +85,9 @@ impl Arguments {
             if choices.navigate(key) {
                 return self.choose();
             }
-            if !matches!(key, KeyCode::Tab | KeyCode::BackTab) {
+            if !matches!(key, KeyCode::Tab | KeyCode::BackTab)
+                || (!choices.query().is_empty() && choices.value().is_none())
+            {
                 return false;
             }
         }

@@ -14,14 +14,14 @@ tag-definitions:
     children: [note]
     properties: {score: number, done: boolean}
     child-defaults:
-      note: {root.description: Review note, review.score: 1.25, review.done: false}
+      note: {system.root.description: Review note, review.score: 1.25, review.done: false}
   urgent:
     tags: [review]
     color: "#ff0000"
-    child-defaults: {note: {root.description: Urgent note}}
+    child-defaults: {note: {system.root.description: Urgent note}}
 tag-extensions:
   demo.fn:
-    child-defaults: {params: {root.show-when-empty: true}}
+    child-defaults: {params: {system.root.show-when-empty: true}}
 "##;
 
 fn formats() -> BTreeMap<String, FormatTag> {
@@ -70,7 +70,11 @@ tag-definitions:
     defs.resolve_formats(formats.clone(), BTreeSet::new())?;
     let visibility = |defs: &TagDefinitions, owner: &str, child: &str| {
         defs.child_default_fields(owner, child)
-            .and_then(|fields| fields.into_iter().find(|f| f.key == "root.show-when-empty"))
+            .and_then(|fields| {
+                fields
+                    .into_iter()
+                    .find(|f| f.key == "system.root.show-when-empty")
+            })
             .map(|field| (field.value, field.local))
     };
     let hidden = Some((Some("false".into()), None));
@@ -79,16 +83,16 @@ tag-definitions:
     assert_eq!(visibility(&defs, "review", "params"), hidden);
     assert_eq!(visibility(&defs, "review", "note"), shown);
     assert_eq!(visibility(&defs, "review", "unknown"), None);
-    defs.set_child_default("demo.fn", "params", "root.show-when-empty", "true")?;
+    defs.set_child_default("demo.fn", "params", "system.root.show-when-empty", "true")?;
     assert_eq!(visibility(&defs, "review", "params"), shown);
-    defs.set_child_default("review", "params", "root.show-when-empty", "false")?;
+    defs.set_child_default("review", "params", "system.root.show-when-empty", "false")?;
     assert_eq!(
         visibility(&defs, "review", "params"),
         Some((Some("false".into()), Some("false".into())))
     );
-    defs.set_child_default("review", "params", "root.show-when-empty", "")?;
+    defs.set_child_default("review", "params", "system.root.show-when-empty", "")?;
     assert_eq!(visibility(&defs, "review", "params"), shown);
-    defs.set_child_default("demo.fn", "params", "root.show-when-empty", "")?;
+    defs.set_child_default("demo.fn", "params", "system.root.show-when-empty", "")?;
     assert_eq!(visibility(&defs, "review", "params"), hidden);
     let project = format!("{project}\ntag-extensions:\n  demo.args: {{show-when-empty: true}}");
     let mut defs = Config::from_yaml(&project)?.tag_definitions;
@@ -127,16 +131,16 @@ fn lists_child_type_members_and_existing_conditional_defaults() -> Result<(), Bo
     assert_eq!(
         keys,
         BTreeSet::from([
-            "root.description",
-            "root.show-when-empty",
-            "tag.final",
+            "system.root.description",
+            "system.root.show-when-empty",
+            "system.tag.final",
             "demo.group.caption",
             "demo.args.count"
         ])
     );
-    defs.set_child_default("demo.fn", "params", "tag.final", "true")?;
+    defs.set_child_default("demo.fn", "params", "system.tag.final", "true")?;
     assert_eq!(
-        defs.effective_child_defaults("demo.fn", &[])?["params"]["tag.final"],
+        defs.effective_child_defaults("demo.fn", &[])?["params"]["system.tag.final"],
         FieldValue::Flag(true)
     );
     defs.set_child_default("demo.fn", "params", "demo.group.caption", "Parameters")?;
@@ -158,24 +162,27 @@ fn inherits_by_child_and_property_and_clears_a_local_override() -> Result<(), Bo
     let mut defs = schema()?;
     let fields = defs.effective_child_defaults("demo.fn", &["urgent".into()])?;
     assert_eq!(
-        fields["params"]["root.show-when-empty"],
+        fields["params"]["system.root.show-when-empty"],
         FieldValue::Flag(true)
     );
     assert_eq!(fields["note"]["review.score"], FieldValue::Number(1.25));
     assert_eq!(fields["note"]["review.done"], FieldValue::Flag(false));
     assert_eq!(
-        fields["note"]["root.description"],
+        fields["note"]["system.root.description"],
         FieldValue::Text("Urgent note".into())
     );
     assert_eq!(
-        defs.writable_child_property("root", &[], "review.score")?,
+        defs.writable_child_property("system.root", &[], "review.score")?,
         None
     );
     assert_eq!(
-        defs.writable_child_property("root", &["urgent".into()], "review.score")?,
+        defs.writable_child_property("system.root", &["urgent".into()], "review.score")?,
         Some((ValueType::Number, false))
     );
-    assert!(defs.effective_child_defaults("root", &[])?.is_empty());
+    assert!(
+        defs.effective_child_defaults("system.root", &[])?
+            .is_empty()
+    );
     let field = |defs: &TagDefinitions| {
         defs.child_default_fields("urgent", "note")?
             .into_iter()
@@ -193,12 +200,12 @@ fn inherits_by_child_and_property_and_clears_a_local_override() -> Result<(), Bo
     defs.set_child_default("urgent", "note", "review.score", "")?;
     assert_eq!(field(&defs), Some(inherited));
     assert!(
-        defs.set_child_default("demo.fn", "params", "root.show-when-empty", "yes")
+        defs.set_child_default("demo.fn", "params", "system.root.show-when-empty", "yes")
             .is_err()
     );
-    defs.set_child_default("demo.fn", "params", "root.show-when-empty", "false")?;
+    defs.set_child_default("demo.fn", "params", "system.root.show-when-empty", "false")?;
     assert_eq!(
-        defs.effective_child_defaults("demo.fn", &[])?["params"]["root.show-when-empty"],
+        defs.effective_child_defaults("demo.fn", &[])?["params"]["system.root.show-when-empty"],
         FieldValue::Flag(false)
     );
     Ok(())
@@ -209,20 +216,29 @@ fn validates_names_ownership_and_value_types_before_using_child_defaults()
 -> Result<(), Box<dyn Error>> {
     for invalid in [
         PROJECT.replace(
-            "note: {root.description: Urgent note}",
-            "absent: {root.description: Urgent note}",
+            "note: {system.root.description: Urgent note}",
+            "absent: {system.root.description: Urgent note}",
         ),
         PROJECT.replace("review.score: 1.25", "review.score: '1.25'"),
         PROJECT.replace("review.done: false", "review.done: 0"),
-        PROJECT.replace("root.show-when-empty: true", "root.type: demo.params"),
-        PROJECT.replace("root.show-when-empty: true", "demo.fn.visibility: pub"),
-        PROJECT.replace("root.description: Review note", "other.unknown: text"),
+        PROJECT.replace(
+            "system.root.show-when-empty: true",
+            "system.root.type: demo.params",
+        ),
+        PROJECT.replace(
+            "system.root.show-when-empty: true",
+            "demo.fn.visibility: pub",
+        ),
+        PROJECT.replace(
+            "system.root.description: Review note",
+            "other.unknown: text",
+        ),
     ] {
         assert!(Config::from_yaml(&invalid).is_err(), "accepted {invalid}");
     }
     let bad_format = PROJECT.replace(
-        "params: {root.show-when-empty",
-        "typo: {root.show-when-empty",
+        "params: {system.root.show-when-empty",
+        "typo: {system.root.show-when-empty",
     );
     let mut defs = Config::from_yaml(&bad_format)?.tag_definitions;
     defs.resolve_formats(BTreeMap::new(), BTreeSet::from(["demo.fn".into()]))?;

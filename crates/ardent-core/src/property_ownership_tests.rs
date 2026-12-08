@@ -130,10 +130,10 @@ fn clearing_a_tag_color_keeps_the_tag_and_its_writable_color_setting() -> Result
     assert!(plain.contains_tag("plain"));
     assert_eq!(plain.tag_color("plain"), None);
     for key in [
-        "property.required",
-        "property.inline",
-        "property.inherit-value",
-        "action.enabled",
+        "system.property.required",
+        "system.property.inline",
+        "system.property.inherit-value",
+        "system.action.enabled",
     ] {
         assert!(
             plain
@@ -145,7 +145,7 @@ fn clearing_a_tag_color_keeps_the_tag_and_its_writable_color_setting() -> Result
     }
     assert!(
         !plain
-            .property_definition("tag.color")
+            .property_definition("system.tag.color")
             .ok_or("missing color")?
             .required
     );
@@ -158,7 +158,7 @@ fn reset_uses_the_declared_type_and_preserves_choice_and_required_constraints() 
     for (kind, key, expected) in [
         ("String", "review.note", Some("")),
         ("Boolean", "review.active", Some("false")),
-        ("Boolean", "root.show-when-empty", Some("true")),
+        ("Boolean", "system.root.show-when-empty", Some("true")),
         ("Integer", "review.priority", Some("0")),
         ("Number", "review.weight", Some("0")),
         ("List<Tag>", "review.labels", Some("[]")),

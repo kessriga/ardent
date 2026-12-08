@@ -860,9 +860,11 @@ fn action<T>() where T: Clone, {}";
         for (index, node) in before.nodes.iter().skip(1).enumerate() {
             let index = u32::try_from(index)?;
             let edits = Component::edits(text.as_bytes().to_vec(), index)?;
-            let name = edits.iter().find(|edit| edit.property == "root.name");
+            let name = edits
+                .iter()
+                .find(|edit| edit.property == "system.root.name");
             let in_catalog = discovered.iter().any(|group| {
-                group.node == index && group.properties.iter().any(|key| key == "root.name")
+                group.node == index && group.properties.iter().any(|key| key == "system.root.name")
             });
             assert_eq!(name.is_some(), in_catalog, "{}", node.path);
             let Some(name) = name else { continue };
@@ -877,7 +879,7 @@ fn action<T>() where T: Clone, {}";
                 Component::prepare(
                     text.as_bytes().to_vec(),
                     index,
-                    "root.name".into(),
+                    "system.root.name".into(),
                     invalid.into()
                 )
                 .is_err()
@@ -885,7 +887,7 @@ fn action<T>() where T: Clone, {}";
             let replacement = Component::prepare(
                 text.as_bytes().to_vec(),
                 index,
-                "root.name".into(),
+                "system.root.name".into(),
                 new.into(),
             )?;
             assert_eq!((replacement.start, replacement.end), (name.start, name.end));

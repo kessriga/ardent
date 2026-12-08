@@ -19,7 +19,7 @@ pub(super) use worker::Pending;
 use worker::{Operation, Response};
 
 use crate::tree::OpenRows;
-use crate::value_choices::ValueChoices;
+use crate::value_choices::{self, ValueChoices};
 use crate::{Action, Browser, Document, Screen, render};
 
 pub(super) struct RefreshFailure {
@@ -44,7 +44,7 @@ pub(super) struct Draft {
 }
 
 enum Step {
-    Type,
+    Type(ValueChoices),
     Fields(Vec<DraftProperty>, Arguments),
     Ready {
         node_path: String,
@@ -65,12 +65,17 @@ fn create_request(child_type: &str) -> PreviewRequest {
 impl Draft {
     fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
         let request = create_request(&types[0].child_type);
+        let type_choices = ValueChoices::from_values(
+            ValueType::Tag,
+            types.iter().map(|kind| kind.child_type.clone()).collect(),
+            &types[0].child_type,
+        );
         Self {
             parent,
             revision,
             types,
             chosen: 0,
-            step: Step::Type,
+            step: Step::Type(type_choices),
             request,
             initial_scope: None,
             seen_properties: Vec::new(),
@@ -152,27 +157,26 @@ impl Draft {
     }
 
     pub(super) fn value_choices(&self) -> Option<&ValueChoices> {
-        let Step::Fields(_, fields) = &self.step else {
-            return None;
-        };
-        fields.choices.get(fields.focus)?.as_ref()
-    }
-
-    pub(super) fn type_choices(&self) -> Option<(&[CreateSignature], usize)> {
-        matches!(self.step, Step::Type).then_some((&self.types, self.chosen))
+        match &self.step {
+            Step::Type(choices) => Some(choices),
+            Step::Fields(_, fields) => fields.choices.get(fields.focus)?.as_ref(),
+            Step::Ready { .. } => None,
+        }
     }
 
     pub(super) fn focused_row(&self) -> usize {
         match &self.step {
-            Step::Type => 0,
+            Step::Type(_) => 0,
             Step::Fields(_, fields) => 1 + fields.focused_row(),
             Step::Ready { row, .. } => *row,
         }
     }
 
     pub(super) fn argument_help(&self) -> Option<String> {
-        if matches!(self.step, Step::Type) {
-            return Some("j/k or ↑/↓ choose · l/→/Enter select · h/←/Esc cancel".into());
+        if matches!(self.step, Step::Type(_)) {
+            return Some(
+                "type to filter · Ctrl+j/k or ↑/↓ choose · Enter select · Esc cancel".into(),
+            );
         }
         if matches!(self.step, Step::Ready { .. }) && !self.request.initialization.is_empty() {
             return Some("↑/↓ review values · Enter create · Esc cancel".into());
@@ -201,7 +205,7 @@ impl Draft {
             argument.value_type.type_name()
         );
         if self.value_choices().is_some() {
-            help.push_str(" — j/k or ↑/↓ choose · Enter preview · Tab next field");
+            help.push_str(" — Ctrl+j/k or ↑/↓ choose · Enter preview · Tab next field");
         } else if argument.value_type.item_type().is_some() {
             help.push_str(" — enter a JSON array");
         } else if argument.value_type == ValueType::String {
@@ -235,9 +239,9 @@ impl Draft {
         let lead = " ".repeat(indent);
         let property_lead = format!("{lead}  {} ", render::PROPERTY_MARKER);
         match &self.step {
-            Step::Type => vec![Line::from(vec![
+            Step::Type(choices) => vec![Line::from(vec![
                 Span::raw(format!("{lead}child-type: ")),
-                Span::raw(render::printable(&self.types[self.chosen].child_type)),
+                Span::raw(choices.field_label()),
             ])],
             Step::Ready { node_path, row, .. } => {
                 let mut rows = vec![Line::from(format!(
@@ -275,21 +279,21 @@ impl Draft {
                             format!("{property_lead}{}: ", render::printable(&property.label()));
                         let focused = i == fields.focus;
                         if let Some(Some(choices)) = fields.choices.get(i) {
-                            let value = if focused {
-                                choices.value()
+                            let mut line = if focused {
+                                Line::raw(choices.field_label())
                             } else {
-                                (!value.is_empty()).then_some(value.as_str())
+                                (!value.is_empty())
+                                    .then_some(value.as_str())
+                                    .map(|value| {
+                                        render::dropdown::choice_line(
+                                            choices.kind,
+                                            value,
+                                            focused,
+                                            orphans,
+                                        )
+                                    })
+                                    .unwrap_or_default()
                             };
-                            let mut line = value
-                                .map(|value| {
-                                    render::dropdown::choice_line(
-                                        choices.kind,
-                                        value,
-                                        focused,
-                                        orphans,
-                                    )
-                                })
-                                .unwrap_or_default();
                             line.spans.insert(0, Span::raw(label));
                             return vec![line];
                         }
@@ -309,6 +313,11 @@ impl Draft {
     }
 
     fn key(&mut self, event: KeyEvent) -> Option<Operation> {
+        let event = if self.value_choices().is_some() {
+            value_choices::navigation_key(event).map_or(event, KeyEvent::from)
+        } else {
+            event
+        };
         let modifiers = event.modifiers - KeyModifiers::SHIFT;
         let altgr = modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
             && matches!(event.code, KeyCode::Char(_));
@@ -333,17 +342,20 @@ impl Draft {
         }
         let signature = &self.types[self.chosen];
         match &mut self.step {
-            Step::Type => match event.code {
-                KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab => {
-                    self.chosen = self.chosen.saturating_sub(1)
+            Step::Type(choices) => match event.code {
+                KeyCode::Enter | KeyCode::Right => {
+                    self.chosen = choices.selected_value_index()?;
+                    return Some(Operation::Preview(create_request(choices.value()?)));
                 }
-                KeyCode::Down | KeyCode::Char('j') | KeyCode::Tab => {
-                    self.chosen = (self.chosen + 1).min(self.types.len() - 1)
+                KeyCode::Tab => {
+                    choices.navigate(KeyCode::Down);
                 }
-                KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => {
-                    return Some(Operation::Preview(create_request(&signature.child_type)));
+                KeyCode::BackTab => {
+                    choices.navigate(KeyCode::Up);
                 }
-                _ => {}
+                key => {
+                    choices.navigate(key);
+                }
             },
             Step::Ready { digest, row, .. } => match event.code {
                 KeyCode::Up => *row = row.saturating_sub(1),
@@ -543,8 +555,7 @@ impl Browser {
         let Some(draft) = &mut page.create else {
             return false;
         };
-        let dismiss_type = matches!(draft.step, Step::Type)
-            && matches!(event.code, KeyCode::Left | KeyCode::Char('h'));
+        let dismiss_type = matches!(draft.step, Step::Type(_)) && event.code == KeyCode::Left;
         if event.modifiers.is_empty() && (event.code == KeyCode::Esc || dismiss_type) {
             page.create = None;
             return true;

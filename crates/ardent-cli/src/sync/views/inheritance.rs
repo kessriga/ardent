@@ -278,7 +278,7 @@ impl Affected {
             let kind = if defs.contains_tag(&node.type_tag) {
                 &node.type_tag
             } else {
-                "root"
+                "system.root"
             };
             let tags = assigned.get(&i).map(Vec::as_slice).unwrap_or_default();
             if !defs.matches_tag(kind, tags, owner)
@@ -541,7 +541,7 @@ tag-definitions:
             }
         }
         let config = format!(
-            "{CONFIG}formats: {{markdown: {{}}, rust: {{}}}}\ntag-extensions: {{node: {{tags: [review]}}}}\n"
+            "{CONFIG}formats: {{markdown: {{}}, rust: {{}}}}\ntag-extensions: {{system.node: {{tags: [review]}}}}\n"
         );
         fs::write(dir.join(config::FILE_NAME), config)?;
         fs::write(temp.path().join("notes.md"), "# Heading\n")?;
@@ -770,7 +770,11 @@ tag-definitions:
         let defs = Config::from_yaml(&project)?.tag_definitions;
         let mut outline = Outline::build("demo", "a.md", b"a", &[]);
         outline.nodes[0].type_tag = "review".into();
-        for (name, type_tag) in [("note", "review"), ("linked", "review"), ("other", "node")] {
+        for (name, type_tag) in [
+            ("note", "review"),
+            ("linked", "review"),
+            ("other", "system.node"),
+        ] {
             let mut child = outline.nodes[0].clone();
             child.label = name.into();
             child.kind = "item".into();

@@ -25,6 +25,7 @@ mod lists;
 mod local;
 mod member_edit;
 mod metadata;
+mod project_properties;
 mod references;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
@@ -34,6 +35,7 @@ pub use definition::{MemberDefinition, Members, PropertyDefinition, PropertyType
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
+pub use project_properties::PropertyChoice;
 pub use references::TagReference;
 
 #[cfg(test)]
@@ -62,16 +64,16 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
         return Ok(keys);
     }
     Err(AssignmentError::Invalid(
-        "disabled-actions must list qualified actions such as set-property root.name".into(),
+        "disabled-actions must list qualified actions such as set-property system.root.name".into(),
     ))
 }
-const ROOT: &str = "root";
-const TAG: &str = "tag";
+pub const ROOT: &str = "system.root";
+pub const TAG: &str = "system.tag";
 /// Intrinsic type of an outline node without a more specific format type.
-pub const NODE: &str = "node";
-const PROPERTY: &str = "property";
-const ARGUMENT: &str = "argument";
-const ACTION: &str = "action";
+pub const NODE: &str = "system.node";
+const PROPERTY: &str = "system.property";
+const ARGUMENT: &str = "system.argument";
+const ACTION: &str = "system.action";
 const SHOW_WHEN_EMPTY: MemberDefinition = MemberDefinition::Type(ValueType::Boolean);
 const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
 
@@ -85,6 +87,8 @@ pub struct TagDefinitions {
     formats: BTreeMap<String, FormatTag>,
     #[serde(skip)]
     deferred_tags: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) package_namespaces: BTreeSet<String>,
 }
 
 /// One tag application at a declaration site. The same tag may be optional at another site.
@@ -99,6 +103,9 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    /// Package supplying a format declaration in the resolved catalog.
+    #[serde(skip)]
+    pub format_plugin: Option<String>,
     /// Enabled stored view that owns instance values of this declaration's local properties.
     #[serde(skip)]
     pub view_plugin: Option<String>,
@@ -177,6 +184,7 @@ fn is_true(value: &bool) -> bool {
 impl Default for FormatTag {
     fn default() -> Self {
         Self {
+            format_plugin: None,
             view_plugin: None,
             is_node: true,
             is_final: true,
@@ -241,6 +249,8 @@ impl ActionVerb {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
+    #[serde(default = "default_tag_type", rename = "type")]
+    type_tag: String,
     #[serde(default, rename = "child-defaults")]
     child_defaults: ChildDefaults,
     #[serde(default)]
@@ -265,6 +275,27 @@ struct CustomTag {
     properties: Members,
     #[serde(flatten)]
     values: fields::TagFields,
+}
+
+fn default_tag_type() -> String {
+    TAG.to_owned()
+}
+
+/// Presentation order of entries within each source of the tag catalog.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum CatalogKind {
+    Action,
+    Property,
+    Tag,
+}
+
+/// Origin shown when grouping the resolved tag catalog.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum TagSource<'a> {
+    Builtin,
+    Project,
+    Format(&'a str),
+    View(&'a str),
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
@@ -307,6 +338,16 @@ pub enum ValueType {
     NumberList,
     TagList,
     ReferenceList,
+    ActionList,
+    ArgumentList,
+    NodeList,
+    ValueList,
+    Action,
+    Argument,
+    Node,
+    Value,
+    Dyn,
+    Color,
     TypeReference,
     Tag,
     Reference,
@@ -325,6 +366,11 @@ impl ValueType {
         "Reference",
         "Property",
         "NodePath",
+        "Action",
+        "Argument",
+        "Node",
+        "Value",
+        "List<Node>",
         "List<Value>",
         "List<Argument>",
         "List<Action>",
@@ -344,9 +390,27 @@ impl ValueType {
         }
         match (self, value) {
             (
-                Self::TypeReference | Self::Tag | Self::Reference | Self::Property | Self::NodePath,
+                Self::TypeReference
+                | Self::Tag
+                | Self::Reference
+                | Self::Property
+                | Self::NodePath
+                | Self::Color
+                | Self::Action
+                | Self::Argument
+                | Self::Node,
                 FieldValue::Text(v),
             ) => self.parse(v).map(|_| v.clone()),
+            (
+                Self::Value | Self::Dyn,
+                FieldValue::Text(_)
+                | FieldValue::Flag(_)
+                | FieldValue::Integer(_)
+                | FieldValue::Unsigned(_),
+            ) => serde_json::to_string(value).ok(),
+            (Self::Value | Self::Dyn, FieldValue::Number(number)) if number.is_finite() => {
+                serde_json::to_string(value).ok()
+            }
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::BoundedInteger(bounds), value) if bounds.contains(value) => {
@@ -362,6 +426,12 @@ impl ValueType {
 
     /// Identity of a typed choice, including equivalent integer, float, and signed zero spellings.
     pub fn choice_key(self, value: &FieldValue) -> Option<String> {
+        if let (Self::Color, FieldValue::Text(text)) = (self, value) {
+            return Rgb::try_from(text.clone()).ok().map(|rgb| rgb.to_string());
+        }
+        if let (Self::TypeReference, FieldValue::Text(text)) = (self, value) {
+            return Self::from_member_type_name(text).map(|kind| kind.type_name().to_owned());
+        }
         if self == Self::Number && matches!(value, FieldValue::Number(v) if *v == 0.0) {
             return Some("0".into());
         }
@@ -418,6 +488,25 @@ impl ValueType {
             Self::Tag | Self::Property | Self::NodePath | Self::String => {
                 Some(FieldValue::Text(draft.to_owned()))
             }
+            Self::Color => Rgb::try_from(draft.to_owned())
+                .ok()
+                .map(|_| FieldValue::Text(draft.to_owned())),
+            Self::Argument => {
+                valid_property_name(draft).then(|| FieldValue::Text(draft.to_owned()))
+            }
+            Self::Node => (!draft.trim().is_empty()).then(|| FieldValue::Text(draft.to_owned())),
+            Self::Action => {
+                let action = draft.strip_prefix('@')?;
+                let (name, target) = action.split_once(' ').unwrap_or((action, ""));
+                (valid_property_name(name)
+                    && !draft.ends_with(' ')
+                    && !target.contains(['\n', '\r']))
+                .then(|| FieldValue::Text(draft.to_owned()))
+            }
+            Self::Value | Self::Dyn => {
+                let scalar: FieldValue = serde_json::from_str(draft).ok()?;
+                self.display(&scalar).map(|_| scalar)
+            }
             Self::Boolean => draft.parse().ok().map(FieldValue::Flag),
             Self::Integer => draft
                 .parse()
@@ -440,11 +529,14 @@ impl ValueType {
             | Self::BoundedIntegerList(_)
             | Self::NumberList
             | Self::TagList
-            | Self::ReferenceList => self.list_parse(draft),
-            Self::TypeReference => Self::TYPE_NAMES
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(draft))
-                .then(|| FieldValue::Text(draft.to_owned())),
+            | Self::ReferenceList
+            | Self::ActionList
+            | Self::ArgumentList
+            | Self::NodeList
+            | Self::ValueList => self.list_parse(draft),
+            Self::TypeReference => {
+                Self::from_member_type_name(draft).map(|_| FieldValue::Text(draft.to_owned()))
+            }
         }
     }
 }
@@ -531,6 +623,19 @@ enum PrototypeEdges {
 }
 
 impl TagDefinitions {
+    fn valid_project_tag_name(&self, id: &str) -> bool {
+        !id.starts_with("system.")
+            && id.split('.').all(valid_property_name)
+            && !id
+                .split_once('.')
+                .is_some_and(|(namespace, _)| self.package_namespaces.contains(namespace))
+    }
+
+    /// Whether a new project declaration can use this name in the current package catalog.
+    pub fn can_create_tag(&self, id: &str) -> bool {
+        self.valid_project_tag_name(id) && !self.contains_tag(id)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.custom.is_empty() && self.extensions.is_empty()
     }
@@ -551,6 +656,7 @@ impl TagDefinitions {
             .flat_map(|tag| &tag.tags)
             .chain(self.extensions.values().flat_map(|e| &e.tags))
             .map(TagReference::id)
+            .chain(self.custom.values().map(|tag| tag.type_tag.as_str()))
             .chain(self.extensions.keys().map(String::as_str))
             .chain(self.configured_tag_values())
             .filter(|&id| builtins::description(id).is_none() && !self.custom.contains_key(id))
@@ -571,6 +677,9 @@ impl TagDefinitions {
             return Err(format!("unknown format tag reference {missing:?}"));
         }
         for (id, tag) in &formats {
+            if id.starts_with("system.") {
+                return Err(format!("{id}: system is reserved for built-in tags"));
+            }
             if let Some(extension) = self.extensions.get(id) {
                 if let Some(name) = extension.property_overrides.keys().find(|name| {
                     !(tag.properties.contains_key(*name)
@@ -608,7 +717,7 @@ impl TagDefinitions {
         Ok(())
     }
 
-    /// The former format-owned text declaration whose value is now supplied as `node.content`.
+    /// The former format-owned text declaration whose value is now supplied as `system.node.content`.
     pub fn legacy_content_key(&self, type_tag: &str) -> Option<&'static str> {
         self.formats.get(type_tag)?.legacy_content_key(type_tag)
     }
@@ -643,10 +752,13 @@ impl TagDefinitions {
     }
 
     pub fn is_format_member(&self, type_tag: &str, key: &str) -> bool {
-        if matches!(key, "root.type" | "root.tags" | "root.name") {
+        if matches!(
+            key,
+            "system.root.type" | "system.root.tags" | "system.root.name"
+        ) {
             return true;
         }
-        if key == "node.content" {
+        if key == "system.node.content" {
             return self.is_format_type(type_tag, NODE);
         }
         let Some((owner, name)) = key.rsplit_once('.') else {
@@ -672,8 +784,53 @@ impl TagDefinitions {
             .map(|tag| (tag.tags.as_slice(), &tag.properties))
     }
 
+    fn supplied_instance_member(
+        &self,
+        owner: &str,
+        name: &str,
+        key: &str,
+    ) -> Option<&MemberDefinition> {
+        self.formats
+            .get(owner)
+            .and_then(|tag| tag.properties.get(name))
+            .or_else(|| {
+                builtins::node_members(owner)
+                    .iter()
+                    .find_map(|(id, member)| (*id == key).then_some(member))
+            })
+    }
+
     pub fn assignable_tags(&self) -> impl Iterator<Item = &str> {
-        self.custom.keys().map(String::as_str)
+        self.tag_names()
+    }
+
+    /// Classify a catalog entry by its first contributing property or action prototype.
+    pub fn catalog_kind(&self, id: &str) -> CatalogKind {
+        let mut kind = CatalogKind::Tag;
+        let _ = self.visit_prototypes(std::iter::once(id), |parent| {
+            if parent != id && kind == CatalogKind::Tag {
+                kind = match parent {
+                    ACTION => CatalogKind::Action,
+                    PROPERTY => CatalogKind::Property,
+                    _ => CatalogKind::Tag,
+                };
+            }
+        });
+        kind
+    }
+
+    pub fn tag_source(&self, id: &str) -> Option<TagSource<'_>> {
+        if builtins::description(id).is_some() {
+            return Some(TagSource::Builtin);
+        }
+        if self.custom.contains_key(id) {
+            return Some(TagSource::Project);
+        }
+        let tag = self.formats.get(id)?;
+        tag.view_plugin
+            .as_deref()
+            .map(TagSource::View)
+            .or_else(|| tag.format_plugin.as_deref().map(TagSource::Format))
     }
 
     /// The tag references available in the resolved project catalog.
@@ -696,7 +853,10 @@ impl TagDefinitions {
             || self.formats.contains_key(id)
     }
 
-    fn prototype_type(&self, id: &str) -> Option<&'static str> {
+    fn prototype_type(&self, id: &str) -> Option<&str> {
+        if let Some(tag) = self.custom.get(id) {
+            return Some(&tag.type_tag);
+        }
         if self.contains_tag(id) {
             declaration_type(id, self.formats.get(id))
         } else {
@@ -767,11 +927,18 @@ impl TagDefinitions {
         Some(definition)
     }
 
-    pub(crate) fn validate<'a>(
-        &self,
-        formats: impl Iterator<Item = &'a String>,
+    pub(crate) fn validate(
+        &mut self,
+        namespaces: impl Iterator<Item = String>,
     ) -> Result<(), String> {
-        let formats: BTreeSet<_> = formats.map(String::as_str).collect();
+        self.package_namespaces = namespaces.collect();
+        if self.package_namespaces.contains("system") {
+            return Err("system is reserved for built-in tags".into());
+        }
+        if self.is_empty() {
+            return Ok(());
+        }
+        let formats: BTreeSet<_> = self.package_namespaces.iter().map(String::as_str).collect();
         self.validate_extensions(&formats)?;
         if let Some(tag) = self
             .configured_tag_values()
@@ -780,12 +947,7 @@ impl TagDefinitions {
             return Err(format!("unknown tag reference {tag:?}"));
         }
         for (id, tag) in &self.custom {
-            if builtins::description(id).is_some()
-                || !id.split('.').all(valid_property_name)
-                || id
-                    .split_once('.')
-                    .is_some_and(|(ns, _)| formats.contains(ns))
-            {
+            if !self.valid_project_tag_name(id) {
                 return Err(format!("invalid or reserved tag {id:?}"));
             }
             if let Some(name) = tag
@@ -802,17 +964,21 @@ impl TagDefinitions {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
                     ActionVerb::SetProperty
-                        if !matches!(target.as_str(), "root.name" | "node.content")
-                            && !target.rsplit_once('.').is_some_and(|(owner, property)| {
-                                is_format_reference(owner, &formats) && format_segment(property)
-                            }) =>
+                        if !matches!(
+                            target.as_str(),
+                            "system.root.name" | "system.node.content"
+                        ) && !target.rsplit_once('.').is_some_and(|(owner, property)| {
+                            is_format_reference(owner, &formats) && format_segment(property)
+                        }) =>
                     {
                         return Err(format!("{id}: invalid set-property target {target:?}"));
                     }
                     _ => {}
                 }
             }
-            for prototype in self.declared_tag_refs(id).map(TagReference::id) {
+            for prototype in std::iter::once(tag.type_tag.as_str())
+                .chain(self.declared_tag_refs(id).map(TagReference::id))
+            {
                 if !self.custom.contains_key(prototype)
                     && builtins::description(prototype).is_none()
                     && !is_format_reference(prototype, &formats)
@@ -888,7 +1054,7 @@ impl TagDefinitions {
 
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
         if owner == ROOT {
-            visit(ActionVerb::SetProperty, "root.name");
+            visit(ActionVerb::SetProperty, "system.root.name");
         } else if owner == TAG {
             visit(ActionVerb::AddProperty, "");
         } else if owner == PROPERTY {
@@ -1014,10 +1180,10 @@ impl TagDefinitions {
         ids: &[String],
     ) -> Result<IndexMap<String, &'a MemberDefinition>, AssignmentError> {
         let mut members = IndexMap::from([
-            ("root.description".to_string(), &DESCRIPTION),
-            ("root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
+            ("system.root.description".to_string(), &DESCRIPTION),
+            ("system.root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
             (
-                "tag.final".into(),
+                "system.tag.final".into(),
                 &MemberDefinition::Type(ValueType::Boolean),
             ),
         ]);
@@ -1097,7 +1263,7 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         entry: &ViewEntry,
     ) -> Result<TagAssignment, AssignmentError> {
-        if entry.fields.contains_key("tags") && entry.owned_empty.contains("root.tags") {
+        if entry.fields.contains_key("tags") && entry.owned_empty.contains("system.root.tags") {
             return Err(AssignmentError::Invalid(
                 "tags cannot be both populated and owned-empty".into(),
             ));
@@ -1142,19 +1308,18 @@ impl TagDefinitions {
             None => &[],
             _ => {
                 return Err(AssignmentError::Invalid(
-                    "tags must be a list of custom tag IDs".into(),
+                    "tags must be a list of tag IDs".into(),
                 ));
             }
         };
         let mut assignment = TagAssignment::default();
         let mut applied = BTreeSet::new();
         for id in ids {
-            let tag = self
-                .custom
-                .get(id)
-                .ok_or_else(|| AssignmentError::Invalid(format!("unknown custom tag {id:?}")))?;
+            if !self.contains_tag(id) {
+                return Err(AssignmentError::Invalid(format!("unknown tag {id:?}")));
+            }
             if applied.insert(id.as_str()) {
-                assignment.tags.push((id.clone(), tag.color));
+                assignment.tags.push((id.clone(), self.tag_color(id)));
             }
         }
         let mut declarations = self.node_members(type_tag, ids)?;
@@ -1168,24 +1333,21 @@ impl TagDefinitions {
                 continue;
             }
             // An unassigned tag's saved fields remain typed and are hidden until it is applied again.
-            let member = key
-                .rsplit_once('.')
-                .filter(|(owner, _)| {
-                    self.custom.contains_key(*owner)
-                        || self
-                            .custom
-                            .keys()
-                            .any(|tag| self.matches_tag(tag, &[], owner))
-                })
-                .and_then(|_| self.project_property_source(key))
+            let member = self
+                .project_property_source(key)
                 .map(|(_, member)| member)
+                .or_else(|| {
+                    let (owner, name) = key.rsplit_once('.')?;
+                    self.supplied_instance_member(owner, name, key)
+                })
                 .ok_or_else(|| {
                     AssignmentError::Invalid(format!("undeclared or read-only property {key:?}"))
                 })?;
             self.checked_assignment_value(local, key, member, value)?;
         }
         let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
-        label_keys.extend(["root.type", "root.tags", "root.name"].map(String::from));
+        label_keys
+            .extend(["system.root.type", "system.root.tags", "system.root.name"].map(String::from));
         let labels = distinct_labels(&label_keys);
         for (key, declaration) in &declarations {
             let Some(value) = fields.get(key) else {

@@ -23,7 +23,7 @@ fn collision(name: &str) -> io::Error {
 
 type Writes = BTreeMap<PathBuf, (Option<String>, String)>;
 
-fn inventory(root: &Path) -> io::Result<files::Files> {
+pub(super) fn inventory(root: &Path) -> io::Result<files::Files> {
     let mut errors = Vec::new();
     let (files, unreadable) =
         files::discover_matching(root, Default::default(), &mut errors, tags::is_tag_file)?;

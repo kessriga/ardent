@@ -23,7 +23,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
     let editor = browser
         .property_cursor()
         .and_then(|cursor| cursor.draft.as_ref())
-        .filter(|draft| draft.delete_confirmation().is_none());
+        .filter(|draft| draft.confirmation_question().is_none());
     let activity = pending.or_else(|| {
         editor.map(|draft| {
             if draft.saving() {
@@ -156,6 +156,9 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
                 true,
             )
         });
+    }
+    if browser.reading_tag_choices() {
+        return Some(("Loading tag choices… Esc cancels.".into(), 0, false));
     }
     if matches!(browser.screen(), Some(Screen::Unavailable { .. }))
         && let Some(cursor) = browser.property_cursor()

@@ -301,15 +301,19 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
             .as_ref()
             .expect("draft")
             .value_choices()
-            .expect("dropdown")
-            .options();
-        assert_eq!(choices.0, offered);
-        assert_eq!(choices.1, usize::from(!offered.is_empty()));
+            .expect("dropdown");
+        assert_eq!(choices.values(), offered);
+        assert_eq!(choices.selected(), Some(usize::from(!offered.is_empty())));
         for key in [KeyCode::Home, Char('z'), Esc, Char('e')] {
             press(&mut browser, key);
         }
         assert!(saved.borrow().is_empty());
-        press(&mut browser, Char('k'));
+        browser.handle_key(
+            crossterm::event::KeyEvent::new(Char('k'), crossterm::event::KeyModifiers::CONTROL),
+            &Paging::default(),
+            &load,
+            |_, _, _| unreachable!("navigation does not submit"),
+        );
         press(&mut browser, Enter);
         if offered.is_empty() {
             assert!(browser.typing() && saved.borrow().is_empty());
@@ -349,7 +353,7 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
             .draft
             .as_ref()
             .and_then(Draft::value_choices)
-            .map(|choices| choices.options().1),
+            .and_then(|choices| choices.selected()),
         Some(1)
     );
     allowed.borrow_mut().clear();
@@ -368,7 +372,7 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
         .and_then(|c| c.draft.as_ref())
         .and_then(Draft::value_choices)
         .expect("refreshed picker");
-    assert!(choices.options().0.is_empty());
+    assert!(choices.values().is_empty());
 }
 
 #[test]

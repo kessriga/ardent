@@ -74,8 +74,8 @@ pub(super) fn legacy(child: &str, args: &[String], registry: &Registry<'_>) -> O
     let mut properties = Vec::new();
     for arg in args {
         let (owner, key) = match (child, arg.as_str()) {
-            (_, "name") => (".", "root.name".into()),
-            ("rust.union", "field-name") => ("first-field", "root.name".into()),
+            (_, "name") => (".", "system.root.name".into()),
+            ("rust.union", "field-name") => ("first-field", "system.root.name".into()),
             ("rust.union", "declared-type") => ("first-field", "rust.field.declared-type".into()),
             ("rust.inherent-impl" | "rust.trait-impl", "declared-type") => {
                 (".", "rust.impl.declared-type".into())
@@ -91,9 +91,9 @@ pub(super) fn legacy(child: &str, args: &[String], registry: &Registry<'_>) -> O
     }
     if !properties
         .iter()
-        .any(|p| p.owner == "." && p.declaration == "root.name")
+        .any(|p| p.owner == "." && p.declaration == "system.root.name")
     {
-        nodes[0].supplied.push("root.name".into());
+        nodes[0].supplied.push("system.root.name".into());
     }
     let children: &[(&str, &str)] = match child {
         "rust.union" => &[("first-field", "rust.field")],
@@ -109,18 +109,18 @@ pub(super) fn legacy(child: &str, args: &[String], registry: &Registry<'_>) -> O
     let mut budget = MAX_SOURCE_BYTES;
     for (owner, ty) in children {
         if registry
-            .draft_property(format, ty, "root.name", &mut budget)
+            .draft_property(format, ty, "system.root.name", &mut budget)
             .ok()
             .flatten()
             .is_some()
         {
             let supplied = if properties
                 .iter()
-                .any(|p| p.owner == *owner && p.declaration == "root.name")
+                .any(|p| p.owner == *owner && p.declaration == "system.root.name")
             {
                 vec![]
             } else {
-                vec!["root.name".into()]
+                vec!["system.root.name".into()]
             };
             nodes.push(Node {
                 owner: (*owner).into(),
@@ -190,7 +190,7 @@ pub(super) fn resolve(
             .insert(node.owner.clone(), node.node_type.clone())
             .is_some()
             || registry
-                .draft_property(format, &node.node_type, "root.name", &mut budget)?
+                .draft_property(format, &node.node_type, "system.root.name", &mut budget)?
                 .is_none()
         {
             return Err(bad());
@@ -302,7 +302,7 @@ mod tests {
             .ok_or(RuntimeError::Invalid("expected known legacy binding"))?;
         let draft = resolve("rust", "rust.fn", shape, &args, &registry)?;
         assert_eq!(draft.properties[0].owner, ".");
-        assert_eq!(draft.properties[0].declaration, "root.name");
+        assert_eq!(draft.properties[0].declaration, "system.root.name");
         assert!(!draft.properties[0].stored);
         assert!(legacy("rust.fn", &[], &registry).is_none());
         assert!(legacy("rust.fn", &["description".into()], &registry).is_none());
@@ -339,16 +339,16 @@ mod tests {
             required: true,
         }];
         for shape in [
-            root("wrong", ".", "root.name"),
-            root("name", "other", "root.name"),
+            root("wrong", ".", "system.root.name"),
+            root("name", "other", "system.root.name"),
             root("name", ".", "rust.fn.unknown"),
         ] {
             assert!(resolve("rust", "rust.fn", shape, &args, &registry).is_err());
         }
-        let mut duplicate = root("name", ".", "root.name");
-        duplicate.nodes[0].supplied.push("root.name".into());
+        let mut duplicate = root("name", ".", "system.root.name");
+        duplicate.nodes[0].supplied.push("system.root.name".into());
         assert!(resolve("rust", "rust.fn", duplicate, &args, &registry).is_err());
-        let mut orphan = root("name", ".", "root.name");
+        let mut orphan = root("name", ".", "system.root.name");
         orphan.nodes.push(Node {
             owner: "missing/child".into(),
             node_type: "rust.fn".into(),
@@ -370,7 +370,7 @@ mod tests {
         let mut draft = resolve(
             "rust",
             "rust.fn",
-            root("name", ".", "root.name"),
+            root("name", ".", "system.root.name"),
             &[Argument {
                 name: "name".into(),
                 required: true,

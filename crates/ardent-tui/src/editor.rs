@@ -14,6 +14,7 @@ mod vim;
 use preview::PickerPreview;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io;
 use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -109,10 +110,10 @@ impl PropertyCursor {
         self.error_scroll = 0;
     }
 
-    pub(super) fn confirming_deletion(&self) -> bool {
+    pub(super) fn confirming_change(&self) -> bool {
         self.draft
             .as_ref()
-            .and_then(Draft::delete_confirmation)
+            .and_then(Draft::confirmation_question)
             .is_some()
     }
 }
@@ -137,6 +138,7 @@ fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> Valu
         return false;
     }
     match (&old.kind, &new.kind) {
+        (EditKind::AppendDeclaredTag { .. }, EditKind::AppendDeclaredTag { .. }) => old == new,
         (
             EditKind::UnsetTag {
                 declaration: was, ..
@@ -215,6 +217,9 @@ impl Draft {
         if let EditKind::AssignedTags { tags, .. } = &mut self.target.kind {
             *tags = list.rows().collect();
         }
+        if matches!(self.target.kind, EditKind::AppendDeclaredTag { .. }) {
+            self.text = list.rows().last().ok_or("Choose a tag to append.")?;
+        }
         if let EditKind::FixedChoices {
             member,
             changes: Some(changes),
@@ -227,22 +232,28 @@ impl Draft {
                 &changes.items,
                 &changes.replacements,
             )?;
-            let mut missing = std::collections::BTreeMap::new();
+            let mut missing = BTreeMap::new();
+            let mut replacements = BTreeMap::new();
+            let mut definition = member.property_definition();
+            let kind = definition
+                .kind()
+                .ok_or("Unknown list item type.")?
+                .choice_kind();
             for value in &changes.uses.values {
                 match plan.remap(value) {
                     Err(ChoiceRemapError::ReplacementRequired(origin)) => {
                         *missing.entry(origin).or_insert(0) += 1
                     }
                     Err(ChoiceRemapError::Invalid(reason)) => return Err(reason),
+                    Ok(new) if new != *value => {
+                        let old = kind.display(value).ok_or("Invalid original choice.")?;
+                        let new = kind.display(&new).ok_or("Invalid replacement choice.")?;
+                        *replacements.entry((old, new)).or_insert(0usize) += 1;
+                    }
                     Ok(_) => {}
                 }
             }
             if let Some((origin, count)) = missing.into_iter().next() {
-                let mut definition = member.property_definition();
-                let kind = definition
-                    .kind()
-                    .map(ValueType::choice_kind)
-                    .ok_or("Unknown list item type.")?;
                 let label = kind
                     .display(&changes.baseline[origin])
                     .ok_or("Invalid list item.")?;
@@ -257,9 +268,10 @@ impl Draft {
                 } else {
                     None
                 };
+                let unit = if count == 1 { "use" } else { "uses" };
                 self.replacement = Some((
                     origin,
-                    format!("Replace {label:?} in {count} saved uses · Enter confirm · Esc cancel"),
+                    format!("Choose a replacement for {label:?} in {count} saved {unit}"),
                 ));
                 self.choices = Some(ValueChoices::from_values(
                     kind,
@@ -275,6 +287,19 @@ impl Draft {
                         .collect(),
                     "",
                 ));
+                return Ok(false);
+            }
+            if !replacements.is_empty() {
+                let question = replacements
+                    .into_iter()
+                    .map(|((old, new), count)| {
+                        let unit = if count == 1 { "use" } else { "uses" };
+                        format!("Replace {old:?} with {new:?} in {count} saved {unit}?")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                self.confirmation = Some(question);
+                self.choices = None;
                 return Ok(false);
             }
         }
@@ -311,8 +336,8 @@ impl Draft {
     }
 
     pub(super) fn accepts_text(&self) -> bool {
-        self.choices.is_none()
-            && matches!(
+        self.value_choices().is_some()
+            || matches!(
                 self.mode,
                 Mode::Standard | Mode::Insert | Mode::Normal(Some(Operator::Replace))
             )
@@ -326,11 +351,15 @@ impl Draft {
         self.pending.is_some()
     }
 
-    pub(super) fn delete_confirmation(&self) -> Option<&str> {
-        if matches!(self.kind(), EditKind::DeleteProperty { .. }) {
-            self.confirmation.as_deref()
-        } else {
-            None
+    pub(super) fn confirmation_question(&self) -> Option<&str> {
+        self.confirmation.as_deref()
+    }
+
+    pub(super) fn confirmation_title(&self) -> &'static str {
+        match self.kind() {
+            EditKind::DeleteProperty { .. } => " Confirm deletion ",
+            EditKind::ChangeInheritance { .. } => " Confirm inheritance change ",
+            _ => " Confirm replacement ",
         }
     }
 
@@ -339,9 +368,6 @@ impl Draft {
             return Some(warning);
         }
         if let Some((_, warning)) = &self.replacement {
-            return Some(warning);
-        }
-        if let Some(warning) = &self.confirmation {
             return Some(warning);
         }
         match self.picker.as_ref()? {
@@ -354,7 +380,7 @@ impl Draft {
     }
 
     pub(super) fn mode_label(&self) -> Option<&'static str> {
-        if self.choices.is_some() {
+        if self.choices.is_some() && !self.editing_property_name() {
             return None;
         }
         match self.mode {
@@ -365,11 +391,8 @@ impl Draft {
     }
 
     pub(super) fn edit_status(&self, width: usize) -> String {
-        if self.saving() || self.delete_confirmation().is_some() {
+        if self.saving() || self.confirmation_question().is_some() {
             return String::new();
-        }
-        if self.confirmation.is_some() {
-            return "Enter confirm · Esc cancel".into();
         }
         if let Some((_, hint)) = &self.replacement {
             return hint.clone();
@@ -384,7 +407,7 @@ impl Draft {
                 &[hint, escape]
             }
             _ if self.value_choices().is_some() => {
-                &["j/k or ↑/↓ choose", "Enter select", "Esc cancel"]
+                &["Ctrl+j/k or ↑/↓ choose", "Enter select", "Esc cancel"]
             }
             _ if self.picker.is_some() => &["Enter preview/apply", "Esc cancel"],
             Mode::Standard if self.multiline_name().is_none() => &["Enter save", "Esc cancel"],
@@ -511,7 +534,7 @@ impl Draft {
 impl PropertyCursor {
     pub(super) fn saving_name(&self) -> bool {
         self.draft.as_ref().is_some_and(|draft| {
-            draft.target.row_name == "root.name"
+            draft.target.row_name == "system.root.name"
                 && (draft.saving() || draft.target.kind == EditKind::RefreshSource)
         })
     }
@@ -595,7 +618,9 @@ impl Page {
                     ..Default::default()
                 })),
             };
-        } else if let EditKind::AssignedTags { original, .. } = &target.kind {
+        } else if let EditKind::AssignedTags { original, .. }
+        | EditKind::AppendDeclaredTag { original, .. } = &target.kind
+        {
             draft.list = Some(
                 ListDraft::new(
                     ValueType::Tag,
@@ -640,7 +665,7 @@ impl Page {
                     | DeclarationField::TagShowWhenEmpty => "true",
                     DeclarationField::PropertyDescription | DeclarationField::TagDescription => {
                         operation.kind = EditKind::UnsetValue {
-                            declaration: "root.description".into(),
+                            declaration: "system.root.description".into(),
                             writer: Box::new(target.kind.clone()),
                         };
                         ""
@@ -727,14 +752,16 @@ impl Page {
     ) -> Option<(Cow<'a, str>, Option<ValueType>)> {
         let doc = &self.document;
         Some(match &target.kind {
-            EditKind::ActionEnabled { .. } => ("action.enabled".into(), Some(ValueType::Boolean)),
+            EditKind::ActionEnabled { .. } => {
+                ("system.action.enabled".into(), Some(ValueType::Boolean))
+            }
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 let key = match field {
-                    DeclarationField::PropertyRequired => "property.required",
-                    DeclarationField::PropertyInheritValue => "property.inherit-value",
-                    DeclarationField::PropertyInline => "property.inline",
+                    DeclarationField::PropertyRequired => "system.property.required",
+                    DeclarationField::PropertyInheritValue => "system.property.inherit-value",
+                    DeclarationField::PropertyInline => "system.property.inline",
                     DeclarationField::PropertyShowWhenEmpty
-                    | DeclarationField::TagShowWhenEmpty => "root.show-when-empty",
+                    | DeclarationField::TagShowWhenEmpty => "system.root.show-when-empty",
                     _ => return None,
                 };
                 (key.into(), Some(ValueType::Boolean))
@@ -780,20 +807,15 @@ impl Page {
             target.kind
             && let DeclarationField::ValueTypeSetting { setting, .. } = field
         {
-            return Ok(ValueChoices::new(
-                setting.value_type,
-                None,
-                false,
-                &doc.tag_definitions,
-                &target.original,
-            ));
+            return doc.edit_value_choices(setting.value_type, None, false, &target.original);
         }
         let Some((key, fallback)) = self.choice_declaration(target) else {
             return Ok(None);
         };
         let definition = doc
             .definition(&key)
-            .map(|d| doc.tag_definitions.resolve_member_choices(d));
+            .map(|d| doc.resolve_edit_definition(d))
+            .transpose()?;
         let Some(kind) = definition.as_ref().and_then(|d| d.kind()).or(fallback) else {
             return Ok(None);
         };
@@ -811,17 +833,13 @@ impl Page {
                 .and_then(|d| d.allowed_values.as_deref())
         };
         let required = definition.as_ref().is_some_and(|d| d.required);
-        let Some(mut choices) = ValueChoices::new(
-            kind,
-            allowed,
-            required,
-            &doc.tag_definitions,
-            &target.original,
-        ) else {
+        let Some(mut choices) =
+            doc.edit_value_choices(kind, allowed, required, &target.original)?
+        else {
             return Ok(None);
         };
         if matches!(target.kind, EditKind::ChildDefault { local: Some(_), .. })
-            && choices.options().0.is_empty()
+            && choices.values().is_empty()
         {
             return Ok(Some(ValueChoices::from_values(
                 kind,
@@ -967,8 +985,8 @@ impl Page {
             let error = match self.edit_choices(&draft.target) {
                 Err(error) => Some(error.to_string()),
                 Ok(choices)
-                    if choices.as_ref().map(|c| c.options().0)
-                        != draft.choices.as_ref().map(|c| c.options().0) =>
+                    if choices.as_ref().map(|c| c.values())
+                        != draft.choices.as_ref().map(|c| c.values()) =>
                 {
                     Some("Allowed values changed. Reopen the property to choose again.".into())
                 }
@@ -1420,14 +1438,9 @@ impl Browser {
                 page.saved_selection = saved;
                 page.cursor = None;
             }
+            page.added_property = added;
             if let Some(opened) = self.opened.take() {
                 self.reload(opened, None, load);
-            }
-            if let Some(target) = added
-                && let Some(Screen::Outline(page)) =
-                    self.opened.as_mut().map(|file| &mut file.screen)
-            {
-                page.select_added_declaration(&target);
             }
         }
         true
@@ -1490,12 +1503,18 @@ impl Browser {
             page.cursor = Some(cursor);
             return false;
         }
-        if ((key == KeyCode::Enter && cursor.draft.is_some())
-            || (key == KeyCode::Char('x') && cursor.draft.is_none()))
-            && cursor
-                .instance_action_path(&page.document.outline.nodes[node].path)
-                .is_some_and(|path| !page.action_restriction_ready(path))
-        {
+        let restriction = match (key, &cursor.draft) {
+            (KeyCode::Enter, Some(draft))
+                if matches!(draft.kind().writer(), EditKind::ActionEnabled { .. }) =>
+            {
+                Some(draft.target.node.as_str())
+            }
+            (KeyCode::Char('x'), None) => {
+                cursor.instance_action_path(&page.document.outline.nodes[node].path)
+            }
+            _ => None,
+        };
+        if restriction.is_some_and(|path| !page.action_restriction_ready(path)) {
             page.cursor = Some(cursor);
             return true;
         }
@@ -1510,16 +1529,18 @@ impl Browser {
                     && !matches!(key, KeyCode::Enter | KeyCode::Esc) => {}
                 KeyCode::Enter => {
                     if draft.list.is_none() && draft.value_choices().is_some() {
-                        let Some(value) = draft
-                            .choices
-                            .as_ref()
-                            .and_then(|choices| choices.value_for(&draft.target.original))
-                        else {
+                        let Some(value) = draft.choices.as_ref().and_then(|choices| {
+                            choices
+                                .selected_creation()
+                                .or_else(|| choices.value_for(&draft.target.original))
+                        }) else {
                             page.cursor = Some(cursor);
                             return true;
                         };
-                        draft.text = value.to_owned();
-                        draft.caret = draft.text.len();
+                        if !draft.editing_property_name() {
+                            draft.text = value.to_owned();
+                            draft.caret = draft.text.len();
+                        }
                     }
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
@@ -1543,7 +1564,7 @@ impl Browser {
                                 if count > 0 && draft.text == "false" {
                                     let noun = if count == 1 { "entity" } else { "entities" };
                                     draft.confirmation = Some(format!(
-                                        "Unlink {count} {noun} from {}? Re-enabling inheritance leaves them independent. Enter confirm · Esc cancel",
+                                        "Unlink {count} {noun} from {}? Re-enabling inheritance leaves them independent.",
                                         draft.target.field
                                     ));
                                     draft.choices = None;
@@ -1558,7 +1579,7 @@ impl Browser {
                             }
                         }
                     }
-                    match draft.advance_declaration(self.property_editor) {
+                    match draft.advance_declaration(self.property_editor, &page.document) {
                         Ok(true) => {}
                         result => {
                             cursor.error = result.err();
@@ -1643,6 +1664,10 @@ impl Browser {
                 }
                 KeyCode::Esc => {}
                 _ if draft.target.kind == EditKind::RefreshSource => {}
+                key if draft.editing_property_name() => {
+                    draft.edit_property_name(key, &page.document);
+                    cursor.error = None;
+                }
                 key if draft.choices.is_some() => {
                     if draft
                         .choices

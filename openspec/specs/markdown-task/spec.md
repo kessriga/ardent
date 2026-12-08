@@ -18,7 +18,7 @@ true on the deadline declaration.
 
 - **WHEN** a reader opens `#markdown.checkbox` and unfolds `tags`
 - **THEN** it lists the `#markdown.task` mixin, and following that tag shows its `deadline` declaration and its type
-  `#tag`
+  `#system.tag`
 - **AND** each checkbox inherits `deadline` through its type and keeps its own `tags` list
 
 #### Scenario: Two unchecked siblings

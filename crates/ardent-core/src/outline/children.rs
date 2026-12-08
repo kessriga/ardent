@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
-use crate::tags::NODE;
+use crate::tags::{NODE, ROOT};
 
 use super::{Node, Outline, fingerprint, named_segment, parent_path};
 
@@ -15,7 +15,7 @@ impl Node {
 
     /// Project tag children have no corresponding source syntax.
     pub fn source_range(&self) -> Option<Range<usize>> {
-        (!matches!(self.type_tag.as_str(), NODE | "root")).then(|| self.range.clone())
+        (!matches!(self.type_tag.as_str(), NODE | ROOT)).then(|| self.range.clone())
     }
     /// Match the numbered label and the unescaped position suffix in its node path.
     fn numbered_name(&self, parent: &str) -> Option<(&str, &str, &str)> {

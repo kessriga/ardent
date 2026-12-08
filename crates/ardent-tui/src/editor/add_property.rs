@@ -1,8 +1,13 @@
 //! A declaration draft belongs to the current viewer subject throughout the edit.
 
-use ardent_core::config::PropertyEditor;
+mod catalog;
+
+use ardent_core::config::{self, PropertyEditor};
 use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
+use ardent_core::tags::PropertyChoice;
 use ardent_core::tags::{DeclarationValue, MemberDefinition, TAG_VIEW, ValueType};
+use crossterm::event::{KeyCode, KeyEvent};
+use std::{collections::BTreeMap, io, sync::mpsc};
 
 use super::{Draft, Mode, PropertyCursor, PropertyList};
 use crate::inspector::InspectionSubject;
@@ -40,6 +45,9 @@ pub(super) struct DeclarationForm {
     field: Field,
     kind: Option<ValueType>,
     options: Vec<DeclarationValue>,
+    catalog: BTreeMap<String, PropertyChoice>,
+    loading: Option<mpsc::Receiver<io::Result<BTreeMap<String, PropertyChoice>>>>,
+    queued: Vec<KeyEvent>,
 }
 
 impl Document {
@@ -47,7 +55,7 @@ impl Document {
         self.declarations
             .range((node, 0)..=(node, usize::MAX))
             .any(|(&(_, row), key)| {
-                self.declaration_for_row(key) == "tag.final"
+                self.declaration_for_row(key) == "system.tag.final"
                     && self
                         .properties
                         .get(&node)
@@ -55,6 +63,30 @@ impl Document {
                         .is_some_and(|p| p.value == "true")
             })
     }
+
+    fn has_direct_property(&self, target: &EditTarget, name: &str) -> bool {
+        match &target.kind {
+            EditKind::AddProperty {
+                owner: PropertyOwner::Tag(id),
+                ..
+            } => self
+                .tag_definitions
+                .declared_property_definition(&format!("{id}.{name}"))
+                .is_some(),
+            EditKind::AddProperty {
+                owner: PropertyOwner::Node { .. },
+                ..
+            } => self
+                .local_members
+                .get(&target.entry)
+                .is_some_and(|(_, members)| members.contains_key(name)),
+            _ => false,
+        }
+    }
+}
+
+fn member_name(id: &str) -> &str {
+    id.rsplit('.').next().unwrap_or(id)
 }
 
 impl Page {
@@ -120,7 +152,7 @@ impl Page {
         self.declaration_target(cursor).is_ok()
     }
 
-    pub(super) fn select_added_declaration(&mut self, target: &EditTarget) {
+    pub(crate) fn select_added_declaration(&mut self, target: &EditTarget) {
         let Some(mut cursor) = self.cursor.take() else {
             return;
         };
@@ -175,7 +207,13 @@ impl Page {
                 let mut draft = Draft::new(&target, preset, None);
                 draft.text.clear();
                 (draft.mode, draft.caret) = Mode::for_field(preset, &draft.text);
-                draft.add_property = Some(DeclarationForm::default());
+                let mut form = DeclarationForm::default();
+                if let Err(error) = form.load_catalog(&mut draft, &self.document) {
+                    cursor.error = Some(error.to_string());
+                    self.cursor = Some(cursor);
+                    return;
+                }
+                draft.add_property = Some(form);
                 let (folds, group) = match cursor.inspections.last_mut() {
                     Some(entry) => {
                         let group = match &entry.subject {
@@ -223,12 +261,34 @@ impl Browser {
 }
 
 impl Draft {
+    pub(crate) fn editing_property_name(&self) -> bool {
+        self.add_property
+            .as_ref()
+            .is_some_and(|form| form.field == Field::Name)
+    }
+
+    pub(super) fn edit_property_name(&mut self, key: KeyCode, doc: &Document) {
+        if matches!(key, KeyCode::Up | KeyCode::Down) {
+            if let Some(choices) = &mut self.choices {
+                choices.navigate(key);
+            }
+            return;
+        }
+        self.edit(key);
+        if let Some(choices) = &mut self.choices
+            && choices.query() != self.text
+        {
+            choices.set_query(&self.text);
+            self.update_property_creation_choice(doc);
+        }
+    }
+
     pub(crate) fn declaration_rows(&self) -> Option<Vec<(&'static str, String)>> {
         let form = self.add_property.as_ref()?;
-        let mut rows = vec![("root.name", self.target.field.clone())];
+        let mut rows = vec![("system.root.name", self.target.field.clone())];
         if form.field != Field::Name {
             rows.push((
-                "property.value-type",
+                "system.property.value-type",
                 if form.field == Field::ItemKind {
                     "List".into()
                 } else {
@@ -264,29 +324,66 @@ impl Draft {
         Some(match form.field {
             Field::Option => "Enter add value · Enter on empty save",
             Field::TargetTag => "Enter tag ID · Enter save",
-            Field::Restriction => "j/k or ↑/↓ choose · Enter confirm",
-            Field::Kind | Field::ItemKind => "j/k or ↑/↓ choose · Enter select",
-            Field::Name => "Enter next",
+            Field::Restriction => "Ctrl+j/k or ↑/↓ choose · Enter confirm",
+            Field::Kind | Field::ItemKind => "Ctrl+j/k or ↑/↓ choose · Enter select",
+            Field::Name if form.loading.is_some() => "Loading properties… · Esc cancel",
+            Field::Name => "Type a name · ↑/↓ choose · Enter create or copy",
         })
     }
 
+    pub(super) fn update_property_creation_choice(&mut self, doc: &Document) {
+        if self
+            .add_property
+            .as_ref()
+            .is_some_and(|form| form.field == Field::Name)
+            && let Some(choices) = &mut self.choices
+        {
+            let name = choices.query().strip_prefix('#').unwrap_or(choices.query());
+            choices.offer_creation(
+                config::valid_property_name(name)
+                    && !choices
+                        .values()
+                        .iter()
+                        .any(|id| id.trim_start_matches(['#', '⁘']) == name)
+                    && !doc.has_direct_property(&self.target, name),
+            );
+        }
+    }
+
     /// True once all declaration fields have been confirmed and this edit can be submitted.
-    pub(super) fn advance_declaration(&mut self, preset: PropertyEditor) -> Result<bool, String> {
+    pub(super) fn advance_declaration(
+        &mut self,
+        preset: PropertyEditor,
+        doc: &Document,
+    ) -> Result<bool, String> {
         let Some(form) = &mut self.add_property else {
             return Ok(true);
-        };
-        let EditKind::AddProperty { member, .. } = &mut self.target.kind else {
-            return Ok(false);
         };
         let current = self.text.as_str();
         let mut target_tag = None;
         match form.field {
             Field::Name => {
-                if current.trim().is_empty() {
-                    return Err("Enter a property name.".into());
+                let choices = self
+                    .choices
+                    .as_ref()
+                    .ok_or("Choose or create a property.")?;
+                let selected = choices.value().and_then(|label| form.catalog.get(label));
+                let name = choices
+                    .selected_creation()
+                    .or_else(|| selected.map(|choice| choice.name.as_str()))
+                    .ok_or("Choose or create a property.")?;
+                if doc.has_direct_property(&self.target, name) {
+                    return Err(format!("Property {name} is already declared."));
                 }
-                self.target.field = current.to_owned();
-                self.target.row_name = current.to_owned();
+                self.target.field = name.to_owned();
+                self.target.row_name = name.to_owned();
+                if let Some(choice) = selected {
+                    let EditKind::AddProperty { member, .. } = &mut self.target.kind else {
+                        return Ok(false);
+                    };
+                    *member = choice.member.clone()?;
+                    return Ok(true);
+                }
                 self.choices = Some(ValueChoices::from_values(
                     ValueType::TypeReference,
                     scalar_names()
@@ -358,6 +455,9 @@ impl Draft {
                     target_tag = Some(current.to_owned());
                 }
                 let options = (form.field == Field::Option).then(|| form.options.clone());
+                let EditKind::AddProperty { member, .. } = &mut self.target.kind else {
+                    return Ok(false);
+                };
                 *member = MemberDefinition::draft(
                     form.kind.ok_or("Choose a value type.")?,
                     options,

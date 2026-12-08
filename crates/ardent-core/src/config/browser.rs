@@ -1,6 +1,7 @@
 //! Personal settings read from the browser section of the user configuration.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU16;
 
 use serde::Deserialize;
 
@@ -37,6 +38,7 @@ pub struct BrowserPreferences {
     pub keymap: BTreeMap<String, BTreeMap<String, BindingKeys>>,
     pub property_editor: PropertyEditor,
     pub message_hold_ms: u64,
+    pub dropdown_visible_rows: NonZeroU16,
 }
 
 impl Default for BrowserPreferences {
@@ -45,6 +47,7 @@ impl Default for BrowserPreferences {
             keymap: BTreeMap::new(),
             property_editor: PropertyEditor::default(),
             message_hold_ms: 1_000,
+            dropdown_visible_rows: NonZeroU16::new(7).expect("seven rows"),
         }
     }
 }
@@ -83,6 +86,13 @@ mod tests {
             ["Ctrl+Left", "Alt+h"]
         );
         assert_eq!(prefs.message_hold_ms, 1_000);
+        assert_eq!(prefs.dropdown_visible_rows.get(), 7);
+        let rows = BrowserPreferences::from_yaml("schema: 1\nbrowser: {dropdown_visible_rows: 3}")?;
+        assert_eq!(rows.dropdown_visible_rows.get(), 3);
+        assert!(
+            BrowserPreferences::from_yaml("schema: 1\nbrowser: {dropdown_visible_rows: 0}")
+                .is_err()
+        );
         for millis in [0, 2500] {
             let yaml = format!("schema: 1\nbrowser: {{message_hold_ms: {millis}}}");
             assert_eq!(

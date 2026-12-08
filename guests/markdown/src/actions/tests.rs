@@ -133,23 +133,37 @@ fn an_open_terminal_block_keeps_its_contents_and_offers_only_safe_insertions() -
 fn binding_owners_report_the_created_values() -> Result<(), String> {
     use ardent_format_guest::{creation_drafts, tags};
     for (source, parent, child, text, owner_tag, declaration) in [
-        ("# Old\n", None, "heading", "Title", "heading", "root.name"),
+        (
+            "# Old\n",
+            None,
+            "heading",
+            "Title",
+            "heading",
+            "system.root.name",
+        ),
         (
             "",
             None,
             "paragraph",
             "Just text",
             "paragraph",
-            "node.content",
+            "system.node.content",
         ),
-        ("", None, "list", "First item", "item", "node.content"),
+        (
+            "",
+            None,
+            "list",
+            "First item",
+            "item",
+            "system.node.content",
+        ),
         (
             "- Previous\n",
             Some(0),
             "checkbox",
             "Do this",
             "checkbox",
-            "node.content",
+            "system.node.content",
         ),
         (
             "",
@@ -157,7 +171,7 @@ fn binding_owners_report_the_created_values() -> Result<(), String> {
             "quote",
             "Inside quotation",
             "quote",
-            "node.content",
+            "system.node.content",
         ),
         (
             "> Intro\r\n",
@@ -174,7 +188,7 @@ fn binding_owners_report_the_created_values() -> Result<(), String> {
             "front_matter",
             "title: Notes\n",
             "front_matter",
-            "node.content",
+            "system.node.content",
         ),
     ] {
         let ty = format!("markdown.{child}");
@@ -202,7 +216,7 @@ fn binding_owners_report_the_created_values() -> Result<(), String> {
                 .filter(|g| g.tag == owner_tag)
                 .flat_map(|g| &g.fields)
                 .any(|f| {
-                    let key = if matches!(f.owner.as_str(), "root" | "node") {
+                    let key = if matches!(f.owner.as_str(), "system.root" | "system.node") {
                         format!("{}.{}", f.owner, f.name)
                     } else {
                         format!("markdown.{}.{}", f.owner, f.name)

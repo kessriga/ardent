@@ -6,6 +6,10 @@ use crate::view::FieldValue;
 impl ValueType {
     pub fn item_type(self) -> Option<Self> {
         match self {
+            Self::ActionList => Some(Self::Action),
+            Self::ArgumentList => Some(Self::Argument),
+            Self::NodeList => Some(Self::Node),
+            Self::ValueList => Some(Self::Value),
             Self::StringList => Some(Self::String),
             Self::BooleanList => Some(Self::Boolean),
             Self::IntegerList => Some(Self::Integer),
@@ -28,7 +32,17 @@ impl ValueType {
             Self::Boolean => "Boolean",
             Self::Integer | Self::BoundedInteger(_) => "Integer",
             Self::Number => "Number",
-            Self::TypeReference => "TypeReference",
+            Self::TypeReference => "ValueType",
+            Self::Action => "Action",
+            Self::Argument => "Argument",
+            Self::Node => "Node",
+            Self::Value => "Value",
+            Self::Color => "Color",
+            Self::Dyn => "Dyn",
+            Self::ActionList => "List<Action>",
+            Self::ArgumentList => "List<Argument>",
+            Self::NodeList => "List<Node>",
+            Self::ValueList => "List<Value>",
             Self::Tag => "Tag",
             Self::Reference => "Reference",
             Self::Property => "Property",
@@ -59,19 +73,21 @@ impl ValueType {
     /// Text lists use the existing view representation, including the shared empty array.
     pub fn collect_list(self, items: impl IntoIterator<Item = FieldValue>) -> Option<FieldValue> {
         let kind = self.item_type()?;
-        let mut texts = Vec::new();
         let mut values = Vec::new();
         for item in items {
             kind.display(&item)?;
-            match item {
-                FieldValue::Text(text) => texts.push(text),
-                value => values.push(value),
-            }
+            values.push(item);
         }
-        Some(if values.is_empty() {
-            FieldValue::Texts(texts)
-        } else {
-            FieldValue::Values(values)
+        let texts: Option<Vec<_>> = values
+            .iter()
+            .map(|value| match value {
+                FieldValue::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        Some(match texts {
+            Some(texts) => FieldValue::Texts(texts),
+            None => FieldValue::Values(values),
         })
     }
 
@@ -98,6 +114,10 @@ mod tests {
             (ValueType::NumberList, ValueType::Number),
             (ValueType::TagList, ValueType::Tag),
             (ValueType::ReferenceList, ValueType::Reference),
+            (ValueType::ActionList, ValueType::Action),
+            (ValueType::ArgumentList, ValueType::Argument),
+            (ValueType::NodeList, ValueType::Node),
+            (ValueType::ValueList, ValueType::Value),
         ] {
             assert_eq!(list.type_name(), format!("List<{}>", item.type_name()));
             assert_eq!(list.item_type(), Some(item));
@@ -116,6 +136,35 @@ mod tests {
     #[test]
     fn each_item_type_round_trips_in_order_with_its_native_scalars() {
         let samples = [
+            (
+                ValueType::ActionList,
+                r#"["@set-property system.root.name","@delete-node"]"#,
+                FieldValue::Texts(vec![
+                    "@set-property system.root.name".into(),
+                    "@delete-node".into(),
+                ]),
+            ),
+            (
+                ValueType::ArgumentList,
+                r#"["child-type","position"]"#,
+                FieldValue::Texts(vec!["child-type".into(), "position".into()]),
+            ),
+            (
+                ValueType::NodeList,
+                r#"["a.md#Heading","b.md#Other"]"#,
+                FieldValue::Texts(vec!["a.md#Heading".into(), "b.md#Other".into()]),
+            ),
+            (
+                ValueType::ValueList,
+                r#"["7",7,false,"done",1.25]"#,
+                FieldValue::Values(vec![
+                    FieldValue::Text("7".into()),
+                    FieldValue::Integer(7),
+                    FieldValue::Flag(false),
+                    FieldValue::Text("done".into()),
+                    FieldValue::Number(1.25),
+                ]),
+            ),
             (
                 ValueType::StringList,
                 r#"["a,b","","@[literal]","a,b","line\nend"]"#,
@@ -199,6 +248,10 @@ mod tests {
             (ValueType::ReferenceList, r#"["@[missing-end"]"#),
             (ValueType::NumberList, "[1e400]"),
             (ValueType::NumberList, "[null]"),
+            (ValueType::ValueList, r#"["ok",{"nested":true}]"#),
+            (ValueType::ActionList, r#"["plain text"]"#),
+            (ValueType::ArgumentList, r#"[""]"#),
+            (ValueType::NodeList, r#"[" "]"#),
         ] {
             assert_eq!(list.list_parse(draft), None, "{list:?} {draft}");
         }

@@ -7,6 +7,7 @@ pub mod layout;
 pub mod outline;
 #[cfg(test)]
 mod project_list_tests;
+pub mod project_tags;
 pub mod properties;
 #[cfg(test)]
 mod property_ownership_tests;

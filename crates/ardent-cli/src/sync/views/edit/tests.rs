@@ -266,9 +266,9 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     assert_eq!(
         tag_rows.members[&node],
         [
-            "root.description",
-            "root.show-when-empty",
-            "tag.final",
+            "system.root.description",
+            "system.root.show-when-empty",
+            "system.tag.final",
             "issue.priority",
             "review.reviewer",
             "review.priority",
@@ -572,8 +572,8 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
         node: body.path.clone(),
         plugin: TAG_VIEW.into(),
         entry: String::new(),
-        field: "root.show-when-empty".into(),
-        row_name: "root.show-when-empty".into(),
+        field: "system.root.show-when-empty".into(),
+        row_name: "system.root.show-when-empty".into(),
         original: "false".into(),
     };
     let path = dir.join("views/lib.rs/@tags.yaml");
@@ -587,12 +587,15 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
     let entry = &first.entries[0];
     assert_eq!(entry.anchor.link.path, body.path);
     assert_eq!(entry.anchor.link.fingerprint, body.fingerprint);
-    assert_eq!(entry.fields["root.show-when-empty"], FieldValue::Flag(true));
+    assert_eq!(
+        entry.fields["system.root.show-when-empty"],
+        FieldValue::Flag(true)
+    );
     assert!(entry.created.is_some());
     assert!(save_edit(&session, &target, "true", &|| true).is_err());
 
     let config = format!(
-        "{config}tag-extensions:\n  rust.fn:\n    child-defaults: {{body: {{root.description: inherited}}}}\n"
+        "{config}tag-extensions:\n  rust.fn:\n    child-defaults: {{body: {{system.root.description: inherited}}}}\n"
     );
     fs::write(dir.join("config.yaml"), &config)?;
     target.entry = entry.id.clone().ok_or("missing entry id")?;
@@ -601,7 +604,7 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
         type_tag: body.type_tag.clone(),
         fingerprint: body.fingerprint.clone(),
     };
-    target.row_name = "root.description".into();
+    target.row_name = "system.root.description".into();
     target.field = target.row_name.clone();
     target.original = "inherited".into();
     fs::write(
@@ -615,11 +618,11 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
     assert_eq!(saved.entries.len(), 1);
     assert_eq!(saved.entries[0].id, entry.id);
     assert_eq!(
-        saved.entries[0].fields["root.description"],
+        saved.entries[0].fields["system.root.description"],
         FieldValue::Text(String::new())
     );
     assert_eq!(
-        saved.entries[0].fields["root.show-when-empty"],
+        saved.entries[0].fields["system.root.show-when-empty"],
         FieldValue::Flag(true)
     );
     assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
@@ -719,7 +722,7 @@ fn adding_a_local_declaration_creates_one_entry_and_checks_its_owner() -> Result
 
     current.entries[0]
         .fields
-        .insert("tag.final".into(), FieldValue::Flag(true));
+        .insert("system.tag.final".into(), FieldValue::Flag(true));
     let closed = yaml::to_string(&current)?;
     fs::write(&path, &closed)?;
     add.field = "second".into();
@@ -739,7 +742,7 @@ fn adding_a_local_declaration_creates_one_entry_and_checks_its_owner() -> Result
     save_edit(&session, &value, "edited while final", &|| true)?;
     let edited = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
     assert_eq!(
-        edited.entries[0].fields["tag.final"],
+        edited.entries[0].fields["system.tag.final"],
         FieldValue::Flag(true)
     );
     assert_eq!(
@@ -1055,7 +1058,7 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     owner.fields.clear();
     owner
         .fields
-        .insert("tag.final".into(), FieldValue::Flag(true));
+        .insert("system.tag.final".into(), FieldValue::Flag(true));
     owner
         .fields
         .insert("@self.note".into(), FieldValue::Text("ready".into()));

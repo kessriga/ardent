@@ -15,6 +15,35 @@ const RED: Color = Color::Rgb(255, 0, 0);
 const BLUE: Color = Color::Rgb(0, 0, 255);
 const GREEN: Color = Color::Rgb(0, 255, 0);
 
+#[test]
+fn copied_color_properties_preview_their_local_value() -> io::Result<()> {
+    use ardent_core::tags::PropertyDefinition;
+
+    let key = "@self:entry.color";
+    let load = |_: &str| {
+        let mut doc = document(Rgb(0, 0, 255));
+        let properties = Arc::make_mut(&mut doc.properties).entry(0).or_default();
+        doc.declarations.insert((0, properties.len()), key.into());
+        properties.push(Property {
+            name: "color".into(),
+            value: "#00ff00".into(),
+            inline: false,
+        });
+        doc.property_definitions
+            .insert(key.into(), PropertyDefinition::new("Color", false));
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    browser.key(Char('p'), 5, false, &load);
+    browser.select_inspector_path(&[key], &load);
+    assert_eq!(
+        value_colors(&modal(&browser, 100)?, "Preview ", "■ #00ff00"),
+        vec![GREEN; 9]
+    );
+    Ok(())
+}
+
 fn document(review: Rgb) -> Document {
     let mut doc = scanned_document("markdown", "notes.md", String::new(), &[]);
     doc.tag_definitions = Config::from_yaml(&format!(
@@ -35,11 +64,11 @@ fn document(review: Rgb) -> Document {
     doc.tags
         .insert(0, vec!["urgent".into(), "review".into(), "issue".into()]);
     for (node, key, value) in [
-        (0, "root.type", "root"),
-        (0, "root.tags", "#urgent #review #issue"),
-        (0, "root.description", "#review"),
+        (0, "system.root.type", "system.root"),
+        (0, "system.root.tags", "#urgent #review #issue"),
+        (0, "system.root.description", "#review"),
         (0, "issue.priority", "7"),
-        (1, "root.type", "root"),
+        (1, "system.root.type", "system.root"),
     ] {
         let properties = Arc::make_mut(&mut doc.properties).entry(node).or_default();
         doc.declarations
@@ -97,11 +126,14 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
     assert_eq!(value_colors(&folded, "#urgent, ", "#review"), vec![BLUE; 7]);
     assert!(!value_colors(&folded, "description: ", "#review").contains(&BLUE));
 
-    browser.select_inspector_path(&["root.tags"], &load);
+    browser.select_inspector_path(&["system.root.tags"], &load);
     press(&mut browser, Right);
-    browser.select_inspector_path(&["root.tags", "review"], &load);
+    browser.select_inspector_path(&["system.root.tags", "review"], &load);
     press(&mut browser, Right);
-    browser.select_inspector_path(&["root.tags", "review", "tag.children"], &load);
+    browser.select_inspector_path(
+        &["system.root.tags", "review", "system.tag.children"],
+        &load,
+    );
     press(&mut browser, Right);
     let expanded = modal(&browser, 100)?;
     for (prefix, value, color) in [
@@ -115,7 +147,7 @@ fn only_tag_references_use_tag_colors_in_values_and_definitions() -> io::Result<
             vec![color; value.len()]
         );
     }
-    browser.select_inspector_path(&["root.tags", "review"], &load);
+    browser.select_inspector_path(&["system.root.tags", "review"], &load);
     press(&mut browser, Char('t'));
     let definition = modal(&browser, 100)?;
     assert_eq!(value_colors(&definition, "┌─", "#review"), vec![BLUE; 7]);
@@ -171,7 +203,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     let screen = |browser: &Browser| {
         let frame = crate::render::snapshot(browser, 104, 35).0.join("\n");
         assert!(
-            frame.contains("type: #root") && frame.contains("description: #review"),
+            frame.contains("type: #system.root") && frame.contains("description: #review"),
             "{frame}"
         );
         frame
@@ -181,7 +213,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     press(&mut browser, Char('p'));
     let declaration = crate::render::snapshot(&browser, 104, 35).0.join("\n");
     assert!(
-        declaration.contains("⁘tag.children properties")
+        declaration.contains("⁘system.tag.children properties")
             && declaration.contains("value-type: List<Node>"),
         "{declaration}"
     );
@@ -193,7 +225,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
             && open.contains("priority: 7"),
         "{open}"
     );
-    assert!(!open.contains("┄ #tag "), "{open}");
+    assert!(!open.contains("┄ #system.tag "), "{open}");
     press(&mut browser, Tab);
     let mixed = screen(&browser);
     assert!(
@@ -248,7 +280,7 @@ fn selecting_a_long_tag_list_keeps_one_row_and_expands_to_every_tag() -> io::Res
         })
     };
     let before = description_row(&modal(&browser, 24)?).expect("description below tags");
-    browser.select_inspector_path(&["root.tags"], &load);
+    browser.select_inspector_path(&["system.root.tags"], &load);
     assert_eq!(description_row(&modal(&browser, 24)?), Some(before));
 
     for (rgb, color) in [(Rgb(0, 0, 255), BLUE), (Rgb(0, 255, 0), GREEN)] {
@@ -291,7 +323,7 @@ fn moving_the_cursor_reveals_only_the_selected_rows_reference_addresses() -> io:
     );
     assert_eq!(value_colors(&preview, " and ", "案"), vec![pink]);
     assert!(!value_colors(&preview, "description: ", "See ").contains(&pink));
-    browser.select_inspector_path(&["root.description"], &load);
+    browser.select_inspector_path(&["system.root.description"], &load);
     assert!(
         !value_colors(
             &modal(&browser, 110)?,
@@ -300,7 +332,7 @@ fn moving_the_cursor_reveals_only_the_selected_rows_reference_addresses() -> io:
         )
         .contains(&pink)
     );
-    browser.select_inspector_path(&["root.tags"], &load);
+    browser.select_inspector_path(&["system.root.tags"], &load);
     assert_eq!(
         value_colors(&modal(&browser, 110)?, "description: See ", "×item.1"),
         vec![pink; 7]

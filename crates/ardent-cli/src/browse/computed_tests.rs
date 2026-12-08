@@ -502,9 +502,12 @@ computed:
 
     let mut yaml = String::from("schema: 1\nentries:\n");
     for (part, fields) in [
-        ("where", "{root.show-when-empty: true}"),
-        ("generic-params", "{root.show-when-empty: false, tags: []}"),
-        ("params", "{root.description: reviewed}"),
+        ("where", "{system.root.show-when-empty: true}"),
+        (
+            "generic-params",
+            "{system.root.show-when-empty: false, tags: []}",
+        ),
+        ("params", "{system.root.description: reviewed}"),
         ("body", "{tags: [review]}"),
     ] {
         let node = &document.outline.nodes[index(&format!("fn unit/{part}"))];
@@ -561,7 +564,7 @@ tag-definitions:
 tag-extensions:
   rust.fn:
     child-defaults:
-      params: {root.description: inputs, root.show-when-empty: true, review.priority: 0}
+      params: {system.root.description: inputs, system.root.show-when-empty: true, review.priority: 0}
 "##,
     )?
     .tag_definitions;
@@ -595,8 +598,8 @@ tag-extensions:
     let mut yaml = String::from("schema: 1\nentries:\n");
     for (index, fields) in [
         (0, "{tags: [extra]}"),
-        (one, "{root.show-when-empty: false}"),
-        (two, "{tags: [review], root.description: ''}"),
+        (one, "{system.root.show-when-empty: false}"),
+        (two, "{tags: [review], system.root.description: ''}"),
     ] {
         let node = &original.outline.nodes[index];
         yaml.push_str(&format!(

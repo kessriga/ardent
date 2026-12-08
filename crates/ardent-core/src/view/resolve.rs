@@ -21,7 +21,7 @@ fn fixed_string_field(project: Option<&BTreeSet<String>>, local: &Members, key: 
     match key.strip_prefix("@self.") {
         Some(name) => local
             .get(name)
-            .is_some_and(MemberDefinition::is_fixed_string),
+            .is_some_and(MemberDefinition::keeps_reference_markers_literal),
         None => project.contains(key),
     }
 }

@@ -14,7 +14,7 @@ impl editable_properties::Guest for Component {
                 .map_err(ToString::to_string)?
                 .collect(&source, |node, kind, syntax, _| {
                     let edit = edit(kind, syntax, &source)?;
-                    let key = if edit.property == "root.name" {
+                    let key = if edit.property == "system.root.name" {
                         edit.property
                     } else {
                         format!("{}.{}", edit.target_type, edit.property)
@@ -67,13 +67,13 @@ impl Guest for Component {
                     vec![if requested { b'x' } else { b' ' }]
                 }
             }
-            "root.name" if actions::single_line(&value) => {
+            "system.root.name" if actions::single_line(&value) => {
                 let mut candidate = source;
                 let start = edit.start as usize;
                 let end = start + value.len();
                 candidate.splice(start..edit.end as usize, value.bytes());
                 if !find(&candidate, owner)?.is_some_and(|next| {
-                    next.property == "root.name"
+                    next.property == "system.root.name"
                         && next.start == edit.start
                         && next.end as usize == end
                 }) {
@@ -108,7 +108,7 @@ fn edit(kind: &str, node: Node<'_>, source: &[u8]) -> Option<PropertyEdit> {
     let (target_type, property, range, constraint) = match kind {
         "heading" => (
             "markdown.heading",
-            "root.name",
+            "system.root.name",
             properties::heading_title(node, source)?,
             "A nonempty title on one line",
         ),
@@ -165,13 +165,13 @@ mod tests {
         ] {
             let owner = if source.starts_with('>') { 1 } else { 0 };
             assert_eq!(
-                set(source, owner, "root.name", "New")?,
+                set(source, owner, "system.root.name", "New")?,
                 source.replace("Old", "New")
             );
             assert!(set(source, owner, "level", "1").is_err());
-            assert!(set(source, owner, "root.name", "Name\n# Extra").is_err());
+            assert!(set(source, owner, "system.root.name", "Name\n# Extra").is_err());
         }
-        assert!(set("Old\n---\n", 0, "root.name", "# New").is_err());
+        assert!(set("Old\n---\n", 0, "system.root.name", "# New").is_err());
         Ok(())
     }
 }

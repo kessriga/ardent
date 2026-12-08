@@ -12,6 +12,7 @@ use ardent_core::actions::{
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
+use ardent_core::project_tags::TagHost;
 use ardent_core::properties::EditTarget;
 use ardent_core::structure;
 use ardent_core::tags::TagDefinitions;
@@ -20,7 +21,7 @@ use ardent_format::{CreationOffers, FormatPlugin};
 
 mod choices;
 mod deletion;
-mod discovery;
+pub(in crate::sync) mod discovery;
 mod node_edits;
 mod placement;
 mod preview;
@@ -209,7 +210,7 @@ fn tracked(report: &Report, file: &str) -> io::Result<()> {
     }
 }
 
-fn try_project_lock(dir: &Path) -> io::Result<File> {
+pub(super) fn try_project_lock(dir: &Path) -> io::Result<File> {
     let (_, file) =
         super::open_project_lock(dir).map_err(|error| io::Error::other(error.to_string()))?;
     file.try_lock().map_err(|error| match error {
@@ -317,7 +318,7 @@ impl Project {
         let (mut plugin, mut definitions, _) = discovery::format(self, file, Some(active))?;
         let mut outline = plugin.outline(file, bytes).map_err(io::Error::other)?;
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
-        super::tag_definitions::extend_document(&mut definitions, formats, &outline);
+        super::tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline);
         views::children::document(
             &self.root.join(ARDENT_DIR),
             file,
@@ -459,7 +460,7 @@ impl Project {
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
-        super::tag_definitions::extend_document(&mut definitions, formats, &outline);
+        super::tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline);
         let conflicts = self
             .browse_conflicts
             .read()
@@ -675,6 +676,9 @@ impl Selection {
 }
 
 impl SourceActions for Project {
+    fn project_tags(&self) -> Option<Box<dyn TagHost + Send>> {
+        Some(Box::new(self.clone()))
+    }
     fn preview(
         &mut self,
         node: &str,

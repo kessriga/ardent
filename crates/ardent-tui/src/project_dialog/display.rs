@@ -18,6 +18,25 @@ impl Dialog {
         browser: &Browser,
         scroll: usize,
     ) -> Paging {
+        if matches!(self.stage, Stage::ConfirmDelete) {
+            let target = format!("Delete {}", review_text(&self.request.node_path));
+            let consequence = "and all its descendants?";
+            let width = usize::from(render::confirmation_text_width(area));
+            let separator = if Line::from(target.as_str()).width() + 1 + consequence.len() > width {
+                '\n'
+            } else {
+                ' '
+            };
+            let question = format!("{target}{separator}{consequence}");
+            return render::confirmation(
+                frame,
+                area,
+                " Confirm deletion ",
+                &question,
+                "Delete? Y/N",
+                scroll,
+            );
+        }
         let actions = self.kind == DialogKind::Actions;
         let width = area.width - 2 * (area.width / 12);
         let width = if actions { width - width / 4 } else { width };
@@ -50,9 +69,7 @@ impl Dialog {
         let full_approval = "Accept this plan? [Y]es / [N]o · q close";
         let compact_approval = "Accept? Y/N";
         let footer = match &self.stage {
-            Stage::ConfirmDelete => {
-                return delete_confirmation(frame, inner, &self.request.node_path, scroll);
-            }
+            Stage::ConfirmDelete => "Delete? Y/N",
             Stage::Prompt => "Enter plan · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Esc close",
             Stage::Review(_)
@@ -174,29 +191,6 @@ impl Dialog {
         frame.render_widget(Paragraph::new(rows), history);
         paging
     }
-}
-
-fn delete_confirmation(frame: &mut Frame<'_>, area: Rect, path: &str, scroll: usize) -> Paging {
-    let approval = "Delete? Y/N";
-    if area.height < 2 || usize::from(area.width) < approval.len() {
-        frame.render_widget(Paragraph::new("Resize to confirm deletion"), area);
-        return Paging::default();
-    }
-    let [content, choice] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
-    let question = format!("Delete {} and all its descendants?", review_text(path));
-    let (rows, paging) = wrapped_page(
-        &question,
-        usize::from(content.width),
-        usize::from(content.height),
-        scroll,
-    );
-    frame.render_widget(Paragraph::new(rows), content);
-    frame.render_widget(
-        Paragraph::new(if paging.more { "PgDn: more" } else { approval }),
-        choice,
-    );
-    paging
 }
 
 pub(super) fn wrapped_page(

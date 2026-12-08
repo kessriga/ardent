@@ -68,6 +68,22 @@ impl Row<'_> {
     }
 
     fn list_target(&self, page: &Page) -> Option<EditTarget> {
+        if let Contents::List(super::Items::DeclaredTags(owner, _), ids) = &self.contents {
+            let doc = &page.document;
+            return Some(EditTarget {
+                kind: EditKind::AppendDeclaredTag {
+                    owner: owner.clone(),
+                    original: ids.clone(),
+                },
+                file: doc.outline.nodes.first()?.label.clone(),
+                node: doc.outline.nodes.get(page.tree.selected)?.path.clone(),
+                entry: doc.tag_definitions.declared_tags_section(owner)?.into(),
+                plugin: String::new(),
+                field: self.declaration.clone()?,
+                row_name: self.property.name.clone(),
+                original: self.property.value.clone(),
+            });
+        }
         let target = self
             .edit_target(&page.document)
             .cloned()

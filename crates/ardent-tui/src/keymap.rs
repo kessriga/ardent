@@ -74,6 +74,8 @@ pub(crate) enum Action {
     AskAgent,
     ShowProperties,
     ShowTag,
+    BrowseTags,
+    AssignTag,
     ShowActions,
     Edit,
     MinimizeNeighbor,
@@ -320,6 +322,7 @@ const COMMANDS: &[Command] = bindings! {
         "switch" => SwitchFocus [key(BackTab)],
     }
     "explorer" {
+        "show_tags" => BrowseTags [key(Char('T'))],
         "previous" => Previous [key(Char('k'))],
         "next" => Next [key(Char('j'))],
         "left" => Left [],
@@ -333,6 +336,8 @@ const COMMANDS: &[Command] = bindings! {
         "page_down" => PageDown [key(PgDn)],
     }
     "outline" {
+        "show_tags" => BrowseTags [key(Char('T'))],
+        "assign_tag" => AssignTag [key(Char('t'))],
         "previous" => Previous [key(Char('k')), key(Up)],
         "next" => Next [key(Char('j')), key(Down)],
         "left" => Left [key(ArrowLeft)],

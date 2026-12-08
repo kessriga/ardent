@@ -40,9 +40,9 @@ impl DirectGroups {
     fn source(&self, key: &str, name: &str, own: &str) -> String {
         if key
             .rsplit_once('.')
-            .is_some_and(|(owner, _)| owner == "root")
+            .is_some_and(|(owner, _)| owner == "system.root")
         {
-            return "#root".into();
+            return "#system.root".into();
         }
         if let Some(group) = self.properties.get(key) {
             return format!("#{group}");
@@ -89,7 +89,7 @@ impl<'a> Projection<'a, '_> {
         }
         // Unqualified rows belong to the inspected entity and follow its ancestors.
         order.sort_by_key(|name| {
-            if name == "#root" {
+            if name == "#system.root" {
                 0
             } else if name == own {
                 2
@@ -97,8 +97,8 @@ impl<'a> Projection<'a, '_> {
                 1
             }
         });
-        if !groups.contains_key("#root") {
-            order.retain(|label| label != "#root");
+        if !groups.contains_key("#system.root") {
+            order.retain(|label| label != "#system.root");
         }
         for (i, label) in order.into_iter().enumerate() {
             if i != 0 && path.is_empty() {
@@ -173,9 +173,9 @@ impl<'a> Projection<'a, '_> {
             let declared = schema.action_declarations(tag, &[]).is_ok_and(|actions| {
                 actions.iter().any(|a| {
                     is_type
-                        || a.granted_by
-                            .iter()
-                            .any(|owner| !matches!(owner.as_str(), "root" | "node" | "tag"))
+                        || a.granted_by.iter().any(|owner| {
+                            !matches!(owner.as_str(), "system.root" | "system.node" | "system.tag")
+                        })
                 })
             });
             if let Some(field) = action_list(&item.path, tag, is_type, declared, &offers, schema) {
@@ -184,7 +184,7 @@ impl<'a> Projection<'a, '_> {
             }
         }
         if claimed.is_empty()
-            && let Some(tag) = direct.properties.get("tag.children")
+            && let Some(tag) = direct.properties.get("system.tag.children")
         {
             self.field(
                 outer_root.unwrap_or(index),
@@ -225,7 +225,7 @@ fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
     (
         format!("@children/{tag}"),
         property("children", labels),
-        Some("tag.children".into()),
+        Some("system.tag.children".into()),
         contents,
     )
 }
@@ -239,9 +239,9 @@ pub(super) fn action_list(
     definitions: &TagDefinitions,
 ) -> Option<Field> {
     let (summary, contents) = match offers {
-        InstanceActions::Loading(None) if declared => ("Loading…".into(), Contents::Scalar),
+        InstanceActions::Loading(None) if declared => ("Loading…".into(), Contents::LiteralText),
         InstanceActions::Failed if is_type || declared => {
-            ("Unavailable".to_owned(), Contents::Scalar)
+            ("Unavailable".to_owned(), Contents::LiteralText)
         }
         InstanceActions::Ready(actions) | InstanceActions::Loading(Some(actions)) => {
             let verbs = if is_type {
@@ -276,7 +276,7 @@ pub(super) fn action_list(
     Some((
         format!("@actions/{tag}"),
         property("actions", summary),
-        Some("tag.actions".into()),
+        Some("system.tag.actions".into()),
         contents,
     ))
 }
@@ -288,13 +288,34 @@ mod tests {
     use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
+    #[test]
+    fn action_lookup_statuses_have_no_expandable_items() -> std::io::Result<()> {
+        let doc = crate::tests::editing_document("")?;
+        for offers in [InstanceActions::Loading(None), InstanceActions::Failed] {
+            let (_, _, declaration, contents) = action_list(
+                "system.node",
+                "system.root",
+                true,
+                true,
+                &offers,
+                &doc.tag_definitions,
+            )
+            .expect("action lookup status");
+            assert!(
+                super::super::lists::ordinary_kind(&doc, declaration.as_deref(), &contents)
+                    .is_none()
+            );
+        }
+        Ok(())
+    }
+
     fn description(field: &super::super::Field) -> &str {
         let Contents::Argument(_, fields) = &field.3 else {
             unreachable!()
         };
         &fields
             .iter()
-            .find(|f| f.2.as_deref() == Some("root.description"))
+            .find(|f| f.2.as_deref() == Some("system.root.description"))
             .expect("description")
             .1
             .value
@@ -416,7 +437,7 @@ formats: {rust: {}}",
             };
             let arguments = fields
                 .iter()
-                .find(|f| f.2.as_deref() == Some("action.arguments"))
+                .find(|f| f.2.as_deref() == Some("system.action.arguments"))
                 .expect("arguments");
             let Contents::Fields(inputs) = &arguments.3 else {
                 return Err("expected inputs".into());
@@ -426,7 +447,7 @@ formats: {rust: {}}",
             };
             let choices = selector
                 .iter()
-                .find(|f| f.2.as_deref() == Some("argument.allowed-values"))
+                .find(|f| f.2.as_deref() == Some("system.argument.allowed-values"))
                 .expect("choices");
             let Contents::Fields(entries) = &choices.3 else {
                 return Err("expected allowed list".into());
@@ -456,7 +477,7 @@ formats: {rust: {}}",
             assert!(fields.iter().all(|f| f.0 != "offered"));
             let arguments = details
                 .iter()
-                .find(|f| f.2.as_deref() == Some("action.arguments"));
+                .find(|f| f.2.as_deref() == Some("system.action.arguments"));
             if grant.verb == ActionVerb::SetProperty {
                 let Contents::Fields(inputs) = &arguments.expect("arguments").3 else {
                     return Err("expected concrete arguments".into());
@@ -511,12 +532,12 @@ formats: {rust: {}}",
             assert!(
                 fields
                     .iter()
-                    .any(|f| f.0 == "action.enabled" && f.1.value == "false")
+                    .any(|f| f.0 == "system.action.enabled" && f.1.value == "false")
             );
             assert!(
                 fields
                     .iter()
-                    .any(|f| f.0 == "action.granted-by" && f.1.value.is_empty())
+                    .any(|f| f.0 == "system.action.granted-by" && f.1.value.is_empty())
             );
         }
         Ok(())

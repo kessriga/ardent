@@ -46,6 +46,8 @@ enum Command {
         #[command(subcommand)]
         command: Option<plugin_command::Command>,
     },
+    /// Migrate built-in tag references in an existing project to the system namespace
+    MigrateSystemTags,
     /// Bring the structure of each tracked source file in `.ardent/cache/` up to date
     Sync,
     /// Replace installed release plugins with the copies bundled with this executable
@@ -86,6 +88,11 @@ fn main() -> ExitCode {
             }
             Err(err) => fail(err),
         },
+        Command::MigrateSystemTags => status(
+            sync::views::tag_lifecycle::migration::run(&working_dir)
+                .map(|count| println!("Project files migrated: {count}"))
+                .map_err(|error| error.to_string()),
+        ),
         Command::Sync => sync(working_dir),
         Command::Browse => match browse::run(&working_dir) {
             Ok(status) => status,

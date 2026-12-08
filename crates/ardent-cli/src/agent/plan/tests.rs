@@ -59,7 +59,7 @@ fn previews_the_properties_of_the_created_field_before_writing() -> io::Result<(
     let tuple = propose(
         "a.rs#struct Tuple",
         json!(["rust.field", "u32"]),
-        "root.name",
+        "system.root.name",
         "count",
     )?;
     assert!(tuple.review(&project, &mut revisions, &|| true).is_err());
@@ -113,8 +113,8 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     assert_eq!(
         slots,
         [
-            (".", "root.name"),
-            ("first-field", "root.name"),
+            (".", "system.root.name"),
+            ("first-field", "system.root.name"),
             ("first-field", "rust.field.declared-type")
         ]
     );
@@ -123,7 +123,9 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
         declaration: key.into(),
         value: value.into(),
     };
-    request.initialization.push(bind(".", "root.name", "Word"));
+    request
+        .initialization
+        .push(bind(".", "system.root.name", "Word"));
     assert!(project.preview(file, &revision, &request).is_err());
     request.scope = Some(scope.clone());
     let ActionPreview::Outstanding { properties, .. } =
@@ -139,7 +141,7 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
             .is_err()
     );
     request.initialization.extend([
-        bind("first-field", "root.name", "bits"),
+        bind("first-field", "system.root.name", "bits"),
         bind("first-field", "rust.field.declared-type", "u32"),
     ]);
     let ActionPreview::Complete { node_path, digest } =
@@ -150,7 +152,7 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     let mut invalid = request.clone();
     invalid
         .initialization
-        .push(bind("first-field", "root.name", "duplicate"));
+        .push(bind("first-field", "system.root.name", "duplicate"));
     assert!(project.preview(file, &revision, &invalid).is_err());
     invalid.initialization.pop();
     invalid.initialization[0].owner = "foreign".into();
@@ -169,7 +171,7 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     }]}))?;
     let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
     let approved = plan.review(&project, &mut observed, &|| true)?;
-    assert!(approved.descriptions()[0].contains("first-field root.name"));
+    assert!(approved.descriptions()[0].contains("first-field system.root.name"));
     let changed = project.execute_preview(file, &revision, &request, &digest)?;
     assert_eq!(changed.node_path, node_path);
     assert!(
@@ -696,7 +698,7 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
     };
     let name = &properties[0];
     assert_eq!(name.owner, ".");
-    assert_eq!(name.declaration, "root.name");
+    assert_eq!(name.declaration, "system.root.name");
     assert!(name.required);
     assert_eq!(
         name.description.as_deref(),
@@ -775,7 +777,7 @@ fn source_free_children_list_their_grants_but_cannot_execute_them() -> io::Resul
         let (_, picker) = project.action_choices(&child.path, &revision, &|| true)?;
         assert_eq!(picker, choices);
         assert!(available.create.is_empty() && available.set_property.is_empty());
-        for (target, grantor) in [("root.name", "root"), ("rust.fn", "make")] {
+        for (target, grantor) in [("system.root.name", "system.root"), ("rust.fn", "make")] {
             let choice = choices
                 .iter()
                 .find(|choice| choice.declaration.target == target)

@@ -91,7 +91,7 @@ impl<'a> Defaults<'a> {
     }
 
     pub(crate) fn show_when_empty(&self, node: usize, type_tag: &str) -> bool {
-        self.value(node, "root.show-when-empty").map_or_else(
+        self.value(node, "system.root.show-when-empty").map_or_else(
             || {
                 self.visibility
                     .get(&node)

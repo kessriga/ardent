@@ -29,18 +29,20 @@ pub(super) fn edit_with(
     edit_section(&doc, &root, "views", &before.views, &after.views)?;
     let rendered = file.to_string();
     let parsed = parse(&rendered).map_err(|err| err.to_string())?;
-    if parsed == *after {
+    let rewrite_formats = parsed.formats != after.formats && before.formats != after.formats;
+    let rewrite_views = parsed.views != after.views && before.views != after.views;
+    if after.matches_plugin_selection(parsed) {
         return Ok(rendered);
     }
     // Removing a direct key can expose an inherited value. YAML has no deletion override.
-    if parsed.formats != after.formats && before.formats != after.formats {
+    if rewrite_formats {
         materialize_selection(&root, "formats", yaml::to_string(&after.formats))?;
     }
-    if parsed.views != after.views && before.views != after.views {
+    if rewrite_views {
         materialize_selection(&root, "views", yaml::to_string(&after.views))?;
     }
     let rendered = file.to_string();
-    if parse(&rendered).map_err(|err| err.to_string())? != *after {
+    if !after.matches_plugin_selection(parse(&rendered).map_err(|err| err.to_string())?) {
         return Err(
             "could not preserve the other settings while editing enabled plugins".to_owned(),
         );
@@ -181,7 +183,7 @@ mod tests {
             .insert("markdown".into(), Default::default());
         let saved = edit(source, &before, &enabled)?;
         yaml::read::<serde::de::IgnoredAny>(&saved, 1)?;
-        assert_eq!(Config::from_yaml(&saved)?, enabled);
+        assert!(enabled.matches_plugin_selection(Config::from_yaml(&saved)?));
         Ok(())
     }
 
@@ -197,7 +199,7 @@ mod tests {
             let mut after = before.clone();
             after.formats.remove("markdown");
             let output = edit(&source, &before, &after)?;
-            assert_eq!(Config::from_yaml(&output)?, after);
+            assert!(after.matches_plugin_selection(Config::from_yaml(&output)?));
             assert!(output.contains("# Rust sources"), "{output}");
             assert!(output.contains("# custom patterns"), "{output}");
         }
@@ -219,7 +221,7 @@ mod tests {
             after.formats.remove("markdown");
             after.views.remove("notes");
             let output = edit(&source, &before, &after)?;
-            assert_eq!(Config::from_yaml(&output)?, after);
+            assert!(after.matches_plugin_selection(Config::from_yaml(&output)?));
             assert!(output.contains("# project patterns"), "{output}");
             assert!(
                 output.contains("exclude: ['tmp/'] # leave alone\n"),
@@ -249,7 +251,7 @@ mod tests {
             disabled.formats.clear();
             for after in [enabled, disabled] {
                 let output = edit(&source, &before, &after)?;
-                assert_eq!(Config::from_yaml(&output)?, after);
+                assert!(after.matches_plugin_selection(Config::from_yaml(&output)?));
                 assert!(output.contains("# keep the other selection"), "{output}");
                 assert!(output.contains(unchanged), "{output}");
             }
@@ -274,7 +276,7 @@ mod tests {
                 let mut after = before.clone();
                 after.formats.remove("rust");
                 let output = edit(&source, &before, &after)?;
-                assert_eq!(Config::from_yaml(&output)?, after);
+                assert!(after.matches_plugin_selection(Config::from_yaml(&output)?));
                 assert!(output.starts_with(header), "{output}");
                 assert!(output.contains("# keep the reader"), "{output}");
             }
@@ -308,6 +310,28 @@ mod tests {
             assert!(output.contains("theme: 'night' # presentation"), "{output}");
             assert!(output.contains(retained), "{output}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn enabling_a_package_revalidates_its_namespace_and_checks_unrelated_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use ardent_core::config::ConfigScope;
+
+        let source = "schema: 1\ntag-definitions: {custom.example: {description: important}}\n";
+        let before = Config::from_yaml(source)?;
+        let mut after = before.clone();
+        after.formats.insert("my-format".into(), Default::default());
+        let parse = |text: &str| {
+            ConfigScope::Project.parse_with_namespaces(text, &|_| Some("custom".into()))
+        };
+        let collision = edit_with(source, &before, &after, parse)
+            .expect_err("existing project tag owns this name");
+        assert!(collision.contains("invalid or reserved tag"), "{collision}");
+
+        let changed = source.replace("important", "overwritten");
+        let error = edit(&changed, &before, &after).expect_err("unrelated tag edit");
+        assert!(error.contains("preserve the other settings"), "{error}");
         Ok(())
     }
 

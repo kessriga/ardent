@@ -14,7 +14,7 @@ use crate::yaml::{self, ReadError};
 
 mod browser;
 mod computed;
-pub(crate) use computed::valid_property_name;
+pub use computed::valid_property_name;
 mod name_template;
 pub use browser::{BindingKeys, BrowserPreferences, PropertyEditor};
 pub use computed::{ComputedRule, ComputedRules};
@@ -151,6 +151,16 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {}
 
 impl Config {
+    /// Check a proposed plugin selection against the parsed file. Parsing refreshes the namespaces
+    /// reserved by the enabled packages. All authored settings must still match.
+    pub fn matches_plugin_selection(&self, mut parsed: Self) -> bool {
+        parsed
+            .tag_definitions
+            .package_namespaces
+            .clone_from(&self.tag_definitions.package_namespaces);
+        *self == parsed
+    }
+
     /// Fill absent project settings for the formats the project enables.
     pub fn inherit(&mut self, user: Self) {
         self.exclude = self.exclude.take().or(user.exclude);
@@ -250,22 +260,20 @@ impl<Selector: DeserializeOwned> Config<Selector> {
             check_plugin_name(name)?;
         }
         config.tag_definitions.extensions = std::mem::take(&mut config.tag_extensions);
-        if !config.tag_definitions.is_empty() {
-            if scope == ConfigScope::User {
-                return Err(ConfigError::InvalidTags(
-                    "tags belong in project configuration".into(),
-                ));
-            }
-            let namespaces: Vec<_> = config
+        if scope == ConfigScope::Project {
+            let namespaces = config
                 .formats
                 .keys()
                 .map(|name| namespace(name).unwrap_or_else(|| name.clone()))
-                .chain(config.views.keys().filter_map(|name| namespace(name)))
-                .collect();
+                .chain(config.views.keys().filter_map(|name| namespace(name)));
             config
                 .tag_definitions
-                .validate(namespaces.iter())
+                .validate(namespaces)
                 .map_err(ConfigError::InvalidTags)?;
+        } else if !config.tag_definitions.is_empty() {
+            return Err(ConfigError::InvalidTags(
+                "tags belong in project configuration".into(),
+            ));
         }
         if !config.refs.is_empty() {
             if scope == ConfigScope::User {

@@ -95,7 +95,7 @@ tag-extensions:
         .find(|n| n.path == "state.rs#struct Other")
         .ok_or("missing Other")?;
     let original = format!(
-        "schema: 1\nentries:\n- id: 8m2tw4g6kp\n  created: 2026-11-30T00:00:00Z\n  anchor: {{path: 'state.rs#struct Other', fingerprint: '{}', status: confirmed}}\n  fields: {{root.description: untouched}}\n",
+        "schema: 1\nentries:\n- id: 8m2tw4g6kp\n  created: 2026-11-30T00:00:00Z\n  anchor: {{path: 'state.rs#struct Other', fingerprint: '{}', status: confirmed}}\n  fields: {{system.root.description: untouched}}\n",
         other.fingerprint
     );
     project.write(SIDECAR, &original)?;
@@ -120,7 +120,7 @@ tag-extensions:
     let run = |bindings: &[&str], digest: Option<&str>| {
         create(&project, "run", Some(scope), bindings, digest)
     };
-    let name = binding("root.name", "count");
+    let name = binding("system.root.name", "count");
     let ty = binding("rust.field.declared-type", "u32");
     let priority = binding("review.priority", "2");
     let incomplete = [name.as_str(), ty.as_str()];
@@ -218,7 +218,7 @@ tag-extensions:
         .ok_or("missing old field")?
         .fingerprint;
     project.write(".ardent/views/old.rs/@tags.yaml", &format!(
-        "schema: 1\nentries:\n- anchor: {{path: 'old.rs#struct Old/count', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{root.description: old note}}\n"
+        "schema: 1\nentries:\n- anchor: {{path: 'old.rs#struct Old/count', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{system.root.description: old note}}\n"
     ))?;
     project.write("old.rs", "struct Old {}\n")?;
     project.sync()?.assert_success();
@@ -328,7 +328,10 @@ tag-extensions:
             ],
         )
     };
-    for (related, category) in [("markdown.missing", "review"), ("markdown.heading", "root")] {
+    for (related, category) in [
+        ("markdown.missing", "review"),
+        ("markdown.heading", "system.root"),
+    ] {
         rejected(run(related, category)?);
         assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
         assert!(!project.path(SIDECAR).exists());
@@ -426,7 +429,7 @@ tag-extensions:
     project.write("guide.md", guide)?;
     let start = json_preview(create(&project, "preview", None, &[], None)?)?;
     let scope = Some(start["scope"].as_str().ok_or("missing scope")?);
-    let name = binding("root.name", "count");
+    let name = binding("system.root.name", "count");
     let ty = binding("rust.field.declared-type", "u32");
     let partial = json_preview(create(&project, "preview", scope, &[&name, &ty], None)?)?;
     assert_eq!(partial["properties"][0]["declaration"], "review.source");

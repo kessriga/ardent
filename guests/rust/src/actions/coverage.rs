@@ -223,7 +223,7 @@ fn every_grant_produces_a_direct_child_and_preserves_existing_parentage() -> Res
                     .fields;
                 assert!(
                     fields.iter().any(|field| {
-                        let key = if matches!(field.owner.as_str(), "root" | "node") {
+                        let key = if matches!(field.owner.as_str(), "system.root" | "system.node") {
                             format!("{}.{}", field.owner, field.name)
                         } else {
                             format!("rust.{}.{}", field.owner, field.name)

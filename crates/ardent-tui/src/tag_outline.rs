@@ -1,0 +1,456 @@
+//! Browse tag definitions with the outline tree and edit a tag at the selected row.
+use std::collections::BTreeMap;
+use std::io;
+
+use ardent_core::outline::{Node, Outline};
+use ardent_core::project_tags::TagCatalog;
+use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::tags::{CatalogKind, TagSource};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::editor::SavedDeclaration;
+use crate::keymap::{Action, Context};
+use crate::value_choices::navigation_key;
+use crate::{Browser, Document, Focus, OpenFile, Page, PropertyUses, ReferenceChoices, Screen};
+
+mod draft;
+pub(crate) use draft::TagInput;
+
+/// Reserved document identifier for the project tag outline. A file path cannot contain NUL.
+pub const TAG_CATALOG: &str = "\0tags";
+const PROJECT_GROUP: &str = "Tags#Project";
+
+pub(super) enum CatalogEntry<'a> {
+    Tag(&'a str),
+    Property(&'a str),
+}
+
+pub(super) struct PendingCatalog {
+    target: Option<EditTarget>,
+    keys: Vec<KeyEvent>,
+}
+
+impl Document {
+    pub fn tag_catalog(
+        catalog: TagCatalog,
+        references: ReferenceChoices,
+        uses: PropertyUses,
+    ) -> Self {
+        let mut groups = BTreeMap::from([
+            (TagSource::Builtin, Vec::new()),
+            (TagSource::Project, Vec::new()),
+        ]);
+        for id in catalog.definitions.tag_names() {
+            if let Some(source) = catalog.definitions.tag_source(id) {
+                groups
+                    .entry(source)
+                    .or_default()
+                    .push((catalog.definitions.catalog_kind(id), id));
+            }
+        }
+        let mut outline = Outline::build("ardent", "Tags", &[], &[]);
+        outline.nodes[0].fingerprint = TAG_CATALOG.into();
+        for (source, mut entries) in groups {
+            let (path, label) = match source {
+                TagSource::Builtin => ("Tags#Built-in".into(), "System".into()),
+                TagSource::Project => (PROJECT_GROUP.into(), "Project".into()),
+                TagSource::Format(name) => {
+                    (format!("Tags#Format plugin {name}"), group_label(name))
+                }
+                TagSource::View(name) => (format!("Tags#View plugin {name}"), group_label(name)),
+            };
+            outline.nodes.push(row(path.clone(), label, "group"));
+            entries.sort_unstable();
+            for (kind, id) in entries {
+                let marker = match kind {
+                    CatalogKind::Property => '⁘',
+                    CatalogKind::Action => '@',
+                    CatalogKind::Tag => '#',
+                };
+                let tag_path = format!("{path}/{id}");
+                outline
+                    .nodes
+                    .push(row(tag_path.clone(), format!("{marker}{id}"), "tag"));
+                for key in catalog.definitions.declared_property_keys(id) {
+                    let name = key.rsplit('.').next().unwrap_or(&key);
+                    outline.nodes.push(row(
+                        format!("{tag_path}/{key}"),
+                        format!("⁘{name}"),
+                        "property",
+                    ));
+                }
+            }
+        }
+        Self {
+            outline,
+            tag_definitions: catalog.definitions,
+            action_revision: catalog.revision,
+            reference_choices: references,
+            tag_choices: None,
+            property_catalog: None,
+            property_uses: uses,
+            node_edits: Default::default(),
+            highlights: Default::default(),
+            properties: Default::default(),
+            empty_strings: Default::default(),
+            hidden_empty_nodes: Default::default(),
+            names: Default::default(),
+            tag_entries: Default::default(),
+            local_members: Default::default(),
+            tags: Default::default(),
+            declarations: Default::default(),
+            view_declarations: Default::default(),
+            property_definitions: Default::default(),
+            source_unsets: Default::default(),
+            orphaned_references: Default::default(),
+            diagnostics: Vec::new(),
+            edits: Default::default(),
+            bytes: Vec::new(),
+        }
+    }
+
+    pub(super) fn is_tag_catalog(&self) -> bool {
+        self.outline
+            .nodes
+            .first()
+            .is_some_and(|node| node.type_tag == "ardent.file" && node.fingerprint == TAG_CATALOG)
+    }
+}
+
+fn group_label(name: &str) -> String {
+    let mut label = String::with_capacity(name.len());
+    for c in name.chars() {
+        label.push(if c == '-' {
+            ' '
+        } else if label.is_empty() || label.ends_with(' ') {
+            c.to_ascii_uppercase()
+        } else {
+            c
+        });
+    }
+    label
+}
+
+fn row(path: String, label: String, kind: &str) -> Node {
+    Node {
+        path,
+        label,
+        kind: kind.into(),
+        named_sibling: None,
+        type_tag: "system.tag".into(),
+        range: 0..0,
+        fingerprint: String::new(),
+    }
+}
+
+impl Page {
+    pub(super) fn catalog_entry(&self) -> Option<CatalogEntry<'_>> {
+        self.document.is_tag_catalog().then_some(())?;
+        let row = self.document.outline.nodes.get(self.tree.selected)?;
+        let (_, id) = row.path.rsplit_once('/')?;
+        match row.kind.as_str() {
+            "tag" => Some(CatalogEntry::Tag(id)),
+            "property" => Some(CatalogEntry::Property(id)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn catalog_tag(&self) -> Option<&str> {
+        match self.catalog_entry()? {
+            CatalogEntry::Tag(id) => Some(id),
+            CatalogEntry::Property(_) => None,
+        }
+    }
+
+    /// Follow a renamed leaf, or return to its owner when its declaration disappears.
+    pub(super) fn restore_missing_catalog_property(&mut self, previous: &mut Page) -> bool {
+        let Some(CatalogEntry::Property(key)) = previous.catalog_entry() else {
+            return false;
+        };
+        let old_path = &previous.document.outline.nodes[previous.tree.selected].path;
+        if self.document.outline.nodes[self.tree.selected].path == *old_path {
+            return false;
+        }
+        let Some((parent, _)) = old_path.rsplit_once('/') else {
+            return false;
+        };
+        if let Some(SavedDeclaration::Renamed(old, new)) = previous
+            .cursor
+            .as_ref()
+            .and_then(|c| c.saved_declaration.as_ref())
+            && old == key
+            && self
+                .tree
+                .reveal(&self.document.outline, &format!("{parent}/{new}"))
+        {
+            self.restore_cursor(previous);
+        } else {
+            self.tree.reveal(&self.document.outline, parent);
+        }
+        true
+    }
+
+    fn assign_from(&mut self, doc: Document, target: EditTarget) {
+        let catalog = TagCatalog {
+            definitions: doc.tag_definitions,
+            revision: doc.action_revision,
+        };
+        self.tag_input = Some(Box::new(TagInput::new(catalog, Some(target))));
+    }
+
+    fn assignment_target(&self) -> io::Result<EditTarget> {
+        let node = self.tree.selected;
+        self.document
+            .edits
+            .range((node, 0)..=(node, usize::MAX))
+            .map(|(_, target)| target)
+            .find(|target| matches!(target.kind, EditKind::AssignedTags { .. }))
+            .cloned()
+            .ok_or_else(|| io::Error::other("This node has no writable tag assignment."))
+    }
+}
+
+impl Browser {
+    pub(super) fn renaming_tag(&self) -> bool {
+        matches!(self.screen(), Some(Screen::Outline(page)) if page.tag_input.as_ref().is_some_and(|input| input.renaming()))
+    }
+
+    pub(super) fn reading_tag_choices(&self) -> bool {
+        self.pending_catalog
+            .as_ref()
+            .is_some_and(|request| request.target.is_some())
+    }
+
+    pub(super) fn tag_catalog_ready(
+        &mut self,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> Vec<KeyEvent> {
+        let pending = self.pending_catalog.take();
+        if self.open_path() == Some(TAG_CATALOG) {
+            if let Some(file) = self.opened.take() {
+                self.reload(file, None, load);
+            }
+            return pending
+                .filter(|_| matches!(self.screen(), Some(Screen::Outline(_))))
+                .map_or_else(Vec::new, |request| request.keys);
+        }
+        let Some(PendingCatalog {
+            target: Some(target),
+            keys,
+        }) = pending
+        else {
+            return Vec::new();
+        };
+        let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) else {
+            return Vec::new();
+        };
+        if page.assignment_target().ok().as_ref() != Some(&target) {
+            self.closed_draft_message =
+                Some("The selected node changed. Reopen tag assignment.".into());
+            return Vec::new();
+        }
+        match load(TAG_CATALOG) {
+            Ok(doc) => {
+                page.assign_from(doc, target);
+                keys
+            }
+            Err(err) => {
+                self.closed_draft_message = Some(err.to_string());
+                Vec::new()
+            }
+        }
+    }
+
+    fn toggle_tags(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> io::Result<()> {
+        if self.open_path() == Some(TAG_CATALOG) {
+            self.opened = None;
+            if let Some(opened) = self.before_tags.take()
+                && let Some((_, error)) = self.list.file(&opened.path)
+            {
+                let error = error.clone();
+                self.reload(opened, error.as_deref(), load);
+            }
+            self.focus = if self.opened.is_some() {
+                Focus::Outline
+            } else {
+                Focus::Explorer
+            };
+        } else {
+            let screen = match load(TAG_CATALOG) {
+                Ok(doc) => Screen::Outline(Page::new(doc)?),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    self.pending_catalog = Some(PendingCatalog {
+                        target: None,
+                        keys: Vec::new(),
+                    });
+                    Screen::Unavailable {
+                        message: err.to_string(),
+                        scroll: 0,
+                        previous: None,
+                    }
+                }
+                Err(err) => return Err(err),
+            };
+            self.before_tags = self.opened.replace(OpenFile {
+                path: TAG_CATALOG.into(),
+                screen,
+            });
+            self.focus = Focus::Outline;
+            self.last_right = Focus::Outline;
+        }
+        Ok(())
+    }
+
+    pub(super) fn handle_tag_key(
+        &mut self,
+        event: KeyEvent,
+        context: Context,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> bool {
+        if self.tag_host.is_none() {
+            return false;
+        }
+        let action = self.keymap.resolve(context, event);
+        if let Some(request) = &mut self.pending_catalog {
+            let opening = request.target.is_none();
+            if event.code == KeyCode::Esc
+                || opening
+                    && request.keys.is_empty()
+                    && (event.code == KeyCode::Char('q') || action == Some(Action::BrowseTags))
+            {
+                self.pending_catalog = None;
+                if opening && let Err(err) = self.toggle_tags(load) {
+                    self.closed_draft_message = Some(err.to_string());
+                }
+            } else {
+                request.keys.push(event);
+            }
+            return true;
+        }
+        let catalog = self.open_path() == Some(TAG_CATALOG);
+        if self.property_cursor().is_some() || self.dialog.as_ref().is_some_and(|d| !d.minimized) {
+            return false;
+        }
+        let editing =
+            matches!(self.screen(),Some(Screen::Outline(page)) if page.tag_input.is_some());
+        if !editing
+            && (action == Some(Action::BrowseTags)
+                || catalog && matches!(event.code, KeyCode::Esc | KeyCode::Char('q')))
+        {
+            if let Err(e) = self.toggle_tags(load) {
+                self.closed_draft_message = Some(e.to_string());
+            }
+            return true;
+        }
+        if self.focus != Focus::Outline || (context != Context::Outline && !editing) {
+            return false;
+        }
+        let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen) else {
+            return false;
+        };
+        if !editing && page.create.is_some() {
+            return false;
+        }
+        let edit_action = if catalog {
+            matches!(
+                action,
+                Some(Action::Edit | Action::Delete | Action::CreateChild)
+            )
+        } else {
+            action == Some(Action::AssignTag)
+        };
+        if !editing && !edit_action {
+            return catalog
+                && matches!(
+                    action,
+                    Some(
+                        Action::ShowActions
+                            | Action::AskAgent
+                            | Action::MoveSiblingUp
+                            | Action::MoveSiblingDown
+                            | Action::FocusSource
+                    )
+                );
+        }
+        if editing && event.code == KeyCode::Esc {
+            page.tag_input = None;
+            return true;
+        }
+        if let Some(input) = &mut page.tag_input {
+            if let Some(key) = navigation_key(event) {
+                input.error = None;
+                input.edit(key);
+                return true;
+            }
+            if !(event.modifiers - KeyModifiers::SHIFT).is_empty() {
+                return true;
+            }
+            input.error = None;
+            if event.code != KeyCode::Enter {
+                input.edit(event.code);
+                return true;
+            }
+        }
+        let Some(host) = self.tag_host.as_deref() else {
+            return true;
+        };
+        let result = (|| -> io::Result<bool> {
+            if let Some(input) = page.tag_input.as_mut() {
+                return input.confirm(&page.document, host);
+            }
+            if !catalog {
+                let target = page.assignment_target()?;
+                match load(TAG_CATALOG) {
+                    Ok(doc) => page.assign_from(doc, target),
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        self.pending_catalog = Some(PendingCatalog {
+                            target: Some(target),
+                            keys: Vec::new(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
+                return Ok(false);
+            }
+            let snapshot = TagCatalog {
+                definitions: page.document.tag_definitions.clone(),
+                revision: page.document.action_revision.clone(),
+            };
+            let mut input = TagInput::new(snapshot, None);
+            if let Some(edit @ (Action::Edit | Action::Delete)) = action {
+                let name = page
+                    .catalog_tag()
+                    .ok_or_else(|| io::Error::other("Select a project tag."))?;
+                input.edit_definition(name, edit, host)?;
+            } else {
+                page.tree.reveal(&page.document.outline, PROJECT_GROUP);
+                page.tree.navigate(Action::Unfold);
+            }
+            page.tag_input = Some(Box::new(input));
+            Ok(false)
+        })();
+        match result {
+            Ok(true) => {
+                let submitted = page.tag_input.take().map(|input| input.submitted_name());
+                if catalog && let Some(name) = submitted.filter(|n| !n.is_empty()) {
+                    page.select_created(format!("Tags#Project/{name}"));
+                }
+                if let Some(opened) = self.opened.take() {
+                    self.reload(opened, None, load);
+                }
+            }
+            Err(e) => {
+                if let Some(input) = &mut page.tag_input {
+                    input.error = Some(e.to_string())
+                } else {
+                    self.closed_draft_message = Some(e.to_string())
+                }
+            }
+            Ok(false) => {}
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -4,8 +4,9 @@ use std::io;
 use std::path::PathBuf;
 
 use ardent_core::actions::DraftProperty;
+use ardent_core::config::{ComputedRules, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_core::tags::{PropertyChoice, PropertyDefinition, TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, InstalledPackages};
 
 use crate::sync::views::reference_choices::{self, CreationChoices};
@@ -81,16 +82,31 @@ impl ReferenceSources {
     }
 }
 
-pub(super) fn format(
+struct CatalogInputs {
+    computed: ComputedRules,
+    schema: TagDefinitions,
+    formats: Vec<FormatPlugin>,
+    views: tag_definitions::ViewDeclarations,
+    patterns: Patterns,
+    unavailable: HashSet<String>,
+    report: Report,
+}
+
+fn catalog_inputs(project: &Project, active: &dyn Fn() -> bool) -> io::Result<CatalogInputs> {
+    let root = project.root.as_path();
+    let config = settings::load(root, xdg::config_dir().as_deref(), settings::Read::Browse)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    inputs_with_config(project, active, config)
+}
+
+fn inputs_with_config(
     project: &Project,
-    file: &str,
-    hosted: Option<&dyn Fn() -> bool>,
-) -> io::Result<(FormatPlugin, TagDefinitions, ReferenceSources)> {
+    active: &dyn Fn() -> bool,
+    config: Config,
+) -> io::Result<CatalogInputs> {
     let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
     let user = xdg::config_dir();
-    let config = settings::load(root, user.as_deref(), settings::Read::Browse)
-        .map_err(|error| io::Error::other(error.to_string()))?;
     let cache = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
     let packages = InstalledPackages::for_sync(&dir, user.as_deref(), cache.as_deref())
         .map_err(io::Error::other)?;
@@ -98,7 +114,7 @@ pub(super) fn format(
         sync::project_patterns(root, &config).map_err(io::Error::other)?;
     let mut report = Report::default();
     let mut invalid = HashSet::new();
-    let (mut formats, unavailable) = sync::load_plugins(
+    let (formats, unavailable) = sync::load_plugins(
         project,
         cache.as_deref(),
         overrides,
@@ -106,7 +122,7 @@ pub(super) fn format(
         &mut report,
         HashSet::new(),
         |name| {
-            if hosted.is_some_and(|active| !active()) {
+            if !active() {
                 return Err("Planning cancelled".into());
             }
             if update::pending(&dir, name)? {
@@ -131,15 +147,145 @@ pub(super) fn format(
                 .map_err(io::Error::other)?;
         }
     }
-    let required_references = config
+    let unavailable = unavailable.into_iter().map(str::to_owned).collect();
+    Ok(CatalogInputs {
+        computed: config.computed.unwrap_or_default(),
+        schema: config.tag_definitions,
+        formats,
+        views: view_declarations,
+        patterns,
+        unavailable,
+        report,
+    })
+}
+
+/// Read all enabled declarations, including packages unused by the selected source.
+pub(in crate::sync) fn full_catalog(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+) -> io::Result<Report> {
+    resolve_catalog(project, active, catalog_inputs(project, active)?)
+}
+
+/// Resolve plugin declarations while migrating the on-disk project configuration.
+pub(in crate::sync) fn migration_catalog(
+    project: &Project,
+    config: Config,
+) -> io::Result<TagDefinitions> {
+    let inputs = inputs_with_config(project, &|| true, config)?;
+    Ok(resolve_catalog(project, &|| true, inputs)?.tag_definitions)
+}
+
+pub(in crate::sync) fn full_property_catalog(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+) -> io::Result<BTreeMap<String, PropertyChoice>> {
+    let mut inputs = catalog_inputs(project, active)?;
+    let computed = std::mem::take(&mut inputs.computed);
+    let mut choices = resolve_catalog(project, active, inputs)?
         .tag_definitions
+        .property_catalog();
+    for (format, nodes) in computed {
+        for (path, rule) in nodes {
+            let properties = rule.properties.keys().map(|name| (name.as_str(), "Dyn"));
+            let strings = rule.strings.keys().map(|name| (name.as_str(), "String"));
+            let name_template = rule.name.as_ref().map(|_| ("name", "String"));
+            for (name, kind) in properties.chain(strings).chain(name_template) {
+                choices.insert(
+                    format!("⁘{format}/{path}.@computed.{name}"),
+                    PropertyChoice::from_definition(name, PropertyDefinition::new(kind, true)),
+                );
+            }
+        }
+    }
+    Ok(choices)
+}
+
+fn resolve_catalog(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+    inputs: CatalogInputs,
+) -> io::Result<Report> {
+    let CatalogInputs {
+        mut schema,
+        mut formats,
+        views,
+        patterns,
+        mut report,
+        ..
+    } = inputs;
+    let root = &project.root;
+    let walk = patterns.readable_walk(root, None, active)?;
+    tag_definitions::resolve(
+        &mut schema,
+        tag_definitions::Catalog::All,
+        tag_definitions::Packages {
+            formats: &mut formats,
+            views,
+        },
+        &root.join(ARDENT_DIR),
+        &walk,
+        tag_definitions::Sources::Live(root, active),
+        &mut report.errors,
+    )
+    .map_err(io::Error::other)?;
+    if !report.errors.is_empty() {
+        return Err(io::Error::other(report.errors.join("\n")));
+    }
+    report.files = walk
+        .files
+        .iter()
+        .map(|file| (file.path.clone(), None))
+        .collect();
+    report.tracked_files = walk.files;
+    report.browse_formats = formats;
+    report.outlines_complete = walk.errors.is_empty();
+    report.tag_definitions = schema;
+    Ok(report)
+}
+
+pub(in crate::sync) fn tag_creation_references(
+    project: &Project,
+    report: &mut Report,
+    fields: &[DraftProperty],
+    active: &dyn Fn() -> bool,
+) -> io::Result<Option<CreationChoices>> {
+    let mut sources = ReferenceSources::Pending {
+        root: project.root.clone(),
+        files: ReferenceFiles::Listed(std::mem::take(&mut report.tracked_files)),
+        formats: std::mem::take(&mut report.browse_formats),
+    };
+    sources.for_fields(fields, &report.tag_definitions, active)?;
+    Ok(match sources {
+        ReferenceSources::Ready(choices) => Some(choices),
+        _ => None,
+    })
+}
+
+pub(super) fn format(
+    project: &Project,
+    file: &str,
+    hosted: Option<&dyn Fn() -> bool>,
+) -> io::Result<(FormatPlugin, TagDefinitions, ReferenceSources)> {
+    let root = project.root.as_path();
+    let dir = root.join(ARDENT_DIR);
+    let CatalogInputs {
+        schema,
+        mut formats,
+        views: view_declarations,
+        patterns,
+        unavailable,
+        mut report,
+        ..
+    } = catalog_inputs(project, hosted.unwrap_or(&|| true))?;
+    let required_references = schema
         .reference_properties()
         .any(|(_, property)| property.required);
-    let schema = &config.tag_definitions;
+    let schema = &schema;
     let scoped = hosted.is_some()
         && view_declarations.is_empty()
         && !schema.needs_tag_catalog()
-        && !reference_choices::needs_catalog(&dir)?
+        && !reference_choices::needs_catalog(&dir, schema)?
         && schema.referenced_format_tags().is_empty();
     let walk = if let Some(active) = hosted {
         patterns.readable_walk(root, scoped.then_some(file), active)?
@@ -154,9 +300,9 @@ pub(super) fn format(
     if !unavailable.is_empty()
         && let Some((text, _)) = sync::read_structure_text(&dir.join(layout::structure_path(file)))
     {
-        sync::check_cached_owner(&text, &unavailable)?;
+        sync::check_cached_owner(&text, &unavailable.iter().map(String::as_str).collect())?;
     }
-    let mut definitions = config.tag_definitions;
+    let mut definitions = schema.clone();
     tag_definitions::resolve(
         &mut definitions,
         tag_definitions::Catalog::Referenced(None),

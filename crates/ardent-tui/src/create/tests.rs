@@ -137,7 +137,7 @@ fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
                 stored: false,
                 required: *required,
                 owner: ".".into(),
-                declaration: format!("root.{name}"),
+                declaration: format!("system.root.{name}"),
                 value_type: ValueType::String,
                 description: None,
                 default_value: None,
@@ -330,23 +330,23 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
     press(&mut browser, Char('o'), &load);
     let picker = snapshot(&browser, 110, 30).0.join("\n");
     assert!(
-        picker.contains("child-type: rust.fn") && !picker.contains("┌─Child type"),
+        picker.contains("child-type: #rust.fn") && !picker.contains("┌─Child type"),
         "{picker}"
     );
     assert!(
-        picker.contains(" rust.empty ") && !picker.contains("> rust."),
+        picker.contains(" #rust.empty ") && !picker.contains("> rust."),
         "{picker}"
     );
     let lines: Vec<_> = picker.lines().collect();
     let row = lines
         .iter()
-        .position(|line| line.contains("child-type: rust.fn"))
+        .position(|line| line.contains("child-type: #rust.fn"))
         .expect("type input");
     let column = |line: &str, value: &str| line.split_once(value).expect("type").0.chars().count();
-    let value_column = column(lines[row], "rust.fn");
-    assert_eq!(column(lines[row + 1], "rust.fn"), value_column);
-    assert_eq!(column(lines[row + 2], "rust.empty"), value_column);
-    for key in [Char('h'), KeyCode::Left, Esc] {
+    let value_column = column(lines[row], "#rust.fn");
+    assert_eq!(column(lines[row + 1], "#rust.fn"), value_column);
+    assert_eq!(column(lines[row + 2], "#rust.empty"), value_column);
+    for key in [KeyCode::Left, Esc] {
         press(&mut browser, key, &load);
         assert!(
             !snapshot(&browser, 110, 30)
@@ -356,14 +356,26 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         );
         press(&mut browser, Char('o'), &load);
     }
-    for key in [Down, Char('k'), Char('j'), KeyCode::Up, Down] {
+    for c in "#rust.em".chars() {
+        press(&mut browser, Char(c), &load);
+    }
+    let filtered = snapshot(&browser, 110, 30).0.join("\n");
+    assert!(
+        filtered.contains("child-type: #rust.em") && filtered.contains(" #rust.empty "),
+        "{filtered}"
+    );
+    assert!(!filtered.contains(" #rust.fn "), "{filtered}");
+    for _ in "#rust.em".chars() {
+        press(&mut browser, KeyCode::Backspace, &load);
+    }
+    for key in [Down, KeyCode::Up, Down] {
         press(&mut browser, key, &load);
     }
     assert!(
         snapshot(&browser, 110, 30)
             .0
             .join("\n")
-            .contains("child-type: rust.empty")
+            .contains("child-type: #rust.empty")
     );
     let narrow = snapshot(&browser, 16, 34).0.join("\n");
     assert!(narrow.contains("rust.empty"), "{narrow}");
@@ -396,20 +408,23 @@ fn type_menu_scrolls_in_the_outline_and_leaves_field_typing_alone() {
     press(&mut browser, Enter, &load);
     press(&mut browser, Char('o'), &load);
     for _ in 1..16 {
-        press(&mut browser, Char('j'), &load);
+        press(&mut browser, Down, &load);
     }
-    let menu = snapshot(&browser, 70, 18).0.join("\n");
+    browser.dropdown_visible_rows = 3;
+    let menu = snapshot(&browser, 70, 26).0.join("\n");
     assert!(
-        menu.contains("child-type: rust.kind16") && !menu.contains("rust.kind5"),
+        menu.contains("child-type: #rust.kind16")
+            && menu.contains("#rust.kind14")
+            && !menu.contains("#rust.kind13"),
         "{menu}"
     );
-    press(&mut browser, Char('l'), &load);
+    press(&mut browser, Enter, &load);
     for c in "hjkl".chars() {
         press(&mut browser, Char(c), &load);
     }
     press(&mut browser, Enter, &load);
     let ready = snapshot(&browser, 80, 24).0.join("\n");
-    assert!(ready.contains("⚬ root.name: hjkl"), "{ready}");
+    assert!(ready.contains("⚬ system.root.name: hjkl"), "{ready}");
     assert!(calls.lock().expect("submissions").is_empty());
 }
 
@@ -634,7 +649,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
         draft.key(Down.into());
     }
     let preview_rows = draft.lines(0, 80, &Default::default());
-    assert_eq!(preview_rows[1].to_string(), "  ⚬ root.name: U");
+    assert_eq!(preview_rows[1].to_string(), "  ⚬ system.root.name: U");
     assert!(preview_rows[2].to_string().contains("⚬ generated/child / "));
     assert_eq!(draft.focused_row(), 3);
     assert!(
@@ -685,7 +700,7 @@ fn creation_help_pages_through_the_active_fields_description_and_constraint() {
         text.contains("entire explanation") && text.contains("alpha, beta") && text.contains("END"),
         "{text}"
     );
-    press(&mut browser, Char('j'), &load);
+    press(&mut browser, Down, &load);
     assert!(snapshot(&browser, 26, 12).0.join("\n").contains("END"));
     assert!(browser.create_key(KeyCode::PageUp.into(), &page));
     assert!(snapshot(&browser, 26, 12).1.first_row < page.first_row);
@@ -882,13 +897,13 @@ fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
         &TagDefinitions::default(),
     );
     assert_eq!(
-        draft.value_choices().expect("Boolean dropdown").options().1,
-        0
+        draft.value_choices().expect("Boolean dropdown").selected(),
+        Some(0)
     );
-    draft.key(Char('j').into());
+    draft.key(KeyEvent::new(Char('j'), KeyModifiers::CONTROL));
     assert_eq!(
-        draft.value_choices().expect("Boolean dropdown").options().1,
-        1
+        draft.value_choices().expect("Boolean dropdown").selected(),
+        Some(1)
     );
     let Some(Operation::Preview(request)) = draft.key(Enter.into()) else {
         unreachable!()

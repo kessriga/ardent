@@ -46,10 +46,11 @@ stop and ask me. Do not settle a core design question inside implementation code
 
 ## Property and action declarations
 
-Define host-owned property and action values only on `#root`, `#node`, `#action`, `#property` and `#tag`. Format plugins
-and project configuration supply all other domain values. Resolve each entity through its `type` and every entry in
-`tags`, transitively. Render the resolved declarations and values in the inspector. Never synthesize per-type values
-there. Keep defaults, action membership and permitted child types in their owner's declarations.
+Define host-owned property and action values only on `#system.root`, `#system.node`, `#system.action`,
+`#system.property` and `#system.tag`. Format plugins and project configuration supply all other domain values. Resolve
+each entity through its `type` and every entry in `tags`, transitively. Render the resolved declarations and values in
+the inspector. Never synthesize per-type values there. Keep defaults, action membership and permitted child types in
+their owner's declarations.
 
 ## Verification gate
 

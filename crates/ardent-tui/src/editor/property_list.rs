@@ -35,7 +35,7 @@ impl Page {
         let Some(item_kind) = list_kind.item_type() else {
             return Ok(None);
         };
-        let mut definition = doc.tag_definitions.resolve_member_choices(definition);
+        let mut definition = doc.resolve_edit_definition(definition)?;
         if item_kind == ValueType::Reference {
             definition.allowed_values = Some(doc.reference_choices.load(&definition)?);
         }
@@ -66,13 +66,7 @@ impl Draft {
             .kind()
             .and_then(ValueType::item_type)
             .ok_or_else(|| io::Error::other("Unknown list item type."))?;
-        Ok(ValueChoices::new(
-            kind,
-            definition.allowed_values.as_deref(),
-            false,
-            &doc.tag_definitions,
-            text,
-        ))
+        doc.edit_value_choices(kind, definition.allowed_values.as_deref(), false, text)
     }
 
     pub(super) fn ordinary_list_value(&self) -> Result<String, String> {
@@ -103,6 +97,55 @@ mod tests {
 
     use super::*;
     use crate::tests::editing_document;
+
+    #[test]
+    fn copied_host_lists_open_and_save_through_the_local_item_editor() -> io::Result<()> {
+        for (kind, initial, added, expected) in [
+            (
+                ValueType::ActionList,
+                r#"["@set-property"]"#,
+                "@add-property",
+                r#"["@set-property","@add-property"]"#,
+            ),
+            (
+                ValueType::ArgumentList,
+                r#"["property"]"#,
+                "value",
+                r#"["property","value"]"#,
+            ),
+            (
+                ValueType::NodeList,
+                r#"["old"]"#,
+                "next",
+                r#"["old","next"]"#,
+            ),
+            (
+                ValueType::ValueList,
+                r#"[true,42]"#,
+                r#""a,b""#,
+                r#"[true,42,"a,b"]"#,
+            ),
+        ] {
+            let mut doc = editing_document(initial)?;
+            let key = "@self:abc.items";
+            doc.property_definitions
+                .insert(key.into(), PropertyDefinition::new(kind.type_name(), false));
+            let target = doc.edits.get_mut(&(1, 2)).expect("local field");
+            target.field = "@self.items".into();
+            target.kind = EditKind::Tag {
+                declaration: kind,
+                original: kind.parse(initial).expect("valid saved list"),
+            };
+            let target = target.clone();
+            let page = Page::new(doc)?;
+            let mut draft = page.property_draft(&target, PropertyEditor::Standard, None)?;
+            let list = draft.list.as_mut().expect("item editor");
+            list.begin_item(None).map_err(io::Error::other)?;
+            list.accept_item(added).map_err(io::Error::other)?;
+            assert_eq!(draft.ordinary_list_value().as_deref(), Ok(expected));
+        }
+        Ok(())
+    }
 
     #[test]
     fn save_preserves_repeated_items_and_checks_required_and_allowed_items() -> io::Result<()> {

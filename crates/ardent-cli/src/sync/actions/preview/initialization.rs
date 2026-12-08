@@ -46,7 +46,7 @@ impl<'a> ScannedCreation<'a> {
         self.source_indices
             .get(actual.path.as_str())
             .and_then(|&index| properties::property_value(self.rows, index, key))
-            .or_else(|| (key == "root.name").then(|| actual.name()))
+            .or_else(|| (key == "system.root.name").then(|| actual.name()))
     }
 
     fn child(&self, parent: &Node, parent_type: &str, role: &str, ty: &str) -> Option<&'a Node> {
@@ -167,7 +167,7 @@ impl<'a> ScannedCreation<'a> {
         };
         let normalizes_newlines = markdown(&field.declaration, "code.code")
             || (markdown(&actual.type_tag, "front_matter")
-                && (field.declaration == "node.content"
+                && (field.declaration == "system.node.content"
                     || markdown(&field.declaration, "front_matter.text")));
         if written == Some(expected)
             || normalizes_newlines

@@ -27,6 +27,33 @@ pub(super) fn save(
     {
         return Ok(());
     }
+    let view = candidate(root, report, files, context, target, draft)?;
+    let path = view_path(&target.file, TAG_VIEW);
+    if !active() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "The edit closed.",
+        ));
+    }
+    let project = root.parent().ok_or_else(stale)?;
+    let source = super::read_regular(project, Path::new(&target.file))?;
+    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&source)) {
+        return Err(stale());
+    }
+    files
+        .get_mut(&path)
+        .ok_or_else(stale)?
+        .save(root, &path, view)
+}
+
+pub(in crate::sync::views) fn candidate(
+    root: &Path,
+    report: &Report,
+    files: &mut files::Files,
+    context: &Context,
+    target: &EditTarget,
+    draft: &str,
+) -> io::Result<view::ViewFile> {
     let outline = context.outlines.get(&target.file).ok_or_else(stale)?;
     let item = outline
         .nodes
@@ -74,18 +101,7 @@ pub(super) fn save(
     apply_to_entry(root, report, context, target, draft, entry)?;
     tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
         .map_err(io::Error::other)?;
-    if !active() {
-        return Err(io::Error::new(
-            io::ErrorKind::Interrupted,
-            "The edit closed.",
-        ));
-    }
-    let project = root.parent().ok_or_else(stale)?;
-    let source = super::read_regular(project, Path::new(&target.file))?;
-    if context.source_hashes.get(&target.file) != Some(&structure::content_hash(&source)) {
-        return Err(stale());
-    }
-    stored.save(root, &path, view)
+    Ok(view)
 }
 
 fn apply_to_entry(
@@ -101,9 +117,9 @@ fn apply_to_entry(
         EditKind::AssignedTags { tags, .. } => {
             if tags.is_empty() || target.kind.unset_declaration().is_some() {
                 entry.fields.shift_remove("tags");
-                entry.owned_empty.insert("root.tags".into());
+                entry.owned_empty.insert("system.root.tags".into());
             } else {
-                entry.owned_empty.remove("root.tags");
+                entry.owned_empty.remove("system.root.tags");
                 entry
                     .fields
                     .insert("tags".into(), FieldValue::Texts(tags.clone()));
@@ -231,7 +247,7 @@ pub(super) fn validate(
             None => &[],
             _ => return Err(stale()),
         };
-        if target.field != "root.tags"
+        if target.field != "system.root.tags"
             || saved != original
             || tags.iter().collect::<std::collections::BTreeSet<_>>().len() != tags.len()
         {
@@ -262,7 +278,7 @@ pub(super) fn validate(
     }
     let current = if local.is_some_and(|entry| entry.owned_empty.contains(&target.field)) {
         String::new()
-    } else if target.field == "root.show-when-empty" {
+    } else if target.field == "system.root.show-when-empty" {
         defaults.show_when_empty(node, type_tag).to_string()
     } else {
         defaults
@@ -354,15 +370,19 @@ fn validate_declaration_owner(
             target.node, target.field
         )));
     }
-    let local_final = local.and_then(|entry| entry.fields.get("tag.final"));
+    let local_final = local.and_then(|entry| entry.fields.get("system.tag.final"));
     let is_final = match local_final {
         Some(FieldValue::Flag(flag)) => *flag,
         Some(_) => return Err(stale()),
         None => {
             defaults
-                .value(node, "tag.final")
+                .value(node, "system.tag.final")
                 .map(str::to_owned)
-                .or_else(|| defaults.schema.prototype_value(type_tag, &[], "tag.final"))
+                .or_else(|| {
+                    defaults
+                        .schema
+                        .prototype_value(type_tag, &[], "system.tag.final")
+                })
                 .as_deref()
                 == Some("true")
         }

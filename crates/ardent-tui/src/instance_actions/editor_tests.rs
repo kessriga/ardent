@@ -9,7 +9,7 @@ use crate::tests::{files, scanned_document};
 
 fn document(_: &str) -> io::Result<Document> {
     let mut doc = scanned_document("sample", "notes.md", String::new(), &[]);
-    doc.declarations.insert((0, 0), "root.type".into());
+    doc.declarations.insert((0, 0), "system.root.type".into());
     Arc::make_mut(&mut doc.properties).insert(
         0,
         vec![Property {
@@ -191,7 +191,8 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     press(&mut browser, &[Char('p')]);
     let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
     assert!(
-        screen.contains("⁘action.enabled properties") && screen.contains("value-type: Boolean"),
+        screen.contains("⁘system.action.enabled properties")
+            && screen.contains("value-type: Boolean"),
         "{screen}"
     );
 }
@@ -260,30 +261,30 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     let screen = |browser: &Browser| crate::render::snapshot(browser, 100, 32).0.join("\n");
     let instance = screen(&browser);
     assert!(
-        instance.contains("┄ #action ┄") && instance.contains("final: false"),
+        instance.contains("┄ #system.action ┄") && instance.contains("final: false"),
         "{instance}"
     );
-    assert!(!instance.contains("┄ #tag "), "{instance}");
-    browser.select_inspector_path(&["tag.final"], &document);
+    assert!(!instance.contains("┄ #system.tag "), "{instance}");
+    browser.select_inspector_path(&["system.tag.final"], &document);
     press(&mut browser, &[KeyCode::Tab]);
     let folded = screen(&browser);
     assert!(
-        folded.contains("│> ┄ #action... ") && !folded.contains("final: false"),
+        folded.contains("│> ┄ #system.action... ") && !folded.contains("final: false"),
         "{folded}"
     );
     press(&mut browser, &[KeyCode::BackTab]);
-    browser.select_inspector_path(&["root.type"], &document);
+    browser.select_inspector_path(&["system.root.type"], &document);
     press(&mut browser, &[Char('t')]);
-    assert!(screen(&browser).contains("#action properties"));
-    browser.select_inspector_path(&["tag.final"], &document);
+    assert!(screen(&browser).contains("#system.action properties"));
+    browser.select_inspector_path(&["system.tag.final"], &document);
     press(&mut browser, &[KeyCode::Tab]);
     let prototype = screen(&browser);
     assert!(
-        prototype.contains("│> ┄ #tag... ") && !prototype.contains("final: true"),
+        prototype.contains("│> ┄ #system.tag... ") && !prototype.contains("final: true"),
         "{prototype}"
     );
     press(&mut browser, &[KeyCode::Tab]);
-    browser.select_inspector_path(&["tag.actions"], &document);
+    browser.select_inspector_path(&["system.tag.actions"], &document);
     press(&mut browser, &[Char('l')]);
     select(&mut browser, "@set-property");
     let catalog = screen(&browser);

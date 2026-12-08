@@ -9,6 +9,14 @@ use crate::view::Fields;
 pub const MAX_DRAFT_NODES: usize = 4096;
 
 impl TagDefinitions {
+    /// Property slots supplied by the chosen type and the prototypes required on each instance.
+    pub(crate) fn creation_property_keys(
+        &self,
+        type_tag: &str,
+    ) -> Result<Vec<String>, super::AssignmentError> {
+        self.properties_through(type_tag, &[], super::PrototypeEdges::Required)
+    }
+
     pub(super) fn declared_tag_refs(&self, owner: &str) -> impl Iterator<Item = &TagReference> {
         self.declaration(owner)
             .into_iter()
@@ -128,7 +136,7 @@ impl TagDefinitions {
             self.resolve_properties(
                 node,
                 &self
-                    .properties_through(&node.node_type, &[], super::PrototypeEdges::Required)
+                    .creation_property_keys(&node.node_type)
                     .map_err(|e| e.to_string())?,
                 &defaults,
                 inputs.get(&node.owner),
@@ -167,7 +175,7 @@ impl TagDefinitions {
                     draft.nodes.push(DraftNode {
                         owner,
                         node_type: ty,
-                        supplied: vec!["root.name".into()],
+                        supplied: vec!["system.root.name".into()],
                     });
                 }
             }
@@ -258,7 +266,7 @@ impl TagDefinitions {
         child_default: impl Fn(&str) -> Option<&'a str>,
     ) -> Result<Vec<DraftProperty>, String> {
         let keys = self
-            .properties_through(node_type, &[], super::PrototypeEdges::Required)
+            .creation_property_keys(node_type)
             .map_err(|e| e.to_string())?;
         let mut fields = Vec::new();
         for key in keys {

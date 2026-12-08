@@ -147,6 +147,10 @@ impl Tree {
         self.rows[index].properties_open
     }
 
+    pub(crate) fn subtree_end(&self, index: usize) -> usize {
+        self.rows[index].end
+    }
+
     pub(crate) fn has_visible_child(&self, index: usize) -> bool {
         let row = &self.rows[index];
         row.expanded && self.first_child(index).is_some()

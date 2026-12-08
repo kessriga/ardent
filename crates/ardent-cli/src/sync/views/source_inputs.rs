@@ -40,7 +40,7 @@ impl SourceInputs {
         let (&(_, row), _) = self
             .declarations
             .range((index, 0)..=(index, usize::MAX))
-            .find(|(_, key)| key.as_str() == "node.content")?;
+            .find(|(_, key)| key.as_str() == "system.node.content")?;
         Some(&rows.get(row)?.value)
     }
 
@@ -73,7 +73,9 @@ mod tests {
                 inline: false,
             }],
         );
-        source.declarations.insert((1, 0), "node.content".into());
+        source
+            .declarations
+            .insert((1, 0), "system.node.content".into());
         let mut inputs = SourceInputs::from(source);
         assert_eq!(
             inputs
@@ -88,7 +90,7 @@ mod tests {
         assert!(inputs.legacy_text(1, "other.paragraph").is_none());
         Arc::make_mut(&mut inputs.declarations).insert((1, 0), "markdown.paragraph.content".into());
         assert!(inputs.legacy_text(1, "markdown.paragraph").is_none());
-        Arc::make_mut(&mut inputs.declarations).insert((1, 0), "node.content".into());
+        Arc::make_mut(&mut inputs.declarations).insert((1, 0), "system.node.content".into());
         Arc::make_mut(&mut inputs.members).insert(1, vec!["markdown.custom.text".into()]);
         assert!(inputs.legacy_text(1, "markdown.paragraph").is_none());
     }
