@@ -88,7 +88,7 @@ pub struct TagDefinitions {
     #[serde(skip)]
     deferred_tags: BTreeSet<String>,
     #[serde(skip)]
-    package_namespaces: BTreeSet<String>,
+    pub(crate) package_namespaces: BTreeSet<String>,
 }
 
 /// One tag application at a declaration site. The same tag may be optional at another site.

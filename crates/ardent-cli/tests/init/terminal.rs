@@ -361,8 +361,9 @@ fn repeat_init_preserves_a_format_shadowed_by_an_unusable_project_copy()
         assert!(status.success(), "{output}");
         assert!(output.contains("[x] markdown missing"), "{output}");
         assert!(output.contains("[ ] rust"), "{output}");
-        let mut expected = Config::from_yaml(original)?;
-        expected.formats.insert("rust".into(), Default::default());
+        let expected = Config::from_yaml(
+            "schema: 1\nformats: {markdown: {files: ['docs/*.md']}, rust: {}}\n",
+        )?;
         assert_eq!(Config::from_yaml(&fs::read_to_string(path)?)?, expected);
     }
     Ok(())
@@ -378,10 +379,8 @@ fn repeat_init_preserves_views_that_merge_the_previous_format_selection()
     fs::write(&path, original)?;
     let (status, output) = interact(project.path(), 24, |term, _| term.write_all(b" \r"))?;
     assert!(status.success(), "{output}");
-    let mut expected = Config::from_yaml(original)?;
-    expected
-        .formats
-        .insert("markdown".into(), Default::default());
+    let expected =
+        Config::from_yaml("schema: 1\nformats: {rust: {}, markdown: {}}\nviews: {rust: {}}\n")?;
     assert_eq!(Config::from_yaml(&fs::read_to_string(path)?)?, expected);
     Ok(())
 }
@@ -392,10 +391,9 @@ fn repeat_init_disables_a_format_supplied_by_a_merge() -> Result<(), Box<dyn std
     create_project(project.path(), &["markdown", "rust"])?;
     let path = project.path().join(".ardent/config.yaml");
     let merged = "schema: 1\nformats:\n  <<: [{markdown: {}, rust: {files: ['src/*.rs']}}]\n";
+    let expected = Config::from_yaml("schema: 1\nformats: {rust: {files: ['src/*.rs']}}\n")?;
     for overrides in ["", "  markdown: {files: ['docs/*.md']}\n"] {
         let original = format!("{merged}{overrides}");
-        let mut expected = Config::from_yaml(&original)?;
-        expected.formats.remove("markdown");
         fs::write(&path, original)?;
         let (status, output) = interact(project.path(), 24, |term, _| term.write_all(b" \r"))?;
         assert!(status.success(), "{output}");

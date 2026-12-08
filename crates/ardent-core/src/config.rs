@@ -151,6 +151,16 @@ impl fmt::Display for ConfigError {
 impl Error for ConfigError {}
 
 impl Config {
+    /// Check a proposed plugin selection against the parsed file. Parsing refreshes the namespaces
+    /// reserved by the enabled packages. All authored settings must still match.
+    pub fn matches_plugin_selection(&self, mut parsed: Self) -> bool {
+        parsed
+            .tag_definitions
+            .package_namespaces
+            .clone_from(&self.tag_definitions.package_namespaces);
+        *self == parsed
+    }
+
     /// Fill absent project settings for the formats the project enables.
     pub fn inherit(&mut self, user: Self) {
         self.exclude = self.exclude.take().or(user.exclude);
