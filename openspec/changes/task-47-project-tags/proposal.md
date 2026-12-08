@@ -16,8 +16,8 @@ defining a tag requires editing project configuration, and the hosted agent cann
 - Open Add Property with an empty name field and offer independent copies of declarations across the project, including
   built-in and plugin properties. Extend the stored member types to preserve those copies.
 - Give the hosted agent the same project tag creation and validation through its reviewed plan.
-- **BREAKING** In dropdowns, plain `j` and `k` enter text. Ctrl+j/Ctrl+k and Down/Up select prefix matches. Show full
-  tag names and default to seven visible suggestions.
+- **BREAKING** In dropdowns, plain `j` and `k` enter text. Ctrl+j/Ctrl+k and Down/Up select fuzzy matches. Show full tag
+  names and default to seven visible suggestions.
 
 - **BREAKING** Qualify the six built-in tags and their properties with `system.`. Migrate stored references so projects
   can reuse the short names.

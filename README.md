@@ -350,11 +350,12 @@ A tag can require named direct children. For example, `children: [review]` under
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
 leaves the source preview empty. A child required through more than one tag appears once.
 
-When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Type to filter choices by prefix. Use
-Ctrl+j/Ctrl+k or Down/Up to move, Enter to accept the selection and Esc to cancel. A nonempty `allowed-values` list
-offers its choices in declaration order. An empty list permits any otherwise valid value. Required properties omit the
-empty string, and a Reference still needs an eligible target. The same rules apply when creating a node that requires
-the property.
+When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Type parts of a name to filter and
+rank the choices. For example, `sys ro` finds `#system.root` in a tag dropdown. Use Ctrl+j/Ctrl+k or Down/Up to move,
+Enter to accept the selection and Esc to cancel. A nonempty `allowed-values` list offers its choices in declaration
+order until you type a search. An empty list permits any otherwise valid value. Required properties omit the empty
+string, and a Reference still needs an eligible target. The same rules apply when creating a node that requires the
+property.
 
 A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
 you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
@@ -394,12 +395,12 @@ store `review.decision` in its tag entry. The child and value belong to the outl
 For projects using the earlier extension flags, either flag set to false makes the definition final.
 
 To declare a property on one node, select it in the outline and press `p`, then `o`. The name starts empty, in Insert
-mode with the Vim editor. Type a property name or its qualified prefix. Use Ctrl+j/Ctrl+k or the arrow keys to highlight
-a suggestion, then press Enter. The choices include built-in properties, format and view plugin declarations, project
-properties, computed properties and declarations on other nodes. A project property such as `#team.severity` creates a
-local property named `severity`. Selecting `⁘system.tag.color` creates a local Color property named `color`. Each copy
-keeps the declaration's type and settings. Later edits to the original leave the copy intact. Press `d` on a copy in its
-owner's property viewer to delete it after confirmation.
+mode with the Vim editor. Type parts of the property name, including its owner if needed. Use Ctrl+j/Ctrl+k or the arrow
+keys to highlight a suggestion, then press Enter. The choices include built-in properties, format and view plugin
+declarations, project properties, computed properties and declarations on other nodes. A project property such as
+`#team.severity` creates a local property named `severity`. Selecting `⁘system.tag.color` creates a local Color property
+named `color`. Each copy keeps the declaration's type and settings. Later edits to the original leave the copy intact.
+Press `d` on a copy in its owner's property viewer to delete it after confirmation.
 
 To declare a new property, type its name and accept the first Create choice. For example, on the function `parse`, enter
 `review-note` for `system.root.name`, choose `String` for `system.property.value-type`, then confirm `Unrestricted`. The

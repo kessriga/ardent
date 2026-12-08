@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 19:07'
+updated_date: '2026-12-08 19:28'
 labels: []
 dependencies:
   - TASK-44
@@ -116,4 +116,7 @@ The definition inspector now appends a prototype from its tags row. A terminal c
 reopened it, then assigned a project tag named node to a heading and verified its stored ID and unchanged source.
 Built-in IDs and their properties now use the reserved system namespace. The project migration rewrites typed config and
 @tags values; its second run on a migrated project made zero writes.
+
+Group labels use capitalized package names, including Markdown Task. The shared dropdown uses nucleo-matcher to find
+qualified IDs from partial words such as sys ro while keeping selections bound to their original values.
 <!-- SECTION:NOTES:END -->

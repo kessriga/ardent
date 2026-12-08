@@ -46,13 +46,14 @@ selected node's anchor for assignment.
 ### Keep typed input separate from the highlighted choice
 
 Extend the shared dropdown behavior in `ardent-tui`, including the child-type selector that draws its own choices. Keep
-the eligible values, current prefix and selection separate. Match across the entire eligible set before limiting the
+the eligible values, search text and selection separate. Match across the entire eligible set before limiting the
 visible window. Format tag labels as `#` plus the full ID and strip one optional marker for matching. Preserve existing
-field-specific eligibility, display of other value types and declaration order.
+field-specific eligibility and display. Use `nucleo-matcher` to score partial words across qualified names. Keep
+declaration order for equal scores and empty searches.
 
 Use `browser.dropdown_visible_rows` in the personal settings parsed by `ardent-core`, with a positive integer default of
 seven. A smaller pane shows fewer rows. Give a focused dropdown first use of Ctrl+j/Ctrl+k and arrow keys, so pane
-navigation cannot consume them. Plain printable letters edit the prefix. The tag assignment and add-property name fields
+navigation cannot consume them. Plain printable letters edit the search. The tag assignment and add-property name fields
 put an explicit Create choice first for a valid unused name. Add Property opens an empty name field in the configured
 editor and searches declarations by qualified or local name. The host loads enabled package declarations, project
 properties, computed rules and stored node declarations. Selecting a suggestion copies its definition onto the current

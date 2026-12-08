@@ -86,7 +86,7 @@ impl Arguments {
                 return self.choose();
             }
             if !matches!(key, KeyCode::Tab | KeyCode::BackTab)
-                || (!choices.prefix().is_empty() && choices.value().is_none())
+                || (!choices.query().is_empty() && choices.value().is_none())
             {
                 return false;
             }

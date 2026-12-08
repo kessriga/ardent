@@ -130,7 +130,7 @@ impl TagInput {
 
     pub(crate) fn label(&self) -> String {
         let label = match &self.field {
-            Field::Assign(choices) => format!("Tag: {}", choices.prefix()),
+            Field::Assign(choices) => format!("Tag: {}", choices.query()),
             Field::Name(text) => format!("New tag: {text}"),
             Field::Type(choices) => {
                 format!("#{} · type: {}", self.draft.name, choices.field_label())
@@ -192,10 +192,7 @@ impl TagInput {
         match &mut self.field {
             Field::Assign(choices) => {
                 choices.navigate(key);
-                let name = choices
-                    .prefix()
-                    .strip_prefix('#')
-                    .unwrap_or(choices.prefix());
+                let name = choices.query().strip_prefix('#').unwrap_or(choices.query());
                 choices.offer_creation(self.catalog.definitions.can_create_tag(name));
             }
             Field::Type(choices)

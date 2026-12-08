@@ -1,5 +1,6 @@
 //! Finite choices for a typed property edit or creation field.
 
+use std::cmp::Reverse;
 use std::io;
 use std::sync::Arc;
 
@@ -7,6 +8,8 @@ use ardent_core::actions::DraftProperty;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
 use ardent_core::view::FieldValue;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Matcher, Utf32Str};
 
 type LoadReferences = dyn Fn(&PropertyDefinition) -> io::Result<Vec<FieldValue>> + Send + Sync;
 
@@ -95,9 +98,10 @@ enum CreateRow {
 pub(crate) struct ValueChoices {
     pub(crate) kind: ValueType,
     values: Vec<String>,
-    matches: Vec<usize>,
+    matches: Vec<(usize, u32)>,
+    matcher: Option<Matcher>,
     selected: Option<usize>,
-    prefix: String,
+    query: String,
     create_row: CreateRow,
 }
 
@@ -198,10 +202,11 @@ impl ValueChoices {
             .unwrap_or_default();
         Self {
             kind,
-            matches: (0..values.len()).collect(),
+            matches: (0..values.len()).map(|index| (index, 0)).collect(),
+            matcher: None,
             values,
             selected: Some(selected),
-            prefix: String::new(),
+            query: String::new(),
             create_row: CreateRow::Disabled,
         }
     }
@@ -213,7 +218,7 @@ impl ValueChoices {
     pub fn suggestions(&self) -> impl ExactSizeIterator<Item = &str> {
         self.matches
             .iter()
-            .map(|&index| self.values[index].as_str())
+            .map(|&(index, _)| self.values[index].as_str())
     }
 
     pub fn selected(&self) -> Option<usize> {
@@ -224,7 +229,7 @@ impl ValueChoices {
         let index = self
             .selected?
             .checked_sub(usize::from(self.creation_name().is_some()))?;
-        self.matches.get(index).copied()
+        self.matches.get(index).map(|&(value_index, _)| value_index)
     }
 
     pub fn offer_creation(&mut self, valid: bool) {
@@ -237,11 +242,11 @@ impl ValueChoices {
 
     pub fn creation_name(&self) -> Option<&str> {
         (self.create_row == CreateRow::Visible)
-            .then(|| self.prefix.strip_prefix('#').unwrap_or(&self.prefix))
+            .then(|| self.query.strip_prefix('#').unwrap_or(&self.query))
     }
 
     pub fn empty_message(&self) -> &'static str {
-        if !self.prefix.is_empty() {
+        if !self.query.is_empty() {
             "No matches"
         } else if self.create_row != CreateRow::Disabled {
             "Type a name to create"
@@ -254,14 +259,14 @@ impl ValueChoices {
         self.creation_name().filter(|_| self.selected == Some(0))
     }
 
-    pub fn prefix(&self) -> &str {
-        &self.prefix
+    pub fn query(&self) -> &str {
+        &self.query
     }
 
     /// Keep a typed search field independent of the suggestion it highlights.
     pub fn set_query(&mut self, text: &str) {
-        self.prefix.clear();
-        self.prefix.push_str(text);
+        self.query.clear();
+        self.query.push_str(text);
         self.filter();
         if text.is_empty() {
             self.selected = None;
@@ -269,18 +274,18 @@ impl ValueChoices {
     }
 
     pub fn field_label(&self) -> String {
-        if self.prefix.is_empty() {
+        if self.query.is_empty() {
             self.value().map_or_else(String::new, |value| {
                 crate::render::dropdown::value_label(self.kind, value)
             })
         } else {
-            crate::render::printable(&self.prefix)
+            crate::render::printable(&self.query)
         }
     }
 
     pub fn allow_clear(&mut self, current: &str) {
         if !self.values.is_empty() && !self.values.iter().any(String::is_empty) {
-            self.matches.push(self.values.len());
+            self.matches.push((self.values.len(), 0));
             self.values.push(String::new());
             if current.is_empty() {
                 self.selected = Some(self.values.len() - 1);
@@ -321,11 +326,11 @@ impl ValueChoices {
             KeyCode::Home => self.selected = Some(0),
             KeyCode::End => self.selected = Some(last),
             KeyCode::Char(c) if !c.is_control() => {
-                self.prefix.push(c);
+                self.query.push(c);
                 self.filter();
             }
             KeyCode::Backspace => {
-                self.prefix.pop();
+                self.query.pop();
                 self.filter();
             }
             _ => return false,
@@ -334,25 +339,36 @@ impl ValueChoices {
     }
 
     fn filter(&mut self) {
-        let prefix = match self.kind {
-            ValueType::Tag => self.prefix.strip_prefix('#').unwrap_or(&self.prefix),
-            ValueType::Property => self.prefix.strip_prefix(['#', '⁘']).unwrap_or(&self.prefix),
-            _ => &self.prefix,
+        let query = match self.kind {
+            ValueType::Tag => self.query.strip_prefix('#').unwrap_or(&self.query),
+            ValueType::Property => self.query.strip_prefix(['#', '⁘']).unwrap_or(&self.query),
+            _ => &self.query,
         };
+        let pattern = Pattern::new(
+            query,
+            CaseMatching::Ignore,
+            Normalization::Smart,
+            AtomKind::Fuzzy,
+        );
         self.matches.clear();
-        self.matches
-            .extend(self.values.iter().enumerate().filter_map(|(index, value)| {
-                let matches = if self.kind == ValueType::Property {
-                    let id = value.trim_start_matches(['#', '⁘']);
-                    id.starts_with(prefix)
-                        || id
-                            .rsplit_once('.')
-                            .is_some_and(|(_, name)| name.starts_with(prefix))
+        if pattern.atoms.is_empty() {
+            self.matches
+                .extend((0..self.values.len()).map(|index| (index, 0)));
+        } else {
+            let matcher = self.matcher.get_or_insert_with(Matcher::default);
+            let mut buffer = Vec::new();
+            for (index, value) in self.values.iter().enumerate() {
+                let name = if self.kind == ValueType::Property {
+                    value.trim_start_matches(['#', '⁘'])
                 } else {
-                    value.starts_with(prefix)
+                    value
                 };
-                matches.then_some(index)
-            }));
+                if let Some(score) = pattern.score(Utf32Str::new(name, &mut buffer), matcher) {
+                    self.matches.push((index, score));
+                }
+            }
+            self.matches.sort_by_key(|&(_, score)| Reverse(score));
+        }
         self.selected = Some(0);
     }
 }
@@ -438,15 +454,34 @@ mod tests {
             assert_eq!(menu.field_label(), prefix);
             menu.navigate(KeyCode::End);
             assert_eq!(menu.value(), Some("markdown.checkbox11"));
-            for c in ['j', 'k'] {
+            for (c, expected) in [('j', None), ('k', Some("markdown.checkbox00"))] {
                 menu.navigate(KeyCode::Char(c));
-                assert_eq!(menu.value(), None);
+                assert_eq!(menu.value(), expected);
                 menu.navigate(KeyCode::Backspace);
                 assert_eq!(menu.value(), Some("markdown.checkbox00"));
             }
         }
         let menu = ValueChoices::from_values(ValueType::Tag, tags, "");
         assert_eq!(menu.field_label(), "#markdown.checkbox00");
+    }
+
+    #[test]
+    fn fuzzy_search_ranks_qualified_names_and_keeps_stored_values() {
+        let values = ["system.property", "review", "system.root"].map(String::from);
+        let mut menu = ValueChoices::from_values(ValueType::Tag, values.to_vec(), "");
+        for query in ["sys ro", "#SYS RO", "syro"] {
+            menu.set_query(query);
+            assert_eq!(menu.value(), Some("system.root"), "{query}");
+        }
+        menu.set_query("sys nowhere");
+        assert_eq!(menu.suggestions().len(), 0);
+        menu.set_query("");
+        assert_eq!(menu.suggestions().collect::<Vec<_>>(), values);
+
+        let mut props =
+            ValueChoices::from_values(ValueType::Property, vec!["⁘system.root.name".into()], "");
+        props.set_query("#sys na");
+        assert_eq!(props.value(), Some("⁘system.root.name"));
     }
 
     #[test]

@@ -124,12 +124,12 @@ assignments and refresh the outline immediately. A valid unused name SHALL offer
 - **THEN** the new tag and its assignment appear immediately and survive reopening
 - **AND** cancelling before submission leaves both the catalog and the node as they were
 
-### Requirement: Complete dropdown choices by prefix
+### Requirement: Search dropdown choices by partial names
 
-Each dropdown SHALL filter eligible choices by typed prefix. Tag choices SHALL show full names and match with or without
-the leading `#`. Plain j/k SHALL enter text. Ctrl+j or Down SHALL select the next match, Ctrl+k or Up the previous.
-Enter SHALL accept and Esc SHALL cancel. Personal browser settings SHALL limit visible suggestions to seven by default.
-Scrolling SHALL reach every match.
+Dropdowns SHALL fuzzy-match every search term against eligible names, ignoring case. Matches SHALL rank by score, with
+ties in declaration order. Tag choices SHALL show full names and accept an optional `#`. Plain j/k SHALL enter text.
+Ctrl+j or Down SHALL select the next match, Ctrl+k or Up the previous. Enter SHALL accept and Esc SHALL cancel. The
+personal setting SHALL default to seven visible suggestions. Scrolling SHALL reach every match.
 
 #### Scenario: Filter across the full list
 
@@ -139,6 +139,11 @@ Scrolling SHALL reach every match.
 - **THEN** the menu narrows with each letter and shows `#markdown.checkbox` by its full name
 - **AND** changing the visible limit to three shows up to three suggestions at once and permits scrolling to later
   matches
+
+#### Scenario: Find a qualified name from two fragments
+
+- **WHEN** the reader types `sys ro` in a tag dropdown
+- **THEN** the suggestions include `#system.root` and Enter on that choice selects the full tag ID
 
 #### Scenario: Use the same keys in other drafts
 

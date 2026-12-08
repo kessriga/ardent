@@ -276,7 +276,7 @@ impl Draft {
         }
         self.edit(key);
         if let Some(choices) = &mut self.choices
-            && choices.prefix() != self.text
+            && choices.query() != self.text
         {
             choices.set_query(&self.text);
             self.update_property_creation_choice(doc);
@@ -338,10 +338,7 @@ impl Draft {
             .is_some_and(|form| form.field == Field::Name)
             && let Some(choices) = &mut self.choices
         {
-            let name = choices
-                .prefix()
-                .strip_prefix('#')
-                .unwrap_or(choices.prefix());
+            let name = choices.query().strip_prefix('#').unwrap_or(choices.query());
             choices.offer_creation(
                 config::valid_property_name(name)
                     && !choices

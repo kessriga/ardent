@@ -10,7 +10,7 @@
 - [x] 1.3 Accept eligible catalog IDs in the shared assignment editor and writer. Verify that appending a plugin tag
       preserves node type, existing tag order, source bytes and plugin-owned property storage after reopening.
 
-## 2. Add prefix completion to dropdowns
+## 2. Add searchable completion to dropdowns
 
 - [x] 2.1 Add the positive personal browser setting for visible suggestions. Check the default of seven, a limit of
       three and rejection of invalid input. Document the setting with a working configuration example.
