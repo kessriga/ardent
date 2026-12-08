@@ -441,7 +441,10 @@ fn run_with_lock(
         &mut report.tag_definitions,
         match &mode {
             Run::Edit { target, .. }
-                if matches!(target.kind.writer(), EditKind::AssignedTags { .. }) =>
+                if matches!(
+                    target.kind.writer(),
+                    EditKind::AssignedTags { .. } | EditKind::AppendDeclaredTag { .. }
+                ) =>
             {
                 tag_definitions::Catalog::All
             }
@@ -548,6 +551,7 @@ fn run_with_lock(
                 })
             }
             EditKind::Declaration { .. }
+            | EditKind::AppendDeclaredTag { .. }
             | EditKind::AddProperty {
                 owner: PropertyOwner::Tag(_),
                 ..

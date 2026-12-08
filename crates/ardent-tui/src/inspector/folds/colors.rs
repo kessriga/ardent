@@ -51,7 +51,7 @@ impl Row<'_> {
             Contents::AllowedType(id, _) => {
                 definitions.tag_color(id).map(|color| (value.len(), color))
             }
-            Contents::List(Items::Tags | Items::DeclaredTags(_), ids)
+            Contents::List(Items::Tags | Items::DeclaredTags(..), ids)
             | Contents::FixedChoices(_, ValueType::Tag, ids) => {
                 let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
                     (", ", "#")

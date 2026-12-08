@@ -65,14 +65,14 @@ pub(crate) enum Contents {
 #[derive(Clone)]
 pub(crate) enum Items {
     Tags,
-    DeclaredTags(BTreeMap<String, bool>),
+    DeclaredTags(String, BTreeMap<String, bool>),
     Children(String),
 }
 
 impl Items {
     fn field(&self, id: &str) -> Field {
         let (label, contents) = match self {
-            Self::DeclaredTags(requirements) => {
+            Self::DeclaredTags(_, requirements) => {
                 let contents = match requirements.get(id) {
                     Some(required) => Contents::AllowedType(
                         id.into(),
@@ -1368,6 +1368,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("root.tags"),
         Contents::List(
             Items::DeclaredTags(
+                owner.into(),
                 definitions
                     .tag_applications(owner)
                     .into_iter()

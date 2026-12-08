@@ -167,7 +167,7 @@ fn stale() -> io::Error {
 }
 
 #[cfg(test)]
-fn edit(
+pub(in crate::sync) fn edit(
     original: &str,
     target: &EditTarget,
     value: &str,
@@ -190,6 +190,7 @@ fn edit_with(
     let declaration = matches!(
         target.kind.writer(),
         EditKind::Declaration { .. }
+            | EditKind::AppendDeclaredTag { .. }
             | EditKind::TagField { .. }
             | EditKind::ChildDefault { .. }
             | EditKind::AddProperty { .. }
@@ -209,6 +210,24 @@ fn edit_with(
         )
         .map_err(io::Error::other)?;
     match target.kind.writer() {
+        EditKind::AppendDeclaredTag { owner, original } => {
+            let definitions = &mut expected.tag_definitions;
+            let section = definitions.declared_tags_section(owner).ok_or_else(stale)?;
+            if section != target.entry
+                || definitions
+                    .inspect_tag(owner)
+                    .is_none_or(|tag| tag.tags != *original)
+            {
+                return Err(stale());
+            }
+            definitions
+                .append_declared_tag(owner, value)
+                .map_err(io::Error::other)?;
+            declaration::append_tag(&doc, section, owner, value)?;
+            definitions
+                .resolve_with_metadata(resolved)
+                .map_err(io::Error::other)?;
+        }
         EditKind::AddProperty {
             owner: PropertyOwner::Tag(owner),
             member,

@@ -135,6 +135,10 @@ pub enum EditKind {
         declaration: String,
         writer: Box<EditKind>,
     },
+    AppendDeclaredTag {
+        owner: String,
+        original: Vec<String>,
+    },
     AssignedTags {
         type_tag: String,
         fingerprint: String,

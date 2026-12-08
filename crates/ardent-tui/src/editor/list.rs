@@ -175,7 +175,7 @@ impl Draft {
                 doc.edit_value_choices(kind, references.as_deref(), false, &text)
                     .map_err(|error| error.to_string())?
             }
-            EditKind::AssignedTags { .. } => doc
+            EditKind::AssignedTags { .. } | EditKind::AppendDeclaredTag { .. } => doc
                 .edit_value_choices(ValueType::Tag, None, false, &text)
                 .map_err(|error| error.to_string())?,
             _ => self

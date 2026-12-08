@@ -43,7 +43,10 @@ fn direct_tag_edits_index_the_authored_members_of_the_displayed_list() -> io::Re
     assert!(page.list_for_append(current).is_some());
     focus(&mut page, &["root.tags", "review", "root.tags"]);
     let current = page.cursor.as_ref().expect("viewer");
-    assert!(page.list_for_append(current).is_none());
+    assert!(
+        matches!(page.list_for_append(current).map(|target| target.kind),
+        Some(EditKind::AppendDeclaredTag { owner, original }) if owner == "review" && original.is_empty())
+    );
     Ok(())
 }
 

@@ -9,6 +9,32 @@ use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
 use super::{local_mapping, mapping_at, stale};
 use crate::config_edit;
 
+pub(super) fn append_tag(doc: &Document, section: &str, owner: &str, id: &str) -> io::Result<()> {
+    let (mapping, resolved) = mapping_at(doc, section, [owner])?;
+    let fields = resolved.as_mapping().ok_or_else(stale)?;
+    let tags = fields
+        .get("tags")
+        .cloned()
+        .unwrap_or_else(|| YamlValue::Sequence(Vec::new()));
+    config_edit::detach_aliases(doc, &mapping, "tags", || Ok(tags.clone()))
+        .map_err(io::Error::other)?;
+    if mapping.get_sequence("tags").is_none() {
+        mapping.set("tags", tags);
+    }
+    let sequence = mapping.get_sequence("tags").ok_or_else(stale)?;
+    // Older files store applications separately, after the prototypes in effective order.
+    if let Some(legacy) = fields.get("tag-applications") {
+        config_edit::detach_aliases(doc, &mapping, "tag-applications", || Ok(legacy.clone()))
+            .map_err(io::Error::other)?;
+        for application in legacy.as_sequence().ok_or_else(stale)? {
+            sequence.push(application.clone());
+        }
+        mapping.set("tag-applications", YamlValue::Sequence(Vec::new()));
+    }
+    sequence.push(ScalarValue::double_quoted(id));
+    Ok(())
+}
+
 pub(super) fn edit(
     expected: &mut Config,
     doc: &Document,

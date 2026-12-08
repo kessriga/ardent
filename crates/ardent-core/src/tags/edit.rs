@@ -13,6 +13,42 @@ pub struct DeclarationEdit {
 }
 
 impl TagDefinitions {
+    pub fn declared_tags_section(&self, owner: &str) -> Option<&'static str> {
+        if self
+            .extensions
+            .get(owner)
+            .is_some_and(|ext| !ext.tags.is_empty())
+        {
+            Some("tag-extensions")
+        } else {
+            self.tag_field_section(owner)
+        }
+    }
+
+    /// Append a prototype in project configuration, preserving structured tag applications.
+    pub fn append_declared_tag(&mut self, owner: &str, tag: &str) -> Result<(), String> {
+        if !self.contains_tag(owner) || !self.contains_tag(tag) {
+            return Err(format!("Unknown tag in #{owner} → #{tag}"));
+        }
+        if self
+            .declared_tag_refs(owner)
+            .any(|existing| existing.id() == tag)
+        {
+            return Err(format!("#{owner} already declares #{tag}"));
+        }
+        let refs = if self.declared_tags_section(owner) == Some("tag-definitions") {
+            &mut self
+                .custom
+                .get_mut(owner)
+                .ok_or("Missing project tag")?
+                .tags
+        } else {
+            &mut self.extensions.entry(owner.to_owned()).or_default().tags
+        };
+        refs.push(tag.into());
+        Ok(())
+    }
+
     /// Resolve a qualified property key or tag ID to the project section that owns this setting.
     pub fn declaration_edit(&self, key: &str, field: DeclarationField) -> Option<DeclarationEdit> {
         use DeclarationField::*;

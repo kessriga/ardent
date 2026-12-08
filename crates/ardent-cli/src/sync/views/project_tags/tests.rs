@@ -389,3 +389,35 @@ fn deletion_rechecks_live_types_and_preserves_a_format_provided_value_without_ca
     );
     Ok(())
 }
+
+#[test]
+fn append_from_definition_inspector_preserves_optional_applications() -> io::Result<()> {
+    let source = "schema: 1\ntag-definitions: {issue: {tags: [first]}, first: {}, triage: {}, reviewer: {}}\ntag-extensions:\n  issue:\n    tags:\n      - {tag: triage, required: false} # optional\n";
+    let resolved = config::Config::browse_settings(source)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    let target = EditTarget {
+        kind: EditKind::AppendDeclaredTag {
+            owner: "issue".into(),
+            original: vec!["first".into(), "triage".into()],
+        },
+        file: "Tags".into(),
+        node: "Tags#Project/issue".into(),
+        plugin: String::new(),
+        entry: "tag-extensions".into(),
+        field: "root.tags".into(),
+        row_name: "tags".into(),
+        original: "#triage".into(),
+    };
+    let edited = definition_edit::edit(source, &target, "reviewer", &resolved)?;
+    let saved = config::Config::browse_settings(&edited)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    let metadata = saved.inspect_tag("issue").ok_or_else(stale)?;
+    assert_eq!(metadata.tags, ["first", "triage", "reviewer"]);
+    assert!(edited.contains("# optional"));
+    assert!(!saved.tag_applications("issue")[0].required);
+    assert!(definition_edit::edit(&edited, &target, "triage", &saved).is_err());
+    assert!(definition_edit::edit(source, &target, "issue", &resolved).is_err());
+    Ok(())
+}

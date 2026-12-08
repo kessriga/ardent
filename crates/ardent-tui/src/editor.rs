@@ -138,6 +138,7 @@ fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> Valu
         return false;
     }
     match (&old.kind, &new.kind) {
+        (EditKind::AppendDeclaredTag { .. }, EditKind::AppendDeclaredTag { .. }) => old == new,
         (
             EditKind::UnsetTag {
                 declaration: was, ..
@@ -215,6 +216,9 @@ impl Draft {
         let list = self.list.as_ref().ok_or("List editor closed.")?;
         if let EditKind::AssignedTags { tags, .. } = &mut self.target.kind {
             *tags = list.rows().collect();
+        }
+        if matches!(self.target.kind, EditKind::AppendDeclaredTag { .. }) {
+            self.text = list.rows().last().ok_or("Choose a tag to append.")?;
         }
         if let EditKind::FixedChoices {
             member,
@@ -614,7 +618,9 @@ impl Page {
                     ..Default::default()
                 })),
             };
-        } else if let EditKind::AssignedTags { original, .. } = &target.kind {
+        } else if let EditKind::AssignedTags { original, .. }
+        | EditKind::AppendDeclaredTag { original, .. } = &target.kind
+        {
             draft.list = Some(
                 ListDraft::new(
                     ValueType::Tag,
