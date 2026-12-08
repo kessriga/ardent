@@ -16,9 +16,7 @@ use super::source::{self, RowIndex};
 mod controls;
 #[cfg(test)]
 mod tag_color_tests;
-use super::{
-    Paging, modal_errors, pane_with_border, printable, property_line, property_text, selected_list,
-};
+use super::{Paging, pane_with_border, printable, property_line, property_text, selected_list};
 use crate::Browser;
 use crate::Page;
 use crate::editor::PropertyCursor;
@@ -73,10 +71,7 @@ pub(super) fn draw(
     } else {
         folds.position(&rows, root)
     };
-    let error = cursor.row_error();
-    let body = if error.is_some() && area.height < 4 {
-        area
-    } else {
+    let body = {
         let tag =
             inspection.and_then(|entry| entry.title_tag_color(&open.document.tag_definitions));
         let border = match cursor.draft.as_ref().map(|draft| draft.kind()) {
@@ -149,8 +144,8 @@ pub(super) fn draw(
         body
     };
     let inset = u16::from(body.width > 1);
-    let content = Rect::new(body.x, body.y, body.width - inset, body.height);
-    let (mut list, mut paging) = modal_errors(frame, content, error, cursor.error_scroll);
+    let mut list = Rect::new(body.x, body.y, body.width - inset, body.height);
+    let mut paging = Paging::default();
     if let Some(row) = rows.get(selected)
         && let Some((owner, DeclarationField::TagColor)) = row.declaration_owner()
         && list.height > 2
@@ -253,7 +248,6 @@ pub(super) fn draw(
                 }
                 if index == selected
                     && draft.is_none()
-                    && error.is_none()
                     && !row.is_list_summary()
                     && row.path_expanded(folds) != Some(false)
                 {
@@ -1015,7 +1009,13 @@ mod tests {
             key(&mut browser, Char('4'));
             key(&mut browser, Enter);
             for (width, height) in [(100, 30), (80, 4)] {
-                let rejected = snapshot(&browser, width, height).0.join("\n");
+                let rows = snapshot(&browser, width, height).0;
+                assert!(
+                    rows.last()
+                        .expect("message bar")
+                        .contains("no save callback")
+                );
+                let rejected = rows.join("\n");
                 assert_eq!(
                     rejected.matches("no save callback").count(),
                     1,

@@ -2,6 +2,23 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Keep a message bar below the browser panes
+
+The browser SHALL reserve a full-width message bar whenever the terminal has at least two rows. All error messages SHALL
+appear only in this bar, including validation, plugin, action, agent, file and refresh failures. Dialogs SHALL keep the
+bar visible. The bar SHALL also show operation progress and project warnings. Explorer SHALL show file and directory
+names and mark files with scan errors.
+
+#### Scenario: An operation finishes
+
+- **WHEN** the current operation finishes and no message remains
+- **THEN** the empty bar stays visible below the panes
+
+#### Scenario: Correct an invalid integer bound
+
+- **WHEN** the reader submits a minimum above the maximum in the property viewer
+- **THEN** the message bar explains the error and the viewer keeps the bound selected for correction
+
 ### Requirement: Use a fixed Vim preset for property values
 
 For text input, the Vim property editors SHALL open a blank field in Insert and a nonempty field in Normal. The editor
@@ -152,10 +169,16 @@ return to its row in the modal when the target still exists.
 - **THEN** the reader can see the reason and correct the draft even in a four-row terminal
 - **AND** saving a valid replacement returns to the same modal row with its updated value
 
+#### Scenario: Refresh the available actions after a property edit
+
+- **WHEN** saving a property refreshes the selected node and the browser has already loaded its actions
+- **THEN** the viewer keeps displaying those actions until discovery returns the current list
+- **AND** an edit to an action waits for current availability
+
 #### Scenario: Show a formula error once
 
 - **WHEN** the formula editor rejects a draft opened from the property list
-- **THEN** the reason appears once in the formula editor
+- **THEN** the reason appears once in the bottom message bar and the formula stays editable
 
 #### Scenario: Select a list summary
 

@@ -143,7 +143,11 @@ impl Browser {
                         cursor.inspections.pop();
                     }
                     Some(action @ (Action::PageUp | Action::PageDown)) => {
-                        scroll(&mut inspection.value.scroll, action, frame);
+                        if cursor.error.is_some() {
+                            scroll(&mut cursor.error_scroll, action, frame);
+                        } else {
+                            scroll(&mut inspection.value.scroll, action, frame);
+                        }
                     }
                     _ => {}
                 }
@@ -258,6 +262,19 @@ impl Browser {
         let Some(file) = self.opened.as_mut() else {
             return;
         };
+        if paging
+            && self.focus == Focus::Outline
+            && let Screen::Unavailable {
+                previous: Some(page),
+                ..
+            } = &mut file.screen
+            && page.recovering_source_edit()
+            && let Some(cursor) = &mut page.cursor
+            && cursor.error.is_some()
+        {
+            scroll(&mut cursor.error_scroll, action, frame);
+            return;
+        }
         if paging
             && self.focus == Focus::Outline
             && !matches!(&file.screen, Screen::Outline(page) if page.cursor.is_some() || page.create.is_some())

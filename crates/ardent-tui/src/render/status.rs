@@ -8,17 +8,18 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
 use super::{Paging, description_page, page, wrapped};
-use crate::editor::PropertyList;
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Screen};
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Paging>) {
     let screen = frame.area();
-    if screen.height < 2 {
+    let pending = browser.pending_action.as_ref().and_then(|op| op.status());
+    let problem = problem(browser);
+    if screen.is_empty()
+        || (screen.height == 1 && problem.is_none() && browser.messages().next().is_none())
+    {
         return (screen, None);
     }
-    let pending = browser.pending_action.as_ref().and_then(|op| op.status());
-    let problem = problem(browser).filter(|_| pending.is_none());
     let editor = browser
         .property_cursor()
         .and_then(|cursor| cursor.draft.as_ref())
@@ -81,8 +82,11 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
             .flat_map(|message| wrapped(message, width))
     };
     let height = rows().take(limit).count().max(1) as u16;
-    let [panes, bar] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(height)]).areas(screen);
+    let [panes, bar] = Layout::vertical([
+        Constraint::Min(u16::from(screen.height > 1)),
+        Constraint::Length(height),
+    ])
+    .areas(screen);
     let style = Style::default().bg(Color::DarkGray).fg(
         if problem.is_some() || (text.is_none() && browser.messages().next().is_some()) {
             Color::LightRed
@@ -98,12 +102,19 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         frame.render_widget(Line::styled(mode, Color::White), label);
     }
     let (scroll, pages_here) = match &problem {
-        _ if explorer => (browser.diagnostic_scroll, true),
+        _ if explorer && browser.dialog.as_ref().is_none_or(|d| d.minimized) => {
+            (browser.diagnostic_scroll, true)
+        }
+        _ if browser.dialog.as_ref().is_some_and(|d| !d.minimized)
+            && rows().nth(usize::from(height)).is_none() =>
+        {
+            (0, false)
+        }
         Some((_, scroll, pages)) => (*scroll, *pages),
         None => (0, false),
     };
     let mut visible = rows().skip(scroll).peekable();
-    let paging = if explorer && scroll > 0 && visible.peek().is_none() {
+    let paging = if scroll > 0 && visible.peek().is_none() {
         let last = rows().count().saturating_sub(usize::from(height));
         let mut paging = page(frame, message, rows().skip(last).map(Line::from));
         paging.first_row = Some(last);
@@ -137,9 +148,18 @@ fn creation_help(frame: &mut Frame<'_>, screen: Rect, help: &str, scroll: usize)
 }
 
 fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
+    if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
+        return dialog.problem().map(|(message, scroll)| {
+            (
+                crate::project_dialog::review_text(message).into(),
+                scroll,
+                true,
+            )
+        });
+    }
     if matches!(browser.screen(), Some(Screen::Unavailable { .. }))
         && let Some(cursor) = browser.property_cursor()
-        && let Some(error) = cursor.row_error()
+        && let Some(error) = &cursor.error
     {
         return Some((error.into(), cursor.error_scroll, true));
     }
@@ -154,15 +174,20 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
             ));
         }
         if let Some(cursor) = &open.cursor
-            && cursor.list != PropertyList::Modal
-            && cursor.inspections.is_empty()
-            && let Some(error) = cursor.row_error()
+            && let Some(error) = &cursor.error
         {
             return Some((
                 error.into(),
                 cursor.error_scroll,
                 browser.focus != Focus::Explorer,
             ));
+        }
+        let node = &open.document.outline.nodes[open.tree.selected];
+        if node
+            .source_range()
+            .is_some_and(|range| open.document.bytes.get(range).is_none())
+        {
+            return Some(("Invalid source range".into(), 0, false));
         }
     }
     if let Some(failure) = browser

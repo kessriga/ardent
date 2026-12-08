@@ -66,3 +66,6 @@
 - [x] 5.2 Inspect, edit and clear type settings in the viewer. Reject conflicts with fixed choices and saved uses before
       publishing.
 - [x] 5.3 Verify scalar and list bounds, both endpoints, clearing one bound, persistence and existing projects.
+
+- [x] 5.4 Show errors in the bottom message bar across the browser and keep action rows visible while a property edit
+      refreshes their availability.

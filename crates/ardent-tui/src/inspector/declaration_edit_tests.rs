@@ -1700,6 +1700,16 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
     press(&mut browser, Esc);
     assert!(!browser.typing());
     press(&mut browser, Char('d'));
+    browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
+        Err(io::Error::other("Deletion failed"))
+    });
+    let rows = snapshot(&browser, 110, 30).0;
+    assert!(
+        rows.last()
+            .expect("message bar")
+            .contains("Deletion failed")
+    );
+    assert_eq!(rows.join("\n").matches("Deletion failed").count(), 1);
     browser.handle_key(Enter.into(), &Paging::default(), &load, |target, _, _| {
         assert_eq!(
             target.kind,

@@ -239,11 +239,11 @@ pub(super) fn action_list(
     definitions: &TagDefinitions,
 ) -> Option<Field> {
     let (summary, contents) = match offers {
-        InstanceActions::Loading if declared => ("Loading…".into(), Contents::Scalar),
-        InstanceActions::Failed(error) if is_type || declared => {
-            ((*error).to_owned(), Contents::Scalar)
+        InstanceActions::Loading(None) if declared => ("Loading…".into(), Contents::Scalar),
+        InstanceActions::Failed if is_type || declared => {
+            ("Unavailable".to_owned(), Contents::Scalar)
         }
-        InstanceActions::Ready(actions) => {
+        InstanceActions::Ready(actions) | InstanceActions::Loading(Some(actions)) => {
             let verbs = if is_type {
                 definitions.action_verbs(tag, &[]).unwrap_or_default()
             } else {

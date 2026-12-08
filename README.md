@@ -301,11 +301,11 @@ such as `2026-12-04` and press Enter to save.
 
 To change the second checkbox’s deadline, press Tab on the node. This opens its properties and places the cursor on the
 first row. Press `j` until you reach `deadline`, then press `e`. Replace the value with a calendar date such as
-`2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and shows the plugin’s reason. In the
-standard editor, press Esc while typing to discard the draft. Press Esc from the row to return to the outline. You can
-also use these steps to correct an older deadline that contains free text. While a save waits for another Ardent
-command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft. If a refresh
-removes the node or its file while you type, the browser tells you why the draft closed.
+`2026-12-04` and press Enter. If the date is invalid, the editor keeps your draft and the bottom message bar shows the
+plugin’s reason. In the standard editor, press Esc while typing to discard the draft. Press Esc from the row to return
+to the outline. You can also use these steps to correct an older deadline that contains free text. While a save waits
+for another Ardent command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft.
+If a refresh removes the node or its file while you type, the browser tells you why the draft closed.
 
 The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
 optional `deadline` through that type. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
@@ -634,6 +634,9 @@ When you save a tracked file, change your user configuration, or install, repair
 runs sync in the background. You can navigate or quit while it waits for the project lock. If the watcher cannot read a
 path, the message bar shows a warning and other files stay available. Changes to Git ignore rules also update the file
 list. If the project loses its `.ardent/` directory, the browser exits and reports the missing project file.
+
+The bottom message bar reports errors, including errors from open dialogs. After a property edit, the viewer keeps the
+node’s action list visible while Ardent checks which actions are available.
 
 After a refresh, the browser keeps the selected node if its node path still exists. It also keeps your place in the
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to

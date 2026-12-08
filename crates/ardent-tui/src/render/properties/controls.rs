@@ -29,7 +29,7 @@ pub(super) fn draw(
             return body;
         }
         vec![status]
-    } else if cursor.row_error().is_some() {
+    } else if cursor.error.is_some() {
         vec!["q/Esc close".into()]
     } else {
         let mut actions = vec![

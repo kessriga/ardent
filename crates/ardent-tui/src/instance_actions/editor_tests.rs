@@ -92,6 +92,30 @@ fn open_instance_action(browser: &mut Browser) {
 }
 
 #[test]
+fn refreshed_action_rows_stay_visible_until_the_current_offers_arrive() {
+    let mut browser = Browser::new(files(None));
+    browser.enter(&document);
+    set_offers(&mut browser, true);
+    press(&mut browser, &[Char('p')]);
+    select(&mut browser, "actions");
+    press(&mut browser, &[Char('l')]);
+    let screen = |browser: &Browser| crate::render::snapshot(browser, 90, 32).0.join("\n");
+    let before = screen(&browser);
+    assert!(before.contains("@set-property"));
+    for _ in 0..2 {
+        browser.refresh(files(None), &document);
+        assert_eq!(screen(&browser), before);
+        let page = page_mut(&mut browser);
+        assert!(!page.action_restriction_ready(&page.document.outline.nodes[0].path));
+        assert_eq!(page.next_action_subject(), Some(0));
+    }
+    let page = page_mut(&mut browser);
+    let path = page.document.outline.nodes[0].path.clone();
+    page.inspected_actions.entries.insert(path, Vec::new());
+    assert!(!screen(&browser).contains("@set-property"));
+}
+
+#[test]
 fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let mut browser = Browser::new(files(None));
     browser.enter(&document);

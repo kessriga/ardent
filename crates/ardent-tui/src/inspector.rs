@@ -331,6 +331,7 @@ impl Page {
 
     pub(super) fn show_properties(&mut self) {
         if self.cursor.is_none() {
+            self.inspected_actions.retry_failures();
             self.cursor = Some(PropertyCursor {
                 list: PropertyList::Modal,
                 ..PropertyCursor::default()

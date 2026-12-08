@@ -235,6 +235,8 @@ impl Page {
         let node = &self.document.outline.nodes[self.tree.selected];
         let old = &previous.document.outline.nodes[previous.tree.selected];
         if node.path == old.path {
+            self.inspected_actions
+                .restore_display(&mut previous.inspected_actions, &self.document);
             self.create = previous.create.take();
             self.restore_cursor(&mut previous);
         } else if previous
@@ -444,6 +446,15 @@ impl Browser {
             .chain(&self.list.messages)
             .chain(self.screen().map(Screen::diagnostics).unwrap_or_default())
             .map(String::as_str)
+            .chain(
+                self.screen()
+                    .into_iter()
+                    .filter_map(|screen| match screen {
+                        Screen::Outline(page) => Some(page.inspected_actions.diagnostics()),
+                        Screen::Unavailable { .. } => None,
+                    })
+                    .flatten(),
+            )
     }
 
     fn apply(&mut self, update: BrowserUpdate, load: &impl Fn(&str) -> io::Result<Document>) {
@@ -587,8 +598,8 @@ impl Browser {
 /// Opens the directory explorer on an interactive terminal using the result of the initial sync.
 ///
 /// `load` receives a project-relative path when the reader opens a file or a refresh reloads it.
-/// Supply a [`Document`] from the same source revision as its structure. A load error appears
-/// in place of that file's outline, and the reader can still navigate the explorer.
+/// Supply a [`Document`] from the same source revision as its structure. The message bar reports load errors
+/// while the reader continues to navigate the explorer.
 ///
 /// The event loop passes the open source path to `refresh`, including while a scan error is
 /// displayed or the explorer has focus. A closed document passes `None`. Return `Ok(None)` promptly while idle and
@@ -613,7 +624,7 @@ pub fn run(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Save errors appear in the editor.
+/// Returns terminal and refresh errors as in [`run`]. Save errors appear in the message bar.
 pub fn run_with_edits(
     list: FileList,
     theme: BrowserTheme,
@@ -657,7 +668,7 @@ pub fn run_configured(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Rejected insertions appear in the inline draft.
+/// Returns terminal and refresh errors as in [`run`]. The message bar reports rejected insertions.
 pub fn run_with_actions(
     list: impl Into<Option<FileList>>,
     theme: BrowserTheme,
@@ -677,7 +688,7 @@ pub fn run_with_actions(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Session errors appear in the agent dialog.
+/// Returns terminal and refresh errors as in [`run`]. Session errors appear in the message bar.
 pub fn run_with_agent(
     list: impl Into<Option<FileList>>,
     theme: BrowserTheme,

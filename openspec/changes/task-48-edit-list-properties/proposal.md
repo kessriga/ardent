@@ -27,6 +27,8 @@ but cannot rename that choice, see who uses it, or safely replace it.
   values.
 - Let a value type declare and edit its own settings. Integer supplies optional inclusive `min` and `max`. The same
   bounds apply to items in a list of Integer.
+- Report browser errors in the bottom message bar. Keep the last action list visible while a property save refreshes the
+  node.
 
 ## Capabilities
 

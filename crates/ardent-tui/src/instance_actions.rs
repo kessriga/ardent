@@ -141,8 +141,8 @@ fn action_name(key: &str) -> String {
 }
 
 pub(crate) enum InstanceActions<'a> {
-    Loading,
-    Failed(&'a str),
+    Loading(Option<&'a [InspectorAction]>),
+    Failed,
     Ready(&'a [InspectorAction]),
 }
 
@@ -150,6 +150,7 @@ pub(crate) enum InstanceActions<'a> {
 pub(super) struct Cache {
     entries: BTreeMap<String, Vec<InspectorAction>>,
     failures: BTreeMap<String, String>,
+    previous: BTreeMap<String, Vec<InspectorAction>>,
     lifetime: Arc<()>,
 }
 
@@ -165,7 +166,7 @@ impl Page {
 
     fn next_action_subject(&self) -> Option<usize> {
         let selected = self.tree.selected;
-        if matches!(self.instance_actions(selected), InstanceActions::Loading) {
+        if matches!(self.instance_actions(selected), InstanceActions::Loading(_)) {
             return Some(selected);
         }
         let cursor = self.cursor.as_ref()?;
@@ -179,7 +180,10 @@ impl Page {
                     .chain(entry.folds.opened_action_children())
             }))
             .find_map(|path| {
-                if matches!(self.inspected_actions.get(path), InstanceActions::Loading) {
+                if matches!(
+                    self.inspected_actions.get(path),
+                    InstanceActions::Loading(_)
+                ) {
                     self.document
                         .outline
                         .nodes
@@ -193,13 +197,39 @@ impl Page {
 }
 
 impl Cache {
+    pub(super) fn retry_failures(&mut self) {
+        self.failures.clear();
+    }
+
+    pub(super) fn restore_display(&mut self, old: &mut Self, document: &Document) {
+        old.previous.append(&mut old.entries);
+        if old.previous.is_empty() {
+            return;
+        }
+        for node in &document.outline.nodes {
+            if let Some(actions) = old.previous.remove(&node.path) {
+                self.previous.insert(node.path.clone(), actions);
+            }
+        }
+    }
+
+    pub(super) fn diagnostics(&self) -> impl Iterator<Item = &str> {
+        self.failures.values().map(String::as_str).chain(
+            self.entries
+                .values()
+                .flatten()
+                .filter_map(|action| action.rejection.as_deref()),
+        )
+    }
+
     fn get(&self, path: &str) -> InstanceActions<'_> {
         if let Some(actions) = self.entries.get(path) {
             return InstanceActions::Ready(actions);
         }
-        match self.failures.get(path) {
-            Some(error) => InstanceActions::Failed(error),
-            None => InstanceActions::Loading,
+        if self.failures.contains_key(path) {
+            InstanceActions::Failed
+        } else {
+            InstanceActions::Loading(self.previous.get(path).map(Vec::as_slice))
         }
     }
 }
@@ -245,7 +275,9 @@ fn describe_instance(
             action.can_change_enabled = false;
         }
         if declaration.verb == ActionVerb::CreateNode {
-            action.rejection = rejected.get(&declaration.target).cloned();
+            action.rejection = rejected
+                .get(&declaration.target)
+                .map(|reason| format!("{path}: create-node {}: {reason}", declaration.target));
         }
         action.declaration = Some(declaration);
         action.contributors = contributors;
@@ -394,6 +426,7 @@ impl Discovery {
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("Action discovery stopped")));
         let path = page.document.outline.nodes[self.node].path.clone();
+        page.inspected_actions.previous.remove(&path);
         match result {
             Ok(available) => {
                 let actions = describe_instance(&page.document, self.node, available);
@@ -402,7 +435,7 @@ impl Discovery {
             Err(error) => {
                 page.inspected_actions
                     .failures
-                    .insert(path, error.to_string());
+                    .insert(path.clone(), format!("{path}: {error}"));
             }
         }
         page.restore_instance_action_cursor();
@@ -432,7 +465,6 @@ impl Browser {
             return true;
         }
         if !visible {
-            page.inspected_actions.failures.clear();
             return false;
         }
         if self.inspector_worker.is_some() {
@@ -443,6 +475,7 @@ impl Browser {
         };
         let path = &page.document.outline.nodes[node].path;
         let Some(host) = self.actions.clone() else {
+            page.inspected_actions.previous.remove(path);
             let snapshot = InspectedActions {
                 supported: AvailableActions::default(),
                 disabled: BTreeMap::new(),
@@ -460,7 +493,7 @@ impl Browser {
             Err(error) => {
                 page.inspected_actions
                     .failures
-                    .insert(path.clone(), error.to_string());
+                    .insert(path.clone(), format!("{path}: {error}"));
                 page.restore_instance_action_cursor();
                 true
             }

@@ -234,7 +234,15 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     press(&mut browser, Char('y'));
     finish(&mut browser);
     let before = snapshot(&browser, 85, 22).0.join("\n");
-    assert!(before.contains("Step 2 wrote notes.md#fn reset. Sync failed: busy"));
+    let failure = "Step 2 wrote notes.md#fn reset. Sync failed: busy";
+    assert_eq!(before.matches(failure).count(), 1);
+    assert!(
+        before
+            .lines()
+            .last()
+            .expect("message bar")
+            .contains(failure)
+    );
     assert!(before.contains("Enter retry sync"));
     press(&mut browser, Enter);
     finish(&mut browser);
@@ -452,12 +460,13 @@ fn a_move_picker_reports_when_its_file_disappears_before_submission() {
     browser.refresh(updated, &load);
     press(&mut browser, Enter);
     let dialog = browser.dialog.as_ref().expect("stale picker");
-    assert!(matches!(dialog.stage, Stage::Done));
+    assert!(matches!(dialog.stage, Stage::Failed(_)));
     assert!(
-        dialog
-            .log
-            .iter()
-            .any(|message| message.contains("Reopen the action list"))
+        snapshot(&browser, 100, 26)
+            .0
+            .last()
+            .expect("message bar")
+            .contains("Reopen the action list")
     );
     assert!(browser.pending_action.is_none());
 }
@@ -538,7 +547,8 @@ fn narrow_delete_confirmation_requires_paging_to_the_end_even_with_hints_hidden(
     assert!(last.contains("descendants?") && last.contains("Delete? Y/N"));
     browser.dialog_key(KeyCode::PageUp.into(), &paging);
     assert!(snapshot(&browser, 80, 6).1.more);
-    browser.dialog.as_mut().expect("action dialog").stage = Stage::Refresh("guide.md".into());
+    browser.dialog.as_mut().expect("action dialog").stage =
+        Stage::Refresh("guide.md".into(), "Sync failed".into());
     assert!(
         snapshot(&browser, 80, 12)
             .0
@@ -754,12 +764,13 @@ fn losing_the_target_while_composing_does_not_submit_on_another_node() {
     });
     press(&mut browser, Enter);
     let dialog = browser.dialog.as_ref().expect("feedback");
-    assert!(matches!(dialog.stage, Stage::Done) && dialog.worker.is_none());
+    assert!(matches!(dialog.stage, Stage::Failed(_)) && dialog.worker.is_none());
     assert!(
-        dialog
-            .log
+        snapshot(&browser, 100, 26)
+            .0
             .last()
-            .is_some_and(|line| line.contains("target is no longer available"))
+            .expect("message bar")
+            .contains("target is no longer available")
     );
 }
 

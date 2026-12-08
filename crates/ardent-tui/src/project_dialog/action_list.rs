@@ -14,6 +14,7 @@ use crate::render::{self, Paging};
 
 pub(super) struct ActionList {
     entries: Vec<Entry>,
+    rejections: std::collections::BTreeMap<usize, String>,
     selected: usize,
 }
 
@@ -125,6 +126,7 @@ impl ActionList {
         choices: Vec<ActionChoice>,
     ) -> Self {
         let mut entries = Vec::new();
+        let mut rejections = std::collections::BTreeMap::new();
         for (verb, label) in [
             (ActionVerb::CreateNode, "create-node"),
             (ActionVerb::SetProperty, "set-property"),
@@ -150,6 +152,7 @@ impl ActionList {
                 (key, local)
             }));
             for choice in choices {
+                let branch = entries.len();
                 Self::push_choice(
                     &mut entries,
                     target,
@@ -159,7 +162,7 @@ impl ActionList {
                 if verb == ActionVerb::CreateNode
                     && let Some(reason) = actions.rejected_creations.get(&choice.declaration.target)
                 {
-                    entries.push(Entry::detail(2, reason.clone()));
+                    rejections.insert(branch, reason.clone());
                 }
             }
         }
@@ -213,6 +216,7 @@ impl ActionList {
         }
         Self {
             entries,
+            rejections,
             selected: 0,
         }
     }
@@ -280,6 +284,10 @@ impl ActionList {
                 };
                 Some(index)
             })
+    }
+
+    pub(super) fn selected_problem(&self) -> Option<&str> {
+        self.rejections.get(&self.selected).map(String::as_str)
     }
 
     pub(super) fn selected_invocation(&self) -> Option<&Invocation> {
@@ -516,6 +524,7 @@ mod tests {
         let mut list = ActionList {
             entries: Entry::parameter(1, &parameter, parameter.name.clone()),
             selected: 0,
+            rejections: Default::default(),
         };
         let (compact, _) = view(&list, 30, 2, 0);
         assert!(compact.contains("▸ value: Choose one.…"), "{compact}");

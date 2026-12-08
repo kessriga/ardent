@@ -102,15 +102,6 @@ impl PropertyCursor {
             .and_then(Draft::delete_confirmation)
             .is_some()
     }
-
-    pub(super) fn row_error(&self) -> Option<&str> {
-        if self.draft.as_ref().is_some_and(|draft| {
-            draft.multiline_name().is_some() || draft.delete_confirmation().is_some()
-        }) {
-            return None;
-        }
-        self.error.as_deref()
-    }
 }
 
 /// Keep the same field selected when its first save supplies a stored entry ID.
@@ -1195,7 +1186,7 @@ impl Page {
             .is_some_and(|node| {
                 matches!(
                     self.instance_actions(node),
-                    crate::instance_actions::InstanceActions::Loading
+                    crate::instance_actions::InstanceActions::Loading(_)
                 )
             })
         {
@@ -1485,6 +1476,15 @@ impl Browser {
         if cursor.error.is_some() && matches!(key, KeyCode::PageUp | KeyCode::PageDown) {
             page.cursor = Some(cursor);
             return false;
+        }
+        if key == KeyCode::Enter
+            && cursor.draft.is_some()
+            && cursor
+                .instance_action_path(&page.document.outline.nodes[node].path)
+                .is_some_and(|path| !page.action_restriction_ready(path))
+        {
+            page.cursor = Some(cursor);
+            return true;
         }
         if cursor.list_key(&page.document, key) {
             page.cursor = Some(cursor);

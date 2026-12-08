@@ -38,13 +38,14 @@ pub(super) struct Paging {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
-        let area = frame.area();
-        draw_panes(frame, area, browser);
-        return dialog.draw(frame, area, browser);
-    }
     let (area, status_paging) = status::draw(frame, browser);
     let mut paging = draw_panes(frame, area, browser);
+    if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
+        let bar_page = status_paging.filter(|_| dialog.problem().is_some());
+        let scroll = if bar_page.is_some() { 0 } else { dialog.scroll };
+        let dialog_page = dialog.draw(frame, area, browser, scroll);
+        return bar_page.unwrap_or(dialog_page);
+    }
     if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
@@ -56,10 +57,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
         && draft.value_choices().is_none()
     {
         if let Some(question) = draft.delete_confirmation() {
-            return delete_confirmation(frame, area, question, draft, cursor);
+            let question_page = delete_confirmation(frame, area, question, draft, cursor);
+            return status_paging.unwrap_or(question_page);
         }
         if let Some(name) = draft.multiline_name() {
-            paging = formula::draw(frame, area, draft, name, cursor, browser.show_key_hints);
+            formula::draw(frame, area, draft, name, browser.show_key_hints);
+            paging = Paging::default();
         }
         if draft.vim_insert() {
             // Both editors mark the visible caret cell after scrolling and wrapping.
@@ -99,15 +102,7 @@ fn delete_confirmation(
     } else {
         "Enter confirm · Esc cancel"
     };
-    let messages = || {
-        wrapped(question, inner_width).map(Line::from).chain(
-            cursor
-                .error
-                .iter()
-                .flat_map(|error| wrapped(error, inner_width))
-                .map(|line| Line::styled(line, Color::Red)),
-        )
-    };
+    let messages = || wrapped(question, inner_width).map(Line::from);
     let hints: Vec<_> = wrapped(hint, inner_width).map(Line::from).collect();
     let height =
         (messages().take(7).count() + hints.len() + 3).min(usize::from(screen.height)) as u16;
@@ -137,8 +132,13 @@ fn delete_confirmation(
     let [message, footer] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(body);
     frame.render_widget(Paragraph::new(hints), footer);
-    let mut rows = messages().skip(cursor.error_scroll).peekable();
-    if cursor.error_scroll > 0 && rows.peek().is_none() {
+    let scroll = if cursor.error.is_some() {
+        0
+    } else {
+        cursor.error_scroll
+    };
+    let mut rows = messages().skip(scroll).peekable();
+    if scroll > 0 && rows.peek().is_none() {
         let start = messages()
             .count()
             .saturating_sub(usize::from(message.height));
@@ -338,30 +338,6 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         body
     };
     source_content(frame, body, open, browser)
-}
-
-fn modal_errors(
-    frame: &mut Frame<'_>,
-    body: Rect,
-    error: Option<&str>,
-    scroll: usize,
-) -> (Rect, Paging) {
-    let Some(error) = error else {
-        return (body, Paging::default());
-    };
-    let height = wrapped(error, body.width.into())
-        .take(usize::from((body.height / 2).max(1)))
-        .count();
-    let [editor, errors] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(height as u16)]).areas(body);
-    let paging = page(
-        frame,
-        errors,
-        wrapped(error, errors.width.into())
-            .skip(scroll)
-            .map(|line| Line::styled(line, Color::Red)),
-    );
-    (editor, paging)
 }
 
 fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Browser) -> Paging {

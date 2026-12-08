@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 12:39'
-updated_date: '2026-12-07 23:54'
+updated_date: '2026-12-08 00:40'
 labels: []
 dependencies: []
 references:
@@ -93,6 +93,9 @@ editing, unset, creation, and reopening through the browser.
 
 Reproduce setting min on the node-local count property, correct the viewer error, and verify saving and reopening
 through the terminal.
+
+Route browser errors to the bottom message bar and preserve action rows while a property save refreshes their
+availability. Check correction, paging and action changes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -179,4 +182,9 @@ example fixture. The maintainer will run the final just check.
 The property viewer now keeps the selected bound after setting or clearing it on an empty Integer or List<Integer>
 property. Cursor restoration matches the field and the underlying type. Open value drafts still check the full type,
 including its bounds.
+
+Browser errors now appear in the bottom message bar, including errors from the property viewer, formulas, deletion
+confirmations and agent dialogs. The viewer keeps the last action list visible during rediscovery and checks current
+availability before an action edit. A terminal check on item.2 rejected an invalid Integer minimum, accepted a
+correction and kept action rows populated throughout a count edit.
 <!-- SECTION:NOTES:END -->

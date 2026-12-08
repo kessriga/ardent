@@ -9,17 +9,16 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::{Paging, printable, styled_rows};
-use crate::editor::{Draft, PropertyCursor};
+use super::{printable, styled_rows};
+use crate::editor::Draft;
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
     screen: Rect,
     draft: &Draft,
     name: &str,
-    cursor: &PropertyCursor,
     show_key_hints: bool,
-) -> Paging {
+) {
     let width = (screen.width - (screen.width / 8).min(16))
         .div_ceil(2)
         .max(20)
@@ -35,8 +34,7 @@ pub(super) fn draw(
         height,
     );
     frame.render_widget(Clear, area);
-    let min_height = if cursor.error.is_some() { 4 } else { 3 };
-    let body = if area.height >= min_height && area.width >= 3 {
+    let body = if area.height >= 3 && area.width >= 3 {
         let (marker, color) = match draft.kind() {
             EditKind::NodeSource { .. } => ("@", Color::Magenta),
             _ => ("", Color::Cyan),
@@ -48,12 +46,7 @@ pub(super) fn draw(
         frame.render_widget(block, area);
         if show_key_hints {
             let status = draft.edit_status(inner.width.saturating_sub(1).into());
-            super::pane_hints::footer(
-                frame,
-                inner,
-                [status],
-                if cursor.error.is_some() { 2 } else { 1 },
-            )
+            super::pane_hints::footer(frame, inner, [status], 1)
         } else {
             inner
         }
@@ -61,10 +54,7 @@ pub(super) fn draw(
         area
     };
 
-    let (editor, paging) =
-        super::modal_errors(frame, body, cursor.error.as_deref(), cursor.error_scroll);
-    frame.render_widget(Paragraph::new(visible_lines(draft, editor)), editor);
-    paging
+    frame.render_widget(Paragraph::new(visible_lines(draft, body)), body);
 }
 
 fn visible_lines(draft: &Draft, area: Rect) -> Vec<Line<'static>> {
@@ -108,7 +98,7 @@ mod tests {
     use ratatui::{Terminal, backend::TestBackend};
 
     use super::*;
-    use crate::render::{draw, snapshot};
+    use crate::render::{Paging, draw, snapshot};
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus};
 
@@ -248,9 +238,11 @@ mod tests {
         let (screen, _) = snapshot(&browser, 90, 18);
         assert!(
             screen
-                .iter()
-                .any(|line| line.contains("invalid expression"))
+                .last()
+                .expect("message bar")
+                .contains("invalid expression")
         );
+        assert_eq!(screen.join("\n").matches("invalid expression").count(), 1);
         browser.key(Esc, 4, false, &load);
         let (screen, _) = snapshot(&browser, 90, 18);
         assert!(screen.iter().all(|line| !line.contains("┌─ count ")));

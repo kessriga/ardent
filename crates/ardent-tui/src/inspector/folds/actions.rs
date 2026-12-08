@@ -67,8 +67,8 @@ impl<'a> Grant<'a> {
                 None,
                 Contents::NodePath,
             ));
-            if let Some(reason) = &action.rejection {
-                fields.push(scalar("availability", reason, None));
+            if action.rejection.is_some() {
+                fields.push(scalar("availability", "Unavailable", None));
             } else if !action.supported && action.can_change_enabled {
                 fields.push(scalar(
                     "availability",
