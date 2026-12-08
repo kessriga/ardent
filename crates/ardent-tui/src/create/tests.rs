@@ -841,7 +841,7 @@ fn picker_rechecks_only_the_chosen_child_type_before_opening_the_draft() {
         }));
         browser.actions = Some(host.clone());
         browser.enter(&load);
-        browser.key(Char('a'), 8, false, &load);
+        browser.key(Char('A'), 8, false, &load);
         let deadline = Instant::now() + Duration::from_secs(4);
         while !snapshot(&browser, 90, 22)
             .0

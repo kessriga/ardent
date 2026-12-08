@@ -376,7 +376,7 @@ fn delete_requires_confirmation_of_the_reviewed_subtree_and_selects_its_parent()
     press(&mut browser, Down);
     for decision in [Char('n'), Esc, Char('q'), Char('y')] {
         if decision == Char('n') {
-            press(&mut browser, Char('a'));
+            press(&mut browser, Char('A'));
             finish(&mut browser);
             assert!(
                 snapshot(&browser, 100, 20)
@@ -439,7 +439,7 @@ fn a_move_picker_reports_when_its_file_disappears_before_submission() {
     browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     browser.enter(&load);
     press(&mut browser, Down);
-    press(&mut browser, Char('a'));
+    press(&mut browser, Char('A'));
     finish(&mut browser);
     let dialog = browser.dialog.as_mut().expect("action picker");
     let mut choices = ActionList::from_offers(
@@ -481,7 +481,7 @@ fn delete_shortcut_restores_pending_work_then_targets_the_current_selection() ->
         deleted: Vec::new(),
     })));
     browser.enter(&load);
-    press(&mut browser, Char('a'));
+    press(&mut browser, Char('A'));
     finish(&mut browser);
     let (release, waiting) = mpsc::channel();
     browser
@@ -520,7 +520,7 @@ fn narrow_delete_confirmation_requires_paging_to_the_end_even_with_hints_hidden(
     browser.enter(&load);
     browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     browser.show_key_hints = false;
-    press(&mut browser, Char('a'));
+    press(&mut browser, Char('A'));
     finish(&mut browser);
     let dialog = browser.dialog.as_mut().expect("action dialog");
     dialog.request.node_path = format!("guide.md#{}end", "parent/".repeat(32));
@@ -588,7 +588,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
         "notes.md"
     );
     browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
-    press(&mut browser, Char('a'));
+    press(&mut browser, Char('A'));
     release.send(()).expect("continue planning");
     finish(&mut browser);
     assert!(matches!(
@@ -841,7 +841,7 @@ fn picker_submits_the_selected_descendants_existing_source_edit() -> io::Result<
         let host = Arc::new(Mutex::new(Properties { reads: 0, offers }));
         browser.actions = Some(host.clone());
         browser.enter(&load);
-        press(&mut browser, Char('a'));
+        press(&mut browser, Char('A'));
         finish_with(&mut browser, &load);
         if revoked {
             // A sibling still grants this property, and the target grants a different declaration with the same name.
@@ -914,7 +914,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     let mut browser = Browser::new(files(None));
     browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     browser.enter(&load);
-    press(&mut browser, Char('a'));
+    press(&mut browser, Char('A'));
     finish(&mut browser);
     let dialog = browser.dialog.as_mut().expect("action list");
     let target = "notes.md";
@@ -1017,7 +1017,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         )),
         Stage::Done,
     ] {
-        press(&mut browser, Char('a'));
+        press(&mut browser, Char('A'));
         let dialog = browser.dialog.as_mut().expect("action list");
         dialog.request.node_path = path.into();
         dialog.stage = stage;
