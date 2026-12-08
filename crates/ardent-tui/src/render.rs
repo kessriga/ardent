@@ -613,9 +613,7 @@ fn property_line(
             format!("{row_prefix}{}: ", printable(&property.name))
         };
         if let Some(choices) = draft.value_choices() {
-            let value = choices
-                .value()
-                .map_or_else(String::new, |v| dropdown::label(v));
+            let value = choices.value().map_or_else(String::new, dropdown::label);
             return style.preview(&(label + &value), width.saturating_sub(2));
         }
         return editable_line(
