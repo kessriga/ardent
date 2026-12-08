@@ -213,7 +213,7 @@ impl Project {
                 sync::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?
             }
         };
-        reorder::recover(&self.root)?;
+        sync::recover_interrupted_edits(&self.root)?;
         let mut report = discovery::full_catalog(self, active)?;
         let original = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
         let mut writes = Writes::new();
@@ -288,12 +288,13 @@ impl TagHost for Project {
     fn tag_uses(&self, name: &str) -> io::Result<(usize, String)> {
         let dir = self.root.join(ARDENT_DIR);
         let _lock = actions::try_project_lock(&dir)?;
+        sync::recover_interrupted_edits(&self.root)?;
         tag_lifecycle::preview(&dir, &mut discovery::full_catalog(self, &|| true)?, name)
     }
     fn change_tag(&self, name: &str, replacement: Option<&str>, revision: &str) -> io::Result<()> {
         let dir = self.root.join(ARDENT_DIR);
         let _lock = actions::try_project_lock(&dir)?;
-        reorder::recover(&self.root)?;
+        sync::recover_interrupted_edits(&self.root)?;
         tag_lifecycle::commit(
             &dir,
             &mut discovery::full_catalog(self, &|| true)?,

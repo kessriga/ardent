@@ -196,8 +196,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<usize> {
     );
     let dir = project.root.join(ARDENT_DIR);
     let _lock = sync::lock(&dir).map_err(|error| io::Error::other(error.to_string()))?;
-    sync::views::creation_store::recover(&project.root)?;
-    reorder::recover(&project.root)?;
+    sync::recover_interrupted_edits(&project.root)?;
     let config = definition_edit::read_config(&dir.join(FILE_NAME))?;
     let data = read(&config)?;
     check_names(&data)?;

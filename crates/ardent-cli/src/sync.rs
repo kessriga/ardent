@@ -190,6 +190,12 @@ pub(crate) fn initial_browse(
     )
 }
 
+/// Finish both journals under the project lock before inspecting or writing tag views.
+fn recover_interrupted_edits(root: &Path) -> io::Result<()> {
+    creation_store::recover(root)?;
+    views::reorder::recover(root)
+}
+
 fn run_with_lock(
     project: &Project,
     mode: Run,
@@ -215,12 +221,10 @@ fn run_with_lock(
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
     };
-    creation_store::recover(root)
-        .and_then(|()| views::reorder::recover(root))
-        .map_err(|source| SyncError::Io {
-            path: ardent_dir.clone(),
-            source,
-        })?;
+    recover_interrupted_edits(root).map_err(|source| SyncError::Io {
+        path: ardent_dir.clone(),
+        source,
+    })?;
     // A competing edit or an interrupted reorder can change the config before we acquire the lock.
     let path = ardent_dir.join(config::FILE_NAME);
     if fs::read_to_string(&path).map_err(|source| SyncError::Io { path, source })? != text {

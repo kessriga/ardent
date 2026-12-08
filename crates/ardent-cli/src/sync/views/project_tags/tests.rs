@@ -143,6 +143,64 @@ fn project() -> Result<(tempfile::TempDir, Project, EditTarget), Box<dyn Error>>
 }
 
 #[test]
+fn deletion_recovers_interrupted_creation_before_counting_and_committing()
+-> Result<(), Box<dyn Error>> {
+    use crate::sync::views::{ActionTags, creation_store};
+
+    let (temp, project, _) = project()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    fs::write(
+        dir.join(config::FILE_NAME),
+        format!("{CONFIG}tag-definitions: {{issue: {{properties: {{rank: integer}}}}}}\n"),
+    )?;
+    let (uses, stale) = project.tag_uses("issue")?;
+    assert_eq!(uses, 0);
+
+    let file = "notes.md";
+    let structure =
+        Structure::from_yaml(&fs::read_to_string(dir.join(layout::structure_path(file)))?)?;
+    let heading = &structure.outline.nodes[1];
+    let tags = ActionTags::load(&dir, file, Default::default())?;
+    let stored = creation_store::prepare(
+        &tags,
+        &structure.outline,
+        vec![(
+            heading.path.clone(),
+            "issue.rank".into(),
+            FieldValue::Integer(3),
+        )],
+        None,
+        &BTreeMap::new(),
+        &project.catalog(&|| true)?.definitions,
+    )?;
+    fs::write(root.join(file), "")?;
+    stored.stage(root, file, b"", SOURCE.as_bytes())?;
+    fs::write(root.join(file), SOURCE)?;
+    let journal = dir.join(".pending-create.yaml");
+    let receipt = fs::read(&journal)?;
+
+    let (uses, revision) = project.tag_uses("issue")?;
+    assert_eq!(uses, 1);
+    assert!(!journal.exists());
+    assert!(project.change_tag("issue", None, &stale).is_err());
+
+    // A crash after the view was written can leave its receipt behind.
+    fs::write(&journal, receipt)?;
+    project.change_tag("issue", None, &revision)?;
+    assert!(!journal.exists());
+    let report = sync::run_at(&project, Run::Once).map_err(|e| io::Error::other(e.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let view = ViewFile::from_yaml(&fs::read_to_string(dir.join(view_path(file, TAG_VIEW)))?)?;
+    assert!(
+        view.entries
+            .iter()
+            .all(|entry| !entry.fields.contains_key("issue.rank"))
+    );
+    Ok(())
+}
+
+#[test]
 fn busy_reader_tag_edits_return_without_writing_and_can_be_retried() -> Result<(), Box<dyn Error>> {
     let (temp, mut project, target) = project()?;
     project.tag_edit_lock = TagEditLock::Try;
