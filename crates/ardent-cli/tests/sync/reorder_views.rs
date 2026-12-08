@@ -329,7 +329,7 @@ fn sync_recovers_a_schema_one_property_edit_without_a_source_move() -> TestResul
     let after = format!("{before}exclude: [out]\n");
     project.write(config, before)?;
     project.write("notes.md", "# Notes\n")?;
-    let sidecar = "schema: 1\nentries:\n  - anchor: {path: notes.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {root.description: preserved}\n";
+    let sidecar = "schema: 1\nentries:\n  - anchor: {path: notes.md, fingerprint: '0000000000000000', status: confirmed}\n    fields: {system.root.description: preserved}\n";
     let mut record = serde_json::json!({
         "schema": 1,
         "writes": {

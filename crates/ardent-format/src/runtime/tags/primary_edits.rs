@@ -56,7 +56,9 @@ impl Registry<'_> {
                 "primary property edit for an unknown tag",
             ));
         }
-        if property != "root.name" && !self.member_keys(format, tag, budget)?.contains(&property) {
+        if property != "system.root.name"
+            && !self.member_keys(format, tag, budget)?.contains(&property)
+        {
             return Err(RuntimeError::Invalid(
                 "primary edit must name a property of the tag",
             ));

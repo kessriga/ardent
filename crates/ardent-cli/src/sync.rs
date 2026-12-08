@@ -641,10 +641,17 @@ pub(crate) fn find_root(working_dir: &Path) -> Result<PathBuf, SyncError> {
 }
 
 pub(super) fn validate_config(root: &Path) -> Result<(), SyncError> {
-    let path = root.join(ARDENT_DIR).join(config::FILE_NAME);
-    let config = settings::read(&path, |text| {
-        settings::project(&root.join(ARDENT_DIR), text, settings::Read::Full)
-    })?;
+    let dir = root.join(ARDENT_DIR);
+    let config = settings::read(
+        &dir.join(config::FILE_NAME),
+        |text| match settings::project(&dir, text, settings::Read::Full) {
+            Err(error @ ConfigError::InvalidTags(_)) => {
+                views::tag_lifecycle::migration::preview_update_config(&dir, text)
+                    .map_err(|_| error)
+            }
+            result => result,
+        },
+    )?;
     validate_patterns(root, &config)
 }
 

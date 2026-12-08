@@ -137,7 +137,7 @@ fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
                 stored: false,
                 required: *required,
                 owner: ".".into(),
-                declaration: format!("root.{name}"),
+                declaration: format!("system.root.{name}"),
                 value_type: ValueType::String,
                 description: None,
                 default_value: None,
@@ -424,7 +424,7 @@ fn type_menu_scrolls_in_the_outline_and_leaves_field_typing_alone() {
     }
     press(&mut browser, Enter, &load);
     let ready = snapshot(&browser, 80, 24).0.join("\n");
-    assert!(ready.contains("⚬ root.name: hjkl"), "{ready}");
+    assert!(ready.contains("⚬ system.root.name: hjkl"), "{ready}");
     assert!(calls.lock().expect("submissions").is_empty());
 }
 
@@ -649,7 +649,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
         draft.key(Down.into());
     }
     let preview_rows = draft.lines(0, 80, &Default::default());
-    assert_eq!(preview_rows[1].to_string(), "  ⚬ root.name: U");
+    assert_eq!(preview_rows[1].to_string(), "  ⚬ system.root.name: U");
     assert!(preview_rows[2].to_string().contains("⚬ generated/child / "));
     assert_eq!(draft.focused_row(), 3);
     assert!(

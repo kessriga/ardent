@@ -34,7 +34,7 @@ impl Granted {
         requested: &str,
     ) -> io::Result<(usize, BTreeSet<String>)> {
         let original = &before.outline.nodes[self.target];
-        if self.edit.property == "root.name" {
+        if self.edit.property == "system.root.name" {
             let projected = before
                 .plugin
                 .property_edits(bytes, self.owner)
@@ -398,7 +398,7 @@ impl Project {
                     .map_err(io::Error::other)?;
                 let current = property_value(&rows, index, &target.row_name)
                     .or_else(|| {
-                        (target.row_name == "root.name")
+                        (target.row_name == "system.root.name")
                             .then(|| selected.outline.nodes[index].name())
                     })
                     .unwrap_or_default();
@@ -559,8 +559,9 @@ impl Selection {
             .plugin
             .source_properties(&self.bytes, &self.outline)
             .map_err(io::Error::other)?;
-        let current = property_value(&before, grant.target, &key)
-            .or_else(|| (key == "root.name").then(|| self.outline.nodes[grant.target].name()));
+        let current = property_value(&before, grant.target, &key).or_else(|| {
+            (key == "system.root.name").then(|| self.outline.nodes[grant.target].name())
+        });
         let checkbox =
             super::bundled_declaration(&self.plugin, &key, "markdown", "checkbox.checked");
         let matches = if checkbox {
@@ -591,7 +592,7 @@ impl Selection {
                     token,
                 )
         } else {
-            (key != "root.name" || replacement == value.as_bytes())
+            (key != "system.root.name" || replacement == value.as_bytes())
                 && matches_property_edit(
                     &self.bytes[range.clone()],
                     current,
@@ -618,7 +619,7 @@ impl Selection {
             .source_properties(&candidate, &outline)
             .map_err(io::Error::other)?;
         let written = property_value(&rows, index, &key)
-            .or_else(|| (key == "root.name").then(|| outline.nodes[index].name()));
+            .or_else(|| (key == "system.root.name").then(|| outline.nodes[index].name()));
         if written != Some(value)
             || (checkbox || self.definitions.boolean_marker(&key).is_some())
                 && !marker::declared_boolean(&rows, &key)
@@ -632,7 +633,7 @@ impl Selection {
         }
         let path = outline.nodes[index].path.clone();
         let original_path = &self.outline.nodes[grant.target].path;
-        let remapped = (key == "root.name" && *original_path != path)
+        let remapped = (key == "system.root.name" && *original_path != path)
             .then(|| (original_path.clone(), path.clone()))
             .into_iter()
             .collect();
@@ -695,7 +696,7 @@ pub(super) fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) 
 }
 
 fn changed_paths(outline: &Outline, path: &str, edit: &PropertyEdit) -> BTreeSet<String> {
-    if edit.property == "root.name" {
+    if edit.property == "system.root.name" {
         return outline
             .nodes
             .iter()

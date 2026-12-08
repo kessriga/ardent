@@ -131,7 +131,7 @@ fn delete_retires_declarations_and_rechecks_the_reviewed_inventory() -> Result<(
     let cfg: Value = yaml::read_project_record(&saved)?;
     let tags = &cfg["tag-definitions"];
     assert!(tags.get("issue").is_none());
-    assert_eq!(tags["bug"]["type"], "tag");
+    assert_eq!(tags["bug"]["type"], "system.tag");
     assert_eq!(tags["defect"]["type"], "bug");
     assert_eq!(
         tags["reviewer"]["fields"],
@@ -182,7 +182,7 @@ fn deletion_keeps_independent_paths_and_recreation_starts_empty() -> Result<(), 
 fn type_fallback_retires_unreachable_builtin_values_and_empty_markers() -> Result<(), Box<dyn Error>>
 {
     let dir = tempdir()?;
-    let config = "schema: 1\ntag-definitions:\n  base: {properties: {memo: string}}\n  setting: {type: property, tags: [base]}\n  option: {type: setting, fields: {property.inline: true}, owned-empty: [base.memo]}\n  choice: {type: setting, tags: [property, base], fields: {property.inline: true}, owned-empty: [base.memo]}\n";
+    let config = "schema: 1\ntag-definitions:\n  base: {properties: {memo: string}}\n  setting: {type: system.property, tags: [base]}\n  option: {type: setting, fields: {system.property.inline: true}, owned-empty: [base.memo]}\n  choice: {type: setting, tags: [system.property, base], fields: {system.property.inline: true}, owned-empty: [base.memo]}\n";
     fs::write(dir.path().join(FILE_NAME), config)?;
     let defs = Config::from_yaml(config)?.tag_definitions;
     let (count, rev) = preview(dir.path(), &defs, "setting")?;
@@ -191,10 +191,13 @@ fn type_fallback_retires_unreachable_builtin_values_and_empty_markers() -> Resul
     let text = fs::read_to_string(dir.path().join(FILE_NAME))?;
     let cfg: Value = yaml::read_project_record(&text)?;
     let tags = &cfg["tag-definitions"];
-    assert_eq!(tags["option"]["type"], "tag");
+    assert_eq!(tags["option"]["type"], "system.tag");
     assert_eq!(tags["option"]["fields"], json!({}));
     assert!(tags["option"].get("owned-empty").is_none());
-    assert_eq!(tags["choice"]["fields"], json!({"property.inline":true}));
+    assert_eq!(
+        tags["choice"]["fields"],
+        json!({"system.property.inline":true})
+    );
     assert_eq!(tags["choice"]["owned-empty"], json!(["base.memo"]));
     Ok(())
 }

@@ -25,17 +25,21 @@ impl Guest for Component {
         }
         let supplied: &[&str] = match child_type.as_str() {
             "markdown.heading" => &["markdown.heading.level"],
-            "markdown.checkbox" => &["root.name", "markdown.checkbox.checked"],
-            _ => &["root.name"],
+            "markdown.checkbox" => &["system.root.name", "markdown.checkbox.checked"],
+            _ => &["system.root.name"],
         };
         let mut nodes = vec![Node::new(".", &child_type, supplied)];
         let (owner, declaration) = match child_type.as_str() {
             "markdown.list" => {
-                nodes.push(Node::new("first-item", "markdown.item", &["root.name"]));
-                ("first-item", "node.content".into())
+                nodes.push(Node::new(
+                    "first-item",
+                    "markdown.item",
+                    &["system.root.name"],
+                ));
+                ("first-item", "system.node.content".into())
             }
-            "markdown.heading" => (".", "root.name".into()),
-            _ if input == "content" => (".", "node.content".into()),
+            "markdown.heading" => (".", "system.root.name".into()),
+            _ if input == "content" => (".", "system.node.content".into()),
             _ => (".", format!("{child_type}.{input}")),
         };
         Ok(Structure {

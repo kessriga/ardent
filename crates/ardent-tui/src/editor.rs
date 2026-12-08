@@ -534,7 +534,7 @@ impl Draft {
 impl PropertyCursor {
     pub(super) fn saving_name(&self) -> bool {
         self.draft.as_ref().is_some_and(|draft| {
-            draft.target.row_name == "root.name"
+            draft.target.row_name == "system.root.name"
                 && (draft.saving() || draft.target.kind == EditKind::RefreshSource)
         })
     }
@@ -665,7 +665,7 @@ impl Page {
                     | DeclarationField::TagShowWhenEmpty => "true",
                     DeclarationField::PropertyDescription | DeclarationField::TagDescription => {
                         operation.kind = EditKind::UnsetValue {
-                            declaration: "root.description".into(),
+                            declaration: "system.root.description".into(),
                             writer: Box::new(target.kind.clone()),
                         };
                         ""
@@ -752,14 +752,16 @@ impl Page {
     ) -> Option<(Cow<'a, str>, Option<ValueType>)> {
         let doc = &self.document;
         Some(match &target.kind {
-            EditKind::ActionEnabled { .. } => ("action.enabled".into(), Some(ValueType::Boolean)),
+            EditKind::ActionEnabled { .. } => {
+                ("system.action.enabled".into(), Some(ValueType::Boolean))
+            }
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 let key = match field {
-                    DeclarationField::PropertyRequired => "property.required",
-                    DeclarationField::PropertyInheritValue => "property.inherit-value",
-                    DeclarationField::PropertyInline => "property.inline",
+                    DeclarationField::PropertyRequired => "system.property.required",
+                    DeclarationField::PropertyInheritValue => "system.property.inherit-value",
+                    DeclarationField::PropertyInline => "system.property.inline",
                     DeclarationField::PropertyShowWhenEmpty
-                    | DeclarationField::TagShowWhenEmpty => "root.show-when-empty",
+                    | DeclarationField::TagShowWhenEmpty => "system.root.show-when-empty",
                     _ => return None,
                 };
                 (key.into(), Some(ValueType::Boolean))

@@ -17,6 +17,7 @@ use crate::sync::{self, Report, definition_edit, hash_part};
 use references::Edit;
 
 mod config;
+pub(crate) mod migration;
 mod references;
 
 fn stale() -> io::Error {

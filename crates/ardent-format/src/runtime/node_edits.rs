@@ -61,7 +61,7 @@ impl Runtime {
             let edit = NodeEditDeclaration {
                 action: match entry.operation {
                     GuestPrimaryAction::SetNameProperty => {
-                        PrimaryAction::SetProperty("root.name".into())
+                        PrimaryAction::SetProperty("system.root.name".into())
                     }
                     GuestPrimaryAction::EditContents => PrimaryAction::SetContents,
                 },

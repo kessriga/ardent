@@ -225,7 +225,7 @@ impl TagInput {
     fn choose_type(&mut self, name: String) -> io::Result<bool> {
         self.draft = TagDraft::new(name);
         self.draft.required_fields(&self.catalog.definitions)?;
-        self.field = Field::Type(tag_choices(&self.catalog, "tag"));
+        self.field = Field::Type(tag_choices(&self.catalog, "system.tag"));
         Ok(false)
     }
 

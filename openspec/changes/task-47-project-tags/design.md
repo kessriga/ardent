@@ -32,11 +32,11 @@ against the selected catalog row. A catalog command can later call the same entr
 
 ### Resolve a project tag through its chosen type
 
-Give the project tag definition in `ardent-core` a type ID that defaults to `tag`. Follow that edge and its contributing
-tags in the existing declaration traversal, including cycle checks across both kinds of edge. Keep type separate from
-additional tags so inspection can identify the chosen type and deletion can replace that edge. Accept resolved IDs in
-the assignment writer and list editor. Leave plugin ownership of values, source node identity and existing action
-permission checks in force.
+Give the project tag definition in `ardent-core` a type ID that defaults to `system.tag`. Follow that edge and its
+contributing tags in the existing declaration traversal, including cycle checks across both kinds of edge. Keep type
+separate from additional tags so inspection can identify the chosen type and deletion can replace that edge. Accept
+resolved IDs in the assignment writer and list editor. Leave plugin ownership of values, source node identity and
+existing action permission checks in force.
 
 A creation draft starts with the proposed name. Accepting or changing the type recomputes outstanding required fields
 using the chosen declaration chain, defaults and validators. Reuse the child draft's field interaction. Store values
@@ -74,9 +74,9 @@ through the deleted tag, so reusing the name cannot restore retired state. Prese
 
 Count affected places for the deletion preview. Count a stored entity or declaration once even when several of its
 fields change. Exclude the definition being deleted and purely inherited rows with no stored use. Remove direct uses and
-values owned by retired declarations. Replace only direct type references with `tag`. Rename remaps the same identities
-to the new ID. Check the complete affected set again at confirmation, including newly added uses. If it changed, show a
-fresh preview before publishing.
+values owned by retired declarations. Replace only direct type references with `system.tag`. Rename remaps the same
+identities to the new ID. Check the complete affected set again at confirmation, including newly added uses. If it
+changed, show a fresh preview before publishing.
 
 Reuse the locked, recoverable config and view write path used by `sync/views/choice_edit.rs`. Prepare and validate the
 complete edit before writing. Retain the recovery record through the last file replacement. A retry or interrupted sync
@@ -93,7 +93,8 @@ must preserve unrelated changes and converge on the reviewed edit.
 
 ## Migration Plan
 
-Read an omitted project tag type as `tag`. Write the chosen type in existing project configuration and keep node
-assignments in their anchored view entries. Existing projects require no bulk rewrite. A project that adopts explicit
-types or assignments to plugin tags should restore its previous configuration and affected view entries together before
-returning to an older binary.
+Read an omitted project tag type as `system.tag`. Write the chosen type in existing project configuration and keep node
+assignments in their anchored view entries. Reserve the `system` namespace in the host and plugin catalogs. After
+updating plugins, run `ardent migrate-system-tags` to rewrite the old IDs in project declarations and host-owned views
+under the project edit lock. Validate the candidate before publishing any file. Keep literal strings intact and report a
+collision before writing. Run `ardent sync` to refresh derived structures.

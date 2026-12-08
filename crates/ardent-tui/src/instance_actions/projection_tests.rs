@@ -111,10 +111,10 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
     assert_eq!(
         grants,
         [
-            Some(("root.name", vec!["root"])),
-            Some(("", vec!["tag"])),
-            Some(("subtree", vec!["node"])),
-            Some(("subtree", vec!["node"])),
+            Some(("system.root.name", vec!["system.root"])),
+            Some(("", vec!["system.tag"])),
+            Some(("subtree", vec!["system.node"])),
+            Some(("subtree", vec!["system.node"])),
             Some(("rust.fn.visibility", vec!["rust.base", "review"])),
             Some(("rust.fn.return-type", vec!["rust.base"])),
             Some(("rust.comment", vec!["review"])),

@@ -116,7 +116,7 @@ impl TagDefinitions {
                     }
                 } else if !is_format_reference(id, formats) {
                     return Err(format!(
-                        "{id}: property-overrides requires a format tag or node.content"
+                        "{id}: property-overrides requires a format tag or system.node.content"
                     ));
                 }
                 if let Some(name) = extension

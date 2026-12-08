@@ -604,7 +604,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &[
             "@set-property properties",
             "name: set-property",
-            "type: #action ",
+            "type: #system.action ",
             "arguments: [property, value]",
         ],
         &[],
@@ -775,9 +775,9 @@ fn declares_an_empty_property_on_one_function_and_reopens_it() -> io::Result<()>
         session.wait_for("fn parse properties")?;
         if first_open {
             session.keys(b"o")?;
-            session.wait_for("root.name")?;
+            session.wait_for("system.root.name")?;
             session.keys(b"review-note\r")?;
-            session.wait_for("property.value-type")?;
+            session.wait_for("system.property.value-type")?;
             session.keys(b"\r")?;
             session.wait_for("Unrestricted")?;
             session.keys(b"\r")?;
@@ -1072,7 +1072,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     let fields = &saved.entries[0].fields;
     for (key, value) in [
         (
-            "root.description",
+            "system.root.description",
             FieldValue::Text("Sensor reading".into()),
         ),
         ("issue.priority", FieldValue::Integer(3)),
@@ -1095,7 +1095,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
     )?;
     let view = reopened.wait_screen(
         &["▸ actions:", "delete-node", "▸ children:", "┄ #review"],
-        &["┄ #root", "Loading…"],
+        &["┄ #system.root", "Loading…"],
     )?;
     let sections = view
         .lines()
@@ -1233,7 +1233,7 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     open_generic_params_default(&mut session)?;
     session.wait_for("> ⚬ show-when-empty: false")?;
     session.keys(b"p")?;
-    session.wait_for("⁘root.show-when-empty properties")?;
+    session.wait_for("⁘system.root.show-when-empty properties")?;
     session.keys(b"\x1b")?;
     session.wait_for("> ⚬ show-when-empty: false")?;
     session.keys(b"e\x1b[B\r")?;
@@ -1254,7 +1254,7 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     reopened.keys(b"jjl")?;
     reopened.wait_screen(&["fn second", "generic-params"], &["properties ─"])?;
     let config = root.join(".ardent/config.yaml");
-    assert!(fs::read_to_string(&config)?.contains("root.show-when-empty: true"));
+    assert!(fs::read_to_string(&config)?.contains("system.root.show-when-empty: true"));
     open_generic_params_default(&mut reopened)?;
     reopened.wait_for("> ⚬ show-when-empty: true")?;
     reopened.keys(b"e\x1b[B\r")?;
@@ -1268,7 +1268,7 @@ fn edits_a_child_default_in_the_rust_tag_catalog() -> io::Result<()> {
     reopened.wait_restored()?;
     assert!(reopened.child.wait()?.success());
     assert_eq!(fs::read_to_string(path)?, source);
-    assert!(!fs::read_to_string(config)?.contains("root.show-when-empty:"));
+    assert!(!fs::read_to_string(config)?.contains("system.root.show-when-empty:"));
     Ok(())
 }
 
@@ -2264,7 +2264,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     session.keys(b"p")?;
     session.wait_screen(
         &[
-            "type: #property",
+            "type: #system.property",
             "description: Priority of the review.",
             "value-type: Integer",
             "inline: true",

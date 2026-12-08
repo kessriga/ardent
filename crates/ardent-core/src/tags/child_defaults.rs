@@ -112,8 +112,8 @@ impl TagDefinitions {
 
     fn child_default_kind(&self, key: &str) -> Option<ValueType> {
         match key {
-            "root.description" => Some(ValueType::String),
-            "root.show-when-empty" | "tag.final" => Some(ValueType::Boolean),
+            "system.root.description" => Some(ValueType::String),
+            "system.root.show-when-empty" | "system.tag.final" => Some(ValueType::Boolean),
             _ => self
                 .project_property_source(key)
                 .map(|(_, m)| m.settings().0),
@@ -314,7 +314,7 @@ impl TagDefinitions {
                             .get(&key)
                             .and_then(|v| kind.display_child_default(v))
                             .or_else(|| {
-                                (key == "root.show-when-empty")
+                                (key == "system.root.show-when-empty")
                                     .then(|| self.show_when_empty(child_type).to_string())
                             }),
                         local: local.and_then(|v| kind.display_child_default(&v.value())),

@@ -106,8 +106,8 @@ impl<'a> Row<'a> {
         let identity = doc.declarations.get(&(node, index));
         let declaration = identity.map(|id| doc.declaration_for_row(id).to_owned());
         let contents = match declaration.as_deref() {
-            Some("root.type") => Contents::Tag(field.value.clone()),
-            Some("root.tags") => Contents::List(
+            Some("system.root.type") => Contents::Tag(field.value.clone()),
+            Some("system.root.tags") => Contents::List(
                 Items::Tags,
                 doc.tags.get(&node).into_iter().flatten().cloned().collect(),
             ),
@@ -222,7 +222,7 @@ impl Row<'_> {
             _ if self.section.is_none()
                 && (self.declaration.is_some() || !self.property.name.is_empty()) =>
             {
-                Some("property")
+                Some("system.property")
             }
             _ => None,
         }
@@ -248,7 +248,7 @@ impl Row<'_> {
             _ => return None,
         };
         fields.iter().find_map(|(_, property, key, _)| {
-            (key.as_deref() == Some("root.description")).then_some(property.value.as_str())
+            (key.as_deref() == Some("system.root.description")).then_some(property.value.as_str())
         })
     }
 
@@ -298,7 +298,7 @@ impl Row<'_> {
             plugin: String::new(),
             entry: String::new(),
             field: key.clone(),
-            row_name: "action.enabled".into(),
+            row_name: "system.action.enabled".into(),
             original: self.property.value.clone(),
         })
     }
@@ -452,7 +452,8 @@ impl Row<'_> {
     }
 
     pub(crate) fn list_preview(&self) -> Option<String> {
-        if self.property.name.is_empty() || self.declaration.as_deref() == Some("root.tags") {
+        if self.property.name.is_empty() || self.declaration.as_deref() == Some("system.root.tags")
+        {
             return None;
         }
         let items = match &self.contents {
@@ -904,7 +905,7 @@ impl<'a> Projection<'a, '_> {
         let tags = fields
             .iter()
             .find_map(|f| match (&f.3, f.2.as_deref()) {
-                (Contents::List(_, ids), Some("root.tags")) => Some(ids.as_slice()),
+                (Contents::List(_, ids), Some("system.root.tags")) => Some(ids.as_slice()),
                 _ => None,
             })
             .unwrap_or_default();
@@ -1052,7 +1053,7 @@ pub(super) type Field = (String, Property, Option<String>, Contents);
 fn field_type(fields: &[Field]) -> Option<&str> {
     fields
         .iter()
-        .find(|field| field.2.as_deref() == Some("root.type"))
+        .find(|field| field.2.as_deref() == Some("system.root.type"))
         .map(|field| field.1.value.as_str())
 }
 
@@ -1091,48 +1092,54 @@ pub(super) fn property_fields(
         .description
         .or_else(|| editable.then(String::new));
     let bindings = [
-        ("root.description", description),
+        ("system.root.description", description),
         (
-            "property.value-type",
+            "system.property.value-type",
             Some(definition.value_type.to_string()),
         ),
-        ("property.inline", Some(definition.inline.to_string())),
         (
-            "property.inherit-value",
+            "system.property.inline",
+            Some(definition.inline.to_string()),
+        ),
+        (
+            "system.property.inherit-value",
             Some(definition.inherit_value.to_string()),
         ),
-        ("property.required", Some(definition.required.to_string())),
         (
-            "property.target-tag",
+            "system.property.required",
+            Some(definition.required.to_string()),
+        ),
+        (
+            "system.property.target-tag",
             definition.target_tag.or_else(|| {
                 (editable && kind == Some(tags::ValueType::Reference)).then(String::new)
             }),
         ),
         (
-            "property.allowed-values",
+            "system.property.allowed-values",
             Some(match allowed.as_deref() {
                 None | Some([]) => "[]".into(),
                 Some(values) => values.join(", "),
             }),
         ),
         (
-            "root.show-when-empty",
+            "system.root.show-when-empty",
             Some(
                 definition
                     .show_when_empty
-                    .unwrap_or_else(|| definitions.show_when_empty("property"))
+                    .unwrap_or_else(|| definitions.show_when_empty("system.property"))
                     .to_string(),
             ),
         ),
         (
-            "root.name",
+            "system.root.name",
             Some(owner.rsplit('.').next().unwrap_or(owner).to_owned()),
         ),
     ]
     .into_iter()
     .filter_map(|(key, value)| {
         let field = property(key, value?);
-        let contents = if key == "property.allowed-values"
+        let contents = if key == "system.property.allowed-values"
             && (editable
                 || (kind.is_some() && allowed.as_ref().is_some_and(|items| !items.is_empty())))
         {
@@ -1141,7 +1148,7 @@ pub(super) fn property_fields(
                 kind.unwrap_or(tags::ValueType::String),
                 allowed.clone().unwrap_or_default(),
             )
-        } else if key == "property.value-type"
+        } else if key == "system.property.value-type"
             && let Some(declared) = declared
         {
             type_contents(declared, editable.then_some(owner))
@@ -1151,29 +1158,29 @@ pub(super) fn property_fields(
         Some((key.into(), field, Some(key.into()), contents))
     })
     .collect();
-    instance_fields(definitions, "property", bindings)
+    instance_fields(definitions, "system.property", bindings)
 }
 
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
-        Some("root.name") => Contents::PropertyName(owner.into()),
-        Some("root.type") => Contents::Tag(field.value.clone()),
-        Some("root.show-when-empty") => {
+        Some("system.root.name") => Contents::PropertyName(owner.into()),
+        Some("system.root.type") => Contents::Tag(field.value.clone()),
+        Some("system.root.show-when-empty") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
         }
-        Some("property.inline") => {
+        Some("system.property.inline") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyInline)
         }
-        Some("property.inherit-value") => {
+        Some("system.property.inherit-value") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyInheritValue)
         }
-        Some("property.required") => {
+        Some("system.property.required") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyRequired)
         }
-        Some("property.target-tag") => {
+        Some("system.property.target-tag") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyTargetTag)
         }
-        Some("root.description") => {
+        Some("system.root.description") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDescription)
         }
         _ => Contents::Scalar,
@@ -1187,13 +1194,13 @@ fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<F
     let Some(child_type) = definitions.declared_child_type(owner, child) else {
         return Vec::new();
     };
-    let mut keys = vec![String::from("root.type")];
+    let mut keys = vec![String::from("system.root.type")];
     keys.extend(fields.iter().map(|field| field.key.clone()));
     let labels = tags::distinct_labels(&keys);
     let mut defaults = vec![(
-        "root.type".into(),
-        property(labels["root.type"], child_type.into()),
-        Some("root.type".into()),
+        "system.root.type".into(),
+        property(labels["system.root.type"], child_type.into()),
+        Some("system.root.type".into()),
         Contents::Tag(child_type.into()),
     )];
     for field in fields {
@@ -1267,23 +1274,25 @@ fn entity_fields(
         // An absent allowed-values constraint permits any value of the argument's type.
         if matches!(
             key.as_str(),
-            "argument.allowed-values" | "property.allowed-values" | "property.target-tag"
+            "system.argument.allowed-values"
+                | "system.property.allowed-values"
+                | "system.property.target-tag"
         ) {
             continue;
         }
         let (value, contents) = match key.as_str() {
-            "root.type" => {
+            "system.root.type" => {
                 let Some(id) = type_tag else { continue };
                 (id.to_owned(), Contents::Tag(id.to_owned()))
             }
-            "root.tags" => (
+            "system.root.tags" => (
                 tags.iter()
                     .map(|id| format!("#{id}"))
                     .collect::<Vec<_>>()
                     .join(" "),
                 Contents::List(Items::Tags, tags.to_vec()),
             ),
-            "tag.actions" if let Some(owner) = type_tag => {
+            "system.tag.actions" if let Some(owner) = type_tag => {
                 (String::new(), Contents::InheritedActions(owner.to_owned()))
             }
             _ => {
@@ -1354,7 +1363,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         add(
             "description",
             description,
-            Some("root.description"),
+            Some("system.root.description"),
             Contents::Definition(owner.into(), DeclarationField::TagDescription),
         );
     }
@@ -1365,7 +1374,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             .map(|id| format!("#{id}"))
             .collect::<Vec<_>>()
             .join(" "),
-        Some("root.tags"),
+        Some("system.root.tags"),
         Contents::List(
             Items::DeclaredTags(
                 owner.into(),
@@ -1387,41 +1396,41 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             meta.color
                 .map(|color| color.to_string())
                 .unwrap_or_default(),
-            Some("tag.color"),
+            Some("system.tag.color"),
             Contents::Definition(owner.into(), DeclarationField::TagColor),
         );
     }
     add(
         "final",
         meta.is_final.to_string(),
-        Some("tag.final"),
+        Some("system.tag.final"),
         Contents::Scalar,
     );
     add(
         "show-when-empty",
         meta.show_when_empty.to_string(),
-        Some("root.show-when-empty"),
+        Some("system.root.show-when-empty"),
         Contents::Definition(owner.into(), DeclarationField::TagShowWhenEmpty),
     );
     add(
         "children",
         meta.children.join(", "),
-        Some("tag.children"),
+        Some("system.tag.children"),
         Contents::List(Items::Children(owner.into()), meta.children),
     );
     let keys = meta.properties;
     let (summary, contents) = declared_actions(owner, &meta.actions, definitions);
-    add("actions", summary, Some("tag.actions"), contents);
+    add("actions", summary, Some("system.tag.actions"), contents);
     add(
         "edit-action",
         edit_label,
-        Some("node.edit-action"),
+        Some("system.node.edit-action"),
         Contents::Scalar,
     );
     add(
         "name",
         owner.to_owned(),
-        Some("root.name"),
+        Some("system.root.name"),
         Contents::Scalar,
     );
     entity_fields(type_tag.as_deref(), &tag_ids, &keys, fields, |key| {

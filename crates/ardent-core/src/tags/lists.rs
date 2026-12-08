@@ -138,9 +138,9 @@ mod tests {
         let samples = [
             (
                 ValueType::ActionList,
-                r#"["@set-property root.name","@delete-node"]"#,
+                r#"["@set-property system.root.name","@delete-node"]"#,
                 FieldValue::Texts(vec![
-                    "@set-property root.name".into(),
+                    "@set-property system.root.name".into(),
                     "@delete-node".into(),
                 ]),
             ),

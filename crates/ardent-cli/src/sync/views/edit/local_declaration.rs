@@ -41,7 +41,7 @@ pub(super) fn replace(
     let mut updated = current.clone();
     if let Some(key) = target.kind.unset_declaration() {
         if *field != DeclarationField::PropertyDescription
-            || key != "root.description"
+            || key != "system.root.description"
             || !draft.is_empty()
         {
             return Err(stale());

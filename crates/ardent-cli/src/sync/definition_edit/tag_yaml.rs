@@ -5,7 +5,7 @@ use ardent_core::yaml;
 use serde_json::{Map, Value};
 use yaml_edit::{Document, Mapping, YamlFile, YamlValue};
 
-use super::{mapping_at, member_order};
+use super::{local_mapping, mapping_at, member_order};
 use crate::config_edit;
 
 fn invalid() -> io::Error {
@@ -29,21 +29,20 @@ fn materialize_merge(mapping: &Mapping, original: &YamlValue) -> io::Result<()> 
     Ok(())
 }
 
-fn patch_map(
+pub(in crate::sync) fn patch_map(
     doc: &Document,
-    path: &mut Vec<String>,
+    mapping: &Mapping,
+    original: &YamlValue,
     before: &Map<String, Value>,
     after: &Map<String, Value>,
 ) -> io::Result<()> {
-    let (section, rest) = path.split_first().ok_or_else(invalid)?;
-    let (mapping, original) = mapping_at(doc, section, rest.iter().map(String::as_str))?;
     for (key, previous) in before {
         if after.get(key) == Some(previous) {
             continue;
         }
         let Some(next) = after.get(key) else {
-            materialize_merge(&mapping, &original)?;
-            config_edit::detach_aliases(doc, &mapping, key, || {
+            materialize_merge(mapping, original)?;
+            config_edit::detach_aliases(doc, mapping, key, || {
                 yaml_value(previous).map_err(|e| e.to_string())
             })
             .map_err(io::Error::other)?;
@@ -51,11 +50,14 @@ fn patch_map(
             continue;
         };
         if let (Some(a), Some(b)) = (previous.as_object(), next.as_object()) {
-            path.push(key.clone());
-            patch_map(doc, path, a, b)?;
-            path.pop();
+            let child = original
+                .as_mapping()
+                .and_then(|values| values.get(key))
+                .ok_or_else(invalid)?;
+            let local = local_mapping(doc, mapping, key, child)?;
+            patch_map(doc, &local, child, a, b)?;
         } else {
-            config_edit::detach_aliases(doc, &mapping, key, || {
+            config_edit::detach_aliases(doc, mapping, key, || {
                 yaml_value(previous).map_err(|e| e.to_string())
             })
             .map_err(io::Error::other)?;
@@ -103,7 +105,8 @@ pub(in crate::sync) fn render(
             before.insert(new.into(), tag);
         }
         if *before != *after {
-            patch_map(&doc, &mut vec![section.to_string()], before, after)?;
+            let (mapping, original) = mapping_at(&doc, section, [])?;
+            patch_map(&doc, &mapping, &original, before, after)?;
         }
     }
     member_order::restore(&doc, &order)?;

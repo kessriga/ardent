@@ -55,7 +55,7 @@ pub(super) fn edit(
         return Err(stale());
     }
     if let Some(key) = target.kind.unset_declaration() {
-        if key != "root.description" || !draft.is_empty() {
+        if key != "system.root.description" || !draft.is_empty() {
             return Err(stale());
         }
         definitions

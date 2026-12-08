@@ -117,9 +117,9 @@ fn apply_to_entry(
         EditKind::AssignedTags { tags, .. } => {
             if tags.is_empty() || target.kind.unset_declaration().is_some() {
                 entry.fields.shift_remove("tags");
-                entry.owned_empty.insert("root.tags".into());
+                entry.owned_empty.insert("system.root.tags".into());
             } else {
-                entry.owned_empty.remove("root.tags");
+                entry.owned_empty.remove("system.root.tags");
                 entry
                     .fields
                     .insert("tags".into(), FieldValue::Texts(tags.clone()));
@@ -247,7 +247,7 @@ pub(super) fn validate(
             None => &[],
             _ => return Err(stale()),
         };
-        if target.field != "root.tags"
+        if target.field != "system.root.tags"
             || saved != original
             || tags.iter().collect::<std::collections::BTreeSet<_>>().len() != tags.len()
         {
@@ -278,7 +278,7 @@ pub(super) fn validate(
     }
     let current = if local.is_some_and(|entry| entry.owned_empty.contains(&target.field)) {
         String::new()
-    } else if target.field == "root.show-when-empty" {
+    } else if target.field == "system.root.show-when-empty" {
         defaults.show_when_empty(node, type_tag).to_string()
     } else {
         defaults
@@ -370,15 +370,19 @@ fn validate_declaration_owner(
             target.node, target.field
         )));
     }
-    let local_final = local.and_then(|entry| entry.fields.get("tag.final"));
+    let local_final = local.and_then(|entry| entry.fields.get("system.tag.final"));
     let is_final = match local_final {
         Some(FieldValue::Flag(flag)) => *flag,
         Some(_) => return Err(stale()),
         None => {
             defaults
-                .value(node, "tag.final")
+                .value(node, "system.tag.final")
                 .map(str::to_owned)
-                .or_else(|| defaults.schema.prototype_value(type_tag, &[], "tag.final"))
+                .or_else(|| {
+                    defaults
+                        .schema
+                        .prototype_value(type_tag, &[], "system.tag.final")
+                })
                 .as_deref()
                 == Some("true")
         }

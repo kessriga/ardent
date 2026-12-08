@@ -273,7 +273,7 @@ mod tests {
         let declarations = [
             declaration("section", &[]),
             declaration("paragraph", &[]),
-            declaration("shared", &["#tag"]),
+            declaration("shared", &["#system.tag"]),
         ];
         let registry = Registry::new(&declarations)?;
         for child_types in [

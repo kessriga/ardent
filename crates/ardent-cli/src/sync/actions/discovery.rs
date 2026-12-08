@@ -4,7 +4,7 @@ use std::io;
 use std::path::PathBuf;
 
 use ardent_core::actions::DraftProperty;
-use ardent_core::config::ComputedRules;
+use ardent_core::config::{ComputedRules, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::tags::{PropertyChoice, PropertyDefinition, TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, InstalledPackages};
@@ -94,10 +94,19 @@ struct CatalogInputs {
 
 fn catalog_inputs(project: &Project, active: &dyn Fn() -> bool) -> io::Result<CatalogInputs> {
     let root = project.root.as_path();
+    let config = settings::load(root, xdg::config_dir().as_deref(), settings::Read::Browse)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    inputs_with_config(project, active, config)
+}
+
+fn inputs_with_config(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+    config: Config,
+) -> io::Result<CatalogInputs> {
+    let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
     let user = xdg::config_dir();
-    let config = settings::load(root, user.as_deref(), settings::Read::Browse)
-        .map_err(|error| io::Error::other(error.to_string()))?;
     let cache = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
     let packages = InstalledPackages::for_sync(&dir, user.as_deref(), cache.as_deref())
         .map_err(io::Error::other)?;
@@ -156,6 +165,15 @@ pub(in crate::sync) fn full_catalog(
     active: &dyn Fn() -> bool,
 ) -> io::Result<Report> {
     resolve_catalog(project, active, catalog_inputs(project, active)?)
+}
+
+/// Resolve plugin declarations while migrating the on-disk project configuration.
+pub(in crate::sync) fn migration_catalog(
+    project: &Project,
+    config: Config,
+) -> io::Result<TagDefinitions> {
+    let inputs = inputs_with_config(project, &|| true, config)?;
+    Ok(resolve_catalog(project, &|| true, inputs)?.tag_definitions)
 }
 
 pub(in crate::sync) fn full_property_catalog(

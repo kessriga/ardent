@@ -27,12 +27,14 @@ pub(super) fn hidden_empty_nodes(
         for (&(_, row), key) in authored.range((index, 0)..=(index, usize::MAX)) {
             let value = properties.get(&index).and_then(|rows| rows.get(row));
             match key.as_str() {
-                "root.show-when-empty" => {
+                "system.root.show-when-empty" => {
                     if let Some(value) = value.and_then(|row| row.value.parse::<bool>().ok()) {
                         show_empty = value;
                     }
                 }
-                "root.tags" => has_authored_data |= value.is_some_and(|row| !row.value.is_empty()),
+                "system.root.tags" => {
+                    has_authored_data |= value.is_some_and(|row| !row.value.is_empty())
+                }
                 _ => has_authored_data = true,
             }
         }
@@ -88,7 +90,7 @@ pub(super) fn finish(
         let type_tag = if schema.contains_tag(&item.type_tag) {
             &item.type_tag
         } else {
-            "root"
+            "system.root"
         };
         let assigned: Vec<_> = tag_rows
             .labels
@@ -135,7 +137,7 @@ pub(super) fn finish(
         for key in tag_rows.members.get(&node).into_iter().flatten() {
             include(key);
         }
-        declarations.insert((node, rows.len()), "root.type".into());
+        declarations.insert((node, rows.len()), "system.root.type".into());
         rows.push(Property {
             name: "type".into(),
             value: item.type_tag.clone(),
@@ -144,15 +146,15 @@ pub(super) fn finish(
 
         let has_visibility = declarations
             .range((node, 0)..=(node, usize::MAX))
-            .any(|(_, key)| key == "root.show-when-empty");
+            .any(|(_, key)| key == "system.root.show-when-empty");
         if !has_visibility {
-            declarations.insert((node, rows.len()), "root.show-when-empty".into());
+            declarations.insert((node, rows.len()), "system.root.show-when-empty".into());
             rows.push(Property {
                 name: "show-when-empty".into(),
                 value: if tag_rows
                     .owned_empty
                     .get(&node)
-                    .is_some_and(|keys| keys.contains("root.show-when-empty"))
+                    .is_some_and(|keys| keys.contains("system.root.show-when-empty"))
                 {
                     String::new()
                 } else {
@@ -174,7 +176,8 @@ pub(super) fn finish(
         }
         // The inspector resolves actions and fixed children for each contributing tag.
         for key in order.keys().filter(|key| {
-            !matches!(key.as_str(), "tag.actions" | "tag.children") && !present.contains(*key)
+            !matches!(key.as_str(), "system.tag.actions" | "system.tag.children")
+                && !present.contains(*key)
         }) {
             let Some(definition) = definition_for(key) else {
                 continue;
@@ -193,7 +196,7 @@ pub(super) fn finish(
                 || view.unset.owns_empty(node, key)
             {
                 None
-            } else if key == "root.name" {
+            } else if key == "system.root.name" {
                 Some(item.name().to_owned())
             } else {
                 defaults.value(node, key).map(str::to_owned).or_else(|| {
@@ -258,7 +261,7 @@ pub(super) fn finish(
             let position = (node, rows.len());
             if let Some(key) = key {
                 let declaration = declared(&key);
-                if declaration == "root.tags"
+                if declaration == "system.root.tags"
                     && let Some(entry) = tag_rows.writable_entries.get(&node)
                 {
                     let tags = tag_rows.authored.get(&node).cloned().unwrap_or_default();
@@ -275,8 +278,8 @@ pub(super) fn finish(
                             node: item.path.clone(),
                             plugin: tags::TAG_VIEW.into(),
                             entry: entry.clone(),
-                            field: "root.tags".into(),
-                            row_name: "root.tags".into(),
+                            field: "system.root.tags".into(),
+                            row_name: "system.root.tags".into(),
                             original: row.value.clone(),
                         },
                     );
@@ -398,7 +401,7 @@ mod tests {
             "
 schema: 1
 tag-extensions:
-  property: {show-when-empty: false}
+  system.property: {show-when-empty: false}
 tag-definitions:
   review:
     color: '#888888'
@@ -429,7 +432,7 @@ tag-definitions:
             "@self.last",
         ];
         let supplied = [
-            ("root.tags", ""),
+            ("system.root.tags", ""),
             ("review.note", ""),
             ("review.done", "false"),
             ("review.count", "0"),

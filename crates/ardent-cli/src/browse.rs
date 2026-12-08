@@ -486,7 +486,7 @@ mod tests {
                     .expect("inherited checkbox declaration");
                 properties[row].value.clone()
             };
-            assert_eq!(declared_value("tag.final"), "false");
+            assert_eq!(declared_value("system.tag.final"), "false");
             declared_value("markdown.checkbox.checked")
         };
         assert_eq!(checkbox(&first), "false");
@@ -636,8 +636,8 @@ tag-extensions:
         let sidecar = "views/sample.demo/@tags.yaml";
         for _ in 0..2 {
             let doc = reload()?;
-            assert_eq!(row(&doc, 0, "root.tags"), "#layout");
-            assert_eq!(row(&doc, 1, "root.tags"), "#review");
+            assert_eq!(row(&doc, 0, "system.root.tags"), "#layout");
+            assert_eq!(row(&doc, 1, "system.root.tags"), "#review");
             assert_eq!(row(&doc, 1, "review.priority"), "2");
             assert_eq!(doc.tags[&1][0], "review");
             assert!(doc.hidden_empty_nodes.contains(&1));
@@ -649,7 +649,7 @@ tag-extensions:
         );
         layout::write_atomic(&dir, sidecar, stored.as_bytes())?;
         let doc = reload()?;
-        assert_eq!(row(&doc, 1, "root.tags"), "#optional #review");
+        assert_eq!(row(&doc, 1, "system.root.tags"), "#optional #review");
         assert_eq!(doc.tags[&1].len(), 2);
         assert!(!doc.hidden_empty_nodes.contains(&1));
         assert_eq!(fs::read_to_string(dir.join(sidecar))?, stored);

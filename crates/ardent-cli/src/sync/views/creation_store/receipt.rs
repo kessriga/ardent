@@ -187,7 +187,10 @@ impl Receipt {
                 || !owners.insert(&entry.anchor.link.path)
                 || entry.fields.keys().any(|key| {
                     !key.contains('.')
-                        || matches!(key.as_str(), "root.name" | "root.tags" | "root.type")
+                        || matches!(
+                            key.as_str(),
+                            "system.root.name" | "system.root.tags" | "system.root.type"
+                        )
                 })
             {
                 return Err(io::Error::other(

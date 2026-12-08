@@ -4,12 +4,12 @@ pub use exports::ardent::format::node_tags::{
 };
 
 pub fn declaration(name: &str, members: &[(&str, ValueType, bool)]) -> Declaration {
-    declare(name, "#node", members)
+    declare(name, "#system.node", members)
 }
 
 /// Declare a reusable tag that contributes members without representing a source node.
 pub fn mixin(name: &str, members: &[(&str, ValueType, bool)]) -> Declaration {
-    declare(name, "#tag", members)
+    declare(name, "#system.tag", members)
 }
 
 fn declare(name: &str, prototype: &str, members: &[(&str, ValueType, bool)]) -> Declaration {

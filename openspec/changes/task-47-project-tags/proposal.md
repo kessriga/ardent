@@ -9,8 +9,8 @@ defining a tag requires editing project configuration, and the hosted agent cann
 
 - Open a tag outline with temporary shortcut `T`. Group every known tag by source and use the outline’s existing
   navigation, property viewer and editing commands.
-- Use `t` on a node to assign an existing tag or create and assign one inline. A new tag starts with type `#tag`. Any
-  existing tag can serve as its type and supply required properties.
+- Use `t` on a node to assign an existing tag or create and assign one inline. A new tag starts with type `#system.tag`.
+  Any existing tag can serve as its type and supply required properties.
 - Allow project tag renames and confirmed deletions. Show the use count before deletion, repair direct type references
   and retire saved values owned by the deleted tag.
 - Open Add Property with an empty name field and offer independent copies of declarations across the project, including
@@ -18,6 +18,10 @@ defining a tag requires editing project configuration, and the hosted agent cann
 - Give the hosted agent the same project tag creation and validation through its reviewed plan.
 - **BREAKING** In dropdowns, plain `j` and `k` enter text. Ctrl+j/Ctrl+k and Down/Up select prefix matches. Show full
   tag names and default to seven visible suggestions.
+
+- **BREAKING** Qualify the six built-in tags and their properties with `system.`. Migrate stored references so projects
+  can reuse the short names.
+- Append contributing prototypes from a tag definition's property viewer.
 
 ## Capabilities
 

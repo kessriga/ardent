@@ -213,7 +213,7 @@ impl Page {
             return true;
         };
         let key = self.document.declaration_for_row(key);
-        if key == "node.content"
+        if key == "system.node.content"
             && let Some(show) = self
                 .document
                 .tag_definitions
@@ -225,7 +225,11 @@ impl Page {
             .property_definitions
             .get(key)
             .and_then(|definition| definition.show_when_empty)
-            .unwrap_or_else(|| self.document.tag_definitions.show_when_empty("property"))
+            .unwrap_or_else(|| {
+                self.document
+                    .tag_definitions
+                    .show_when_empty("system.property")
+            })
     }
 
     fn property_rows(

@@ -208,12 +208,12 @@ impl TagRows {
             let rows = Arc::make_mut(properties).entry(node).or_default();
             let existing = declarations
                 .range((node, 0)..=(node, usize::MAX))
-                .find(|(_, key)| *key == "root.tags")
+                .find(|(_, key)| *key == "system.root.tags")
                 .map(|(&(_, row), _)| row);
             if let Some(row) = existing {
                 rows[row].value = value;
             } else {
-                declarations.insert((node, rows.len()), "root.tags".into());
+                declarations.insert((node, rows.len()), "system.root.tags".into());
                 rows.push(Property {
                     name: "tags".into(),
                     value,
@@ -276,7 +276,7 @@ pub(crate) fn tag_properties(
         };
         let rows = Arc::make_mut(properties).entry(node).or_default();
         if entry.fields.contains_key("tags") {
-            declarations.insert((node, rows.len()), "root.tags".into());
+            declarations.insert((node, rows.len()), "system.root.tags".into());
             let value = assignment
                 .tags
                 .iter()

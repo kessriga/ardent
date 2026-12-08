@@ -79,7 +79,7 @@ impl TagDefinitions {
                         (section, member.local_declaration_value(field))
                     } else {
                         let (owner, name) = key.rsplit_once('.')?;
-                        if key != "node.content" {
+                        if key != "system.node.content" {
                             self.formats.get(owner)?.properties.get(name)?;
                         }
                         let setting = self
@@ -96,7 +96,7 @@ impl TagDefinitions {
                     value: self
                         .property_definition(key)?
                         .show_when_empty
-                        .unwrap_or_else(|| self.show_when_empty("property"))
+                        .unwrap_or_else(|| self.show_when_empty("system.property"))
                         .to_string(),
                     local,
                 });

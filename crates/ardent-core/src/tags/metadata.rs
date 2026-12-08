@@ -82,18 +82,21 @@ impl TagDefinitions {
             return builtins::default_value(key).map(str::to_owned);
         }
         match key {
-            "node.edit-action" => self
-                .edit_action_from(type_tag, tags)
-                .map(|(_, edit)| match edit.action {
-                    PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
-                    PrimaryAction::SetContents => "@set-contents".into(),
-                }),
-            "root.show-when-empty" => Some(self.visibility_from(type_tag, tags).value.to_string()),
+            "system.node.edit-action" => {
+                self.edit_action_from(type_tag, tags)
+                    .map(|(_, edit)| match edit.action {
+                        PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
+                        PrimaryAction::SetContents => "@set-contents".into(),
+                    })
+            }
+            "system.root.show-when-empty" => {
+                Some(self.visibility_from(type_tag, tags).value.to_string())
+            }
             _ => {
                 let Some(value) = self.prototype_field_value(type_tag, tags, key) else {
                     return builtins::default_value(key).map(str::to_owned);
                 };
-                if key == "tag.color" {
+                if key == "system.tag.color" {
                     return ValueType::String.display(&value);
                 }
                 definition.kind()?.display(&value)
@@ -118,7 +121,7 @@ impl TagDefinitions {
                 .into_iter()
                 .chain(tags.iter().map(String::as_str)),
             |owner| {
-                if key == "tag.color" {
+                if key == "system.tag.color" {
                     if let Some(tag) = self.custom.get(owner) {
                         inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
                     }
@@ -233,7 +236,7 @@ impl TagDefinitions {
                     action = Some((
                         NODE,
                         NodeEditDeclaration {
-                            action: PrimaryAction::SetProperty("root.name".into()),
+                            action: PrimaryAction::SetProperty("system.root.name".into()),
                             editor: ArgumentEditor::SingleLine,
                         },
                     ));

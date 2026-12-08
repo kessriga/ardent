@@ -5,7 +5,7 @@
 ### Requirement: Custom tag declarations and stored values
 
 A project tag definition SHALL accept a `type` tag ID, an optional six-digit `#RRGGBB` color and named, typed members.
-Omitting `type` SHALL select `tag`. It MAY list contributing prototypes in `tags`. Entries SHALL store tag IDs in
+Omitting `type` SHALL select `system.tag`. It MAY list contributing prototypes in `tags`. Entries SHALL store tag IDs in
 `fields.tags` and values under declaration-qualified keys in `fields`. Ardent SHALL validate references and value types
 and preserve invalid data for correction.
 
@@ -36,7 +36,7 @@ and preserve invalid data for correction.
 - **WHEN** a project uses the earlier `type` and `visible` member keys
 - **THEN** Ardent reads them as `value-type` and `inline`
 - **AND** tag and member descriptions live with their declarations, while an authored node description lives in its
-  per-source entry as `root.description`
+  per-source entry as `system.root.description`
 
 #### Scenario: An obsolete base key is present
 
@@ -54,7 +54,7 @@ and preserve invalid data for correction.
 - **GIVEN** project configuration declares `issue` without `type`
 - **WHEN** a reader creates `bug` with type `#issue`, syncs and reopens the project
 - **THEN** the definition of `bug` records `type: issue`, its inspector shows `#issue`, and the older declaration still
-  resolves to `#tag`
+  resolves to `#system.tag`
 - **AND** omitting a color permits the ordinary uncolored presentation
 
 #### Scenario: Store a copy of a built-in declaration
@@ -78,6 +78,6 @@ declared type.
 
 #### Scenario: Copy an action list
 
-- **WHEN** a reader copies `tag.actions` onto a node and saves action references on that copy
+- **WHEN** a reader copies `system.tag.actions` onto a node and saves action references on that copy
 - **THEN** reopening restores its List<Action> declaration and the saved references in order
 - **AND** the copy contributes no action grants

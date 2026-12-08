@@ -34,7 +34,7 @@ impl ardent_format_guest::editable_properties::Guest for Component {
                         let properties = edits
                             .into_iter()
                             .map(|edit| {
-                                if edit.property == "root.name" {
+                                if edit.property == "system.root.name" {
                                     edit.property
                                 } else {
                                     format!("{}.{}", edit.target_type, edit.property)
@@ -124,7 +124,7 @@ impl Guest for Component {
                     value
                 }
             }
-            "root.name" => {
+            "system.root.name" => {
                 let valid = if source.get(edit.start as usize) == Some(&b'\'') {
                     value.strip_prefix('\'').is_some_and(|spelling| {
                         actions::valid_identifier(spelling)
@@ -287,7 +287,7 @@ fn item_edits(
         };
         edits.push(property_edit(
             &format!("rust.{kind}"),
-            "root.name",
+            "system.root.name",
             name.byte_range(),
             constraint,
         )?);

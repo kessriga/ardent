@@ -175,7 +175,7 @@ impl TagDefinitions {
                     draft.nodes.push(DraftNode {
                         owner,
                         node_type: ty,
-                        supplied: vec!["root.name".into()],
+                        supplied: vec!["system.root.name".into()],
                     });
                 }
             }

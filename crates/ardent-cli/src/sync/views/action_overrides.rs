@@ -403,7 +403,10 @@ mod tests {
             id: Some("0123456789".into()),
             created: None,
             anchor: Anchor::for_node(node),
-            fields: Fields::from([("root.description".into(), FieldValue::Text("keep".into()))]),
+            fields: Fields::from([(
+                "system.root.description".into(),
+                FieldValue::Text("keep".into()),
+            )]),
             properties: Default::default(),
             owned_empty: Default::default(),
             disabled_action_candidates: Default::default(),
@@ -418,27 +421,30 @@ mod tests {
                 active
             })
         };
-        set("set-property root.name", false, true)?;
+        set("set-property system.root.name", false, true)?;
         let stored = fs::read_to_string(&path)?;
-        assert!(stored.contains("set-property root.name"));
+        assert!(stored.contains("set-property system.root.name"));
         fs::write(
             &path,
-            stored.replace("set-property root.name", "set root.name"),
+            stored.replace("set-property system.root.name", "set system.root.name"),
         )?;
         let restrictions = || disabled_actions(root, file, &outline, &schema, &BTreeSet::new());
         let keys = restrictions()?;
-        assert!(keys[&node.path].contains("set-property root.name"));
+        assert!(keys[&node.path].contains("set-property system.root.name"));
         set("create-node rust.fn", false, true)?;
         let stored = fs::read_to_string(&path)?;
-        assert!(stored.contains("set-property root.name") && !stored.contains("set root.name"));
-        assert!(set("set-property root.name", false, true).is_err());
-        assert!(set("set-property root.name", true, false).is_err());
+        assert!(
+            stored.contains("set-property system.root.name")
+                && !stored.contains("set system.root.name")
+        );
+        assert!(set("set-property system.root.name", false, true).is_err());
+        assert!(set("set-property system.root.name", true, false).is_err());
         let keys = restrictions()?;
         assert_eq!(
             keys[&node.path],
             [
                 "create-node rust.fn".to_owned(),
-                "set-property root.name".into()
+                "set-property system.root.name".into()
             ]
             .into()
         );
@@ -446,7 +452,7 @@ mod tests {
         assert!(restrictions()?[&node.path].contains("delete-node"));
         set("delete-node", true, true)?;
         assert_eq!(restrictions()?, keys);
-        set("set-property root.name", true, true)?;
+        set("set-property system.root.name", true, true)?;
         set("create-node rust.fn", true, true)?;
         assert_eq!(view::ViewFile::from_yaml(&fs::read_to_string(path)?)?, view);
         Ok(())

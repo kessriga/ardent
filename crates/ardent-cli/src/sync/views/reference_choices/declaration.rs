@@ -238,14 +238,14 @@ mod tests {
                 (
                     "a.md".into(),
                     Target {
-                        type_tag: "node".into(),
+                        type_tag: "system.node".into(),
                         assigned: vec!["review".into()],
                     },
                 ),
                 (
                     "b.md".into(),
                     Target {
-                        type_tag: "node".into(),
+                        type_tag: "system.node".into(),
                         assigned: vec![],
                     },
                 ),

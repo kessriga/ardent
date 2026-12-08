@@ -122,7 +122,7 @@ fn row(path: String, label: String, kind: &str) -> Node {
         label,
         kind: kind.into(),
         named_sibling: None,
-        type_tag: "tag".into(),
+        type_tag: "system.tag".into(),
         range: 0..0,
         fingerprint: String::new(),
     }

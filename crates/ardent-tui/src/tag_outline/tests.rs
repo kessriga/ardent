@@ -149,7 +149,7 @@ fn assign_from_outline_selects_existing_or_creates_the_shorter_name() {
         "{screen}"
     );
     key(&mut browser, Enter);
-    assert!(view(&browser).contains("type: #tag"));
+    assert!(view(&browser).contains("type: #system.tag"));
     key(&mut browser, Enter);
     type_text(&mut browser, "t#review");
     key(&mut browser, Down);
@@ -158,7 +158,11 @@ fn assign_from_outline_selects_existing_or_creates_the_shorter_name() {
     key(&mut browser, Enter);
     assert_eq!(
         *saved.lock().expect("writes"),
-        ["review:tag:true", "assign reviewer", "assign reviewer"]
+        [
+            "review:system.tag:true",
+            "assign reviewer",
+            "assign reviewer"
+        ]
     );
 }
 
@@ -251,10 +255,10 @@ fn format_and_view_groups_sort_their_own_rows_by_kind_then_full_id() -> io::Resu
         ),
     ] {
         for (name, parent) in [
-            ("aardvark", "tag"),
-            ("field", "property"),
-            ("z-action", "action"),
-            ("b-action", "action"),
+            ("aardvark", "system.tag"),
+            ("field", "system.property"),
+            ("z-action", "system.action"),
+            ("b-action", "system.action"),
         ] {
             formats.insert(
                 format!("{prefix}.{name}"),
@@ -299,9 +303,9 @@ fn project_tag_markers_follow_the_type_chain_and_keep_the_selected_identity() {
         catalog.definitions = Config::from_yaml(
             "schema: 1
 tag-definitions:
-  field: {type: property}
+  field: {type: system.property}
   qa.field: {type: field}
-  command: {type: action}
+  command: {type: system.action}
   qa.command: {type: command}
   review: {}",
         )
@@ -348,8 +352,8 @@ formats: {demo: {}}
 tag-definitions:
   issue: {properties: {estimate: integer}}
   task: {type: issue, properties: {due: string}}
-  field: {type: property, properties: {units: string}}
-  publish: {type: action, properties: {target: string}}
+  field: {type: system.property, properties: {units: string}}
+  publish: {type: system.action, properties: {target: string}}
 tag-extensions:
   demo.item: {properties: {extra: boolean}}",
         )
@@ -391,7 +395,7 @@ tag-extensions:
         ("Format plugin demo", "demo.item", &["local", "extra"][..]),
         (
             "Built-in",
-            "action",
+            "system.action",
             &["enabled", "granted-by", "arguments"][..],
         ),
     ] {

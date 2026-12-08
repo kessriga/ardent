@@ -32,7 +32,7 @@ impl Guest for Component {
                         fields.push(tags::field(tag, "level", Value::Integer(level.into())));
                     }
                     if let Some((key, text)) = properties::written(tag, syntax, &source) {
-                        let owner = if key == "content" { "node" } else { tag };
+                        let owner = if key == "content" { "system.node" } else { tag };
                         fields.push(tags::field(owner, key, Value::Text(text)));
                     }
                     if fields.is_empty() {
@@ -42,7 +42,7 @@ impl Guest for Component {
                         && let Some(range) = properties::heading_title(syntax, &source)
                     {
                         fields.push(tags::field(
-                            "root",
+                            "system.root",
                             "name",
                             Value::Text(std::str::from_utf8(&source[range]).ok()?.into()),
                         ));
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn every_markdown_declaration_is_a_structural_type() {
         let declarations = Component::declarations();
-        assert!(declarations.iter().all(|d| d.tags == ["#node"]));
+        assert!(declarations.iter().all(|d| d.tags == ["#system.node"]));
         assert!(declarations.iter().any(|d| d.name == "checkbox"));
     }
 }

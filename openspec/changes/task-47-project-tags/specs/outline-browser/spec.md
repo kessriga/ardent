@@ -63,8 +63,8 @@ The reader SHALL be able to return to the source outline.
 #### Scenario: Distinguish project properties and actions by type
 
 - **WHEN** a reader unfolds Project
-- **THEN** a project tag whose type derives directly or indirectly from `#property` appears with `⁘`, one whose type
-  derives from `#action` appears with `@`, and other project tags appear with `#`
+- **THEN** a project tag whose type derives directly or indirectly from `#system.property` appears with `⁘`, one whose
+  type derives from `#system.action` appears with `@`, and other project tags appear with `#`
 - **AND** inspection, rename and delete resolve the selected tag by its full ID
 
 #### Scenario: Sort entries inside a source group
@@ -117,7 +117,8 @@ assignments and refresh the outline immediately. A valid unused name SHALL offer
 - **WHEN** the reader types `review`
 - **THEN** the first, selected choice is `Create #review`, followed by `#reviewer`
 - **WHEN** the reader chooses creation
-- **THEN** the required type field initially selects `#tag`. Enter accepts it, or the reader can select any existing tag
+- **THEN** the required type field initially selects `#system.tag`. Enter accepts it, or the reader can select any
+  existing tag
 - **AND** the draft prompts for outstanding required properties as it does for a new child
 - **WHEN** the reader completes the draft
 - **THEN** the new tag and its assignment appear immediately and survive reopening
@@ -162,7 +163,7 @@ current owner. Later edits SHALL affect only the edited declaration and its own 
 
 #### Scenario: Copy a built-in property or a declaration from another source
 
-- **WHEN** a reader searches for `color` and chooses `⁘tag.color`
+- **WHEN** a reader searches for `color` and chooses `⁘system.tag.color`
 - **THEN** the owner gains an independent Color property named `color`
 - **AND** the reader can also choose a declaration belonging to an enabled plugin unused by the current source, or one
   belonging to a node in another source
@@ -191,3 +192,13 @@ While the modal is open, input SHALL go to the confirmation. The reader SHALL be
 - **THEN** the modal names the tag and reports two uses
 - **WHEN** the reader cancels
 - **THEN** both uses and the tag definition remain available
+
+### Requirement: Append a prototype in a tag's property viewer
+
+The reader SHALL be able to append an existing tag from a definition's `tags` list, including when that list is empty.
+Ardent SHALL save the prototype in project configuration and reject duplicate and cyclic references.
+
+#### Scenario: Extend a project tag from its property list
+
+- **WHEN** the reader presses `a` on the empty `tags` row of `#issue`, selects `#reviewer` and presses Enter
+- **THEN** reopening `#issue` shows `#reviewer` in its list of contributing tags

@@ -4,9 +4,9 @@
 
 - [x] 1.1 Carry package identity through catalog loading into core. Test unused project and plugin tags, shared
       namespaces, and a format whose package name differs from its namespace.
-- [x] 1.2 Read explicit project tag types, default older declarations to `tag`, and resolve both type and additional
-      tags. Cover a project hierarchy, a structural type, `root`, missing types and mixed-edge cycles. Document explicit
-      types and optional colors in the README.
+- [x] 1.2 Read explicit project tag types, default older declarations to `system.tag`, and resolve both type and
+      additional tags. Cover a project hierarchy, a structural type, `system.root`, missing types and mixed-edge cycles.
+      Document explicit types and optional colors in the README.
 - [x] 1.3 Accept eligible catalog IDs in the shared assignment editor and writer. Verify that appending a plugin tag
       preserves node type, existing tag order, source bytes and plugin-owned property storage after reopening.
 
@@ -75,6 +75,12 @@
 - [x] 8.4 Show property and action markers by inheritance, sort each source group by kind and full ID, and verify
       outline selection.
 - [x] 8.5 List each entry's direct property declarations as leaves and verify folding and inspection.
+
+## 9. Qualify built-ins and edit declared tags
+
+- [x] 9.1 Open the tag picker with `a` on a tag definition's `tags` row and persist the selected prototype.
+- [x] 9.2 Qualify built-in tags, property keys and plugin declarations with `system.` and release the old short names.
+- [x] 9.3 Provide a project migration and verify preservation of unrelated values and handling of conflicts.
 
 ## Workflow follow-up
 

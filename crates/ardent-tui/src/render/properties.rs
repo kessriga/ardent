@@ -679,7 +679,7 @@ mod tests {
             value: "very-long-format-tag".repeat(12),
             inline: false,
         };
-        let key = Some("root.type");
+        let key = Some("system.root.type");
         let (_, page) = value.page(
             "▸ ",
             &display_property(&property, key),
@@ -703,8 +703,8 @@ mod tests {
                 .get_mut(&1)
                 .expect("node");
             fields[0].name = "type".into();
-            fields[0].value = "action".into();
-            doc.declarations.insert((1, 0), "root.type".into());
+            fields[0].value = "system.action".into();
+            doc.declarations.insert((1, 0), "system.root.type".into());
             Ok(doc)
         };
         let mut browser = Browser::new(files(None));
@@ -714,14 +714,14 @@ mod tests {
             press(&mut browser, key);
         }
         let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
-        assert!(screen(&browser).contains("#action properties"));
-        assert!(screen(&browser).contains("type: #tag"));
+        assert!(screen(&browser).contains("#system.action properties"));
+        assert!(screen(&browser).contains("type: #system.tag"));
         assert!(!screen(&browser).contains("properties:"));
-        browser.select_inspector_path(&["root.type"], &load);
+        browser.select_inspector_path(&["system.root.type"], &load);
         press(&mut browser, Char('p'));
         let display = screen(&browser);
         assert!(
-            display.contains("⁘root.type properties") && display.contains("value-type: Tag"),
+            display.contains("⁘system.root.type properties") && display.contains("value-type: Tag"),
             "{display}"
         );
     }
@@ -912,8 +912,8 @@ mod tests {
                 .expect("node");
             let hidden_index = usize::from(collision.get());
             doc.declarations
-                .insert((1, hidden_index), "root.description".into());
-            doc.declarations.insert((1, 2), "root.name".into());
+                .insert((1, hidden_index), "system.root.description".into());
+            doc.declarations.insert((1, 2), "system.root.name".into());
             let checked = &mut rows[1];
             if collision.get() {
                 checked.name = "checkbox.checked".into();

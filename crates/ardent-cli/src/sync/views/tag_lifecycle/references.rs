@@ -79,16 +79,38 @@ impl Edit<'_> {
             {
                 map.remove("target-tag");
             }
-            if parsed
-                .property_definition()
-                .kind()
-                .is_some_and(|kind| kind.choice_kind() == ValueType::Tag)
-                && let Some(values) = map.get_mut("allowed-values")
+            if let Some(kind) = parsed.property_definition().kind()
+                && let Some(values) = map.get_mut("allowed-values").and_then(Value::as_array_mut)
             {
-                self.tags(values);
+                values.retain_mut(|value| self.typed_reference(kind.choice_kind(), value));
             }
         }
         Ok(())
+    }
+
+    fn typed_reference(&self, kind: ValueType, value: &mut Value) -> bool {
+        match kind {
+            ValueType::Tag => self.scalar(value),
+            ValueType::Property => self.argument("set-property", value),
+            ValueType::Action => {
+                let Some((verb, target)) = value
+                    .as_str()
+                    .and_then(|s| s.strip_prefix('@'))
+                    .and_then(|s| s.split_once(' '))
+                else {
+                    return true;
+                };
+                let mut argument = Value::from(target);
+                if !self.argument(verb, &mut argument) {
+                    return false;
+                }
+                if let Some(next) = argument.as_str().filter(|s| *s != target) {
+                    *value = format!("@{verb} {next}").into();
+                }
+                true
+            }
+            _ => true,
+        }
     }
 
     pub fn value(
@@ -123,10 +145,14 @@ impl Edit<'_> {
             return !(had_items
                 && definition.is_some_and(|d| d.required)
                 && value.as_array().is_some_and(Vec::is_empty));
-        } else if kind == Some(ValueType::Tag) {
-            return self.scalar(value);
+        } else if kind == Some(ValueType::ActionList)
+            && let Some(items) = value.as_array_mut()
+        {
+            let had_items = !items.is_empty();
+            items.retain_mut(|item| self.typed_reference(ValueType::Action, item));
+            return !(had_items && items.is_empty() && definition.is_some_and(|d| d.required));
         }
-        true
+        kind.is_none_or(|k| self.typed_reference(k, value))
     }
 
     pub fn fields(

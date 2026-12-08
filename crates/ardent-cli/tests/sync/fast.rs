@@ -36,23 +36,24 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
             let is_node = id != "rust.vis-item";
             assert_eq!(
                 tag.type_tag.as_deref(),
-                Some(if is_node { "node" } else { "tag" }),
+                Some(if is_node { "system.node" } else { "system.tag" }),
                 "{id}"
             );
-            for key in ["node.content", "node.edit-action"] {
+            for key in ["system.node.content", "system.node.edit-action"] {
                 assert_eq!(
                     tag.properties.iter().any(|k| k == key),
                     is_node,
                     "{id}: {key}"
                 );
             }
-            assert!(tag.properties.iter().any(|k| k == "tag.actions"));
+            assert!(tag.properties.iter().any(|k| k == "system.tag.actions"));
             let actions = tag.actions;
-            let mut expected = BTreeSet::from([("set-property", "root.name", "root")]);
+            let mut expected =
+                BTreeSet::from([("set-property", "system.root.name", "system.root")]);
             if is_node {
                 expected.extend([
-                    ("move-node", "subtree", "node"),
-                    ("delete-node", "subtree", "node"),
+                    ("move-node", "subtree", "system.node"),
+                    ("delete-node", "subtree", "system.node"),
                 ]);
             }
             for (owner, tag) in &tags {
@@ -774,7 +775,7 @@ fn unavailable_format_defers_only_entries_that_inherit_its_tags() -> TestResult 
     let independent = ".ardent/views/docs/spec.md/@tags.yaml";
     let description = entry.replace("README.md", "docs/spec.md").replace(
         "tags: [review], review.priority: 4",
-        "root.description: Independent",
+        "system.root.description: Independent",
     );
     project.write(independent, &description)?;
     let waiting = project.sync()?;
@@ -850,7 +851,7 @@ fn deferred_assignment_keeps_its_id_when_a_writable_duplicate_sorts_first() -> T
         writable,
         &entry
             .replace("docs/spec.md", "README.md")
-            .replace("tags: [review]", "root.description: Readme"),
+            .replace("tags: [review]", "system.root.description: Readme"),
     )?;
     let result = project.sync()?;
     result.assert_success();
@@ -1155,7 +1156,7 @@ fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     let original = ".ardent/views/notes.md/@tags.yaml";
     let moved = ".ardent/views/plan.md/@tags.yaml";
     let tags = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml")
-        .replace("    fields:", "    properties: {priority: integer, review-note: string}\n    fields:\n      audit.rank: 7\n      tag.final: true\n      '@self.priority': 2");
+        .replace("    fields:", "    properties: {priority: integer, review-note: string}\n    fields:\n      audit.rank: 7\n      system.tag.final: true\n      '@self.priority': 2");
     let config = include_str!("../../../../examples/.ardent/config.yaml").replace(
         "tag-definitions:",
         "tag-extensions:\n  markdown.checkbox: {tags: [audit]}\ntag-definitions:\n  audit: {color: '#888888', properties: {rank: integer}}",

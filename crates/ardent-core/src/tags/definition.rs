@@ -118,7 +118,7 @@ impl PropertyDefinition {
         }
         let value = match self.kind().map(ValueType::unconfigured) {
             Some(ValueType::String) => "",
-            Some(ValueType::Boolean) if key == "root.show-when-empty" => "true",
+            Some(ValueType::Boolean) if key == "system.root.show-when-empty" => "true",
             Some(ValueType::Boolean) => "false",
             Some(ValueType::Integer | ValueType::Number) => "0",
             Some(kind) if kind.item_type().is_some() => "[]",
@@ -390,7 +390,7 @@ impl TagDefinitions {
                 })
     }
 
-    /// Tag pickers, filtered references and inheritance through `#node` can reach every enabled format.
+    /// Tag pickers, filtered references and inheritance through `#system.node` can reach every enabled format.
     pub fn needs_tag_catalog(&self) -> bool {
         if self
             .extensions

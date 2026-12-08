@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-07 07:36'
-updated_date: '2026-12-08 18:41'
+updated_date: '2026-12-08 19:07'
 labels: []
 dependencies:
   - TASK-44
@@ -66,6 +66,10 @@ kind. Verify both format and view plugin groups.
 
 List each catalog entry’s direct property declarations as foldable outline children, ending at the property row. Check
 built-in, plugin, project and extension declarations, inherited exclusions, and opening a leaf’s properties.
+
+Wire the tag definition inspector's append action to validated project configuration edits. Move the six host tags and
+their declaration IDs into system.*, migrate persisted references and plugin packages, and verify that project tags can
+reuse the short names.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -107,4 +111,9 @@ heading showed its own level declaration.
 
 After the outline changes, just check-fast passed 514 tests. Strict OpenSpec validation passed all 16 items. The final
 just check remains with the maintainer.
+
+The definition inspector now appends a prototype from its tags row. A terminal check assigned reviewer to issue,
+reopened it, then assigned a project tag named node to a heading and verified its stored ID and unchanged source.
+Built-in IDs and their properties now use the reserved system namespace. The project migration rewrites typed config and
+@tags values; its second run on a migrated project made zero writes.
 <!-- SECTION:NOTES:END -->

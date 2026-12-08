@@ -231,7 +231,7 @@ fn group(
         None,
         Contents::Action(
             owner.clone(),
-            instance_fields(definitions, "action", fields),
+            instance_fields(definitions, "system.action", fields),
         ),
     )
 }
@@ -301,15 +301,15 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         None,
         Contents::Action(
             owner.clone(),
-            instance_fields(definitions, "action", fields),
+            instance_fields(definitions, "system.action", fields),
         ),
     )
 }
 
 fn action_values(name: &str, description: &str) -> Vec<Field> {
     vec![
-        scalar("name", name, Some("root.name")),
-        scalar("description", description, Some("root.description")),
+        scalar("name", name, Some("system.root.name")),
+        scalar("description", description, Some("system.root.description")),
     ]
 }
 
@@ -323,7 +323,7 @@ fn enabled(value: bool, instance: Option<&InspectorAction>) -> Field {
     (
         "enabled".into(),
         property("enabled", value.to_string()),
-        Some("action.enabled".into()),
+        Some("system.action.enabled".into()),
         contents,
     )
 }
@@ -332,7 +332,7 @@ fn grantors(tags: Vec<String>) -> Field {
     (
         "granted-by".into(),
         property("granted-by", tags.join(", ")),
-        Some("action.granted-by".into()),
+        Some("system.action.granted-by".into()),
         Contents::List(Items::Tags, tags),
     )
 }
@@ -361,7 +361,7 @@ fn arguments(entries: Vec<Field>) -> Field {
         .map(|f| f.0.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let mut field = list("arguments", Some("action.arguments"), entries);
+    let mut field = list("arguments", Some("system.action.arguments"), entries);
     field.1.value = names;
     field
 }
@@ -371,19 +371,23 @@ fn argument(
     references: Option<Vec<Field>>,
     definitions: &TagDefinitions,
 ) -> Field {
-    let mut fields = vec![scalar("name", &arg.name, Some("root.name"))];
+    let mut fields = vec![scalar("name", &arg.name, Some("system.root.name"))];
     if let Some(description) = &arg.description {
-        fields.push(scalar("description", description, Some("root.description")));
+        fields.push(scalar(
+            "description",
+            description,
+            Some("system.root.description"),
+        ));
     }
     fields.push(scalar(
         "required",
         &arg.required.to_string(),
-        Some("argument.required"),
+        Some("system.argument.required"),
     ));
     let mut value_type = scalar(
         "value-type",
         arg.value_type.type_name(),
-        Some("argument.value-type"),
+        Some("system.argument.value-type"),
     );
     value_type.3 = super::type_contents(arg.value_type, None);
     fields.push(value_type);
@@ -393,13 +397,13 @@ fn argument(
     if let Some(references) = references {
         fields.push(list(
             "allowed-values",
-            Some("argument.allowed-values"),
+            Some("system.argument.allowed-values"),
             references,
         ));
     } else if let Some(values) = &arg.allowed_values {
         fields.push(list(
             "allowed-values",
-            Some("argument.allowed-values"),
+            Some("system.argument.allowed-values"),
             values
                 .iter()
                 .filter_map(|v| {
@@ -420,7 +424,7 @@ fn argument(
         None,
         Contents::Argument(
             arg.name.clone(),
-            instance_fields(definitions, "argument", fields),
+            instance_fields(definitions, "system.argument", fields),
         ),
     )
 }
@@ -445,7 +449,7 @@ mod tests {
         };
         let choices = fields
             .iter()
-            .find(|f| f.2.as_deref() == Some("argument.allowed-values"))
+            .find(|f| f.2.as_deref() == Some("system.argument.allowed-values"))
             .expect("allowed choices");
         assert_eq!(choices.1.value, r#""", "one,two""#);
         assert!(matches!(&choices.3, Contents::Fields(items) if items.len() == 2));

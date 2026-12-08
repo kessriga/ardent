@@ -55,7 +55,7 @@ impl Document {
         self.declarations
             .range((node, 0)..=(node, usize::MAX))
             .any(|(&(_, row), key)| {
-                self.declaration_for_row(key) == "tag.final"
+                self.declaration_for_row(key) == "system.tag.final"
                     && self
                         .properties
                         .get(&node)
@@ -285,10 +285,10 @@ impl Draft {
 
     pub(crate) fn declaration_rows(&self) -> Option<Vec<(&'static str, String)>> {
         let form = self.add_property.as_ref()?;
-        let mut rows = vec![("root.name", self.target.field.clone())];
+        let mut rows = vec![("system.root.name", self.target.field.clone())];
         if form.field != Field::Name {
             rows.push((
-                "property.value-type",
+                "system.property.value-type",
                 if form.field == Field::ItemKind {
                     "List".into()
                 } else {

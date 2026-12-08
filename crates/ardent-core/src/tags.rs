@@ -64,16 +64,16 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
         return Ok(keys);
     }
     Err(AssignmentError::Invalid(
-        "disabled-actions must list qualified actions such as set-property root.name".into(),
+        "disabled-actions must list qualified actions such as set-property system.root.name".into(),
     ))
 }
-const ROOT: &str = "root";
-const TAG: &str = "tag";
+pub const ROOT: &str = "system.root";
+pub const TAG: &str = "system.tag";
 /// Intrinsic type of an outline node without a more specific format type.
-pub const NODE: &str = "node";
-const PROPERTY: &str = "property";
-const ARGUMENT: &str = "argument";
-const ACTION: &str = "action";
+pub const NODE: &str = "system.node";
+const PROPERTY: &str = "system.property";
+const ARGUMENT: &str = "system.argument";
+const ACTION: &str = "system.action";
 const SHOW_WHEN_EMPTY: MemberDefinition = MemberDefinition::Type(ValueType::Boolean);
 const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
 
@@ -624,7 +624,7 @@ enum PrototypeEdges {
 
 impl TagDefinitions {
     fn valid_project_tag_name(&self, id: &str) -> bool {
-        builtins::description(id).is_none()
+        !id.starts_with("system.")
             && id.split('.').all(valid_property_name)
             && !id
                 .split_once('.')
@@ -677,6 +677,9 @@ impl TagDefinitions {
             return Err(format!("unknown format tag reference {missing:?}"));
         }
         for (id, tag) in &formats {
+            if id.starts_with("system.") {
+                return Err(format!("{id}: system is reserved for built-in tags"));
+            }
             if let Some(extension) = self.extensions.get(id) {
                 if let Some(name) = extension.property_overrides.keys().find(|name| {
                     !(tag.properties.contains_key(*name)
@@ -714,7 +717,7 @@ impl TagDefinitions {
         Ok(())
     }
 
-    /// The former format-owned text declaration whose value is now supplied as `node.content`.
+    /// The former format-owned text declaration whose value is now supplied as `system.node.content`.
     pub fn legacy_content_key(&self, type_tag: &str) -> Option<&'static str> {
         self.formats.get(type_tag)?.legacy_content_key(type_tag)
     }
@@ -749,10 +752,13 @@ impl TagDefinitions {
     }
 
     pub fn is_format_member(&self, type_tag: &str, key: &str) -> bool {
-        if matches!(key, "root.type" | "root.tags" | "root.name") {
+        if matches!(
+            key,
+            "system.root.type" | "system.root.tags" | "system.root.name"
+        ) {
             return true;
         }
-        if key == "node.content" {
+        if key == "system.node.content" {
             return self.is_format_type(type_tag, NODE);
         }
         let Some((owner, name)) = key.rsplit_once('.') else {
@@ -926,6 +932,9 @@ impl TagDefinitions {
         namespaces: impl Iterator<Item = String>,
     ) -> Result<(), String> {
         self.package_namespaces = namespaces.collect();
+        if self.package_namespaces.contains("system") {
+            return Err("system is reserved for built-in tags".into());
+        }
         if self.is_empty() {
             return Ok(());
         }
@@ -955,10 +964,12 @@ impl TagDefinitions {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }
                     ActionVerb::SetProperty
-                        if !matches!(target.as_str(), "root.name" | "node.content")
-                            && !target.rsplit_once('.').is_some_and(|(owner, property)| {
-                                is_format_reference(owner, &formats) && format_segment(property)
-                            }) =>
+                        if !matches!(
+                            target.as_str(),
+                            "system.root.name" | "system.node.content"
+                        ) && !target.rsplit_once('.').is_some_and(|(owner, property)| {
+                            is_format_reference(owner, &formats) && format_segment(property)
+                        }) =>
                     {
                         return Err(format!("{id}: invalid set-property target {target:?}"));
                     }
@@ -1043,7 +1054,7 @@ impl TagDefinitions {
 
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
         if owner == ROOT {
-            visit(ActionVerb::SetProperty, "root.name");
+            visit(ActionVerb::SetProperty, "system.root.name");
         } else if owner == TAG {
             visit(ActionVerb::AddProperty, "");
         } else if owner == PROPERTY {
@@ -1169,10 +1180,10 @@ impl TagDefinitions {
         ids: &[String],
     ) -> Result<IndexMap<String, &'a MemberDefinition>, AssignmentError> {
         let mut members = IndexMap::from([
-            ("root.description".to_string(), &DESCRIPTION),
-            ("root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
+            ("system.root.description".to_string(), &DESCRIPTION),
+            ("system.root.show-when-empty".to_string(), &SHOW_WHEN_EMPTY),
             (
-                "tag.final".into(),
+                "system.tag.final".into(),
                 &MemberDefinition::Type(ValueType::Boolean),
             ),
         ]);
@@ -1252,7 +1263,7 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         entry: &ViewEntry,
     ) -> Result<TagAssignment, AssignmentError> {
-        if entry.fields.contains_key("tags") && entry.owned_empty.contains("root.tags") {
+        if entry.fields.contains_key("tags") && entry.owned_empty.contains("system.root.tags") {
             return Err(AssignmentError::Invalid(
                 "tags cannot be both populated and owned-empty".into(),
             ));
@@ -1335,7 +1346,8 @@ impl TagDefinitions {
             self.checked_assignment_value(local, key, member, value)?;
         }
         let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
-        label_keys.extend(["root.type", "root.tags", "root.name"].map(String::from));
+        label_keys
+            .extend(["system.root.type", "system.root.tags", "system.root.name"].map(String::from));
         let labels = distinct_labels(&label_keys);
         for (key, declaration) in &declarations {
             let Some(value) = fields.get(key) else {

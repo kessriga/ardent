@@ -191,7 +191,7 @@ pub(super) fn initialization_fields(
                 .and_then(|n| n.utf8_text(source).ok()),
         ),
         "doc-comment" => add(
-            "node",
+            "system.node",
             "content",
             Some(field("doc").unwrap_or_default().trim()),
         ),

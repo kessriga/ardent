@@ -327,7 +327,7 @@ mod tests {
             resolved.tag_source(mixin),
             Some(TagSource::View("markdown-task"))
         );
-        assert_eq!(resolved.tag_source("node"), Some(TagSource::Builtin));
+        assert_eq!(resolved.tag_source("system.node"), Some(TagSource::Builtin));
         assert_eq!(resolved.tag_source("review"), Some(TagSource::Project));
         for id in ["review", target, mixin] {
             assert!(resolved.assignable_tags().any(|tag| tag == id));

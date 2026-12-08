@@ -30,7 +30,7 @@ fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
     )?;
     let choices = project.property_catalog(&|| true)?;
     for key in [
-        "⁘root.description",
+        "⁘system.root.description",
         "⁘rust.fn.return-type",
         "⁘markdown.checkbox.checked",
         "⁘markdown/other.md#Item.@computed.points",
@@ -135,8 +135,8 @@ fn project() -> Result<(tempfile::TempDir, Project, EditTarget), Box<dyn Error>>
         node: node.path.clone(),
         plugin: TAG_VIEW.into(),
         entry: String::new(),
-        field: "root.tags".into(),
-        row_name: "root.tags".into(),
+        field: "system.root.tags".into(),
+        row_name: "system.root.tags".into(),
         original: String::new(),
     };
     Ok((temp, project, target))
@@ -304,25 +304,29 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
 {
     let (temp, project, _) = project()?;
     let mut plain = TagDraft::new("plain".into());
-    plain.type_tag = "root".into();
+    plain.type_tag = "system.root".into();
     let first = project.catalog(&|| true)?;
     assert!(plain.required_fields(&first.definitions)?.is_empty());
     project.create_tag(&plain, &first.revision, None, &|| true)?;
 
     let mut flag = TagDraft::new("flag".into());
-    flag.type_tag = "property".into();
+    flag.type_tag = "system.property".into();
     let current = project.catalog(&|| true)?;
     let keys: Vec<_> = flag
         .required_fields(&current.definitions)?
         .into_iter()
         .map(|field| field.declaration)
         .collect();
-    assert!(keys.iter().any(|key| key == "property.value-type"));
-    assert!(!keys.iter().any(|key| key == "property.inherit-value"));
+    assert!(keys.iter().any(|key| key == "system.property.value-type"));
+    assert!(
+        !keys
+            .iter()
+            .any(|key| key == "system.property.inherit-value")
+    );
     flag.fields = [
-        ("property.value-type".into(), "Boolean".into()),
-        ("property.inline".into(), "true".into()),
-        ("property.required".into(), "false".into()),
+        ("system.property.value-type".into(), "Boolean".into()),
+        ("system.property.inline".into(), "true".into()),
+        ("system.property.required".into(), "false".into()),
     ]
     .into();
     project.create_tag(&flag, &current.revision, None, &|| true)?;
@@ -338,7 +342,7 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
             .inspect_tag("plain")
             .and_then(|tag| tag.type_tag)
             .as_deref(),
-        Some("root")
+        Some("system.root")
     );
     assert_eq!(
         reopened
@@ -349,13 +353,13 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
     );
     assert_eq!(
         reopened
-            .tag_property_value("derived", "property.inline")
+            .tag_property_value("derived", "system.property.inline")
             .as_deref(),
         Some("true")
     );
     assert!(
         reopened
-            .local_tag_field("derived", "property.inline")
+            .local_tag_field("derived", "system.property.inline")
             .is_none()
     );
     Ok(())
@@ -405,7 +409,7 @@ fn append_from_definition_inspector_preserves_optional_applications() -> io::Res
         node: "Tags#Project/issue".into(),
         plugin: String::new(),
         entry: "tag-extensions".into(),
-        field: "root.tags".into(),
+        field: "system.root.tags".into(),
         row_name: "tags".into(),
         original: "#triage".into(),
     };

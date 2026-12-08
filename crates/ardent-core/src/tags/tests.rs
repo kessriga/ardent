@@ -16,8 +16,8 @@ tag-definitions:
   bug: {type: issue, fields: {issue.severity: 3}}
   field: {type: rust.field, fields: {rust.field.declared-type: usize}}
   derived-field: {type: field}
-  flag: {type: property, fields: {property.value-type: Boolean, property.inline: true}}
-  plain: {type: root}
+  flag: {type: system.property, fields: {system.property.value-type: Boolean, system.property.inline: true}}
+  plain: {type: system.root}
 ";
     let format = FormatTag {
         properties: [(
@@ -34,17 +34,17 @@ tag-definitions:
         [("rust.field".into(), format.clone())].into(),
         Default::default(),
     )?;
-    assert_eq!(defs.prototype_type("issue"), Some("tag"));
+    assert_eq!(defs.prototype_type("issue"), Some("system.tag"));
     assert_eq!(defs.prototype_type("bug"), Some("issue"));
-    assert_eq!(defs.prototype_type("plain"), Some("root"));
-    assert!(defs.matches_tag("field", &[], "node"));
+    assert_eq!(defs.prototype_type("plain"), Some("system.root"));
+    assert!(defs.matches_tag("field", &[], "system.node"));
     assert_eq!(
         defs.tag_property_value("derived-field", "rust.field.declared-type")
             .as_deref(),
         Some("usize")
     );
     assert_eq!(
-        defs.tag_field_kind("flag", "property.value-type"),
+        defs.tag_field_kind("flag", "system.property.value-type"),
         Some(ValueType::TypeReference)
     );
     assert_eq!(
@@ -65,18 +65,18 @@ tag-definitions:
     for bad in [
         text.replace("type: issue", "type: unknown"),
         text.replace("issue: {properties:", "issue: {tags: [bug], properties:"),
-        text.replace("property.inline: true", "property.inline: 5"),
+        text.replace("system.property.inline: true", "system.property.inline: 5"),
         text.replace(
-            "type: property, fields:",
-            "type: property, owned-empty: [property.required], fields:",
+            "type: system.property, fields:",
+            "type: system.property, owned-empty: [system.property.required], fields:",
         ),
     ] {
         assert!(Config::from_yaml(&bad).is_err());
     }
     let bad = text.replace("declared-type: usize", "declared-type: 5");
     let mixed = text.replace(
-        "type: property, fields:",
-        "type: property, tags: [rust.field], fields:",
+        "type: system.property, fields:",
+        "type: system.property, tags: [rust.field], fields:",
     );
     let mut mixed_defs = Config::from_yaml(&mixed)?.tag_definitions;
     mixed_defs.resolve_formats(
@@ -84,7 +84,7 @@ tag-definitions:
         Default::default(),
     )?;
     assert_eq!(
-        mixed_defs.tag_field_kind("flag", "property.inline"),
+        mixed_defs.tag_field_kind("flag", "system.property.inline"),
         Some(ValueType::Boolean)
     );
     let mut defs = Config::from_yaml(&bad)?.tag_definitions;
@@ -103,9 +103,9 @@ fn declarations_and_values_have_independent_inheritance() -> Result<(), Box<dyn 
     for (key, inherit) in [
         ("review.a", true),
         ("review.b", false),
-        ("tag.final", false),
-        ("root.description", false),
-        ("tag.actions", true),
+        ("system.tag.final", false),
+        ("system.root.description", false),
+        ("system.tag.actions", true),
     ] {
         assert_eq!(
             defs.property_definition(key)
@@ -120,17 +120,17 @@ fn declarations_and_values_have_independent_inheritance() -> Result<(), Box<dyn 
     );
     assert!(defs.inspect_tag("rust.fn").ok_or("missing type")?.is_final);
     assert_eq!(
-        defs.prototype_value("rust.fn", &["review".into()], "tag.final")
+        defs.prototype_value("rust.fn", &["review".into()], "system.tag.final")
             .as_deref(),
         Some("false")
     );
     let via_review = ["review".into()];
     assert_eq!(
-        defs.prototype_value("rust.fn", &via_review, "root.description"),
+        defs.prototype_value("rust.fn", &via_review, "system.root.description"),
         None
     );
     assert_eq!(
-        defs.prototype_value("rust.fn", &via_review, "tag.color")
+        defs.prototype_value("rust.fn", &via_review, "system.tag.color")
             .as_deref(),
         Some("#abcdef")
     );
@@ -166,11 +166,14 @@ tag-definitions:
     );
     assert_eq!(defs.tag_property_value("urgent", "review.note"), None);
     assert_eq!(
-        defs.prototype_value("node", &urgent, "review.priority")
+        defs.prototype_value("system.node", &urgent, "review.priority")
             .as_deref(),
         Some("3")
     );
-    assert_eq!(defs.prototype_value("node", &urgent, "review.note"), None);
+    assert_eq!(
+        defs.prototype_value("system.node", &urgent, "review.note"),
+        None
+    );
     assert_eq!(
         defs.prototype_value("review", &[], "review.priority")
             .as_deref(),
@@ -260,15 +263,15 @@ tag-definitions:
   left: {color: '#123456', tags: [demo.missing, shared], properties: {note: integer}}
   right: {color: '#123456', tags: [shared]}
 tag-extensions:
-  action: {tags: [{tag: left, required: false}]}
+  system.action: {tags: [{tag: left, required: false}]}
 ";
     let mut defs = Config::from_yaml(yaml)?.tag_definitions;
     defs.resolve_formats(BTreeMap::new(), BTreeSet::from(["demo.missing".to_owned()]))?;
-    let keys = defs.property_keys("action", &["right".into()])?;
+    let keys = defs.property_keys("system.action", &["right".into()])?;
     for key in [
-        "root.name",
-        "tag.final",
-        "action.enabled",
+        "system.root.name",
+        "system.tag.final",
+        "system.action.enabled",
         "shared.note",
         "left.note",
     ] {
@@ -278,9 +281,9 @@ tag-extensions:
             "{key}"
         );
     }
-    assert!(defs.required_tags("action")?.is_empty());
+    assert!(defs.required_tags("system.action")?.is_empty());
     assert!(
-        defs.action_declarations("action", &[])?
+        defs.action_declarations("system.action", &[])?
             .iter()
             .all(|a| a.target != "demo.item")
     );
@@ -294,8 +297,7 @@ tag-extensions:
             .to_string()
             .contains("cyclic")
     );
-    let cycle =
-        "schema: 1\nformats: {demo: {}}\ntag-extensions: {tag: {tags: [demo.missing, action]}}";
+    let cycle = "schema: 1\nformats: {demo: {}}\ntag-extensions: {system.tag: {tags: [demo.missing, system.action]}}";
     assert!(
         Config::from_yaml(cycle)
             .expect_err("cycle through a built-in type")
@@ -309,12 +311,14 @@ tag-extensions:
 fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<dyn Error>> {
     let defs = Config::from_yaml("schema: 1\ntag-definitions: {set-property: {color: '#ffffff'}}")?
         .tag_definitions;
-    let metadata = defs.inspect_tag("action").ok_or("missing action tag")?;
+    let metadata = defs
+        .inspect_tag("system.action")
+        .ok_or("missing action tag")?;
     for (key, kind) in [
-        ("root.name", "String"),
-        ("action.enabled", "Boolean"),
-        ("action.arguments", "List<Argument>"),
-        ("action.granted-by", "List<Tag>"),
+        ("system.root.name", "String"),
+        ("system.action.enabled", "Boolean"),
+        ("system.action.arguments", "List<Argument>"),
+        ("system.action.granted-by", "List<Tag>"),
     ] {
         assert!(metadata.properties.iter().any(|name| name == key), "{key}");
         assert_eq!(
@@ -324,23 +328,25 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
             kind
         );
     }
-    assert!(defs.property_definition("action.offered").is_none());
-    let argument = defs.inspect_tag("argument").ok_or("missing argument tag")?;
+    assert!(defs.property_definition("system.action.offered").is_none());
+    let argument = defs
+        .inspect_tag("system.argument")
+        .ok_or("missing argument tag")?;
     assert_eq!(
-        defs.prototype_edges("argument", PrototypeEdges::All),
-        Some(vec!["tag"])
+        defs.prototype_edges("system.argument", PrototypeEdges::All),
+        Some(vec!["system.tag"])
     );
     for key in [
-        "root.name",
-        "root.description",
-        "argument.required",
-        "argument.value-type",
-        "argument.allowed-values",
+        "system.root.name",
+        "system.root.description",
+        "system.argument.required",
+        "system.argument.value-type",
+        "system.argument.allowed-values",
     ] {
         assert!(argument.properties.iter().any(|p| p == key));
     }
     assert!(
-        defs.property_definition("property.allowed-values")
+        defs.property_definition("system.property.allowed-values")
             .is_some()
     );
     assert!(defs.tag_color("set-property").is_some());
@@ -393,7 +399,7 @@ fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
     use crate::actions::ArgumentEditor;
 
     let edit = NodeEditDeclaration {
-        action: PrimaryAction::SetProperty("root.name".into()),
+        action: PrimaryAction::SetProperty("system.root.name".into()),
         editor: ArgumentEditor::SingleLine,
     };
     let cached_edit = yaml::to_string(&edit)?;
@@ -417,16 +423,16 @@ fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
     assert_eq!(inherited.actions[3].verb, ActionVerb::MoveNode);
     assert!(defs.grants_delete("demo.item")?);
     assert_eq!(inherited.actions[2].verb, ActionVerb::DeleteNode);
-    assert_eq!(inherited.actions[3].granted_by, ["node"]);
-    assert_eq!(inherited.actions[2].granted_by, ["node"]);
-    assert_eq!(inherited.actions[0].target, "root.name");
-    assert_eq!(inherited.actions[0].granted_by, ["root"]);
-    assert!(defs.grants_property("demo.item", &[], "root.name")?);
+    assert_eq!(inherited.actions[3].granted_by, ["system.node"]);
+    assert_eq!(inherited.actions[2].granted_by, ["system.node"]);
+    assert_eq!(inherited.actions[0].target, "system.root.name");
+    assert_eq!(inherited.actions[0].granted_by, ["system.root"]);
+    assert!(defs.grants_property("demo.item", &[], "system.root.name")?);
     defs.extend_format_metadata(
         [(
             "demo.item".into(),
             FormatTag {
-                set_properties: vec!["root.name".into()],
+                set_properties: vec!["system.root.name".into()],
                 ..tag
             },
         )]
@@ -439,11 +445,14 @@ fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
         live.actions
             .iter()
             .any(|a| a.verb == ActionVerb::SetProperty
-                && a.target == "root.name"
-                && a.granted_by == ["root", "demo.item"])
+                && a.target == "system.root.name"
+                && a.granted_by == ["system.root", "demo.item"])
     );
-    assert_eq!(defs.edit_action_source("demo.item"), Some(("node", edit)));
-    assert_eq!(defs.edit_action_source("root"), None);
+    assert_eq!(
+        defs.edit_action_source("demo.item"),
+        Some(("system.node", edit))
+    );
+    assert_eq!(defs.edit_action_source("system.root"), None);
     Ok(())
 }
 
@@ -451,7 +460,7 @@ fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
 fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<(), Box<dyn Error>>
 {
     let mut defs = Config::from_yaml(
-        "schema: 1\nformats: {demo: {}}\ntag-definitions: {review: {color: '#123456', actions: [[set-property, node.content]]}}",
+        "schema: 1\nformats: {demo: {}}\ntag-definitions: {review: {color: '#123456', actions: [[set-property, system.node.content]]}}",
     )?.tag_definitions;
     let mixin = FormatTag {
         is_node: false,
@@ -469,39 +478,49 @@ fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<
         ]),
         BTreeSet::new(),
     )?;
-    assert!(defs.tag_names().any(|id| id == "node"));
-    assert_eq!(defs.prototype_type("node"), Some("tag"));
-    assert_eq!(defs.prototype_type("demo.item"), Some("node"));
-    for id in ["demo.scope", "review", "action", "argument", "property"] {
-        assert_eq!(defs.prototype_type(id), Some("tag"));
+    assert!(defs.tag_names().any(|id| id == "system.node"));
+    assert_eq!(defs.prototype_type("system.node"), Some("system.tag"));
+    assert_eq!(defs.prototype_type("demo.item"), Some("system.node"));
+    for id in [
+        "demo.scope",
+        "review",
+        "system.action",
+        "system.argument",
+        "system.property",
+    ] {
+        assert_eq!(defs.prototype_type(id), Some("system.tag"));
         let keys = defs.property_keys(id, &[])?;
-        assert!(keys.iter().any(|key| key == "tag.actions"));
-        assert!(!keys.iter().any(|key| key.starts_with("node.")));
+        assert!(keys.iter().any(|key| key == "system.tag.actions"));
+        assert!(!keys.iter().any(|key| key.starts_with("system.node.")));
         assert!(defs.edit_action(id).is_none());
         assert!(!defs.grants_delete(id)?);
         assert!(!defs.grants_move(id)?);
     }
-    for id in ["node", "demo.item"] {
-        assert!(defs.is_format_type(id, "node"));
+    for id in ["system.node", "demo.item"] {
+        assert!(defs.is_format_type(id, "system.node"));
         let keys = defs.property_keys(id, &[])?;
-        for key in ["node.content", "node.edit-action", "tag.actions"] {
+        for key in [
+            "system.node.content",
+            "system.node.edit-action",
+            "system.tag.actions",
+        ] {
             assert!(keys.iter().any(|k| k == key), "{id}: {key}");
         }
-        assert!(defs.is_format_member(id, "node.content"));
+        assert!(defs.is_format_member(id, "system.node.content"));
     }
     assert_eq!(
-        defs.property_definition("tag.actions")
-            .ok_or("tag.actions")?
+        defs.property_definition("system.tag.actions")
+            .ok_or("system.tag.actions")?
             .value_type,
         "List<Action>"
     );
-    assert!(defs.property_definition("tag.edit-action").is_none());
-    assert!(!defs.is_format_member("demo.scope", "node.content"));
-    assert!(!defs.grants_property("demo.item", &[], "node.content")?);
-    assert!(defs.grants_property("demo.item", &["review".into()], "node.content")?);
+    assert!(defs.property_definition("system.tag.edit-action").is_none());
+    assert!(!defs.is_format_member("demo.scope", "system.node.content"));
+    assert!(!defs.grants_property("demo.item", &[], "system.node.content")?);
+    assert!(defs.grants_property("demo.item", &["review".into()], "system.node.content")?);
     let definition = defs
-        .property_definition("node.content")
-        .ok_or("node.content")?;
+        .property_definition("system.node.content")
+        .ok_or("system.node.content")?;
     assert_eq!(definition.kind(), Some(ValueType::String));
     assert!(!definition.required);
     assert!(!definition.inline);
@@ -547,21 +566,27 @@ tag-definitions:
         .into(),
     );
 
-    assert!(defs.action_verbs("root", &[])?.is_empty());
-    assert!(defs.grants_property("root", &[], "root.name")?);
-    for id in ["tag", "action", "argument", "property", "demo.mixin"] {
+    assert!(defs.action_verbs("system.root", &[])?.is_empty());
+    assert!(defs.grants_property("system.root", &[], "system.root.name")?);
+    for id in [
+        "system.tag",
+        "system.action",
+        "system.argument",
+        "system.property",
+        "demo.mixin",
+    ] {
         let mut expected = vec![SetProperty, AddProperty];
-        if id == "property" {
+        if id == "system.property" {
             expected.push(ActionVerb::UnsetValue);
             expected.push(ActionVerb::DeleteProperty);
             expected.push(ActionVerb::AppendListItem);
         }
         assert_eq!(defs.action_verbs(id, &[])?, expected);
         let keys = defs.property_keys(id, &[])?;
-        assert!(keys.iter().any(|key| key == "tag.children"));
+        assert!(keys.iter().any(|key| key == "system.tag.children"));
     }
     assert_eq!(
-        defs.property_definition("tag.children")
+        defs.property_definition("system.tag.children")
             .ok_or("child declaration")?
             .value_type,
         "List<Node>"
@@ -571,12 +596,12 @@ tag-definitions:
         ["part", "note"]
     );
     let structural = [SetProperty, AddProperty, CreateNode, MoveNode, DeleteNode];
-    assert_eq!(defs.action_verbs("node", &[])?, structural);
+    assert_eq!(defs.action_verbs("system.node", &[])?, structural);
     assert_eq!(defs.action_verbs("demo.item", &[])?, structural);
     assert!(defs.create_grants("demo.item", &[])?.is_empty());
     assert!(
         !defs
-            .action_declarations("node", &[])?
+            .action_declarations("system.node", &[])?
             .iter()
             .any(|action| action.verb == CreateNode)
     );
@@ -637,13 +662,13 @@ tag-definitions:
         [
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
-                target: "root.name".into(),
-                granted_by: vec!["root".into()],
+                target: "system.root.name".into(),
+                granted_by: vec!["system.root".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::AddProperty,
                 target: String::new(),
-                granted_by: vec!["tag".into()],
+                granted_by: vec!["system.tag".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
@@ -664,7 +689,7 @@ tag-definitions:
             .iter()
             .find(|action| action.verb == verb)
             .ok_or("missing node grant")?;
-        assert_eq!(grant.granted_by, ["node"]);
+        assert_eq!(grant.granted_by, ["system.node"]);
     }
     assert_eq!(
         grants
@@ -764,9 +789,9 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
     assert_eq!(
         node.member_keys,
         [
-            "root.description",
-            "root.show-when-empty",
-            "tag.final",
+            "system.root.description",
+            "system.root.show-when-empty",
+            "system.tag.final",
             "issue.priority",
             "review.reviewer",
             "review.priority"
@@ -817,9 +842,9 @@ fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Bo
     assert_eq!(
         node.member_keys,
         [
-            "root.description",
-            "root.show-when-empty",
-            "tag.final",
+            "system.root.description",
+            "system.root.show-when-empty",
+            "system.tag.final",
             "issue.priority",
             "markdown.item.done",
             "review.reviewer",
@@ -844,14 +869,14 @@ fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Bo
     let checkbox = defs
         .inspect_tag("markdown.checkbox")
         .ok_or("missing checkbox")?;
-    assert_eq!(checkbox.type_tag.as_deref(), Some("node"));
+    assert_eq!(checkbox.type_tag.as_deref(), Some("system.node"));
     assert_eq!(checkbox.tags, ["markdown.item"]);
-    assert!(defs.is_format_type("markdown.checkbox", "root"));
+    assert!(defs.is_format_type("markdown.checkbox", "system.root"));
     assert!(defs.is_format_member("markdown.checkbox", "markdown.item.done"));
     assert!(!defs.is_format_member("markdown.heading", "markdown.item.done"));
     assert!(!defs.is_format_member("markdown.checkbox", "issue.priority"));
-    assert!(defs.is_format_member("markdown.heading", "root.type"));
-    assert!(defs.is_format_member("markdown.heading", "root.tags"));
+    assert!(defs.is_format_member("markdown.heading", "system.root.type"));
+    assert!(defs.is_format_member("markdown.heading", "system.root.tags"));
     Ok(())
 }
 
@@ -864,10 +889,10 @@ fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<d
         CONFIG.replace("  issue:", "  issue:\n    tags: [markdown.invalid.path]"),
         CONFIG.replace("#888888", "gray"),
         with_issue_priority("{value-type: integer, visble: true}"),
-        CONFIG.replace("  urgent:", "  root:"),
-        CONFIG.replace("  urgent:", "  node:"),
-        CONFIG.replace("  urgent:", "  tag:"),
-        CONFIG.replace("  urgent:", "  property:"),
+        CONFIG.replace("  urgent:", "  system.root:"),
+        CONFIG.replace("  urgent:", "  system.node:"),
+        CONFIG.replace("  urgent:", "  system.tag:"),
+        CONFIG.replace("  urgent:", "  system.property:"),
         CONFIG.replace("  urgent:", "  markdown.checkbox:"),
         CONFIG.replace("color: \"#888888\"", "unknown: true"),
         with_issue_priority("integer\n      priority: boolean"),
@@ -923,13 +948,13 @@ fn repeated_tags_preserve_assignment_order_and_a_single_label() -> Result<(), Bo
         "team.issue.priority",
         "other.issue.priority",
         "review.priority",
-        "root.type",
+        "system.root.type",
     ]
     .map(str::to_owned);
     let labels = distinct_labels(&keys);
     assert_eq!(labels["team.issue.priority"], "team.issue.priority");
     assert_eq!(labels["review.priority"], "review.priority");
-    assert_eq!(labels["root.type"], "type");
+    assert_eq!(labels["system.root.type"], "type");
     Ok(())
 }
 
@@ -938,16 +963,16 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
 -> Result<(), Box<dyn Error>> {
     let defs = Config::from_yaml(CONFIG)?.tag_definitions;
     assert_eq!(
-        defs.prototype_edges("root", PrototypeEdges::All),
+        defs.prototype_edges("system.root", PrototypeEdges::All),
         Some(vec![])
     );
     assert_eq!(
-        defs.prototype_edges("tag", PrototypeEdges::All),
-        Some(vec!["root"])
+        defs.prototype_edges("system.tag", PrototypeEdges::All),
+        Some(vec!["system.root"])
     );
     assert_eq!(
-        defs.prototype_edges("property", PrototypeEdges::All),
-        Some(vec!["tag"])
+        defs.prototype_edges("system.property", PrototypeEdges::All),
+        Some(vec!["system.tag"])
     );
     assert_eq!(
         defs.tag_description("issue"),
@@ -967,12 +992,12 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         })
     );
     for (key, kind) in [
-        ("root.type", "Tag"),
-        ("root.tags", "List<Tag>"),
-        ("root.description", "String"),
-        ("property.value-type", "ValueType"),
-        ("property.inline", "Boolean"),
-        ("tag.color", "Color"),
+        ("system.root.type", "Tag"),
+        ("system.root.tags", "List<Tag>"),
+        ("system.root.description", "String"),
+        ("system.property.value-type", "ValueType"),
+        ("system.property.inline", "Boolean"),
+        ("system.tag.color", "Color"),
     ] {
         let property = defs
             .property_definition(key)
@@ -982,7 +1007,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
     }
 
     let mut fields = Fields::from([(
-        "root.description".into(),
+        "system.root.description".into(),
         FieldValue::Text("One node.".into()),
     )]);
     let node = defs.assignment(&fields)?;
@@ -990,22 +1015,22 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
     assert_eq!(node.properties[0].value, "One node.");
     assert!(!node.properties[0].inline);
     assert_eq!(
-        defs.parse_edit(&fields, "root.description", "Edited.")?,
+        defs.parse_edit(&fields, "system.root.description", "Edited.")?,
         FieldValue::Text("Edited.".into())
     );
-    assert!(!defs.is_format_member("markdown.heading", "root.description"));
+    assert!(!defs.is_format_member("markdown.heading", "system.root.description"));
     assert!(defs.assignment(&Fields::new())?.properties.is_empty());
     for key in [
-        "tag.color",
-        "root.type",
-        "property.inline",
-        "property.value-type",
+        "system.tag.color",
+        "system.root.type",
+        "system.property.inline",
+        "system.property.value-type",
     ] {
         fields.insert(key.into(), FieldValue::Text("forged".into()));
         assert!(defs.assignment(&fields).is_err());
         fields.shift_remove(key);
     }
-    fields.insert("root.description".into(), FieldValue::Flag(true));
+    fields.insert("system.root.description".into(), FieldValue::Flag(true));
     assert!(defs.assignment(&fields).is_err());
     Ok(())
 }
@@ -1066,43 +1091,43 @@ fn number_edits_preserve_exact_integers_and_finite_fractions() -> Result<(), Box
 
 #[test]
 fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), Box<dyn Error>> {
-    let config = CONFIG.replace("  issue:", "  issue:\n    tags: [property]");
+    let config = CONFIG.replace("  issue:", "  issue:\n    tags: [system.property]");
     let defs = Config::from_yaml(&config)?.tag_definitions;
     let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
-    fields.insert("property.inline".into(), FieldValue::Flag(true));
+    fields.insert("system.property.inline".into(), FieldValue::Flag(true));
     fields.insert(
-        "property.value-type".into(),
+        "system.property.value-type".into(),
         FieldValue::Text("Integer".into()),
     );
     let node = defs.assignment(&fields)?;
     assert_eq!(
         node.member_keys,
         [
-            "root.description",
-            "root.show-when-empty",
-            "tag.final",
-            "property.required",
-            "property.value-type",
-            "property.inline",
-            "property.inherit-value",
+            "system.root.description",
+            "system.root.show-when-empty",
+            "system.tag.final",
+            "system.property.required",
+            "system.property.value-type",
+            "system.property.inline",
+            "system.property.inherit-value",
             "issue.priority",
             "review.reviewer",
             "review.priority"
         ]
     );
     assert_eq!(
-        defs.parse_edit(&fields, "property.inline", "false")?,
+        defs.parse_edit(&fields, "system.property.inline", "false")?,
         FieldValue::Flag(false)
     );
     assert_eq!(
-        defs.parse_edit(&fields, "property.value-type", "Boolean")?,
+        defs.parse_edit(&fields, "system.property.value-type", "Boolean")?,
         FieldValue::Text("Boolean".into())
     );
     assert!(
-        defs.parse_edit(&fields, "property.value-type", "unknown")
+        defs.parse_edit(&fields, "system.property.value-type", "unknown")
             .is_err()
     );
-    fields.insert("property.inline".into(), FieldValue::Integer(1));
+    fields.insert("system.property.inline".into(), FieldValue::Integer(1));
     assert!(defs.assignment(&fields).is_err());
     Ok(())
 }
@@ -1130,7 +1155,7 @@ tag-extensions:
     ]);
     assert_eq!(defs.assignment(&fields)?.properties[0].value, "Ada");
     assert_eq!(
-        defs.property_definition("tag.final")
+        defs.property_definition("system.tag.final")
             .ok_or("permission declaration")?
             .value_type,
         "Boolean"
@@ -1275,7 +1300,7 @@ fn shared_content_visibility_preserves_an_older_local_text_setting() -> Result<(
     let source = "schema: 1
 formats: {markdown: {}}
 tag-extensions:
-  node: {property-overrides: {content: {show-when-empty: true}}}
+  system.node: {property-overrides: {content: {show-when-empty: true}}}
   markdown.paragraph: {property-overrides: {text: {show-when-empty: false}}}
 ";
     let mut defs = Config::from_yaml(source)?.tag_definitions;
@@ -1290,19 +1315,24 @@ tag-extensions:
         Some(false)
     );
     assert_eq!(
-        defs.property_definition("node.content")
+        defs.property_definition("system.node.content")
             .ok_or("shared declaration")?
             .show_when_empty,
         Some(true)
     );
     let edit = defs
-        .declaration_edit("node.content", PropertyShowWhenEmpty)
+        .declaration_edit("system.node.content", PropertyShowWhenEmpty)
         .ok_or("shared setting")?;
     assert_eq!(edit.section, "property-overrides");
     assert_eq!(edit.local.as_deref(), Some("true"));
-    defs.set_declaration_field(edit.section, "node.content", PropertyShowWhenEmpty, "false")?;
+    defs.set_declaration_field(
+        edit.section,
+        "system.node.content",
+        PropertyShowWhenEmpty,
+        "false",
+    )?;
     assert_eq!(
-        defs.property_definition("node.content")
+        defs.property_definition("system.node.content")
             .ok_or("shared declaration")?
             .show_when_empty,
         Some(false)
@@ -1398,7 +1428,7 @@ tag-extensions:
     let before = defs.clone();
     assert!(defs.set_project_property_inline("issue.priority", false));
     assert_eq!(defs, before);
-    for key in ["root.type", "property.inline", "review.title"] {
+    for key in ["system.root.type", "system.property.inline", "review.title"] {
         assert!(defs.project_property_source(key).is_none());
         assert!(!defs.set_project_property_inline(key, true));
     }
@@ -1441,7 +1471,7 @@ tag-extensions:
         ]),
         BTreeSet::new(),
     )?;
-    assert!(defs.show_when_empty("root"));
+    assert!(defs.show_when_empty("system.root"));
     assert!(defs.show_when_empty("demo.params"));
     assert!(!defs.show_when_empty("demo.return"));
     assert!(
@@ -1453,7 +1483,7 @@ tag-extensions:
     assert!(!defs.has_source_content("demo.params", b"( \r\n\t)"));
     assert!(defs.has_source_content("demo.params", b"( /* comment */ )"));
     assert!(defs.has_source_content("demo.return", b"()"));
-    let fields = Fields::from([("root.show-when-empty".into(), FieldValue::Flag(true))]);
+    let fields = Fields::from([("system.root.show-when-empty".into(), FieldValue::Flag(true))]);
     let node = defs.assignment_for_type(Some("demo.return"), &fields)?;
     assert_eq!(node.properties[0].kind, ValueType::Boolean);
     assert_eq!(node.properties[0].value, "true");
@@ -1477,7 +1507,7 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
     );
     let mut defs = Config::from_yaml(&conf)?.tag_definitions;
     let review = defs.inspect_tag("review").ok_or("missing review")?;
-    assert_eq!(review.type_tag.as_deref(), Some("tag"));
+    assert_eq!(review.type_tag.as_deref(), Some("system.tag"));
     assert_eq!(review.tags, ["issue"]);
     assert_eq!(review.color, Some(Rgb(0, 0, 255)));
     assert!(!review.is_final);
@@ -1499,25 +1529,25 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
             .properties,
         expected
     );
-    let root = defs.inspect_tag("root").ok_or("missing root")?;
+    let root = defs.inspect_tag("system.root").ok_or("missing root")?;
     assert_eq!(root.type_tag, None);
     assert!(root.tags.is_empty());
     assert_eq!(
-        defs.inspect_tag("tag")
+        defs.inspect_tag("system.tag")
             .ok_or("missing tag")?
             .type_tag
             .as_deref(),
-        Some("root")
+        Some("system.root")
     );
     assert!(defs.inspect_tag("unknown").is_none());
     assert_eq!(
         root.properties,
         [
-            "root.type",
-            "root.tags",
-            "root.description",
-            "root.show-when-empty",
-            "root.name"
+            "system.root.type",
+            "system.root.tags",
+            "system.root.description",
+            "system.root.show-when-empty",
+            "system.root.name"
         ]
     );
     Ok(())
@@ -1559,7 +1589,10 @@ tag-definitions:
     defs.set_declaration_field(edit.section, "review", TagShowWhenEmpty, "true")?;
     assert_eq!(defs.show_when_empty_source("review").owner, "review");
     assert!(!defs.show_when_empty("issue"));
-    let fields = Fields::from([("root.show-when-empty".into(), FieldValue::Flag(false))]);
+    let fields = Fields::from([(
+        "system.root.show-when-empty".into(),
+        FieldValue::Flag(false),
+    )]);
     assert_eq!(
         defs.assignment_for_type(Some("review"), &fields)?
             .properties[0]
@@ -1588,10 +1621,10 @@ tag-definitions:
     reloaded.use_format_metadata(&defs);
     assert!(!reloaded.show_when_empty("rust.params"));
     assert_eq!(
-        reloaded.show_when_empty_source("tag"),
+        reloaded.show_when_empty_source("system.tag"),
         ShowWhenEmpty {
             value: true,
-            owner: "root",
+            owner: "system.root",
             source: DeclarationSource::Core,
         }
     );
@@ -1647,12 +1680,15 @@ tag-extensions:
             .ok_or("issue.priority")?
             .inline
     );
-    assert!(defs.declaration_edit("root", TagDescription).is_none());
     assert!(
-        defs.declaration_edit("tag.color", PropertyDescription)
+        defs.declaration_edit("system.root", TagDescription)
             .is_none()
     );
-    assert!(defs.declaration_edit("tag", TagColor).is_none());
+    assert!(
+        defs.declaration_edit("system.tag.color", PropertyDescription)
+            .is_none()
+    );
+    assert!(defs.declaration_edit("system.tag", TagColor).is_none());
     assert!(
         defs.set_declaration_field("tag-definitions", "review", TagColor, "#bad")
             .is_err()
@@ -1689,8 +1725,8 @@ fn a_shortened_property_label_uses_the_color_of_its_declaring_tag() -> Result<()
 #[test]
 fn the_legacy_base_key_is_rejected_with_or_without_tags() {
     for declaration in [
-        "{color: '#aaaaaa', base: [tag]}",
-        "{color: '#aaaaaa', tags: [], base: [tag]}",
+        "{color: '#aaaaaa', base: [system.tag]}",
+        "{color: '#aaaaaa', tags: [], base: [system.tag]}",
     ] {
         let project = format!("schema: 1\ntag-definitions:\n  review: {declaration}");
         let error = Config::from_yaml(&project).expect_err("legacy key");
@@ -1730,23 +1766,23 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
         [
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
-                target: "root.name".into(),
-                granted_by: vec!["root".into()],
+                target: "system.root.name".into(),
+                granted_by: vec!["system.root".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::AddProperty,
                 target: String::new(),
-                granted_by: vec!["tag".into()],
+                granted_by: vec!["system.tag".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::DeleteNode,
                 target: "subtree".into(),
-                granted_by: vec!["node".into()],
+                granted_by: vec!["system.node".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::MoveNode,
                 target: "subtree".into(),
-                granted_by: vec!["node".into()],
+                granted_by: vec!["system.node".into()],
             },
             ActionDeclaration {
                 verb: ActionVerb::SetProperty,
@@ -1765,7 +1801,9 @@ fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<
     )?
     .tag_definitions;
     assert!(definitions.needs_tag_catalog());
-    let tag = definitions.property_definition("review.tag").ok_or("tag")?;
+    let tag = definitions
+        .property_definition("review.tag")
+        .ok_or("system.tag")?;
     assert!(tag.parse("review").is_some());
     assert!(tag.parse("missing").is_none());
     for (kind, input) in [

@@ -117,11 +117,11 @@ Export `source-creation-drafts` to bind the ordered inputs to properties. Its `d
 parent index, child type and input names for one signature. Return the prospective nodes in parent-first order. Use `.`
 for the new child and relative paths for descendants. On each node, list any qualified properties the format supplies
 through a default, a source value or a derived label. Bind each input, in order, to an owner and a qualified property it
-declares or inherits. Each owner and property pair can have only one value. Bind a source text input to `node.content`
-when the format exposes that property. The bundled components name this input `content`. Earlier components can keep
-their existing input names and format-local text bindings.
+declares or inherits. Each owner and property pair can have only one value. Bind a source text input to
+`system.node.content` when the format exposes that property. The bundled components name this input `content`. Earlier
+components can keep their existing input names and format-local text bindings.
 
-For example, a union's first two inputs both initialize `root.name`. The union owns the first value and its
+For example, a union's first two inputs both initialize `system.root.name`. The union owns the first value and its
 `first-field` child owns the second. Its third input initializes `rust.field.declared-type` on that same field. In
 `required-properties`, list declarations that every instance of their tag needs. Use the signature's required flag for
 requirements that depend on source form, such as the name of a braced field. A tuple field supplies its name.
@@ -191,22 +191,26 @@ names with the package’s `namespace`, using its name as the default. A scanner
 namespace supplies the default type `markdown.item`. The host supplies `markdown.file` on the file root. Generic kinds
 need no explicit declaration.
 
-Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
-format tags that contribute properties, children or actions. Include the literal `#node` for a structural type or `#tag`
-for a mixin in the WIT `declaration.tags` list. The host uses this marker to set the type and removes it from the
-additional tags. Without a marker the host uses `#node`, including for declarations from existing components. The file
-type also has type `#node`. Rust gives `fn` the tag `vis-item`, a `#tag` mixin that declares `visibility` and grants
-`set-property visibility`. Each member has a local name, a value type and an inline display preference. Return per-node
-groups from `values` for the supplied source bytes. Each group identifies its zero-based scanner node, the local tag and
-its individual field values. Identify each field by its declaring tag and local name, even when the group inherits it.
-Each field value must match the declared type. For example, Markdown refines a list item to `checkbox` and supplies the
-boolean value of `checkbox.checked`.
+Ardent reserves the `system` namespace for its built-in tags. To migrate an existing component, change its `#node` and
+`#tag` markers to `#system.node` and `#system.tag`. Update the owners and qualified keys of built-in fields in source
+values, edit declarations, and creation bindings, then rebuild the component.
 
-To supply the optional String `node.content`, emit a text field with owner `node` and name `content`. Use the qualified
-key `node.content` in creation bindings and property edit declarations. If an earlier component declares a local
-`node.content` member reachable from the value’s type, the host preserves its format-qualified identity. Choose another
-local member name when implementing the built-in content property. View plugins receive the short property name
-`content`. The host also supplies the old short name `text` on bundled types that previously declared it.
+Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
+format tags that contribute properties, children or actions. Include the literal `#system.node` for a structural type or
+`#system.tag` for a mixin in the WIT `declaration.tags` list. The host uses this marker to set the type and removes it
+from the additional tags. Without a marker the host uses `#system.node`, including for declarations from existing
+components. The file type also has type `#system.node`. Rust gives `fn` the tag `vis-item`, a `#system.tag` mixin that
+declares `visibility` and grants `set-property visibility`. Each member has a local name, a value type and an inline
+display preference. Return per-node groups from `values` for the supplied source bytes. Each group identifies its
+zero-based scanner node, the local tag and its individual field values. Identify each field by its declaring tag and
+local name, even when the group inherits it. Each field value must match the declared type. For example, Markdown
+refines a list item to `checkbox` and supplies the boolean value of `checkbox.checked`.
+
+To supply the optional String `system.node.content`, emit a text field with owner `system.node` and name `content`. Use
+the qualified key `system.node.content` in creation bindings and property edit declarations. A format can still declare
+a local tag named `node` with its own `content` member. That member belongs to the format namespace. View plugins
+receive the short property name `content`. The host also supplies the old short name `text` on bundled types that
+previously declared it.
 
 List tags and members in display order. Ardent visits contributing tags in order, displays each shared contributor once,
 then displays the tag’s own members in declaration order. The optional `source-tag-descriptions` world adds help text to
@@ -225,7 +229,7 @@ Export `source-tag-child-types` to identify a named child's type before the host
 local parent tag, child name and local child tag. For example, Rust maps the `generic-params` child of `fn` to the
 `generic-params` tag. The property viewer can then show the child type's default for `show-when-empty`. The scanner must
 give that child the declared type or a type derived from it. Without a scoped override, the catalog uses the declared
-child type’s default (`node` for an untyped slot). An individual node uses its concrete type’s default.
+child type’s default (`system.node` for an untyped slot). An individual node uses its concrete type’s default.
 
 Use `show-when-empty` to supply a type's default visibility for empty nodes. A type can also supply an `empty-spelling`
 such as `()` for an empty parameter list. Whitespace between delimiters still counts as empty. Comments, parameters and
@@ -236,10 +240,11 @@ The host checks references, inheritance, types and indices before accepting a re
 receive a text projection of each typed value. Two source declarations with the same local name have distinct qualified
 names in that projection. Older hosts can still call `source-properties` if the package exports both worlds.
 
-Every format type inherits `set-property name` as its default primary edit from `root`. For a node with a written name,
-expose `root.name` through `source-property-edits` and return the exact range of the name in the declaration. Leave the
-edit out of discovery for a node with a fixed or generated label. Ardent uses the name edit in the outline and property
-editor. For example, Rust can change the name in `fn observe` while keeping the function body and its references intact.
+Every format type inherits `set-property name` as its default primary edit from `system.root`. For a node with a written
+name, expose `system.root.name` through `source-property-edits` and return the exact range of the name in the
+declaration. Leave the edit out of discovery for a node with a fixed or generated label. Ardent uses the name edit in
+the outline and property editor. For example, Rust can change the name in `fn observe` while keeping the function body
+and its references intact.
 
 Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies the WIT
 operation `edit-contents` (exposed to callers as `set-contents`) with the `multiline` editor. For content edits, return

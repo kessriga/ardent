@@ -20,7 +20,7 @@ step SHALL authorize the host to save it in the open project.
 
 #### Scenario: Reject a stale or cancelled creation
 
-- **WHEN** the reader dismisses a proposal to create a tag with default type `#tag`
+- **WHEN** the reader dismisses a proposal to create a tag with default type `#system.tag`
 - **THEN** no tag is created
 - **WHEN** another reader takes the proposed name or changes the type's requirements after preview and before execution
 - **THEN** execution rejects the stale step, reports why, and preserves the other reader's change

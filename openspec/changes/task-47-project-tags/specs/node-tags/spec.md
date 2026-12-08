@@ -5,9 +5,9 @@
 ### Requirement: Type and additional tags
 
 Every source node SHALL have one immutable type supplied by its format plugin. A child supplied solely by a project tag
-SHALL have the built-in type `node`. Both kinds of node MAY carry additional tags chosen from the resolved catalog. The
-type and additional tags supply property and child definitions. Applying a tag SHALL preserve the receiving node’s type,
-path, label, kind and fingerprint.
+SHALL have the built-in type `system.node`. Both kinds of node MAY carry additional tags chosen from the resolved
+catalog. The type and additional tags supply property and child definitions. Applying a tag SHALL preserve the receiving
+node’s type, path, label, kind and fingerprint.
 
 #### Scenario: Two checkboxes share a type
 
@@ -23,24 +23,35 @@ path, label, kind and fingerprint.
 
 ### Requirement: Built-in tag hierarchy
 
-The type of `#node` SHALL be `#tag`, whose type is `#root`. The root SHALL have no type. Structural format types,
-including file types, SHALL have type `#node`. Format mixins, `#action`, `#argument` and `#property` SHALL have type
-`#tag`. Each project tag SHALL have one type, defaulting to `#tag`. Any existing tag SHALL be available as the type of a
-new project tag. Each declaration MAY list other prototypes in `tags`. Resolution SHALL follow the type and all
-contributing tags. Every inheritance path SHALL end at `#root`. The `#tag` prototype SHALL declare `tag.color`,
-`tag.actions` and `tag.children`. A project tag MAY omit its color.
+The type of `#system.node` SHALL be `#system.tag`, whose type is `#system.root`. The root SHALL have no type. Structural
+format types, including file types, SHALL have type `#system.node`. Format mixins, `#system.action`, `#system.argument`
+and `#system.property` SHALL have type `#system.tag`. Each project tag SHALL have one type, defaulting to `#system.tag`.
+Any existing tag SHALL be available as the type of a new project tag. Each declaration MAY list other prototypes in
+`tags`. Resolution SHALL follow the type and all contributing tags. Every inheritance path SHALL end at `#system.root`.
+The `#system.tag` prototype SHALL declare `system.tag.color`, `system.tag.actions` and `system.tag.children`. A project
+tag MAY omit its color.
+
+Ardent SHALL reserve the `system` namespace and allow project tags to use the six short names independently. Built-in
+member IDs SHALL use their full owner ID. A project migration SHALL rewrite references to the old built-ins while
+preserving unrelated text.
+
+#### Scenario: Reuse the short name
+
+- **WHEN** a reader defines a project tag called `node` after migrating an existing project
+- **THEN** `#node` identifies that project tag and all migrated references to the built-in still identify `#system.node`
 
 #### Scenario: Validate a project tag declaration
 
 - **WHEN** a project declares `urgent` with the default type and a valid color
-- **THEN** it can label a node, while the definitions of `root`, `tag` and `markdown.checkbox` require no color value
+- **THEN** it can label a node, while the definitions of `system.root`, `system.tag` and `markdown.checkbox` require no
+  color value
 - **AND** a node carrying `urgent` uses that tag's color for its suffix without acquiring a color value of its own
 
 #### Scenario: Create a project hierarchy
 
 - **WHEN** a reader creates `#bug` with type `#issue`, which declares a required `severity` with no default
 - **THEN** creation requests that value, the reader can inspect it after reopening, and the type link opens `#issue`
-- **AND** a different new tag may choose a structural type such as `#markdown.checkbox` or the built-in `#root`
+- **AND** a different new tag may choose a structural type such as `#markdown.checkbox` or the built-in `#system.root`
 
 #### Scenario: Reject an invalid hierarchy
 
@@ -70,8 +81,8 @@ Ardent SHALL reject a conflicting or invalid name before changing any data.
 Before deleting a project tag, Ardent SHALL show how many other places use it and ask for confirmation, including when
 the count is zero. Confirmation SHALL remove the definition, unlink its uses, and retire stored values owned by its
 declarations, including hidden values. Each entity that directly names the deleted tag as its type SHALL receive type
-`#tag`. A later tag with the same name SHALL start fresh. Removing only a node assignment SHALL retain the existing
-reapplication behavior.
+`#system.tag`. A later tag with the same name SHALL start fresh. Removing only a node assignment SHALL retain the
+existing reapplication behavior.
 
 #### Scenario: Delete a base and keep the rest of the hierarchy
 
@@ -79,7 +90,8 @@ reapplication behavior.
 - **WHEN** the reader requests deletion of `#issue`
 - **THEN** the prompt reports two places, and cancellation preserves both
 - **WHEN** the reader confirms that deletion
-- **THEN** the assignment disappears, `#bug.type` becomes `#tag`, and `#defect.type` remains `#bug` after reopening
+- **THEN** the assignment disappears, `#bug.type` becomes `#system.tag`, and `#defect.type` remains `#bug` after
+  reopening
 
 #### Scenario: Reuse the name after deletion
 

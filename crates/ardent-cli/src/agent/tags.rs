@@ -143,19 +143,19 @@ mod tests {
         fs::write(&source, "fn demo() {}\n")?;
         let project = Project::new(dir.path());
         let check = |input| proposal(input)?.check(&project, &|| true);
-        let property = check(json!({"name":"flag","type":"property"}))?.response()?;
+        let property = check(json!({"name":"flag","type":"system.property"}))?.response()?;
         let fields = property["outstanding"]
             .as_array()
             .expect("required property fields");
         assert!(
             fields
                 .iter()
-                .any(|field| field["declaration"] == "property.value-type"
+                .any(|field| field["declaration"] == "system.property.value-type"
                     && field["value_type"] == "TypeReference")
         );
         let default = json!({"name":"later","type":null,"fields":[]});
         let cancelled = check(default.clone())?.review()?;
-        assert!(cancelled.description().contains("type #tag"));
+        assert!(cancelled.description().contains("type #system.tag"));
         drop(cancelled);
         let missing = json!({"name":"bug","type":"issue","fields":[]});
         let preview = check(missing.clone())?.response()?;

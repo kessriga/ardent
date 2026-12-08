@@ -110,9 +110,9 @@ impl Guest for Component {
                             tags::field(declaring_tag, &p.name, value)
                         })
                         .chain(written)
-                        .chain(
-                            name.map(|name| tags::field("root", "name", Value::Text(name.into()))),
-                        )
+                        .chain(name.map(|name| {
+                            tags::field("system.root", "name", Value::Text(name.into()))
+                        }))
                         .collect();
                     Some(Group {
                         node: index,
@@ -220,16 +220,16 @@ mod tests {
             assert!(
                 declarations
                     .iter()
-                    .any(|d| d.name == node.kind && d.tags.iter().any(|t| t == "#node")),
+                    .any(|d| d.name == node.kind && d.tags.iter().any(|t| t == "#system.node")),
                 "{}",
                 node.kind
             );
         }
         for d in &declarations {
             let prototype = if d.name == "vis-item" {
-                "#tag"
+                "#system.tag"
             } else {
-                "#node"
+                "#system.node"
             };
             assert_eq!(
                 d.tags

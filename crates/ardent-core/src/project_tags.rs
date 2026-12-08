@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::DraftProperty;
 use crate::properties::EditTarget;
-use crate::tags::{TagDefinitions, ValueType};
+use crate::tags::{TAG, TagDefinitions, ValueType};
 use crate::view::FieldValue;
 
 pub struct TagCatalog {
@@ -25,7 +25,7 @@ pub struct TagDraft {
 }
 
 fn default_type() -> String {
-    "tag".into()
+    TAG.into()
 }
 
 impl TagDraft {
@@ -55,7 +55,7 @@ impl TagDraft {
             .creation_property_keys(&self.type_tag)
             .map_err(io::Error::other)?
         {
-            if key == "root.name" || key == "root.type" {
+            if key == "system.root.name" || key == "system.root.type" {
                 continue;
             }
             let Some(def) = defs.property_definition(&key) else {
@@ -137,6 +137,28 @@ pub trait TagHost {
 mod tests {
     use super::*;
     use crate::config::ConfigScope;
+    use crate::tags::TagSource;
+
+    #[test]
+    fn short_names_can_coexist_with_their_system_tags() -> Result<(), Box<dyn std::error::Error>> {
+        let short = ["root", "node", "tag", "action", "argument", "property"];
+        let declarations = short.map(|id| format!("  {id}: {{}}")).join("\n");
+        let text = format!("schema: 1\ntag-definitions:\n{declarations}");
+        let definitions = ConfigScope::Project.parse(&text)?.tag_definitions;
+        for id in short {
+            assert_eq!(definitions.tag_source(id), Some(TagSource::Project));
+            let system = format!("system.{id}");
+            assert_eq!(definitions.tag_source(&system), Some(TagSource::Builtin));
+            assert_eq!(
+                definitions
+                    .inspect_tag(id)
+                    .and_then(|tag| tag.type_tag)
+                    .as_deref(),
+                Some(TAG)
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn first_tag_draft_respects_enabled_package_namespaces()
@@ -151,7 +173,8 @@ mod tests {
             .parse_with_namespaces(text, &namespace)?
             .tag_definitions;
         for id in [
-            "root",
+            "system.root",
+            "system.mine.nested",
             "markdown.new",
             "markdown.nested.new",
             "missing.new",

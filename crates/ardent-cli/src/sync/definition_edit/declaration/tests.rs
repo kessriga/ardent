@@ -331,7 +331,7 @@ fn invalid_or_moved_declarations_and_non_booleans_leave_configuration_intact() -
     let path = dir.path().join(ardent_core::config::FILE_NAME);
     fs::write(&path, CONFIG)?;
     for (section, key, draft) in [
-        ("tag-definitions", "root.description", "true"),
+        ("tag-definitions", "system.root.description", "true"),
         ("tag-extensions", "review.message", "true"),
         ("tag-definitions", "review.score", "show"),
     ] {
@@ -386,7 +386,7 @@ fn changes_and_clears_tag_and_property_descriptions_without_touching_siblings() 
         assert!(definition_edit::edit(&saved, &target, "stale", &formats).is_err());
         let mut reset = updated.clone();
         reset.kind = EditKind::UnsetValue {
-            declaration: "root.description".into(),
+            declaration: "system.root.description".into(),
             writer: Box::new(reset.kind),
         };
         let empty = definition_edit::edit(&saved, &reset, "", &formats)?;
@@ -414,7 +414,7 @@ fn color_validation_and_empty_defaults_follow_schema_ownership() -> io::Result<(
         open_target(&saved, &formats, "review", DeclarationField::TagColor)?.original,
         "#abc123"
     );
-    for key in ["review", "root"] {
+    for key in ["review", "system.root"] {
         let target = open_target(CONFIG, &formats, key, DeclarationField::TagShowWhenEmpty)?;
         let saved = definition_edit::edit(CONFIG, &target, "false", &formats)?;
         assert_eq!(
@@ -461,7 +461,7 @@ fn creates_the_first_extension_for_a_format_type_using_its_actual_default() -> i
 fn property_emptiness_can_override_an_inherited_default() -> io::Result<()> {
     let source = CONFIG.replace(
         "tag-extensions:",
-        "tag-extensions:\n  property: {show-when-empty: false}",
+        "tag-extensions:\n  system.property: {show-when-empty: false}",
     );
     let formats = TagDefinitions::default();
     let field = DeclarationField::PropertyShowWhenEmpty;

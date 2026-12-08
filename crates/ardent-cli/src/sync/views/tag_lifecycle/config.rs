@@ -26,10 +26,14 @@ fn definitions(dir: &Path, text: &str, resolved: &TagDefinitions) -> io::Result<
     Ok(defs)
 }
 
-fn change_tag(edit: &Edit<'_>, defs: &TagDefinitions, tag: &mut Value) -> io::Result<()> {
+pub(super) fn change_tag(
+    edit: &Edit<'_>,
+    defs: &TagDefinitions,
+    tag: &mut Value,
+) -> io::Result<()> {
     let tag = mapping(tag)?;
     if tag.get("type").and_then(Value::as_str) == Some(edit.old) {
-        tag.insert("type".into(), edit.new.unwrap_or("tag").into());
+        tag.insert("type".into(), edit.new.unwrap_or("system.tag").into());
     }
     for key in ["tags", "tag-applications"] {
         if let Some(tags) = tag.get_mut(key) {

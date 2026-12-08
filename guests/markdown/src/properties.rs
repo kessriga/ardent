@@ -221,7 +221,11 @@ mod written_tests {
             parser.set_language(&tree_sitter_md::LANGUAGE.into())?;
             let tree = parser.parse(source, None).ok_or("no tree")?;
             let groups = Component::values(source.as_bytes().to_owned())?;
-            let owner = if name == "content" { "node" } else { tag };
+            let owner = if name == "content" {
+                "system.node"
+            } else {
+                tag
+            };
             assert!(
                 groups.iter().filter(|g| g.tag == tag).flat_map(|g| &g.fields).any(|f| {
                     f.owner == owner && f.name == name

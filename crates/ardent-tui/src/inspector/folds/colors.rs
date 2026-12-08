@@ -53,7 +53,8 @@ impl Row<'_> {
             }
             Contents::List(Items::Tags | Items::DeclaredTags(..), ids)
             | Contents::FixedChoices(_, ValueType::Tag, ids) => {
-                let (separator, prefix) = if self.declaration.as_deref() == Some("root.tags") {
+                let (separator, prefix) = if self.declaration.as_deref() == Some("system.root.tags")
+                {
                     (", ", "#")
                 } else {
                     (", ", "")

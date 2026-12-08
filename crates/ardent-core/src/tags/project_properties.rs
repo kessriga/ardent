@@ -111,7 +111,7 @@ impl TagDefinitions {
         Ok(member)
     }
 
-    /// Project tag IDs whose type is `#property`, directly or through another project tag.
+    /// Project tag IDs whose type is `#system.property`, directly or through another project tag.
     pub fn project_property_names(&self) -> impl Iterator<Item = &str> {
         self.custom
             .keys()
@@ -130,16 +130,16 @@ impl TagDefinitions {
             return Err(format!("#{id} is not a project property"));
         }
         let value = |key| self.tag_property_value(id, key);
-        let value_type = value("property.value-type")
-            .ok_or_else(|| format!("#{id} has no property.value-type"))?;
+        let value_type = value("system.property.value-type")
+            .ok_or_else(|| format!("#{id} has no system.property.value-type"))?;
         let kind = ValueType::from_member_type_name(&value_type).ok_or_else(|| {
             format!("The value type {value_type} of #{id} cannot be stored on a project property")
         })?;
         Ok(MemberDefinition::Detailed {
             kind,
-            required: value("property.required").as_deref() == Some("true"),
-            inline: value("property.inline").as_deref() == Some("true"),
-            inherit_value: value("property.inherit-value").as_deref() != Some("false"),
+            required: value("system.property.required").as_deref() == Some("true"),
+            inline: value("system.property.inline").as_deref() == Some("true"),
+            inherit_value: value("system.property.inherit-value").as_deref() != Some("false"),
             description: self.tag_description(id).map(str::to_owned),
             show_when_empty: Some(self.show_when_empty(id)),
             allowed_values: None,
@@ -165,7 +165,7 @@ tag-definitions:
       score: {value-type: {integer: {min: 1, max: 5}}, allowed-values: [4, 2], required: true, inline: true, inherit-value: false, description: Risk score}
       target: {value-type: reference, target-tag: issue}
       shortcode: {value-type: string, allowed-values: []}
-  issue.score: {type: property, fields: {property.value-type: Boolean}}
+  issue.score: {type: system.property, fields: {system.property.value-type: Boolean}}
 tag-extensions:
   issue: {properties: {category: tag}}
   demo.section: {property-overrides: {title: {show-when-empty: false}}}
@@ -209,8 +209,8 @@ tag-extensions:
             Ok(Some(ValueType::Boolean))
         );
         for key in [
-            "root.name",
-            "node.content",
+            "system.root.name",
+            "system.node.content",
             "issue.score",
             "issue.target",
             "issue.category",
@@ -284,16 +284,16 @@ tag-extensions:
         let mut fields = serde_json::Map::new();
         let catalog = TagDefinitions::default().property_catalog();
         for (key, value) in [
-            ("tag.color", json!("#12ABcd")),
+            ("system.tag.color", json!("#12ABcd")),
             (
-                "tag.actions",
-                json!(["@delete-node", "@set-property root.name"]),
+                "system.tag.actions",
+                json!(["@delete-node", "@set-property system.root.name"]),
             ),
-            ("node.edit-action", json!("@delete-node")),
-            ("tag.children", json!(["a.md#Node"])),
-            ("action.arguments", json!(["child-type"])),
-            ("property.allowed-values", json!(["1", 1, false])),
-            ("property.value-type", json!("Color")),
+            ("system.node.edit-action", json!("@delete-node")),
+            ("system.tag.children", json!(["a.md#Node"])),
+            ("system.action.arguments", json!(["child-type"])),
+            ("system.property.allowed-values", json!(["1", 1, false])),
+            ("system.property.value-type", json!("Color")),
         ] {
             let choice = &catalog[&format!("⁘{key}")];
             properties.insert(
@@ -319,7 +319,7 @@ tag-extensions:
             reopened
                 .tag_property_value("copy", "copy.actions")
                 .as_deref(),
-            Some(r#"["@delete-node","@set-property root.name"]"#)
+            Some(r#"["@delete-node","@set-property system.root.name"]"#)
         );
         assert_eq!(
             reopened
@@ -376,19 +376,19 @@ tag-extensions:
             "schema: 1
 tag-definitions:
   template:
-    type: property
+    type: system.property
     show-when-empty: false
     fields:
-      property.value-type: 'List<Tag>'
-      property.inline: true
-      property.required: true
-      property.inherit-value: false
+      system.property.value-type: 'List<Tag>'
+      system.property.inline: true
+      system.property.required: true
+      system.property.inherit-value: false
   team.routes:
     type: template
     description: Routes for the support team
-  other: {tags: [property]}
-  incomplete: {type: property}
-  tint: {type: property, fields: {property.value-type: Color}}
+  other: {tags: [system.property]}
+  incomplete: {type: system.property}
+  tint: {type: system.property, fields: {system.property.value-type: Color}}
 ",
         )?;
         let defs = config.tag_definitions;
@@ -396,7 +396,7 @@ tag-definitions:
             defs.project_property_names().collect::<Vec<_>>(),
             ["incomplete", "team.routes", "template", "tint"]
         );
-        for name in ["other", "property", "incomplete", "missing"] {
+        for name in ["other", "system.property", "incomplete", "missing"] {
             assert!(defs.project_property_member(name).is_err(), "{name}");
         }
         assert_eq!(

@@ -521,8 +521,9 @@ mod tests {
         use KeyCode::{Char, Down, Tab};
         let load = |_: &str| {
             let mut doc = editing_document("tomorrow")?;
-            doc.declarations.insert((1, 0), "root.description".into());
-            doc.declarations.insert((1, 1), "root.name".into());
+            doc.declarations
+                .insert((1, 0), "system.root.description".into());
+            doc.declarations.insert((1, 1), "system.root.name".into());
             Ok(doc)
         };
         for start in [Tab, Char('p')] {
