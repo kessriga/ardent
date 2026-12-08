@@ -2,6 +2,7 @@ use std::error::Error;
 use std::fs;
 
 use ardent_core::layout;
+use ardent_core::outline;
 use ardent_core::structure::Structure;
 use ardent_core::view::ViewFile;
 
@@ -10,6 +11,41 @@ use crate::sync::Run;
 
 const SOURCE: &str = "# Read this\n";
 const CONFIG: &str = "schema: 1\nformats: {markdown: {}, rust: {}}\n";
+
+#[test]
+fn deleting_a_tag_retires_inherited_values_on_project_children() -> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    fs::write(
+        dir.join(config::FILE_NAME),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  base: {properties: {rank: integer}}
+  issue: {tags: [base]}
+  parent: {children: [review]}
+tag-extensions:
+  markdown.file: {tags: [parent, base]}
+"#,
+    )?;
+    fs::write(temp.path().join("empty.md"), "")?;
+    let path = view_path("notes.md", TAG_VIEW);
+    let fingerprint = outline::fingerprint(&[], 0..0, &[]);
+    let view = format!(
+        r#"schema: 1
+entries:
+  - anchor: {{path: 'notes.md#review', fingerprint: '{fingerprint}', status: confirmed}}
+    fields: {{tags: [issue], base.rank: 3}}
+"#
+    );
+    layout::write_atomic(&dir, &path, view.as_bytes())?;
+
+    let (_, revision) = project.tag_uses("issue")?;
+    project.change_tag("issue", None, &revision)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(path))?)?;
+    assert!(!saved.entries[0].fields.contains_key("base.rank"));
+    Ok(())
+}
 
 #[test]
 fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()

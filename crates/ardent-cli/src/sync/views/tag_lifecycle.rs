@@ -9,10 +9,10 @@ use ardent_core::layout;
 use ardent_core::outline::Outline;
 use ardent_core::structure::{self, Structure};
 use ardent_core::tags::{DISABLED_ACTIONS, NODE, TagDefinitions, TagSource};
-use ardent_core::view::{AnchorIndex, FieldValue, Status, ViewEntry};
+use ardent_core::view::{FieldValue, Status, ViewEntry};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 
-use super::{files, read_regular, rename, reorder, resolve};
+use super::{Context, children, files, read_regular, rename, reorder, resolve};
 use crate::sync::{self, Report, definition_edit, hash_part};
 use references::Edit;
 
@@ -128,7 +128,23 @@ impl Snapshot {
             writes.insert(FILE_NAME.into(), (Some(self.config), updated));
         }
         let literals = next.fixed_string_fields();
-        let index = AnchorIndex::new(self.outlines.iter().map(|(file, o)| (file.as_str(), o)));
+        let mut context = Context {
+            outlines: self.outlines.into(),
+            source_hashes: BTreeMap::new(),
+            incomplete_children: false,
+            moved_parents: Default::default(),
+        };
+        if edit.new.is_none() {
+            children::project(
+                dir,
+                &mut context,
+                &self.files,
+                &Default::default(),
+                defs,
+                self.complete,
+            )?;
+        }
+        let index = context.index();
         for (path, mut stored) in self.files {
             let mut changed = false;
             for entry in &mut stored.view.entries {
