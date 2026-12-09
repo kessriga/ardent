@@ -344,8 +344,9 @@ impl Project {
         hosted: Option<&dyn Fn() -> bool>,
     ) -> io::Result<Selection> {
         let dir = self.root.join(ARDENT_DIR);
-        let lock = if hosted.is_some() {
-            try_project_lock(&dir)?
+        let lock = if let Some(active) = hosted {
+            // Sync can take the lock between approved steps. Recheck the revision after acquiring it.
+            super::edit_lock(&dir, active).map_err(|error| io::Error::other(error.to_string()))?
         } else {
             project_lock(&dir, revision)?
         };

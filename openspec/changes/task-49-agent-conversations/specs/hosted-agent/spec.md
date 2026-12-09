@@ -82,6 +82,13 @@ observed revisions.
 - **WHEN** the reader asks “Why?” in the modal
 - **THEN** the agent receives the preceding question and answer and the same target
 
+#### Scenario: Request a function implementation by behavior
+
+- **WHEN** the reader asks the agent to implement factorial in an eligible Rust scope
+- **THEN** the agent proposes a signature and body using the project's conventions and available actions
+- **AND** the reader can review the parameters, return type and body before approving any write
+- **AND** a request for a declaration alone can still produce an empty function
+
 #### Scenario: Ask about a second node
 
 - **GIVEN** the transcript contains a question and answer about `notes.md#list.1`

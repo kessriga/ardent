@@ -11,7 +11,7 @@ use ardent_core::tags::ActionVerb;
 use serde_json::{Value, json};
 
 use super::{Plan, Step};
-use crate::sync::Project;
+use crate::sync::{self, Project};
 
 fn create() -> Value {
     json!({"verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
@@ -40,6 +40,44 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
         fs::read_to_string(dir.path().join("a.rs"))?,
         "impl Engine {\n    pub fn clear() -> u32 {}\n}\n"
     );
+    Ok(())
+}
+
+#[test]
+fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
+    let source = b"fn existing() {}\n";
+    let (dir, project) = rust_project(source)?;
+    let file = dir.path().join("a.rs");
+    let body = "\n    (1..=n).try_fold(1_u64, |acc, i| acc.checked_mul(i))\n";
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[
+        {"verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.fn","factorial"]},
+        {"verb":"create-node","target":{"node_path":"a.rs#fn factorial/params"},"arguments":["rust.parameter","n","u64"]},
+        {"verb":"set-property","target":{"step":1},"arguments":["return-type","Option<u64>"]},
+        {"verb":"set-contents","target":{"node_path":"a.rs#fn factorial/body"},"arguments":[body]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let reviewed = plan.review(&project, &mut revisions, &|| true)?;
+    assert!(reviewed.descriptions()[3].contains("acc.checked_mul(i)"));
+    assert_eq!(fs::read(&file)?, source);
+    std::thread::scope(|scope| {
+        reviewed.execute(&project, revisions, &|| true, &|message, _| {
+            if message.starts_with("Step 1 completed:") {
+                let lock = sync::lock(&dir.path().join(".ardent"))
+                    .map_err(|error| error.to_string())
+                    .expect("watcher takes project lock");
+                scope.spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    drop(lock);
+                });
+            }
+        })
+    })?;
+    let written = fs::read_to_string(file)?;
+    assert!(
+        written.contains(&format!("fn factorial(n: u64) -> Option<u64> {{{body}}}")),
+        "{written}"
+    );
+    assert!(written.contains("fn existing() {}"));
     Ok(())
 }
 

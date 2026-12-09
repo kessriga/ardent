@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 07:22'
+updated_date: '2026-12-09 07:34'
 labels: []
 dependencies: []
 references:
@@ -59,6 +59,9 @@ shortcuts and cache wrapped history across keystrokes. Cover the six review find
 timing check.
 
 Replace release-number checks with app-server compatibility checks and verify startup against the installed Codex CLI.
+
+Let the hosted agent draft a Rust implementation from the requested behavior and verify that the host reviews and
+executes the full function plan.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -79,4 +82,9 @@ validation passed all 16 items.
 Removed both exact Codex version checks. Verified startup and read-only thread creation through the installed 0.174.0
 app-server with sign-in and model replies supplied by a fixture. A fixture reporting version 99.0.0 completed the
 conversation flow. A server reporting shell access was rejected before the project prompt was sent.
+
+The hosted planner now drafts a signature and body for implementation requests. A packaged-browser test exposed a
+watcher sync interrupting approved steps, so execution now waits for the project lock and rechecks the approved
+revision. With a scripted factorial plan, rejection preserved the source and approval produced a function that compiled
+and passed checks for 0!, 5!, 20! and overflow at 21!.
 <!-- SECTION:NOTES:END -->

@@ -781,7 +781,9 @@ and tests without an outline. Git ignore rules, project exclusions and nested-pr
 reads of files with multiple hard links. It can send source read for the request to the signed-in model. Local shell
 commands are disabled.
 
-For a read-only question such as “What does this function return?”, the agent answers in the modal.
+For a read-only question such as “What does this function return?”, the agent answers in the modal. To request an
+implementation, select a Rust file or inline module and ask “Implement a factorial function here.” The agent proposes
+the signature and body together. Review its parameter types, return type and code before approving the plan.
 
 When you submit the request, Ardent uses the latest observed revision of the selected node's file. If the node has
 disappeared, select a node and start a new request. If the agent asks a question, type your answer and press Enter.
