@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
-use ratatui::text::Line;
+use ratatui::Frame;
+use ratatui::layout::Rect;
 
 use super::review_text;
 use crate::keymap::Action;
@@ -146,14 +147,12 @@ impl PlanOutline {
         lines.join("\n")
     }
 
-    fn marker(&self, node: Node) -> String {
-        let cursor = if node == self.selected { '›' } else { ' ' };
-        let fold = if self.open.contains(&node) {
+    fn marker(&self, node: Node) -> char {
+        if self.open.contains(&node) {
             '▾'
         } else {
             '▸'
-        };
-        format!("{cursor}{fold}")
+        }
     }
 
     fn rows(&self, width: usize) -> Rows {
@@ -243,31 +242,27 @@ impl PlanOutline {
         }
     }
 
-    pub(super) fn page(
-        &self,
-        width: usize,
-        height: usize,
-        scroll: usize,
-    ) -> (Vec<Line<'static>>, Paging) {
-        let rows = self.rows(width).lines;
-        let first = scroll.min(rows.len().saturating_sub(height));
-        let more = first + height < rows.len();
-        let visible = rows
-            .into_iter()
-            .skip(first)
-            .take(height)
-            .map(Line::from)
-            .collect();
-        (
-            visible,
-            Paging {
-                width,
-                page_height: height,
-                first_row: Some(first),
-                more,
-                ..Paging::default()
-            },
-        )
+    pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, scroll: usize) -> Paging {
+        let width = usize::from(area.width).saturating_sub(render::LIST_CURSOR.len());
+        let height = usize::from(area.height);
+        let rows = self.rows(width);
+        let first = scroll.min(rows.lines.len().saturating_sub(height));
+        let end = first + height;
+        let more = end < rows.lines.len();
+        let selected = rows
+            .headers
+            .iter()
+            .find(|(node, row)| *node == self.selected && (first..end).contains(row))
+            .map(|(_, row)| row - first);
+        let visible = rows.lines.into_iter().skip(first).take(height);
+        render::selected_list(frame, area, visible, selected);
+        Paging {
+            width,
+            page_height: height,
+            first_row: Some(first),
+            more,
+            ..Paging::default()
+        }
     }
 
     pub(super) fn navigate(&mut self, action: Action, paging: &Paging, scroll: &mut usize) -> bool {
@@ -347,8 +342,12 @@ mod tests {
         }]);
         let original = outline.transcript();
         assert!(original.contains(value));
-        let (rows, paging) = outline.page(40, 20, 0);
-        let rows: Vec<_> = rows.iter().map(Line::to_string).collect();
+        let paging = Paging {
+            width: 40,
+            page_height: 20,
+            ..Paging::default()
+        };
+        let rows = outline.rows(paging.width).lines;
         assert!(rows.iter().any(|r| r.contains("⚬ name: \"example\"")));
         assert!(rows.windows(3).any(|r| r == ["first", "", "  second"]));
         let mut scroll = 0;
@@ -356,13 +355,15 @@ mod tests {
         outline.navigate(Action::Unfold, &paging, &mut scroll);
         outline.navigate(Action::Fold, &paging, &mut scroll);
         let rows = outline.rows(40).lines.join("\n");
-        assert!(rows.contains("›▸ description (3 lines)") && !rows.contains("second"));
+        assert!(outline.selected == (0, Part::Value(1)));
+        assert!(rows.contains("▸ description (3 lines)") && !rows.contains("second"));
         assert!(rows.contains("▾ notes (2 lines)\na\nb"));
         outline.navigate(Action::Fold, &paging, &mut scroll);
         outline.navigate(Action::Fold, &paging, &mut scroll);
         let rows = outline.rows(40).lines.join("\n");
+        assert!(outline.selected == (0, Part::Initializer));
         assert!(
-            rows.contains("›▸ Argument: \"example.item\"") && rows.contains("Action: create-node")
+            rows.contains("▸ Argument: \"example.item\"") && rows.contains("Action: create-node")
         );
         assert!(!rows.contains("description") && !rows.contains("notes"));
         outline.navigate(Action::Unfold, &paging, &mut scroll);

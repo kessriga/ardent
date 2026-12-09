@@ -807,17 +807,17 @@ required properties. Review the proposed name, type and property values before a
 Project in the tag outline. The request creates the definition without assigning it to the selected node.
 
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
-files untouched. The review lists one numbered step per edit. Use `j` and `k` to select a step, `l` to unfold its
-action, target and arguments, and `h` to fold it. For a creation step, unfold the Argument row to see the fields that
-initialize the new node. A multiline argument has its own fold. Select its row and use the same keys to read or hide the
-value while the step stays open. Code previews omit surrounding blank lines and shared indentation. Relative indentation
-stays visible. Short replacement bodies start open. Page Down and Page Up scroll through the details. If the terminal is
-too small to show both a step and the approval question, resize it before accepting. Press `y` to accept the whole plan
-or `n`, `q` or Esc to dismiss. Ardent writes and syncs each approved step and rechecks that its target is eligible under
-the current project rules. Pressing `q` during execution returns to the outline while the edit finishes. Press `G` to
-see its outcome. If a later step fails, the modal identifies the completed edits. In the reset example, the second step
-uses the function created by the first, producing `fn reset() -> u32 {}`. A third step can use that result to set
-visibility.
+files untouched. The review lists one numbered step per edit. As in the outline, `>` marks the selected row in the left
+margin. Use `j` and `k` to select a step, `l` to unfold its action, target and arguments, and `h` to fold it. For a
+creation step, unfold the Argument row to see the fields that initialize the new node. A multiline argument has its own
+fold. Select its row and use the same keys to read or hide the value while the step stays open. Code previews omit
+surrounding blank lines and shared indentation. Relative indentation stays visible. Short replacement bodies start open.
+Page Down and Page Up scroll through the details. If the terminal is too small to show both a step and the approval
+question, resize it before accepting. Press `y` to accept the whole plan or `n`, `q` or Esc to dismiss. Ardent writes
+and syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q`
+during execution returns to the outline while the edit finishes. Press `G` to see its outcome. If a later step fails,
+the modal identifies the completed edits. In the reset example, the second step uses the function created by the first,
+producing `fn reset() -> u32 {}`. A third step can use that result to set visibility.
 
 For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
 executes that exact placement. A later step can use the move result to edit the same node at its new path.

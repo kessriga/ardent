@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 09:21'
+updated_date: '2026-12-09 09:31'
 labels: []
 dependencies: []
 references:
@@ -71,6 +71,9 @@ out of the review.
 
 Keep a creation argument and its initialization fields together in a selectable fold. Check the parameter example and
 nested multiline fields.
+
+Render the plan cursor with the same list control as the outline and Actions modal. Verify fixed gutter alignment,
+nested selection, and paging through code.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -111,4 +114,8 @@ just check-fast passed 537 tests, and all 16 OpenSpec items passed strict valida
 Creation arguments now own their initialization fields in the plan outline. In the packaged terminal, the rust.parameter
 row independently revealed and hid its name and declared type while the target and action stayed visible. The final just
 check-fast passed 537 tests, and all 16 OpenSpec items passed strict validation.
+
+The agent plan uses the shared list renderer for its selection cursor. A packaged-terminal check confirmed the standard
+left-margin marker and bold highlight on a nested argument, along with folding, code alignment and approval. The final
+just check-fast passed 537 tests, and all 16 OpenSpec items passed strict validation.
 <!-- SECTION:NOTES:END -->

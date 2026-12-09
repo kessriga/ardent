@@ -1339,10 +1339,10 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
         .expect("body argument");
     let column = lines
         .iter()
-        .find_map(|row| row.find("›▾ 1 Short"))
+        .find_map(|row| row.find("> ▾ 1 Short"))
         .expect("selected step");
-    assert_eq!(lines[header + 1].find("a();"), Some(column), "{start}");
-    assert_eq!(lines[header + 2].find("b();"), Some(column + 2), "{start}");
+    assert_eq!(lines[header + 1].find("a();"), Some(column + 2), "{start}");
+    assert_eq!(lines[header + 2].find("b();"), Some(column + 4), "{start}");
     assert!(start.contains("▸ 2 Long (5 lines)") && !start.contains("first"));
     let key = |browser: &mut Browser, ch| {
         let (_, paging) = snapshot(browser, 66, 12);
@@ -1354,14 +1354,18 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     let folded = screen(&browser);
     assert!(
         folded.contains("▾ 1 Short")
-            && folded.contains("›▸ Argument (2 lines)")
+            && folded.contains(">   ▸ Argument (2 lines)")
             && !folded.contains("a();"),
         "{folded}"
+    );
+    assert_eq!(
+        folded.lines().find_map(|row| row.find(">   ▸ Argument")),
+        Some(column)
     );
     for ch in ['j', 'l', 'j', 'l'] {
         key(&mut browser, ch);
     }
-    assert!(screen(&browser).contains("›▾ Argument (5 lines)"));
+    assert!(screen(&browser).contains(">   ▾ Argument (5 lines)"));
     let mut tail = false;
     for _ in 0..10 {
         let (rows, paging) = snapshot(&browser, 42, 7);
@@ -1375,10 +1379,10 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(tail);
     let (_, paging) = snapshot(&browser, 42, 7);
     browser.dialog_key(Char('h').into(), &paging, &load);
-    assert!(screen(&browser).contains("›▸ Argument (5 lines)"));
+    assert!(screen(&browser).contains(">   ▸ Argument (5 lines)"));
     key(&mut browser, 'h');
     key(&mut browser, 'h');
-    assert!(screen(&browser).contains("›▸ 2 Long (5 lines)"));
+    assert!(screen(&browser).contains("> ▸ 2 Long (5 lines)"));
     press(&mut browser, Char('n'));
     assert!(browser.dialog.as_ref().is_some_and(|d| d.minimized));
     Ok(())

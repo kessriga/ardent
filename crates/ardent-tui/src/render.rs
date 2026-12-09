@@ -21,7 +21,9 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{
+    Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editor::{Draft, PropertyCursor, PropertyList};
@@ -857,19 +859,22 @@ fn kind_color(kind: &str) -> Color {
     }
 }
 
+pub(super) const LIST_CURSOR: &str = "> ";
+
 pub(super) fn selected_list(
     frame: &mut Frame<'_>,
     area: Rect,
     items: impl Iterator<Item = impl Into<ListItem<'static>>>,
-    selected: usize,
+    selected: impl Into<Option<usize>>,
 ) {
     let list = List::new(items)
-        .highlight_symbol("> ")
+        .highlight_symbol(LIST_CURSOR)
+        .highlight_spacing(HighlightSpacing::Always)
         .highlight_style(Style::default().add_modifier(Modifier::BOLD));
     frame.render_stateful_widget(
         list,
         area,
-        &mut ListState::default().with_selected(Some(selected)),
+        &mut ListState::default().with_selected(selected.into()),
     );
 }
 

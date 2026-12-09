@@ -145,15 +145,7 @@ impl Dialog {
 
         let mut lines = Vec::new();
         match &self.stage {
-            Stage::Review(plan) => {
-                let (rows, paging) = plan.outline.page(
-                    usize::from(content.width),
-                    usize::from(content.height),
-                    scroll,
-                );
-                frame.render_widget(Paragraph::new(rows), content);
-                return paging;
-            }
+            Stage::Review(plan) => return plan.outline.draw(frame, content, scroll),
             Stage::Waiting
             | Stage::LoadingActions
             | Stage::Refresh(..)
