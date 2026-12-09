@@ -16,6 +16,47 @@ pub enum PropertyExpression {
 
 pub type TagExpressions = BTreeMap<String, PropertyExpression>;
 
+/// Effective tag expressions and the authors whose member names their inputs use.
+#[derive(Default)]
+pub struct PresentationSources {
+    expressions: TagExpressions,
+    expression_authors: BTreeMap<String, String>,
+    field_authors: BTreeMap<String, String>,
+}
+
+impl PresentationSources {
+    pub fn contains(&self, key: &str) -> bool {
+        self.expressions.contains_key(key)
+    }
+
+    /// Select both the calculation and its lexical scope from the same contributor.
+    pub fn for_field(
+        &self,
+        key: &str,
+        supplied: Option<&str>,
+    ) -> Option<(PropertyExpression, Option<&str>)> {
+        let inherited = self.expressions.get(key);
+        if let Some(raw) = supplied
+            && (key == "system.node.label"
+                || matches!(inherited, Some(PropertyExpression::Template(_))))
+        {
+            if raw.is_empty() && inherited.is_none() {
+                return None;
+            }
+            return Some((
+                PropertyExpression::Template(raw.to_owned()),
+                self.field_authors.get(key).map(String::as_str),
+            ));
+        }
+        inherited.map(|expression| {
+            (
+                expression.clone(),
+                self.expression_authors.get(key).map(String::as_str),
+            )
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct ListTag {
     description: String,
@@ -151,17 +192,42 @@ impl TagDefinitions {
         type_tag: &str,
         tags: &[String],
     ) -> Result<TagExpressions, AssignmentError> {
-        let mut effective = BTreeMap::new();
+        self.presentation_sources(type_tag, tags)
+            .map(|sources| sources.expressions)
+    }
+
+    /// Include the author of the effective expression or template-valued field for lexical name resolution.
+    pub fn presentation_sources(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> Result<PresentationSources, AssignmentError> {
+        let mut sources = PresentationSources::default();
         let roots = Some(type_tag)
             .filter(|id| self.contains_tag(id))
             .into_iter()
             .chain(tags.iter().map(String::as_str));
         self.visit_prototypes(roots, |owner| {
             if let Some(expressions) = self.expressions_on(owner) {
-                effective.extend(expressions.clone());
+                for (key, expression) in expressions {
+                    sources.expressions.insert(key.clone(), expression.clone());
+                    sources
+                        .expression_authors
+                        .insert(key.clone(), owner.to_owned());
+                    sources.field_authors.remove(key);
+                }
+            }
+            if let Some(fields) = self.tag_fields(owner) {
+                sources.field_authors.extend(
+                    fields
+                        .fields
+                        .keys()
+                        .chain(&fields.owned_empty)
+                        .map(|key| (key.clone(), owner.to_owned())),
+                );
             }
         })?;
-        Ok(effective)
+        Ok(sources)
     }
 }
 

@@ -26,7 +26,7 @@ mod local;
 mod member_edit;
 mod metadata;
 mod presentation;
-pub use presentation::{PropertyExpression, TagExpressions};
+pub use presentation::{PresentationSources, PropertyExpression, TagExpressions};
 mod project_properties;
 mod references;
 use child_defaults::ChildDefaults;

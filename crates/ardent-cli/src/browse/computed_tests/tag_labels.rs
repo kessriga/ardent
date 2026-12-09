@@ -26,7 +26,7 @@ fn inherited_formulas_and_templates_isolate_failed_dependencies() -> TestResult 
     let mut plugins = DocumentPlugins::new(vec![yaml]);
     let assignments = [("8m2tw4g6ks", "service"), ("8m2tw4g7ks", "alternate")];
     let entries: String = items.iter().zip(assignments).map(|((_, node), (id, tag))| {
-        format!("  - id: {id}\n    anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [{tag}]}}\n", node.path, node.fingerprint)
+        format!("  - id: {id}\n    anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [{tag}, noise, a, b]}}\n", node.path, node.fingerprint)
     }).collect();
     layout::write_atomic(
         &dir,
@@ -37,6 +37,27 @@ fn inherited_formulas_and_templates_isolate_failed_dependencies() -> TestResult 
     let config = "schema: 1
 formats: {yaml: {}}
 tag-definitions:
+  base:
+    properties: {x: string, out: string, before: string, after: string}
+  a:
+    tags: [base]
+    fields: {base.x: first, base.before: 'earlier field $x'}
+    computed:
+      base.out: {formula: node.properties.x}
+      base.after: {template: 'earlier expression $x'}
+  b:
+    tags: [base]
+    properties: {x: string}
+    fields: {b.x: second, base.out: final, base.after: 'later field $x'}
+    computed:
+      base.before: {template: 'later expression $x'}
+  noise:
+    properties: {index: integer, key-name: string, key-value: string, item-label: string}
+    fields:
+      noise.index: 99
+      noise.key-name: absent
+      noise.key-value: wrong
+      noise.item-label: wrong
   service:
     tags: [utils.li, utils.labeled]
     fields:
@@ -54,6 +75,24 @@ tag-definitions:
     let second = items[1].0;
     assert_eq!(good.names[&first], "item.1: api");
     assert_eq!(good.names[&second], "item.2: svc-2");
+    let property = |doc: &ardent_tui::Document, key: &str| {
+        let (&(_, row), _) = doc
+            .declarations
+            .range((first, 0)..=(first, usize::MAX))
+            .find(|(_, id)| doc.view_declarations.get(*id).unwrap_or(id).as_str() == key)
+            .expect("declared property");
+        doc.properties[&first][row].clone()
+    };
+    assert_eq!(property(&good, "base.out").value, "first");
+    assert_eq!(property(&good, "base.after").value, "later field second");
+    assert_eq!(
+        property(&good, "base.before").value,
+        "later expression second"
+    );
+    let index = property(&good, "utils.li.index");
+    assert_ne!(index.name, "index");
+    assert_eq!(index.value, "1");
+    assert_eq!(property(&good, "noise.index").value, "99");
 
     fs::write(
         dir.join("config.yaml"),
@@ -79,6 +118,11 @@ tag-definitions:
         "{:?}",
         missing.diagnostics
     );
+    assert!(
+        property(&missing, "utils.labeled.key-value")
+            .value
+            .contains("no matching item")
+    );
     let cycle = config.replace("key-name: missing", "key-name: name")
         .replace("  alternate:", "    properties: {left: string, right: string}\n    computed:\n      service.left: {formula: node.properties.right}\n      service.right: {template: '$left'}\n  alternate:");
     fs::write(dir.join("config.yaml"), cycle)?;
@@ -103,5 +147,39 @@ tag-definitions:
             .iter()
             .any(|field| field.name == "a" && field.value == "item")
     );
+    let typed = config
+        .replace("key-name: missing", "key-name: name")
+        .replace(
+            "  alternate:",
+            r#"    properties:
+      score: {value-type: {integer: {min: 1, max: 5}}}
+      flag: boolean
+      shade: color
+      size: {value-type: string, allowed-values: [small]}
+      tags-output: list<string>
+      downstream: string
+    computed:
+      service.score: {formula: "9"}
+      service.shade: {formula: "'#33aaee'"}
+      service.flag: {formula: "'perhaps'"}
+      service.size: {template: large}
+      service.tags-output: {formula: "'[1]'"}
+      service.downstream: {template: '$score'}
+  alternate:"#,
+        );
+    fs::write(dir.join("config.yaml"), typed)?;
+    let invalid = open_document(root, file, &mut plugins, |_| {})?;
+    for key in [
+        "service.score",
+        "service.flag",
+        "service.size",
+        "service.tags-output",
+        "service.downstream",
+    ] {
+        let row = property(&invalid, key);
+        assert!(row.value.starts_with("<error:"), "{key}: {}", row.value);
+    }
+    assert_eq!(property(&invalid, "service.shade").value, "#33aaee");
+    assert_eq!(invalid.names[&first], "item.1: api");
     Ok(())
 }

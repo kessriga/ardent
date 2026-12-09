@@ -3,6 +3,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Write};
 use std::ops::Range;
+use std::sync::Arc;
 
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::properties::NodeProperties;
@@ -43,18 +44,22 @@ impl Encoded {
 pub(super) struct Projected<'a> {
     pub(super) rows: &'a NodeProperties,
     pub(super) supplied_scalar: &'a dyn Fn(usize, usize) -> bool,
+    pub(super) declarations: &'a BTreeMap<(usize, usize), String>,
+    pub(super) view_declarations: &'a BTreeMap<String, String>,
 }
 
 struct Facts<'a> {
     source: &'a Inputs<'a>,
     resolved: &'a NodeProperties,
     projected: Option<Projected<'a>>,
+    scope: Option<&'a BTreeMap<String, String>>,
 }
 
 pub(super) struct DocumentInputs<'a> {
     pub(super) source: Inputs<'a>,
     outline: &'a Outline,
     pub(super) projected: Option<Projected<'a>>,
+    pub(super) scope: Option<Arc<BTreeMap<String, String>>>,
     pub(super) resolved: Cow<'a, NodeProperties>,
     children: OnceCell<HashMap<&'a str, Vec<usize>>>,
 }
@@ -66,6 +71,7 @@ impl<'a> Inputs<'a> {
                 .resolved
                 .map_or_else(|| Cow::Owned(NodeProperties::new()), Cow::Borrowed),
             projected: None,
+            scope: None,
             source: self,
             outline,
             children: OnceCell::new(),
@@ -109,6 +115,7 @@ impl DocumentInputs<'_> {
             source: &self.source,
             resolved: self.resolved.as_ref(),
             projected: self.projected,
+            scope: self.scope.as_deref(),
         };
         let outline = self.outline;
         let node = &outline.nodes[index];
@@ -209,6 +216,7 @@ impl Serialize for Fact<'_> {
                 properties,
                 resolved: self.inputs.resolved,
                 projected: self.inputs.projected,
+                scope: self.inputs.scope,
                 node: self.index,
                 type_tag: &self.node.type_tag,
                 names: self.needs.properties.as_deref(),
@@ -241,64 +249,92 @@ struct SourceFields<'a> {
     properties: &'a SourceInputs,
     resolved: &'a NodeProperties,
     projected: Option<Projected<'a>>,
+    scope: Option<&'a BTreeMap<String, String>>,
     direct_child: bool,
     node: usize,
     type_tag: &'a str,
     names: Option<&'a [String]>,
 }
 
+struct FieldMap<'a, M> {
+    map: M,
+    names: Option<&'a [String]>,
+    scope: Option<&'a BTreeMap<String, String>>,
+    written: Option<BTreeSet<&'a str>>,
+}
+
+impl<'a, M: SerializeMap> FieldMap<'a, M> {
+    fn requested(&self, key: &str) -> bool {
+        self.names
+            .is_none_or(|names| names.binary_search_by(|n| n.as_str().cmp(key)).is_ok())
+    }
+
+    fn emit<'v>(
+        &mut self,
+        display: &'a str,
+        id: &'a str,
+        value: impl FnOnce() -> Option<&'v str>,
+    ) -> Result<(), M::Error> {
+        let local = id.rsplit('.').next().unwrap_or(id);
+        let short = match self.scope.and_then(|scope| scope.get(local)) {
+            Some(bound) if bound == id => Some(local),
+            Some(_) if display == local => None,
+            _ => Some(display),
+        };
+        let keys = [short, self.scope.map(|_| id)];
+        let mut names = keys.into_iter().flatten().filter(|key| {
+            self.requested(key)
+                && self
+                    .written
+                    .as_ref()
+                    .is_none_or(|written| !written.contains(*key))
+        });
+        let Some(first) = names.next() else {
+            return Ok(());
+        };
+        let second = names.next().filter(|key| *key != first);
+        if let Some(value) = value() {
+            for name in Some(first).into_iter().chain(second) {
+                self.map.serialize_entry(name, value)?;
+                if let Some(written) = &mut self.written {
+                    written.insert(name);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Serialize for SourceFields<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        if self.names == Some(&[]) {
-            return map.end();
-        }
-        let requested = |key: &str| {
-            self.names
-                .is_none_or(|names| names.binary_search_by(|n| n.as_str().cmp(key)).is_ok())
-        };
         let resolved = self.resolved.get(&self.node);
-        let merging = resolved.is_some() || self.projected.is_some();
-        let mut source_names = BTreeSet::new();
-        if requested("text")
-            && let Some(text) = self.properties.legacy_text(self.node, self.type_tag)
-        {
-            map.serialize_entry("text", text)?;
-            if merging {
-                source_names.insert("text");
-            }
+        let mut output = FieldMap {
+            map: serializer.serialize_map(None)?,
+            names: self.names,
+            scope: self.scope,
+            written: (resolved.is_some() || self.projected.is_some()).then(BTreeSet::new),
+        };
+        if self.names == Some(&[]) {
+            return output.map.end();
         }
-        for (i, field) in self
-            .properties
-            .rows
-            .get(&self.node)
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            if !requested(&field.name) {
-                continue;
+        let candidate = |display: &str| {
+            if self.scope.is_none() {
+                return self.names.is_none_or(|names| {
+                    names
+                        .binary_search_by(|name| name.as_str().cmp(display))
+                        .is_ok()
+                });
             }
-            if merging {
-                source_names.insert(field.name.as_str());
-            }
-            if self.direct_child
-                && self.properties.fallback_content.contains(&self.node)
-                && self
-                    .properties
-                    .declarations
-                    .get(&(self.node, i))
-                    .is_some_and(|key| key == "system.node.content")
-            {
-                continue;
-            }
-            map.serialize_entry(&field.name, &field.value)?;
-        }
-        for field in resolved.into_iter().flatten() {
-            if requested(&field.name) && !source_names.contains(field.name.as_str()) {
-                map.serialize_entry(&field.name, &field.value)?;
-            }
-        }
+            let suffix = display.rsplit('.').next();
+            self.names
+                .is_none_or(|names| names.iter().any(|name| name.rsplit('.').next() == suffix))
+        };
+        let mut projected_ids = BTreeSet::new();
+        let fallback_content =
+            self.direct_child && self.properties.fallback_content.contains(&self.node);
+
+        // A row's displayed suffix identifies possible matches without inspecting its declaration or value.
+        // The declaration then decides which of two identically named members is in scope.
         if let Some(projected) = self.projected {
             for (row, field) in projected
                 .rows
@@ -307,15 +343,64 @@ impl Serialize for SourceFields<'_> {
                 .flatten()
                 .enumerate()
             {
-                if requested(&field.name)
-                    && !source_names.contains(field.name.as_str())
-                    && (projected.supplied_scalar)(self.node, row)
-                {
-                    map.serialize_entry(&field.name, &field.value)?;
+                if !candidate(&field.name) {
+                    continue;
                 }
+                let Some(id) = projected.declarations.get(&(self.node, row)) else {
+                    continue;
+                };
+                let id = projected.view_declarations.get(id).unwrap_or(id).as_str();
+                projected_ids.insert(id);
+                if fallback_content && id == "system.node.content" {
+                    continue;
+                }
+                output.emit(&field.name, id, || {
+                    resolved
+                        .and_then(|values| values.iter().find(|field| field.name == id))
+                        .map(|field| field.value.as_str())
+                        .or_else(|| {
+                            (projected.supplied_scalar)(self.node, row)
+                                .then_some(field.value.as_str())
+                        })
+                })?;
             }
         }
-        map.end()
+        output.emit("text", "text", || {
+            self.properties.legacy_text(self.node, self.type_tag)
+        })?;
+        for (row, field) in self
+            .properties
+            .rows
+            .get(&self.node)
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if !candidate(&field.name) {
+                continue;
+            }
+            let id = if self.scope.is_some() || fallback_content {
+                self.properties
+                    .declarations
+                    .get(&(self.node, row))
+                    .map_or(field.name.as_str(), String::as_str)
+            } else {
+                &field.name
+            };
+            if fallback_content && id == "system.node.content" {
+                if let Some(written) = &mut output.written {
+                    written.insert(&field.name);
+                }
+            } else if !projected_ids.contains(id) {
+                output.emit(&field.name, id, || Some(&field.value))?;
+            }
+        }
+        if self.projected.is_none() {
+            for field in resolved.into_iter().flatten() {
+                output.emit(&field.name, &field.name, || Some(&field.value))?;
+            }
+        }
+        output.map.end()
     }
 }
 
@@ -407,9 +492,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unscoped_dynamic_reads_keep_source_names_empty_strings_and_suppress_fallback_child_content()
+    -> Result<(), serde_json::Error> {
+        let row = |name: &str, value: &str| Property {
+            name: name.into(),
+            value: value.into(),
+            inline: false,
+        };
+        let mut source = SourceInputs::default();
+        Arc::make_mut(&mut source.rows).insert(
+            0,
+            vec![row("provider.answer", ""), row("content", "raw mapping")],
+        );
+        Arc::make_mut(&mut source.declarations).extend([
+            ((0, 0), "provider.answer".into()),
+            ((0, 1), "system.node.content".into()),
+        ]);
+        source.fallback_content.insert(0);
+        let resolved = BTreeMap::from([(
+            0,
+            vec![
+                row("content", "raw mapping"),
+                row("provider.answer", "obsolete"),
+                row("other", "ok"),
+            ],
+        )]);
+        let fields = SourceFields {
+            properties: &source,
+            resolved: &resolved,
+            projected: None,
+            scope: None,
+            direct_child: true,
+            node: 0,
+            type_tag: "yaml.entry",
+            names: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&fields)?,
+            serde_json::json!({"provider.answer": "", "other":"ok"})
+        );
+        let names = vec!["answer".into()];
+        assert_eq!(
+            serde_json::to_value(SourceFields {
+                names: Some(&names),
+                ..fields
+            })?,
+            serde_json::json!({})
+        );
+        Ok(())
+    }
+
+    #[test]
     fn projected_values_are_requested_by_name_before_testing_or_copying_their_contents()
     -> Result<(), String> {
-        let source = SourceInputs::default();
+        let mut source = SourceInputs::default();
+        Arc::make_mut(&mut source.rows).insert(
+            0,
+            vec![
+                Property {
+                    name: "source-only".into(),
+                    value: "x".repeat(CEL_INPUT_BYTES + 1),
+                    inline: false,
+                },
+                Property {
+                    name: "source.answer".into(),
+                    value: "yes".into(),
+                    inline: false,
+                },
+            ],
+        );
+        Arc::make_mut(&mut source.declarations).insert((0, 1), "yaml.source.answer".to_owned());
         let stored = StoredInputs::default();
         let outline = Outline::build("yaml", "test.yml", b"", &[]);
         let rows = BTreeMap::from([(
@@ -433,6 +585,11 @@ mod tests {
             visits.set(visits.get() + 1);
             true
         };
+        let declarations = BTreeMap::from([
+            ((0, 0), "noise.unrelated".to_owned()),
+            ((0, 1), "utils.labeled.key-name".to_owned()),
+        ]);
+        let view_declarations = BTreeMap::new();
         let mut inputs = Inputs {
             properties: &source,
             stored: &stored,
@@ -440,9 +597,15 @@ mod tests {
             source_error: None,
         }
         .for_outline(&outline);
+        inputs.scope = Some(Arc::new(BTreeMap::from([
+            ("key-name".into(), "utils.labeled.key-name".into()),
+            ("answer".into(), "yaml.source.answer".into()),
+        ])));
         inputs.projected = Some(Projected {
             rows: &rows,
             supplied_scalar: &supplied_scalar,
+            declarations: &declarations,
+            view_declarations: &view_declarations,
         });
         let needs = FormulaInputs {
             children: None,
@@ -450,7 +613,7 @@ mod tests {
             node: Some(FactInputs {
                 views: Some(vec![]),
                 name: false,
-                properties: Some(vec!["key-name".into()]),
+                properties: Some(vec!["answer".into(), "key-name".into()]),
             }),
         };
         let mut budget = 2048;
@@ -460,7 +623,7 @@ mod tests {
             serde_json::from_str(json).map_err(|err| err.to_string())?;
         assert_eq!(
             parsed["node"]["properties"],
-            serde_json::json!({"key-name":"name"})
+            serde_json::json!({"key-name":"name","answer":"yes"})
         );
         assert_eq!(visits.get(), 1);
         Ok(())
