@@ -90,6 +90,13 @@ impl TagDefinitions {
 
     pub fn tag_field_kind(&self, owner: &str, key: &str) -> Option<ValueType> {
         self.tag_field_section(owner)?;
+        if self
+            .computed_instance_members(Some(owner), &[])
+            .ok()?
+            .contains(key)
+        {
+            return None;
+        }
         let (declaring_tag, _) = key.rsplit_once('.')?;
         let member = self.tag_value_member(owner, key)?;
         (key == "system.node.label" || self.matches_tag(owner, &[], declaring_tag))
@@ -103,7 +110,9 @@ impl TagDefinitions {
         if let Some((_, member)) = self.project_property_source(key) {
             return Some(member);
         }
-        self.custom.get(owner)?;
+        if key != "system.node.label" {
+            self.custom.get(owner)?;
+        }
         let (declaring_tag, name) = key.rsplit_once('.')?;
         self.supplied_instance_member(declaring_tag, name, key)
     }
@@ -180,11 +189,21 @@ impl TagDefinitions {
             .filter(|(_, tag)| !tag.fields.is_empty() || !tag.owned_empty.is_empty())
         {
             let mut owners = BTreeSet::new();
+            let mut computed = BTreeSet::new();
             let complete = self
                 .visit_prototypes(std::iter::once(id.as_str()), |owner| {
                     owners.insert(owner);
+                    computed.extend(self.read_only_computations(owner));
                 })
                 .is_ok();
+            if let Some(key) = tag
+                .fields
+                .keys()
+                .chain(&tag.owned_empty)
+                .find(|key| computed.contains(key.as_str()))
+            {
+                return Err(format!("{id}: {key} is computed and cannot be set"));
+            }
             // A project's type may reference a plugin whose declarations load after config parsing.
             let deferred = |key: &str| {
                 !complete
@@ -359,6 +378,42 @@ tag-definitions:
         defs.unset_tag_field("demo.item", key)?;
         assert!(defs.prototype_field_value("demo.item", &[], key).is_none());
         assert!(Config::from_yaml(&source.replace("[2, 1]", "[3]")).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn format_extension_supplies_and_clears_its_presentation_template() -> Result<(), Box<dyn Error>>
+    {
+        let text = "schema: 1
+formats: {yaml: {}}
+tag-extensions:
+  yaml.item: {fields: {system.node.label: 'Row $name'}}";
+        let key = "system.node.label";
+        let mut defs = Config::from_yaml(text)?.tag_definitions;
+        assert!(
+            defs.resolve_formats(BTreeMap::new(), BTreeSet::new())
+                .is_err()
+        );
+        defs.resolve_formats(BTreeMap::new(), ["yaml.item".into()].into())?;
+        defs.resolve_formats(
+            [("yaml.item".into(), FormatTag::default())].into(),
+            BTreeSet::new(),
+        )?;
+        assert_eq!(
+            defs.prototype_value("yaml.item", &[], key).as_deref(),
+            Some("Row $name")
+        );
+        defs.set_tag_field("yaml.item", key, "$label")?;
+        assert_eq!(
+            defs.prototype_value("yaml.item", &[], key).as_deref(),
+            Some("$label")
+        );
+        defs.unset_tag_field("yaml.item", key)?;
+        assert_eq!(
+            defs.prototype_value("yaml.item", &[], key).as_deref(),
+            Some("")
+        );
+        assert!(Config::from_yaml(&text.replace("'Row $name'", "42")).is_err());
         Ok(())
     }
 

@@ -1267,19 +1267,44 @@ impl TagDefinitions {
         Ok(members)
     }
 
+    fn read_only_computations(&self, owner: &str) -> impl Iterator<Item = &str> {
+        self.expressions_on(owner)
+            .into_iter()
+            .flat_map(|expressions| expressions.keys().map(String::as_str))
+            // A node may override its presentation template, including explicitly clearing it.
+            .filter(|key| *key != "system.node.label")
+    }
+
+    fn computed_instance_members<'a>(
+        &'a self,
+        type_tag: Option<&'a str>,
+        tags: &'a [String],
+    ) -> Result<BTreeSet<&'a str>, AssignmentError> {
+        let roots = type_tag
+            .filter(|id| self.contains_tag(id))
+            .into_iter()
+            .chain(tags.iter().map(String::as_str));
+        let mut keys = BTreeSet::new();
+        self.visit_prototypes(roots, |id| {
+            keys.extend(self.read_only_computations(id));
+        })?;
+        Ok(keys)
+    }
+
     /// Writable instance fields retain the qualified key of the tag that declared them.
     pub fn writable_instance_members(
         &self,
         type_tag: &str,
         tags: &[String],
     ) -> Result<BTreeMap<String, ValueType>, AssignmentError> {
+        let computed = self.computed_instance_members(Some(type_tag), tags)?;
         Ok(self
             .node_members(Some(type_tag), tags)?
             .into_iter()
             .filter(|(key, _)| {
                 self.property_view(key).is_none()
                     && !self.is_format_member(type_tag, key)
-                    && !self.computed_member(key)
+                    && !computed.contains(key.as_str())
             })
             .map(|(key, decl)| (key, decl.settings().0))
             .collect())
@@ -1295,7 +1320,7 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         fields: &Fields,
     ) -> Result<TagAssignment, AssignmentError> {
-        self.assignment_with_members(type_tag, fields, &Members::default())
+        self.assignment_with_members(type_tag, fields, &Members::default(), &BTreeSet::new())
     }
 
     pub fn assignment_for_entry(
@@ -1309,15 +1334,19 @@ impl TagDefinitions {
             ));
         }
         for key in &entry.owned_empty {
-            if self.computed_member(key)
-                || self
-                    .entry_property_definition(entry, key)
-                    .is_none_or(|definition| definition.required)
+            if self
+                .entry_property_definition(entry, key)
+                .is_none_or(|definition| definition.required)
             {
                 return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
             }
         }
-        self.assignment_with_members(type_tag, &entry.fields, &entry.properties)
+        self.assignment_with_members(
+            type_tag,
+            &entry.fields,
+            &entry.properties,
+            &entry.owned_empty,
+        )
     }
 
     fn assignment_with_members(
@@ -1325,6 +1354,7 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         fields: &Fields,
         local: &Members,
+        owned_empty: &BTreeSet<String>,
     ) -> Result<TagAssignment, AssignmentError> {
         if let Some((key, view)) = fields
             .keys()
@@ -1341,11 +1371,6 @@ impl TagDefinitions {
         {
             return Err(AssignmentError::Invalid(format!(
                 "{key} is supplied by the node's type #{type_tag} and cannot be set in @tags.yaml"
-            )));
-        }
-        if let Some(key) = fields.keys().find(|key| self.computed_member(key)) {
-            return Err(AssignmentError::Invalid(format!(
-                "{key} is computed and cannot be set in @tags.yaml"
             )));
         }
         disabled_actions(fields)?;
@@ -1367,6 +1392,16 @@ impl TagDefinitions {
             if applied.insert(id.as_str()) {
                 assignment.tags.push((id.clone(), self.tag_color(id)));
             }
+        }
+        let computed = self.computed_instance_members(type_tag, ids)?;
+        if let Some(key) = fields
+            .keys()
+            .chain(owned_empty)
+            .find(|key| computed.contains(key.as_str()) || self.computed_member(key))
+        {
+            return Err(AssignmentError::Invalid(format!(
+                "{key} is computed and cannot be set in @tags.yaml"
+            )));
         }
         let mut declarations = self.node_members(type_tag, ids)?;
         for (name, member) in local.iter() {

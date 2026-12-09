@@ -7,6 +7,53 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn derived_computations_make_their_inherited_fields_read_only() -> Result<(), Box<dyn Error>> {
+    let text = "schema: 1
+tag-definitions:
+  base: {properties: {priority: integer}}
+  calculated: {tags: [base], computed: {base.priority: {formula: '3'}}}
+  derived: {tags: [calculated]}";
+    let mut defs = Config::from_yaml(text)?.tag_definitions;
+    let key = "base.priority";
+    assert!(defs.set_tag_field("derived", key, "5").is_err());
+    assert!(defs.unset_tag_field("derived", key).is_err());
+    defs.set_tag_field("base", key, "5")?;
+    for field in ["fields: {base.priority: 5}", "owned-empty: [base.priority]"] {
+        let invalid = text.replace(
+            "derived: {tags: [calculated]}",
+            &format!("derived: {{tags: [calculated], {field}}}"),
+        );
+        assert!(Config::from_yaml(&invalid).is_err());
+    }
+    let mut view = ViewFile::from_yaml(
+        "schema: 1
+entries:
+  - anchor: {path: x, fingerprint: '0000000000000000', status: confirmed}
+    fields: {}",
+    )?;
+    let entry = &mut view.entries[0];
+    for (ty, tags, writable) in [
+        ("system.node", vec!["base".into()], true),
+        ("system.node", vec!["derived".into()], false),
+        ("derived", vec![], false),
+    ] {
+        assert_eq!(
+            defs.writable_instance_members(ty, &tags)?.contains_key(key),
+            writable
+        );
+        entry.owned_empty.clear();
+        entry.fields.insert("tags".into(), FieldValue::Texts(tags));
+        entry.fields.insert(key.into(), FieldValue::Integer(5));
+        assert_eq!(defs.assignment_for_entry(Some(ty), entry).is_ok(), writable);
+        entry.fields.shift_remove(key);
+        assert!(defs.assignment_for_entry(Some(ty), entry).is_ok());
+        entry.owned_empty.insert(key.into());
+        assert_eq!(defs.assignment_for_entry(Some(ty), entry).is_ok(), writable);
+    }
+    Ok(())
+}
+
+#[test]
 fn chosen_types_resolve_required_fields_without_changing_node_identity()
 -> Result<(), Box<dyn Error>> {
     let text = "schema: 1
