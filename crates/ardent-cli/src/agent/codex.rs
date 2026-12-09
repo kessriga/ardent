@@ -176,7 +176,7 @@ fn sign_in(server: &mut Server, tools: &mut impl Tools, project: &Path) -> io::R
     let fallback = || format!("Open this address to sign in with ChatGPT: {url}");
     let browser_failure = open_browser(url, project, server.cwd());
     match &browser_failure {
-        Ok(_) => tools.status("Complete Sign in with ChatGPT in your browser. Esc cancels."),
+        Ok(_) => tools.status("Complete Sign in with ChatGPT in your browser. Press q to cancel."),
         Err(_) => tools.status(&fallback()),
     }
     loop {
@@ -308,7 +308,7 @@ fn read_turn(
                             .unwrap_or("Codex turn interrupted");
                         return Err(io::Error::other(error.to_owned()));
                     }
-                    return output.ok_or_else(|| io::Error::other("Codex returned no plan"));
+                    return output.ok_or_else(|| io::Error::other("Codex returned no reply"));
                 }
                 _ => {}
             }

@@ -244,6 +244,63 @@ impl Drop for Session {
 }
 
 #[test]
+fn packaged_agent_conversation_keeps_follow_ups_and_target_changes() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let release = release::stage_release()?;
+    let project = common::temp_dir()?;
+    common::create_project(project.path(), &["markdown"])?;
+    fs::write(project.path().join("notes.md"), "# Notes\n")?;
+    let codex = release.path().join("codex");
+    fs::write(&codex, include_bytes!("common/conversation_agent.py"))?;
+    fs::set_permissions(codex, fs::Permissions::from_mode(0o755))?;
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let search = std::env::join_paths(
+        std::iter::once(release.path().to_owned()).chain(std::env::split_paths(&paths)),
+    )
+    .map_err(io::Error::other)?;
+    let mut command = pty::ardent_command(release.executable());
+    command
+        .env("PATH", search)
+        .env("XDG_DATA_HOME", release.path().join("data"));
+    let (master, slave) = pty::open_terminal(32)?;
+    let mut session = Session::open_command(command, project.path(), &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.keys(b":Question?\r")?;
+    session.wait_screen(
+        &[
+            "Ask agent: notes.md",
+            "You: Question?",
+            "Agent: First answer",
+        ],
+        &[],
+    )?;
+    session.keys(b"Why: here?\r")?;
+    session.wait_for("Agent: Follow-up received")?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&[], &["Ask agent: notes.md"])?;
+    session.keys(b"j:Next?\r")?;
+    session.wait_screen(
+        &[
+            "Ask agent: notes.md#Notes",
+            "You: Next?",
+            "Agent: First answer",
+            "Agent: Second target received",
+        ],
+        &[],
+    )?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&[], &["Ask agent: notes.md#Notes"])?;
+    session.keys(b"G")?;
+    session.wait_screen(
+        &["Ask agent: notes.md#Notes", "Agent: Second target received"],
+        &[],
+    )?;
+    Ok(())
+}
+
+#[test]
 fn outline_shortcuts_move_an_expanded_module_past_one_sibling_per_press() -> io::Result<()> {
     let dir = common::temp_dir()?;
     common::create_project(dir.path(), &["rust"])?;

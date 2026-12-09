@@ -65,7 +65,7 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
     browser.agent = Some(Arc::new(Agent(writes.clone())));
     browser.enter(&load);
     for decision in [Char('n'), Esc, Char('q'), Char('y')] {
-        press(&mut browser, Char('g'));
+        press(&mut browser, Char('G'));
         for character in "reset".chars() {
             press(&mut browser, Char(character));
         }
@@ -85,7 +85,7 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
             let rows = snapshot(&browser, 68, 20).0.join("\n");
             assert!(rows.contains("Created notes.md#fn reset"));
         } else {
-            assert!(browser.dialog.is_none());
+            assert!(browser.dialog.as_ref().is_some_and(|dialog| dialog.minimized && matches!(dialog.stage, Stage::Prompt)));
             assert_eq!(writes.load(Ordering::SeqCst), 0);
         }
     }
@@ -98,7 +98,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(Agent(writes.clone())));
     browser.enter(&load);
-    press(&mut browser, Char('g'));
+    press(&mut browser, Char('G'));
     for key in "reset".chars() {
         press(&mut browser, Char(key));
     }
@@ -107,7 +107,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
 
     for (width, height) in [(40, 3), (12, 10)] {
         let (_, paging) = snapshot(&browser, width, height);
-        browser.dialog_key(Char('Y').into(), &paging);
+        browser.dialog_key(Char('Y').into(), &paging, &load);
         assert!(matches!(
             browser.dialog.as_ref().expect("review").stage,
             Stage::Review(_)
@@ -123,7 +123,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
     let mut second_step = false;
     for _ in 0..3 {
         assert!(paging.more);
-        browser.dialog_key(PageDown.into(), &paging);
+        browser.dialog_key(PageDown.into(), &paging, &load);
         let (rows, next) = snapshot(&browser, 40, 4);
         paging = next;
         if rows.join("\n").contains("• set-property return-type u32") {
@@ -133,7 +133,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
     }
     assert!(second_step, "second step must be reachable");
     assert_eq!(writes.load(Ordering::SeqCst), 0);
-    browser.dialog_key(Char('y').into(), &paging);
+    browser.dialog_key(Char('y').into(), &paging, &load);
     finish(&mut browser);
     assert_eq!(writes.load(Ordering::SeqCst), 1);
 }
@@ -143,7 +143,7 @@ fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Resul
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
     browser.enter(&load);
-    press(&mut browser, Char('g'));
+    press(&mut browser, Char('G'));
     for c in "query".chars() {
         press(&mut browser, Char(c));
     }
@@ -152,9 +152,14 @@ fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Resul
         "query"
     );
     press(&mut browser, Esc);
-    assert!(browser.dialog.is_none());
+    assert!(
+        browser
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.minimized && matches!(dialog.stage, Stage::Prompt))
+    );
 
-    press(&mut browser, Char('g'));
+    press(&mut browser, Char('G'));
     let (release, waiting) = mpsc::channel();
     browser
         .dialog
@@ -170,13 +175,18 @@ fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Resul
     assert!(browser.dialog.as_ref().expect("approved work").minimized);
     release.send(()).map_err(io::Error::other)?;
     finish(&mut browser);
-    press(&mut browser, Char('g'));
+    press(&mut browser, Char('G'));
     assert!(matches!(
         browser.dialog.as_ref().expect("outcome").stage,
         Stage::Done
     ));
     press(&mut browser, Char('q'));
-    assert!(browser.dialog.is_none());
+    assert!(
+        browser
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.minimized && matches!(dialog.stage, Stage::Done))
+    );
     Ok(())
 }
 
@@ -227,7 +237,7 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
     browser.agent = Some(Arc::new(FailsAfterCommit(writes.clone())));
     browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
     browser.enter(&load);
-    for key in [Char('g'), Char('a'), Enter] {
+    for key in [Char('G'), Char('a'), Enter] {
         press(&mut browser, key);
     }
     finish(&mut browser);
@@ -244,6 +254,14 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
             .contains(failure)
     );
     assert!(before.contains("Enter retry sync"));
+    press(&mut browser, Esc);
+    press(&mut browser, Char('G'));
+    assert!(
+        snapshot(&browser, 85, 22)
+            .0
+            .join("\n")
+            .contains("Enter retry sync")
+    );
     press(&mut browser, Enter);
     finish(&mut browser);
     let after = snapshot(&browser, 85, 22).0.join("\n");
@@ -260,7 +278,7 @@ fn hosted_delete_selects_the_parent_after_sync_retry_or_a_later_failure() -> io:
         browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
         browser.enter(&load);
         press(&mut browser, Down);
-        press(&mut browser, Char('g'));
+        press(&mut browser, Char('G'));
         let parent = if retry {
             "notes.md#fn reset"
         } else {
@@ -526,26 +544,26 @@ fn narrow_delete_confirmation_requires_paging_to_the_end_even_with_hints_hidden(
     dialog.request.node_path = format!("guide.md#{}end", "parent/".repeat(32));
     dialog.stage = Stage::ConfirmDelete;
     let (_, too_small) = snapshot(&browser, 12, 4);
-    browser.dialog_key(Char('y').into(), &too_small);
+    browser.dialog_key(Char('y').into(), &too_small, &load);
     for (width, height) in [(42, 6), (64, 6), (38, 6)] {
         let (rows, paging) = snapshot(&browser, width, height);
         assert!(paging.more);
         assert!(rows.join("\n").contains("PgDn: more"));
-        browser.dialog_key(Char('y').into(), &paging);
+        browser.dialog_key(Char('y').into(), &paging, &load);
         assert!(matches!(
             browser.dialog.as_ref().map(|d| &d.stage),
             Some(Stage::ConfirmDelete)
         ));
-        browser.dialog_key(KeyCode::PageDown.into(), &paging);
+        browser.dialog_key(KeyCode::PageDown.into(), &paging, &load);
     }
     let (mut rows, mut paging) = snapshot(&browser, 80, 6);
     while paging.more {
-        browser.dialog_key(KeyCode::PageDown.into(), &paging);
+        browser.dialog_key(KeyCode::PageDown.into(), &paging, &load);
         (rows, paging) = snapshot(&browser, 80, 6);
     }
     let last = rows.join("\n");
     assert!(last.contains("descendants?") && last.contains("Delete? Y/N"));
-    browser.dialog_key(KeyCode::PageUp.into(), &paging);
+    browser.dialog_key(KeyCode::PageUp.into(), &paging, &load);
     assert!(snapshot(&browser, 80, 6).1.more);
     browser.dialog.as_mut().expect("action dialog").stage =
         Stage::Refresh("guide.md".into(), "Sync failed".into());
@@ -577,7 +595,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(WaitingAgent(Mutex::new(wait))));
     browser.enter(&load);
-    for key in [Char('g'), Char('a'), Enter, Tab, Down] {
+    for key in [Char('G'), Char('a'), Enter, Tab, Down] {
         press(&mut browser, key);
     }
     let Some(Screen::Outline(page)) = browser.screen() else {
@@ -610,12 +628,17 @@ fn browsing_during_planning_preserves_the_request_selection() {
         browser.dialog.as_ref().map(|d| &d.stage),
         Some(Stage::Review(_))
     ));
-    press(&mut browser, Char('g'));
+    press(&mut browser, Char('G'));
     let rows = snapshot(&browser, 68, 20).0.join("\n");
-    assert!(rows.contains("Target: notes.md"));
+    assert!(rows.contains("Ask agent: notes.md"));
     assert!(rows.contains("• create on notes.md"));
     press(&mut browser, Esc);
-    assert!(browser.dialog.is_none());
+    assert!(
+        browser
+            .dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.minimized && matches!(dialog.stage, Stage::Prompt))
+    );
 }
 
 impl SourceActions for Properties {
@@ -715,17 +738,17 @@ fn answers_a_question_before_reviewing_and_accepts_altgr_text() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(ClarifyingAgent));
     browser.enter(&load);
-    press(&mut browser, Char('g'));
+    press(&mut browser, Char('G'));
     for word in ["reset", "q"] {
         let altgr = KeyModifiers::CONTROL | KeyModifiers::ALT;
         if word == "reset" {
-            browser.dialog_key(KeyEvent::new(Char('['), altgr), &Paging::default());
+            browser.dialog_key(KeyEvent::new(Char('['), altgr), &Paging::default(), &load);
         }
         for c in word.chars() {
             press(&mut browser, Char(c));
         }
         if word == "reset" {
-            browser.dialog_key(KeyEvent::new(Char(']'), altgr), &Paging::default());
+            browser.dialog_key(KeyEvent::new(Char(']'), altgr), &Paging::default(), &load);
         }
         browser.refresh(files(None), &|path| {
             let mut doc = load(path)?;
@@ -754,7 +777,7 @@ fn losing_the_target_while_composing_does_not_submit_on_another_node() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(ClarifyingAgent));
     browser.enter(&load);
-    for key in [Down, Char('g'), Char('x')] {
+    for key in [Down, Char('G'), Char('x')] {
         press(&mut browser, key);
     }
     browser.refresh(files(None), &|path| {
@@ -795,7 +818,7 @@ fn quitting_waits_for_active_and_cancelled_planners_to_finish() -> io::Result<()
         let mut browser = Browser::new(files(None));
         browser.agent = Some(Arc::new(CancellableAgent(started, stopped)));
         browser.enter(&load);
-        for key in [Char('g'), Char('a'), Enter] {
+        for key in [Char('G'), Char('a'), Enter] {
             press(&mut browser, key);
         }
         waiting
@@ -961,11 +984,13 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     browser.dialog_key(
         KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
         &Paging::default(),
+        &load,
     );
     press(&mut browser, Down);
     browser.dialog_key(
         KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
         &Paging::default(),
+        &load,
     );
     for key in [Down, Down] {
         press(&mut browser, key);
@@ -973,23 +998,24 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     browser.dialog_key(
         KeyEvent::new(Char('x'), KeyModifiers::CONTROL),
         &Paging::default(),
+        &load,
     );
     for key in [Down, Down, Down, Down] {
         press(&mut browser, key);
     }
     let mut narrow = snapshot(&browser, 26, 10).1;
     while narrow.more {
-        browser.dialog_key(KeyCode::PageDown.into(), &narrow);
+        browser.dialog_key(KeyCode::PageDown.into(), &narrow, &load);
         narrow = snapshot(&browser, 26, 10).1;
     }
     let (last, widened) = snapshot(&browser, 84, 10);
     assert!(last.iter().any(|row| row.contains("255")));
     assert!(!widened.more);
-    browser.dialog_key(KeyCode::PageUp.into(), &widened);
+    browser.dialog_key(KeyCode::PageUp.into(), &widened, &load);
     let (prior, page) = snapshot(&browser, 84, 10);
     assert_ne!(last, prior);
     assert!(page.more);
-    browser.dialog_key(KeyCode::PageDown.into(), &page);
+    browser.dialog_key(KeyCode::PageDown.into(), &page, &load);
     assert_eq!(last, snapshot(&browser, 84, 10).0);
 }
 
@@ -1046,7 +1072,7 @@ fn paging_a_failed_run_reaches_the_last_completed_step() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
     browser.enter(&load);
-    press(&mut browser, Char('g'));
+    press(&mut browser, Char('G'));
     for message in [
         "failed".into(),
         format!("{}End of error", "long error message ".repeat(100)),
@@ -1066,14 +1092,124 @@ fn paging_a_failed_run_reaches_the_last_completed_step() {
             if reached_last {
                 break;
             }
-            browser.dialog_key(KeyCode::PageDown.into(), &paging);
+            browser.dialog_key(KeyCode::PageDown.into(), &paging, &load);
         }
         assert!(reached_last && (!long || read_error));
         for _ in 0..50 {
             let (_, paging) = snapshot(&browser, 70, 14);
-            browser.dialog_key(KeyCode::PageUp.into(), &paging);
+            browser.dialog_key(KeyCode::PageUp.into(), &paging, &load);
         }
         let dialog = browser.dialog.as_ref().expect("agent");
         assert_eq!((dialog.scroll, dialog.error_scroll), (0, 0));
     }
+}
+
+struct ConversationAgent(mpsc::Sender<AgentRequest>);
+
+impl HostedAgent for ConversationAgent {
+    fn plan(&self, request: AgentRequest, _: &AgentFeedback) -> io::Result<AgentReply> {
+        self.0.send(request).map_err(io::Error::other)?;
+        Ok(AgentReply::Answer(format!(
+            "{}Last line",
+            "A paragraph about the selected node.\n".repeat(12)
+        )))
+    }
+}
+
+#[test]
+fn message_bar_and_modal_keep_turns_targets_and_reading_position() {
+    let (sent, requests) = mpsc::channel();
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(ConversationAgent(sent)));
+    browser.enter(&load);
+    for key in [Char(':'), Char(' '), Enter, Esc, Char('g')] {
+        press(&mut browser, key);
+    }
+    assert!(browser.dialog.is_none() && requests.try_recv().is_err());
+    press(&mut browser, Char(':'));
+    for ch in "why?".chars() {
+        press(&mut browser, Char(ch));
+    }
+    press(&mut browser, KeyCode::Left);
+    browser.list.messages.push("project warning".into());
+    let rows = snapshot(&browser, 56, 20).0.join("\n");
+    assert!(rows.contains("project warning") && rows.contains(":why?"));
+    press(&mut browser, Char('q'));
+    press(&mut browser, Enter);
+    finish(&mut browser);
+    let first = requests.try_recv().expect("first question");
+    assert_eq!(first.prompt, "whyq?");
+    assert!(first.history.is_empty());
+    let (rows, frame) = snapshot(&browser, 48, 16);
+    assert!(rows.join("\n").contains("Last line"));
+    browser.dialog_key(KeyCode::PageUp.into(), &frame, &load);
+    let before = snapshot(&browser, 48, 16).1.first_row;
+    press(&mut browser, Esc);
+    press(&mut browser, Down);
+    press(&mut browser, Char('G'));
+    assert_eq!(snapshot(&browser, 48, 16).1.first_row, before);
+    for ch in "Why: here?".chars() {
+        press(&mut browser, Char(ch));
+    }
+    press(&mut browser, Enter);
+    finish(&mut browser);
+    let follow = requests.try_recv().expect("follow-up");
+    assert_eq!(follow.prompt, "Why: here?");
+    assert_eq!(follow.node_path, first.node_path);
+    assert_eq!(follow.history.len(), 2);
+    assert!(matches!(follow.history[0].speaker, Speaker::Reader));
+    assert!(matches!(follow.history[1].speaker, Speaker::Agent));
+    assert!(follow.history[1].text.ends_with("Last line"));
+    press(&mut browser, Esc);
+    for key in [Char(':'), Char('y'), Enter] {
+        press(&mut browser, key);
+    }
+    finish(&mut browser);
+    let new = requests.try_recv().expect("fresh exchange");
+    assert_ne!(new.node_path, first.node_path);
+    assert_eq!(new.history.len(), 4);
+    let history = conversation::transcript_lines(&browser.conversation).join("\n");
+    for target in [&first.node_path, &new.node_path] {
+        assert!(history.contains(&format!("Ask agent: {target}")));
+    }
+    assert!(history.contains("You: Why: here?") && history.contains("Agent: A paragraph"));
+    assert!(Browser::new(files(None)).conversation.is_empty());
+}
+
+#[test]
+fn a_pending_agent_reply_preserves_the_next_bar_question() {
+    let (release, wait) = mpsc::channel();
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(WaitingAgent(Mutex::new(wait))));
+    browser.enter(&load);
+    for key in [
+        Char(':'),
+        Char('a'),
+        Enter,
+        Esc,
+        Char(':'),
+        Char('b'),
+        Enter,
+    ] {
+        press(&mut browser, key);
+    }
+    assert_eq!(browser.conversation.len(), 1);
+    assert!(browser.agent_draft_input().is_none());
+    press(&mut browser, Esc);
+    release.send(()).expect("finish planning");
+    finish(&mut browser);
+    let rows = snapshot(&browser, 100, 24).0.join("\n");
+    assert!(rows.contains(":b"));
+    assert!(
+        browser
+            .agent_ready_notice()
+            .expect("ready notice")
+            .contains("G")
+    );
+    press(&mut browser, Esc);
+    press(&mut browser, Char('G'));
+    assert!(matches!(
+        browser.dialog.as_ref().expect("pending plan").stage,
+        Stage::Review(_)
+    ));
 }

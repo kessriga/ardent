@@ -48,8 +48,16 @@ impl Dialog {
         );
         frame.render_widget(Clear, area);
         let title = match self.kind {
-            DialogKind::Agent => "Ask agent".into(),
-            DialogKind::Actions => action_title(&self.request.node_path, width.saturating_sub(4)),
+            DialogKind::Agent => target_title(
+                "Ask agent: ",
+                &self.request.node_path,
+                width.saturating_sub(4),
+            ),
+            DialogKind::Actions => target_title(
+                "Actions: ",
+                &self.request.node_path,
+                width.saturating_sub(4),
+            ),
         };
         let borders = if area.height == 3 && matches!(self.stage, Stage::Review(_)) {
             Borders::TOP | Borders::LEFT | Borders::RIGHT
@@ -70,7 +78,7 @@ impl Dialog {
         let compact_approval = "Accept? Y/N";
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
-            Stage::Prompt => "Enter plan · Esc close",
+            Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Esc close",
             Stage::Review(_)
                 if inner.height < 2 || usize::from(inner.width) < compact_approval.len() =>
@@ -82,14 +90,18 @@ impl Dialog {
                 compact_approval
             }
             Stage::Review(_) => full_approval,
+            Stage::Refresh(..) if agent => "Enter retry sync · Esc hide · q dismiss",
             Stage::Refresh(..) => "Enter retry sync · q/Esc close",
+            Stage::Done | Stage::Failed(_) | Stage::Updated(_) if agent => {
+                "Enter continue · q/Esc close"
+            }
             Stage::Done | Stage::Failed(_) | Stage::Updated(_) | Stage::LoadingActions => {
                 "q/Esc close"
             }
             Stage::Waiting if self.worker.as_ref().is_some_and(|w| w.writing) => {
                 "Executing… · q return to outline"
             }
-            Stage::Waiting => "Tab return to outline · q/Esc cancel",
+            Stage::Waiting => "Esc/Tab return to outline · q cancel",
             Stage::Available(list) => {
                 let mut hints = browser.keymap.list_hints(&[]);
                 let enter = match list.selected_invocation() {
@@ -123,16 +135,12 @@ impl Dialog {
         frame.render_widget(Paragraph::new(footer), choice);
 
         let mut lines = Vec::new();
-        if !actions {
-            lines.push(format!("Target: {}", self.request.node_path));
-        }
         match &self.stage {
             Stage::Review(plan) => {
                 let review = plan
                     .steps
                     .iter()
                     .map(|step| format!("• {}", review_text(step)))
-                    .chain(lines.iter().map(|line| review_text(line)))
                     .collect::<Vec<_>>()
                     .join("\n");
                 let (rows, paging) = wrapped_page(
@@ -157,33 +165,25 @@ impl Dialog {
                 }
             }
             Stage::Available(list) => return list.draw(frame, content, scroll),
-            Stage::Prompt | Stage::ConfirmDelete => {}
-            Stage::Clarify { question, .. } => lines.push(question.clone()),
+            Stage::Prompt | Stage::Answer(_) | Stage::Clarify { .. } | Stage::ConfirmDelete => {}
         }
         let editing = matches!(self.stage, Stage::Prompt | Stage::Clarify { .. });
         let [history, input] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(u16::from(editing))])
                 .areas(content);
         if editing {
-            let value = &self.input.values[0];
-            let caret = review_text(&value[..self.input.caret]).len();
-            frame.render_widget(
-                render::editable_line(
-                    String::from("> "),
-                    &review_text(value),
-                    caret,
-                    usize::from(input.width),
-                    |s, _| Line::from(s),
-                ),
-                input,
-            );
+            frame.render_widget(super::input_line(&self.input, "> ", input.width), input);
+            render::show_bar_cursor(frame, input);
         }
         let width = usize::from(history.width);
-        for line in &mut lines {
-            *line = review_text(line);
-        }
+        let mut transcript = if agent {
+            super::conversation::transcript_lines(&browser.conversation)
+        } else {
+            Vec::new()
+        };
+        transcript.extend(lines.iter().map(|line| review_text(line)));
         let (rows, paging) = wrapped_page(
-            &lines.join("\n"),
+            &transcript.join("\n"),
             width,
             usize::from(history.height),
             scroll,
@@ -220,9 +220,8 @@ pub(super) fn wrapped_page(
     (visible, paging)
 }
 
-fn action_title(target: &str, width: u16) -> String {
+fn target_title(prefix: &str, target: &str, width: u16) -> String {
     let path = review_text(target);
-    let prefix = "Actions: ";
     let title = format!("{prefix}{path}");
     if Line::from(title.as_str()).width() <= usize::from(width) {
         return title;

@@ -113,7 +113,8 @@ fn event_loop(
 ) -> io::Result<Option<i32>> {
     let save = Arc::new(save);
     let mut paint = |browser: &Browser| -> io::Result<Paging> {
-        let insert = browser.renaming_tag()
+        let insert = browser.agent_draft_input().is_some()
+            || browser.renaming_tag()
             || browser
                 .property_cursor()
                 .and_then(|cursor| cursor.draft.as_ref())

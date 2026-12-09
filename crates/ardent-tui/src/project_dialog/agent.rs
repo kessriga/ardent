@@ -3,6 +3,19 @@ use std::fmt;
 use std::io;
 use std::sync::{Weak, mpsc};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Speaker {
+    Reader,
+    Agent,
+}
+
+#[derive(Clone)]
+pub struct ConversationTurn {
+    pub speaker: Speaker,
+    pub target: String,
+    pub text: String,
+}
+
 /// A prompt and the outline selection the reader was looking at when composing it.
 #[derive(Clone)]
 pub struct AgentRequest {
@@ -11,6 +24,7 @@ pub struct AgentRequest {
     pub revision: String,
     pub prompt: String,
     pub observed_revisions: BTreeMap<String, String>,
+    pub history: Vec<ConversationTurn>,
     pub clarifications: Vec<(String, String)>,
 }
 
@@ -87,6 +101,7 @@ impl AgentPlan {
 }
 
 pub enum AgentReply {
+    Answer(String),
     Plan(AgentPlan),
     Clarify {
         question: String,

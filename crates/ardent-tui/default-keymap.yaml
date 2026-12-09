@@ -45,7 +45,8 @@ browser:
       create_child: o
       delete: d
       show_actions: A
-      ask_agent: g
+      ask_agent: G
+      compose_agent: ":"
       minimize_neighbor: m
       page_up: PageUp
       page_down: PageDown

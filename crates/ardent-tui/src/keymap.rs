@@ -73,6 +73,7 @@ pub(crate) enum Action {
     UnsetValue,
     Delete,
     AskAgent,
+    ComposeAgent,
     ShowProperties,
     ShowTag,
     BrowseTags,
@@ -359,6 +360,7 @@ const COMMANDS: &[Command] = commands! {
         "delete" => Delete,
         "show_actions" => ShowActions,
         "ask_agent" => AskAgent,
+        "compose_agent" => ComposeAgent,
         "minimize_neighbor" => MinimizeNeighbor,
         "page_up" => PageUp,
         "page_down" => PageDown,
@@ -610,6 +612,26 @@ mod tests {
                 command.name
             );
         }
+    }
+
+    #[test]
+    fn agent_shortcuts_can_be_remapped_independently() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "compose_agent", ";");
+        remap(&mut prefs, "outline", "ask_agent", "g");
+        let map = Keymap::new(&prefs)?;
+        for (c, action) in [
+            (';', Some(Action::ComposeAgent)),
+            ('g', Some(Action::AskAgent)),
+            (':', None),
+            ('G', None),
+        ] {
+            assert_eq!(
+                map.resolve(Context::Outline, KeyCode::Char(c).into()),
+                action
+            );
+        }
+        Ok(())
     }
 
     #[test]

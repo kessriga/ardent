@@ -12,7 +12,9 @@ use ardent_core::actions::{
 };
 use ardent_core::project_tags::TagHost;
 use ardent_core::tags::ActionVerb;
-use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent, TAG_CATALOG};
+use ardent_tui::{
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent, Speaker, TAG_CATALOG,
+};
 use serde_json::{Value, json};
 
 use crate::sync::{Project, SourceSnapshots, actions};
@@ -27,6 +29,7 @@ struct Response {
 #[derive(serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Proposal {
+    Answer { answer: String },
     Plan(Plan),
     CreateTag { create_tag: tags::Creation },
     Clarify { question: String },
@@ -67,6 +70,11 @@ impl HostedAgent for Project {
         }
         let prompt = json!({
             "request": request.prompt,
+            "history": request.history.iter().map(|turn| json!({
+                "speaker": match turn.speaker { Speaker::Reader => "You", Speaker::Agent => "Agent" },
+                "target": turn.target,
+                "text": turn.text
+            })).collect::<Vec<_>>(),
             "clarifications": request.clarifications,
             "selected_file": request.file,
             "selected_node": request.node_path,
@@ -83,6 +91,12 @@ impl HostedAgent for Project {
         let response = codex::plan(&root, &prompt.to_string(), &mut tools)?;
         let response: Response = serde_json::from_str(&response).map_err(io::Error::other)?;
         let plan = match response.reply {
+            Proposal::Answer { answer } => {
+                if answer.trim().is_empty() {
+                    return Err(io::Error::other("Codex returned an empty answer"));
+                }
+                return Ok(AgentReply::Answer(answer));
+            }
             Proposal::Plan(plan) => plan,
             Proposal::CreateTag { create_tag } => {
                 let reviewed = tools.check_tag(create_tag)?.review()?;
@@ -352,5 +366,39 @@ impl codex::Tools for ProjectTools<'_> {
     }
     fn cancelled(&self) -> bool {
         !self.feedback.active()
+    }
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+
+    #[test]
+    fn replies_decode_as_one_kind_only() -> io::Result<()> {
+        let decode = |reply| serde_json::from_value::<Response>(json!({"reply":reply}));
+        assert!(matches!(
+            decode(json!({"answer":"yes"}))?.reply,
+            Proposal::Answer { .. }
+        ));
+        assert!(matches!(
+            decode(json!({"question":"Which node?"}))?.reply,
+            Proposal::Clarify { .. }
+        ));
+        assert!(matches!(
+            decode(json!({"steps":[]}))?.reply,
+            Proposal::Plan(_)
+        ));
+        assert!(matches!(
+            decode(json!({"create_tag":{"name":"flag","type":null,"fields":[]}}))?.reply,
+            Proposal::CreateTag { .. }
+        ));
+        for malformed in [
+            json!({"answer":3}),
+            json!({"answer":"yes","steps":[]}),
+            json!({}),
+        ] {
+            assert!(decode(malformed).is_err());
+        }
+        Ok(())
     }
 }

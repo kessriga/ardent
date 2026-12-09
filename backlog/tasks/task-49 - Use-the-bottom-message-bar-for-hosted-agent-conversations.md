@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 01:05'
+updated_date: '2026-12-09 01:24'
 labels: []
 dependencies: []
 references:
@@ -27,15 +27,15 @@ saved transcripts are outside this task.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 In the outline, `:` focuses the bottom bar in insert mode. Printable shortcuts enter text.
-- [ ] #2 Enter sends a nonblank draft for the selected node once and opens the modal. Esc cancels the draft.
-- [ ] #3 Diagnostics stay readable and preserve the draft and cursor. Blank input sends nothing.
-- [ ] #4 The default `G` opens or resumes Ask agent. Key hints show the binding. Lowercase `g` is free by default.
-- [ ] #5 The modal label reads `Ask agent: notes.md#list.1` for that target. Its own input accepts a literal colon.
-- [ ] #6 One scrollable transcript labels You and Agent turns, wraps replies and lasts until the browser closes.
-- [ ] #7 Modal follow-ups keep the target. A bar question on another node labels the change and keeps earlier turns.
-- [ ] #8 Esc closes the modal. A reply signals readiness. Reopening restores the exchange and reading position.
-- [ ] #9 The agent can answer in plain text and use prior turns. Only explicit plan approval permits an edit.
+- [x] #1 In the outline, `:` focuses the bottom bar in insert mode. Printable shortcuts enter text.
+- [x] #2 Enter sends a nonblank draft for the selected node once and opens the modal. Esc cancels the draft.
+- [x] #3 Diagnostics stay readable and preserve the draft and cursor. Blank input sends nothing.
+- [x] #4 The default `G` opens or resumes Ask agent. Key hints show the binding. Lowercase `g` is free by default.
+- [x] #5 The modal label reads `Ask agent: notes.md#list.1` for that target. Its own input accepts a literal colon.
+- [x] #6 One scrollable transcript labels You and Agent turns, wraps replies and lasts until the browser closes.
+- [x] #7 Modal follow-ups keep the target. A bar question on another node labels the change and keeps earlier turns.
+- [x] #8 Esc closes the modal. A reply signals readiness. Reopening restores the exchange and reading position.
+- [x] #9 The agent can answer in plain text and use prior turns. Only explicit plan approval permits an edit.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -43,7 +43,7 @@ saved transcripts are outside this task.
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
+- [x] #2 Changed Markdown is formatted with rumdl
 - [ ] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
@@ -54,3 +54,14 @@ saved transcripts are outside this task.
 Extend hosted replies and carry prior turns with their targets. Keep the transcript and modal input in the browser. Add
 outline entry and verify both paths against the scenarios and checklist in the linked OpenSpec change.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The packaged browser passed a terminal smoke test with a deterministic Codex app-server fixture. It sent a question
+through the message bar, used prior turns in a modal follow-up, switched targets, kept both exchanges and reopened with
+G. The maintainer will run the final just check.
+
+The final just check-fast passed all 527 tests. Strict OpenSpec validation passed all 16 items. The final
+packaged-browser smoke repeated the full conversation flow successfully.
+<!-- SECTION:NOTES:END -->

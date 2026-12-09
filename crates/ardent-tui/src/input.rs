@@ -47,7 +47,10 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.queue_property_lookup_key(key) || self.dialog_key(key, frame) {
+        if self.queue_property_lookup_key(key)
+            || self.dialog_key(key, frame, load)
+            || self.agent_draft_key(key, load)
+        {
             return false;
         }
         if self
@@ -251,6 +254,11 @@ impl Browser {
                 if !self.edit_key(KeyCode::Esc, submit) {
                     self.close();
                 }
+            }
+            Some(Action::ComposeAgent)
+                if self.agent.is_some() && matches!(self.screen(), Some(Screen::Outline(_))) =>
+            {
+                self.agent_draft = Some(crate::create::arguments::Arguments::text_field());
             }
             Some(Action::CreateChild) => self.start_create(),
             Some(Action::MoveSiblingDown) => self.move_adjacent(MoveDirection::After),

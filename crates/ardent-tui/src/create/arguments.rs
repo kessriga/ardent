@@ -18,6 +18,16 @@ pub(crate) struct Arguments {
 }
 
 impl Arguments {
+    pub(crate) fn text_field() -> Self {
+        Self {
+            values: vec![String::new()],
+            focus: 0,
+            caret: 0,
+            selected: false,
+            choices: Vec::new(),
+        }
+    }
+
     pub fn resolve_choices(&mut self, properties: &[DraftProperty], tags: &TagDefinitions) {
         self.choices = properties
             .iter()

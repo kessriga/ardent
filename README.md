@@ -650,7 +650,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `A` | Browse the source actions available on this node. |
-| Outline node | `g` | Ask the agent about this node or return to a pending request. |
+| Outline node | `:` | Type a question about this node in the bottom message bar. |
+| Outline node | `G` | Open or resume the Ask agent modal. |
 | Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |
 | Property viewer or inline property | `a` | Append an item to the selected or enclosing writable list. |
 | Property viewer, writable list item | `e` / `d` | Edit or remove this item. |
@@ -768,22 +769,29 @@ choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to previ
 select the new unchecked item. Press `A`, unfold `@set-property`, choose `checked`, and enter `true`. Press Enter to
 preview the new value and Enter again to apply it.
 
-### Ask an agent to edit the selection
+### Ask the agent about an outline node
 
-Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `g` and enter “add a function
-called reset with return type u32 here.” On first use, complete Sign in with ChatGPT in the browser. Codex manages this
-login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
+Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `:`, type “add a function
+called reset with return type u32 here” and press Enter. On first use, complete Sign in with ChatGPT in the browser.
+Codex manages this login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on
+later requests.
 
 The agent sees the outline, including children supplied by tags. It can read complete project files, including callers
 and tests without an outline. Git ignore rules, project exclusions and nested-project boundaries apply. Ardent rejects
 reads of files with multiple hard links. It can send source read for the request to the signed-in model. Local shell
 commands are disabled.
 
+For a read-only question such as “What does this function return?”, the agent answers in the modal.
+
 When you submit the request, Ardent uses the latest observed revision of the selected node's file. If the node has
 disappeared, select a node and start a new request. If the agent asks a question, type your answer and press Enter.
 
-Press Tab to browse while the agent plans. Press `g` in the outline to return to the agent. Esc closes a text field,
-where `q` is ordinary text. During planning, `q` cancels the request.
+The question opens a modal labeled with its target, such as `Ask agent: notes.md#list.1`. Its input accepts follow-ups,
+including a literal colon. Page Up and Page Down scroll through the turns labeled **You** and **Agent**. Esc returns to
+the outline. A reply that arrives while you browse appears in the transcript, with a notice in the message bar. Press
+`G` to return to that exchange. To ask about another node, select it and submit a fresh question through `:`. The
+transcript marks the new target and keeps earlier turns until you close the browser. During planning, `q` cancels the
+request.
 
 The agent previews an action with its arguments. If the host requests a property, it returns the declaration and the
 node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
@@ -798,7 +806,7 @@ files untouched. Read the steps in order: create `rust.fn reset` on the selected
 on the new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step
 and the approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes
 and syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q`
-during execution returns to the outline while the edit finishes. Press `g` to see its outcome. The result is
+during execution returns to the outline while the edit finishes. Press `G` to see its outcome. The result is
 `fn reset() -> u32 {}`. A third step can use the second step’s result to set visibility on the same function. If a later
 step fails, the modal identifies the completed edits.
 

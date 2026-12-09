@@ -37,7 +37,8 @@ use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
 pub use project_dialog::{
-    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
+    HostedAgent, Speaker,
 };
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
@@ -418,6 +419,8 @@ struct Browser {
     agent: Option<Arc<dyn HostedAgent>>,
     dialog: Option<project_dialog::Dialog>,
     background_dialog: Option<project_dialog::Dialog>,
+    conversation: Vec<ConversationTurn>,
+    agent_draft: Option<create::arguments::Arguments>,
     cancelled_dialogs: project_dialog::CancelledWorkers,
     pending_action: Option<create::Pending>,
     inspector_worker: Option<instance_actions::Discovery>,
@@ -451,6 +454,8 @@ impl Browser {
             agent: None,
             dialog: None,
             background_dialog: None,
+            conversation: Vec::new(),
+            agent_draft: None,
             cancelled_dialogs: Default::default(),
             pending_action: None,
             inspector_worker: None,

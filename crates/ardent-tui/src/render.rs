@@ -44,7 +44,12 @@ pub(super) struct ErrorPage {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let (area, status_paging) = status::draw(frame, browser);
+    let [screen, input] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(u16::from(browser.agent_draft_input().is_some())),
+    ])
+    .areas(frame.area());
+    let (area, status_paging) = status::draw(frame, screen, browser);
     let mut paging = draw_panes(frame, area, browser);
     if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
         let mut dialog_page = dialog.draw(frame, area, browser, dialog.scroll);
@@ -112,10 +117,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
             input.confirmation_scroll,
         );
     }
+    if let Some(draft) = browser.agent_draft_input() {
+        frame.render_widget(
+            Block::default().style(Style::new().bg(Color::DarkGray).fg(Color::White)),
+            input,
+        );
+        frame.render_widget(
+            crate::project_dialog::input_line(draft, ":", input.width),
+            input,
+        );
+        show_bar_cursor(frame, input);
+    }
     status_paging.unwrap_or(paging)
 }
 
-fn show_bar_cursor(frame: &mut Frame<'_>, area: Rect) {
+pub(crate) fn show_bar_cursor(frame: &mut Frame<'_>, area: Rect) {
     let buffer = frame.buffer_mut();
     if let Some(pos) = area
         .positions()
