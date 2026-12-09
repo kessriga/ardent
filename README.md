@@ -998,7 +998,9 @@ KiB. Text returned by a CEL formula stays literal, so a result such as `$5` appe
 template that references it. If the name cannot expand, the outline shows the ordinary label.
 
 An external edit to a checkbox, stored field or definition refreshes the displayed values. The browser identifies a
-failed formula and continues evaluating independent formulas within the document's work limit. If a source edit changes
+failed formula in its inspector row and continues evaluating independent formulas within the document's work limit. A
+tag formula can supply a scalar value that satisfies the property's declared type, allowed values and bounds. List
+results and references that require a target-tag check produce an error in the property row. If a source edit changes
 the node path itself, update that key in `.ardent/config.yaml` to point to the renamed or moved node.
 
 ### Label a YAML sequence item
@@ -1035,11 +1037,15 @@ To calculate a project tag’s own property, declare the property and give its q
 on the same tag. For example, a tag named `summary` can declare `first-key` as a string and set
 `summary.first-key: {formula: 'children[0].name'}`. Its `system.node.label` template can then use `${first-key}`.
 
-Node paths follow the source. Insert `- name: proxy` before the first service and the path to `name: api` changes from
-`yaml/services.yaml#services/item.1/name` to `yaml/services.yaml#services/item.2/name`. A single document can start with
-`---` and keep the path `yaml/services.yaml#services`. Append a second document with its own `services` key and the
-entries move to `yaml/services.yaml#document.1/services` and `yaml/services.yaml#document.2/services`. Remove the second
-document to restore the original path.
+YAML mapping keys retain their spaces. For example, `"a b"` and `"a  b"` keep distinct node paths when reordered.
+
+Sequence paths follow the item position. Insert `- name: proxy` before the first service and the path to `name: api`
+changes from `yaml/services.yaml#services/item.1/name` to `yaml/services.yaml#services/item.2/name`. The `#service`
+assignment still points to `item.1`, so the first item now shows `item.1: proxy` and the second shows `item.2`.
+
+A single document can start with `---` and keep the path `yaml/services.yaml#services`. Append a second document with
+its own `services` key and the entries move to `yaml/services.yaml#document.1/services` and
+`yaml/services.yaml#document.2/services`. Remove the second document to restore the original path.
 
 ### Customize browser keys
 

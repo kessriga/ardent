@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 16:57'
+updated_date: '2026-12-09 17:38'
 labels: []
 dependencies: []
 references:
@@ -91,6 +91,11 @@ and individual plugin names so readers can configure each provider.
 <!-- SECTION:PLAN:BEGIN -->
 Follow the linked OpenSpec checklist. Build and package the YAML guest, add the shared list and label declarations,
 extend CEL inputs, update catalog and settings grouping, then verify the checked-in example and run the project gates.
+
+Review fixes: preserve YAML key identities and multiline ranges; save raw inspector templates; resolve dependencies by
+declaration and show typed results or local errors; enforce effective writability and allow type label extensions;
+preserve YAML expression tags in settings and rename. Verify the saved example, rebuilt component, and project fast
+gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -104,4 +109,12 @@ tests passed.
 The fast gate passed 571 Rust tests and the install recipe, including release-package resolution, sync and terminal
 folding. Strict OpenSpec validation passed. The remaining verification item is the maintainer’s final just check before
 archiving the change.
+
+Fixed the nine review findings. YAML mapping keys keep distinct paths after reordering, and block scalar previews retain
+significant line endings. The inspector edits raw labels, rejects stale saves and shows formula errors on the affected
+rows. Tag formulas use the declaring tag’s scope and check result types and constraints. Derived computations are
+read-only. Format tag extensions can supply labels. Settings and tag renames preserve tagged YAML expressions. Verified
+with just check-fast (577 Rust tests and the install recipe), 172 guest tests and doctests, both packaging tests, a scan
+of 88 tracked YAML files, and strict validation of all 16 OpenSpec items. The maintainer’s final just check remains
+pending.
 <!-- SECTION:NOTES:END -->
