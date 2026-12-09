@@ -19,7 +19,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
     }
     let context = browser.context();
     let groups: &[(&[_], &str)] = match (context, browser.screen()) {
-        (Context::Outline | Context::Source, _) if browser.open_path() == Some(crate::SETTINGS) => {
+        (Context::Outline, _) if browser.open_path() == Some(crate::SETTINGS) => &[
+            (&[Next, Previous], "move"),
+            (&[Fold, Unfold], "fold"),
+            (&[PageUp, PageDown], "page"),
+        ],
+        (Context::Source, _) if browser.open_path() == Some(crate::SETTINGS) => {
             &[(&[Next, Previous], "move"), (&[PageUp, PageDown], "page")]
         }
         (Context::Outline, Some(Screen::Unavailable { .. })) => &[(&[PageUp, PageDown], "page")],

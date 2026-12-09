@@ -98,10 +98,19 @@ property in the inspector.
 ### Requirement: Identify settings by provider
 
 The provider list in settings SHALL include `system` and identify each configurable plugin by its package name,
-including when multiple packages declare tags in one namespace.
+including when multiple packages declare tags in one namespace. The first visible rows SHALL be the providers. Each
+provider SHALL expose its configured settings as a read-only YAML outline with mapping keys and ordered list items.
+Selecting a row SHALL preview its YAML. Opening settings SHALL work even if the project does not track YAML files.
 
 #### Scenario: Configure packages that share a namespace
 
 - **WHEN** the reader opens the provider list with the `markdown` and `markdown-task` packages enabled
 - **THEN** the list includes separate entries for `system`, `markdown` and `markdown-task`
 - **AND** selecting either plugin identifies that package's settings
+
+#### Scenario: Browse nested settings
+
+- **WHEN** a reader opens settings with `formats.markdown.files` set to a list of patterns
+- **THEN** the reader can unfold `markdown`, unfold `files` and select each pattern to preview its value
+- **AND** folding all returns selection to `system` at the top level
+- **AND** a package configured as an empty mapping has no child settings

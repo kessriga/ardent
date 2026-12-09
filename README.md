@@ -575,8 +575,10 @@ at the bottom of that group. Press `e` on a project tag to rename it. Press `T` 
 the source selection. In a tag’s property viewer, select `tags` and press `a` to choose another prototype. Enter saves
 the choice in the project configuration.
 
-Press `S` in the explorer or outline to browse project settings. Select `system` for host settings or a package name
-such as `markdown-task` to see its section of `.ardent/config.yaml` in the source pane. Press `S` or Esc to return.
+Press `S` in the explorer or outline to browse `.ardent/config.yaml`. The first rows are `system` and the configured
+plugins. Press `l` to unfold a provider and `j` to select a setting. In the example project, unfold `yaml`, then
+`files`, to see the file patterns. The source pane shows the YAML for the selected row. A plugin configured as `{}` has
+no child settings. Press `S` or Esc to return.
 
 On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
 `Create #review` first and `#reviewer` below it. Enter on the first choice starts creation. Select an existing tag and

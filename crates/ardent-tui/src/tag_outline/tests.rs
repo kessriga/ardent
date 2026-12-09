@@ -90,11 +90,25 @@ impl TagHost for Host {
 
 fn load(path: &str) -> io::Result<Document> {
     if path == SETTINGS {
-        return Ok(Document::settings(vec![
-            ("system".into(), "schema: 1".into()),
-            ("markdown".into(), "formats: {markdown: {}}".into()),
-            ("markdown-task".into(), "views: {markdown-task: {}}".into()),
-        ]));
+        let source = "system:\n  schema: 1\nmarkdown: {}\nmarkdown-task: {}";
+        let row = |label: &str, range| ardent_core::outline::ScannedNode {
+            kind: "entry".into(),
+            label: label.into(),
+            declared_name: true,
+            range,
+            label_ranges: Vec::new(),
+            children: Vec::new(),
+        };
+        let mut system = row("system", 0..19);
+        system.children.push(row("schema", 10..19));
+        return Ok(Document::settings(
+            source.as_bytes().into(),
+            &[
+                system,
+                row("markdown", 20..32),
+                row("markdown-task", 33..source.len()),
+            ],
+        ));
     }
     if path == TAG_CATALOG {
         return Ok(Document::tag_catalog(
@@ -625,13 +639,30 @@ fn settings_show_the_selected_provider_and_restore_the_open_document() {
     let (mut browser, _) = browser();
     key(&mut browser, Char('S'));
     assert_eq!(browser.open_path(), Some(SETTINGS));
-    for _ in 0..3 {
-        key(&mut browser, Down);
-    }
-    assert!(view(&browser).contains("views: {markdown-task: {}}"));
-    assert!(!view(&browser).contains("formats: {markdown: {}}"));
+    let selected = |browser: &Browser| {
+        let Some(Screen::Outline(page)) = browser.screen() else {
+            panic!("missing outline")
+        };
+        assert!(!page.tree.visible().any(|i| i == 0));
+        page.document.outline.nodes[page.tree.selected]
+            .label
+            .clone()
+    };
+    assert_eq!(selected(&browser), "system");
+    key(&mut browser, KeyCode::Left);
+    assert_eq!(selected(&browser), "system");
+    key(&mut browser, Char('l'));
+    key(&mut browser, Down);
+    assert_eq!(selected(&browser), "schema");
+    assert!(view(&browser).contains("schema: 1"));
     browser.refresh(files(None), &load);
-    assert!(view(&browser).contains("views: {markdown-task: {}}"));
+    assert_eq!(selected(&browser), "schema");
+    key(&mut browser, Char('z'));
+    assert_eq!(selected(&browser), "system");
+    key(&mut browser, Down);
+    key(&mut browser, Down);
+    assert_eq!(selected(&browser), "markdown-task");
+    assert!(view(&browser).contains("markdown-task: {}"));
     key(&mut browser, Char('T'));
     assert_eq!(browser.open_path(), Some(TAG_CATALOG));
     key(&mut browser, Esc);

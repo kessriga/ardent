@@ -39,6 +39,7 @@ impl OpenRows {
 
 pub(crate) struct Tree {
     rows: Vec<Row>,
+    first_row: usize,
     pub(crate) selected: usize,
     revealed_parent: Option<usize>,
 }
@@ -85,9 +86,11 @@ impl Tree {
                 rows[parent].shown = true;
             }
         }
+        let first_row = usize::from(nodes[0].path == crate::SETTINGS && nodes.len() > 1);
         Ok(Self {
             rows,
-            selected: 0,
+            first_row,
+            selected: first_row,
             revealed_parent: None,
         })
     }
@@ -136,7 +139,7 @@ impl Tree {
     }
 
     pub(crate) fn visible(&self) -> impl Iterator<Item = usize> + '_ {
-        std::iter::successors(Some(0), |&i| {
+        std::iter::successors(Some(self.first_row), |&i| {
             let row = &self.rows[i];
             let next = if row.expanded { i + 1 } else { row.end };
             self.shown_from(next, self.rows.len())
@@ -165,7 +168,7 @@ impl Tree {
         } else {
             '+'
         };
-        (row.depth, marker)
+        (row.depth.saturating_sub(self.first_row), marker)
     }
 
     pub(crate) fn navigate(&mut self, action: Action) {
@@ -187,7 +190,7 @@ impl Tree {
                 self.rows[i].expanded = false;
                 None
             }
-            Action::Left | Action::Parent => row.parent,
+            Action::Left | Action::Parent => row.parent.filter(|parent| *parent >= self.first_row),
             Action::FirstChild if branch => {
                 self.rows[i].expanded = true;
                 child
@@ -200,7 +203,7 @@ impl Tree {
                 for row in &mut self.rows {
                     row.expanded = false;
                 }
-                Some(0)
+                Some(self.first_row)
             }
             Action::Next => self.visible().find(|&j| j > i),
             Action::Previous => self.visible().take_while(|&j| j < i).last(),
@@ -245,7 +248,7 @@ impl Tree {
                 index = self.rows[index].parent.unwrap_or(0);
             }
         }
-        self.selected = index;
+        self.selected = index.max(self.first_row);
     }
 
     pub(crate) fn open_rows(&self, outline: &Outline) -> OpenRows {

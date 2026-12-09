@@ -1,4 +1,4 @@
-//! Select a settings provider and preview its project configuration.
+//! A read-only YAML outline grouped by settings provider.
 
 use ardent_core::outline::{Outline, ScannedNode};
 
@@ -8,24 +8,15 @@ use crate::Document;
 pub const SETTINGS: &str = "\0settings";
 
 impl Document {
-    /// Build a read-only provider list from labeled configuration excerpts.
-    pub fn settings(providers: Vec<(String, String)>) -> Self {
-        let mut bytes = Vec::new();
-        let mut nodes = Vec::with_capacity(providers.len());
-        for (label, text) in providers {
-            let start = bytes.len();
-            bytes.extend_from_slice(text.as_bytes());
-            let range = start..bytes.len();
-            bytes.push(b'\n');
-            nodes.push(ScannedNode {
-                kind: "provider".into(),
-                label,
-                declared_name: true,
-                range,
-                label_ranges: Vec::new(),
-                children: Vec::new(),
-            });
+    /// Build the settings outline from the provider-grouped YAML and its scanned nodes.
+    pub fn settings(bytes: Vec<u8>, providers: &[ScannedNode]) -> Self {
+        let outline = Outline::build("yaml", SETTINGS, &bytes, providers);
+        let mut document = Self::read_only(outline, bytes);
+        for (index, node) in document.outline.nodes.iter().enumerate() {
+            if node.kind == "item" && node.label == "item" {
+                document.names.insert(index, "item.1".into());
+            }
         }
-        Self::read_only(Outline::build("ardent", "Settings", &bytes, &nodes), bytes)
+        document
     }
 }

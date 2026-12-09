@@ -296,6 +296,22 @@ impl<'a> InstalledPackages<'a> {
             .transpose()
     }
 
+    /// Load a format shipped with the executable, verifying it in memory.
+    pub fn load_bundled_format(
+        &self,
+        release: &Path,
+        name: &str,
+    ) -> Result<FormatPlugin, PluginError> {
+        config::check_plugin_name(name)?;
+        FormatPlugin::load_directory(
+            None,
+            &release.join(name),
+            name,
+            self.cache.clone(),
+            || {},
+        )
+    }
+
     /// Notify the caller before a verification cache miss starts component compilation.
     pub fn load_format_with_verification(
         &self,

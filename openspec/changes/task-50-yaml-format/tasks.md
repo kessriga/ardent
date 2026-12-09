@@ -44,6 +44,8 @@
 - [x] 4.2 Provide the settings provider list with `system` and separate plugin names. Verify that selecting
       `markdown-task` targets its settings even though it shares a namespace with `markdown`. Update the README
       walkthrough to match both lists.
+- [x] 4.3 Show providers as top-level rows and unfold their settings with the bundled YAML plugin. Check nested
+      mappings, lists, tagged values, empty packages and navigation across refresh.
 
 ## 5. Example and integration
 

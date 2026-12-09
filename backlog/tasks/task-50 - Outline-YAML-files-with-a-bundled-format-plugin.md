@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 19:30'
+updated_date: '2026-12-09 20:16'
 labels: []
 dependencies: []
 references:
@@ -106,6 +106,10 @@ and reopening through the packaged formats.
 
 Resolve system.node.edit-action on each instance after source edit discovery and disabled-action filtering. Display that
 value in the inspector and use it for the outline shortcut. Check collection, scalar, and disabled scalar instances.
+
+Show providers as the first Settings rows. Use the bundled YAML scanner for project configuration so mappings and list
+items unfold and preview their own source, including when YAML is disabled for tracking. Verify folding, navigation,
+refresh and return.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -138,4 +142,8 @@ values. The full finalization gate remains pending.
 The outline edit key and its hint read the resolved edit-action shown in the node inspector. Checked all bundled formats
 and the Markdown task view. Tests cover a disabled YAML scalar beside an enabled one, Rust receivers and bodyless
 signatures, and a Markdown checkbox with an independent deadline editor.
+
+Settings opens with system selected and the plugins alongside it. The bundled YAML component outlines each provider’s
+configured keys and list items, including in projects that track other formats. The example now shows the YAML plugin’s
+file patterns. Verified navigation and return in the terminal using the example configuration.
 <!-- SECTION:NOTES:END -->

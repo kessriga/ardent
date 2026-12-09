@@ -2,7 +2,8 @@ schema: 1
 formats:
   markdown: {}
   rust: {}
-  yaml: {}
+  yaml:
+    files: ["*.yaml", "*.yml"]
 views:
   markdown-task: {}
 exclude: []

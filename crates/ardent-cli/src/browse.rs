@@ -42,6 +42,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut invalid_selector = false;
     let mut failed = false;
     let plugins = RefCell::new(DocumentPlugins::with_positions(project.positions.clone()));
+    let settings_yaml = RefCell::new(None);
     let observed = Cell::new(None);
     let save_project = project.clone();
     let catalog_project = project.clone();
@@ -57,8 +58,17 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
         user_preferences(crate::xdg::config_dir().as_deref()),
         |path| {
             if path == ardent_tui::SETTINGS {
-                let config = fs::read_to_string(root.join(ARDENT_DIR).join(config::FILE_NAME))?;
-                return settings::document(&config);
+                let project_dir = root.join(ARDENT_DIR);
+                let config = fs::read_to_string(project_dir.join(config::FILE_NAME))?;
+                let mut yaml = settings_yaml.borrow_mut();
+                let yaml = match &mut *yaml {
+                    Some(yaml) => yaml,
+                    slot => slot.insert(crate::release::settings_format(
+                        &project_dir,
+                        plugins.borrow().compilation_dir.as_deref(),
+                    )?),
+                };
+                return settings::document(&config, yaml);
             }
             let mut plugins = plugins.borrow_mut();
             if let Some(definitions) = after_save.try_iter().last() {
