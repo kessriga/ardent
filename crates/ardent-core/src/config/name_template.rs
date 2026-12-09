@@ -92,13 +92,21 @@ impl NameTemplate {
         label: &str,
         properties: &BTreeMap<String, String>,
     ) -> Result<String, NameTemplateError> {
+        self.render_with(label, |name| properties.get(name).map(String::as_str))
+    }
+
+    /// Read substitutions on demand so large unrelated property values need no copies.
+    pub fn render_with<'a>(
+        &self,
+        label: &str,
+        mut property: impl FnMut(&str) -> Option<&'a str>,
+    ) -> Result<String, NameTemplateError> {
         let mut output = String::new();
         for part in &self.0 {
             let value = match part {
                 Part::Text(text) => text.as_str(),
                 Part::Label => label,
-                Part::Property(name) => properties
-                    .get(name)
+                Part::Property(name) => property(name)
                     .ok_or_else(|| NameTemplateError::MissingProperty(name.clone()))?,
             };
             if value.len() > 64 * 1024 - output.len() {

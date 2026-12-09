@@ -1,0 +1,33 @@
+{
+  "utils.li": {
+    "description": "An item positioned within its enclosing list.",
+    "tags": [
+      "system.node"
+    ],
+    "properties": {
+      "index": "integer",
+      "item-label": "string"
+    },
+    "computed": {
+      "utils.li.index": "list-position",
+      "utils.li.item-label": {
+        "template": "$name.$index"
+      },
+      "system.node.label": {
+        "template": "${item-label}"
+      }
+    }
+  },
+  "utils.labeled": {
+    "description": "Summarize a node using the scalar content of a named direct child.",
+    "properties": {
+      "key-name": "string",
+      "key-value": "string"
+    },
+    "computed": {
+      "utils.labeled.key-value": {
+        "formula": "children.filter(c, c.name == node.properties['key-name']).only().properties.content"
+      }
+    }
+  }
+}

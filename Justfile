@@ -29,8 +29,10 @@ test-recipes:
 check-fast: fmt-check
     cargo test --locked -p ardent-core -p ardent-tui --lib
     cargo test --locked -p ardent-cli --test browse -- single_file_
-    cargo test --locked -p ardent-cli --bin ardent -- browse::single::tests:: source_insertion::replacement::tests:: source_insertion::windows_metadata::tests:: project_tags:: tag_lifecycle:: agent::tags:: agent::conversation_tests:: agent::codex::tests:: agent::plan::tests::review_and_apply_a_complete_function_implementation agent::plan::tests::reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals browse::computed::tests::source_lookups_charge_only_the_properties_the_formula_reads browse::tag_catalog::tests:: sync::views::source_inputs::tests:: reorder::property::tests::
+    cargo test --locked -p ardent-cli --bin ardent -- browse::single::tests:: source_insertion::replacement::tests:: source_insertion::windows_metadata::tests:: project_tags:: tag_lifecycle:: agent::tags:: agent::conversation_tests:: agent::codex::tests:: agent::plan::tests::review_and_apply_a_complete_function_implementation agent::plan::tests::reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals browse::computed::tests::source_lookups_charge_only_the_properties_the_formula_reads browse::tag_catalog::tests:: sync::views::source_inputs::tests:: reorder::property::tests:: definition_edit::rename_yaml::tests:: browse::computed:: browse::computed_tests::tag_labels:: browse::computed_tests::yaml_example:: browse::computed_tests::documented_heading_progress browse::settings::tests::
     cargo test --locked -p ardent-cli --test sync fast::
+    cargo test --locked -p ardent-cli --test browse numbers_list_items_within_each_list_and_previews_the_selection
+    python3 -B -m unittest scripts.test_recipes.RecipeTests.test_install_refreshes_only_the_bundles_at_cargos_destination
 
 # Run the full workspace and recipe checks after the last fix.
 check: fmt-check lint test build test-recipes

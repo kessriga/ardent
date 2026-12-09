@@ -379,7 +379,13 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
     }
     let title = browser.open_path().map_or_else(
         || "Outline".to_owned(),
-        |path| format!("Outline  {}", printable(path)),
+        |path| {
+            if path == crate::SETTINGS {
+                "Settings".to_owned()
+            } else {
+                format!("Outline  {}", printable(path))
+            }
+        },
     );
     let Some(Screen::Outline(open)) = browser.screen() else {
         let body = pane(frame, area, title.as_str(), browser.focus == Focus::Outline);

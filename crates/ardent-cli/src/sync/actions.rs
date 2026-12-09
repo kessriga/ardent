@@ -320,7 +320,8 @@ impl Project {
         let (mut plugin, mut definitions, _) = discovery::format(self, file, Some(active))?;
         let mut outline = plugin.outline(file, bytes).map_err(io::Error::other)?;
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
-        super::tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline);
+        super::tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline)
+            .map_err(io::Error::other)?;
         views::children::document(
             &self.root.join(ARDENT_DIR),
             file,
@@ -463,7 +464,8 @@ impl Project {
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
-        super::tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline);
+        super::tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline)
+            .map_err(io::Error::other)?;
         let conflicts = self
             .browse_conflicts
             .read()

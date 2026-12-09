@@ -1,0 +1,287 @@
+use super::{DocumentPlugins, TestResult, install, open_document, scan};
+use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::outline::parent_path;
+use ardent_core::tags::{PropertyType, ValueType};
+use ardent_core::view::{AnchorIndex, Status, ViewFile};
+use ardent_format::FormatPlugin;
+use ardent_tui::Document;
+use std::fs;
+
+const FILE: &str = "yaml/services.yaml";
+const SOURCE: &str = include_str!("../../../../../examples/yaml/services.yaml");
+const CONFIG: &str = include_str!("../../../../../examples/.ardent/config.yaml");
+const TAGS: &str =
+    include_str!("../../../../../examples/.ardent/views/yaml/services.yaml/@tags.yaml");
+const TAG_FILE: &str = "views/yaml/services.yaml/@tags.yaml";
+
+fn index(document: &Document, path: &str) -> usize {
+    document
+        .outline
+        .nodes
+        .iter()
+        .position(|n| n.path == path)
+        .expect(path)
+}
+
+fn displayed(document: &Document, index: usize) -> &str {
+    document
+        .names
+        .get(&index)
+        .unwrap_or(&document.outline.nodes[index].label)
+}
+
+fn check_position(document: &Document, node: usize, expected: i64) {
+    assert_eq!(
+        document
+            .tag_definitions
+            .declared_property_definition("utils.li.index")
+            .expect("index declaration")
+            .value_type,
+        PropertyType::Typed(ValueType::Integer)
+    );
+    let (&(_, position), _) = document
+        .declarations
+        .iter()
+        .find(|((owner, _), key)| *owner == node && key.as_str() == "utils.li.index")
+        .expect("index property");
+    assert_eq!(
+        document.properties[&node][position].value,
+        expected.to_string()
+    );
+}
+
+#[test]
+fn reopening_the_tagged_service_reads_the_named_child_and_preserves_the_assignment() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "yaml", "format.wasm")?;
+    fs::create_dir(root.join("yaml"))?;
+    fs::write(dir.join("config.yaml"), CONFIG)?;
+    layout::write_atomic(&dir, TAG_FILE, TAGS.as_bytes())?;
+    let view = ViewFile::from_yaml(TAGS)?;
+    let anchor = &view.entries[0].anchor.link;
+    assert_eq!(anchor.status, Status::Confirmed);
+    assert_eq!(anchor.path, "yaml/services.yaml#services/item.1");
+
+    for open in 0..2 {
+        let mut yaml = FormatPlugin::load(&dir, "yaml")?.ok_or("missing YAML package")?;
+        if open == 0 {
+            scan(root, FILE, &mut yaml, SOURCE)?;
+        }
+        let document = open_document(root, FILE, &mut DocumentPlugins::new(vec![yaml]), |_| {})?;
+        assert!(
+            document.diagnostics.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
+        let first = index(&document, &anchor.path);
+        let second = index(&document, "yaml/services.yaml#services/item.2");
+        assert_eq!(
+            document.outline.nodes[first].fingerprint,
+            anchor.fingerprint
+        );
+        assert!(document.tags[&first].iter().any(|tag| tag == "service"));
+        assert!(
+            document
+                .tags
+                .get(&second)
+                .into_iter()
+                .flatten()
+                .all(|tag| tag != "service")
+        );
+        assert_eq!(displayed(&document, first), "item.1: api");
+        assert_eq!(displayed(&document, second), "item.2");
+        check_position(&document, first, 1);
+        check_position(&document, second, 2);
+
+        let children: Vec<_> = document
+            .outline
+            .nodes
+            .iter()
+            .filter(|n| parent_path(&n.path) == Some(&anchor.path))
+            .map(|n| n.label.as_str())
+            .collect();
+        assert_eq!(children, ["port", "name"]);
+        let name = index(&document, "yaml/services.yaml#services/item.1/name");
+        assert_eq!(
+            &document.bytes[document.outline.nodes[name].range.clone()],
+            b"name: api"
+        );
+    }
+    assert_eq!(fs::read_to_string(dir.join(TAG_FILE))?, TAGS);
+    Ok(())
+}
+
+#[test]
+fn clearing_or_removing_the_service_label_preserves_a_singleton_target() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "yaml", "format.wasm")?;
+    fs::create_dir(root.join("yaml"))?;
+    fs::write(dir.join("config.yaml"), CONFIG)?;
+    let source = SOURCE
+        .split_once("  - port: 9000")
+        .ok_or("missing example worker")?
+        .0;
+    let mut yaml = FormatPlugin::load(&dir, "yaml")?.ok_or("missing YAML package")?;
+    scan(root, FILE, &mut yaml, source)?;
+    let mut plugins = DocumentPlugins::new(vec![yaml]);
+    let original = ViewFile::from_yaml(TAGS)?.entries.remove(0).anchor.link;
+    let mut reference = original.clone();
+    for (fields, expected) in [
+        ("tags: [service]", "item.1: api"),
+        ("tags: [service]\n      system.node.label: ''", "item"),
+        ("tags: []", "item.1"),
+    ] {
+        layout::write_atomic(
+            &dir,
+            TAG_FILE,
+            TAGS.replace("tags: [service]", fields).as_bytes(),
+        )?;
+        let doc = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+        let node = index(&doc, &original.path);
+        assert_eq!(displayed(&doc, node), expected);
+        let anchors = AnchorIndex::new([(FILE, &doc.outline)]);
+        assert_eq!(anchors.resolve(&mut reference), Some(FILE));
+        assert_eq!(reference, original);
+        let range = anchors
+            .node_range(&reference.path)
+            .ok_or("missing reference target")?;
+        assert_eq!(&doc.bytes[range], b"- port: 8080\n    name: api\n");
+    }
+    Ok(())
+}
+
+#[test]
+fn insertion_and_document_markers_change_the_documented_paths() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let dir = project.path().join(ARDENT_DIR);
+    install(&dir, "yaml", "format.wasm")?;
+    let mut yaml = FormatPlugin::load(&dir, "yaml")?.ok_or("missing YAML package")?;
+    let inserted = SOURCE.replace("services:\n", "services:\n  - name: proxy\n");
+    let single = format!("---\n{SOURCE}");
+    let multiple = format!("{single}---\nservices: []\n");
+    for (source, api_path, service_paths) in [
+        (SOURCE, "services/item.1/name", vec!["services"]),
+        (&inserted, "services/item.2/name", vec!["services"]),
+        (&single, "services/item.1/name", vec!["services"]),
+        (
+            &multiple,
+            "document.1/services/item.1/name",
+            vec!["document.1/services", "document.2/services"],
+        ),
+        (&single, "services/item.1/name", vec!["services"]),
+    ] {
+        let outline = yaml.outline(FILE, source.as_bytes())?;
+        let api = outline
+            .nodes
+            .iter()
+            .find(|n| &source[n.range.clone()] == "name: api")
+            .ok_or("missing API source preview")?;
+        assert_eq!(api.path, format!("{FILE}#{api_path}"));
+        let paths: Vec<_> = outline
+            .nodes
+            .iter()
+            .filter(|n| n.label == "services")
+            .map(|n| n.path.as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            service_paths
+                .iter()
+                .map(|s| format!("{FILE}#{s}"))
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_markdown_singleton_keeps_its_name_and_ordinary_label_in_templates() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown package")?;
+    scan(root, "notes.md", &mut markdown, "- one\n")?;
+    let mut plugins = DocumentPlugins::new(vec![markdown]);
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\n",
+    )?;
+    let singleton = "notes.md#list.1/item.1";
+    let default = open_document(root, "notes.md", &mut plugins, |_| {})?;
+    let item = index(&default, singleton);
+    assert_eq!(default.outline.nodes[item].label, "item");
+    assert_eq!(displayed(&default, item), "item.1");
+    fs::write(
+        dir.join("config.yaml"),
+        format!(
+            "schema: 1\nformats: {{markdown: {{}}}}\ncomputed:\n  markdown:\n    '{singleton}': {{name: '$label | exact'}}\n"
+        ),
+    )?;
+    let configured = open_document(root, "notes.md", &mut plugins, |_| {})?;
+    assert_eq!(
+        displayed(&configured, index(&configured, singleton)),
+        "item | exact"
+    );
+    Ok(())
+}
+
+#[test]
+fn checked_and_plain_markdown_items_share_positions_after_source_edits() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\n",
+    )?;
+    let plain = "- Plain\n";
+    for (first, marker, checkbox_position) in [(false, " ", 2), (false, "x", 2), (true, "x", 1)] {
+        let checkbox = format!("- [{marker}] Task\n  - Nested\n");
+        let source = if first {
+            format!("{checkbox}{plain}")
+        } else {
+            format!("{plain}{checkbox}")
+        };
+        let mut markdown =
+            FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown package")?;
+        scan(root, "notes.md", &mut markdown, &source)?;
+        let doc = open_document(
+            root,
+            "notes.md",
+            &mut DocumentPlugins::new(vec![markdown]),
+            |_| {},
+        )?;
+        let checkbox_path = format!("notes.md#list.1/item.{checkbox_position}");
+        let checked = index(&doc, &checkbox_path);
+        assert_eq!(
+            displayed(&doc, checked),
+            format!("item.{checkbox_position}")
+        );
+        assert!(
+            doc.bytes[doc.outline.nodes[checked].range.clone()]
+                .starts_with(checkbox.trim_end().as_bytes())
+        );
+        let checked_property = doc.properties[&checked]
+            .iter()
+            .find(|r| r.name == "checked")
+            .ok_or("missing checkbox state")?;
+        assert_eq!(checked_property.value, (marker == "x").to_string());
+        check_position(&doc, checked, checkbox_position);
+        let plain_position = 3 - checkbox_position;
+        let other = index(&doc, &format!("notes.md#list.1/item.{plain_position}"));
+        assert_eq!(displayed(&doc, other), format!("item.{plain_position}"));
+        check_position(&doc, other, plain_position);
+        assert!(!doc.properties[&other].iter().any(|r| r.name == "checked"));
+        let child = index(&doc, &format!("{checkbox_path}/list.1/item.1"));
+        assert_eq!(displayed(&doc, child), "item.1");
+        check_position(&doc, child, 1);
+    }
+    Ok(())
+}

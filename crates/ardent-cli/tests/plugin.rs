@@ -42,7 +42,7 @@ fn two_releases_refresh_the_same_user_under_one_lock() -> io::Result<()> {
     fs::create_dir(&installed)?;
     let user_lock = File::create(installed.join("plugins.lock"))?;
     for (release, id) in [(&first, "first"), (&second, "second")] {
-        for name in ["markdown", "rust"] {
+        for name in ["markdown", "markdown-task", "rust", "yaml"] {
             fs::write(
                 release.path().join("plugins").join(name).join("release-id"),
                 id,
@@ -77,7 +77,7 @@ fn two_releases_refresh_the_same_user_under_one_lock() -> io::Result<()> {
     drop(publishing);
     success(first_child.wait_with_output()?);
     success(second_child.wait_with_output()?);
-    for name in ["markdown", "rust"] {
+    for name in ["markdown", "markdown-task", "rust", "yaml"] {
         assert_eq!(
             fs::read_to_string(installed.join("plugins").join(name).join("release-id"))?,
             "second"

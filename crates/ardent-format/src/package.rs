@@ -87,6 +87,8 @@ struct FormatManifest {
     component: String,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default, rename = "list-items")]
+    list_items: Vec<String>,
     #[serde(default)]
     prefixes: BTreeMap<String, Vec<String>>,
 }
@@ -467,12 +469,17 @@ pub struct FormatPlugin {
     pub version: String,
     pub format_hash: String,
     pub default_files: Vec<String>,
+    list_items: Vec<String>,
     pub default_prefixes: BTreeMap<String, Vec<String>>,
     verification_record: String,
     scanner: SharedScanner,
 }
 
 impl FormatPlugin {
+    pub fn declares_list_items(&self) -> bool {
+        !self.list_items.is_empty()
+    }
+
     fn tag_namespace(&self) -> TagNamespace<'_> {
         TagNamespace {
             package: &self.name,
@@ -516,6 +523,7 @@ impl FormatPlugin {
             revision_hash: structure::content_hash(verified.record.as_bytes()),
             version: manifest.version,
             default_files: manifest.files,
+            list_items: manifest.list_items,
             default_prefixes: manifest.prefixes,
             format_hash: verified.component_hash,
             verification_record: verified.record,
@@ -669,7 +677,18 @@ impl FormatPlugin {
 
     /// Return format-owned type declarations for resolving inheritance in the project registry.
     pub fn tag_definitions(&mut self) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.tag_definitions(self.tag_namespace()))
+        let mut tags =
+            self.with_runtime(|runtime| runtime.tag_definitions(self.tag_namespace()))?;
+        for local in &self.list_items {
+            let item = tags
+                .get_mut(&format!("{}.{local}", self.namespace))
+                .filter(|tag| tag.is_node)
+                .ok_or(RuntimeError::Invalid(
+                    "list-items must name a declared structural type",
+                ))?;
+            item.tags.push("utils.li".into());
+        }
+        Ok(tags)
     }
 
     /// Return display values and full declaration keys for a matching outline revision.

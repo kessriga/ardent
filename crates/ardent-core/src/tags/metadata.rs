@@ -125,9 +125,19 @@ impl TagDefinitions {
                     if let Some(tag) = self.custom.get(owner) {
                         inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
                     }
-                } else if let Some(tag) = self.tag_fields(owner) {
-                    if tag.owned_empty.contains(key) {
+                } else {
+                    if self
+                        .expressions_on(owner)
+                        .is_some_and(|rules| rules.contains_key(key))
+                    {
                         inherited = None;
+                    }
+                    let Some(tag) = self.tag_fields(owner) else {
+                        return;
+                    };
+                    if tag.owned_empty.contains(key) {
+                        inherited =
+                            (key == "system.node.label").then(|| FieldValue::Text(String::new()));
                     } else if let Some(value) = tag.fields.get(key) {
                         inherited = Some(value.value());
                     }

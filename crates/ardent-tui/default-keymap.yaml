@@ -11,6 +11,7 @@ browser:
       switch: Shift+Tab
     explorer:
       show_tags: T
+      show_settings: S
       previous: k
       next: j
       left: []
@@ -24,6 +25,7 @@ browser:
       page_down: PageDown
     outline:
       show_tags: T
+      show_settings: S
       assign_tag: t
       previous: [k, Up]
       next: [j, Down]

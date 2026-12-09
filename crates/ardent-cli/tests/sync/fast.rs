@@ -1,5 +1,8 @@
 use super::{Project, SPEC_STRUCTURE, TestResult, snapshot, without_example_values};
 
+#[path = "yaml_release.rs"]
+mod yaml_release;
+
 #[path = "reorder.rs"]
 mod reorder;
 
@@ -24,13 +27,31 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
     use ardent_format::FormatPlugin;
     use std::collections::BTreeSet;
 
-    let project = Project::new()?;
-    for format in ["rust", "markdown"] {
+    let project = crate::common::temp_dir()?;
+    let formats = ["rust", "markdown", "yaml"];
+    crate::common::create_project(project.path(), &formats)?;
+    for format in formats {
         let mut plugin =
-            FormatPlugin::load(&project.path(".ardent"), format)?.ok_or("missing format")?;
+            FormatPlugin::load(&project.path().join(".ardent"), format)?.ok_or("missing format")?;
         let tags = plugin.tag_definitions()?;
         let mut definitions = TagDefinitions::default();
-        definitions.extend_format_metadata(tags.clone());
+        definitions.resolve_formats(tags.clone(), Default::default())?;
+        if matches!(format, "markdown" | "yaml") {
+            for (id, property) in [
+                ("utils.li", "utils.li.index"),
+                ("utils.labeled", "utils.labeled.key-value"),
+            ] {
+                assert!(
+                    !tags.contains_key(id),
+                    "{format} supplies its own copy of {id}"
+                );
+                let mixin = definitions.inspect_tag(id).ok_or("missing mixin")?;
+                assert_eq!(mixin.type_tag.as_deref(), Some("system.tag"), "{id}");
+                assert!(mixin.properties.iter().any(|key| key == property), "{id}");
+            }
+            let item = format!("{format}.item");
+            assert!(definitions.matches_tag(&item, &[], "utils.li"));
+        }
         for id in tags.keys() {
             let tag = definitions.inspect_tag(id).ok_or("missing tag")?;
             let is_node = id != "rust.vis-item";
@@ -40,6 +61,7 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
                 "{id}"
             );
             for key in [
+                "system.node.label",
                 "system.node.content",
                 "system.node.edit-action",
                 ardent_core::tags::SOURCE_RANGE,

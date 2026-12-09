@@ -6,6 +6,10 @@ use super::{
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
 pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefinition)] {
     match tag {
+        NODE => &[(
+            "system.node.label",
+            MemberDefinition::Type(ValueType::String),
+        )],
         ACTION => &[(
             "system.action.enabled",
             MemberDefinition::Type(ValueType::Boolean),
@@ -92,6 +96,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
             ),
         ],
         NODE => &[
+            (
+                "system.node.label",
+                "String",
+                "The template used to present this node in the outline.",
+            ),
             (
                 "system.node.content",
                 "String",

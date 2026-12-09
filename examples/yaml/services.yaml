@@ -1,0 +1,5 @@
+services:
+  - port: 8080
+    name: api
+  - port: 9000
+    name: worker

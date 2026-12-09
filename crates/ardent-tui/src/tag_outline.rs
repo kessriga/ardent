@@ -5,20 +5,22 @@ use std::io;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::project_tags::TagCatalog;
 use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::tags::{CatalogKind, TagSource};
+use ardent_core::tags::CatalogKind;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::editor::SavedDeclaration;
 use crate::keymap::{Action, Context};
 use crate::value_choices::navigation_key;
-use crate::{Browser, Document, Focus, OpenFile, Page, PropertyUses, ReferenceChoices, Screen};
+use crate::{
+    Browser, Document, Focus, OpenFile, Page, PropertyUses, ReferenceChoices, SETTINGS, Screen,
+};
 
 mod draft;
 pub(crate) use draft::TagInput;
 
 /// Reserved document identifier for the project tag outline. A file path cannot contain NUL.
 pub const TAG_CATALOG: &str = "\0tags";
-const PROJECT_GROUP: &str = "Tags#Project";
+const PROJECT_GROUP: &str = "Tags#project";
 
 pub(super) enum CatalogEntry<'a> {
     Tag(&'a str),
@@ -36,30 +38,24 @@ impl Document {
         references: ReferenceChoices,
         uses: PropertyUses,
     ) -> Self {
-        let mut groups = BTreeMap::from([
-            (TagSource::Builtin, Vec::new()),
-            (TagSource::Project, Vec::new()),
-        ]);
+        let mut groups = BTreeMap::from([("system", Vec::new()), ("project", Vec::new())]);
         for id in catalog.definitions.tag_names() {
-            if let Some(source) = catalog.definitions.tag_source(id) {
-                groups
-                    .entry(source)
-                    .or_default()
-                    .push((catalog.definitions.catalog_kind(id), id));
-            }
+            groups
+                .entry(namespace(id))
+                .or_default()
+                .push((catalog.definitions.catalog_kind(id), id));
         }
         let mut outline = Outline::build("ardent", "Tags", &[], &[]);
         outline.nodes[0].fingerprint = TAG_CATALOG.into();
-        for (source, mut entries) in groups {
-            let (path, label) = match source {
-                TagSource::Builtin => ("Tags#Built-in".into(), "System".into()),
-                TagSource::Project => (PROJECT_GROUP.into(), "Project".into()),
-                TagSource::Format(name) => {
-                    (format!("Tags#Format plugin {name}"), group_label(name))
-                }
-                TagSource::View(name) => (format!("Tags#View plugin {name}"), group_label(name)),
-            };
-            outline.nodes.push(row(path.clone(), label, "group"));
+        let mut groups: Vec<_> = groups.into_iter().collect();
+        groups.sort_by_key(|(name, _)| match *name {
+            "system" => 0,
+            "project" => 1,
+            _ => 2,
+        });
+        for (name, mut entries) in groups {
+            let path = format!("Tags#{name}");
+            outline.nodes.push(row(path.clone(), name.into(), "group"));
             entries.sort_unstable();
             for (kind, id) in entries {
                 let marker = match kind {
@@ -82,30 +78,11 @@ impl Document {
             }
         }
         Self {
-            outline,
             tag_definitions: catalog.definitions,
             action_revision: catalog.revision,
             reference_choices: references,
-            tag_choices: None,
-            property_catalog: None,
             property_uses: uses,
-            node_edits: Default::default(),
-            highlights: Default::default(),
-            properties: Default::default(),
-            empty_strings: Default::default(),
-            hidden_empty_nodes: Default::default(),
-            names: Default::default(),
-            tag_entries: Default::default(),
-            local_members: Default::default(),
-            tags: Default::default(),
-            declarations: Default::default(),
-            view_declarations: Default::default(),
-            property_definitions: Default::default(),
-            source_unsets: Default::default(),
-            orphaned_references: Default::default(),
-            diagnostics: Vec::new(),
-            edits: Default::default(),
-            bytes: Vec::new(),
+            ..Self::read_only(outline, Vec::new())
         }
     }
 
@@ -117,18 +94,9 @@ impl Document {
     }
 }
 
-fn group_label(name: &str) -> String {
-    let mut label = String::with_capacity(name.len());
-    for c in name.chars() {
-        label.push(if c == '-' {
-            ' '
-        } else if label.is_empty() || label.ends_with(' ') {
-            c.to_ascii_uppercase()
-        } else {
-            c
-        });
-    }
-    label
+fn namespace(id: &str) -> &str {
+    id.split_once('.')
+        .map_or("project", |(namespace, _)| namespace)
 }
 
 fn row(path: String, label: String, kind: &str) -> Node {
@@ -261,10 +229,14 @@ impl Browser {
         }
     }
 
-    fn toggle_tags(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> io::Result<()> {
-        if self.open_path() == Some(TAG_CATALOG) {
+    fn toggle_catalog(
+        &mut self,
+        path: &'static str,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> io::Result<()> {
+        if self.open_path() == Some(path) {
             self.opened = None;
-            if let Some(opened) = self.before_tags.take()
+            if let Some(opened) = self.before_catalog.take()
                 && let Some((_, error)) = self.list.file(&opened.path)
             {
                 let error = error.clone();
@@ -276,9 +248,9 @@ impl Browser {
                 Focus::Explorer
             };
         } else {
-            let screen = match load(TAG_CATALOG) {
+            let screen = match load(path) {
                 Ok(doc) => Screen::Outline(Page::new(doc)?),
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                Err(err) if path == TAG_CATALOG && err.kind() == io::ErrorKind::WouldBlock => {
                     self.pending_catalog = Some(PendingCatalog {
                         target: None,
                         keys: Vec::new(),
@@ -291,8 +263,11 @@ impl Browser {
                 }
                 Err(err) => return Err(err),
             };
-            self.before_tags = self.opened.replace(OpenFile {
-                path: TAG_CATALOG.into(),
+            if !matches!(self.open_path(), Some(TAG_CATALOG | SETTINGS)) {
+                self.before_catalog = self.opened.take();
+            }
+            self.opened = Some(OpenFile {
+                path: path.into(),
                 screen,
             });
             self.focus = Focus::Outline;
@@ -319,7 +294,7 @@ impl Browser {
                     && (event.code == KeyCode::Char('q') || action == Some(Action::BrowseTags))
             {
                 self.pending_catalog = None;
-                if opening && let Err(err) = self.toggle_tags(load) {
+                if opening && let Err(err) = self.toggle_catalog(TAG_CATALOG, load) {
                     self.closed_draft_message = Some(err.to_string());
                 }
             } else {
@@ -333,14 +308,42 @@ impl Browser {
         }
         let editing =
             matches!(self.screen(),Some(Screen::Outline(page)) if page.tag_input.is_some());
-        if !editing
-            && (action == Some(Action::BrowseTags)
-                || catalog && matches!(event.code, KeyCode::Esc | KeyCode::Char('q')))
-        {
-            if let Err(e) = self.toggle_tags(load) {
-                self.closed_draft_message = Some(e.to_string());
+        let settings = self.open_path() == Some(SETTINGS);
+        if !editing {
+            let target = match action {
+                Some(Action::BrowseTags) => Some(TAG_CATALOG),
+                Some(Action::BrowseSettings) => Some(SETTINGS),
+                _ if (catalog || settings)
+                    && matches!(event.code, KeyCode::Esc | KeyCode::Char('q')) =>
+                {
+                    Some(if settings { SETTINGS } else { TAG_CATALOG })
+                }
+                _ => None,
+            };
+            if let Some(path) = target {
+                if let Err(error) = self.toggle_catalog(path, load) {
+                    self.closed_draft_message = Some(error.to_string());
+                }
+                return true;
             }
-            return true;
+        }
+        if settings {
+            return matches!(
+                action,
+                Some(
+                    Action::Edit
+                        | Action::CreateChild
+                        | Action::Delete
+                        | Action::MoveSiblingUp
+                        | Action::MoveSiblingDown
+                        | Action::AssignTag
+                        | Action::ShowActions
+                        | Action::ComposeAgent
+                        | Action::AskAgent
+                        | Action::ShowProperties
+                        | Action::ToggleProperties
+                )
+            );
         }
         if self.focus != Focus::Outline || (context != Context::Outline && !editing) {
             return false;
@@ -434,7 +437,7 @@ impl Browser {
             Ok(true) => {
                 let submitted = page.tag_input.take().map(|input| input.submitted_name());
                 if catalog && let Some(name) = submitted.filter(|n| !n.is_empty()) {
-                    page.select_created(format!("Tags#Project/{name}"));
+                    page.select_created(format!("Tags#{}/{name}", namespace(&name)));
                 }
                 if let Some(opened) = self.opened.take() {
                     self.reload(opened, None, load);

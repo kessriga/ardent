@@ -92,11 +92,14 @@ impl TagDefinitions {
         self.tag_field_section(owner)?;
         let (declaring_tag, _) = key.rsplit_once('.')?;
         let member = self.tag_value_member(owner, key)?;
-        self.matches_tag(owner, &[], declaring_tag)
+        (key == "system.node.label" || self.matches_tag(owner, &[], declaring_tag))
             .then(|| member.settings().0)
     }
 
     fn tag_value_member(&self, owner: &str, key: &str) -> Option<&MemberDefinition> {
+        if self.computed_member(key) {
+            return None;
+        }
         if let Some((_, member)) = self.project_property_source(key) {
             return Some(member);
         }
@@ -195,7 +198,7 @@ impl TagDefinitions {
                     return Err(format!("{id}: invalid owned-empty key {key:?}"));
                 };
                 if tag.fields.contains_key(key)
-                    || (complete && !owners.contains(owner))
+                    || (complete && key != "system.node.label" && !owners.contains(owner))
                     || (!deferred(key)
                         && (self.tag_value_member(id, key).is_none()
                             || self
@@ -216,7 +219,7 @@ impl TagDefinitions {
                         "{id}: fields requires a writable qualified property, found {key:?}"
                     ));
                 };
-                if complete && !owners.contains(owner) {
+                if complete && key != "system.node.label" && !owners.contains(owner) {
                     return Err(format!(
                         "{id}: property {key:?} is unavailable through this tag's prototypes"
                     ));

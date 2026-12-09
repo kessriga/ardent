@@ -44,6 +44,11 @@ pub(super) const RELEASE: &[ReleasePlugin] = &[
         kind: Kind::Format,
         required_files: &["plugin.yaml", "format.wasm", "README.md"],
     },
+    ReleasePlugin {
+        name: "yaml",
+        kind: Kind::Format,
+        required_files: &["plugin.yaml", "format.wasm"],
+    },
 ];
 
 pub(super) fn release_dir() -> Result<PathBuf, (PathBuf, io::Error)> {

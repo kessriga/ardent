@@ -48,6 +48,9 @@ pub(super) fn change_tag(
             edit.member(member)?;
         }
     }
+    if let Some(computed) = tag.get_mut("computed") {
+        edit.declaration_keys(mapping(computed)?)?;
+    }
     let definition = |key: &str| defs.declared_property_definition(key);
     if let Some(fields) = tag.get_mut("fields") {
         edit.fields(mapping(fields)?, definition)?;
@@ -74,7 +77,7 @@ fn remove_unreachable_defaults(
         if let Some(tags) = schema.get_mut(section).and_then(Value::as_object_mut) {
             for tag in tags.values_mut() {
                 let tag = mapping(tag)?;
-                for key in ["fields", "owned-empty", "child-defaults"] {
+                for key in ["fields", "owned-empty", "child-defaults", "computed"] {
                     tag.remove(key);
                 }
             }
@@ -94,6 +97,9 @@ fn remove_unreachable_defaults(
             };
             if let Some(fields) = tag.get_mut("fields").and_then(Value::as_object_mut) {
                 fields.retain(|key, _| reaches(key));
+            }
+            if let Some(rules) = tag.get_mut("computed").and_then(Value::as_object_mut) {
+                rules.retain(|key, _| key == "system.node.label" || reaches(key));
             }
             if let Some(empty) = tag.get_mut("owned-empty").and_then(Value::as_array_mut) {
                 empty.retain(|key| key.as_str().is_none_or(reaches));

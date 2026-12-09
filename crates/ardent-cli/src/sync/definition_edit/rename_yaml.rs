@@ -246,8 +246,10 @@ pub(in crate::sync) fn edit(
             continue;
         };
         for (id, tag) in tags {
-            if let Some(fields) = tag.get_mut("fields") {
-                edit_key(&doc, group, &[id, "fields"], fields, old, new)?;
+            for key in ["fields", "computed"] {
+                if let Some(values) = tag.get_mut(key) {
+                    edit_key(&doc, group, &[id, key], values, old, new)?;
+                }
             }
             if let Some(children) = tag.get_mut("child-defaults").and_then(Value::as_object_mut) {
                 for (child, fields) in children {
@@ -307,6 +309,7 @@ tag-definitions:
     color: '#334455'
     tags: [demo.item]
     fields: {demo.item.reviewer: 'demo.item.reviewer'}
+    computed: {demo.item.reviewer: {template: 'demo.item.reviewer'}}
     actions: [[set, demo.item.reviewer], [set-property, demo.item.title], [create, demo.item.reviewer]]
 "##;
         let result = edit(
@@ -320,6 +323,10 @@ tag-definitions:
         assert_eq!(
             tag["fields"],
             json!({"demo.item.author":"demo.item.reviewer"})
+        );
+        assert_eq!(
+            tag["computed"],
+            json!({"demo.item.author": {"template": "demo.item.reviewer"}})
         );
         assert_eq!(
             tag["actions"],

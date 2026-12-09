@@ -15,6 +15,7 @@ pub(super) fn analyze(expression: &str) -> Result<Inputs, String> {
     let mut reads = Reads {
         inputs: Inputs {
             node: None,
+            children: None,
             descendants: None,
         },
         variables: Vec::new(),
@@ -26,6 +27,7 @@ pub(super) fn analyze(expression: &str) -> Result<Inputs, String> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
     Node,
+    Children,
     Descendants,
 }
 
@@ -46,9 +48,11 @@ impl Reads {
     fn facts(&mut self, scope: Scope) -> &mut FactInputs {
         let slot = match scope {
             Scope::Node => &mut self.inputs.node,
+            Scope::Children => &mut self.inputs.children,
             Scope::Descendants => &mut self.inputs.descendants,
         };
         slot.get_or_insert_with(|| FactInputs {
+            name: false,
             properties: Some(Vec::new()),
             views: Some(Vec::new()),
         })
@@ -64,6 +68,7 @@ impl Reads {
         match shape {
             Shape::Node(scope) => {
                 let facts = self.facts(scope);
+                facts.name = true;
                 facts.properties = None;
                 facts.views = None;
             }
@@ -84,6 +89,7 @@ impl Reads {
             Expr::Literal(_) => {}
             Expr::Unspecified | Expr::Comprehension(_) => {
                 self.whole(Shape::Node(Scope::Node));
+                self.whole(Shape::Node(Scope::Children));
                 self.whole(Shape::Node(Scope::Descendants));
             }
         }
@@ -98,6 +104,10 @@ impl Reads {
             "node" => {
                 self.facts(Scope::Node);
                 vec![Shape::Node(Scope::Node)]
+            }
+            "children" => {
+                self.facts(Scope::Children);
+                vec![Shape::List(Box::new(Shape::Node(Scope::Children)))]
             }
             "descendants" => {
                 self.facts(Scope::Descendants);
@@ -139,6 +149,7 @@ impl Reads {
     fn index_one(&mut self, base: Shape, key: Option<&str>) -> Option<Shape> {
         match base {
             Shape::Node(scope) => match key {
+                Some("name") => self.facts(scope).name = true,
                 Some("properties") => return Some(Shape::Properties(scope)),
                 Some("views") => return Some(Shape::Views(scope)),
                 None => self.whole(base),
@@ -155,6 +166,9 @@ impl Reads {
         for base in bases {
             match base {
                 // A node has fixed keys. Membership inside its maps depends on a provider.
+                Shape::Node(scope) if key.is_none_or(|key| key == "name") => {
+                    self.facts(scope).name = true
+                }
                 Shape::Node(_) => {}
                 Shape::List(_) => self.whole(base),
                 _ => {
@@ -182,6 +196,10 @@ impl Reads {
                 self.consume(key);
                 let base = self.visit(base);
                 return self.index(base, literal_key(key));
+            }
+            ("only", Some(list), []) => {
+                let base = self.visit(list);
+                return self.index(base, None);
             }
             (operators::IN, None, [key, map]) => {
                 self.consume(key);

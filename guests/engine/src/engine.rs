@@ -345,15 +345,7 @@ impl QueryEngine {
     }
 
     fn parse(&self, source: &[u8]) -> Result<Tree, ScanError> {
-        let mut parser = Parser::new();
-        parser
-            .set_language(&self.language)
-            .map_err(ScanError::Language)?;
-        let tree = (self.parse_tree)(&mut parser, source).ok_or(ScanError::Parse)?;
-        if tree.root_node().has_error() {
-            return Err(syntax_error(tree.root_node(), source));
-        }
-        Ok(tree)
+        parse_with(&self.language, source, self.parse_tree)
     }
 
     /// Locate a written node using the scanner's preorder and its full nested, annotated span.
@@ -537,6 +529,25 @@ impl PatternProperties {
         }
         Ok(properties)
     }
+}
+
+/// Parse a source file and report syntax errors in source line and character coordinates.
+pub fn parse_tree(language: &Language, source: &[u8]) -> Result<Tree, ScanError> {
+    parse_with(language, source, |parser, bytes| parser.parse(bytes, None))
+}
+
+fn parse_with(
+    language: &Language,
+    source: &[u8],
+    parse: fn(&mut Parser, &[u8]) -> Option<Tree>,
+) -> Result<Tree, ScanError> {
+    let mut parser = Parser::new();
+    parser.set_language(language).map_err(ScanError::Language)?;
+    let tree = parse(&mut parser, source).ok_or(ScanError::Parse)?;
+    if tree.root_node().has_error() {
+        return Err(syntax_error(tree.root_node(), source));
+    }
+    Ok(tree)
 }
 
 /// The position of the first `ERROR` or `MISSING` node below `root` in document order. A loop, not a recursion, so a

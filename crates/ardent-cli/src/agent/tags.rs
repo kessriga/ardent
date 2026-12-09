@@ -125,6 +125,7 @@ impl Reviewed {
 mod tests {
     use super::*;
     use crate::agent::{Proposal, Response};
+    use ardent_tui::Document;
     use std::fs;
 
     fn proposal(input: Value) -> io::Result<Creation> {
@@ -185,7 +186,18 @@ mod tests {
         let stale = check(json!({"name":"unrelated"}))?.review()?;
         assert_eq!(approve()?.execute(&project, &|| true)?, "bug");
         let saved = fs::read_to_string(&config)?;
-        assert!(project.catalog(&|| true)?.definitions.contains_tag("bug"));
+        let catalog = Document::tag_catalog(
+            project.catalog(&|| true)?,
+            Default::default(),
+            Default::default(),
+        );
+        assert!(
+            catalog
+                .outline
+                .nodes
+                .iter()
+                .any(|row| row.path == "Tags#project/bug" && row.label == "#bug")
+        );
         assert!(!metadata.join("views/a.rs/@tags.yaml").exists());
         assert_eq!(fs::read_to_string(source)?, "fn demo() {}\n");
         assert!(replay.execute(&project, &|| true).is_err());

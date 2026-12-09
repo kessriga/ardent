@@ -135,7 +135,7 @@ impl Formula {
         &self.inputs
     }
 
-    /// Evaluate with a JSON object containing the input node and its descendants.
+    /// Evaluate with a JSON object containing the node facts requested during compilation.
     pub fn evaluate(&mut self, input: &str) -> Result<String, CelError> {
         let mut remaining = u64::MAX;
         self.evaluate_metered(input, &mut remaining)

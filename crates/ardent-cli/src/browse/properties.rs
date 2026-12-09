@@ -195,7 +195,7 @@ pub(super) fn finish(
                 .is_some_and(|keys| keys.contains(key))
                 || view.unset.owns_empty(node, key)
             {
-                None
+                (key == "system.node.label").then(String::new)
             } else if key == "system.root.name" {
                 Some(item.name().to_owned())
             } else {

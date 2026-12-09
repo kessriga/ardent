@@ -25,6 +25,8 @@ mod lists;
 mod local;
 mod member_edit;
 mod metadata;
+mod presentation;
+pub use presentation::{PropertyExpression, TagExpressions};
 mod project_properties;
 mod references;
 use child_defaults::ChildDefaults;
@@ -153,6 +155,8 @@ pub struct FormatTag {
     )]
     pub tags: Vec<TagReference>,
     pub properties: Members,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub computed: TagExpressions,
     pub description: Option<String>,
 }
 
@@ -205,6 +209,7 @@ impl Default for FormatTag {
             child_types: BTreeMap::new(),
             tags: Vec::new(),
             properties: Members::default(),
+            computed: BTreeMap::new(),
             description: None,
         }
     }
@@ -280,6 +285,8 @@ struct CustomTag {
     description: Option<String>,
     #[serde(default)]
     properties: Members,
+    #[serde(default)]
+    computed: TagExpressions,
     #[serde(flatten)]
     values: fields::TagFields,
 }
@@ -673,9 +680,11 @@ impl TagDefinitions {
     /// Attach declarations checked by the format host after project configuration has loaded.
     pub fn resolve_formats(
         &mut self,
-        formats: BTreeMap<String, FormatTag>,
-        deferred_tags: BTreeSet<String>,
+        mut formats: BTreeMap<String, FormatTag>,
+        mut deferred_tags: BTreeSet<String>,
     ) -> Result<(), String> {
+        Self::include_list_tags(&mut formats)?;
+        deferred_tags.retain(|id| !formats.contains_key(id));
         if let Some(missing) = self
             .referenced_format_tags()
             .into_iter()
@@ -684,6 +693,11 @@ impl TagDefinitions {
             return Err(format!("unknown format tag reference {missing:?}"));
         }
         for (id, tag) in &formats {
+            if self.custom.contains_key(id) {
+                return Err(format!(
+                    "tag {id:?} is declared by both the project and a plugin"
+                ));
+            }
             if id.starts_with("system.") {
                 return Err(format!("{id}: system is reserved for built-in tags"));
             }
@@ -713,6 +727,7 @@ impl TagDefinitions {
         let validate = || {
             self.validate_creation_declarations()?;
             self.validate_hierarchy(PrototypeEdges::All)?;
+            self.validate_expressions()?;
             self.validate_tag_fields()?;
             self.validate_child_defaults()
         };
@@ -939,6 +954,14 @@ impl TagDefinitions {
         namespaces: impl Iterator<Item = String>,
     ) -> Result<(), String> {
         self.package_namespaces = namespaces.collect();
+        // Package manifests supply shared list declarations after reading the project configuration.
+        if self
+            .referenced_format_tags()
+            .iter()
+            .any(|id| matches!(*id, "utils.li" | "utils.labeled"))
+        {
+            self.package_namespaces.insert("utils".into());
+        }
         if self.package_namespaces.contains("system") {
             return Err("system is reserved for built-in tags".into());
         }
@@ -995,6 +1018,7 @@ impl TagDefinitions {
             }
         }
         self.validate_hierarchy(PrototypeEdges::BeforeFormatResolution)?;
+        self.validate_expressions()?;
         self.validate_tag_fields()?;
         self.validate_creation_declarations()?;
         self.validate_child_defaults()
@@ -1196,6 +1220,13 @@ impl TagDefinitions {
         ]);
         let type_tag = type_tag.filter(|id| self.contains_tag(id));
         self.visit_prototypes(type_tag.into_iter(), |id| {
+            if id == NODE {
+                members.extend(
+                    builtins::node_members(id)
+                        .iter()
+                        .map(|(key, def)| ((*key).to_owned(), def)),
+                );
+            }
             if let Some(custom) = self.custom.get(id) {
                 members.extend(
                     custom
@@ -1246,7 +1277,9 @@ impl TagDefinitions {
             .node_members(Some(type_tag), tags)?
             .into_iter()
             .filter(|(key, _)| {
-                self.property_view(key).is_none() && !self.is_format_member(type_tag, key)
+                self.property_view(key).is_none()
+                    && !self.is_format_member(type_tag, key)
+                    && !self.computed_member(key)
             })
             .map(|(key, decl)| (key, decl.settings().0))
             .collect())
@@ -1276,9 +1309,10 @@ impl TagDefinitions {
             ));
         }
         for key in &entry.owned_empty {
-            if self
-                .entry_property_definition(entry, key)
-                .is_none_or(|definition| definition.required)
+            if self.computed_member(key)
+                || self
+                    .entry_property_definition(entry, key)
+                    .is_none_or(|definition| definition.required)
             {
                 return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
             }
@@ -1307,6 +1341,11 @@ impl TagDefinitions {
         {
             return Err(AssignmentError::Invalid(format!(
                 "{key} is supplied by the node's type #{type_tag} and cannot be set in @tags.yaml"
+            )));
+        }
+        if let Some(key) = fields.keys().find(|key| self.computed_member(key)) {
+            return Err(AssignmentError::Invalid(format!(
+                "{key} is computed and cannot be set in @tags.yaml"
             )));
         }
         disabled_actions(fields)?;

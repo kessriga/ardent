@@ -23,6 +23,7 @@ mod details;
 mod properties;
 mod refresh;
 pub(crate) mod single;
+mod settings;
 mod source_edits;
 mod tag_catalog;
 mod theme;
@@ -56,6 +57,10 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
         palette,
         user_preferences(crate::xdg::config_dir().as_deref()),
         |path| {
+            if path == ardent_tui::SETTINGS {
+                let config = fs::read_to_string(root.join(ARDENT_DIR).join(config::FILE_NAME))?;
+                return settings::document(&config);
+            }
             let mut plugins = plugins.borrow_mut();
             if let Some(definitions) = after_save.try_iter().last() {
                 plugins.tag_definitions = definitions;
@@ -94,7 +99,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             }
             Ok(refresh
                 .ready(
-                    open_path.filter(|path| *path != ardent_tui::TAG_CATALOG),
+                    open_path.filter(|path| {
+                        !matches!(*path, ardent_tui::TAG_CATALOG | ardent_tui::SETTINGS)
+                    }),
                     observed.take(),
                 )?
                 .map(|event| {
@@ -322,9 +329,7 @@ fn assemble(
             path,
             &structure,
             &source_inputs,
-            plugins
-                .computed
-                .matches(&structure.stamp.format)
+            (plugins.computed.matches(&structure.stamp.format) || tag_definitions.has_property_formulas())
                 .then_some(&mut stored),
         ),
         None => sync::views::ViewProperties {
@@ -337,6 +342,7 @@ fn assemble(
         view.unset = Default::default();
     }
     let inputs = computed::Inputs {
+        resolved: None,
         properties: &source_inputs,
         source_error: details.property_error.as_deref(),
         stored: &stored,
@@ -424,6 +430,13 @@ fn assemble(
         outline: structure.outline,
         bytes,
     };
+    plugins.computed.present_tags(
+        &mut document,
+        &structure.stamp.format,
+        &source_inputs,
+        &stored,
+        details.property_error.as_deref(),
+    );
     properties::attach_unset(&mut document, path);
     let disabled = match &ardent_dir {
         Some(dir) => sync::views::disabled_actions(

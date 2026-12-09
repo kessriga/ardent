@@ -7,6 +7,8 @@ use std::sync::Arc;
 use ardent_computed_bindings::computed as bindings;
 use bindings::Guest;
 use bindings::ardent::computed::types::{EvaluationError, Inputs};
+use cel::common::types::LIST_TYPE;
+use cel::common::value::CowVal;
 use cel::{Context, Env, ExecutionError, Program, RuntimeOptions, Value};
 use serde_json::Value as Json;
 
@@ -18,10 +20,12 @@ pub struct Formula;
 bindings::export!(Formula with_types_in bindings);
 
 thread_local! {
-    static ENV: Arc<Env> = {
+    static ENV: Result<Arc<Env>, String> = {
         let mut env = Env::stdlib();
         env.set_options(RuntimeOptions::default().with_max_iterations(100_000));
-        Arc::new(env)
+        env.add_member_overload("only", "list.only()", LIST_TYPE, vec![], only)
+            .map(|()| Arc::new(env))
+            .map_err(|error| error.to_string())
     };
     static PROGRAM: RefCell<Option<Program>> = const { RefCell::new(None) };
 }
@@ -32,7 +36,8 @@ impl Guest for Formula {
             *slot = None;
             let inputs = inputs::analyze(&expression)?;
             *slot = Some(
-                ENV.with(|env| env.compile(&expression))
+                ENV.with(Clone::clone)?
+                    .compile(&expression)
                     .map_err(|err| err.to_string())?,
             );
             Ok(inputs)
@@ -42,7 +47,8 @@ impl Guest for Formula {
     fn evaluate(input: String) -> Result<String, EvaluationError> {
         let variables: HashMap<String, Json> = serde_json::from_str(&input)
             .map_err(|err| EvaluationError::Failure(err.to_string()))?;
-        let mut context = Context::with_env(ENV.with(Arc::clone));
+        let mut context =
+            Context::with_env(ENV.with(Clone::clone).map_err(EvaluationError::Failure)?);
         for (name, value) in variables {
             context.add_variable_from_value(name, input_value(value)?);
         }
@@ -64,6 +70,28 @@ impl Guest for Formula {
             _ => Err(EvaluationError::UnsupportedResult),
         }
     }
+}
+
+/// Select the unique match of a filtered list and report why selection failed.
+fn only<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
+    let [list] = args.as_slice() else {
+        return Err(ExecutionError::invalid_argument_count(1, args.len()));
+    };
+    let iterable = list
+        .as_iterable()
+        .ok_or_else(|| ExecutionError::function_error("only", "expected a list"))?;
+    let mut items = iterable.iter();
+    let item = items
+        .next()
+        .ok_or_else(|| ExecutionError::function_error("only", "no matching item"))?
+        .clone_as_boxed();
+    if items.next().is_some() {
+        return Err(ExecutionError::function_error(
+            "only",
+            "ambiguous match: multiple items",
+        ));
+    }
+    Ok(CowVal::Owned(item))
 }
 
 fn input_value(value: Json) -> Result<Value, EvaluationError> {

@@ -160,17 +160,19 @@ impl Edit<'_> {
         fields: &mut Map<String, Value>,
         definition: impl Fn(&str) -> Option<PropertyDefinition>,
     ) -> io::Result<()> {
-        for (key, mut value) in std::mem::take(fields) {
-            if !self.value(&key, definition(&key), &mut value) {
-                continue;
-            }
+        fields.retain(|key, value| self.value(key, definition(key), value));
+        self.declaration_keys(fields)
+    }
+
+    pub fn declaration_keys(&self, entries: &mut Map<String, Value>) -> io::Result<()> {
+        for (key, value) in std::mem::take(entries) {
             let key = if self.maps_key(&key) {
                 self.new_key(&key)
             } else {
                 Some(key)
             };
             if let Some(key) = key
-                && fields.insert(key.clone(), value).is_some()
+                && entries.insert(key.clone(), value).is_some()
             {
                 return Err(io::Error::other(format!(
                     "A saved value already uses {key}"

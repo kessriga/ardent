@@ -1,0 +1,10 @@
+schema: 1
+entries:
+  - id: 8m2tw4g6ks
+    created: 2026-12-09T00:00:00Z
+    anchor:
+      path: yaml/services.yaml#services/item.1
+      fingerprint: 7ef7f6f0d800e124
+      status: confirmed
+    fields:
+      tags: [service]

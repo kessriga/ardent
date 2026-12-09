@@ -1,7 +1,7 @@
 # Building the plugins
 
 Run the commands below from the repository root. The release components use Rust 1.96.0 and WASI SDK 34. Set
-`WASI_SDK_PATH` to the unpacked SDK. Its C compiler builds tree-sitter and the two grammars.
+`WASI_SDK_PATH` to the unpacked SDK. Its C compiler builds tree-sitter and its grammars.
 
 ```sh
 rustup toolchain install 1.96.0 --target wasm32-wasip2
@@ -11,11 +11,15 @@ python3 guests/build.py
 For a byte-for-byte rebuild, use the same checkout, registry and toolchain paths. Cargo includes paths in crate hashes,
 so builds in different directories can produce different component bytes.
 
-Use a Python environment with `wasmtime==51.0.0` to package the components. The packager reads the Markdown and Rust
-format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. Each bundled guest’s
+Use a Python environment with `wasmtime==51.0.0` to package the components. The packager reads the Markdown, Rust and
+YAML format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. Each bundled guest’s
 `package.json` supplies its namespace and any additional declarations for the generated `plugin.yaml`. The packager
-stages all three packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
+stages all four packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
 `guests/rust/README.md`.
+
+A format package can list local type names under `list-items` in its `package.json`. For example, the Markdown guest
+declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to those structural types and counts them
+together under each parent. The package declares its own node types through its component as usual.
 
 ```sh
 python guests/package.py target/guests/wasm32-wasip2/release plugins

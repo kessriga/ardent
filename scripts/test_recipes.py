@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
-COMPONENTS = {"markdown": "format.wasm", "rust": "format.wasm", "markdown-task": "view.wasm"}
+COMPONENTS = {"markdown": "format.wasm", "rust": "format.wasm", "markdown-task": "view.wasm", "yaml": "format.wasm"}
 
 
 class RecipeTests(unittest.TestCase):
@@ -47,7 +47,7 @@ fn main() {
     }
     let args: Vec<_> = env::args().skip(1).collect();
     assert_eq!(args, ["plugin", "refresh-bundled"]);
-    for (name, file) in [("markdown", "format.wasm"), ("rust", "format.wasm"), ("markdown-task", "view.wasm")] {
+    for (name, file) in [("markdown", "format.wasm"), ("rust", "format.wasm"), ("markdown-task", "view.wasm"), ("yaml", "format.wasm")] {
         if name == "rust" && let Some(path) = env::var_os("WAIT_FOR_OTHER_USER") {
             let path = Path::new(&path);
             fs::write(path.with_extension("ready"), "").unwrap();
@@ -102,7 +102,9 @@ fn main() {
         self.assertEqual((packages / "rust/format.wasm").read_bytes(), b"new component")
         self.assertTrue((packages / "third-party").is_dir())
         self.just("install", "override")
-        self.assertEqual((self.root / "override/bin/plugins/markdown/format.wasm").read_bytes(), b"markdown")
+        for name, file in COMPONENTS.items():
+            component = self.root / f"override/bin/plugins/{name}/{file}"
+            self.assertEqual(component.read_bytes(), b"new component" if name == "rust" else name.encode())
         self.assertEqual(calls.read_text().splitlines(), ["plugin refresh-bundled"] * 3)
         self.assertFalse((install_root / "bin/ardent-install-driver").exists())
 
@@ -337,7 +339,7 @@ exec "$REAL_RM" "$@"
         removal.chmod(0o755)
         move = self.root / "tools/mv"
         move.write_text("""#!/bin/sh
-case "$1" in */plugins/markdown|*/plugins/rust|*/plugins/markdown-task)
+case "$1" in */plugins/markdown|*/plugins/rust|*/plugins/markdown-task|*/plugins/yaml)
     test "${1%/*}" = "${2%/*}" || exit 1 ;;
 esac
 exec "$REAL_MV" "$@"

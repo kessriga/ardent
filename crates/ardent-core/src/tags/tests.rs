@@ -809,6 +809,7 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
 fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Box<dyn Error>> {
     let config = CONFIG.replace("tags: [issue]", "tags: [issue, markdown.checkbox]");
     let mut defs = Config::from_yaml(&config)?.tag_definitions;
+    defs.custom.remove("service");
     assert_eq!(
         defs.referenced_format_tags(),
         BTreeSet::from(["markdown.checkbox"])
@@ -849,6 +850,7 @@ fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Bo
             "system.root.show-when-empty",
             "system.tag.final",
             "issue.priority",
+            "system.node.label",
             "markdown.item.done",
             "review.reviewer",
             "review.priority"

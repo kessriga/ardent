@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-builtins="markdown rust markdown-task"
+builtins="markdown rust markdown-task yaml"
 driver_name=ardent-install-driver
 
 build_driver() {

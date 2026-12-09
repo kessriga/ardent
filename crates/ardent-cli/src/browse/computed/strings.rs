@@ -24,10 +24,8 @@ pub(super) fn expand(
     {
         values.insert("text".into(), value.into());
     }
-    let mut templates = BTreeMap::new();
-    let mut users = vec![Vec::new(); rows.len()];
-    let mut pending = vec![0; rows.len()];
-    let mut ready = VecDeque::new();
+    let mut templates = Vec::new();
+    let mut prerequisites = Vec::new();
     for (index, row) in rows.iter().enumerate() {
         if index < template_start {
             if by_name.get(row.name.as_str()) == Some(&index) {
@@ -36,44 +34,73 @@ pub(super) fn expand(
             continue;
         }
         let parsed = NameTemplate::parse(&row.value);
-        if let Ok(template) = &parsed {
-            for dependency in template.references().filter_map(|name| by_name.get(name)) {
-                if *dependency >= template_start {
-                    pending[index] += 1;
-                    users[*dependency].push(index);
-                }
-            }
-        }
-        templates.insert(index, parsed);
-        if pending[index] == 0 {
-            ready.push_back(index);
-        }
+        let dependencies = parsed
+            .as_ref()
+            .into_iter()
+            .flat_map(|template| template.references())
+            .filter_map(|name| by_name.get(name)?.checked_sub(template_start))
+            .collect();
+        prerequisites.push(dependencies);
+        templates.push(parsed);
     }
-
+    let (ready, cyclic) = dependency_order(&prerequisites, &BTreeSet::new());
     let mut results = BTreeMap::new();
-    while let Some(index) = ready.pop_front() {
-        let Some(template) = templates.remove(&index) else {
-            continue;
-        };
-        let result = template.and_then(|template| template.render(label, &values));
+    for item in ready {
+        let index = template_start + item;
+        let result = templates[item]
+            .as_ref()
+            .map_err(ToString::to_string)
+            .and_then(|template| template.render(label, &values).map_err(|e| e.to_string()));
         let field = &rows[index].name;
         if by_name.get(field.as_str()) == Some(&index)
             && let Ok(value) = &result
         {
             values.insert(field.clone(), value.clone());
         }
-        results.insert(index, result.map_err(|error| error.to_string()));
-        for &user in &users[index] {
-            pending[user] -= 1;
-            if pending[user] == 0 {
-                ready.push_back(user);
+        results.insert(index, result);
+    }
+    for item in cyclic {
+        results.insert(
+            template_start + item,
+            Err("cyclic string property reference".to_owned()),
+        );
+    }
+    results
+}
+
+/// Resolve independent fields even if a separate dependency chain contains a cycle.
+pub(super) fn dependency_order(
+    prerequisites: &[Vec<usize>],
+    dynamic: &BTreeSet<usize>,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut users = vec![Vec::new(); prerequisites.len()];
+    let mut counts = Vec::with_capacity(prerequisites.len());
+    let mut ready = [VecDeque::new(), VecDeque::new()];
+    for (i, dependencies) in prerequisites.iter().enumerate() {
+        counts.push(dependencies.len());
+        if dependencies.is_empty() {
+            ready[usize::from(dynamic.contains(&i))].push_back(i);
+        }
+        for &prerequisite in dependencies {
+            users[prerequisite].push(i);
+        }
+    }
+    let mut ordered = Vec::with_capacity(counts.len());
+    while let Some(i) = ready[0].pop_front().or_else(|| ready[1].pop_front()) {
+        ordered.push(i);
+        for &user in &users[i] {
+            counts[user] -= 1;
+            if counts[user] == 0 {
+                ready[usize::from(dynamic.contains(&user))].push_back(user);
             }
         }
     }
-    for index in templates.into_keys() {
-        results.insert(index, Err("cyclic string property reference".to_owned()));
-    }
-    results
+    let cyclic = counts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, n)| (n != 0).then_some(i))
+        .collect();
+    (ordered, cyclic)
 }
 
 #[cfg(test)]

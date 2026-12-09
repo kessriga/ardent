@@ -28,11 +28,13 @@ mod project_dialog;
 mod render;
 mod single_file;
 pub use single_file::{SingleFile, run_single_file};
+mod settings;
 mod startup;
 mod tag_outline;
 mod terminal;
 mod text_viewer;
 mod tree;
+pub use settings::SETTINGS;
 pub use tag_outline::TAG_CATALOG;
 mod value_choices;
 
@@ -156,6 +158,35 @@ pub struct Document {
 }
 
 impl Document {
+    fn read_only(outline: Outline, bytes: Vec<u8>) -> Self {
+        Self {
+            outline,
+            tag_definitions: Default::default(),
+            action_revision: Default::default(),
+            reference_choices: Default::default(),
+            tag_choices: None,
+            property_catalog: None,
+            property_uses: Default::default(),
+            node_edits: Default::default(),
+            highlights: Default::default(),
+            properties: Default::default(),
+            empty_strings: Default::default(),
+            hidden_empty_nodes: Default::default(),
+            names: Default::default(),
+            tag_entries: Default::default(),
+            local_members: Default::default(),
+            tags: Default::default(),
+            declarations: Default::default(),
+            view_declarations: Default::default(),
+            property_definitions: Default::default(),
+            source_unsets: Default::default(),
+            orphaned_references: Default::default(),
+            diagnostics: Vec::new(),
+            edits: Default::default(),
+            bytes,
+        }
+    }
+
     fn node_label(&self, index: usize) -> &str {
         self.names
             .get(&index)
@@ -414,7 +445,7 @@ struct Browser {
     explorer: Explorer,
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
-    before_tags: Option<OpenFile>,
+    before_catalog: Option<OpenFile>,
     pending_catalog: Option<tag_outline::PendingCatalog>,
     focus: Focus,
     last_right: Focus,
@@ -452,7 +483,7 @@ impl Browser {
             list,
             startup: None,
             opened: None,
-            before_tags: None,
+            before_catalog: None,
             pending_catalog: None,
             focus: Focus::Explorer,
             last_right: Focus::Outline,
@@ -501,7 +532,7 @@ impl Browser {
         self.cancel_pending_open();
         self.diagnostic_scroll = 0;
         self.opened = None;
-        self.before_tags = None;
+        self.before_catalog = None;
         self.pending_catalog = None;
         self.last_right = Focus::Outline;
         self.minimized = None;
@@ -587,7 +618,7 @@ impl Browser {
         }
         self.list = list;
         if let Some(file) = self.opened.take() {
-            if file.path == TAG_CATALOG {
+            if matches!(file.path.as_str(), TAG_CATALOG | SETTINGS) {
                 self.reload(file, None, load);
                 return;
             }
@@ -660,7 +691,7 @@ impl Browser {
             }
             self.closed_draft_message = None;
             self.diagnostic_scroll = 0;
-            self.before_tags = None;
+            self.before_catalog = None;
             self.pending_catalog = None;
             self.opened = Some(OpenFile {
                 path: path.clone(),

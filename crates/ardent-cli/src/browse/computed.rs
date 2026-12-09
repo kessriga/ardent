@@ -8,6 +8,7 @@ use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
 use ardent_format::{CelEngine, Formula, FormulaInputs};
 
+mod inherited;
 mod inputs;
 mod strings;
 pub(super) use inputs::Inputs;
@@ -17,6 +18,8 @@ const DOCUMENT_FUEL: u64 = 240_000_000;
 
 #[derive(Default)]
 pub(super) struct Rules {
+    tag_budget: u64,
+    tag_programs: BTreeMap<String, PropertyFormula>,
     settings: ComputedRules,
     engine: Option<Result<CelEngine, String>>,
     cache_dir: Option<PathBuf>,
@@ -35,22 +38,20 @@ struct PropertyFormula {
 impl PropertyFormula {
     fn evaluate(
         &mut self,
-        allowance: u64,
-        inputs: &Inputs<'_>,
-        outline: &Outline,
+        remaining: &mut u64,
+        inputs: &inputs::DocumentInputs<'_>,
         index: usize,
         encoded: &mut BTreeMap<(FormulaInputs, usize), inputs::Encoded>,
     ) -> Result<String, String> {
-        let mut remaining = allowance;
         let program = self.program.as_mut().map_err(|error| error.clone())?;
         let needs = program.inputs();
-        let limit = inputs::byte_limit(remaining);
+        let limit = inputs::byte_limit(*remaining);
         let json = encoded
             .entry((needs.clone(), limit))
-            .or_insert_with(|| inputs.encode(outline, index, needs, limit))
-            .read(&mut remaining)?;
+            .or_insert_with(|| inputs.encode(index, needs, limit))
+            .read(remaining)?;
         program
-            .evaluate_metered(json, &mut remaining)
+            .evaluate_metered(json, remaining)
             .map_err(|error| error.to_string())
     }
 }
@@ -79,6 +80,7 @@ impl Rules {
     pub(super) fn configure(&mut self, rules: ComputedRules, cache_dir: Option<&Path>) {
         if self.cache_dir.as_deref() != cache_dir {
             self.engine = None;
+            self.tag_programs.clear();
             self.cache_dir = cache_dir.map(Path::to_owned);
         } else if rules == self.settings {
             return;
@@ -110,14 +112,16 @@ impl Rules {
         inputs: Inputs<'_>,
         rows: &mut Arc<NodeProperties>,
     ) -> Presentation {
-        evaluate_document(
+        let presentation = evaluate_document(
             self.formats.get_mut(format),
             format,
             outline,
             inputs,
             rows,
             DOCUMENT_FUEL,
-        )
+        );
+        self.tag_budget = DOCUMENT_FUEL - presentation.consumed;
+        presentation
     }
 }
 
@@ -133,6 +137,7 @@ fn evaluate_document(
     let Some(rules) = rules else {
         return presentation;
     };
+    let inputs = inputs.for_outline(outline);
     let count: usize = outline
         .nodes
         .iter()
@@ -156,7 +161,9 @@ fn evaluate_document(
         };
         let mut encoded = BTreeMap::new();
         for (name, formula) in &mut rule.properties {
-            let result = formula.evaluate(allowance, &inputs, outline, index, &mut encoded);
+            let mut remaining = allowance;
+            let result = formula.evaluate(&mut remaining, &inputs, index, &mut encoded);
+            display.presentation.consumed += allowance - remaining;
             let value = display.result(name, result);
             display.add(
                 name,
@@ -174,11 +181,12 @@ fn evaluate_document(
         }
         display.interpolate(
             template_start,
-            inputs.properties.legacy_text(index, &node.type_tag),
+            inputs.source.properties.legacy_text(index, &node.type_tag),
         );
         if rule.definitions.name.is_some()
             && !display.failed.contains("name")
             && let Some(name) = display.properties.last()
+            && !name.value.is_empty()
         {
             display.presentation.names.insert(index, name.value.clone());
         }
@@ -247,6 +255,7 @@ impl NodeRows<'_> {
 
 #[derive(Default)]
 pub(super) struct Presentation {
+    consumed: u64,
     pub(super) names: BTreeMap<usize, String>,
     pub(super) diagnostics: Vec<String>,
     pub(super) edits: EditTargets,
@@ -308,6 +317,7 @@ mod tests {
                 &outline,
                 Inputs {
                     properties: &source,
+                    resolved: None,
                     stored: &StoredInputs::default(),
                     source_error: None,
                 },
@@ -325,6 +335,131 @@ mod tests {
     }
 
     #[test]
+    fn child_positions_and_keyed_content_follow_the_refreshed_outline()
+    -> Result<(), Box<dyn std::error::Error>> {
+        fn entry(name: &str, children: Vec<ScannedNode>) -> ScannedNode {
+            ScannedNode {
+                kind: "entry".into(),
+                label: name.into(),
+                declared_name: true,
+                range: 0..1,
+                label_ranges: vec![],
+                children,
+            }
+        }
+
+        let engine = CelEngine::new(None)?;
+        let mut position = engine.compile("children[1].name")?;
+        let mut matching = engine.compile(
+            "children.filter(c, c.name == node.properties['key-name']).only().properties.content",
+        )?;
+        let mut count = engine.compile("children.size()")?;
+        let mut contents =
+            engine.compile("children.filter(c, has(c.properties.content)).size()")?;
+        let mut descendant_count = engine.compile("descendants.size()")?;
+        let rows = BTreeMap::from([(
+            0,
+            vec![Property {
+                name: "key-name".into(),
+                value: "name".into(),
+                inline: false,
+            }],
+        )]);
+        let stored = StoredInputs::default();
+
+        for removed in 0..=2 {
+            let source_children = [
+                entry("metadata", vec![entry("name", vec![])]),
+                entry("name", vec![]),
+                entry("last", vec![]),
+            ];
+            let outline =
+                Outline::build("yaml", "services.yaml", b"x", &source_children[removed..]);
+            let mut source = SourceInputs::default();
+            for (index, node) in outline.nodes.iter().enumerate() {
+                if node.name() == "name" {
+                    let value = if node.path.contains('/') {
+                        "nested"
+                    } else {
+                        "api"
+                    };
+                    Arc::make_mut(&mut source.rows).insert(
+                        index,
+                        vec![Property {
+                            name: "content".into(),
+                            value: value.into(),
+                            inline: false,
+                        }],
+                    );
+                    Arc::make_mut(&mut source.declarations)
+                        .insert((index, 0), "system.node.content".into());
+                }
+                source.include_source(index, node, b"x");
+            }
+            let inputs = Inputs {
+                properties: &source,
+                resolved: Some(&rows),
+                source_error: None,
+                stored: &stored,
+            }
+            .for_outline(&outline);
+            let evaluate = |program: &mut Formula| -> Result<String, String> {
+                let encoded = inputs.encode(0, program.inputs(), ardent_format::CEL_INPUT_BYTES);
+                let mut budget = DOCUMENT_FUEL;
+                program
+                    .evaluate_metered(encoded.read(&mut budget)?, &mut budget)
+                    .map_err(|e| e.to_string())
+            };
+            if removed == 2 {
+                assert!(evaluate(&mut position).is_err());
+                assert!(evaluate(&mut matching).is_err_and(|err| err.contains("no matching item")));
+            } else {
+                assert_eq!(
+                    evaluate(&mut position)?,
+                    if removed == 0 { "name" } else { "last" }
+                );
+                assert_eq!(evaluate(&mut matching)?, "api");
+            }
+            assert_eq!(
+                evaluate(&mut contents)?,
+                if removed == 2 { "0" } else { "1" }
+            );
+            assert_eq!(evaluate(&mut count)?, (3 - removed).to_string());
+            assert_eq!(
+                evaluate(&mut descendant_count)?,
+                (outline.nodes.len() - 1).to_string()
+            );
+        }
+        for (children, message) in [
+            (
+                vec![entry("metadata", vec![entry("name", vec![])])],
+                "no matching item",
+            ),
+            (
+                vec![entry("name", vec![]), entry("name", vec![])],
+                "ambiguous match",
+            ),
+        ] {
+            let outline = Outline::build("yaml", "services.yaml", b"x", &children);
+            let source = SourceInputs::default();
+            let inputs = Inputs {
+                properties: &source,
+                resolved: Some(&rows),
+                source_error: None,
+                stored: &stored,
+            }
+            .for_outline(&outline);
+            let encoded = inputs.encode(0, matching.inputs(), ardent_format::CEL_INPUT_BYTES);
+            let mut remaining = DOCUMENT_FUEL;
+            let error = matching
+                .evaluate_metered(encoded.read(&mut remaining)?, &mut remaining)
+                .expect_err("summary needs one direct match");
+            assert!(error.to_string().contains(message), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn source_lookups_charge_only_the_properties_the_formula_reads()
     -> Result<(), Box<dyn std::error::Error>> {
         let bytes = vec![b'x'; ardent_format::CEL_INPUT_BYTES];
@@ -333,16 +468,19 @@ mod tests {
         source.include_source(0, &outline.nodes[0], &bytes);
         let inputs = Inputs {
             properties: &source,
+            resolved: None,
             stored: &StoredInputs::default(),
             source_error: None,
         };
+        let inputs = inputs.for_outline(&outline);
         let engine = CelEngine::new(None)?;
         let mut encoded = BTreeMap::new();
         let mut evaluate = |expression| {
+            let mut remaining = DOCUMENT_FUEL;
             PropertyFormula {
                 program: engine.compile(expression).map_err(|e| e.to_string()),
             }
-            .evaluate(DOCUMENT_FUEL, &inputs, &outline, 0, &mut encoded)
+            .evaluate(&mut remaining, &inputs, 0, &mut encoded)
         };
         assert_eq!(
             evaluate("node.properties['source-range']")?,
@@ -408,6 +546,7 @@ mod tests {
                 &outline,
                 Inputs {
                     properties: &source,
+                    resolved: None,
                     stored: &stored,
                     source_error: None,
                 },

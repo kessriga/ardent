@@ -19,6 +19,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
     }
     let context = browser.context();
     let groups: &[(&[_], &str)] = match (context, browser.screen()) {
+        (Context::Outline | Context::Source, _) if browser.open_path() == Some(crate::SETTINGS) => {
+            &[(&[Next, Previous], "move"), (&[PageUp, PageDown], "page")]
+        }
         (Context::Outline, Some(Screen::Unavailable { .. })) => &[(&[PageUp, PageDown], "page")],
         (Context::Outline, Some(Screen::Outline(open))) if open.tag_input.is_some() => return body,
         (Context::Outline, Some(Screen::Outline(open))) if open.document.is_tag_catalog() => &[
@@ -32,6 +35,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         ],
         (Context::Outline, Some(Screen::Outline(open))) if open.create.is_none() => &[
             (&[BrowseTags], "browse tags"),
+            (&[BrowseSettings], "settings"),
             (&[AssignTag], "assign tag"),
             (&[Next, Previous], "move"),
             (&[Fold, Unfold], "fold"),
@@ -76,7 +80,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
         [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
-        [BrowseTags | AssignTag] if browser.tag_host.is_none() => None,
+        [BrowseTags | BrowseSettings | AssignTag] if browser.tag_host.is_none() => None,
         [Edit | Delete] if matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() && open.catalog_tag().and_then(|id| open.document.tag_definitions.tag_source(id)) != Some(TagSource::Project)) => None,
         [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() || open.document.node_edit_action(open.tree.selected).is_some_and(|action| !action.is_empty())) => None,
         [ShowActions | CreateChild | Delete] | [MoveSiblingDown, MoveSiblingUp] if browser.actions.is_none() => None,
@@ -84,7 +88,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         _ => browser.keymap.hint(context, actions, label),
     });
     let close: &[&str] =
-        if context == Context::Properties || browser.open_path() == Some(crate::TAG_CATALOG) {
+        if context == Context::Properties || matches!(browser.open_path(), Some(crate::TAG_CATALOG | crate::SETTINGS)) {
             &["q/Esc close"]
         } else if browser.is_single_file() {
             &["Esc close file", "q quit"]

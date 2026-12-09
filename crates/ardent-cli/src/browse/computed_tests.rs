@@ -1,3 +1,6 @@
+mod tag_labels;
+mod yaml_example;
+
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -77,6 +80,15 @@ fn scan(root: &Path, path: &str, plugin: &mut FormatPlugin, text: &str) -> TestR
         structure.to_yaml()?.as_bytes(),
     )?;
     Ok(())
+}
+
+fn named_headings(document: &Document) -> Vec<usize> {
+    document
+        .names
+        .keys()
+        .copied()
+        .filter(|&index| document.outline.nodes[index].kind == "heading")
+        .collect()
 }
 
 fn check_heading(document: &Document, label: &str, checked: usize, total: usize, deadlines: usize) {
@@ -177,7 +189,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
 
     let document = open(&mut plugins)?;
     check_heading(&document, "Installation steps", 2, 3, 0);
-    assert_eq!(document.names.len(), 1);
+    assert_eq!(named_headings(&document), [1]);
 
     let configured = readme_rules()?.computed.ok_or("missing README rules")?;
     let mut more = configured.clone();
@@ -272,7 +284,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     let with_deadline = open(&mut plugins)?;
     assert_eq!(with_deadline.bytes, document.bytes);
     check_heading(&with_deadline, "Installation steps", 2, 3, 1);
-    assert_eq!(with_deadline.names.len(), 1);
+    assert_eq!(named_headings(&with_deadline), [1]);
     let (&(item, row), edit) = with_deadline
         .edits
         .iter()
@@ -381,7 +393,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     assert_eq!(open(&mut plugins)?.names[&1], "Installation steps [9/3]");
     plugins.computed.configure(Default::default(), None);
     let removed = open(&mut plugins)?;
-    assert!(removed.names.is_empty());
+    assert!(named_headings(&removed).is_empty());
     assert!(
         removed
             .properties

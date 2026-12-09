@@ -500,7 +500,7 @@ fn append_from_definition_inspector_preserves_optional_applications() -> io::Res
             original: vec!["first".into(), "triage".into()],
         },
         file: "Tags".into(),
-        node: "Tags#Project/issue".into(),
+        node: "Tags#project/issue".into(),
         plugin: String::new(),
         entry: "tag-extensions".into(),
         field: "system.root.tags".into(),

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 15:59'
+updated_date: '2026-12-09 16:57'
 labels: []
 dependencies: []
 references:
@@ -58,22 +58,22 @@ and individual plugin names so readers can configure each provider.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With the bundled YAML plugin enabled, readers can sync and browse both .yaml and .yml files.
-- [ ] #2 Mapping keys label nodes. Selecting a key shows its YAML source, including any nested entries.
-- [ ] #3 Sequence items have distinct node paths in source order. Each mapping item groups its own fields.
-- [ ] #4 Outline fixtures cover root and nested sequences, repeated scalars, and mappings in block and flow syntax.
-- [ ] #5 A documented example shows sequence labels and node paths before and after inserting or reordering an item.
-- [ ] #6 YAML and Markdown list items expose a one-based index and display item.1 even in a one-item list.
-- [ ] #7 Changing a presentation label preserves the intrinsic name, node path and fingerprint.
-- [ ] #8 CEL exposes ordered direct children. Deleting the first child makes children[1] select the former third child.
-- [ ] #9 A service shows item.1: api when name is its second field. Switching key-name to id uses the id value.
-- [ ] #10 A missing, ambiguous or nonscalar summary falls back to the item label with a reason in the inspector.
-- [ ] #11 The tag browser groups by namespace. Settings list system and each plugin separately.
-- [ ] #12 Users define #service in project configuration and explicitly assign it to individual YAML items.
-- [ ] #13 A test opens the YAML example in examples/ and checks both rows: tagged `item.1: api` and untagged `item.2`.
-- [ ] #14 An alias is a leaf at its source location, including when it refers to an enclosing collection.
-- [ ] #15 Selecting `api: *base` previews that line. The fields of `defaults: &base` appear only under `defaults`.
-- [ ] #16 One document sits under the file root even with ---. Multiple documents use document.1, document.2, and so on.
+- [x] #1 With the bundled YAML plugin enabled, readers can sync and browse both .yaml and .yml files.
+- [x] #2 Mapping keys label nodes. Selecting a key shows its YAML source, including any nested entries.
+- [x] #3 Sequence items have distinct node paths in source order. Each mapping item groups its own fields.
+- [x] #4 Outline fixtures cover root and nested sequences, repeated scalars, and mappings in block and flow syntax.
+- [x] #5 A documented example shows sequence labels and node paths before and after inserting or reordering an item.
+- [x] #6 YAML and Markdown list items expose a one-based index and display item.1 even in a one-item list.
+- [x] #7 Changing a presentation label preserves the intrinsic name, node path and fingerprint.
+- [x] #8 CEL exposes ordered direct children. Deleting the first child makes children[1] select the former third child.
+- [x] #9 A service shows item.1: api when name is its second field. Switching key-name to id uses the id value.
+- [x] #10 A missing, ambiguous or nonscalar summary falls back to the item label with a reason in the inspector.
+- [x] #11 The tag browser groups by namespace. Settings list system and each plugin separately.
+- [x] #12 Users define #service in project configuration and explicitly assign it to individual YAML items.
+- [x] #13 A test opens the YAML example in examples/ and checks both rows: tagged `item.1: api` and untagged `item.2`.
+- [x] #14 An alias is a leaf at its source location, including when it refers to an enclosing collection.
+- [x] #15 Selecting `api: *base` previews that line. The fields of `defaults: &base` appear only under `defaults`.
+- [x] #16 One document sits under the file root even with ---. Multiple documents use document.1, document.2, and so on.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -81,8 +81,8 @@ and individual plugin names so readers can configure each provider.
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
@@ -92,3 +92,16 @@ and individual plugin names so readers can configure each provider.
 Follow the linked OpenSpec checklist. Build and package the YAML guest, add the shared list and label declarations,
 extend CEL inputs, update catalog and settings grouping, then verify the checked-in example and run the project gates.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented the YAML release component and tag-driven labels. The tracked service example displays item.1: api and
+item.2 after reopening. Tests cover changing the summary key to id, clearing the label, preserving the anchor, aliases,
+and both document layouts. The WASI scanner accepted 88 YAML files. All 169 guest tests and doctests and both package
+tests passed.
+
+The fast gate passed 571 Rust tests and the install recipe, including release-package resolution, sync and terminal
+folding. Strict OpenSpec validation passed. The remaining verification item is the maintainer’s final just check before
+archiving the change.
+<!-- SECTION:NOTES:END -->

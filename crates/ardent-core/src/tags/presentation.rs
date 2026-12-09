@@ -1,0 +1,287 @@
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use serde::{Deserialize, Serialize};
+
+use super::{AssignmentError, FormatTag, Members, TagDefinitions, TagReference, ValueType};
+
+/// A tag-owned expression. Its key identifies the property declaration whose value it supplies.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PropertyExpression {
+    ListPosition,
+    Formula(String),
+    Template(String),
+}
+
+pub type TagExpressions = BTreeMap<String, PropertyExpression>;
+
+#[derive(Deserialize)]
+struct ListTag {
+    description: String,
+    #[serde(default)]
+    tags: Vec<TagReference>,
+    properties: Members,
+    computed: TagExpressions,
+}
+
+static LIST_TAGS: LazyLock<Result<BTreeMap<String, FormatTag>, String>> = LazyLock::new(|| {
+    let text = include_str!("../../../../guests/shared/list-tags.json");
+    let resource: BTreeMap<String, ListTag> =
+        serde_json::from_str(text).map_err(|e| e.to_string())?;
+    Ok(resource
+        .into_iter()
+        .map(|(id, tag)| {
+            (
+                id,
+                FormatTag {
+                    format_plugin: Some("utils".to_owned()),
+                    is_node: false,
+                    description: Some(tag.description),
+                    tags: tag.tags,
+                    properties: tag.properties,
+                    computed: tag.computed,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect())
+});
+
+impl TagDefinitions {
+    /// Attach the shared mixins once when a format declares list items.
+    pub fn load_list_tags(formats: &mut BTreeMap<String, FormatTag>) -> Result<(), String> {
+        let declarations = LIST_TAGS.as_ref().map_err(Clone::clone)?;
+        for (id, declaration) in declarations {
+            if let Some(existing) = formats.get(id)
+                && existing != declaration
+            {
+                return Err(format!(
+                    "tag {id} conflicts with a bundled list declaration"
+                ));
+            }
+            formats.insert(id.clone(), declaration.clone());
+        }
+        Ok(())
+    }
+
+    /// Include the shared mixins alongside the format types that refer to them.
+    pub fn include_list_tags(formats: &mut BTreeMap<String, FormatTag>) -> Result<(), String> {
+        if formats
+            .values()
+            .any(|t| t.tags.iter().any(|r| r.id() == "utils.li"))
+        {
+            Self::load_list_tags(formats)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_expressions(&self) -> Result<(), String> {
+        for (id, expressions) in self
+            .custom
+            .iter()
+            .map(|(id, t)| (id, &t.computed))
+            .chain(self.formats.iter().map(|(id, t)| (id, &t.computed)))
+            .filter(|(_, rules)| !rules.is_empty())
+        {
+            for (key, expression) in expressions {
+                let Some((owner, _)) = key.rsplit_once('.') else {
+                    return Err(format!(
+                        "{id}: expected a qualified computed property, found {key:?}"
+                    ));
+                };
+                if owner.starts_with("system.") && key != "system.node.label" {
+                    return Err(format!("{id}: {key} is supplied by the host"));
+                }
+                // Format declarations can arrive after project configuration is parsed.
+                if !self.contains_tag(owner) && self.referenced_format_tags().contains(owner) {
+                    continue;
+                }
+                if key != "system.node.label" && owner != id && !self.matches_tag(id, &[], owner) {
+                    return Err(format!(
+                        "{id}: {key} is unavailable through this tag's prototypes"
+                    ));
+                }
+                let kind = self
+                    .declared_property_definition(key)
+                    .and_then(|d| d.kind());
+                match (expression, kind) {
+                    (PropertyExpression::Template(_), Some(ValueType::String))
+                    | (PropertyExpression::ListPosition, Some(ValueType::Integer))
+                    | (PropertyExpression::Formula(_), Some(_)) => {}
+                    _ => return Err(format!("{id}: invalid computed property {key}")),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether any tag formula could read stored view inputs in the opened document.
+    pub fn has_property_formulas(&self) -> bool {
+        self.formats
+            .values()
+            .map(|tag| &tag.computed)
+            .chain(self.custom.values().map(|tag| &tag.computed))
+            .any(|rules| {
+                rules
+                    .values()
+                    .any(|r| matches!(r, PropertyExpression::Formula(_)))
+            })
+    }
+
+    pub(super) fn expressions_on(&self, owner: &str) -> Option<&TagExpressions> {
+        self.formats
+            .get(owner)
+            .map(|tag| &tag.computed)
+            .or_else(|| self.custom.get(owner).map(|tag| &tag.computed))
+    }
+
+    /// A declaration that calculates its own value cannot be written as an instance field.
+    pub(super) fn computed_member(&self, key: &str) -> bool {
+        let Some((owner, _)) = key.rsplit_once('.') else {
+            return false;
+        };
+        self.expressions_on(owner)
+            .is_some_and(|rules| rules.contains_key(key))
+    }
+
+    /// Resolve inherited expressions in the same order as property defaults.
+    pub fn property_expressions(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> Result<TagExpressions, AssignmentError> {
+        let mut effective = BTreeMap::new();
+        let roots = Some(type_tag)
+            .filter(|id| self.contains_tag(id))
+            .into_iter()
+            .chain(tags.iter().map(String::as_str));
+        self.visit_prototypes(roots, |owner| {
+            if let Some(expressions) = self.expressions_on(owner) {
+                effective.extend(expressions.clone());
+            }
+        })?;
+        Ok(effective)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::view::{FieldValue, Fields};
+
+    #[test]
+    fn list_formats_share_declarations_and_service_keeps_its_inputs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let project = include_str!("../../../../examples/.ardent/config.yaml");
+        for providers in [vec!["yaml"], vec!["markdown"], vec!["yaml", "markdown"]] {
+            let mut definitions = Config::from_yaml(project)?.tag_definitions;
+            let formats = providers
+                .iter()
+                .map(|format| {
+                    (
+                        format!("{format}.item"),
+                        FormatTag {
+                            tags: vec![TagReference::Prototype("utils.li".into())],
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect();
+            definitions.resolve_formats(formats, Default::default())?;
+            let assigned = ["service".into()];
+            for format in &providers {
+                let item = format!("{format}.item");
+                let keys = definitions.property_keys(&item, &assigned)?;
+                for key in [
+                    "utils.li.index",
+                    "utils.li.item-label",
+                    "system.node.label",
+                    "utils.labeled.key-value",
+                ] {
+                    assert_eq!(keys.iter().filter(|k| *k == key).count(), 1, "{keys:?}");
+                }
+                assert_eq!(
+                    definitions
+                        .prototype_value(&item, &assigned, "utils.labeled.key-name")
+                        .as_deref(),
+                    Some("name")
+                );
+                let writable = definitions.writable_instance_members(&item, &assigned)?;
+                assert_eq!(
+                    writable.get("utils.labeled.key-name"),
+                    Some(&ValueType::String)
+                );
+                assert!(!writable.contains_key("utils.li.index"));
+                let rules = definitions.property_expressions(&item, &assigned)?;
+                assert_eq!(
+                    rules.get("utils.li.index"),
+                    Some(&PropertyExpression::ListPosition)
+                );
+                assert!(matches!(
+                    rules.get("utils.labeled.key-value"),
+                    Some(PropertyExpression::Formula(_))
+                ));
+                let fields = Fields::from([
+                    ("tags".into(), FieldValue::Texts(assigned.to_vec())),
+                    ("utils.li.index".into(), FieldValue::Integer(42)),
+                ]);
+                assert!(definitions.assignment(&fields).is_err());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn project_tags_can_supply_a_template_and_a_formula() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let text = r#"schema: 1
+formats: {}
+tag-definitions:
+  badge:
+    properties: {summary: string}
+    computed:
+      badge.summary: {formula: "node.kind"}
+    fields: {system.node.label: "[$summary]"}
+"#;
+        let mut definitions = Config::from_yaml(text)?.tag_definitions;
+        definitions.resolve_formats(Default::default(), Default::default())?;
+        let tags = vec!["badge".into()];
+        assert_eq!(
+            definitions
+                .prototype_value("system.node", &tags, "system.node.label")
+                .as_deref(),
+            Some("[$summary]")
+        );
+        assert_eq!(
+            definitions
+                .property_expressions("system.node", &tags)?
+                .get("badge.summary"),
+            Some(&PropertyExpression::Formula("node.kind".into()))
+        );
+        let invalid = text.replace("badge.summary:", "badge.unknown:");
+        assert!(Config::from_yaml(&invalid).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cached_list_tags_round_trip_and_conflicts_are_rejected()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut tags = BTreeMap::new();
+        TagDefinitions::load_list_tags(&mut tags)?;
+        TagDefinitions::load_list_tags(&mut tags)?;
+        let encoded = serde_saphyr::to_string(&tags)?;
+        // The catalog attaches provider metadata after loading a package from cache.
+        for declaration in tags.values_mut() {
+            declaration.format_plugin = None;
+        }
+        assert_eq!(
+            serde_saphyr::from_str::<BTreeMap<String, FormatTag>>(&encoded)?,
+            tags
+        );
+        tags.insert("utils.li".into(), FormatTag::default());
+        assert!(TagDefinitions::load_list_tags(&mut tags).is_err());
+        Ok(())
+    }
+}

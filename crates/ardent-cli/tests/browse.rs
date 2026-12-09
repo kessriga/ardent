@@ -2171,10 +2171,20 @@ fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Resul
                 && !text.contains("- First step")
                 && !text.contains("- Last step")
                 && text.lines().any(|row| {
-                    row.contains('>') && row.trim_end_matches('│').trim_end().ends_with(" item")
+                    row.contains('>') && row.trim_end_matches('│').trim_end().ends_with(" item.1")
                 })
         },
     )?;
+    session.keys(b"\x1b[D\x1b[D")?;
+    session.wait_until("fold the singleton list", |screen| {
+        let text = screen.contents();
+        text.matches("item.1").count() == 1 && text.contains("item.2")
+    })?;
+    session.keys(b"\x1b[C\x1b[C")?;
+    session.wait_until("recover the same index after unfolding", |screen| {
+        let text = screen.contents();
+        text.matches("item.1").count() == 2 && text.contains("- Only child")
+    })?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -2377,7 +2387,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     ardent_format::CelEngine::new(Some(&cache)).map_err(io::Error::other)?;
     let project = common::temp_dir()?;
     let root = project.path();
-    common::create_project(root, &["markdown", "rust", "markdown-task"])?;
+    common::create_project(root, &["markdown", "rust", "yaml", "markdown-task"])?;
     let dir = root.join(".ardent/views/notes.md");
     fs::create_dir_all(&dir)?;
     let tags = dir.join("@tags.yaml");

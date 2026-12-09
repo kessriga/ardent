@@ -114,6 +114,7 @@ impl ViewDeclarations {
         }
         self.apply(formats)?;
         formats.extend(self.tags);
+        TagDefinitions::include_list_tags(formats)?;
         Ok(())
     }
 }
@@ -165,6 +166,17 @@ pub(super) fn resolve(
             .is_some_and(|(ns, _)| views.namespaces.contains(ns))
     });
     let mut schemas = BTreeMap::new();
+    if packages
+        .formats
+        .iter()
+        .any(FormatPlugin::declares_list_items)
+    {
+        TagDefinitions::load_list_tags(&mut schemas)?;
+        for id in schemas.keys() {
+            views.check(id, "utils")?;
+        }
+    }
+    deferred.retain(|id| !matches!(*id, "utils.li" | "utils.labeled"));
     for (index, plugin) in packages.formats.iter_mut().enumerate() {
         let mut missing: BTreeSet<_> = required
             .iter()
@@ -195,6 +207,13 @@ pub(super) fn resolve(
         let collect_kinds = (catalog || shared) && declarations.len() == 1;
         for (id, tag) in &mut declarations {
             views.check(id, &plugin.name)?;
+            if let Some(existing) = schemas.get(id) {
+                return Err(conflict(
+                    id,
+                    existing.format_plugin.as_deref().unwrap_or("utils"),
+                    &plugin.name,
+                ));
+            }
             tag.format_plugin = Some(plugin.name.clone());
         }
         schemas.extend(declarations);
@@ -263,7 +282,7 @@ pub(crate) fn extend_document(
     package: &str,
     mut formats: BTreeMap<String, FormatTag>,
     outline: &Outline,
-) {
+) -> Result<(), String> {
     for node in &outline.nodes {
         formats.entry(node.type_tag.clone()).or_default();
     }
@@ -272,7 +291,9 @@ pub(crate) fn extend_document(
     for tag in formats.values_mut() {
         tag.format_plugin = Some(package.to_owned());
     }
+    TagDefinitions::include_list_tags(&mut formats)?;
     definitions.extend_format_metadata(formats);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -318,7 +339,7 @@ mod tests {
             "markdown",
             source_types,
             &Outline { nodes: vec![] },
-        );
+        )?;
         assert_eq!(
             resolved.tag_source(target),
             Some(TagSource::Format("company-parser"))

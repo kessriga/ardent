@@ -7,6 +7,7 @@ use ardent_core::outline::ScannedNode;
 mod engine;
 pub use engine::{
     LeadingSyntax, PluginError, QueryEngine, ScanError as QueryScanError, WrittenSibling,
+    parse_tree,
 };
 
 wit_bindgen::generate!({ path: "../../wit", world: "format-plugin", pub_export_macro: true });
@@ -126,16 +127,22 @@ pub fn scan(
     source: &[u8],
 ) -> Result<Vec<Node>, ScanError> {
     let engine = engine.map_err(|error| ScanError::Failure(error.to_string()))?;
-    let roots = engine.scan(source).map_err(|error| match error {
-        QueryScanError::Syntax { line, column } => ScanError::Syntax(Position {
-            line: line as u32,
-            column: column as u32,
-        }),
-        other => ScanError::Failure(other.to_string()),
-    })?;
+    let roots = engine.scan(source).map_err(ScanError::from)?;
     let mut nodes = Vec::new();
     flatten(roots, None, &mut nodes);
     Ok(nodes)
+}
+
+impl From<QueryScanError> for ScanError {
+    fn from(error: QueryScanError) -> Self {
+        match error {
+            QueryScanError::Syntax { line, column } => Self::Syntax(Position {
+                line: line as u32,
+                column: column as u32,
+            }),
+            other => Self::Failure(other.to_string()),
+        }
+    }
 }
 
 fn byte_range(range: Range<usize>) -> ByteRange {
