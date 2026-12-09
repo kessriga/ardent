@@ -987,14 +987,8 @@ To bind a punctuation character, use the symbol you type, such as `?`. If your t
 
 If you previously bound `j` to `outline.next_sibling`, move that binding to `outline.next` to use visible-row movement.
 
-| Context | Action names |
-| --- | --- |
-| `navigation` | `toggle_hints` |
-| `focus` | `explorer`, `last_right`, `source`, `outline`, `switch` |
-| `explorer` | `show_tags`, `previous`, `next`, `left`, `right`, `open`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `page_up`, `page_down` |
-| `outline` | `show_tags`, `assign_tag`, `previous`, `next`, `left`, `right`, `previous_sibling`, `next_sibling`, `move_sibling_up`, `move_sibling_down`, `parent`, `first_child`, `fold`, `unfold`, `toggle_branch`, `collapse_all`, `toggle_properties`, `show_properties`, `edit`, `create_child`, `delete`, `show_actions`, `ask_agent`, `minimize_neighbor`, `page_up`, `page_down` |
-| `properties` | `previous`, `next`, `fold`, `unfold`, `toggle_group`, `toggle_groups`, `show_tag`, `edit` |
-| `source` | `show_properties`, `toggle_properties`, `left`, `right`, `previous`, `next`, `half_page_up`, `half_page_down`, `page_up`, `page_down`, `minimize_neighbor` |
+The [bundled keymap](crates/ardent-tui/default-keymap.yaml) lists every configurable browser action and its default
+keys. Copy the entries you want to change into your personal keymap. Use `[]` to leave an action unbound.
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in the message bar and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and

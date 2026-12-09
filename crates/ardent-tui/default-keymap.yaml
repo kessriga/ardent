@@ -1,0 +1,76 @@
+schema: 1
+browser:
+  keymap:
+    navigation:
+      toggle_hints: "?"
+    focus:
+      explorer: Ctrl+h
+      last_right: Ctrl+l
+      source: Ctrl+j
+      outline: Ctrl+k
+      switch: Shift+Tab
+    explorer:
+      show_tags: T
+      previous: k
+      next: j
+      left: []
+      right: []
+      open: Enter
+      fold: h
+      unfold: l
+      toggle_branch: Space
+      collapse_all: z
+      page_up: PageUp
+      page_down: PageDown
+    outline:
+      show_tags: T
+      assign_tag: t
+      previous: [k, Up]
+      next: [j, Down]
+      left: Left
+      right: Right
+      previous_sibling: "["
+      next_sibling: "]"
+      move_sibling_up: Alt+k
+      move_sibling_down: Alt+j
+      parent: []
+      first_child: []
+      fold: h
+      unfold: l
+      toggle_branch: Space
+      collapse_all: z
+      show_properties: p
+      toggle_properties: Tab
+      edit: e
+      create_child: o
+      delete: d
+      show_actions: A
+      ask_agent: g
+      minimize_neighbor: m
+      page_up: PageUp
+      page_down: PageDown
+    source:
+      show_properties: p
+      toggle_properties: Tab
+      previous: k
+      next: j
+      left: h
+      right: l
+      half_page_up: Ctrl+u
+      half_page_down: Ctrl+d
+      page_up: PageUp
+      page_down: PageDown
+      minimize_neighbor: m
+    properties:
+      unset_value: x
+      append_list_item: a
+      add_property: o
+      delete_property: d
+      show_tag: t
+      fold: [h, Left]
+      unfold: [l, Right]
+      toggle_group: Tab
+      toggle_groups: Shift+Tab
+      previous: [k, Up]
+      next: [j, Down]
+      edit: e

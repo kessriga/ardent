@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
+use std::sync::LazyLock;
 
 use ardent_core::config::BrowserPreferences;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -267,7 +268,6 @@ struct Command {
     group: &'static str,
     name: &'static str,
     action: Action,
-    defaults: &'static [Chord],
 }
 
 impl Command {
@@ -304,91 +304,91 @@ impl Command {
     }
 }
 
-macro_rules! bindings {
-    ($( $group:literal { $( $id:literal => $action:ident [$($key:expr),*], )+ } )+) => {
-        &[ $( $(Command {group: $group, name: $id, action: $action, defaults: &[$($key),*]},)+ )+ ]
+macro_rules! commands {
+    ($( $group:literal { $( $id:literal => $action:ident, )+ } )+) => {
+        &[ $( $(Command {group: $group, name: $id, action: $action},)+ )+ ]
     }
 }
 
-const COMMANDS: &[Command] = bindings! {
+const COMMANDS: &[Command] = commands! {
     "navigation" {
-        "toggle_hints" => ToggleHints [key(Char('?'))],
+        "toggle_hints" => ToggleHints,
     }
     "focus" {
-        "explorer" => FocusExplorer [ctrl('h')],
-        "last_right" => FocusLastRight [ctrl('l')],
-        "source" => FocusSource [ctrl('j')],
-        "outline" => FocusOutline [ctrl('k')],
-        "switch" => SwitchFocus [key(BackTab)],
+        "explorer" => FocusExplorer,
+        "last_right" => FocusLastRight,
+        "source" => FocusSource,
+        "outline" => FocusOutline,
+        "switch" => SwitchFocus,
     }
     "explorer" {
-        "show_tags" => BrowseTags [key(Char('T'))],
-        "previous" => Previous [key(Char('k'))],
-        "next" => Next [key(Char('j'))],
-        "left" => Left [],
-        "right" => Right [],
-        "open" => Open [key(Enter)],
-        "fold" => Fold [key(Char('h'))],
-        "unfold" => Unfold [key(Char('l'))],
-        "toggle_branch" => ToggleBranch [key(Char(' '))],
-        "collapse_all" => CollapseAll [key(Char('z'))],
-        "page_up" => PageUp [key(PgUp)],
-        "page_down" => PageDown [key(PgDn)],
+        "show_tags" => BrowseTags,
+        "previous" => Previous,
+        "next" => Next,
+        "left" => Left,
+        "right" => Right,
+        "open" => Open,
+        "fold" => Fold,
+        "unfold" => Unfold,
+        "toggle_branch" => ToggleBranch,
+        "collapse_all" => CollapseAll,
+        "page_up" => PageUp,
+        "page_down" => PageDown,
     }
     "outline" {
-        "show_tags" => BrowseTags [key(Char('T'))],
-        "assign_tag" => AssignTag [key(Char('t'))],
-        "previous" => Previous [key(Char('k')), key(Up)],
-        "next" => Next [key(Char('j')), key(Down)],
-        "left" => Left [key(ArrowLeft)],
-        "right" => Right [key(ArrowRight)],
-        "previous_sibling" => PreviousSibling [key(Char('['))],
-        "next_sibling" => NextSibling [key(Char(']'))],
-        "move_sibling_up" => MoveSiblingUp [Chord(Char('k'), KeyModifiers::ALT)],
-        "move_sibling_down" => MoveSiblingDown [Chord(Char('j'), KeyModifiers::ALT)],
-        "parent" => Parent [],
-        "first_child" => FirstChild [],
-        "fold" => Fold [key(Char('h'))],
-        "unfold" => Unfold [key(Char('l'))],
-        "toggle_branch" => ToggleBranch [key(Char(' '))],
-        "collapse_all" => CollapseAll [key(Char('z'))],
-        "show_properties" => ShowProperties [key(Char('p'))],
-        "toggle_properties" => ToggleProperties [key(Tab)],
-        "edit" => Edit [key(Char('e'))],
-        "create_child" => CreateChild [key(Char('o'))],
-        "delete" => Delete [key(Char('d'))],
-        "show_actions" => ShowActions [key(Char('A'))],
-        "ask_agent" => AskAgent [key(Char('g'))],
-        "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
-        "page_up" => PageUp [key(PgUp)],
-        "page_down" => PageDown [key(PgDn)],
+        "show_tags" => BrowseTags,
+        "assign_tag" => AssignTag,
+        "previous" => Previous,
+        "next" => Next,
+        "left" => Left,
+        "right" => Right,
+        "previous_sibling" => PreviousSibling,
+        "next_sibling" => NextSibling,
+        "move_sibling_up" => MoveSiblingUp,
+        "move_sibling_down" => MoveSiblingDown,
+        "parent" => Parent,
+        "first_child" => FirstChild,
+        "fold" => Fold,
+        "unfold" => Unfold,
+        "toggle_branch" => ToggleBranch,
+        "collapse_all" => CollapseAll,
+        "show_properties" => ShowProperties,
+        "toggle_properties" => ToggleProperties,
+        "edit" => Edit,
+        "create_child" => CreateChild,
+        "delete" => Delete,
+        "show_actions" => ShowActions,
+        "ask_agent" => AskAgent,
+        "minimize_neighbor" => MinimizeNeighbor,
+        "page_up" => PageUp,
+        "page_down" => PageDown,
     }
     "source" {
-        "show_properties" => ShowProperties [key(Char('p'))],
-        "toggle_properties" => ToggleProperties [key(Tab)],
-        "previous" => Previous [key(Char('k'))],
-        "next" => Next [key(Char('j'))],
-        "left" => Left [key(Char('h'))],
-        "right" => Right [key(Char('l'))],
-        "half_page_up" => HalfPageUp [ctrl('u')],
-        "half_page_down" => HalfPageDown [ctrl('d')],
-        "page_up" => PageUp [key(PgUp)],
-        "page_down" => PageDown [key(PgDn)],
-        "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
+        "show_properties" => ShowProperties,
+        "toggle_properties" => ToggleProperties,
+        "previous" => Previous,
+        "next" => Next,
+        "left" => Left,
+        "right" => Right,
+        "half_page_up" => HalfPageUp,
+        "half_page_down" => HalfPageDown,
+        "page_up" => PageUp,
+        "page_down" => PageDown,
+        "minimize_neighbor" => MinimizeNeighbor,
     }
     "properties" {
-        "unset_value" => UnsetValue [key(Char('x'))],
-        "append_list_item" => AppendListItem [key(Char('a'))],
-        "add_property" => AddProperty [key(Char('o'))],
-        "delete_property" => DeleteProperty [key(Char('d'))],
-        "show_tag" => ShowTag [key(Char('t'))],
-        "fold" => Fold [key(Char('h')), key(ArrowLeft)],
-        "unfold" => Unfold [key(Char('l')), key(ArrowRight)],
-        "toggle_group" => ToggleGroup [key(Tab)],
-        "toggle_groups" => ToggleGroups [key(BackTab)],
-        "previous" => Previous [key(Char('k')), key(Up)],
-        "next" => Next [key(Char('j')), key(Down)],
-        "edit" => Edit [key(Char('e'))],
+        "unset_value" => UnsetValue,
+        "append_list_item" => AppendListItem,
+        "add_property" => AddProperty,
+        "delete_property" => DeleteProperty,
+        "show_tag" => ShowTag,
+        "fold" => Fold,
+        "unfold" => Unfold,
+        "toggle_group" => ToggleGroup,
+        "toggle_groups" => ToggleGroups,
+        "previous" => Previous,
+        "next" => Next,
+        "edit" => Edit,
     }
 };
 
@@ -403,17 +403,25 @@ pub(crate) struct Keymap {
     bindings: Vec<Binding>,
 }
 
+const BUNDLED_KEYMAP: &str = include_str!("../default-keymap.yaml");
+
 impl Default for Keymap {
     fn default() -> Self {
-        Self {
-            bindings: COMMANDS
+        static BUNDLED: LazyLock<Keymap> = LazyLock::new(|| {
+            let defaults = BrowserPreferences::from_yaml(BUNDLED_KEYMAP)
+                .expect("bundled keymap must be valid browser configuration");
+            let bindings = COMMANDS
                 .iter()
                 .map(|command| Binding {
                     command,
-                    keys: command.defaults.to_vec(),
+                    keys: Vec::new(),
                 })
-                .collect(),
-        }
+                .collect();
+            Keymap { bindings }
+                .with_bindings(&defaults)
+                .expect("bundled key bindings must resolve without conflicts")
+        });
+        BUNDLED.clone()
     }
 }
 
@@ -431,7 +439,10 @@ impl Error for BindingError {}
 
 impl Keymap {
     pub(crate) fn new(preferences: &BrowserPreferences) -> Result<Self, BindingError> {
-        let mut map = Keymap::default();
+        Keymap::default().with_bindings(preferences)
+    }
+
+    fn with_bindings(mut self, preferences: &BrowserPreferences) -> Result<Self, BindingError> {
         for (group, overrides) in &preferences.keymap {
             if !COMMANDS.iter().any(|command| command.group == group) {
                 return Err(BindingError(format!(
@@ -439,7 +450,7 @@ impl Keymap {
                 )));
             }
             for (name, keys) in overrides {
-                let Some(binding) = map
+                let Some(binding) = self
                     .bindings
                     .iter_mut()
                     .find(|b| b.command.group == group && b.command.name == name)
@@ -462,9 +473,9 @@ impl Keymap {
             }
         }
         for context in Context::ALL {
-            map.check_conflicts(context)?
+            self.check_conflicts(context)?
         }
-        Ok(map)
+        Ok(self)
     }
 
     fn check_conflicts(&self, context: Context) -> Result<(), BindingError> {
@@ -586,6 +597,19 @@ mod tests {
             .entry(group.into())
             .or_default()
             .insert(action.into(), BindingKeys::One(key.into()));
+    }
+
+    #[test]
+    fn bundled_keymap_lists_every_command_including_unbound_ones() {
+        let defaults = BrowserPreferences::from_yaml(BUNDLED_KEYMAP).expect("bundled settings");
+        for command in COMMANDS {
+            assert!(
+                defaults.keymap[command.group].contains_key(command.name),
+                "missing {}.{}",
+                command.group,
+                command.name
+            );
+        }
     }
 
     #[test]
