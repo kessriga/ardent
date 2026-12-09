@@ -445,6 +445,7 @@ impl Keymap {
     }
 
     fn with_bindings(mut self, preferences: &BrowserPreferences) -> Result<Self, BindingError> {
+        let mut personal_outline_keys = Vec::new();
         for (group, overrides) in &preferences.keymap {
             if !COMMANDS.iter().any(|command| command.group == group) {
                 return Err(BindingError(format!(
@@ -472,6 +473,22 @@ impl Keymap {
                         })
                     })
                     .collect::<Result<_, _>>()?;
+                if binding.command.applies(Context::Outline) {
+                    personal_outline_keys.extend_from_slice(&binding.keys);
+                }
+            }
+        }
+        // Existing personal shortcuts take precedence over the new agent defaults.
+        for binding in &mut self.bindings {
+            if matches!(binding.command.action, AskAgent | ComposeAgent)
+                && !preferences
+                    .keymap
+                    .get("outline")
+                    .is_some_and(|group| group.contains_key(binding.command.name))
+            {
+                binding
+                    .keys
+                    .retain(|key| !personal_outline_keys.contains(key));
             }
         }
         for context in Context::ALL {
@@ -612,6 +629,28 @@ mod tests {
                 command.name
             );
         }
+    }
+
+    #[test]
+    fn new_agent_defaults_yield_to_existing_personal_bindings() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "ask_agent", ":");
+        remap(&mut prefs, "outline", "parent", "G");
+        remap(&mut prefs, "source", "next", "x");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(
+            map.resolve(Context::Outline, Char(':').into()),
+            Some(AskAgent)
+        );
+        assert_eq!(
+            map.resolve(Context::Outline, Char('G').into()),
+            Some(Parent)
+        );
+        assert_eq!(map.resolve(Context::Source, Char('x').into()), Some(Next));
+        assert!(map.keys(Context::Outline, ComposeAgent).is_empty());
+        remap(&mut prefs, "outline", "compose_agent", ":");
+        assert!(Keymap::new(&prefs).is_err());
+        Ok(())
     }
 
     #[test]
