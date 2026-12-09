@@ -2,6 +2,20 @@
 
 ## ADDED Requirements
 
+### Requirement: View multiline text without editing
+
+The browser SHALL provide a configurable view-text command, bound by default to `v`, for multiline property values and
+proposed plan arguments. The read-only viewer SHALL use the multiline editor window layout and support scrolling by
+wrapped line and by page.
+
+#### Scenario: Inspect a read-only property
+
+- **WHEN** the reader selects a read-only multiline property and presses `v`
+- **THEN** the viewer opens at the beginning of its text
+- **AND** typing and edit commands leave the value unchanged
+- **AND** Esc returns to the same property after scrolling
+
+
 ### Requirement: Compose a question from the outline
 
 With a selected outline node and a hosted agent available, the browser SHALL bind `:` by default in normal outline

@@ -52,6 +52,20 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
     ])
     .areas(frame.area());
     let (area, status_paging) = status::draw(frame, screen, browser);
+    let paging = draw_layers(frame, area, input, browser, status_paging);
+    if let Some(viewer) = &browser.text_viewer {
+        return formula::draw_viewer(frame, area, viewer, &browser.keymap);
+    }
+    paging
+}
+
+fn draw_layers(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    input: Rect,
+    browser: &Browser,
+    status_paging: Option<Paging>,
+) -> Paging {
     let mut paging = draw_panes(frame, area, browser);
     if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
         let mut dialog_page = dialog.draw(frame, area, browser, dialog.scroll);
@@ -926,6 +940,33 @@ fn display(ch: char) -> char {
         c if c.is_control() => '�',
         c => c,
     }
+}
+
+pub(super) fn wrapped_page(
+    text: &str,
+    width: usize,
+    height: usize,
+    scroll: usize,
+) -> (Vec<Line<'static>>, Paging) {
+    if width == 0 || height == 0 {
+        return (Vec::new(), Paging::default());
+    }
+    let mut first_row = scroll;
+    let mut lines = wrapped(text, width).skip(first_row).peekable();
+    // A resize can put the old page beyond the end of the text.
+    if first_row > 0 && lines.peek().is_none() {
+        first_row = wrapped(text, width).count().saturating_sub(height);
+        lines = wrapped(text, width).skip(first_row).peekable();
+    }
+    let visible = lines.by_ref().take(height).map(Line::from).collect();
+    let paging = Paging {
+        page_height: height,
+        width,
+        first_row: Some(first_row),
+        more: lines.next().is_some(),
+        ..Paging::default()
+    };
+    (visible, paging)
 }
 
 pub(super) fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {

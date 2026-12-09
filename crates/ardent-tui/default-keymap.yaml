@@ -63,6 +63,7 @@ browser:
       page_down: PageDown
       minimize_neighbor: m
     properties:
+      view_text: v
       unset_value: x
       append_list_item: a
       add_property: o

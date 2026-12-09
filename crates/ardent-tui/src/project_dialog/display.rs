@@ -5,8 +5,9 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
 use super::{ConversationTurn, Dialog, DialogKind, Invocation, Stage};
-use crate::Browser;
+use crate::keymap::Context;
 use crate::render::{self, Paging};
+use crate::{Action, Browser};
 use ratatui::buffer::CellWidth;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -87,12 +88,23 @@ impl Dialog {
                 frame.render_widget(Paragraph::new("Resize to review the plan"), inner);
                 return Paging::default();
             }
-            Stage::Review(_) => {
+            Stage::Review(plan) => {
+                let view_hint = plan.outline.selected_text().and_then(|_| {
+                    browser
+                        .keymap
+                        .hint(Context::Properties, &[Action::ViewText], "view")
+                });
                 let mut hints = browser.keymap.list_hints(&[]);
+                hints.extend(view_hint.iter().cloned());
                 hints.push(approval.into());
                 review_footer = hints.join(" · ");
                 if Line::from(review_footer.as_str()).width() <= usize::from(inner.width) {
                     &review_footer
+                } else if let Some(hint) = view_hint
+                    && hint.len() + 3 + compact_approval.len() <= usize::from(inner.width)
+                {
+                    list_footer = format!("{hint} · {compact_approval}");
+                    &list_footer
                 } else if approval.len() <= usize::from(inner.width) {
                     approval
                 } else {
@@ -185,7 +197,7 @@ impl Dialog {
                 scroll,
             )
         } else {
-            wrapped_page(&progress, width, height, scroll)
+            render::wrapped_page(&progress, width, height, scroll)
         };
         frame.render_widget(Paragraph::new(rows), history);
         paging
@@ -243,33 +255,6 @@ impl TranscriptRows {
             },
         )
     }
-}
-
-pub(super) fn wrapped_page(
-    text: &str,
-    width: usize,
-    height: usize,
-    scroll: usize,
-) -> (Vec<Line<'static>>, Paging) {
-    if width == 0 || height == 0 {
-        return (Vec::new(), Paging::default());
-    }
-    let mut first_row = scroll;
-    let mut lines = render::wrapped(text, width).skip(first_row).peekable();
-    // A resize can put the old page beyond the end of the text.
-    if first_row > 0 && lines.peek().is_none() {
-        first_row = render::wrapped(text, width).count().saturating_sub(height);
-        lines = render::wrapped(text, width).skip(first_row).peekable();
-    }
-    let visible = lines.by_ref().take(height).map(Line::from).collect();
-    let paging = Paging {
-        page_height: height,
-        width,
-        first_row: Some(first_row),
-        more: lines.next().is_some(),
-        ..Paging::default()
-    };
-    (visible, paging)
 }
 
 fn target_title(prefix: &str, target: &str, width: u16) -> String {

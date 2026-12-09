@@ -9,8 +9,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::{printable, styled_rows};
+use super::{Paging, printable, styled_rows};
 use crate::editor::Draft;
+use crate::keymap::{Action, Context, Keymap};
+use crate::text_viewer::TextViewer;
 
 pub(super) fn draw(
     frame: &mut Frame<'_>,
@@ -19,6 +21,62 @@ pub(super) fn draw(
     name: &str,
     show_key_hints: bool,
 ) {
+    let (marker, color) = match draft.kind() {
+        EditKind::NodeSource { .. } => ("@", Color::Magenta),
+        _ => ("", Color::Cyan),
+    };
+    let inner = window(
+        frame,
+        screen,
+        &format!("{marker}{}", printable(name)),
+        color,
+    );
+    let body = if show_key_hints {
+        let status = draft.edit_status(inner.width.saturating_sub(1).into());
+        super::pane_hints::footer(frame, inner, [status], 1)
+    } else {
+        inner
+    };
+    frame.render_widget(Paragraph::new(visible_lines(draft, body)), body);
+}
+
+pub(super) fn draw_viewer(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    viewer: &TextViewer,
+    keymap: &Keymap,
+) -> Paging {
+    let inner = window(
+        frame,
+        screen,
+        &format!("View {}", viewer.title),
+        Color::Cyan,
+    );
+    let hints = [
+        Some("Esc close".into()),
+        keymap.hint(
+            Context::Properties,
+            &[Action::Next, Action::Previous],
+            "scroll",
+        ),
+        keymap.hint(
+            Context::Properties,
+            &[Action::PageUp, Action::PageDown],
+            "page",
+        ),
+    ];
+    let body = super::pane_hints::footer(frame, inner, hints.into_iter().flatten(), 1);
+    let (rows, page) = super::wrapped_page(
+        &viewer.text,
+        body.width.into(),
+        body.height.into(),
+        viewer.scroll,
+    );
+    frame.render_widget(Paragraph::new(rows), body);
+    page
+}
+
+fn window(frame: &mut Frame<'_>, screen: Rect, title: &str, color: Color) -> Rect {
     let width = (screen.width - (screen.width / 8).min(16))
         .div_ceil(2)
         .max(20)
@@ -34,27 +92,15 @@ pub(super) fn draw(
         height,
     );
     frame.render_widget(Clear, area);
-    let body = if area.height >= 3 && area.width >= 3 {
-        let (marker, color) = match draft.kind() {
-            EditKind::NodeSource { .. } => ("@", Color::Magenta),
-            _ => ("", Color::Cyan),
-        };
-        let block = Block::bordered()
-            .border_style(Style::default().fg(color))
-            .title(format!("─ {marker}{} ", printable(name)));
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        if show_key_hints {
-            let status = draft.edit_status(inner.width.saturating_sub(1).into());
-            super::pane_hints::footer(frame, inner, [status], 1)
-        } else {
-            inner
-        }
-    } else {
-        area
-    };
-
-    frame.render_widget(Paragraph::new(visible_lines(draft, body)), body);
+    if area.height < 3 || area.width < 3 {
+        return area;
+    }
+    let block = Block::bordered()
+        .border_style(Style::default().fg(color))
+        .title(format!("─ {title} "));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    inner
 }
 
 fn visible_lines(draft: &Draft, area: Rect) -> Vec<Line<'static>> {

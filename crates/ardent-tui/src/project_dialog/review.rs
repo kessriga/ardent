@@ -6,6 +6,7 @@ use ratatui::layout::Rect;
 use super::review_text;
 use crate::keymap::Action;
 use crate::render::{self, PROPERTY_MARKER, Paging};
+use crate::text_viewer::TextViewer;
 
 /// A validated operation and the arguments the reader can inspect before approval.
 #[derive(Debug)]
@@ -108,24 +109,9 @@ fn line_count(lines: usize) -> String {
 
 impl PlanOutline {
     pub(super) fn new(steps: Vec<PlanStep>) -> Self {
-        let mut open = BTreeSet::new();
-        for (index, step) in steps.iter().enumerate() {
-            for (i, (_, value)) in step.arguments.iter().enumerate() {
-                if (step.replaces_contents || value.contains('\n'))
-                    && value.len() <= 240
-                    && preview_lines(value).len() <= 4
-                {
-                    open.insert((index, Part::Step));
-                    if step.initialized_type.is_some() {
-                        open.insert((index, Part::Initializer));
-                    }
-                    open.insert((index, Part::Value(i)));
-                }
-            }
-        }
         Self {
             steps,
-            open,
+            open: BTreeSet::new(),
             selected: (0, Part::Step),
         }
     }
@@ -176,6 +162,9 @@ impl PlanOutline {
                 continue;
             }
             rows.header(node, &label, width);
+            for detail in &step.details {
+                rows.text("    ", detail, width);
+            }
             let fields_visible = if let Some(kind) = &step.initialized_type {
                 let group = (index, Part::Initializer);
                 let header = format!("  {} Argument: {kind:?}", self.marker(group));
@@ -189,9 +178,6 @@ impl PlanOutline {
                 for (i, (label, value)) in step.arguments.iter().enumerate() {
                     self.argument_rows(&mut rows, (index, Part::Value(i)), label, value, width);
                 }
-            }
-            for detail in &step.details {
-                rows.text("    ", detail, width);
             }
             if step.arguments.is_empty() && step.details.is_empty() {
                 rows.text("    ", &step.summary, width);
@@ -215,31 +201,39 @@ impl PlanOutline {
             );
             return;
         }
-        let lines = preview_lines(value);
-        let header = format!(
-            "{indent}{} {} {}",
-            self.marker(node),
-            review_text(label),
-            line_count(lines.len())
-        );
         rows.headers.push((node, rows.lines.len()));
+        let header = format!(
+            "{indent}{PROPERTY_MARKER} {} {}",
+            review_text(label),
+            line_count(preview_lines(value).len())
+        );
         rows.text("", &header, width);
-        if self.open.contains(&node) {
-            if lines.is_empty() {
-                rows.text(
-                    "",
-                    if value.is_empty() {
-                        "(empty)"
-                    } else {
-                        "(whitespace only)"
-                    },
-                    width,
-                );
-            }
-            for line in lines {
-                rows.text("", line, width);
-            }
+    }
+
+    pub(super) fn selected_text(&self) -> Option<(&str, &str)> {
+        let (step, Part::Value(i)) = self.selected else {
+            return None;
+        };
+        let (label, value) = self.steps[step].arguments.get(i)?;
+        Some((label, value))
+    }
+
+    pub(super) fn viewer(&self) -> Option<TextViewer> {
+        let (label, value) = self.selected_text()?;
+        let title = if self.steps[self.selected.0].replaces_contents {
+            &self.steps[self.selected.0].summary
+        } else {
+            label
+        };
+        let mut lines = preview_lines(value);
+        if lines.is_empty() {
+            lines.push(if value.is_empty() {
+                "(empty)"
+            } else {
+                "(whitespace only)"
+            });
         }
+        Some(TextViewer::new(title, lines.into_iter()))
     }
 
     pub(super) fn draw(&self, frame: &mut Frame<'_>, area: Rect, scroll: usize) -> Paging {
@@ -287,6 +281,9 @@ impl PlanOutline {
                 }
             }
             Action::Unfold => {
+                if matches!(self.selected.1, Part::Value(_)) {
+                    return true;
+                }
                 if !self.open.insert(self.selected)
                     && let Some(((step, part), _)) = rows.headers.get(index + 1)
                     && *step == self.selected.0
@@ -327,7 +324,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn named_multiline_arguments_fold_separately_and_keep_the_original_values() {
+    fn named_multiline_arguments_open_separately_and_keep_the_original_values() {
         let value = "\n\tfirst\n\n\t  second\n";
         let mut outline = PlanOutline::new(vec![PlanStep {
             summary: "Create item".into(),
@@ -347,28 +344,21 @@ mod tests {
             page_height: 20,
             ..Paging::default()
         };
-        let rows = outline.rows(paging.width).lines;
-        assert!(rows.iter().any(|r| r.contains("⚬ name: \"example\"")));
-        assert!(rows.windows(3).any(|r| r == ["first", "", "  second"]));
         let mut scroll = 0;
-        outline.navigate(Action::Unfold, &paging, &mut scroll);
-        outline.navigate(Action::Unfold, &paging, &mut scroll);
-        outline.navigate(Action::Fold, &paging, &mut scroll);
+        assert_eq!(outline.rows(40).lines.len(), 1);
+        for action in [Action::Unfold, Action::Next, Action::Unfold] {
+            outline.navigate(action, &paging, &mut scroll);
+        }
         let rows = outline.rows(40).lines.join("\n");
-        assert!(outline.selected == (0, Part::Value(1)));
-        assert!(rows.contains("▸ description (3 lines)") && !rows.contains("second"));
-        assert!(rows.contains("▾ notes (2 lines)\na\nb"));
-        outline.navigate(Action::Fold, &paging, &mut scroll);
-        outline.navigate(Action::Fold, &paging, &mut scroll);
-        let rows = outline.rows(40).lines.join("\n");
-        assert!(outline.selected == (0, Part::Initializer));
-        assert!(
-            rows.contains("▸ Argument: \"example.item\"") && rows.contains("Action: create-node")
+        assert!(rows.contains("⚬ name: \"example\"") && rows.contains("⚬ description (3 lines)"));
+        assert!(!rows.contains("second"));
+        outline.navigate(Action::Next, &paging, &mut scroll);
+        assert_eq!(
+            outline.viewer().expect("description").text,
+            "first\n\n  second"
         );
-        assert!(!rows.contains("description") && !rows.contains("notes"));
-        outline.navigate(Action::Unfold, &paging, &mut scroll);
-        let rows = outline.rows(40).lines.join("\n");
-        assert!(rows.contains("▸ description") && rows.contains("▾ notes"));
+        outline.navigate(Action::Next, &paging, &mut scroll);
+        assert_eq!(outline.viewer().expect("notes").text, "a\nb");
         assert_eq!(outline.transcript(), original);
     }
 }

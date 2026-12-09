@@ -29,6 +29,7 @@ mod render;
 mod startup;
 mod tag_outline;
 mod terminal;
+mod text_viewer;
 mod tree;
 pub use tag_outline::TAG_CATALOG;
 mod value_choices;
@@ -418,6 +419,7 @@ struct Browser {
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
     agent: Option<Arc<dyn HostedAgent>>,
     dialog: Option<project_dialog::Dialog>,
+    text_viewer: Option<text_viewer::TextViewer>,
     background_dialog: Option<project_dialog::Dialog>,
     conversation: Vec<ConversationTurn>,
     agent_draft: Option<create::arguments::Arguments>,
@@ -453,6 +455,7 @@ impl Browser {
             actions: None,
             agent: None,
             dialog: None,
+            text_viewer: None,
             background_dialog: None,
             conversation: Vec::new(),
             agent_draft: None,

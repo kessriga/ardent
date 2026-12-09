@@ -47,7 +47,8 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.queue_property_lookup_key(key)
+        if self.viewer_key(key, frame)
+            || self.queue_property_lookup_key(key)
             || self.dialog_key(key, frame, load)
             || self.agent_draft_key(key, load)
         {
@@ -115,6 +116,18 @@ impl Browser {
             return false;
         }
         let action = self.keymap.resolve(context, key);
+        if action == Some(Action::ViewText)
+            && matches!(context, Context::Properties | Context::Inspector)
+        {
+            if let Some(Screen::Outline(page)) = self.screen()
+                && let Some(cursor) = self
+                    .property_cursor()
+                    .filter(|c| c.error.is_none() && c.draft.is_none())
+            {
+                self.text_viewer = page.property_text_viewer(cursor);
+            }
+            return false;
+        }
         if action == Some(Action::ToggleHints) {
             self.show_key_hints = !self.show_key_hints;
             return false;

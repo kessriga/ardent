@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 09:31'
+updated_date: '2026-12-09 11:09'
 labels: []
 dependencies: []
 references:
@@ -74,6 +74,9 @@ nested multiline fields.
 
 Render the plan cursor with the same list control as the outline and Actions modal. Verify fixed gutter alignment,
 nested selection, and paging through code.
+
+Start plan review folded, show Target and Action before arguments, and share the multiline editor window with a
+scrollable, read-only value viewer. Bind view_text to v for plan values and properties.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -118,4 +121,10 @@ check-fast passed 537 tests, and all 16 OpenSpec items passed strict validation.
 The agent plan uses the shared list renderer for its selection cursor. A packaged-terminal check confirmed the standard
 left-margin marker and bold highlight on a nested argument, along with folding, code alignment and approval. The final
 just check-fast passed 537 tests, and all 16 OpenSpec items passed strict validation.
+
+Plans open fully folded and list Target and Action before Argument. The v shortcut opens a scrollable read-only window
+for plan bodies and multiline property values. Terminal verification with a scripted factorial plan covered opening and
+closing the viewer, ignoring approval keys inside it, rejecting the plan and applying it. A property-viewer test paged
+through a read-only value and returned to the same row. Personal bindings remain effective. The final just check-fast
+passed 539 tests, and all 16 OpenSpec items passed strict validation.
 <!-- SECTION:NOTES:END -->

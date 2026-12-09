@@ -217,7 +217,8 @@ property until it has a value. An empty row does not create a value in the sourc
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
 unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
 your keymap, including the group controls. Esc goes back one level and `q` closes the list. Press `e` on a writable
-value to edit it. When hints are on, the footer shows the editing controls.
+value to edit it. Press `v` on a multiline value to open its read-only viewer. Scroll with `j` and `k` or Page Down and
+Page Up. Esc returns to the same property. When hints are on, the footer shows the editing controls.
 
 On a Rust function, read its written visibility in the `#rust.fn` group. Unfold `type: #rust.fn` to see the same
 definition that `t` opens. Its values, declarations, children and action grants belong to `#rust.fn` wherever you unfold
@@ -808,11 +809,10 @@ Project in the tag outline. The request creates the definition without assigning
 
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
 files untouched. The review lists one numbered step per edit. As in the outline, `>` marks the selected row in the left
-margin. Use `j` and `k` to select a step, `l` to unfold its action, target and arguments, and `h` to fold it. For a
-creation step, unfold the Argument row to see the fields that initialize the new node. A multiline argument has its own
-fold. Select its row and use the same keys to read or hide the value while the step stays open. Code previews omit
-surrounding blank lines and shared indentation. Relative indentation stays visible. Short replacement bodies start open.
-Page Down and Page Up scroll through the details. If the terminal is too small to show both a step and the approval
+margin. Every step starts folded. Use `j` and `k` to select a step and `l` to unfold it. The target and action appear
+before the arguments. For a creation step, unfold the Argument row to see the fields that initialize the new node. A
+function body or multiline argument shows its line count. Select it and press `v` to read it in the scrollable text
+viewer. Esc returns to the selected argument. If the terminal is too small to show both a step and the approval
 question, resize it before accepting. Press `y` to accept the whole plan or `n`, `q` or Esc to dismiss. Ardent writes
 and syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q`
 during execution returns to the outline while the edit finishes. Press `G` to see its outcome. If a later step fails,

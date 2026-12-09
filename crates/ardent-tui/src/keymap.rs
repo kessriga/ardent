@@ -80,6 +80,7 @@ pub(crate) enum Action {
     AssignTag,
     ShowActions,
     Edit,
+    ViewText,
     MinimizeNeighbor,
     HalfPageUp,
     HalfPageDown,
@@ -379,6 +380,7 @@ const COMMANDS: &[Command] = commands! {
         "minimize_neighbor" => MinimizeNeighbor,
     }
     "properties" {
+        "view_text" => ViewText,
         "unset_value" => UnsetValue,
         "append_list_item" => AppendListItem,
         "add_property" => AddProperty,
@@ -445,7 +447,7 @@ impl Keymap {
     }
 
     fn with_bindings(mut self, preferences: &BrowserPreferences) -> Result<Self, BindingError> {
-        let mut personal_outline_keys = Vec::new();
+        let mut personal_keys = Vec::new();
         for (group, overrides) in &preferences.keymap {
             if !COMMANDS.iter().any(|command| command.group == group) {
                 return Err(BindingError(format!(
@@ -473,22 +475,25 @@ impl Keymap {
                         })
                     })
                     .collect::<Result<_, _>>()?;
-                if binding.command.applies(Context::Outline) {
-                    personal_outline_keys.extend_from_slice(&binding.keys);
-                }
+                personal_keys.extend(binding.keys.iter().map(|key| (binding.command, *key)));
             }
         }
-        // Existing personal shortcuts take precedence over the new agent defaults.
+        // Adding a default shortcut must preserve existing personal bindings in overlapping contexts.
         for binding in &mut self.bindings {
-            if matches!(binding.command.action, AskAgent | ComposeAgent)
+            if matches!(binding.command.action, AskAgent | ComposeAgent | ViewText)
                 && !preferences
                     .keymap
-                    .get("outline")
+                    .get(binding.command.group)
                     .is_some_and(|group| group.contains_key(binding.command.name))
             {
-                binding
-                    .keys
-                    .retain(|key| !personal_outline_keys.contains(key));
+                binding.keys.retain(|key| {
+                    !personal_keys.iter().any(|(command, other)| {
+                        key == other
+                            && Context::ALL.into_iter().any(|context| {
+                                command.applies(context) && binding.command.applies(context)
+                            })
+                    })
+                });
             }
         }
         for context in Context::ALL {
@@ -670,6 +675,24 @@ mod tests {
                 action
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn view_text_respects_existing_property_bindings_and_remaps() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "properties", "previous", "v");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(
+            map.resolve(Context::Inspector, Char('v').into()),
+            Some(Previous)
+        );
+        remap(&mut prefs, "properties", "view_text", "w");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(
+            map.resolve(Context::Properties, Char('w').into()),
+            Some(ViewText)
+        );
         Ok(())
     }
 

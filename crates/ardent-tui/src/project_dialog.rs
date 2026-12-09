@@ -457,9 +457,14 @@ impl Browser {
         if let Stage::Review(plan) = &mut dialog.stage
             && !decision_key
             && let Some(action) = self.keymap.resolve(Context::Properties, key)
-            && plan.outline.navigate(action, paging, &mut dialog.scroll)
         {
-            return true;
+            if action == Action::ViewText {
+                self.text_viewer = plan.outline.viewer();
+                return true;
+            }
+            if plan.outline.navigate(action, paging, &mut dialog.scroll) {
+                return true;
+            }
         }
         let key = if let Stage::Available(list) = &mut dialog.stage {
             match self.keymap.resolve(Context::Properties, key) {

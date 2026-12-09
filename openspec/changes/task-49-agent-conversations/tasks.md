@@ -16,8 +16,9 @@
 - [x] 2.3 Preserve explicit approval, cancellation, progress and retry behavior. Adapt the existing project dialog tests
       to verify that closing while awaiting a reply keeps it and retrying a failed sync never repeats a write.
 
-- [x] 2.4 Present validated plan steps as a numbered, foldable outline. Show replacement code with line breaks, preserve
-      target and dependency details, and keep approval on the whole plan.
+- [x] 2.4 Present validated plan steps as a numbered, foldable outline. Start every step folded, keep target and action
+      above the arguments, and preserve whole-plan approval. Use the shared read-only multiline viewer for replacement
+      code and multiline properties. Verify scrolling, shortcut remapping, and return to the selected row.
 
 ## 3. Outline entry and verification
 

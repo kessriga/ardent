@@ -134,6 +134,9 @@ pub(super) fn draw(
                 can_delete_property: rows.get(selected).is_some_and(|row| {
                     row.deletable_property(&open.document, inspection).is_some()
                 }),
+                can_view_text: rows
+                    .get(selected)
+                    .is_some_and(|r| r.property.value.contains('\n')),
                 can_edit_action: rows
                     .get(selected)
                     .is_some_and(|row| row.action_enabled_node().is_some()),
@@ -190,6 +193,11 @@ pub(super) fn draw(
                 });
                 let read_only = draft.is_none() && !writable(index);
                 let mut display = display_property(&row.property, row.declaration.as_deref());
+                if read_only && row.property.value.contains('\n') {
+                    let count = row.property.value.lines().count();
+                    display.to_mut().value =
+                        format!("({count} {})", if count == 1 { "line" } else { "lines" });
+                }
                 if draft.is_none() {
                     if let Some(label) = row.list_preview() {
                         display.to_mut().value = label;
@@ -851,6 +859,43 @@ mod tests {
             browser.key(key, 0, false, &load);
         }
         assert_eq!(screen(&browser).0, initial);
+    }
+
+    #[test]
+    fn view_a_read_only_multiline_property_and_return_to_its_row() {
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let row = &mut Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node")[0];
+            row.name = "notes".into();
+            row.value = format!("{}last line", "a line\n".repeat(20));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let screen = |b: &Browser| snapshot(b, 80, 24);
+        let before = screen(&browser).0;
+        assert!(before.join("\n").contains("> ⚬ notes: (21 lines)"));
+        browser.key(Char('v'), 0, false, &load);
+        assert!(screen(&browser).0.join("\n").contains("View notes"));
+        for _ in 0..30 {
+            let page = screen(&browser).1;
+            if !page.more {
+                break;
+            }
+            browser.key(Down, page.page_height, page.more, &load);
+        }
+        assert!(screen(&browser).0.join("\n").contains("last line"));
+        browser.key(PageUp, 5, false, &load);
+        assert!(!screen(&browser).0.join("\n").contains("last line"));
+        for key in [Char('e'), Enter, Esc] {
+            browser.key(key, 0, false, &load);
+        }
+        assert_eq!(screen(&browser).0, before);
     }
 
     #[test]

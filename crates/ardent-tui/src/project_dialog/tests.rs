@@ -1315,8 +1315,8 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     let step = |summary: &str, body: &str| PlanStep {
         summary: summary.into(),
         details: vec![
-            "Action: set-contents".into(),
             "Target: math.rs#fn a/body".into(),
+            "Action: set-contents".into(),
         ],
         initialized_type: None,
         replaces_contents: true,
@@ -1330,60 +1330,56 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
         |_| unreachable!("navigation cannot approve a plan"),
     )?;
     browser.dialog.as_mut().expect("modal").stage = Stage::Review(plan);
-    let screen = |b: &Browser| snapshot(b, 66, 14).0.join("\n");
-    let start = screen(&browser);
-    let lines: Vec<_> = start.lines().collect();
-    let header = lines
-        .iter()
-        .position(|row| row.contains("▾ Argument (2 lines)"))
-        .expect("body argument");
-    let column = lines
-        .iter()
-        .find_map(|row| row.find("> ▾ 1 Short"))
-        .expect("selected step");
-    assert_eq!(lines[header + 1].find("a();"), Some(column + 2), "{start}");
-    assert_eq!(lines[header + 2].find("b();"), Some(column + 4), "{start}");
-    assert!(start.contains("▸ 2 Long (5 lines)") && !start.contains("first"));
-    let key = |browser: &mut Browser, ch| {
-        let (_, paging) = snapshot(browser, 66, 12);
-        browser.dialog_key(Char(ch).into(), &paging, &load);
+    let screen = |browser: &Browser| snapshot(browser, 74, 22).0.join("\n");
+    let key = |browser: &mut Browser, key: KeyCode| {
+        let paging = snapshot(browser, 74, 22).1;
+        browser.handle_key(key.into(), &paging, &load, |_, _, _| {
+            unreachable!("read-only viewer")
+        });
     };
-    for ch in ['j', 'h'] {
-        key(&mut browser, ch);
-    }
-    let folded = screen(&browser);
+    let start = screen(&browser);
+    assert!(start.contains("> ▸ 1 Short") && start.contains("▸ 2 Long") && !start.contains("a();"));
+    key(&mut browser, Char('l'));
+    let open = screen(&browser);
+    let action = open.find("Action:").expect("action");
     assert!(
-        folded.contains("▾ 1 Short")
-            && folded.contains(">   ▸ Argument (2 lines)")
-            && !folded.contains("a();"),
-        "{folded}"
+        open.find("Target:").expect("target") < action
+            && action < open.find("⚬ Argument").expect("argument")
     );
-    assert_eq!(
-        folded.lines().find_map(|row| row.find(">   ▸ Argument")),
-        Some(column)
-    );
-    for ch in ['j', 'l', 'j', 'l'] {
-        key(&mut browser, ch);
+    for ch in ['j', 'v'] {
+        key(&mut browser, Char(ch));
     }
-    assert!(screen(&browser).contains(">   ▾ Argument (5 lines)"));
-    let mut tail = false;
-    for _ in 0..10 {
-        let (rows, paging) = snapshot(&browser, 42, 7);
+    assert!(screen(&browser).contains("View Short") && screen(&browser).contains("a();"));
+    for k in [Char('e'), Char('y'), Char('n'), Enter, Char(':')] {
+        key(&mut browser, k);
+    }
+    assert!(browser.text_viewer.is_some());
+    key(&mut browser, Esc);
+    assert!(
+        screen(&browser).contains(">   ⚬ Argument (2 lines)") && !screen(&browser).contains("a();")
+    );
+    for ch in ['j', 'l', 'j', 'v'] {
+        key(&mut browser, Char(ch));
+    }
+    let mut reached_end = false;
+    for _ in 0..12 {
+        let (rows, paging) = snapshot(&browser, 48, 12);
         if rows.join("\n").contains(r"last\u{202e}") {
-            tail = true;
+            reached_end = true;
             break;
         }
         assert!(paging.more);
-        browser.dialog_key(KeyCode::PageDown.into(), &paging, &load);
+        browser.handle_key(
+            KeyCode::PageDown.into(),
+            &paging,
+            &load,
+            |_, _, _| unreachable!(),
+        );
     }
-    assert!(tail);
-    let (_, paging) = snapshot(&browser, 42, 7);
-    browser.dialog_key(Char('h').into(), &paging, &load);
-    assert!(screen(&browser).contains(">   ▸ Argument (5 lines)"));
-    key(&mut browser, 'h');
-    key(&mut browser, 'h');
-    assert!(screen(&browser).contains("> ▸ 2 Long (5 lines)"));
-    press(&mut browser, Char('n'));
+    assert!(reached_end);
+    key(&mut browser, Char('q'));
+    assert!(screen(&browser).contains(">   ⚬ Argument (5 lines)"));
+    key(&mut browser, Char('n'));
     assert!(browser.dialog.as_ref().is_some_and(|d| d.minimized));
     Ok(())
 }
