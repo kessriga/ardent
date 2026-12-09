@@ -4,7 +4,7 @@ title: Outline YAML files with a bundled format plugin
 status: To Do
 assignee: []
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 15:37'
+updated_date: '2026-12-09 15:41'
 labels: []
 dependencies: []
 references:
@@ -69,6 +69,8 @@ and individual plugin names so readers can configure each provider.
 - [ ] #11 The tag browser groups by namespace. Settings list system and each plugin separately.
 - [ ] #12 Users define #service in project configuration and explicitly assign it to individual YAML items.
 - [ ] #13 A test opens the YAML example in examples/ and checks both rows: tagged `item.1: api` and untagged `item.2`.
+- [ ] #14 An alias is a leaf at its source location, including when it refers to an enclosing collection.
+- [ ] #15 Selecting `api: *base` previews that line. The fields of `defaults: &base` appear only under `defaults`.
 <!-- AC:END -->
 
 ## Definition of Done
