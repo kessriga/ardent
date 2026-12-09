@@ -45,7 +45,7 @@ and availability at the reviewed revision. Inspection SHALL leave source unchang
 
 #### Scenario: Inspect the selected function’s actions
 
-- **WHEN** a reader requests available actions with the default outline key `a` on a Rust function
+- **WHEN** a reader requests available actions with the default outline key `A` on a Rust function
 - **THEN** the result includes the available visibility and return type actions under one foldable `set-property` row
   with their shared function target and each choice's arguments and constraints
 - **AND** an empty result or discovery failure is visible to the reader

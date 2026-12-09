@@ -362,7 +362,7 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     )?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["impl Engine"], &["⚬ name:"])?;
-    session.keys(b"a")?;
+    session.keys(b"A")?;
     session.select_lower_property_row("> ▸", "▸ @create-node")?;
     session.keys(b"\r")?;
     session.wait_screen(&["> ▸ @create-node"], &["child-type:"])?;
@@ -427,7 +427,7 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.resize(&slave, 42, 110)?;
         session.wait_for(file)?;
         session.open_selected_file()?;
-        session.keys(b"ja")?;
+        session.keys(b"jA")?;
         session.select_lower_property_row("▸", "▸ @create-node")?;
         session.keys(b"l")?;
         session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
@@ -456,7 +456,7 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
                     .filter_map(|line| line.split_once("││"))
                     .any(|(_, row)| row.trim_start().starts_with("> ") && row.contains(label))
         })?;
-        session.keys(b"a")?;
+        session.keys(b"A")?;
         session.select_lower_property_row("▸", "▸ @set-property")?;
         session.keys(b"l")?;
         session.select_lower_property_row("▾ @set-property", &format!("▸ {property}"))?;
@@ -507,7 +507,7 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
         session.resize(&slave, 42, 110)?;
         session.wait_for("note.md")?;
         session.open_selected_file()?;
-        session.keys(b"a")?;
+        session.keys(b"A")?;
         session.select_lower_property_row("▸", "▸ @create-node")?;
         session.keys(b"l")?;
         session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
@@ -628,7 +628,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"\x1b")?;
     session.wait_selected_property("▸ @set-property")?;
     session.keys(b"q")?;
-    session.keys(b"a")?;
+    session.keys(b"A")?;
     session.wait_screen(
         &[
             "┌ Actions: engine.rs#fn reset ",
@@ -732,14 +732,14 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
                 && !text.contains("Saving…")
                 && selected_property_row(&text).is_some_and(|row| row.starts_with(&saved))
         })?;
-        session.keys(b"qa")?;
+        session.keys(b"qA")?;
         session.select_lower_property_row("> ▸", "▸ @set-property")?;
         session.keys(b"l")?;
         if after == "false" {
             session.select_lower_property_row("> ▾ @set-property", "▸ visibility (disabled)")?;
             session.keys(b"\r")?;
             session.wait_screen(&["Actions:", "▸ visibility (disabled)"], &["Editing"])?;
-            session.keys(b"qja")?;
+            session.keys(b"qjA")?;
             session.select_lower_property_row("> ▸", "▸ @set-property")?;
             session.keys(b"l")?;
         }
@@ -883,7 +883,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.open_selected_file()?;
     session.keys(b"jljlj")?;
     session.wait_for("count")?;
-    session.keys(b"a")?;
+    session.keys(b"A")?;
     session.select_lower_property_row("> ▸", "▸ @set-property")?;
     session.keys(b"l")?;
     session.wait_screen(&["Actions:", "▸ name", "▸ declared-type"], &[])?;

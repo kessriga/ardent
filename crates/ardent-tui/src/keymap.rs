@@ -357,7 +357,7 @@ const COMMANDS: &[Command] = bindings! {
         "edit" => Edit [key(Char('e'))],
         "create_child" => CreateChild [key(Char('o'))],
         "delete" => Delete [key(Char('d'))],
-        "show_actions" => ShowActions [key(Char('a'))],
+        "show_actions" => ShowActions [key(Char('A'))],
         "ask_agent" => AskAgent [key(Char('g'))],
         "minimize_neighbor" => MinimizeNeighbor [key(Char('m'))],
         "page_up" => PageUp [key(PgUp)],
@@ -608,12 +608,13 @@ mod tests {
     fn source_actions_and_creation_belong_to_outline_nodes() -> Result<(), BindingError> {
         let map = Keymap::default();
         for (letter, action, property_action) in [
-            ('a', ShowActions, Some(AppendListItem)),
-            ('o', CreateChild, Some(AddProperty)),
-            ('d', Delete, Some(DeleteProperty)),
+            ('A', Some(ShowActions), None),
+            ('a', None, Some(AppendListItem)),
+            ('o', Some(CreateChild), Some(AddProperty)),
+            ('d', Some(Delete), Some(DeleteProperty)),
         ] {
             let key = KeyEvent::from(Char(letter));
-            assert_eq!(map.resolve(Context::Outline, key), Some(action));
+            assert_eq!(map.resolve(Context::Outline, key), action);
             assert_eq!(map.resolve(Context::Properties, key), property_action);
             assert_eq!(map.resolve(Context::Inspector, key), property_action);
         }

@@ -231,7 +231,7 @@ read its `required` flag. Tab on the outline node shows the properties marked `i
 
 Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
 `rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
-`actions` and inspect `@set-property` to see the properties the tag permits setting. Press `a` on a function in the
+`actions` and inspect `@set-property` to see the properties the tag permits setting. Press `A` on a function in the
 outline to see which actions apply to that function. Esc takes you back to the row you selected.
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
@@ -649,7 +649,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node or Source | `p` | Open the selected node’s property list. Closing it returns to the originating pane. |
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
-| Outline node | `a` | Browse the source actions available on this node. |
+| Outline node | `A` | Browse the source actions available on this node. |
 | Outline node | `g` | Ask the agent about this node or return to a pending request. |
 | Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |
 | Property viewer or inline property | `a` | Append an item to the selected or enclosing writable list. |
@@ -765,7 +765,7 @@ which belongs to its first field.
 
 Open `markdown/shift-log.md` in the example project and select the list under Evening shift → East ladder. Press `o` and
 choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press Enter again to create and
-select the new unchecked item. Press `a`, unfold `@set-property`, choose `checked`, and enter `true`. Press Enter to
+select the new unchecked item. Press `A`, unfold `@set-property`, choose `checked`, and enter `true`. Press Enter to
 preview the new value and Enter again to apply it.
 
 ### Ask an agent to edit the selection
@@ -835,7 +835,7 @@ choice's `enabled` setting and granting tags. Press `t` or unfold the choice to 
 `p` on the `child-type` argument itself to inspect its value type, required flag and allowed values. Choose a child type
 in the action picker to see the properties it needs.
 
-Press `q` to return to the outline, then `a` to browse the selected node's actions. Use Right to unfold `@set-property`,
+Press `q` to return to the outline, then `A` to browse the selected node's actions. Use Right to unfold `@set-property`,
 select `return-type` and press Enter to open its editor. For creation, unfold `@create-node` and press Enter on the
 child type to start its draft. Enter on either group leaves the list as it is, even with a single choice. The list
 identifies the target and arguments for each choice. Once you choose a property, the `value` argument shows that
@@ -844,7 +844,7 @@ or constraint. While entering a creation field, use Page Down and Page Up to rea
 bar. Press Left to fold or `q` to close. To change the shortcut, bind `outline.show_actions` in your keymap.
 
 To delete a Rust item or Markdown section, select it in the outline and press `d` (remap `outline.delete` to change this
-key). You can also press `a`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans
+key). You can also press `A`, select `@delete-node` and press Enter. Review the node path. If the confirmation spans
 several pages, use Page Down to reach the final page. Press `y` to remove that node and all its descendants, or `n` or
 Esc to cancel. When deletion renumbers the remaining siblings, references to those siblings follow their new paths.
 After sync, the outline selects the surviving parent, including a parent that has become empty. If its visibility
