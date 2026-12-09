@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 12:42'
+updated_date: '2026-12-09 13:07'
 labels: []
 dependencies: []
 references:
@@ -91,6 +91,9 @@ approval text. Verify a nested Rust body in the terminal.
 Keep format-supplied content and use the Source passage when a node has no separate value. Verify the crests parameter
 declaration, a whole file, a list and a checkbox. Expose source-range as zero-based byte offsets and open its exact text
 with v, preserving original indentation.
+
+Require a reader-facing reason for each step, format bare Rust bodies before preview, and address the five review
+findings covering approval keys, wrapped selections, tag targets, computed property inputs, and viewer paging.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -158,4 +161,10 @@ returned to the selected row with Esc, and confirmed the source file was unchang
 
 Plan review now selects every visible detail, argument and initialization field. Verified the lowercase labels and
 parent navigation in the packaged terminal with a factorial plan. Dismissing the plan preserved the source.
+
+Each step now carries a reason that the reader can open with v. Packaged terminal checks covered multiline and
+single-line reasons, a full project tag target, safe approval with remapped navigation, a cursor on a wrapped row, and a
+completed count on a large Markdown file. An approved factorial plan wrote the reviewed expression on an indented line
+between the braces. The read-only viewer reuses its wrapped-row index. All 548 tests in just check-fast passed, as did
+the guest suite, guest packaging tests and all 16 strict OpenSpec items. The maintainer retains the full gate.
 <!-- SECTION:NOTES:END -->
