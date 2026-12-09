@@ -771,10 +771,10 @@ preview the new value and Enter again to apply it.
 
 ### Ask the agent about an outline node
 
-Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `:`, type “add a function
-called reset with return type u32 here” and press Enter. On first use, complete Sign in with ChatGPT in the browser.
-Codex manages this login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on
-later requests.
+Install Codex CLI on your path. Ardent checks that its app-server can run a read-only session with local commands and
+web search disabled. In the outline select an inherent Rust impl, press `:`, type “add a function called reset with
+return type u32 here” and press Enter. On first use, complete Sign in with ChatGPT in the browser. Codex manages this
+login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
 
 The agent sees the outline, including children supplied by tags. It can read complete project files, including callers
 and tests without an outline. Git ignore rules, project exclusions and nested-project boundaries apply. Ardent rejects

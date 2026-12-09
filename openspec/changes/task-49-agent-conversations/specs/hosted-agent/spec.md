@@ -17,6 +17,13 @@ discover applicable actions before proposing a plan.
 - **THEN** the plan identifies the original implementation block as the target and the reader can inspect its node path
   before accepting
 
+#### Scenario: Use a compatible Codex CLI release
+
+- **WHEN** the installed Codex app-server supports the required requests and confirms the session restrictions
+- **THEN** Ardent accepts it regardless of its reported release number
+- **WHEN** the server fails to confirm a required tool setting
+- **THEN** Ardent identifies that setting and stops before sending the project prompt
+
 #### Scenario: Sign in from the outline
 
 - **WHEN** the reader starts the agent without a signed-in Codex session

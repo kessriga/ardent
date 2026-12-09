@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 06:54'
+updated_date: '2026-12-09 07:22'
 labels: []
 dependencies: []
 references:
@@ -57,6 +57,8 @@ outline entry and verify both paths against the scenarios and checklist in the l
 Fix pending-draft focus, clarification cancellation, outcome dismissal and unbound reopen hints. Preserve personal
 shortcuts and cache wrapped history across keystrokes. Cover the six review findings with tests and repeat the terminal
 timing check.
+
+Replace release-number checks with app-server compatibility checks and verify startup against the installed Codex CLI.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -73,4 +75,8 @@ Fixed all six review findings. The terminal checks covered a parked draft, clari
 shortcut and reopening with the modal key unbound. Ten characters after a 650-line reply appeared in 0.23 seconds, down
 from 1.51 seconds in the same debug-terminal scenario. The final just check-fast passed 530 tests. Strict OpenSpec
 validation passed all 16 items.
+
+Removed both exact Codex version checks. Verified startup and read-only thread creation through the installed 0.174.0
+app-server with sign-in and model replies supplied by a fixture. A fixture reporting version 99.0.0 completed the
+conversation flow. A server reporting shell access was rejected before the project prompt was sent.
 <!-- SECTION:NOTES:END -->

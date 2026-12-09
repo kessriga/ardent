@@ -9,12 +9,17 @@ def send(message):
 
 
 if "--print-startup-config" in sys.argv:
-    send({"appServerVersion": "0.173.0", "configRequirements": {"requirements": None}})
+    send({"appServerVersion": "99.0.0", "configRequirements": {"requirements": None}})
     sys.exit(0)
 
+features = {
+    sys.argv[i + 1]: flag == "--enable"
+    for i, flag in enumerate(sys.argv)
+    if flag in ("--enable", "--disable")
+}
 responses = {
-    "initialize": {"userAgent": "ardent/0.173.0 fixture"},
-    "config/read": {"layers": []},
+    "initialize": {"userAgent": "ardent/99.0.0 fixture"},
+    "config/read": {"layers": [], "config": {"features": features, "web_search": "disabled"}},
     "configRequirements/read": {"requirements": None},
     "account/read": {"account": {"type": "chatgpt"}},
     "thread/start": {

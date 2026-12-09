@@ -16,7 +16,7 @@ pub(super) trait Tools {
 
 pub(super) fn plan(project: &Path, prompt: &str, tools: &mut impl Tools) -> io::Result<String> {
     let mut server = Server::start(project, tools)?;
-    let init = server.request(
+    server.request(
         "initialize",
         json!({
             "clientInfo":{"name":"ardent","version":env!("CARGO_PKG_VERSION")},
@@ -24,12 +24,6 @@ pub(super) fn plan(project: &Path, prompt: &str, tools: &mut impl Tools) -> io::
         }),
         tools,
     )?;
-    // The dynamic-tool and environment restrictions are experimental and version-specific.
-    if !string(&init, "/userAgent")?.starts_with("ardent/0.173.0 ") {
-        return Err(io::Error::other(
-            "Ardent agent sessions require Codex CLI 0.173.0",
-        ));
-    }
     server.send(json!({"method":"initialized"}), tools)?;
     check_layers(&mut server, tools)?;
     sign_in(&mut server, tools, project)?;
@@ -79,6 +73,7 @@ fn check_layers(server: &mut Server, tools: &impl Tools) -> io::Result<()> {
         json!({"cwd":server.cwd(),"includeLayers":true}),
         tools,
     )?;
+    check_tool_settings(&config["config"])?;
     let layers = config["layers"]
         .as_array()
         .ok_or_else(|| io::Error::other("Codex did not report its configuration layers"))?;
@@ -99,6 +94,26 @@ fn check_layers(server: &mut Server, tools: &impl Tools) -> io::Result<()> {
     if managed_tools_or_provider(requirements) {
         return Err(io::Error::other(
             "Managed Codex tools or providers conflict with project-tool isolation",
+        ));
+    }
+    Ok(())
+}
+
+fn check_tool_settings(config: &Value) -> io::Result<()> {
+    for (name, enabled) in transport::DISABLED
+        .iter()
+        .map(|name| (*name, false))
+        .chain([("skip_host_skill_discovery", true)])
+    {
+        if config["features"][name].as_bool() != Some(enabled) {
+            return Err(io::Error::other(format!(
+                "Codex app-server did not confirm features.{name}={enabled}"
+            )));
+        }
+    }
+    if config["web_search"] != "disabled" {
+        return Err(io::Error::other(
+            "Codex app-server did not confirm that web search is disabled",
         ));
     }
     Ok(())
@@ -325,8 +340,25 @@ fn string<'a>(value: &'a Value, path: &str) -> io::Result<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_thread, contract, managed_tools_or_provider};
+    use super::{
+        check_thread, check_tool_settings, contract, managed_tools_or_provider, transport,
+    };
     use serde_json::json;
+
+    #[test]
+    fn checks_effective_tool_settings_before_planning() {
+        let mut config =
+            json!({"features": {"skip_host_skill_discovery": true}, "web_search": "disabled"});
+        for &name in transport::DISABLED {
+            config["features"][name] = false.into();
+        }
+        assert!(check_tool_settings(&config).is_ok());
+        for reported in [json!(true), json!(null)] {
+            config["features"]["shell_tool"] = reported;
+            let error = check_tool_settings(&config).expect_err("shell must be disabled");
+            assert!(error.to_string().contains("shell_tool"));
+        }
+    }
 
     #[test]
     fn only_a_confirmed_read_only_thread_can_plan() {
