@@ -3,7 +3,6 @@ use std::io::{self, Write};
 use std::ops::Range;
 
 use ardent_core::outline::{Node, Outline};
-use ardent_core::properties::Property;
 use ardent_core::view::Fields;
 use ardent_format::{CEL_INPUT_BYTES, FactInputs, FormulaInputs};
 use serde::Serialize;
@@ -103,7 +102,7 @@ impl Inputs<'_> {
 
     fn check(&self, facts: &FactInputs, nodes: Range<usize>) -> Result<(), String> {
         if !nodes.is_empty()
-            && facts.properties
+            && facts.properties.as_deref() != Some(&[])
             && let Some(error) = self.source_error
         {
             return Err(format!("source properties unavailable: {error}"));
@@ -123,17 +122,14 @@ impl Serialize for Fact<'_> {
         map.serialize_entry("in_section", &self.4)?;
         map.serialize_entry("label", &self.1.label)?;
         let properties = self.0.properties;
-        let (source, text) = if self.3.properties {
-            (
-                properties.rows.get(&self.2),
-                properties.legacy_text(self.2, &self.1.type_tag),
-            )
-        } else {
-            (None, None)
-        };
         map.serialize_entry(
             "properties",
-            &SourceFields(source.map(Vec::as_slice).unwrap_or_default(), text),
+            &SourceFields {
+                properties,
+                node: self.2,
+                type_tag: &self.1.type_tag,
+                names: self.3.properties.as_deref(),
+            },
         )?;
         let stored = self.0.stored.entries.get(&self.2);
         map.serialize_entry("views", &ViewFields(stored, self.3.views.as_deref()))?;
@@ -157,16 +153,32 @@ impl Serialize for ViewFields<'_> {
     }
 }
 
-struct SourceFields<'a>(&'a [Property], Option<&'a str>);
+struct SourceFields<'a> {
+    properties: &'a SourceInputs,
+    node: usize,
+    type_tag: &'a str,
+    names: Option<&'a [String]>,
+}
+
 impl Serialize for SourceFields<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map =
-            serializer.serialize_map(Some(self.0.len() + usize::from(self.1.is_some())))?;
-        if let Some(value) = self.1 {
-            map.serialize_entry("text", value)?;
+        let mut map = serializer.serialize_map(None)?;
+        if self.names == Some(&[]) {
+            return map.end();
         }
-        for field in self.0 {
-            map.serialize_entry(&field.name, &field.value)?;
+        let requested = |key: &str| {
+            self.names
+                .is_none_or(|names| names.binary_search_by(|n| n.as_str().cmp(key)).is_ok())
+        };
+        if requested("text")
+            && let Some(text) = self.properties.legacy_text(self.node, self.type_tag)
+        {
+            map.serialize_entry("text", text)?;
+        }
+        for field in self.properties.rows.get(&self.node).into_iter().flatten() {
+            if requested(&field.name) {
+                map.serialize_entry(&field.name, &field.value)?;
+            }
         }
         map.end()
     }

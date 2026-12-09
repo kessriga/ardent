@@ -49,7 +49,7 @@ impl Reads {
             Scope::Descendants => &mut self.inputs.descendants,
         };
         slot.get_or_insert_with(|| FactInputs {
-            properties: false,
+            properties: Some(Vec::new()),
             views: Some(Vec::new()),
         })
     }
@@ -64,10 +64,10 @@ impl Reads {
         match shape {
             Shape::Node(scope) => {
                 let facts = self.facts(scope);
-                facts.properties = true;
+                facts.properties = None;
                 facts.views = None;
             }
-            Shape::Properties(scope) => self.facts(scope).properties = true,
+            Shape::Properties(scope) => self.facts(scope).properties = None,
             Shape::Views(scope) => self.facts(scope).views = None,
             Shape::List(element) => self.whole(*element),
         }
@@ -144,20 +144,9 @@ impl Reads {
                 None => self.whole(base),
                 _ => {}
             },
-            Shape::Views(scope) => {
-                let providers = &mut self.facts(scope).views;
-                match (providers.as_mut(), key) {
-                    (_, None) => *providers = None,
-                    (Some(names), Some(key)) => {
-                        if let Err(index) = names.binary_search_by(|name| name.as_str().cmp(key)) {
-                            names.insert(index, key.to_owned());
-                        }
-                    }
-                    (None, Some(_)) => {}
-                }
-            }
+            Shape::Properties(scope) => record_key(&mut self.facts(scope).properties, key),
+            Shape::Views(scope) => record_key(&mut self.facts(scope).views, key),
             Shape::List(element) => return Some(*element),
-            Shape::Properties(scope) => self.facts(scope).properties = true,
         }
         None
     }
@@ -277,6 +266,18 @@ impl Reads {
     }
 }
 
+fn record_key(names: &mut Option<Vec<String>>, key: Option<&str>) {
+    match (names.as_mut(), key) {
+        (_, None) => *names = None,
+        (Some(names), Some(key)) => {
+            if let Err(index) = names.binary_search_by(|name| name.as_str().cmp(key)) {
+                names.insert(index, key.to_owned());
+            }
+        }
+        (None, Some(_)) => {}
+    }
+}
+
 fn literal_key(expr: &IdedExpr) -> Option<&str> {
     match &expr.expr {
         Expr::Literal(LiteralValue::String(s)) => Some(s.inner()),
@@ -290,28 +291,26 @@ mod tests {
 
     #[test]
     fn separates_provider_reads_by_origin_and_handles_dynamic_keys() -> Result<(), String> {
-        type Facts<'a> = Option<(bool, Option<&'a [&'a str]>)>;
+        type Names<'a> = Option<&'a [&'a str]>;
+        type Facts<'a> = Option<(Names<'a>, Names<'a>)>;
         fn check(actual: Option<&FactInputs>, expected: Facts<'_>, expr: &str) {
-            let actual = actual.map(|f| {
-                (
-                    f.properties,
-                    f.views
-                        .as_ref()
-                        .map(|names| names.iter().map(String::as_str).collect::<Vec<_>>()),
-                )
-            });
+            fn names(items: Option<&[String]>) -> Option<Vec<&str>> {
+                items.map(|items| items.iter().map(String::as_str).collect())
+            }
+            let actual =
+                actual.map(|f| (names(f.properties.as_deref()), names(f.views.as_deref())));
             assert_eq!(
                 actual,
-                expected.map(|(p, v)| (p, v.map(<[_]>::to_vec))),
+                expected.map(|(p, v)| (p.map(<[_]>::to_vec), v.map(<[_]>::to_vec))),
                 "{expr}"
             );
         }
 
-        let basic: Facts<'_> = Some((false, Some(&[])));
-        let properties: Facts<'_> = Some((true, Some(&[])));
-        let named: Facts<'_> = Some((false, Some(&["x"])));
-        let any_view: Facts<'_> = Some((false, None));
-        let whole: Facts<'_> = Some((true, None));
+        let basic: Facts<'_> = Some((Some(&[]), Some(&[])));
+        let properties: Facts<'_> = Some((Some(&["checked"]), Some(&[])));
+        let named: Facts<'_> = Some((Some(&[]), Some(&["x"])));
+        let any_view: Facts<'_> = Some((Some(&[]), None));
+        let whole: Facts<'_> = Some((None, None));
         for (source, node, descendants) in [
             ("1 + 1", None, None),
             ("node.label", basic, None),
@@ -322,6 +321,12 @@ mod tests {
                 None,
                 properties,
             ),
+            (
+                "node.properties.flag == node.properties['x'] || 'flag' in node.properties",
+                Some((Some(&["flag", "x"]), Some(&[]))),
+                None,
+            ),
+            ("node.properties[node.label]", Some((None, Some(&[]))), None),
             (r#"descendants.exists(n, "x" in n["views"])"#, None, named),
             (
                 "descendants.map(n, n).exists(n, has(n.views.x))",
@@ -341,7 +346,7 @@ mod tests {
             ),
             (
                 "(node.in_section ? node.views : node.properties)[node.label]",
-                Some((true, None)),
+                whole,
                 None,
             ),
             (
@@ -359,13 +364,13 @@ mod tests {
             ("node.views[node.label].size()", any_view, None),
             (
                 "node.views.x == node.views.y || has(node.views.x)",
-                Some((false, Some(&["x", "y"]))),
+                Some((Some(&[]), Some(&["x", "y"]))),
                 None,
             ),
             (
                 "has(node.views.x) && descendants.exists(n, has(n.views.y))",
                 named,
-                Some((false, Some(&["y"]))),
+                Some((Some(&[]), Some(&["y"]))),
             ),
         ] {
             let reads = analyze(source)?;
