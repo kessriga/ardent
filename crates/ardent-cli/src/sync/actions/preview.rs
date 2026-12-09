@@ -325,6 +325,7 @@ impl Selection {
             match request.verb {
                 ActionVerb::CreateNode => "create-node",
                 ActionVerb::SetProperty => "set-property",
+                // Keep previously issued preview digests valid across the public verb rename.
                 ActionVerb::SetContents => "set-contents",
                 ActionVerb::DeleteNode => "delete-node",
                 ActionVerb::MoveNode => "move-node",

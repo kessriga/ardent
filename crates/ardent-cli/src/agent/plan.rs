@@ -52,7 +52,11 @@ pub(super) enum Verb {
     #[serde(alias = "create")]
     CreateNode,
     SetProperty,
-    #[serde(alias = "edit-contents")]
+    #[serde(
+        rename = "set-content",
+        alias = "set-contents",
+        alias = "edit-contents"
+    )]
     SetContents,
     #[serde(alias = "delete")]
     DeleteNode,

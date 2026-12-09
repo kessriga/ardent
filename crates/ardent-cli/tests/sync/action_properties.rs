@@ -323,17 +323,25 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         "src/example.rs#fn sample/params/new_name"
     );
     assert!(
-        !action(&["run", "--revision", revision, body, "set-contents", "stale"])?
+        !action(&["run", "--revision", revision, body, "set-content", "stale"])?
             .status
             .success()
     );
     let offered = action(&["list", body])?;
     assert!(offered.status.success());
     let offered = String::from_utf8(offered.stdout)?;
-    assert!(offered.contains("set-contents <value>"));
-    assert!(!offered.contains("edit-contents"));
+    assert!(offered.contains("set-content <value>"));
+    assert!(!offered.contains("edit-contents") && !offered.contains("set-contents"));
+    for alias in ["edit-contents", "set-contents"] {
+        let preview = action(&["preview", body, alias, "42"])?;
+        assert!(
+            preview.status.success(),
+            "{alias}: {}",
+            String::from_utf8_lossy(&preview.stderr)
+        );
+    }
     let text = "\n    fn nested() {}\n    let x = 1;\n";
-    let changed = action(&["run", body, "set-contents", text])?;
+    let changed = action(&["run", body, "set-content", text])?;
     assert!(
         changed.status.success(),
         "{}",
@@ -388,7 +396,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         (
             "engine.rs#impl Engine/fn reset/body",
             "edit-contents",
-            &["set-contents", "42"],
+            &["set-content", "42"],
         ),
     ];
     for &(path, key, _) in cases {

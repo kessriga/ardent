@@ -6,7 +6,9 @@
 
 The browser SHALL provide a configurable view-text command, bound by default to `v`, for multiline property values and
 proposed plan arguments. The read-only viewer SHALL use the multiline editor window layout and support scrolling by
-wrapped line and by page.
+wrapped line and by page. In the property viewer, a single-line `system.node.content` SHALL show its value on the row.
+Multiline content SHALL show `content: (N lines)` and open its full value with the view-text command, including when the
+property is writable.
 
 #### Scenario: Inspect a read-only property
 

@@ -193,7 +193,11 @@ pub(super) fn draw(
                 });
                 let read_only = draft.is_none() && !writable(index);
                 let mut display = display_property(&row.property, row.declaration.as_deref());
-                if read_only && row.property.value.contains('\n') {
+                let source_content = row.declaration.as_deref() == Some("system.node.content");
+                if draft.is_none()
+                    && (source_content || read_only)
+                    && row.property.value.contains('\n')
+                {
                     let count = row.property.value.lines().count();
                     display.to_mut().value =
                         format!("({count} {})", if count == 1 { "line" } else { "lines" });
@@ -896,6 +900,35 @@ mod tests {
             browser.key(key, 0, false, &load);
         }
         assert_eq!(screen(&browser).0, before);
+    }
+
+    #[test]
+    fn writable_source_content_shows_one_row_and_opens_the_full_multiline_value() {
+        for (value, expected) in [("first", "first"), ("first\n\nlast", "(3 lines)")] {
+            let load = |_: &str| {
+                let mut doc = editing_document(value)?;
+                doc.declarations
+                    .insert((1, 2), "system.node.content".into());
+                Arc::make_mut(&mut doc.properties)
+                    .get_mut(&1)
+                    .expect("node")[2]
+                    .name = "content".into();
+                Ok(doc)
+            };
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            for key in [Down, Char('p'), Down, Down] {
+                browser.key(key, 0, false, &load);
+            }
+            let screen = |b: &Browser| snapshot(b, 96, 24).0.join("\n");
+            assert!(screen(&browser).contains(&format!("> ⚬ content: {expected}")));
+            if value.contains('\n') {
+                assert!(!screen(&browser).contains("content: first"));
+                browser.key(Char('v'), 0, false, &load);
+                let viewer = browser.text_viewer.as_ref().expect("viewer");
+                assert_eq!(viewer.text, value);
+            }
+        }
     }
 
     #[test]

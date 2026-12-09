@@ -190,6 +190,21 @@ pub(super) fn initialization_fields(
                 .find(|n| n.kind() == "attribute")
                 .and_then(|n| n.utf8_text(source).ok()),
         ),
+        "body" => {
+            let text = super::node_edits::body_interior(node)
+                .and_then(|range| std::str::from_utf8(source.get(range)?).ok())
+                .map(|body| {
+                    let code = body.trim();
+                    if code.contains('\n') {
+                        let layout = &body[..body.len() - body.trim_start().len()];
+                        let start = layout.rfind('\n').map_or(layout.len(), |i| i + 1);
+                        &body[start..body.trim_end().len()]
+                    } else {
+                        code
+                    }
+                });
+            add("system.node", "content", text);
+        }
         "doc-comment" => add(
             "system.node",
             "content",

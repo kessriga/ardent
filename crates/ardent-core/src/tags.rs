@@ -53,7 +53,12 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
         && keys.iter().all(|key| {
             matches!(
                 key.as_str(),
-                "set-contents" | "edit-contents" | "delete-node" | "delete" | "move-node"
+                "set-content"
+                    | "set-contents"
+                    | "edit-contents"
+                    | "delete-node"
+                    | "delete"
+                    | "move-node"
             ) || key.split_once(' ').is_some_and(|(verb, name)| {
                 matches!(verb, "set-property" | "set" | "create-node" | "create")
                     && name.contains('.')

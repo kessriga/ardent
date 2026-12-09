@@ -273,8 +273,8 @@ fn describe_instance(
             own.remove(&key)
                 .unwrap_or_else(|| InspectorAction::unavailable(path, key, overridden))
         } else {
-            let mut action = InspectorAction::unavailable(path, "set-contents".into(), false);
-            action.label = format!("set-contents (#{})", declaration.target);
+            let mut action = InspectorAction::unavailable(path, "set-content".into(), false);
+            action.label = format!("set-content (#{})", declaration.target);
             action
         };
         if declaration.verb == ActionVerb::AddProperty {
@@ -381,7 +381,7 @@ fn inherited_grants(
                     ActionVerb::SetProperty => Some(format!("set-property {}", grant.target)),
                     ActionVerb::CreateNode => Some(format!("create-node {}", grant.target)),
                     ActionVerb::SetContents => {
-                        (edit_owner == Some(grant.target.as_str())).then(|| "set-contents".into())
+                        (edit_owner == Some(grant.target.as_str())).then(|| "set-content".into())
                     }
                 };
                 rows.push((vec![tag.to_owned()], key, grant));

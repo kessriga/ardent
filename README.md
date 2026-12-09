@@ -342,10 +342,12 @@ come from explicit child-type grants in the format plugin or the project’s tag
 `@create-node` in its properties. If it has no child-type grants, the selector is empty and creation cannot run.
 
 Structural nodes also inherit an optional String property, `system.node.content`. For example, a Markdown paragraph and
-a Rust documentation comment both expose their written text as `content`. A Rust function or Markdown list leaves
-`content` unset. Inspecting the declaration with `p` shows the shared `system.node.content` setting. An existing
-`show-when-empty` override on a former format-local `text` property still applies on that type. To set the shared
-default, set `property-overrides.content` under the `system.node` entry in `tag-extensions`.
+a Rust documentation comment both expose their written text as `content`. A Rust function’s `body` node supplies the
+code between its braces. The property viewer shows a single line directly. For multiline content it shows
+`content: (N lines)`. Select the row and press `v` to read it. A Rust function or Markdown list leaves `content` unset.
+Inspecting the declaration with `p` shows the shared `system.node.content` setting. An existing `show-when-empty`
+override on a former format-local `text` property still applies on that type. To set the shared default, set
+`property-overrides.content` under the `system.node` entry in `tag-extensions`.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
@@ -732,7 +734,7 @@ placement. Deadlines, tags, restrictions and references stay with their nodes wh
 or preview expires if the move exchanges numbered paths with different saved entries or incoming references, even when
 the source bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
-The CLI also accepts the earlier verbs `create`, `delete` and `edit-contents` in existing scripts.
+The CLI also accepts the earlier verbs `create`, `delete`, `set-contents` and `edit-contents` in existing scripts.
 
 The list includes `create-node rust.fn <name>` alongside the other child types permitted at this location. Listing reads
 the current source and tag assignments without updating project structures or views. A successful run prints the new
@@ -810,14 +812,15 @@ Project in the tag outline. The request creates the definition without assigning
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
 files untouched. The review lists one numbered step per edit. As in the outline, `>` marks the selected row in the left
 margin. Every step starts folded. Use `j` and `k` to select a step and `l` to unfold it. The target and action appear
-before the arguments. For a creation step, unfold the Argument row to see the fields that initialize the new node. A
-function body or multiline argument shows its line count. Select it and press `v` to read it in the scrollable text
-viewer. Esc returns to the selected argument. If the terminal is too small to show both a step and the approval
-question, resize it before accepting. Press `y` to accept the whole plan or `n`, `q` or Esc to dismiss. Ardent writes
-and syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q`
-during execution returns to the outline while the edit finishes. Press `G` to see its outcome. If a later step fails,
-the modal identifies the completed edits. In the reset example, the second step uses the function created by the first,
-producing `fn reset() -> u32 {}`. A third step can use that result to set visibility.
+before the arguments. A step that uses earlier results lists them in order, for example `⚬ Using: step 1, step 2`. For a
+creation step, unfold the Argument row to see the fields that initialize the new node. A function body or multiline
+argument shows its line count. Select it and press `v` to read it in the scrollable text viewer. Esc returns to the
+selected argument. If the terminal is too small to show both a step and the approval question, resize it before
+accepting. Press `y` to accept the whole plan or `n`, `q` or Esc to dismiss. Ardent writes and syncs each approved step
+and rechecks that its target is eligible under the current project rules. Pressing `q` during execution returns to the
+outline while the edit finishes. Press `G` to see its outcome. If a later step fails, the modal identifies the completed
+edits. In the reset example, the second step uses the function created by the first, producing `fn reset() -> u32 {}`. A
+third step can use that result to set visibility.
 
 For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
 executes that exact placement. A later step can use the move result to edit the same node at its new path.
@@ -904,7 +907,7 @@ statements at the left margin and indent nested blocks normally. Enter saves the
 the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set-property name`, `set-property declared-type` and `set-contents` actions for applicable nodes.
+agent sees the same `set-property name`, `set-property declared-type` and `set-content` actions for applicable nodes.
 
 ### Show progress beside a heading
 

@@ -39,14 +39,15 @@ Folded deletion steps SHALL identify the subtree scope. Readers SHALL be able to
 steps using the configured navigation keys. The selected row SHALL use the outline’s cursor and highlight at every
 nesting depth. For a creation with initialization fields, the child type SHALL appear as a foldable Argument row
 containing those fields. Folding the row SHALL keep the target and action visible. All steps and creation arguments
-SHALL start folded. An expanded step SHALL show its target and action before its arguments. Function bodies and
-multiline arguments SHALL occupy a selectable row with a line count. The view-text command (default `v`) SHALL open the
-full value in the read-only multiline viewer. Esc SHALL return to the selected row. Scalar fields SHALL use the outline
-property marker and identify any child that owns the field. Review SHALL omit internal creation scope tokens. The code
-preview SHALL omit boundary blank lines and common indentation, preserve internal line breaks and relative indentation,
-and leave the approved value intact. The bottom of the modal SHALL ask whether to accept the plan, with Yes and No
-choices. Only the reader's explicit Yes SHALL authorize the exact steps, in order, at most once. Any change to the plan
-SHALL require fresh approval.
+SHALL start folded. An expanded step SHALL mark Target, Action and Using rows with the outline property circle and show
+them before its arguments. The Using row SHALL list referenced prior results in execution order, including chained
+references, as `Using: step 1, step 2`. Function bodies and multiline arguments SHALL occupy a selectable row with a
+line count. The view-text command (default `v`) SHALL open the full value in the read-only multiline viewer. Esc SHALL
+return to the selected row. Scalar fields SHALL use the outline property marker and identify any child that owns the
+field. Review SHALL omit internal creation scope tokens. The code preview SHALL omit boundary blank lines and common
+indentation, preserve internal line breaks and relative indentation, and leave the approved value intact. The bottom of
+the modal SHALL ask whether to accept the plan, with Yes and No choices. Only the reader's explicit Yes SHALL authorize
+the exact steps, in order, at most once. Any change to the plan SHALL require fresh approval.
 
 #### Scenario: Review two steps
 

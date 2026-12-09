@@ -40,7 +40,7 @@ impl<'a> Grant<'a> {
             "create-node" => ActionVerb::CreateNode,
             "move-node" => ActionVerb::MoveNode,
             "delete-node" => ActionVerb::DeleteNode,
-            "set-contents" => ActionVerb::SetContents,
+            "set-content" => ActionVerb::SetContents,
             _ => return None,
         };
         Some(Self {
@@ -242,7 +242,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         ActionVerb::DeleteProperty => "delete-property",
         ActionVerb::AppendListItem => "append-list-item",
         ActionVerb::AddProperty => "add-property",
-        ActionVerb::SetContents => "set-contents",
+        ActionVerb::SetContents => "set-content",
         ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };

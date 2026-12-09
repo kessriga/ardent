@@ -1316,7 +1316,8 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
         summary: summary.into(),
         details: vec![
             "Target: math.rs#fn a/body".into(),
-            "Action: set-contents".into(),
+            "Action: set-content".into(),
+            "Using: step 1, step 2".into(),
         ],
         initialized_type: None,
         replaces_contents: true,
@@ -1341,10 +1342,11 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(start.contains("> ▸ 1 Short") && start.contains("▸ 2 Long") && !start.contains("a();"));
     key(&mut browser, Char('l'));
     let open = screen(&browser);
-    let action = open.find("Action:").expect("action");
+    let action = open.find("⚬ Action: set-content").expect("action");
     assert!(
-        open.find("Target:").expect("target") < action
-            && action < open.find("⚬ Argument").expect("argument")
+        open.find("⚬ Target:").expect("target") < action
+            && action < open.find("⚬ Using: step 1, step 2").expect("using")
+            && open.find("⚬ Using:").expect("using") < open.find("⚬ Argument").expect("argument")
     );
     for ch in ['j', 'v'] {
         key(&mut browser, Char(ch));

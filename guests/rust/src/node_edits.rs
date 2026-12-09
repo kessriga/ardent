@@ -55,10 +55,13 @@ fn edits(source: &[u8]) -> Result<Vec<Edit>, String> {
             .as_ref()
             .map_err(ToString::to_string)?
             .collect(source, |node, kind, syntax, _| {
-                let (operation, range) = editable_span(kind, syntax)?;
+                if kind != "body" {
+                    return None;
+                }
+                let range = body_interior(syntax)?;
                 Some(Edit {
                     node,
-                    operation,
+                    operation: Action::EditContents,
                     start: u32::try_from(range.start).ok()?,
                     end: u32::try_from(range.end).ok()?,
                 })
@@ -67,16 +70,13 @@ fn edits(source: &[u8]) -> Result<Vec<Edit>, String> {
     })
 }
 
-fn editable_span(kind: &str, syntax: Node<'_>) -> Option<(Action, Range<usize>)> {
-    match kind {
-        "body" if syntax.kind() == "block" => {
-            let left = syntax.child(0)?;
-            let right = syntax.child(syntax.child_count().checked_sub(1)?)?;
-            (left.kind() == "{" && right.kind() == "}")
-                .then(|| (Action::EditContents, left.end_byte()..right.start_byte()))
-        }
-        _ => None,
+pub(super) fn body_interior(syntax: Node<'_>) -> Option<Range<usize>> {
+    if syntax.kind() != "block" {
+        return None;
     }
+    let left = syntax.child(0)?;
+    let right = syntax.child(syntax.child_count().checked_sub(1)?)?;
+    (left.kind() == "{" && right.kind() == "}").then(|| left.end_byte()..right.start_byte())
 }
 
 #[cfg(test)]

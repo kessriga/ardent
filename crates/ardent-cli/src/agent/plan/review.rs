@@ -23,8 +23,15 @@ impl ReviewedPlan {
                     format!("Target: {target}"),
                     format!("Action: {}", action.verb()),
                 ];
-                if let Target::Result { step } = &action.target {
-                    details.push(format!("Uses the result of step {step}"));
+                let mut using = Vec::new();
+                let mut target_ref = &action.target;
+                while let Target::Result { step } = target_ref {
+                    using.push(format!("step {step}"));
+                    target_ref = &self.steps[step - 1].action.target;
+                }
+                if !using.is_empty() {
+                    using.reverse();
+                    details.push(format!("Using: {}", using.join(", ")));
                 }
                 let (initialized_type, arguments) = match (action.verb, action.arguments.as_slice())
                 {
@@ -100,7 +107,7 @@ impl Step {
                     outline::parent_path(target).map(name).unwrap_or(subject)
                 )
             }
-            (Verb::SetContents, _) => format!("Set contents of {subject}"),
+            (Verb::SetContents, _) => format!("Set content of {subject}"),
             (Verb::DeleteNode, _) => format!("Delete subtree {target} and all its descendants"),
             (Verb::MoveNode, [direction, sibling]) => {
                 format!("Move subtree {subject} {direction} {}", leaf(sibling))

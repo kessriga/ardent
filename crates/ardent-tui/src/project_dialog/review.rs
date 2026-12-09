@@ -163,7 +163,7 @@ impl PlanOutline {
             }
             rows.header(node, &label, width);
             for detail in &step.details {
-                rows.text("    ", detail, width);
+                rows.text("  ", &format!("{PROPERTY_MARKER} {detail}"), width);
             }
             let fields_visible = if let Some(kind) = &step.initialized_type {
                 let group = (index, Part::Initializer);
@@ -195,7 +195,7 @@ impl PlanOutline {
         };
         if !step.replaces_contents && !value.contains('\n') {
             rows.text(
-                &format!("{indent}  "),
+                indent,
                 &format!("{PROPERTY_MARKER} {label}: {value:?}"),
                 width,
             );

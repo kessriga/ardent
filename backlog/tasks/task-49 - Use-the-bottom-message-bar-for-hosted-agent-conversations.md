@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 11:09'
+updated_date: '2026-12-09 11:39'
 labels: []
 dependencies: []
 references:
@@ -77,6 +77,13 @@ nested selection, and paging through code.
 
 Start plan review folded, show Target and Action before arguments, and share the multiline editor window with a
 scrollable, read-only value viewer. Bind view_text to v for plan values and properties.
+
+Mark target, action and result references with the property circle. Show referenced steps in order. Rename the public
+source action to set-content while accepting older commands and restrictions. Verify compact content rows and read-only
+viewing.
+
+Supply the source text between the braces as system.node.content on written Rust body nodes. Check inline, multiline,
+empty and bodyless cases and rebuild the Rust plugin.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -127,4 +134,10 @@ for plan bodies and multiline property values. Terminal verification with a scri
 closing the viewer, ignoring approval keys inside it, rejecting the plan and applying it. A property-viewer test paged
 through a read-only value and returned to the same row. Personal bindings remain effective. The final just check-fast
 passed 539 tests, and all 16 OpenSpec items passed strict validation.
+
+Plan detail rows now use the property circle. Using lists referenced steps in execution order. The set-content rename
+preserves existing CLI spellings and disabled-action restrictions. Written Rust bodies supply their content property.
+Verified the single-line row, multiline count, v viewer, chained plan references, and approved factorial implementation
+in the packaged browser. All 540 fast checks, 160 guest tests, two packaging tests, and 16 strict OpenSpec items passed.
+The maintainer retains the full gate.
 <!-- SECTION:NOTES:END -->

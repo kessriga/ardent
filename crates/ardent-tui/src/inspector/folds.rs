@@ -1341,7 +1341,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
                 labels.get(key.as_str()).copied().unwrap_or(key)
             )
         }
-        Some(PrimaryAction::SetContents) => "@set-contents".into(),
+        Some(PrimaryAction::SetContents) => "@set-content".into(),
         None => String::new(),
     };
     let mut fields = Vec::new();

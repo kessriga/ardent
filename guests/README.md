@@ -247,7 +247,7 @@ the outline and property editor. For example, Rust can change the name in `fn ob
 and its references intact.
 
 Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies the WIT
-operation `edit-contents` (exposed to callers as `set-contents`) with the `multiline` editor. For content edits, return
+operation `edit-contents` (exposed to callers as `set-content`) with the `multiline` editor. For content edits, return
 the scanner index and the exact byte range for each applicable node. A zero-length range can identify an empty body.
 During preparation, return the requested text at that same range. The host checks the range against the reviewed
 revision, verifies the resulting outline and publishes the change. Use `source-property-edits` for writable properties

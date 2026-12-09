@@ -649,7 +649,7 @@ mod tests {
         let mut list = ActionList::from_offers(target, actions);
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
-        assert!(rows.contains("▾ @set-contents"));
+        assert!(rows.contains("▾ @set-content"));
         assert!(rows.contains("▸ value"));
         assert!(rows.contains("⚬ editor: multiline"));
         list.navigate(Action::Next);
