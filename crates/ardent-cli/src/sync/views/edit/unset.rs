@@ -255,7 +255,12 @@ pub(super) fn validate(
         }
         return Ok(());
     }
-    let EditKind::UnsetTag { declaration, .. } = target.kind.writer() else {
+    let EditKind::UnsetTag {
+        declaration,
+        label_formula,
+        ..
+    } = target.kind.writer()
+    else {
         return Ok(());
     };
     if local.is_some_and(|entry| entry.fields.contains_key(&target.field)) {
@@ -277,17 +282,22 @@ pub(super) fn validate(
         return Err(stale());
     }
     let current = if local.is_some_and(|entry| entry.owned_empty.contains(&target.field)) {
-        String::new()
+        Some(String::new())
     } else if target.field == "system.root.show-when-empty" {
-        defaults.show_when_empty(node, type_tag).to_string()
+        Some(defaults.show_when_empty(node, type_tag).to_string())
     } else {
         defaults
             .value(node, &target.field)
             .map(str::to_owned)
             .or_else(|| schema.prototype_value(type_tag, assigned, &target.field))
-            .unwrap_or_default()
     };
-    if target.original != current {
+    let (original, formula) = match current {
+        None if target.field == "system.node.label" => {
+            schema.computed_label_for_edit(type_tag, assigned)
+        }
+        _ => (current.unwrap_or_default(), None),
+    };
+    if target.original != original || *label_formula != formula {
         return Err(stale());
     }
     Ok(())

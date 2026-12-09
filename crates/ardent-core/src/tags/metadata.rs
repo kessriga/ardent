@@ -104,6 +104,33 @@ impl TagDefinitions {
         }
     }
 
+    /// Initial text for an instance label override and the CEL source to recheck when no template exists.
+    /// Call only when neither the instance nor its defaults supplies a literal label.
+    pub fn computed_label_for_edit(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> (String, Option<String>) {
+        let mut expression = None;
+        let roots = Some(type_tag)
+            .filter(|id| self.contains_tag(id))
+            .into_iter()
+            .chain(tags.iter().map(String::as_str));
+        let _ = self.visit_prototypes(roots, |id| {
+            if let Some(label) = self
+                .expressions_on(id)
+                .and_then(|rules| rules.get("system.node.label"))
+            {
+                expression = Some(label);
+            }
+        });
+        match expression {
+            Some(super::PropertyExpression::Template(text)) => (text.clone(), None),
+            Some(super::PropertyExpression::Formula(text)) => (String::new(), Some(text.clone())),
+            _ => (String::new(), None),
+        }
+    }
+
     /// The typed value supplied by the last provider in prototype order.
     pub fn prototype_field_value(
         &self,

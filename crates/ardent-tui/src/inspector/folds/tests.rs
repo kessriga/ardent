@@ -93,6 +93,7 @@ fn list_selection_preserves_duplicate_positions_and_appends_after_existing_rows(
     let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
     target.field = "review.labels".into();
     target.kind = EditKind::UnsetTag {
+        label_formula: None,
         type_tag: doc.outline.nodes[1].type_tag.clone(),
         declaration: tags::ValueType::StringList,
         fingerprint: doc.outline.nodes[1].fingerprint.clone(),

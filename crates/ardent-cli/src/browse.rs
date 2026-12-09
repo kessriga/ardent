@@ -430,6 +430,7 @@ fn assemble(
         outline: structure.outline,
         bytes,
     };
+    properties::attach_unset(&mut document, path);
     plugins.computed.present_tags(
         &mut document,
         &structure.stamp.format,
@@ -437,7 +438,6 @@ fn assemble(
         &stored,
         details.property_error.as_deref(),
     );
-    properties::attach_unset(&mut document, path);
     let disabled = match &ardent_dir {
         Some(dir) => sync::views::disabled_actions(
             dir,

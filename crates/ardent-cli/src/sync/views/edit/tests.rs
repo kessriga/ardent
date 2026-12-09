@@ -564,6 +564,7 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
         .ok_or("missing body")?;
     let mut target = EditTarget {
         kind: EditKind::UnsetTag {
+            label_formula: None,
             declaration: ValueType::Boolean,
             type_tag: body.type_tag.clone(),
             fingerprint: body.fingerprint.clone(),
@@ -600,6 +601,7 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
     fs::write(dir.join("config.yaml"), &config)?;
     target.entry = entry.id.clone().ok_or("missing entry id")?;
     target.kind = EditKind::UnsetTag {
+        label_formula: None,
         declaration: ValueType::String,
         type_tag: body.type_tag.clone(),
         fingerprint: body.fingerprint.clone(),
@@ -697,6 +699,7 @@ fn adding_a_local_declaration_creates_one_entry_and_checks_its_owner() -> Result
     assert_eq!(fs::read(&path)?, first);
     let mut value = EditTarget {
         kind: EditKind::UnsetTag {
+            label_formula: None,
             type_tag,
             fingerprint,
             declaration: ValueType::String,

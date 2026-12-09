@@ -1,6 +1,7 @@
 use super::{DocumentPlugins, TestResult, install, open_document, scan};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::outline::parent_path;
+use ardent_core::properties::EditTarget;
 use ardent_core::tags::{PropertyType, ValueType};
 use ardent_core::view::{AnchorIndex, Status, ViewFile};
 use ardent_format::FormatPlugin;
@@ -28,6 +29,15 @@ fn displayed(document: &Document, index: usize) -> &str {
         .names
         .get(&index)
         .unwrap_or(&document.outline.nodes[index].label)
+}
+
+fn label_edit(doc: &Document, node: usize) -> &EditTarget {
+    let (position, _) = doc
+        .declarations
+        .iter()
+        .find(|((i, _), key)| *i == node && key.as_str() == "system.node.label")
+        .expect("label declaration");
+    doc.edits.get(position).expect("label inspector edit")
 }
 
 fn check_position(document: &Document, node: usize, expected: i64) {
@@ -110,6 +120,16 @@ fn reopening_the_tagged_service_reads_the_named_child_and_preserves_the_assignme
         );
     }
     assert_eq!(fs::read_to_string(dir.join(TAG_FILE))?, TAGS);
+
+    let inserted = SOURCE.replace("services:\n", "services:\n  - name: proxy\n");
+    let mut yaml = FormatPlugin::load(&dir, "yaml")?.ok_or("missing YAML package")?;
+    scan(root, FILE, &mut yaml, &inserted)?;
+    let doc = open_document(root, FILE, &mut DocumentPlugins::new(vec![yaml]), |_| {})?;
+    assert_eq!(displayed(&doc, index(&doc, &anchor.path)), "item.1: proxy");
+    assert_eq!(
+        displayed(&doc, index(&doc, "yaml/services.yaml#services/item.2")),
+        "item.2"
+    );
     Ok(())
 }
 
@@ -130,20 +150,33 @@ fn clearing_or_removing_the_service_label_preserves_a_singleton_target() -> Test
     let mut plugins = DocumentPlugins::new(vec![yaml]);
     let original = ViewFile::from_yaml(TAGS)?.entries.remove(0).anchor.link;
     let mut reference = original.clone();
-    for (fields, expected) in [
-        ("tags: [service]", "item.1: api"),
-        ("tags: [service]\n      system.node.label: ''", "item"),
-        ("tags: []", "item.1"),
+    layout::write_atomic(&dir, TAG_FILE, TAGS.as_bytes())?;
+    let project = crate::sync::Project::new(root);
+    for (expected, edit) in [
+        (
+            "item.1: api",
+            Some(("${item-label}: ${key-value}", "edited $name")),
+        ),
+        ("edited item", Some(("edited $name", ""))),
+        ("item", None),
+        ("item.1", None),
     ] {
-        layout::write_atomic(
-            &dir,
-            TAG_FILE,
-            TAGS.replace("tags: [service]", fields).as_bytes(),
-        )?;
+        if expected == "item.1" {
+            layout::write_atomic(
+                &dir,
+                TAG_FILE,
+                TAGS.replace("tags: [service]", "tags: []").as_bytes(),
+            )?;
+        }
         let doc = open_document(root, FILE, &mut plugins, |_| {})?;
         assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
         let node = index(&doc, &original.path);
         assert_eq!(displayed(&doc, node), expected);
+        if let Some((raw, next)) = edit {
+            let target = label_edit(&doc, node);
+            assert_eq!(target.original, raw);
+            crate::sync::views::save_edit(&project, target, next, &|| true)?;
+        }
         let anchors = AnchorIndex::new([(FILE, &doc.outline)]);
         assert_eq!(anchors.resolve(&mut reference), Some(FILE));
         assert_eq!(reference, original);
@@ -151,6 +184,64 @@ fn clearing_or_removing_the_service_label_preserves_a_singleton_target() -> Test
             .node_range(&reference.path)
             .ok_or("missing reference target")?;
         assert_eq!(&doc.bytes[range], b"- port: 8080\n    name: api\n");
+    }
+    Ok(())
+}
+
+#[test]
+fn label_override_rechecks_the_inherited_expression_before_saving() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "yaml", "format.wasm")?;
+    fs::create_dir(root.join("yaml"))?;
+    let mut yaml = FormatPlugin::load(&dir, "yaml")?.ok_or("missing YAML package")?;
+    scan(root, FILE, &mut yaml, SOURCE)?;
+    let mut plugins = DocumentPlugins::new(vec![yaml]);
+    let project = crate::sync::Project::new(root);
+    let config = |expression: &str| {
+        format!(
+            "schema: 1
+formats: {{yaml: {{}}}}
+tag-definitions:
+  service:
+    computed:
+      system.node.label: {expression}
+"
+        )
+    };
+    let path = "yaml/services.yaml#services/item.1";
+    for (before, after, displayed_before, draft) in [
+        (
+            "{template: 'old $name'}",
+            "{template: 'new $name'}",
+            "old item",
+            "old $name",
+        ),
+        ("{formula: node.kind}", "{formula: node.name}", "item", ""),
+    ] {
+        fs::write(dir.join("config.yaml"), config(before))?;
+        layout::write_atomic(&dir, TAG_FILE, TAGS.as_bytes())?;
+        let doc = open_document(root, FILE, &mut plugins, |_| {})?;
+        let node = index(&doc, path);
+        assert_eq!(displayed(&doc, node), displayed_before);
+        let target = label_edit(&doc, node);
+        assert_eq!(target.original, draft);
+        fs::write(dir.join("config.yaml"), config(after))?;
+        let err = crate::sync::views::save_edit(&project, target, "override $name", &|| true)
+            .expect_err("changed label expression must reject the old editor");
+        assert!(err.to_string().contains("This property changed"), "{err}");
+        assert_eq!(fs::read_to_string(dir.join(TAG_FILE))?, TAGS);
+
+        let doc = open_document(root, FILE, &mut plugins, |_| {})?;
+        crate::sync::views::save_edit(
+            &project,
+            label_edit(&doc, index(&doc, path)),
+            "override $name",
+            &|| true,
+        )?;
+        let doc = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert_eq!(displayed(&doc, index(&doc, path)), "override item");
     }
     Ok(())
 }

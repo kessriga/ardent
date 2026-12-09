@@ -1261,6 +1261,7 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
                 (1, 2),
                 EditTarget {
                     kind: EditKind::UnsetTag {
+                        label_formula: None,
                         type_tag: node.type_tag.clone(),
                         declaration: saved_kind.get(),
                         fingerprint: node.fingerprint.clone(),
