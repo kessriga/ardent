@@ -33,7 +33,7 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let plan = plan.review(&project, &mut revisions, &|| true)?;
     let review = plan.review_steps();
-    assert!(review[2].details.contains(&"Using: step 1, step 2".into()));
+    assert!(review[2].details.contains(&"using: step 1, step 2".into()));
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
@@ -70,11 +70,11 @@ fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
     assert!(
         steps[2]
             .details
-            .contains(&"Target: a.rs#fn factorial".into())
+            .contains(&"target: a.rs#fn factorial".into())
     );
-    assert!(steps[2].details.contains(&"Using: step 1".into()));
+    assert!(steps[2].details.contains(&"using: step 1".into()));
     assert_eq!(steps[1].initialized_type.as_deref(), Some("rust.parameter"));
-    assert_eq!(steps[3].arguments, [("Argument".into(), body.into())]);
+    assert_eq!(steps[3].arguments, [("argument".into(), body.into())]);
     assert!(
         steps[1]
             .arguments
@@ -622,7 +622,7 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     assert!(
         plan.review_steps()[0]
             .arguments
-            .contains(&("Argument".into(), "demo.item.visibility".into()))
+            .contains(&("argument".into(), "demo.item.visibility".into()))
     );
     let error = plan
         .execute(&project, revisions.clone(), &|| true, &|_, _| {})
@@ -636,7 +636,7 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     assert!(
         approved.review_steps()[0]
             .arguments
-            .contains(&("Argument".into(), "rust.vis-item.visibility".into()))
+            .contains(&("argument".into(), "rust.vis-item.visibility".into()))
     );
     approved.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(fs::read(dir.path().join("a.rs"))?, b"pub fn reset() {}\n");
@@ -1037,13 +1037,13 @@ fn a_reviewed_sibling_move_binds_the_neighbor_and_returns_the_moved_field() -> i
     let dismissed = review(&mut revisions)?;
     assert_eq!(
         dismissed.review_steps()[0].details,
-        [format!("Target: {right}"), "Action: move-node".into()]
+        [format!("target: {right}"), "action: move-node".into()]
     );
     assert_eq!(
         dismissed.review_steps()[0].arguments,
         [
-            ("Argument".into(), "before".into()),
-            ("Argument".into(), left.into())
+            ("argument".into(), "before".into()),
+            ("argument".into(), left.into())
         ]
     );
     drop(dismissed);

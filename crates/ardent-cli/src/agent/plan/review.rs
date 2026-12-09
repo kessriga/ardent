@@ -20,8 +20,8 @@ impl ReviewedPlan {
                 let action = &reviewed.action;
                 let target = &reviewed.target_path;
                 let mut details = vec![
-                    format!("Target: {target}"),
-                    format!("Action: {}", action.verb()),
+                    format!("target: {target}"),
+                    format!("action: {}", action.verb()),
                 ];
                 let mut using = Vec::new();
                 let mut target_ref = &action.target;
@@ -31,7 +31,7 @@ impl ReviewedPlan {
                 }
                 if !using.is_empty() {
                     using.reverse();
-                    details.push(format!("Using: {}", using.join(", ")));
+                    details.push(format!("using: {}", using.join(", ")));
                 }
                 let (initialized_type, arguments) = match (action.verb, action.arguments.as_slice())
                 {
@@ -55,7 +55,7 @@ impl ReviewedPlan {
                         action
                             .arguments
                             .iter()
-                            .map(|value| ("Argument".into(), value.clone()))
+                            .map(|value| ("argument".into(), value.clone()))
                             .collect(),
                     ),
                 };

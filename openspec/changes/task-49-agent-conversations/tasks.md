@@ -20,8 +20,9 @@
       above the arguments, and preserve whole-plan approval. Use the shared read-only multiline viewer for replacement
       code and multiline properties. Verify scrolling, shortcut remapping, and return to the selected row.
 
-- [x] 2.5 Mark plan detail rows and list referenced steps. Rename the public content action and preserve older action
-      restrictions and commands. Show Rust body content and verify its single-line and multiline property rows.
+- [x] 2.5 Make each plan detail and argument selectable, use lowercase labels and list referenced steps. Rename the
+      public content action and preserve older action restrictions and commands. Show Rust body content and verify its
+      single-line and multiline property rows.
 
 - [x] 2.6 Use the Source passage when the format supplies no content. Show source byte offsets and open the exact range
       with `v`. Open single-line content with the same key. Remove shared indentation when viewing multiline content and

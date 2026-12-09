@@ -1315,13 +1315,13 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     let step = |summary: &str, body: &str| PlanStep {
         summary: summary.into(),
         details: vec![
-            "Target: math.rs#fn a/body".into(),
-            "Action: set-content".into(),
-            "Using: step 1, step 2".into(),
+            "target: math.rs#fn a/body".into(),
+            "action: set-content".into(),
+            "using: step 1, step 2".into(),
         ],
         initialized_type: None,
         replaces_contents: true,
-        arguments: vec![("Argument".into(), body.into())],
+        arguments: vec![("argument".into(), body.into())],
     };
     let plan = AgentPlan::reviewed(
         vec![
@@ -1341,14 +1341,21 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     let start = screen(&browser);
     assert!(start.contains("> ▸ 1 Short") && start.contains("▸ 2 Long") && !start.contains("a();"));
     key(&mut browser, Char('l'));
-    let open = screen(&browser);
-    let action = open.find("⚬ Action: set-content").expect("action");
-    assert!(
-        open.find("⚬ Target:").expect("target") < action
-            && action < open.find("⚬ Using: step 1, step 2").expect("using")
-            && open.find("⚬ Using:").expect("using") < open.find("⚬ Argument").expect("argument")
-    );
-    for ch in ['j', 'v'] {
+    for label in [
+        "target: math.rs#fn a/body",
+        "action: set-content",
+        "using: step 1, step 2",
+        "argument (2 lines)",
+    ] {
+        key(&mut browser, Char('j'));
+        assert!(screen(&browser).contains(&format!(">   ⚬ {label}")));
+    }
+    key(&mut browser, Char('k'));
+    key(&mut browser, Char('l'));
+    assert!(screen(&browser).contains(">   ⚬ using: step 1, step 2"));
+    key(&mut browser, Char('h'));
+    assert!(screen(&browser).contains("> ▾ 1 Short"));
+    for ch in ['j', 'j', 'j', 'j', 'v'] {
         key(&mut browser, Char(ch));
     }
     assert!(screen(&browser).contains("View Short") && screen(&browser).contains("a();"));
@@ -1358,9 +1365,9 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(browser.text_viewer.is_some());
     key(&mut browser, Esc);
     assert!(
-        screen(&browser).contains(">   ⚬ Argument (2 lines)") && !screen(&browser).contains("a();")
+        screen(&browser).contains(">   ⚬ argument (2 lines)") && !screen(&browser).contains("a();")
     );
-    for ch in ['j', 'l', 'j', 'v'] {
+    for ch in ['j', 'l', 'j', 'j', 'j', 'j', 'v'] {
         key(&mut browser, Char(ch));
     }
     let mut reached_end = false;
@@ -1380,7 +1387,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     }
     assert!(reached_end);
     key(&mut browser, Char('q'));
-    assert!(screen(&browser).contains(">   ⚬ Argument (5 lines)"));
+    assert!(screen(&browser).contains(">   ⚬ argument (5 lines)"));
     key(&mut browser, Char('n'));
     assert!(browser.dialog.as_ref().is_some_and(|d| d.minimized));
     Ok(())

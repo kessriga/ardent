@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 12:33'
+updated_date: '2026-12-09 12:42'
 labels: []
 dependencies: []
 references:
@@ -155,4 +155,7 @@ fast gate passed 543 tests and strict OpenSpec validation passed all 16 items. T
 
 The view-text key now opens View content for a single line. The terminal check opened Done on a Markdown checkbox,
 returned to the selected row with Esc, and confirmed the source file was unchanged.
+
+Plan review now selects every visible detail, argument and initialization field. Verified the lowercase labels and
+parent navigation in the packaged terminal with a factorial plan. Dismissing the plan preserved the source.
 <!-- SECTION:NOTES:END -->

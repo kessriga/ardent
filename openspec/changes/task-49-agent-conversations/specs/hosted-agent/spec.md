@@ -37,14 +37,14 @@ Chat text, including a message saying “yes”, SHALL grant no approval. Planni
 SHALL have a concise summary and unfold to show its action, arguments, full target and references to earlier results.
 Folded deletion steps SHALL identify the subtree scope. Readers SHALL be able to select, unfold, fold and page through
 steps using the configured navigation keys. The selected row SHALL use the outline’s cursor and highlight at every
-nesting depth. For a creation with initialization fields, the child type SHALL appear as a foldable Argument row
+nesting depth. For a creation with initialization fields, the child type SHALL appear as a foldable `argument` row
 containing those fields. Folding the row SHALL keep the target and action visible. All steps and creation arguments
-SHALL start folded. An expanded step SHALL mark Target, Action and Using rows with the outline property circle and show
-them before its arguments. The Using row SHALL list referenced prior results in execution order, including chained
-references, as `Using: step 1, step 2`. Function bodies and multiline arguments SHALL occupy a selectable row with a
-line count. The view-text command (default `v`) SHALL open the full value in the read-only multiline viewer. Esc SHALL
-return to the selected row. Scalar fields SHALL use the outline property marker and identify any child that owns the
-field. Review SHALL omit internal creation scope tokens. The code preview SHALL omit boundary blank lines and common
+SHALL start folded. An expanded step SHALL mark `target`, `action` and `using` rows with the outline property circle and
+show them before its arguments. The `using` row SHALL list referenced prior results in execution order, including
+chained references, as `using: step 1, step 2`. Function bodies and multiline arguments SHALL occupy a selectable row
+with a line count. The view-text command (default `v`) SHALL open the full value in the read-only multiline viewer. Esc
+SHALL return to the selected row. Scalar fields SHALL use the outline property marker and identify any child that owns
+the field. Review SHALL omit internal creation scope tokens. The code preview SHALL omit boundary blank lines and common
 indentation, preserve internal line breaks and relative indentation, and leave the approved value intact. The bottom of
 the modal SHALL ask whether to accept the plan, with Yes and No choices. Only the reader's explicit Yes SHALL authorize
 the exact steps, in order, at most once. Any change to the plan SHALL require fresh approval.
@@ -57,10 +57,16 @@ the exact steps, in order, at most once. Any change to the plan SHALL require fr
   one
 - **AND** the source remains identical while the question is open and after No, `q` or Esc
 
+#### Scenario: Select plan details
+
+- **WHEN** the reader moves down or up through an expanded step
+- **THEN** the cursor visits each visible detail and argument in display order, including scalar initialization fields
+- **AND** folding from a leaf selects its parent
+
 #### Scenario: Inspect a replacement body
 
 - **WHEN** a plan proposes replacing a long function body
-- **THEN** the reader can unfold the step, select its Argument row, press `v` and page through the proposed code
+- **THEN** the reader can unfold the step, select its `argument` row, press `v` and page through the proposed code
 - **AND** opening, scrolling and closing the text viewer leaves the source untouched
 
 #### Scenario: Refuse an unapproved write
