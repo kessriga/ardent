@@ -48,12 +48,14 @@ impl HostedAgent for Agent {
                 PlanStep {
                     summary: "Create function reset".into(),
                     details: vec!["create-node rust.fn reset on notes.md".into()],
+                    initialized_type: None,
                     replaces_contents: false,
                     arguments: Vec::new(),
                 },
                 PlanStep {
                     summary: "Set return type to u32".into(),
                     details: vec!["set-property return-type u32 on step 1".into()],
+                    initialized_type: None,
                     replaces_contents: false,
                     arguments: Vec::new(),
                 },
@@ -1316,6 +1318,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
             "Action: set-contents".into(),
             "Target: math.rs#fn a/body".into(),
         ],
+        initialized_type: None,
         replaces_contents: true,
         arguments: vec![("Argument".into(), body.into())],
     };

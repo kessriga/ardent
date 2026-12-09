@@ -97,6 +97,7 @@ impl Reviewed {
         PlanStep {
             summary: format!("Create project tag #{}", self.draft.name),
             details: vec![format!("Type: #{}", self.draft.type_tag)],
+            initialized_type: None,
             replaces_contents: false,
             arguments: self.draft.fields.clone().into_iter().collect(),
         }

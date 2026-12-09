@@ -26,22 +26,36 @@ impl ReviewedPlan {
                 if let Target::Result { step } = &action.target {
                     details.push(format!("Uses the result of step {step}"));
                 }
-                let mut arguments: Vec<_> = action
-                    .arguments
-                    .iter()
-                    .map(|value| ("Argument".into(), value.clone()))
-                    .collect();
-                for binding in &action.initialization {
-                    let label = if binding.owner == "." {
-                        binding.declaration.clone()
-                    } else {
-                        format!("{} {}", binding.owner, binding.declaration)
-                    };
-                    arguments.push((label, binding.value.clone()));
-                }
+                let (initialized_type, arguments) = match (action.verb, action.arguments.as_slice())
+                {
+                    (Verb::CreateNode, [kind]) if !action.initialization.is_empty() => {
+                        let fields = action
+                            .initialization
+                            .iter()
+                            .map(|binding| {
+                                let label = if binding.owner == "." {
+                                    binding.declaration.clone()
+                                } else {
+                                    format!("{} {}", binding.owner, binding.declaration)
+                                };
+                                (label, binding.value.clone())
+                            })
+                            .collect();
+                        (Some(kind.clone()), fields)
+                    }
+                    _ => (
+                        None,
+                        action
+                            .arguments
+                            .iter()
+                            .map(|value| ("Argument".into(), value.clone()))
+                            .collect(),
+                    ),
+                };
                 PlanStep {
                     summary: action.summary(target, &reviewed.path),
                     details,
+                    initialized_type,
                     replaces_contents: matches!(action.verb, Verb::SetContents),
                     arguments,
                 }

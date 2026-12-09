@@ -97,6 +97,7 @@ impl AgentPlan {
                 .map(|summary| PlanStep {
                     summary,
                     details: Vec::new(),
+                    initialized_type: None,
                     replaces_contents: false,
                     arguments: Vec::new(),
                 })

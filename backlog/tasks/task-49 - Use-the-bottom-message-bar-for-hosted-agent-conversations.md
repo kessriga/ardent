@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 08:37'
+updated_date: '2026-12-09 09:21'
 labels: []
 dependencies: []
 references:
@@ -68,6 +68,9 @@ paging, and whole-plan approval.
 
 Show argument values as outline entries, fold multiline arguments independently, and keep internal creation scope tokens
 out of the review.
+
+Keep a creation argument and its initialization fields together in a selectable fold. Check the parameter example and
+nested multiline fields.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -104,4 +107,8 @@ Plan review uses the outline property marker for scalar fields and shows each mu
 factorial browser check verified the parameter fields, the hidden scope token, independent argument folding and the code
 alignment. Rejection preserved the file, and the approved function compiled and passed the factorial checks. The final
 just check-fast passed 537 tests, and all 16 OpenSpec items passed strict validation.
+
+Creation arguments now own their initialization fields in the plan outline. In the packaged terminal, the rust.parameter
+row independently revealed and hid its name and declared type while the target and action stayed visible. The final just
+check-fast passed 537 tests, and all 16 OpenSpec items passed strict validation.
 <!-- SECTION:NOTES:END -->

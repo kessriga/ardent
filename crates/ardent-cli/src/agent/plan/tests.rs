@@ -81,6 +81,7 @@ fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
             .details
             .contains(&"Uses the result of step 1".into())
     );
+    assert_eq!(steps[1].initialized_type.as_deref(), Some("rust.parameter"));
     assert_eq!(steps[3].arguments, [("Argument".into(), body.into())]);
     assert!(
         steps[1]

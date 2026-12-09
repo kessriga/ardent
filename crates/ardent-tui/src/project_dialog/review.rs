@@ -11,13 +11,32 @@ use crate::render::{self, PROPERTY_MARKER, Paging};
 pub struct PlanStep {
     pub summary: String,
     pub details: Vec<String>,
+    /// When present, the argument rows initialize this child type.
+    pub initialized_type: Option<String>,
     pub replaces_contents: bool,
     /// Field labels paired with the original values in execution order.
     pub arguments: Vec<(String, String)>,
 }
 
-// The step header precedes its argument headers in outline order.
-type Node = (usize, Option<usize>);
+// Variant order matches the order of the visible headers.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Step,
+    Initializer,
+    Value(usize),
+}
+
+type Node = (usize, Part);
+
+impl PlanStep {
+    fn parent(&self, part: Part) -> Option<Part> {
+        match part {
+            Part::Step => None,
+            Part::Value(_) if self.initialized_type.is_some() => Some(Part::Initializer),
+            _ => Some(Part::Step),
+        }
+    }
+}
 
 pub(super) struct PlanOutline {
     steps: Vec<PlanStep>,
@@ -95,15 +114,18 @@ impl PlanOutline {
                     && value.len() <= 240
                     && preview_lines(value).len() <= 4
                 {
-                    open.insert((index, None));
-                    open.insert((index, Some(i)));
+                    open.insert((index, Part::Step));
+                    if step.initialized_type.is_some() {
+                        open.insert((index, Part::Initializer));
+                    }
+                    open.insert((index, Part::Value(i)));
                 }
             }
         }
         Self {
             steps,
             open,
-            selected: (0, None),
+            selected: (0, Part::Step),
         }
     }
 
@@ -112,6 +134,9 @@ impl PlanOutline {
         for step in &self.steps {
             lines.push(step.summary.clone());
             lines.extend(step.details.iter().cloned());
+            if let Some(kind) = &step.initialized_type {
+                lines.push(format!("Argument: {kind:?}"));
+            }
             lines.extend(
                 step.arguments
                     .iter()
@@ -134,7 +159,7 @@ impl PlanOutline {
     fn rows(&self, width: usize) -> Rows {
         let mut rows = Rows::default();
         for (index, step) in self.steps.iter().enumerate() {
-            let node = (index, None);
+            let node = (index, Part::Step);
             let mut label = format!(
                 "{} {} {}",
                 self.marker(node),
@@ -152,8 +177,19 @@ impl PlanOutline {
                 continue;
             }
             rows.header(node, &label, width);
-            for (i, (label, value)) in step.arguments.iter().enumerate() {
-                self.argument_rows(&mut rows, (index, Some(i)), label, value, width);
+            let fields_visible = if let Some(kind) = &step.initialized_type {
+                let group = (index, Part::Initializer);
+                let header = format!("  {} Argument: {kind:?}", self.marker(group));
+                rows.headers.push((group, rows.lines.len()));
+                rows.text("", &header, width);
+                self.open.contains(&group)
+            } else {
+                true
+            };
+            if fields_visible {
+                for (i, (label, value)) in step.arguments.iter().enumerate() {
+                    self.argument_rows(&mut rows, (index, Part::Value(i)), label, value, width);
+                }
             }
             for detail in &step.details {
                 rows.text("    ", detail, width);
@@ -166,9 +202,15 @@ impl PlanOutline {
     }
 
     fn argument_rows(&self, rows: &mut Rows, node: Node, label: &str, value: &str, width: usize) {
-        if !self.steps[node.0].replaces_contents && !value.contains('\n') {
+        let step = &self.steps[node.0];
+        let indent = if step.initialized_type.is_some() {
+            "    "
+        } else {
+            "  "
+        };
+        if !step.replaces_contents && !value.contains('\n') {
             rows.text(
-                "    ",
+                &format!("{indent}  "),
                 &format!("{PROPERTY_MARKER} {label}: {value:?}"),
                 width,
             );
@@ -176,7 +218,7 @@ impl PlanOutline {
         }
         let lines = preview_lines(value);
         let header = format!(
-            "  {} {} {}",
+            "{indent}{} {} {}",
             self.marker(node),
             review_text(label),
             line_count(lines.len())
@@ -242,19 +284,18 @@ impl PlanOutline {
             Action::Next => destination = (index + 1).min(rows.headers.len() - 1),
             Action::Previous => destination = index.saturating_sub(1),
             Action::Fold => {
-                if !self.open.remove(&self.selected) && self.selected.1.is_some() {
-                    destination = rows
-                        .headers
-                        .partition_point(|(node, _)| node.0 < self.selected.0);
+                if !self.open.remove(&self.selected)
+                    && let Some(part) = self.steps[self.selected.0].parent(self.selected.1)
+                {
+                    let parent = (self.selected.0, part);
+                    destination = rows.headers.partition_point(|(node, _)| *node < parent);
                 }
             }
             Action::Unfold => {
                 if !self.open.insert(self.selected)
-                    && self.selected.1.is_none()
-                    && rows
-                        .headers
-                        .get(index + 1)
-                        .is_some_and(|(node, _)| node.0 == self.selected.0)
+                    && let Some(((step, part), _)) = rows.headers.get(index + 1)
+                    && *step == self.selected.0
+                    && self.steps[*step].parent(*part) == Some(self.selected.1)
                 {
                     destination = index + 1;
                 }
@@ -295,13 +336,14 @@ mod tests {
         let value = "\n\tfirst\n\n\t  second\n";
         let mut outline = PlanOutline::new(vec![PlanStep {
             summary: "Create item".into(),
+            initialized_type: Some("example.item".into()),
             replaces_contents: false,
             arguments: vec![
                 ("name".into(), "example".into()),
                 ("description".into(), value.into()),
                 ("notes".into(), "a\nb".into()),
             ],
-            details: vec![],
+            details: vec!["Action: create-node".into()],
         }]);
         let original = outline.transcript();
         assert!(original.contains(value));
@@ -310,11 +352,22 @@ mod tests {
         assert!(rows.iter().any(|r| r.contains("⚬ name: \"example\"")));
         assert!(rows.windows(3).any(|r| r == ["first", "", "  second"]));
         let mut scroll = 0;
-        outline.navigate(Action::Next, &paging, &mut scroll);
+        outline.navigate(Action::Unfold, &paging, &mut scroll);
+        outline.navigate(Action::Unfold, &paging, &mut scroll);
         outline.navigate(Action::Fold, &paging, &mut scroll);
         let rows = outline.rows(40).lines.join("\n");
         assert!(rows.contains("›▸ description (3 lines)") && !rows.contains("second"));
         assert!(rows.contains("▾ notes (2 lines)\na\nb"));
+        outline.navigate(Action::Fold, &paging, &mut scroll);
+        outline.navigate(Action::Fold, &paging, &mut scroll);
+        let rows = outline.rows(40).lines.join("\n");
+        assert!(
+            rows.contains("›▸ Argument: \"example.item\"") && rows.contains("Action: create-node")
+        );
+        assert!(!rows.contains("description") && !rows.contains("notes"));
+        outline.navigate(Action::Unfold, &paging, &mut scroll);
+        let rows = outline.rows(40).lines.join("\n");
+        assert!(rows.contains("▸ description") && rows.contains("▾ notes"));
         assert_eq!(outline.transcript(), original);
     }
 }
