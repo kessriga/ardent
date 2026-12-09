@@ -1,10 +1,11 @@
 ---
 id: TASK-50
 title: Outline YAML files with a bundled format plugin
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 15:41'
+updated_date: '2026-12-09 15:59'
 labels: []
 dependencies: []
 references:
@@ -16,6 +17,7 @@ references:
   - openspec/specs/node-tags/spec.md
   - openspec/specs/computed-node-properties/spec.md
   - openspec/specs/outline-browser/spec.md
+  - openspec/changes/task-50-yaml-format
 type: feature
 ordinal: 50000
 ---
@@ -71,6 +73,7 @@ and individual plugin names so readers can configure each provider.
 - [ ] #13 A test opens the YAML example in examples/ and checks both rows: tagged `item.1: api` and untagged `item.2`.
 - [ ] #14 An alias is a leaf at its source location, including when it refers to an enclosing collection.
 - [ ] #15 Selecting `api: *base` previews that line. The fields of `defaults: &base` appear only under `defaults`.
+- [ ] #16 One document sits under the file root even with ---. Multiple documents use document.1, document.2, and so on.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -82,3 +85,10 @@ and individual plugin names so readers can configure each provider.
 - [ ] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Follow the linked OpenSpec checklist. Build and package the YAML guest, add the shared list and label declarations,
+extend CEL inputs, update catalog and settings grouping, then verify the checked-in example and run the project gates.
+<!-- SECTION:PLAN:END -->

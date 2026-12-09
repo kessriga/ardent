@@ -1,0 +1,38 @@
+# Proposal
+
+## Why
+
+TASK-50 lets readers browse YAML by key, select an individual sequence item and inspect its source. Projects need a way
+to identify collapsed items such as services by a meaningful field while keeping node paths predictable.
+
+## What Changes
+
+- Bundle a YAML format plugin for `.yaml` and `.yml`. Outline mappings, sequences and documents in source order. An
+  alias has its own source location.
+- Let a tag supply the presentation label of a node. Ship reusable list-position and child-summary tags. Projects
+  explicitly assign their own domain tags, including the example `#service`.
+- Give CEL formulas an ordered list of direct children. Keep positional lookup separate from lookup by a child's
+  intrinsic name.
+- Show namespaces as written in the tag browser and individual providers in settings. Markdown list items adopt the same
+  list presentation, including `item.1` for a singleton.
+
+## Capabilities
+
+### New Capabilities
+
+- `yaml-format` defines YAML file recognition, source ranges, scalar content, list items, aliases and document
+  boundaries.
+
+### Modified Capabilities
+
+- `node-tags` defines the shared presentation property and the utility tag declarations.
+- `computed-node-properties` defines direct-child inputs and tag-supplied computations.
+- `outline-browser` defines label precedence, fallback, namespace groups and provider settings.
+- `markdown-format` applies the list-item mixin to plain items and checkboxes.
+- `hosted-agent` updates the catalog group named in the existing project-tag creation scenario.
+
+## Impact
+
+The change reaches guest packaging, the core declaration model, the CLI's plugin catalog and computed-property inputs,
+and the TUI's tag browser. The example project exercises the packaged plugin and explicit tag assignment together. YAML
+rewriting, automatic domain tag assignment and alias expansion are outside TASK-50.

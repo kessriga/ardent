@@ -1,0 +1,61 @@
+# Tasks
+
+## 1. YAML scanner and package
+
+- [ ] 1.1 Add the YAML grammar and format guest to the guest workspace. Verify that the component builds for the
+      existing WASI target and advertises both file extensions through the scanner interface.
+- [ ] 1.2 Emit source ranges, labels and scalar content for mapping entries and sequence items. Add fixtures covering
+      nested and root sequences, repeated scalars, block and flow forms, quoted keys, empty scalar values and multiline
+      content. Verify the resulting node paths and selected source slices.
+- [ ] 1.3 Handle aliases and document boundaries. Test a recursive alias, an empty file, a marked single document and
+      adding or removing a second document. Check both the resulting paths and the source preview.
+- [ ] 1.4 Rebuild the release package following `guests/README.md`. Register it with CLI release discovery, installer
+      and update handling. Extend recipe and CLI integration coverage to check install, enable, sync and browse on a
+      fresh project and update on an existing one.
+
+## 2. Shared declarations and list positions
+
+- [ ] 2.1 Declare `system.node.label` and load the shared utility mixins through tag resolution. Test both release
+      formats enabled together and individually. Check that each utility property has one qualified owner and that a
+      project's `#service` composes both mixins.
+- [ ] 2.2 Supply list indexes to the inherited declarations on YAML items, Markdown items and checkboxes. Test mixed
+      items, a singleton, a nested list, folding and reorder. Assert the integer index, presented text, node path and
+      existing checkbox state.
+- [ ] 2.3 Document the intrinsic name, ordinary label and presentation template in the README. Check the example for
+      `$name.$index` against the singleton browser fixture.
+
+## 3. CEL and label presentation
+
+- [ ] 3.1 Extend the CEL input analyzer, bindings and serializer with ordered direct children, intrinsic names and
+      resolved scalar inputs. Rebuild the embedded evaluator. Test indexing after a deletion, out-of-range diagnostics
+      and existing descendant formulas under the input and fuel limits.
+- [ ] 3.2 Evaluate inherited formulas and string templates on the receiving node. Test changing the configured key,
+      moving it beneath another mapping, missing and duplicate matches, collections and cycles. Check the fallback and
+      diagnostic as well as an independent successful formula.
+- [ ] 3.3 Render resolved labels and preserve exact-path name precedence. Test a legacy `$label` template, clearing the
+      effective presentation and removing the tag. Verify that selection, references, source ranges and fingerprints
+      remain intact after presentation-only changes.
+
+## 4. Catalog and settings
+
+- [ ] 4.1 Group catalog rows by literal namespace. Update TUI and agent scenarios for the lowercase `project` group and
+      two packages in `markdown`. Verify fold, sort, create, inspect, rename and return navigation using the original
+      full IDs.
+- [ ] 4.2 Provide the settings provider list with `system` and separate plugin names. Verify that selecting
+      `markdown-task` targets its settings even though it shares a namespace with `markdown`. Update the README
+      walkthrough to match both lists.
+
+## 5. Example and integration
+
+- [ ] 5.1 Add a tracked YAML example, project tag declaration and saved explicit assignment under `examples/`. Test
+      opening the real example with the release components. Assert the tagged `item.1: api`, untagged `item.2`, scalar
+      preview and saved assignment after reopening.
+- [ ] 5.2 Document and test the sequence paths before and after insertion or reorder and the single-to-multiple-document
+      transition. Verify that the documented source file, paths and rendered labels match the fixtures.
+- [ ] 5.3 Use `just check-fast` during implementation and review. Format changed documentation with `just fmt-md`, read
+      the Backlog task through the CLI and validate the specs with `openspec validate --all --strict`. Record the
+      maintainer's final `just check` result once review is complete and the gate passes.
+
+## Workflow follow-up
+
+- Archive the change with the implementation and update TASK-50 in the same PR after final verification.
