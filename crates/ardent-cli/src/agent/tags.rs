@@ -3,6 +3,7 @@ use std::io;
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::project_tags::{TagDraft, TagHost};
+use ardent_tui::PlanStep;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -92,16 +93,19 @@ pub(super) struct Reviewed {
 }
 
 impl Reviewed {
-    pub(super) fn description(&self) -> String {
-        let draft = &self.draft;
-        let mut description = format!(
-            "Create project tag #{} with type #{}",
-            draft.name, draft.type_tag
-        );
-        for (field, value) in &draft.fields {
-            description.push_str(&format!(" {field} = {value:?}"));
+    pub(super) fn step(&self, reason: String) -> PlanStep {
+        PlanStep {
+            summary: format!("Create project tag #{}", self.draft.name),
+            reason,
+            details: vec![
+                format!("target: #{}", self.draft.name),
+                "action: create-tag".into(),
+                format!("type: #{}", self.draft.type_tag),
+            ],
+            initialized_type: None,
+            replaces_contents: false,
+            arguments: self.draft.fields.clone().into_iter().collect(),
         }
-        description
     }
 
     pub(super) fn execute(
@@ -124,8 +128,9 @@ mod tests {
     use std::fs;
 
     fn proposal(input: Value) -> io::Result<Creation> {
-        let response: Response = serde_json::from_value(json!({"reply":{"create_tag":input}}))?;
-        let Proposal::CreateTag { create_tag } = response.reply else {
+        let response: Response =
+            serde_json::from_value(json!({"reply":{"create_tag":input,"reason":"User request"}}))?;
+        let Proposal::CreateTag { create_tag, .. } = response.reply else {
             return Err(io::Error::other("expected a tag proposal"));
         };
         Ok(create_tag)
@@ -155,7 +160,12 @@ mod tests {
         );
         let default = json!({"name":"later","type":null,"fields":[]});
         let cancelled = check(default.clone())?.review()?;
-        assert!(cancelled.description().contains("type #system.tag"));
+        let step = cancelled.step("User request".into());
+        assert_eq!(
+            step.details,
+            ["target: #later", "action: create-tag", "type: #system.tag"]
+        );
+        assert_eq!(step.reason, "User request");
         drop(cancelled);
         let missing = json!({"name":"bug","type":"issue","fields":[]});
         let preview = check(missing.clone())?.response()?;
@@ -163,7 +173,12 @@ mod tests {
         assert!(check(missing)?.review().is_err());
         let complete = json!({"name":"bug","type":"issue","fields":[{"declaration":"issue.severity","value":"3"}]});
         let approve = || check(complete.clone())?.review();
-        assert!(approve()?.description().contains(r#"issue.severity = "3""#));
+        assert!(
+            approve()?
+                .step("User request".into())
+                .arguments
+                .contains(&("issue.severity".into(), "3".into()))
+        );
         assert!(approve()?.execute(&project, &|| false).is_err());
         assert_eq!(fs::read_to_string(&config)?, before);
         let replay = approve()?;

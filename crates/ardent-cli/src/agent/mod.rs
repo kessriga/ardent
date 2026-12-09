@@ -12,7 +12,9 @@ use ardent_core::actions::{
 };
 use ardent_core::project_tags::TagHost;
 use ardent_core::tags::ActionVerb;
-use ardent_tui::{AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent, TAG_CATALOG};
+use ardent_tui::{
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, HostedAgent, Speaker, TAG_CATALOG,
+};
 use serde_json::{Value, json};
 
 use crate::sync::{Project, SourceSnapshots, actions};
@@ -27,9 +29,26 @@ struct Response {
 #[derive(serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Proposal {
+    Answer {
+        answer: String,
+    },
     Plan(Plan),
-    CreateTag { create_tag: tags::Creation },
-    Clarify { question: String },
+    CreateTag {
+        create_tag: tags::Creation,
+        #[serde(deserialize_with = "read_reason")]
+        reason: String,
+    },
+    Clarify {
+        question: String,
+    },
+}
+
+fn read_reason<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let reason = <String as serde::Deserialize>::deserialize(input)?;
+    if reason.trim().is_empty() {
+        return Err(serde::de::Error::custom("Plan steps require a reason"));
+    }
+    Ok(reason)
 }
 
 impl HostedAgent for Project {
@@ -67,6 +86,11 @@ impl HostedAgent for Project {
         }
         let prompt = json!({
             "request": request.prompt,
+            "history": request.history.iter().map(|turn| json!({
+                "speaker": match turn.speaker { Speaker::Reader => "You", Speaker::Agent => "Agent" },
+                "target": turn.target,
+                "text": turn.text
+            })).collect::<Vec<_>>(),
             "clarifications": request.clarifications,
             "selected_file": request.file,
             "selected_node": request.node_path,
@@ -83,11 +107,17 @@ impl HostedAgent for Project {
         let response = codex::plan(&root, &prompt.to_string(), &mut tools)?;
         let response: Response = serde_json::from_str(&response).map_err(io::Error::other)?;
         let plan = match response.reply {
+            Proposal::Answer { answer } => {
+                if answer.trim().is_empty() {
+                    return Err(io::Error::other("Codex returned an empty answer"));
+                }
+                return Ok(AgentReply::Answer(answer));
+            }
             Proposal::Plan(plan) => plan,
-            Proposal::CreateTag { create_tag } => {
+            Proposal::CreateTag { create_tag, reason } => {
                 let reviewed = tools.check_tag(create_tag)?.review()?;
                 let project = self.clone();
-                let plan = AgentPlan::new(vec![reviewed.description()], move |feedback| {
+                let plan = AgentPlan::reviewed(vec![reviewed.step(reason)], move |feedback| {
                     let name = reviewed.execute(&project, &|| feedback.active())?;
                     feedback.report(format!("Created project tag #{name}"), None);
                     Ok(())
@@ -107,7 +137,7 @@ impl HostedAgent for Project {
         let reviewed = plan.review(self, &mut tools.revisions, &active)?;
         let revisions = tools.revisions;
         let project = self.clone();
-        AgentPlan::new(reviewed.descriptions(), move |feedback| {
+        AgentPlan::reviewed(reviewed.review_steps(), move |feedback| {
             reviewed.execute(
                 &project,
                 revisions,
@@ -334,11 +364,11 @@ impl codex::Tools for ProjectTools<'_> {
                     initialization: call.initialization,
                     scope: call.scope,
                 };
-                let preview = self.project.preview_action_at(
+                let preview = self.project.preview_agent_action(
                     &call.node_path,
-                    Some(&call.revision),
-                    &request,
-                    Some(&|| self.feedback.active()),
+                    &call.revision,
+                    request,
+                    &|| self.feedback.active(),
                 )?;
                 observe(&mut self.revisions, &file, &call.revision)?;
                 Ok(serde_json::to_value(preview)?)
@@ -352,5 +382,43 @@ impl codex::Tools for ProjectTools<'_> {
     }
     fn cancelled(&self) -> bool {
         !self.feedback.active()
+    }
+}
+
+#[cfg(test)]
+mod conversation_tests {
+    use super::*;
+
+    #[test]
+    fn replies_decode_as_one_kind_only() -> io::Result<()> {
+        let decode = |reply| serde_json::from_value::<Response>(json!({"reply":reply}));
+        assert!(matches!(
+            decode(json!({"answer":"yes"}))?.reply,
+            Proposal::Answer { .. }
+        ));
+        assert!(matches!(
+            decode(json!({"question":"Which node?"}))?.reply,
+            Proposal::Clarify { .. }
+        ));
+        assert!(matches!(
+            decode(json!({"steps":[]}))?.reply,
+            Proposal::Plan(_)
+        ));
+        assert!(matches!(
+            decode(json!({"reason":"User request","create_tag":{"name":"flag","type":null,"fields":[]}}))?.reply,
+            Proposal::CreateTag { .. }
+        ));
+        for malformed in [
+            json!({"create_tag":{"name":"flag"}}),
+            json!({"reason":"  ", "create_tag":{"name":"flag"}}),
+            json!({"steps":[{"target":{"step":1},"verb":"delete-node","arguments":[]}]}),
+            json!({"steps":[{"reason":"\n","target":{"step":1},"verb":"delete-node","arguments":[]}]}),
+            json!({"answer":3}),
+            json!({"answer":"yes","steps":[]}),
+            json!({}),
+        ] {
+            assert!(decode(malformed).is_err());
+        }
+        Ok(())
     }
 }

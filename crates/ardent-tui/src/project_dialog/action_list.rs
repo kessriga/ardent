@@ -9,7 +9,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Text;
 use ratatui::widgets::Paragraph;
 
-use super::display::{self, review_text};
+use super::display::review_text;
 use crate::render::{self, Paging};
 
 pub(super) struct ActionList {
@@ -337,7 +337,7 @@ impl ActionList {
         if self.entries.is_empty() {
             let text = "No source actions available on this node.";
             let (lines, paging) =
-                display::wrapped_page(text, usize::from(area.width), height, scroll);
+                render::wrapped_page(text, usize::from(area.width), height, scroll);
             frame.render_widget(Paragraph::new(lines), area);
             return paging;
         }
@@ -380,7 +380,7 @@ impl ActionList {
                     None if row.expanded == Some(false) => {
                         return Text::from(render::ellipsize(&label, width));
                     }
-                    None => display::wrapped_page(&label, width, height, offset),
+                    None => render::wrapped_page(&label, width, height, offset),
                 };
                 if index == selected {
                     selected_page = paging;
@@ -649,7 +649,7 @@ mod tests {
         let mut list = ActionList::from_offers(target, actions);
         list.navigate(Action::Unfold);
         let rows = view(&list, 50, 5, 0).0;
-        assert!(rows.contains("▾ @set-contents"));
+        assert!(rows.contains("▾ @set-content"));
         assert!(rows.contains("▸ value"));
         assert!(rows.contains("⚬ editor: multiline"));
         list.navigate(Action::Next);

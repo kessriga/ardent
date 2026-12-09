@@ -217,7 +217,9 @@ property until it has a value. An empty row does not create a value in the sourc
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
 unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
 your keymap, including the group controls. Esc goes back one level and `q` closes the list. Press `e` on a writable
-value to edit it. When hints are on, the footer shows the editing controls.
+value to edit it. Press `v` on `content` or a multiline value to open its read-only viewer. Text starts at the left edge
+and nested lines keep their relative indentation. Scroll with `j` and `k` or Page Down and Page Up. Esc returns to the
+same property. When hints are on, the footer shows the editing controls.
 
 On a Rust function, read its written visibility in the `#rust.fn` group. Unfold `type: #rust.fn` to see the same
 definition that `t` opens. Its values, declarations, children and action grants belong to `#rust.fn` wherever you unfold
@@ -340,11 +342,19 @@ which children you can create on a particular node, inspect the `child-type` arg
 come from explicit child-type grants in the format plugin or the project’s tags. A structural leaf still shows
 `@create-node` in its properties. If it has no child-type grants, the selector is empty and creation cannot run.
 
-Structural nodes also inherit an optional String property, `system.node.content`. For example, a Markdown paragraph and
-a Rust documentation comment both expose their written text as `content`. A Rust function or Markdown list leaves
-`content` unset. Inspecting the declaration with `p` shows the shared `system.node.content` setting. An existing
-`show-when-empty` override on a former format-local `text` property still applies on that type. To set the shared
-default, set `property-overrides.content` under the `system.node` entry in `tag-extensions`.
+The `content` property shows the text the format extracts. For a Markdown checkbox written as `- [x] Done`, that is
+`Done`. For a Rust function body, it is the code between the braces. When the format supplies no value, Ardent uses the
+Source passage. For example, a Rust parameter shows its declaration, a list shows its items, and a file shows the whole
+file. The property viewer shows single-line content directly and multiline content as `content: (N lines)`. Press `v` on
+either to open **View content**.
+
+Select `source-range` to see where the node appears in the file. The offsets count bytes from zero and exclude the end.
+Press `v` on that row to read the exact passage, including markers, braces and original indentation. This also works for
+a single line. Project-only nodes have no source range.
+
+Inspect the shared `system.node.content` declaration with `p`. An existing `show-when-empty` override on a former
+format-local `text` property still applies on that type. To set the shared default, set `property-overrides.content`
+under the `system.node` entry in `tag-extensions`.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it
@@ -650,7 +660,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `A` | Browse the source actions available on this node. |
-| Outline node | `g` | Ask the agent about this node or return to a pending request. |
+| Outline node | `:` | Type a question about this node in the bottom message bar. |
+| Outline node | `G` | Open or resume the Ask agent modal. |
 | Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |
 | Property viewer or inline property | `a` | Append an item to the selected or enclosing writable list. |
 | Property viewer, writable list item | `e` / `d` | Edit or remove this item. |
@@ -730,7 +741,7 @@ placement. Deadlines, tags, restrictions and references stay with their nodes wh
 or preview expires if the move exchanges numbered paths with different saved entries or incoming references, even when
 the source bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
-The CLI also accepts the earlier verbs `create`, `delete` and `edit-contents` in existing scripts.
+The CLI also accepts the earlier verbs `create`, `delete`, `set-contents` and `edit-contents` in existing scripts.
 
 The list includes `create-node rust.fn <name>` alongside the other child types permitted at this location. Listing reads
 the current source and tag assignments without updating project structures or views. A successful run prints the new
@@ -768,10 +779,11 @@ choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to previ
 select the new unchecked item. Press `A`, unfold `@set-property`, choose `checked`, and enter `true`. Press Enter to
 preview the new value and Enter again to apply it.
 
-### Ask an agent to edit the selection
+### Ask the agent about an outline node
 
-Install Codex CLI 0.173.0 on your path. In the outline select an inherent Rust impl, press `g` and enter “add a function
-called reset with return type u32 here.” On first use, complete Sign in with ChatGPT in the browser. Codex manages this
+Install Codex CLI on your path. Ardent checks that its app-server can run a read-only session with local commands and
+web search disabled. In the outline select an inherent Rust impl, press `:`, type “add a function called reset with
+return type u32 here” and press Enter. On first use, complete Sign in with ChatGPT in the browser. Codex manages this
 login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
 
 The agent sees the outline, including children supplied by tags. It can read complete project files, including callers
@@ -779,11 +791,23 @@ and tests without an outline. Git ignore rules, project exclusions and nested-pr
 reads of files with multiple hard links. It can send source read for the request to the signed-in model. Local shell
 commands are disabled.
 
+For a read-only question such as “What does this function return?”, the agent answers in the modal. To request an
+implementation, select a Rust file or inline module and ask “Implement a factorial function here.” The agent proposes
+the signature and body together. Each step explains its choices, such as how the return type represents overflow. Ardent
+places bare Rust body code on indented lines inside the function before you review it.
+
 When you submit the request, Ardent uses the latest observed revision of the selected node's file. If the node has
 disappeared, select a node and start a new request. If the agent asks a question, type your answer and press Enter.
 
-Press Tab to browse while the agent plans. Press `g` in the outline to return to the agent. Esc closes a text field,
-where `q` is ordinary text. During planning, `q` cancels the request.
+The question opens a modal labeled with its target, such as `Ask agent: notes.md#list.1`. Its input accepts follow-ups,
+including a literal colon. Page Up and Page Down scroll through the turns labeled **You** and **Agent**. Esc returns to
+the outline. A reply that arrives while you browse appears in the transcript, with a notice in the message bar. Press
+`G` to return to that exchange. To ask about another node, select it and submit a fresh question through `:`. The
+transcript marks the new target and keeps earlier turns until you close the browser. While editing a bar question, Tab
+opens the current conversation and keeps the draft and cursor for your return. If a request is pending, Enter leaves the
+draft in the bar and shows the pending target. During planning, `q` cancels the request. At a clarification, Esc keeps
+your answer for later and Ctrl+G cancels the request. After an edit finishes, `q` dismisses the outcome. Reopening the
+conversation lets you type a follow-up.
 
 The agent previews an action with its arguments. If the host requests a property, it returns the declaration and the
 node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
@@ -794,13 +818,19 @@ required properties. Review the proposed name, type and property values before a
 Project in the tag outline. The request creates the definition without assigning it to the selected node.
 
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
-files untouched. Read the steps in order: create `rust.fn reset` on the selected impl, then set `return-type` to `u32`
-on the new function. Use Page Down and Page Up to read a longer plan. If the terminal is too small to show both a step
-and the approval question, resize it before accepting. Press `y` to accept or `n`, `q` or Esc to dismiss. Ardent writes
-and syncs each approved step and rechecks that its target is eligible under the current project rules. Pressing `q`
-during execution returns to the outline while the edit finishes. Press `g` to see its outcome. The result is
-`fn reset() -> u32 {}`. A third step can use the second step’s result to set visibility on the same function. If a later
-step fails, the modal identifies the completed edits.
+files untouched. The review lists one numbered step per edit. As in the outline, `>` marks the selected row in the left
+margin. Every step starts folded. Press `l` to unfold a step. Use `j` and `k` to move between its `target`, `action`,
+`using`, `reason` and `argument` rows and the next step. A step that uses earlier results lists them in order, for
+example `⚬ using: step 1, step 2`. For a creation step, unfold the `argument` row to see the fields that initialize the
+new node. A function body or multiline argument shows its line count. Select it and press `v` to read it in the
+scrollable text viewer. You can also press `v` on any `reason` row. Esc returns to the selected row. If the terminal is
+too small to show both a step and the approval question, resize it before accepting. Press the acceptance key shown in
+the footer (normally `y`) to apply the whole plan, or Esc to dismiss. If you bind `y` to navigation, the footer shows a
+free function key for approval. Ardent writes and syncs each approved step and rechecks that its target is eligible
+under the current project rules. Pressing `q` during execution returns to the outline while the edit finishes. Press `G`
+to see its outcome. If a later step fails, the modal identifies the completed edits. In the reset example, the second
+step uses the function created by the first, producing `fn reset() -> u32 {}`. A third step can use that result to set
+visibility.
 
 For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
 executes that exact placement. A later step can use the move result to edit the same node at its new path.
@@ -887,7 +917,7 @@ statements at the left margin and indent nested blocks normally. Enter saves the
 the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set-property name`, `set-property declared-type` and `set-contents` actions for applicable nodes.
+agent sees the same `set-property name`, `set-property declared-type` and `set-content` actions for applicable nodes.
 
 ### Show progress beside a heading
 
@@ -988,7 +1018,9 @@ To bind a punctuation character, use the symbol you type, such as `?`. If your t
 If you previously bound `j` to `outline.next_sibling`, move that binding to `outline.next` to use visible-row movement.
 
 The [bundled keymap](crates/ardent-tui/default-keymap.yaml) lists every configurable browser action and its default
-keys. Copy the entries you want to change into your personal keymap. Use `[]` to leave an action unbound.
+keys. Copy the entries you want to change into your personal keymap. Use `[]` to leave an action unbound. If you already
+use `:` or `G` in the outline, your personal binding takes precedence over the new agent default. You can assign another
+key to `outline.compose_agent` or `outline.ask_agent`.
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in the message bar and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and

@@ -53,7 +53,12 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
         && keys.iter().all(|key| {
             matches!(
                 key.as_str(),
-                "set-contents" | "edit-contents" | "delete-node" | "delete" | "move-node"
+                "set-content"
+                    | "set-contents"
+                    | "edit-contents"
+                    | "delete-node"
+                    | "delete"
+                    | "move-node"
             ) || key.split_once(' ').is_some_and(|(verb, name)| {
                 matches!(verb, "set-property" | "set" | "create-node" | "create")
                     && name.contains('.')
@@ -71,6 +76,8 @@ pub const ROOT: &str = "system.root";
 pub const TAG: &str = "system.tag";
 /// Intrinsic type of an outline node without a more specific format type.
 pub const NODE: &str = "system.node";
+/// Byte offsets of the node in its source file.
+pub const SOURCE_RANGE: &str = "system.node.source-range";
 const PROPERTY: &str = "system.property";
 const ARGUMENT: &str = "system.argument";
 const ACTION: &str = "system.action";
@@ -758,7 +765,7 @@ impl TagDefinitions {
         ) {
             return true;
         }
-        if key == "system.node.content" {
+        if matches!(key, "system.node.content" | SOURCE_RANGE) {
             return self.is_format_type(type_tag, NODE);
         }
         let Some((owner, name)) = key.rsplit_once('.') else {

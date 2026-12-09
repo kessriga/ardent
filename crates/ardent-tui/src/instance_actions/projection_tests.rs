@@ -172,14 +172,14 @@ fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result
                 ..Default::default()
             },
             disabled: if disabled {
-                [(path.clone(), ["set-contents".into()].into())].into()
+                [(path.clone(), ["set-content".into()].into())].into()
             } else {
                 BTreeMap::new()
             },
         };
         let actions: Vec<_> = describe_instance(&doc, node, snapshot)
             .into_iter()
-            .filter(|row| row.key == "set-contents")
+            .filter(|row| row.key == "set-content")
             .collect();
         assert_eq!(actions.len(), 3);
         for (row, target) in actions
@@ -190,7 +190,7 @@ fn only_the_effective_contents_declaration_controls_the_instance() -> io::Result
             assert_eq!(grant.target, target);
             assert_eq!(grant.granted_by, [target]);
             let effective = target == "demo.derived";
-            assert_eq!(row.key, "set-contents");
+            assert_eq!(row.key, "set-content");
             assert_eq!(row.can_change_enabled, effective);
             assert_eq!(row.supported, effective);
             assert_eq!(row.enabled, effective && !disabled);

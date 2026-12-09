@@ -60,7 +60,7 @@ pub(crate) enum Action {
     /// Place the selected subtree immediately before or after a sibling node path.
     MoveNode { direction: String, sibling: String },
     /// Replace the selected node's editable contents.
-    #[command(alias = "edit-contents")]
+    #[command(name = "set-content", aliases = ["set-contents", "edit-contents"])]
     SetContents {
         #[arg(allow_hyphen_values = true)]
         value: String,

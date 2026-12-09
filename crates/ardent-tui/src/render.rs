@@ -21,7 +21,9 @@ use ratatui::buffer::CellWidth;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{
+    Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::editor::{Draft, PropertyCursor, PropertyList};
@@ -44,7 +46,26 @@ pub(super) struct ErrorPage {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let (area, status_paging) = status::draw(frame, browser);
+    let [screen, input] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(u16::from(browser.agent_draft_input().is_some())),
+    ])
+    .areas(frame.area());
+    let (area, status_paging) = status::draw(frame, screen, browser);
+    let paging = draw_layers(frame, area, input, browser, status_paging);
+    if let Some(viewer) = &browser.text_viewer {
+        return formula::draw_viewer(frame, area, viewer, &browser.keymap);
+    }
+    paging
+}
+
+fn draw_layers(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    input: Rect,
+    browser: &Browser,
+    status_paging: Option<Paging>,
+) -> Paging {
     let mut paging = draw_panes(frame, area, browser);
     if let Some(dialog) = browser.dialog.as_ref().filter(|dialog| !dialog.minimized) {
         let mut dialog_page = dialog.draw(frame, area, browser, dialog.scroll);
@@ -112,10 +133,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
             input.confirmation_scroll,
         );
     }
+    if let Some(draft) = browser.agent_draft_input() {
+        frame.render_widget(
+            Block::default().style(Style::new().bg(Color::DarkGray).fg(Color::White)),
+            input,
+        );
+        frame.render_widget(
+            crate::project_dialog::input_line(draft, ":", input.width),
+            input,
+        );
+        show_bar_cursor(frame, input);
+    }
     status_paging.unwrap_or(paging)
 }
 
-fn show_bar_cursor(frame: &mut Frame<'_>, area: Rect) {
+pub(crate) fn show_bar_cursor(frame: &mut Frame<'_>, area: Rect) {
     let buffer = frame.buffer_mut();
     if let Some(pos) = area
         .positions()
@@ -841,19 +873,22 @@ fn kind_color(kind: &str) -> Color {
     }
 }
 
+pub(super) const LIST_CURSOR: &str = "> ";
+
 pub(super) fn selected_list(
     frame: &mut Frame<'_>,
     area: Rect,
     items: impl Iterator<Item = impl Into<ListItem<'static>>>,
-    selected: usize,
+    selected: impl Into<Option<usize>>,
 ) {
     let list = List::new(items)
-        .highlight_symbol("> ")
+        .highlight_symbol(LIST_CURSOR)
+        .highlight_spacing(HighlightSpacing::Always)
         .highlight_style(Style::default().add_modifier(Modifier::BOLD));
     frame.render_stateful_widget(
         list,
         area,
-        &mut ListState::default().with_selected(Some(selected)),
+        &mut ListState::default().with_selected(selected.into()),
     );
 }
 
@@ -905,6 +940,15 @@ fn display(ch: char) -> char {
         c if c.is_control() => '�',
         c => c,
     }
+}
+
+pub(super) fn wrapped_page(
+    text: &str,
+    width: usize,
+    height: usize,
+    scroll: usize,
+) -> (Vec<Line<'static>>, Paging) {
+    source::indexed_page(&Default::default(), text, width, height, scroll)
 }
 
 pub(super) fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {

@@ -11,6 +11,7 @@ pub(super) struct RowActions {
     pub can_add_property: bool,
     pub can_delete_property: bool,
     pub can_edit_action: bool,
+    pub can_view_text: bool,
 }
 
 pub(super) fn draw(
@@ -38,6 +39,9 @@ pub(super) fn draw(
             (Action::ToggleGroup, "group"),
             (Action::ToggleGroups, "all groups"),
         ];
+        if row.can_view_text {
+            actions.insert(0, (Action::ViewText, "view"));
+        }
         if row.can_add_property {
             actions.push((Action::AddProperty, "add property"));
         }

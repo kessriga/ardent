@@ -840,8 +840,8 @@ A node's anchored `disabled-actions` list SHALL accept the action key `delete-no
 only that restriction. Existing entries that omit the key SHALL continue to use the inherited grant and the owning
 format's support.
 
-Ardent SHALL recognize stored `create TYPE`, `delete` and `edit-contents` restrictions as restrictions on
-`create-node TYPE`, `delete-node` and `set-contents` respectively.
+Ardent SHALL treat stored `create TYPE` and `delete` restrictions as `create-node TYPE` and `delete-node` restrictions.
+Stored `edit-contents` and `set-contents` restrictions SHALL both disable `set-content`.
 
 #### Scenario: Reopen a node with two restrictions
 
@@ -850,8 +850,8 @@ Ardent SHALL recognize stored `create TYPE`, `delete` and `edit-contents` restri
 
 #### Scenario: Honor an existing contents restriction
 
-- **WHEN** a node has a stored `disabled-actions` entry for `edit-contents`
-- **THEN** discovery omits `set-contents` and direct execution rejects it for that node
+- **WHEN** a node has a stored `disabled-actions` entry for `edit-contents` or `set-contents`
+- **THEN** discovery omits `set-content` and direct execution rejects it for that node
 
 ### Requirement: Declare a required tag application
 

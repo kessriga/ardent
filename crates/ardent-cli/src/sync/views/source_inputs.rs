@@ -1,7 +1,8 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ardent_core::outline::Node;
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::tags;
 use ardent_format::SourceRows;
@@ -9,6 +10,7 @@ use ardent_format::SourceRows;
 /// Source values shared with computed rules and stored views. Only the canonical rows are displayed.
 #[derive(Default)]
 pub(crate) struct SourceInputs {
+    pub(crate) fallback_content: BTreeSet<usize>,
     pub rows: Arc<NodeProperties>,
     pub declarations: Arc<BTreeMap<(usize, usize), String>>,
     pub members: Arc<BTreeMap<usize, Vec<String>>>,
@@ -17,6 +19,7 @@ pub(crate) struct SourceInputs {
 impl From<SourceRows> for SourceInputs {
     fn from(source: SourceRows) -> Self {
         Self {
+            fallback_content: BTreeSet::new(),
             rows: Arc::new(source.properties),
             declarations: Arc::new(source.declarations),
             members: Arc::new(source.members),
@@ -25,6 +28,52 @@ impl From<SourceRows> for SourceInputs {
 }
 
 impl SourceInputs {
+    pub(crate) fn include_source(&mut self, index: usize, node: &Node, bytes: &[u8]) {
+        let Some(range) = node
+            .source_range()
+            .filter(|r| bytes.get(r.clone()).is_some())
+        else {
+            return;
+        };
+        self.add_field(
+            index,
+            node,
+            tags::SOURCE_RANGE,
+            format!("{}..{}", range.start, range.end),
+        );
+        let supplied = self
+            .declarations
+            .range((index, 0)..=(index, usize::MAX))
+            .any(|(_, key)| key == "system.node.content");
+        if !supplied
+            && let Some(content) = ardent_tui::source_content(node, bytes)
+            && !content.is_empty()
+        {
+            self.add_field(index, node, "system.node.content", content.into_owned());
+            self.fallback_content.insert(index);
+        }
+    }
+
+    fn add_field(&mut self, index: usize, node: &Node, key: &str, value: String) {
+        let short = key.rsplit('.').next().unwrap_or(key);
+        let fields = Arc::make_mut(&mut self.rows).entry(index).or_default();
+        let declarations = Arc::make_mut(&mut self.declarations);
+        let mut name = short;
+        if let Some((row, field)) = fields.iter_mut().enumerate().find(|(_, p)| p.name == short) {
+            let id = declarations
+                .entry((index, row))
+                .or_insert_with(|| format!("{}.{short}", node.type_tag));
+            field.name.clone_from(id);
+            name = key;
+        }
+        declarations.insert((index, fields.len()), key.into());
+        fields.push(Property {
+            name: name.into(),
+            value,
+            inline: false,
+        });
+    }
+
     /// Supply the former short name only when the bundled type projects a value for node.content.
     pub(crate) fn legacy_text(&self, index: usize, type_tag: &str) -> Option<&str> {
         tags::former_text_property(type_tag)?;
@@ -35,6 +84,9 @@ impl SourceInputs {
                 .get(&index)
                 .is_some_and(|keys| keys.iter().any(|k| k.ends_with(".text")))
         {
+            return None;
+        }
+        if self.fallback_content.contains(&index) {
             return None;
         }
         let (&(_, row), _) = self
@@ -61,6 +113,36 @@ impl SourceInputs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_content_uses_source_and_supplied_content_keeps_its_value() {
+        use ardent_core::outline::Outline;
+        let bytes = "π - [x] Done".as_bytes();
+        let mut outline = Outline::build("markdown", "notes.md", bytes, &[]);
+        let node = &mut outline.nodes[0];
+        node.type_tag = "markdown.checkbox".into();
+        node.range = 3..bytes.len();
+        for supplied in [None, Some("Done"), Some("")] {
+            let mut inputs = SourceInputs::default();
+            if let Some(value) = supplied {
+                inputs.add_field(0, node, "system.node.content", value.into());
+            }
+            inputs.include_source(0, node, bytes);
+            let rows = inputs.for_view(0, &node.type_tag);
+            let value = |name| {
+                rows.iter()
+                    .find(|p| p.name == name)
+                    .map(|p| p.value.as_str())
+            };
+            assert_eq!(value("content"), Some(supplied.unwrap_or("- [x] Done")));
+            assert_eq!(value("source-range"), Some("3..13"));
+            assert_eq!(value("text"), supplied);
+        }
+        node.type_tag = tags::NODE.into();
+        let mut inputs = SourceInputs::default();
+        inputs.include_source(0, node, bytes);
+        assert!(inputs.rows.is_empty());
+    }
 
     #[test]
     fn old_readers_see_text_without_an_extra_display_row_or_a_shadowed_field() {

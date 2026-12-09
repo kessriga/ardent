@@ -204,7 +204,7 @@ pub(in crate::sync) fn commit(
         let plugin = plugin.take().ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
         let source_index = source_nodes().position(|n| n.path == outline.nodes[node].path);
-        let source = if source_index.is_some() {
+        let mut source = if source_index.is_some() {
             SourceInputs::from(
                 format
                     .source_values(&bytes, source_nodes().count())
@@ -213,6 +213,9 @@ pub(in crate::sync) fn commit(
         } else {
             SourceInputs::default()
         };
+        if let Some(i) = source_index {
+            source.include_source(i, &outline.nodes[node], &bytes);
+        }
         let properties = source_index
             .map(|i| source.for_view(i, &outline.nodes[node].type_tag))
             .unwrap_or_default();

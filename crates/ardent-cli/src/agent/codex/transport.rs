@@ -65,15 +65,12 @@ impl Server {
         let binary = external_program("codex", &search, project)?;
         let command = || server_command(&binary, &search, scratch.path(), &state);
         let startup = startup_config(command()?, || tools.cancelled())?;
-        if startup["appServerVersion"] != "0.173.0" {
-            return Err(io::Error::other(
-                "Ardent agent sessions require Codex CLI 0.173.0",
-            ));
-        }
-        if startup
+        let requirements = startup
             .pointer("/configRequirements/requirements")
-            .is_none_or(super::managed_tools_or_provider)
-        {
+            .ok_or_else(|| {
+                io::Error::other("Codex app-server did not report managed requirements at startup")
+            })?;
+        if super::managed_tools_or_provider(requirements) {
             return Err(io::Error::other(
                 "Managed Codex tools or providers conflict with project-tool isolation",
             ));
@@ -229,7 +226,7 @@ fn startup_config(mut command: Command, cancelled: impl Fn() -> bool) -> io::Res
             Ok(Some(status)) if status.success() => break,
             Ok(Some(_)) => {
                 return Err(io::Error::other(
-                    "Codex could not verify its startup configuration",
+                    "Codex app-server could not verify Ardent’s isolated settings with --print-startup-config",
                 ));
             }
             Ok(None) if !cancelled() && Instant::now() < deadline => {

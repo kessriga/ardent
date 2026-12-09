@@ -365,6 +365,7 @@ impl Browser {
                     action,
                     Some(
                         Action::ShowActions
+                            | Action::ComposeAgent
                             | Action::AskAgent
                             | Action::MoveSiblingUp
                             | Action::MoveSiblingDown

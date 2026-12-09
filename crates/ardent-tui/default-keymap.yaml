@@ -45,7 +45,8 @@ browser:
       create_child: o
       delete: d
       show_actions: A
-      ask_agent: g
+      ask_agent: G
+      compose_agent: ":"
       minimize_neighbor: m
       page_up: PageUp
       page_down: PageDown
@@ -62,6 +63,7 @@ browser:
       page_down: PageDown
       minimize_neighbor: m
     properties:
+      view_text: v
       unset_value: x
       append_list_item: a
       add_property: o

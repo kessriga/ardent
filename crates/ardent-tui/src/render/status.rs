@@ -11,8 +11,11 @@ use super::{Paging, description_page, page, wrapped};
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Screen};
 
-pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Paging>) {
-    let screen = frame.area();
+pub(super) fn draw(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    browser: &Browser,
+) -> (Rect, Option<Paging>) {
     let pending = browser.pending_action.as_ref().and_then(|op| op.status());
     let problem = problem(browser);
     if screen.is_empty()
@@ -48,28 +51,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
         let (panes, paging) = creation_help(frame, screen, &help, draft.status_scroll);
         return (panes, (browser.focus == Focus::Outline).then_some(paging));
     }
-    let ready = browser
-        .dialog
-        .iter()
-        .chain(&browser.background_dialog)
-        .find_map(|dialog| dialog.ready_command())
-        .map(|command| {
-            let keys = browser.keymap.keys(Context::Outline, command);
-            format!("Agent request ready. Press {keys} in the outline to review.")
-        });
+    let composing = browser.agent_draft_input().is_some();
+    let notice = browser.agent_notice();
     let text = problem
         .as_ref()
         .map(|(text, _, _)| text.as_ref())
         .or(activity)
         .or_else(|| browser.confirmation.as_ref().map(|(text, _)| text.as_str()))
-        .or(ready.as_deref())
+        .or(notice.as_deref().filter(|_| !composing))
         .or(startup.as_deref());
     let diagnostics = || {
         browser
             .messages()
             .chain(browser.list.update_notice.as_deref())
     };
-    let include_diagnostics = explorer || text.is_none();
+    let include_diagnostics = explorer || composing || text.is_none();
     let mode = editor
         .and_then(|draft| draft.mode_label())
         .filter(|mode| problem.is_some() && usize::from(screen.width) > mode.len() + 1);
@@ -77,11 +73,19 @@ pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> (Rect, Option<Pa
     let width = usize::from(screen.width - mode_width);
     let limit = usize::from((screen.height / 3).max(1));
     let rows = || {
-        text.into_iter()
+        notice
+            .as_deref()
+            .filter(|_| composing)
+            .into_iter()
+            .chain(text)
             .chain(diagnostics().take_while(|_| include_diagnostics))
             .flat_map(|message| wrapped(message, width))
     };
-    let height = rows().take(limit).count().max(1) as u16;
+    let message_rows = rows().take(limit).count();
+    if message_rows == 0 && composing {
+        return (screen, None);
+    }
+    let height = message_rows.max(1) as u16;
     let [panes, bar] = Layout::vertical([
         Constraint::Min(u16::from(screen.height > 1)),
         Constraint::Length(height),

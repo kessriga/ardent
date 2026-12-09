@@ -1,7 +1,21 @@
+use super::review::{PlanOutline, PlanStep};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::sync::{Weak, mpsc};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Speaker {
+    Reader,
+    Agent,
+}
+
+#[derive(Clone)]
+pub struct ConversationTurn {
+    pub speaker: Speaker,
+    pub target: String,
+    pub text: String,
+}
 
 /// A prompt and the outline selection the reader was looking at when composing it.
 #[derive(Clone)]
@@ -11,6 +25,7 @@ pub struct AgentRequest {
     pub revision: String,
     pub prompt: String,
     pub observed_revisions: BTreeMap<String, String>,
+    pub history: Vec<ConversationTurn>,
     pub clarifications: Vec<(String, String)>,
 }
 
@@ -67,26 +82,50 @@ impl std::error::Error for CommittedAgentEdit {}
 
 /// Render the steps from the validated plan captured by the one-use execution callback.
 pub struct AgentPlan {
-    pub(super) steps: Vec<String>,
+    pub(super) outline: PlanOutline,
     pub(super) execute: Execute,
 }
 
 impl AgentPlan {
     pub fn new(
-        steps: Vec<String>,
+        steps: Vec<(String, String)>,
         execute: impl FnOnce(&AgentFeedback) -> io::Result<()> + Send + 'static,
     ) -> io::Result<Self> {
-        if steps.is_empty() || steps.iter().any(|step| step.trim().is_empty()) {
+        Self::reviewed(
+            steps
+                .into_iter()
+                .map(|(summary, reason)| PlanStep {
+                    summary,
+                    reason,
+                    details: Vec::new(),
+                    initialized_type: None,
+                    replaces_contents: false,
+                    arguments: Vec::new(),
+                })
+                .collect(),
+            execute,
+        )
+    }
+
+    pub fn reviewed(
+        steps: Vec<PlanStep>,
+        execute: impl FnOnce(&AgentFeedback) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Self> {
+        if steps.is_empty() || steps.iter().any(|step| step.summary.trim().is_empty()) {
             return Err(io::Error::other("The agent supplied an empty plan."));
         }
+        if steps.iter().any(|step| step.reason.trim().is_empty()) {
+            return Err(io::Error::other("Each plan step requires a reason."));
+        }
         Ok(Self {
-            steps,
+            outline: PlanOutline::new(steps),
             execute: Box::new(execute),
         })
     }
 }
 
 pub enum AgentReply {
+    Answer(String),
     Plan(AgentPlan),
     Clarify {
         question: String,

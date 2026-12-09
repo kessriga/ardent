@@ -2,18 +2,24 @@
 
 mod action_list;
 mod agent;
+mod conversation;
 mod display;
+mod review;
+pub(crate) use conversation::input_line;
 pub(crate) use display::review_text;
+pub use review::PlanStep;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::io;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use action_list::{ActionList, Invocation};
 pub use agent::{
-    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
+    HostedAgent, Speaker,
 };
 use ardent_core::actions::SourceActions;
 
@@ -22,6 +28,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
+use review::DecisionKeys;
 
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
 
@@ -33,6 +40,7 @@ struct Worker {
 
 enum Stage {
     Prompt,
+    Answer(String),
     Clarify {
         question: String,
         observed_revisions: std::collections::BTreeMap<String, String>,
@@ -60,9 +68,11 @@ pub(super) struct Dialog {
     stage: Stage,
     input: Arguments,
     log: Vec<String>,
+    transcript_rows: RefCell<display::TranscriptRows>,
     pub(super) scroll: usize,
     pub(super) error_scroll: usize,
     pub(super) minimized: bool,
+    unread: bool,
     worker: Option<Worker>,
     lifetime: Option<Arc<()>>,
 }
@@ -75,6 +85,12 @@ impl Dialog {
             _ => return None,
         };
         Some((message, self.error_scroll))
+    }
+
+    fn resume_prompt(&mut self) {
+        self.stage = Stage::Prompt;
+        self.log.clear();
+        self.scroll = usize::MAX;
     }
 
     fn reset_scroll(&mut self) {
@@ -90,7 +106,7 @@ impl Dialog {
     }
 
     pub(super) fn ready_command(&self) -> Option<Action> {
-        (self.minimized && self.worker.is_none()).then(|| self.command())
+        (self.minimized && self.unread).then(|| self.command())
     }
 
     fn new(kind: DialogKind, request: AgentRequest) -> Self {
@@ -98,14 +114,10 @@ impl Dialog {
             kind,
             request,
             stage: Stage::Prompt,
-            input: Arguments {
-                choices: Vec::new(),
-                values: vec![String::new()],
-                focus: 0,
-                caret: 0,
-                selected: false,
-            },
+            input: Arguments::text_field(),
+            unread: false,
             log: Vec::new(),
+            transcript_rows: RefCell::default(),
             scroll: 0,
             error_scroll: 0,
             minimized: false,
@@ -134,6 +146,9 @@ impl Dialog {
         self.log.push(status.into());
         self.stage = Stage::Waiting;
         self.reset_scroll();
+        if self.kind == DialogKind::Agent && writing {
+            self.scroll = usize::MAX;
+        }
         match thread::Builder::new()
             .name("outline-dialog".into())
             .spawn(move || {
@@ -201,42 +216,6 @@ impl Dialog {
             .then_some(page.document.action_revision.as_str())
     }
 
-    fn plan(&mut self, agent: Arc<dyn HostedAgent>, opened: Option<&OpenFile>) {
-        let answer = std::mem::take(&mut self.input.values[0]);
-        match &mut self.stage {
-            Stage::Prompt => {
-                let Some(revision) = self.target_revision(opened) else {
-                    self.stage = Stage::Failed("The target is no longer available. Select a node and submit a new request.".into());
-                    return;
-                };
-                self.request.revision = revision.to_owned();
-                self.request.prompt = answer;
-            }
-            Stage::Clarify {
-                question,
-                observed_revisions,
-            } => {
-                self.request.observed_revisions = std::mem::take(observed_revisions);
-                self.request.clarifications.push((question.clone(), answer))
-            }
-            _ => return,
-        }
-        self.input.caret = 0;
-        let request = self.request.clone();
-        self.work(false, "Preparing plan…", move |feedback| {
-            match agent.plan(request, feedback)? {
-                AgentReply::Plan(plan) => Ok(Stage::Review(plan)),
-                AgentReply::Clarify {
-                    question,
-                    observed_revisions,
-                } => Ok(Stage::Clarify {
-                    question,
-                    observed_revisions,
-                }),
-            }
-        });
-    }
-
     fn refresh(&mut self, actions: Actions, path: String) {
         self.work(true, "Retrying sync…", move |feedback| {
             let result = actions
@@ -272,7 +251,11 @@ impl Dialog {
         });
     }
 
-    fn poll(&mut self, selections: &mut Vec<String>) -> (bool, bool) {
+    fn poll(
+        &mut self,
+        selections: &mut Vec<String>,
+        history: &mut Vec<ConversationTurn>,
+    ) -> (bool, bool) {
         let Some(worker) = &self.worker else {
             return (false, false);
         };
@@ -296,6 +279,7 @@ impl Dialog {
             .result
             .join()
             .unwrap_or_else(|_| Err(io::Error::other("Project worker stopped")));
+        let reading_position = self.scroll;
         self.reset_scroll();
         self.stage = match result {
             Ok(next) => next,
@@ -309,6 +293,29 @@ impl Dialog {
                 }
             }
         };
+        self.unread = self.minimized;
+        if self.kind == DialogKind::Agent {
+            let text = match &self.stage {
+                Stage::Answer(answer) => Some(answer.clone()),
+                Stage::Clarify { question, .. } => Some(question.clone()),
+                Stage::Review(plan) => Some(plan.outline.transcript()),
+                _ => None,
+            };
+            if let Some(text) = text {
+                history.push(ConversationTurn {
+                    speaker: Speaker::Agent,
+                    target: self.request.node_path.clone(),
+                    text,
+                });
+            }
+            if worker.writing || matches!(self.stage, Stage::Answer(_) | Stage::Clarify { .. }) {
+                self.scroll = reading_position;
+            }
+            if matches!(self.stage, Stage::Answer(_)) {
+                self.stage = Stage::Prompt;
+                self.log.clear();
+            }
+        }
         (true, worker.writing)
     }
 }
@@ -362,6 +369,7 @@ impl Browser {
                 }
             } else {
                 dialog.minimized = false;
+                dialog.unread = false;
             }
             return;
         }
@@ -379,6 +387,7 @@ impl Browser {
             node_path: page.document.outline.nodes[page.tree.selected].path.clone(),
             revision: page.document.action_revision.clone(),
             prompt: String::new(),
+            history: Vec::new(),
             clarifications: Vec::new(),
             observed_revisions: Default::default(),
         };
@@ -401,7 +410,7 @@ impl Browser {
         let mut wrote = false;
         let mut selections = Vec::new();
         for dialog in self.background_dialog.iter_mut().chain(&mut self.dialog) {
-            let (updated, written) = dialog.poll(&mut selections);
+            let (updated, written) = dialog.poll(&mut selections, &mut self.conversation);
             changed |= updated;
             wrote |= written;
             if written && let Stage::Updated(path) = &dialog.stage {
@@ -426,7 +435,12 @@ impl Browser {
         changed
     }
 
-    pub(super) fn dialog_key(&mut self, key: KeyEvent, paging: &Paging) -> bool {
+    pub(super) fn dialog_key(
+        &mut self,
+        key: KeyEvent,
+        paging: &Paging,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> bool {
         let Some(dialog) = self.dialog.as_mut().filter(|d| !d.minimized) else {
             return false;
         };
@@ -434,6 +448,26 @@ impl Browser {
             && self.keymap.resolve(Context::Properties, key) == Some(Action::ToggleHints)
         {
             self.show_key_hints = !self.show_key_hints;
+            return true;
+        }
+        let decisions =
+            matches!(dialog.stage, Stage::Review(_)).then(|| DecisionKeys::new(&self.keymap));
+        if let Stage::Review(plan) = &mut dialog.stage
+            && let Some(action) = self.keymap.resolve(Context::Properties, key)
+        {
+            match action {
+                Action::ViewText => self.text_viewer = plan.outline.viewer(),
+                Action::Next
+                | Action::Previous
+                | Action::Fold
+                | Action::Unfold
+                | Action::PageUp
+                | Action::PageDown => {
+                    plan.outline.navigate(action, paging, &mut dialog.scroll);
+                }
+                Action::ToggleHints => self.show_key_hints = !self.show_key_hints,
+                _ => {}
+            }
             return true;
         }
         let key = if let Stage::Available(list) = &mut dialog.stage {
@@ -454,6 +488,15 @@ impl Browser {
             key
         };
         let modifiers = key.modifiers - KeyModifiers::SHIFT;
+        if modifiers == KeyModifiers::CONTROL
+            && key.code == KeyCode::Char('g')
+            && matches!(dialog.stage, Stage::Clarify { .. })
+        {
+            dialog.input = Arguments::text_field();
+            dialog.resume_prompt();
+            dialog.minimized = true;
+            return true;
+        }
         if !modifiers.is_empty() {
             if modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
                 && matches!(dialog.stage, Stage::Prompt | Stage::Clarify { .. })
@@ -467,6 +510,26 @@ impl Browser {
         let quit = key.code == KeyCode::Char('q')
             && (dialog.kind == DialogKind::Actions
                 || (dialog.kind == DialogKind::Agent && !text_entry));
+        if dialog.kind == DialogKind::Agent && (quit || key.code == KeyCode::Esc) {
+            if quit && dialog.worker.as_ref().is_some_and(|worker| !worker.writing) {
+                dialog.lifetime = Some(Arc::new(()));
+                if let Some(worker) = dialog.worker.take() {
+                    self.cancelled_dialogs.0.push(worker.result);
+                }
+                dialog.resume_prompt();
+            }
+            if matches!(dialog.stage, Stage::Review(_))
+                || (quit
+                    && matches!(
+                        dialog.stage,
+                        Stage::Refresh(..) | Stage::Done | Stage::Failed(_) | Stage::Updated(_)
+                    ))
+            {
+                dialog.resume_prompt();
+            }
+            dialog.minimized = true;
+            return true;
+        }
         if quit || key.code == KeyCode::Esc {
             if dialog.worker.as_ref().is_some_and(|worker| worker.writing) {
                 if quit {
@@ -574,7 +637,12 @@ impl Browser {
                 if !dialog.input.values[0].trim().is_empty()
                     && let Some(agent) = &self.agent
                 {
-                    dialog.plan(agent.clone(), self.opened.as_ref());
+                    dialog.plan(
+                        agent.clone(),
+                        self.opened.as_ref(),
+                        &mut self.conversation,
+                        load,
+                    );
                 }
             }
             (Stage::Refresh(path, _), KeyCode::Enter) => {
@@ -586,8 +654,11 @@ impl Browser {
             (Stage::Prompt | Stage::Clarify { .. }, key) => {
                 dialog.input.edit(key);
             }
-            (Stage::Review(_), KeyCode::Char('y' | 'Y'))
-                if paging.page_height > 0 && paging.width > 0 =>
+            (Stage::Review(_), code)
+                if key.modifiers.is_empty()
+                    && paging.page_height > 0
+                    && paging.width > 0
+                    && decisions.as_ref().is_some_and(|keys| keys.accepts(code)) =>
             {
                 if let Stage::Review(plan) = std::mem::replace(&mut dialog.stage, Stage::Done) {
                     dialog.work(true, "Executing approved plan…", move |feedback| {
@@ -597,7 +668,16 @@ impl Browser {
                     });
                 }
             }
-            (Stage::ConfirmDelete | Stage::Review(_), KeyCode::Char('n' | 'N'))
+            (Stage::Review(_), key) if decisions.as_ref().is_some_and(|keys| keys.rejects(key)) => {
+                dialog.resume_prompt();
+                dialog.minimized = true;
+            }
+            (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter)
+                if dialog.kind == DialogKind::Agent =>
+            {
+                dialog.resume_prompt();
+            }
+            (Stage::ConfirmDelete, KeyCode::Char('n' | 'N'))
             | (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter) => {
                 self.dialog = self.background_dialog.take()
             }

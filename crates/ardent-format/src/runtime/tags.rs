@@ -1083,11 +1083,21 @@ mod tests {
                 "rust.fn.return-type"
             ]
         );
+        let body = outline
+            .nodes
+            .iter()
+            .position(|node| node.path == "lib.rs#fn private/body")
+            .expect("written body");
         assert_eq!(
             rows.declarations,
-            [((1, 0), "system.root.name".to_owned())].into()
+            [
+                ((1, 0), "system.root.name".to_owned()),
+                ((body, 0), "system.node.content".to_owned()),
+            ]
+            .into()
         );
         assert_eq!(rows.properties[&1][0].value, "private");
+        assert_eq!(rows.properties[&body][0].value, "");
         let schema = runtime.tag_definitions(TagNamespace {
             package: "rust",
             name: "rust",

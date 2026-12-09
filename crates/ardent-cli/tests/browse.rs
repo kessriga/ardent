@@ -244,6 +244,63 @@ impl Drop for Session {
 }
 
 #[test]
+fn packaged_agent_conversation_keeps_follow_ups_and_target_changes() -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let release = release::stage_release()?;
+    let project = common::temp_dir()?;
+    common::create_project(project.path(), &["markdown"])?;
+    fs::write(project.path().join("notes.md"), "# Notes\n")?;
+    let codex = release.path().join("codex");
+    fs::write(&codex, include_bytes!("common/conversation_agent.py"))?;
+    fs::set_permissions(codex, fs::Permissions::from_mode(0o755))?;
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let search = std::env::join_paths(
+        std::iter::once(release.path().to_owned()).chain(std::env::split_paths(&paths)),
+    )
+    .map_err(io::Error::other)?;
+    let mut command = pty::ardent_command(release.executable());
+    command
+        .env("PATH", search)
+        .env("XDG_DATA_HOME", release.path().join("data"));
+    let (master, slave) = pty::open_terminal(32)?;
+    let mut session = Session::open_command(command, project.path(), &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.keys(b":Question?\r")?;
+    session.wait_screen(
+        &[
+            "Ask agent: notes.md",
+            "You: Question?",
+            "Agent: First answer",
+        ],
+        &[],
+    )?;
+    session.keys(b"Why: here?\r")?;
+    session.wait_for("Agent: Follow-up received")?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&[], &["Ask agent: notes.md"])?;
+    session.keys(b"j:Next?\r")?;
+    session.wait_screen(
+        &[
+            "Ask agent: notes.md#Notes",
+            "You: Next?",
+            "Agent: First answer",
+            "Agent: Second target received",
+        ],
+        &[],
+    )?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&[], &["Ask agent: notes.md#Notes"])?;
+    session.keys(b"G")?;
+    session.wait_screen(
+        &["Ask agent: notes.md#Notes", "Agent: Second target received"],
+        &[],
+    )?;
+    Ok(())
+}
+
+#[test]
 fn outline_shortcuts_move_an_expanded_module_past_one_sibling_per_press() -> io::Result<()> {
     let dir = common::temp_dir()?;
     common::create_project(dir.path(), &["rust"])?;
@@ -926,7 +983,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.keys(b"el")?;
     session.wait_screen(
         &["fn reset properties", "type: #rust.body"],
-        &["─ @set-contents "],
+        &["─ @set-content "],
     )?;
     session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
     session.keys(b"e\x1b[B\r")?;
@@ -940,7 +997,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         ],
     )?;
     session.keys(b"qjjje")?;
-    session.wait_for("─ @set-contents ")?;
+    session.wait_for("─ @set-content ")?;
     session.keys(b"let copy = sum;\x1b\rlet _ = copy;\r")?;
     session.wait_until("save the visible function body", |_| {
         fs::read_to_string(&path).is_ok_and(|s| {
@@ -949,7 +1006,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     })?;
     session.wait_screen(
         &["body"],
-        &["fn reset properties", "─ @set-contents ", "Saving…"],
+        &["fn reset properties", "─ @set-content ", "Saving…"],
     )?;
     session.keys(b"q")?;
     session.wait_restored()?;

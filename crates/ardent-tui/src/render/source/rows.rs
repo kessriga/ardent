@@ -7,6 +7,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::render::Paging;
+
 pub(super) fn glyph(grapheme: &str, width: usize) -> (&str, usize) {
     let symbol = match grapheme {
         "\t" => " ",
@@ -118,7 +120,7 @@ pub(super) fn rows(text: &str, width: usize, indent: usize) -> impl Iterator<Ite
 const ROW_INTERVAL: usize = 64;
 
 #[derive(Default)]
-pub(in crate::render) struct RowIndex {
+pub(crate) struct RowIndex {
     pub(super) indent: usize,
     width: usize,
     checkpoints: Vec<usize>,
@@ -178,6 +180,41 @@ pub(in crate::render) fn visible_rows<'a>(
         .map(|(_, row)| row)
 }
 
+pub(in crate::render) fn indexed_page(
+    index: &RefCell<RowIndex>,
+    text: &str,
+    width: usize,
+    height: usize,
+    scroll: usize,
+) -> (Vec<Line<'static>>, Paging) {
+    if width == 0 || height == 0 {
+        return (Vec::new(), Paging::default());
+    }
+    let mut start = scroll;
+    let mut rows = visible_rows(index, text, width, start).peekable();
+    if start > 0 && rows.peek().is_none() {
+        // Reflow can move the last page above the saved scroll position.
+        let end = indexed_rows(index, text, width, Position::Byte(text.len()))
+            .last()
+            .map_or(0, |(number, _)| number + 1);
+        start = end.saturating_sub(height);
+        rows = visible_rows(index, text, width, start).peekable();
+    }
+    let lines = rows
+        .by_ref()
+        .take(height)
+        .map(|row| row.styled(&mut |_| Style::default()))
+        .collect();
+    let page = Paging {
+        width,
+        page_height: height,
+        first_row: Some(start),
+        more: rows.next().is_some(),
+        ..Paging::default()
+    };
+    (lines, page)
+}
+
 pub(in crate::render) fn styled_rows<'a>(
     text: &'a str,
     width: usize,
@@ -189,6 +226,43 @@ pub(in crate::render) fn styled_rows<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_seek_across_checkpoints_and_resize_to_the_last_visible_page() {
+        let text: String = (0..150).map(|n| format!("{n:03}|")).collect();
+        let index = RefCell::default();
+        let page = |width, scroll| {
+            let (lines, paging) = indexed_page(&index, &text, width, 3, scroll);
+            let visible = lines.iter().map(ToString::to_string).collect::<Vec<_>>();
+            (visible, paging)
+        };
+        let (lines, paging) = page(4, 128);
+        assert_eq!(lines, ["128|", "129|", "130|"]);
+        assert_eq!(paging.first_row, Some(128));
+        assert!(paging.more);
+        assert_eq!(index.borrow().checkpoints.len(), 2);
+        assert_eq!(page(4, 63).0, ["063|", "064|", "065|"]);
+
+        let (lines, paging) = page(8, 128);
+        assert_eq!(lines, ["144|145|", "146|147|", "148|149|"]);
+        assert_eq!(paging.first_row, Some(72));
+        assert!(!paging.more);
+    }
+
+    #[test]
+    fn empty_text_and_zero_sized_pages_have_no_visible_rows() {
+        let index = RefCell::default();
+        for (width, height) in [(0, 2), (8, 0)] {
+            let (lines, page) = indexed_page(&index, "text", width, height, 1);
+            assert!(lines.is_empty());
+            assert!(page.first_row.is_none());
+            assert!(!page.more);
+        }
+        let (lines, page) = indexed_page(&index, "", 8, 2, 1);
+        assert!(lines.is_empty());
+        assert_eq!(page.first_row, Some(0));
+        assert!(!page.more);
+    }
 
     #[test]
     fn indentation_is_removed_after_newlines_and_preserved_at_soft_wraps_and_checkpoints() {

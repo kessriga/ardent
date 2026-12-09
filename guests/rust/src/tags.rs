@@ -212,6 +212,26 @@ mod tests {
     use ardent_format_guest::scanner::Guest as Scanner;
 
     #[test]
+    fn written_bodies_supply_the_code_between_their_braces() -> Result<(), String> {
+        let source = b"trait T { fn absent(); fn empty() {} fn one() { 42 } fn two() { \r\n    first();\r\n\r\n    second();\r\n} }";
+        let groups = Component::values(source.to_vec())?;
+        let mut bodies = Vec::new();
+        for group in &groups {
+            for field in &group.fields {
+                if field.owner == "system.node" && field.name == "content" {
+                    assert_eq!(group.tag, "body");
+                    let Value::Text(text) = &field.data else {
+                        return Err("expected body text".into());
+                    };
+                    bodies.push(text.as_str());
+                }
+            }
+        }
+        assert_eq!(bodies, ["", "42", "    first();\r\n\r\n    second();"]);
+        Ok(())
+    }
+
+    #[test]
     fn prototypes_cover_implicit_parts_and_preserve_local_contributors() -> Result<(), String> {
         let declarations = Component::declarations();
         let scanned = <Component as Scanner>::scan(b"impl S { fn run(&self) {} }".to_vec())

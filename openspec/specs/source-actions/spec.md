@@ -7,11 +7,15 @@ Let a caller discover the edits a source node permits and submit a complete requ
 
 ### Requirement: Discover and invoke actions without interaction
 
-Ardent SHALL let callers list and invoke actions on a node path without a terminal. Discovery SHALL report the permitted
-verb, action arguments and permitted selector values. Noninteractive create commands SHALL accept the child type
-followed by initialization values in preview order. Ardent SHALL report missing or invalid properties before writing.
-The CLI SHALL advertise `create-node`, `delete-node` and `set-contents` and accept `create`, `delete` and
-`edit-contents` as aliases.
+Callers SHALL be able to list and invoke actions on a node path without a terminal. Discovery SHALL list permitted
+verbs, arguments and selector values. Create SHALL accept the child type followed by initialization values in preview
+order. Missing or invalid properties SHALL fail before any write.
+
+#### Scenario: Use an earlier action spelling
+
+- **WHEN** the CLI advertises `create-node`, `delete-node` and `set-content`
+- **THEN** it accepts `create` for creation, `delete` for deletion, and both `edit-contents` and `set-contents` for
+  content replacement
 
 #### Scenario: An agent creates a named function
 
@@ -130,7 +134,7 @@ and availability at the reviewed revision. Inspection SHALL leave source unchang
 ### Requirement: Edit a source node’s name or contents
 
 The `system.node.edit-action` default SHALL select the single-line `@set-property system.root.name` grant from
-`#system.root`. A format MAY select a granted source property or `set-contents` with a single-line or multiline editor.
+`#system.root`. A format MAY select a granted source property or `set-content` with a single-line or multiline editor.
 Discovery SHALL require an effective grant and a concrete edit offer. The host SHALL apply the requested text only at
 the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node path.
 

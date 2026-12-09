@@ -134,6 +134,9 @@ pub(super) fn draw(
                 can_delete_property: rows.get(selected).is_some_and(|row| {
                     row.deletable_property(&open.document, inspection).is_some()
                 }),
+                can_view_text: rows
+                    .get(selected)
+                    .is_some_and(|r| open.can_view_property(r.node_property, &r.property)),
                 can_edit_action: rows
                     .get(selected)
                     .is_some_and(|row| row.action_enabled_node().is_some()),
@@ -190,6 +193,18 @@ pub(super) fn draw(
                 });
                 let read_only = draft.is_none() && !writable(index);
                 let mut display = display_property(&row.property, row.declaration.as_deref());
+                let source_content = row.declaration.as_deref() == Some("system.node.content");
+                if draft.is_none()
+                    && (source_content || read_only)
+                    && row.property.value.contains('\n')
+                {
+                    let count = row.property.value.lines().count();
+                    display.to_mut().value = if source_content && count == 1 {
+                        row.property.value.lines().next().unwrap_or_default().into()
+                    } else {
+                        format!("({count} {})", if count == 1 { "line" } else { "lines" })
+                    };
+                }
                 if draft.is_none() {
                     if let Some(label) = row.list_preview() {
                         display.to_mut().value = label;
@@ -851,6 +866,122 @@ mod tests {
             browser.key(key, 0, false, &load);
         }
         assert_eq!(screen(&browser).0, initial);
+    }
+
+    #[test]
+    fn view_a_read_only_multiline_property_and_return_to_its_row() {
+        let load = |_: &str| {
+            let mut doc = editing_document("Friday")?;
+            let row = &mut Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node")[0];
+            row.name = "notes".into();
+            row.value = format!("{}last line", "a line\n".repeat(20));
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p')] {
+            browser.key(key, 0, false, &load);
+        }
+        let screen = |b: &Browser| snapshot(b, 80, 24);
+        let before = screen(&browser).0;
+        assert!(before.join("\n").contains("> ⚬ notes: (21 lines)"));
+        browser.key(Char('v'), 0, false, &load);
+        assert!(screen(&browser).0.join("\n").contains("View notes"));
+        for _ in 0..30 {
+            let page = screen(&browser).1;
+            if !page.more {
+                break;
+            }
+            browser.key(Down, page.page_height, page.more, &load);
+        }
+        assert!(screen(&browser).0.join("\n").contains("last line"));
+        browser.key(PageUp, 5, false, &load);
+        assert!(!screen(&browser).0.join("\n").contains("last line"));
+        for key in [Char('e'), Enter, Esc] {
+            browser.key(key, 0, false, &load);
+        }
+        assert_eq!(screen(&browser).0, before);
+    }
+
+    #[test]
+    fn view_source_range_opens_only_the_selected_nodes_exact_passage() {
+        use ardent_core::tags::SOURCE_RANGE;
+        for passage in ["- [x] Café", "  {\r\n\t    café();\r\n  }\r\n", ""] {
+            let load = |_: &str| {
+                let mut doc = editing_document("")?;
+                let prefix = "🐚 ";
+                doc.bytes = format!("{prefix}{passage} after").into_bytes();
+                let end = prefix.len() + passage.len();
+                doc.outline.nodes[1].range = prefix.len()..end;
+                let fields = Arc::make_mut(&mut doc.properties)
+                    .get_mut(&1)
+                    .expect("fields");
+                for (i, key) in [SOURCE_RANGE, "custom.source-range"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    doc.declarations.insert((1, i), key.into());
+                    fields[i].name = "source-range".into();
+                    fields[i].value = format!("{}..{end}", prefix.len());
+                }
+                Ok(doc)
+            };
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            for key in [Down, Char('p'), Char('v')] {
+                browser.key(key, 0, false, &load);
+            }
+            assert_eq!(
+                browser.text_viewer.as_ref().expect("raw viewer").text,
+                passage
+            );
+            for key in [Esc, Down, Char('v')] {
+                browser.key(key, 0, false, &load);
+            }
+            assert!(browser.text_viewer.is_none());
+        }
+    }
+
+    #[test]
+    fn source_content_shows_one_row_and_opens_the_full_value() {
+        for (value, expected, viewed) in [
+            ("first", "first", "first"),
+            ("first\n", "first", "first"),
+            (
+                "    if ready {\n\n        call();\n    }",
+                "(4 lines)",
+                "if ready {\n\n    call();\n}",
+            ),
+        ] {
+            let load = |_: &str| {
+                let mut doc = editing_document(value)?;
+                doc.declarations
+                    .insert((1, 2), "system.node.content".into());
+                Arc::make_mut(&mut doc.properties)
+                    .get_mut(&1)
+                    .expect("node")[2]
+                    .name = "content".into();
+                Ok(doc)
+            };
+            let mut browser = Browser::new(files(None));
+            browser.show_key_hints = true;
+            browser.enter(&load);
+            for key in [Down, Char('p'), Down, Down] {
+                browser.key(key, 0, false, &load);
+            }
+            let screen = |b: &Browser| snapshot(b, 96, 24).0.join("\n");
+            let before = screen(&browser);
+            assert!(before.contains(&format!("> ⚬ content: {expected}")));
+            assert!(before.contains("v view"));
+            browser.key(Char('v'), 0, false, &load);
+            let viewer = browser.text_viewer.as_ref().expect("content viewer");
+            assert_eq!(viewer.title, "content");
+            assert_eq!(viewer.text, viewed);
+            browser.key(Esc, 0, false, &load);
+            assert_eq!(screen(&browser), before);
+        }
     }
 
     #[test]

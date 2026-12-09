@@ -8,7 +8,8 @@ interface types {
   }
 
   record fact-inputs {
-    properties: bool,
+    /// Named source properties, or none for a dynamic lookup across all properties.
+    properties: option<list<string>>,
     /// Named view providers, or none for a dynamic lookup across all providers.
     views: option<list<string>>,
   }

@@ -29,6 +29,7 @@ mod render;
 mod startup;
 mod tag_outline;
 mod terminal;
+mod text_viewer;
 mod tree;
 pub use tag_outline::TAG_CATALOG;
 mod value_choices;
@@ -37,8 +38,10 @@ use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
 use keymap::{Action, Keymap};
 pub use project_dialog::{
-    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, HostedAgent,
+    AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
+    HostedAgent, PlanStep, Speaker,
 };
+pub use render::source::{format_agent_body, source_content};
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;
@@ -417,7 +420,10 @@ struct Browser {
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
     agent: Option<Arc<dyn HostedAgent>>,
     dialog: Option<project_dialog::Dialog>,
+    text_viewer: Option<text_viewer::TextViewer>,
     background_dialog: Option<project_dialog::Dialog>,
+    conversation: Vec<ConversationTurn>,
+    agent_draft: Option<create::arguments::Arguments>,
     cancelled_dialogs: project_dialog::CancelledWorkers,
     pending_action: Option<create::Pending>,
     inspector_worker: Option<instance_actions::Discovery>,
@@ -450,7 +456,10 @@ impl Browser {
             actions: None,
             agent: None,
             dialog: None,
+            text_viewer: None,
             background_dialog: None,
+            conversation: Vec::new(),
+            agent_draft: None,
             cancelled_dialogs: Default::default(),
             pending_action: None,
             inspector_worker: None,

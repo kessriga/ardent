@@ -325,6 +325,43 @@ mod tests {
     }
 
     #[test]
+    fn source_lookups_charge_only_the_properties_the_formula_reads()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = vec![b'x'; ardent_format::CEL_INPUT_BYTES];
+        let outline = Outline::build("markdown", "notes.md", &bytes, &[]);
+        let mut source = SourceInputs::default();
+        source.include_source(0, &outline.nodes[0], &bytes);
+        let inputs = Inputs {
+            properties: &source,
+            stored: &StoredInputs::default(),
+            source_error: None,
+        };
+        let engine = CelEngine::new(None)?;
+        let mut encoded = BTreeMap::new();
+        let mut evaluate = |expression| {
+            PropertyFormula {
+                program: engine.compile(expression).map_err(|e| e.to_string()),
+            }
+            .evaluate(DOCUMENT_FUEL, &inputs, &outline, 0, &mut encoded)
+        };
+        assert_eq!(
+            evaluate("node.properties['source-range']")?,
+            format!("0..{}", bytes.len())
+        );
+        for expression in [
+            "node.properties.content",
+            "size(node.properties)",
+            "node.properties[node.label]",
+        ] {
+            assert!(
+                evaluate(expression).is_err_and(|error| error.contains("1 MiB")),
+                "{expression}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn document_limit_preserves_independent_names_and_resets_on_refresh()
     -> Result<(), Box<dyn std::error::Error>> {
         let engine = Ok(CelEngine::new(None)?);

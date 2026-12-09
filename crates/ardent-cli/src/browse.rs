@@ -274,11 +274,17 @@ fn load(
     if source_count != structure.outline.nodes.len() {
         details.remap(&structure.outline);
     }
-    let source_inputs = sync::views::SourceInputs {
+    let mut source_inputs = sync::views::SourceInputs {
         rows: details.properties.clone(),
         declarations: details.declarations.clone(),
         members: details.members.clone(),
+        ..Default::default()
     };
+    for (i, node) in structure.outline.nodes.iter().enumerate() {
+        source_inputs.include_source(i, node, &bytes);
+    }
+    details.properties = source_inputs.rows.clone();
+    details.declarations = source_inputs.declarations.clone();
     let mut stored = sync::views::StoredInputs::default();
     let mut view = sync::views::properties(
         &mut plugins.views,
@@ -389,8 +395,14 @@ fn load(
         &document.tag_definitions,
         &plugins.conflicting_tag_nodes,
     )
-    .and_then(|disabled| plugins.source_edit_targets(&mut document, &structure.stamp, &disabled))
-    {
+    .and_then(|disabled| {
+        plugins.source_edit_targets(
+            &mut document,
+            &structure.stamp,
+            &disabled,
+            &source_inputs.fallback_content,
+        )
+    }) {
         document
             .diagnostics
             .push(format!("Source property edits unavailable: {error}"));
@@ -510,7 +522,7 @@ mod tests {
         assert!(Arc::ptr_eq(&cached.properties, &reused.properties));
         let formats = std::mem::take(&mut plugins.formats);
         let absent = preview(&structure, &mut plugins)?;
-        let only_root_properties = |document: &Document| {
+        let only_host_properties = |document: &Document| {
             document.properties.values().all(|rows| {
                 rows.iter().map(|row| row.name.as_str()).eq([
                     "type",
@@ -518,11 +530,13 @@ mod tests {
                     "description",
                     "show-when-empty",
                     "name",
+                    "source-range",
+                    "content",
                 ])
             })
         };
         assert!(absent.highlights.is_empty());
-        assert!(only_root_properties(&absent));
+        assert!(only_host_properties(&absent));
         plugins.formats = formats;
         let changed = b"A `code`\n\n- [x] One\n";
         fs::write(project.path().join(path), changed)?;
@@ -542,7 +556,7 @@ mod tests {
         plugins.formats = FormatPlugin::load(&dir, "markdown")?.into_iter().collect();
         let plain = preview(&structure, &mut plugins)?;
         assert!(plain.highlights.is_empty());
-        assert!(only_root_properties(&plain));
+        assert!(only_host_properties(&plain));
         assert_eq!(plain.bytes, changed);
         structure.stamp.format_hash = structure::content_hash(&rebuilt);
         let refreshed = preview(&structure, &mut plugins)?;
