@@ -1,0 +1,90 @@
+# Hosted agent delta
+
+## MODIFIED Requirements
+
+### Requirement: Start a session in the open project
+
+Ardent SHALL allow a reader to start a Codex session from the outline using an eligible ChatGPT account without an API
+key. Each new exchange SHALL capture the selected outline context, node path and observed source revision at submission.
+Modal follow-ups SHALL use the exchange target even if the reader moves the outline selection. The host SHALL validate
+the target and observed revisions before acting. The agent SHALL be able to navigate the outline by node path and
+discover applicable actions before proposing a plan.
+
+#### Scenario: Create here after moving the cursor
+
+- **WHEN** the reader submits “create reset here” on `rust/shift_log.rs#mod log/impl Entry` and then moves to another
+  node
+- **THEN** the plan identifies the original implementation block as the target and the reader can inspect its node path
+  before accepting
+
+#### Scenario: Sign in from the outline
+
+- **WHEN** the reader starts the agent without a signed-in Codex session
+- **THEN** Ardent offers Sign in with ChatGPT and allows the reader to continue the request after successful sign-in
+- **AND** cancellation returns the reader to the project without editing source
+
+### Requirement: Approve each plan before execution
+
+For each proposed edit the agent SHALL first show a bulleted plan in execution order in a modal. Chat text, including a
+message saying “yes”, SHALL grant no approval. Planning permits read-only discovery. Each step SHALL name its action,
+arguments and target, including references to earlier results. The bottom of the modal SHALL ask whether to accept the
+plan, with Yes and No choices. Only the reader's explicit Yes SHALL authorize the exact steps, in order, at most once.
+Any change to the plan SHALL require fresh approval.
+
+#### Scenario: Review two steps
+
+- **WHEN** the reader asks to create `reset` with return type `u32` in the selected impl
+- **THEN** the modal shows `create-node rust.fn reset` on that impl followed by `set-property return-type u32` on the
+  function created in step one
+- **AND** the source remains identical while the question is open and after No, `q` or Esc
+
+#### Scenario: Refuse an unapproved write
+
+- **WHEN** an agent requests a write before approval, substitutes `u64` after approval of `u32`, or repeats an already
+  executed step
+- **THEN** Ardent refuses that request and preserves the current source
+- **AND** a revised plan can run only after the reader sees and accepts it
+
+#### Scenario: Close an agent request
+
+- **WHEN** the reader presses the default outline key `G`
+- **THEN** Ardent opens Ask agent or restores the pending request
+- **AND** in the modal input `q` and `:` enter text and Esc closes the window while retaining the transcript
+- **AND** pressing `q` during planning cancels the request, and pressing it during review dismisses the unapproved plan
+
+#### Scenario: Return to the outline during an approved edit
+
+- **WHEN** the reader presses `q` while the agent executes an approved plan
+- **THEN** the outline regains focus and the approved work continues
+- **AND** the reader can return with `G`, read the outcome and dismiss it with `q`
+
+## ADDED Requirements
+
+### Requirement: Answer questions in one project conversation
+
+The agent SHALL answer in plain text, ask for clarification or propose an edit as the request requires. Ardent SHALL
+keep one chronological transcript in memory until the project browser closes. It SHALL retain each turn's target, label
+target changes and supply prior turns for follow-ups. Clarifications SHALL retain the pending request's target and
+observed revisions.
+
+#### Scenario: Answer a question and continue the exchange
+
+- **WHEN** the reader asks “What does this function return?” and the agent supplies an explanation
+- **THEN** the explanation appears as an Agent turn without an approval prompt or a project write
+- **WHEN** the reader asks “Why?” in the modal
+- **THEN** the agent receives the preceding question and answer and the same target
+
+#### Scenario: Ask about a second node
+
+- **GIVEN** the transcript contains a question and answer about `notes.md#list.1`
+- **WHEN** the reader submits a question through `:` on `notes.md#list.2`
+- **THEN** the new exchange targets the second node and the modal label reads `Ask agent: notes.md#list.2`
+- **AND** the transcript marks the change with that label and retains the earlier turns with their original context
+- **WHEN** the reader closes and relaunches the browser
+- **THEN** the new browser session starts with an empty transcript
+
+#### Scenario: Clarify after browsing elsewhere
+
+- **WHEN** the agent asks which property to change, the reader browses elsewhere, then reopens with `G` and answers
+- **THEN** the clarification belongs to the original request and uses its target and observed revisions
+- **AND** a resulting edit plan requires explicit approval before any write

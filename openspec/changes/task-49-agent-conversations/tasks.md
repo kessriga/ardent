@@ -1,0 +1,31 @@
+# Implementation tasks
+
+## 1. Hosted replies and conversation context
+
+- [ ] 1.1 Extend the request and response types, Codex instructions, output schema and decoder to support plain answers.
+  Exercise text, clarification, tag and edit responses through the CLI decoder and reject malformed replies.
+- [ ] 1.2 Pass prior turns, speakers and targets into follow-ups. Test a read-only answer followed by “Why?”, a target
+  change and a clarification after a revision change. Verify chat text cannot authorize any executor.
+
+## 2. Modal and transcript
+
+- [ ] 2.1 Store the transcript and active exchange in the browser independently of the visible modal. Test direct
+  opening, hiding, a late reply, resuming after browsing elsewhere and empty history in a new browser session.
+- [ ] 2.2 Render the target label, target changes, speaker labels, wrapped replies and modal input. In a narrow test
+  terminal, read the final line, scroll back, reopen at the same position and send text containing a colon.
+- [ ] 2.3 Preserve explicit approval, cancellation, progress and retry behavior. Adapt the existing project dialog tests
+      to verify that closing while awaiting a reply keeps it and retrying a failed sync never repeats a write.
+
+## 3. Outline entry and verification
+
+- [ ] 3.1 Bind `:` for message-bar input and `G` for the modal in the default outline keymap. Test submit, blank input,
+  Esc, diagnostic arrival during typing, pending work, personal remaps and focus restoration.
+- [ ] 3.2 Update the README and key hints. Exercise the packaged browser with a test agent from the first bar question
+      through a modal follow-up, a second target and reopening with `G`. Verify the labels against the documented
+      example.
+- [ ] 3.3 During implementation and review run `just check-fast` after code changes. Format changed Markdown and run
+  `openspec validate --all --strict`. At finalization record the maintainer's full gate result per AGENTS.md.
+
+## Workflow follow-up
+
+- Reconcile the shared approval requirement with TASK-36 and archive the change in the implementation PR.
