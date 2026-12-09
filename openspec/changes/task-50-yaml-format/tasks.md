@@ -64,6 +64,8 @@
       container and alias refusal, and Rust body layout and nested nodes.
 - [x] 6.3 Rebuild and verify the guest packages, update the guides, and run the fast gate and strict OpenSpec
       validation.
+- [x] 6.4 Resolve each node’s `edit-action` against its enabled source edits. Use the same value in the outline and
+      property viewer. Cover YAML scalars and containers, Rust primary edits, Markdown headings and checkbox properties.
 
 ## Workflow follow-up
 

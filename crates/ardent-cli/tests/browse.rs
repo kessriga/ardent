@@ -2178,7 +2178,13 @@ fn edits_a_yaml_scalar_from_the_outline_and_property_inspector() -> io::Result<(
     })?;
     session.wait_screen(&["port: 9090"], &["Editing", "Saving…"])?;
     session.keys(b"p")?;
-    session.wait_for("port properties")?;
+    session.wait_screen(
+        &[
+            "port properties",
+            "edit-action: @set-property system.node.content",
+        ],
+        &[],
+    )?;
     session.select_lower_property_row("> ▸ type:", "⚬ content: 9090")?;
     session.keys(b"e")?;
     session.wait_for("Editing")?;
@@ -2189,6 +2195,11 @@ fn edits_a_yaml_scalar_from_the_outline_and_property_inspector() -> io::Result<(
     session.wait_screen(
         &["port properties", "content: 8081"],
         &["Editing", "Saving…"],
+    )?;
+    session.keys(b"qjep")?;
+    session.wait_screen(
+        &["services properties", "edit-action:"],
+        &["edit-action: @", "Editing"],
     )?;
     session.keys(b"qq")?;
     session.wait_restored()?;

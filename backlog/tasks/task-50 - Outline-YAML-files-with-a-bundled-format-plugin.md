@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 18:54'
+updated_date: '2026-12-09 19:30'
 labels: []
 dependencies: []
 references:
@@ -103,6 +103,9 @@ gate.
 Use set-property system.node.content for Rust function bodies and written YAML scalar entries and items. Retire the old
 action and CLI aliases, honor persisted disabled-action settings, and exercise discovery, preview, save, stale edits,
 and reopening through the packaged formats.
+
+Resolve system.node.edit-action on each instance after source edit discovery and disabled-action filtering. Display that
+value in the inspector and use it for the outline shortcut. Check collection, scalar, and disabled scalar instances.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -131,4 +134,8 @@ restrictions still apply. The verified fast gate passed 581 Rust tests and the i
 doctests, both packaging tests and strict OpenSpec validation passed. Terminal tests exercised both entry points, and
 packaged CLI tests covered quoted scalars, aliases, containers, stale revisions, nested Rust bodies and LF/CRLF/CR block
 values. The full finalization gate remains pending.
+
+The outline edit key and its hint read the resolved edit-action shown in the node inspector. Checked all bundled formats
+and the Markdown task view. Tests cover a disabled YAML scalar beside an enabled one, Rust receivers and bodyless
+signatures, and a Markdown checkbox with an independent deadline editor.
 <!-- SECTION:NOTES:END -->

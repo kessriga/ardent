@@ -22,9 +22,9 @@ use std::sync::{Arc, Weak};
 
 use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
-use ardent_core::properties::ChoiceChanges;
 use ardent_core::properties::{
-    DeclarationField, EditKind, EditTarget, EditTargets, NodeSourceSyncFailure, Property, SourceSyncFailure,
+    ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, NodeSourceSyncFailure,
+    Property, SourceSyncFailure,
 };
 use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, TagSource, ValueType};
 use crossterm::event::KeyCode;

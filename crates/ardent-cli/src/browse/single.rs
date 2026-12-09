@@ -215,7 +215,7 @@ impl Session {
         validate: &dyn Fn(&[u8]) -> io::Result<()>,
     ) -> io::Result<Option<String>> {
         let node = match target.kind.writer() {
-            EditKind::Source { revision } | EditKind::NodeSource { revision, .. } => {
+            EditKind::Source { revision, .. } => {
                 let bytes = read_revision(&self.path, &self.plugin, revision)?;
                 let edit = actions::prepare_single_edit(
                     self.plugin.clone(),

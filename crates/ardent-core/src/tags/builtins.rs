@@ -109,7 +109,7 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
             (
                 "system.node.edit-action",
                 "Action",
-                "The primary source action for nodes with this type.",
+                "The source action opened by the outline edit key. Empty when this node has no primary edit.",
             ),
             (
                 SOURCE_RANGE,

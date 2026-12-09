@@ -246,6 +246,14 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     );
     let enabled = open(&mut plugins)?;
     for (index, node) in enabled.outline.nodes.iter().enumerate() {
+        if node.type_tag == "markdown.heading" {
+            assert_eq!(
+                enabled.node_edit_action(index),
+                Some("@set-property system.root.name")
+            );
+        } else if node.type_tag == "markdown.checkbox" || node.type_tag == "markdown.item" {
+            assert_eq!(enabled.node_edit_action(index), Some(""));
+        }
         let has_task = enabled
             .tags
             .get(&index)

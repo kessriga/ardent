@@ -938,9 +938,11 @@ standard editor or Vim Insert mode. The source pane and editor show the body bet
 statements at the left margin and indent nested blocks normally. Enter saves the draft at the method’s indentation in
 the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
-Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set-property name`, `set-property declared-type` and `set-property content` actions for applicable
-nodes.
+Press `p` on a node to inspect its `edit-action`. This is the action that `e` opens in the outline. In the YAML service
+example, `port` shows `@set-property system.node.content`. Both `services` and `item.1` have an empty `edit-action`, so
+pressing `e` there leaves the outline in place. Disabling the selected action also clears the property on that node.
+Inspect the type tag to see its default. Individual properties such as a Markdown checkbox’s `checked` keep their own
+editors in the property viewer.
 
 ### Show progress beside a heading
 

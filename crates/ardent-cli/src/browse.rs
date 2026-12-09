@@ -429,13 +429,6 @@ fn assemble(
         bytes,
     };
     properties::attach_unset(&mut document, path);
-    plugins.computed.present_tags(
-        &mut document,
-        &structure.stamp.format,
-        &source_inputs,
-        &stored,
-        details.property_error.as_deref(),
-    );
     let disabled = match &ardent_dir {
         Some(dir) => sync::views::disabled_actions(
             dir,
@@ -459,6 +452,13 @@ fn assemble(
             .push(format!("Source property edits unavailable: {error}"));
     }
     document.resolve_edit_actions();
+    plugins.computed.present_tags(
+        &mut document,
+        &structure.stamp.format,
+        &source_inputs,
+        &stored,
+        details.property_error.as_deref(),
+    );
     Ok(document)
 }
 

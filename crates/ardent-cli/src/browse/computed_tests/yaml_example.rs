@@ -142,7 +142,7 @@ fn clearing_or_removing_the_service_label_preserves_a_singleton_target() -> Test
     fs::create_dir(root.join("yaml"))?;
     fs::write(dir.join("config.yaml"), CONFIG)?;
     let source = SOURCE
-        .split_once("  - port: 9000")
+        .rsplit_once("  - port:")
         .ok_or("missing example worker")?
         .0;
     let mut yaml = FormatPlugin::load(&dir, "yaml")?.ok_or("missing YAML package")?;
@@ -406,6 +406,16 @@ fn editing_yaml_content_uses_the_selected_scalar_and_preserves_the_service_assig
     let port = format!("{item}/port");
     let name = format!("{item}/name");
     let doc = open(&mut plugins)?;
+    for path in ["yaml/services.yaml#services", item] {
+        assert_eq!(doc.node_edit_action(index(&doc, path)), Some(""), "{path}");
+    }
+    for path in [&port, &name] {
+        assert_eq!(
+            doc.node_edit_action(index(&doc, path)),
+            Some("@set-property system.node.content"),
+            "{path}"
+        );
+    }
     assert!(content(&doc, "yaml/services.yaml#services").is_none());
     assert!(content(&doc, item).is_none());
     let port_edit = content(&doc, &port).ok_or("missing port edit")?;
@@ -425,6 +435,17 @@ fn editing_yaml_content_uses_the_selected_scalar_and_preserves_the_service_assig
     assert_eq!(
         fs::read_to_string(root.join(FILE))?,
         SOURCE.replace("8080", "9090").replace("api", "web")
+    );
+    let mut toggle = content(&doc, &port).ok_or("missing port edit")?;
+    toggle.field = "set-property system.node.content".into();
+    toggle.original = "true".into();
+    project.set_action_enabled(&toggle, &doc.action_revision, "false", &|| true)?;
+    let doc = open(&mut plugins)?;
+    assert_eq!(doc.node_edit_action(index(&doc, &port)), Some(""));
+    assert!(content(&doc, &port).is_none());
+    assert_eq!(
+        doc.node_edit_action(index(&doc, &name)),
+        Some("@set-property system.node.content")
     );
     Ok(())
 }

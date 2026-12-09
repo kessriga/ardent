@@ -44,6 +44,7 @@ fn body_target(doc: &mut Document, node: usize, original: &str) {
             original: original.into(),
         },
     );
+    add_edit_action(doc, node, "@set-property system.node.content");
 }
 
 fn document(name: &str) -> Document {
@@ -135,7 +136,6 @@ fn document(name: &str) -> Document {
     );
     add_edit_action(&mut doc, 0, "@set-property system.root.name");
     add_edit_action(&mut doc, 1, "@set-property system.root.name");
-    add_edit_action(&mut doc, 2, "@set-property system.node.content");
     doc.resolve_edit_actions();
     doc
 }
@@ -144,10 +144,13 @@ fn document(name: &str) -> Document {
 fn outline_edit_opens_only_the_declared_source_property() {
     let mut doc = document("self");
     let key = "sample.param.name";
-    Arc::make_mut(&mut doc.properties)
-        .get_mut(&1)
-        .expect("parameter")[2]
-        .value = format!("@set-property {key}");
+    let set_action = |doc: &mut Document, value: &str| {
+        Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("properties")[2]
+            .value = value.into();
+    };
+    set_action(&mut doc, &format!("@set-property {key}"));
     // root.name is writable and has the same local name as the preferred property.
     assert!(doc.node_edit_target(1).is_none());
     let mut local_name = doc.edits[&(1, 1)].clone();
@@ -155,6 +158,9 @@ fn outline_edit_opens_only_the_declared_source_property() {
     local_name.original = "local value".into();
     doc.edits.insert((1, 3), local_name.clone());
     assert_eq!(doc.node_edit_target(1), Some(&local_name));
+    set_action(&mut doc, "");
+    assert!(doc.node_edit_target(1).is_none());
+    set_action(&mut doc, &format!("@set-property {key}"));
     assert_eq!(doc.node_edit_action(0), Some(""));
     doc.edits.clear();
     doc.resolve_edit_actions();
@@ -536,7 +542,6 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
             .into(),
         );
         body_target(&mut doc, 1, &source[edit.clone()]);
-        add_edit_action(&mut doc, 1, "@set-property system.node.content");
         doc.resolve_edit_actions();
         Ok(doc)
     };

@@ -310,7 +310,7 @@ mod tests {
         for file in ["plugin.yaml", "format.wasm"] {
             fs::copy(release.join(file), installed.join(file))?;
         }
-        let source = "fn reset() {}\ntrait Tick { fn tick(); }\n";
+        let source = "fn reset() {}\ntrait Tick { fn tick(&self); }\n";
         fs::write(root.join("lib.rs"), source)?;
         fs::write(dir.join("config.yaml"), "schema: 1\nformats: {rust: {}}\n")?;
         let session = sync::Project::new(root);
@@ -320,6 +320,24 @@ mod tests {
         let load =
             |plugins: &mut browse::DocumentPlugins| browse::load(root, "lib.rs", plugins, |_| {});
         let mut doc = load(&mut plugins)?;
+        for (path, expected) in [
+            ("lib.rs#fn reset", "@set-property system.root.name"),
+            ("lib.rs#fn reset/params", ""),
+            ("lib.rs#fn reset/body", "@set-property system.node.content"),
+            ("lib.rs#trait Tick/fn tick/body", ""),
+            (
+                "lib.rs#trait Tick/fn tick/params/self",
+                "@set-property rust.receiver.receiver-form",
+            ),
+        ] {
+            let index = doc
+                .outline
+                .nodes
+                .iter()
+                .position(|node| node.path == path)
+                .expect(path);
+            assert_eq!(doc.node_edit_action(index), Some(expected), "{path}");
+        }
         let batched = doc.edits.clone();
         doc.edits
             .retain(|_, edit| !matches!(edit.kind, EditKind::Source { .. }));
@@ -363,7 +381,7 @@ mod tests {
         sync::views::save_edit(&session, &visibility, "pub", &|| true)?;
         assert_eq!(
             fs::read_to_string(root.join("lib.rs"))?,
-            "pub fn reset() -> u32 {}\ntrait Tick { fn tick(); }\n"
+            "pub fn reset() -> u32 {}\ntrait Tick { fn tick(&self); }\n"
         );
         Ok(())
     }

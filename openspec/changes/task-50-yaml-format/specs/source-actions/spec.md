@@ -33,6 +33,24 @@ offered content edit. Discovery SHALL require an effective grant and a concrete 
 requested text only at the granted range in the reviewed revision, using the plugin to encode the property value,
 preserve unrelated nodes and return the resulting node path.
 
+Each source node’s `system.node.edit-action` SHALL contain the inherited primary action only if that instance offers the
+action and it is enabled. Otherwise the property SHALL be empty. The outline edit key and its hint SHALL use this
+resolved property. Inspecting the type tag SHALL show its declared default.
+
+#### Scenario: Inspect the outline edit on a YAML scalar and its parent
+
+- **WHEN** a YAML mapping in a sequence contains a written scalar named `port`
+- **THEN** the scalar’s `edit-action` reads `@set-property system.node.content` and the outline edit key opens that
+  value
+- **AND** the mapping’s `edit-action` is empty and the outline edit key leaves it selected
+- **WHEN** the reader disables the scalar’s content edit
+- **THEN** its `edit-action` becomes empty and the outline edit key leaves it selected
+
+#### Scenario: Inspect a Markdown item with editable properties
+
+- **WHEN** a checkbox has an editable `checked` property and a stored deadline supplied by the Markdown task view
+- **THEN** its `edit-action` is empty and each property can still be edited in the property viewer
+
 #### Scenario: Change a Rust parameter name or type
 
 - **WHEN** a function contains `mut count: u32`
