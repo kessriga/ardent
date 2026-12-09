@@ -39,9 +39,11 @@
 - [x] 3.2 Update the README and key hints. Exercise the packaged browser with a test agent from the first bar question
       through a modal follow-up, a second target and reopening with `G`. Verify the labels against the documented
       example.
-- [ ] 3.3 During implementation and review run `just check-fast` after code changes. Format changed Markdown and run
+- [x] 3.3 During implementation and review run `just check-fast` after code changes. Format changed Markdown and run
   `openspec validate --all --strict`. At finalization record the maintainer's full gate result per AGENTS.md.
 
-## Workflow follow-up
+## Final verification
 
-- Reconcile the shared approval requirement with TASK-36 and archive the change in the implementation PR.
+- Reconciled the approval and source-edit requirements with TASK-36.
+- The maintainer delegated the final `just check`. It passed all 1,042 workspace tests and 11 recipe tests after the
+  last fix.

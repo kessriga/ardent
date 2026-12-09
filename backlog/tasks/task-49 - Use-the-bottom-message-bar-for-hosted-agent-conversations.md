@@ -1,18 +1,18 @@
 ---
 id: TASK-49
 title: Ask the hosted agent from the outline and continue in a modal
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 13:07'
+updated_date: '2026-12-09 14:16'
 labels: []
 dependencies: []
 references:
   - TASK-36
   - openspec/specs/hosted-agent/spec.md
   - openspec/specs/outline-browser/spec.md
-  - openspec/changes/task-49-agent-conversations
+  - openspec/changes/archive/2026-12-09-task-49-agent-conversations
 type: feature
 ordinal: 49000
 ---
@@ -40,12 +40,12 @@ saved transcripts are outside this task.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -168,3 +168,14 @@ completed count on a large Markdown file. An approved factorial plan wrote the r
 between the braces. The read-only viewer reuses its wrapped-row index. All 548 tests in just check-fast passed, as did
 the guest suite, guest packaging tests and all 16 strict OpenSpec items. The maintainer retains the full gate.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Readers can ask the hosted agent through the outline message bar, continue in a target-labeled modal and inspect each
+proposed edit and its reason before approval. Terminal checks covered history, cancellation, remapped keys, multiline
+viewing and a factorial implementation. The maintainer delegated the final just check. Formatting, Clippy, all 1,042
+workspace tests, the build and all 11 recipe tests passed after correcting the empty Rust body test expectation. All 160
+guest tests and both packaging tests also passed. The OpenSpec change is archived. All 15 remaining specs and active
+changes passed strict validation.
+<!-- SECTION:FINAL_SUMMARY:END -->
