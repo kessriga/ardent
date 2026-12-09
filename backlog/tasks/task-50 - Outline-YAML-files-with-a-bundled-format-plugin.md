@@ -5,9 +5,10 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 20:16'
+updated_date: '2026-12-09 20:51'
 labels: []
-dependencies: []
+dependencies:
+  - TASK-51
 references:
   - openspec/specs/outline/spec.md
   - guests/README.md
@@ -110,6 +111,10 @@ value in the inspector and use it for the outline shortcut. Check collection, sc
 Show providers as the first Settings rows. Use the bundled YAML scanner for project configuration so mappings and list
 items unfold and preview their own source, including when YAML is disabled for tracking. Verify folding, navigation,
 refresh and return.
+
+After TASK-51 merges, reuse single-file browsing for both configuration files. Cycle S from the original selection to
+Project Settings, User Settings and back. Esc returns directly. Keep each scope’s provider groups and use the real file
+for p, edit-action and scope-specific save validation. Settings nodes do not store annotations.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
