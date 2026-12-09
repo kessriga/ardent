@@ -128,26 +128,111 @@ fn decoded_scalar_content_retains_empty_strings_and_multiline_values() -> TestRe
 }
 
 #[test]
-fn escaped_controls_stay_in_the_intrinsic_name_and_have_printable_paths() -> TestResult {
-    let source = r#""a\nb": first
-"a  b": second
-"a\0b": third
-'a\u{0}b': fourth
-"#;
+fn distinct_scalar_keys_keep_their_names_and_paths_on_reorder() -> TestResult {
+    let fields = [
+        (r#""a\nb""#, "a\nb", r#""a\nb""#),
+        (r"'a\nb'", r"a\nb", r#""a\\nb""#),
+        ("'a  b'", "a  b", "a  b"),
+        ("'a b'", "a b", "a b"),
+        ("' a '", " a ", " a "),
+        (r#""a\0b""#, "a\0b", r#""a\u{0}b""#),
+        (r"'a\u{0}b'", r"a\u{0}b", r#""a\\u{0}b""#),
+        ("''", "", r#""""#),
+        (r#"'""'"#, r#""""#, r#""\"\"""#),
+    ];
+    for reversed in [false, true] {
+        let mut ordered = fields;
+        if reversed {
+            ordered.reverse();
+        }
+        let source: String = ordered
+            .iter()
+            .map(|(key, _, _)| format!("{key}: value\n"))
+            .collect();
+        let rows = scan::rows(source.as_bytes())?;
+        let nodes = outline(&source)?.nodes;
+        assert_eq!(rows.len(), fields.len());
+        for ((row, node), (_, name, label)) in rows.iter().zip(&nodes[1..]).zip(ordered) {
+            assert_eq!(row.name.as_deref(), Some(name));
+            assert_eq!(row.node.label, label);
+            assert_eq!(
+                node.path,
+                format!("a.yaml#{}", ardent_core::outline::named_segment(label))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn block_scalar_spans_follow_chomping_and_stay_inside_their_parents() -> TestResult {
+    for eol in ["\n", "\r\n"] {
+        for style in ["|", ">"] {
+            for (chomp, breaks, tail) in [
+                ("-", "", String::new()),
+                ("", "\n", eol.to_owned()),
+                ("+", "\n\n", format!("{eol}  {eol}")),
+            ] {
+                let scalar = format!("{style}{chomp} # spelling{eol}      été");
+                let source = format!("services:{eol}  - text: {scalar}{eol}  {eol}next: 1{eol}");
+                let rows = scan::rows(source.as_bytes())?;
+                assert_eq!(
+                    rows[2].content.as_deref(),
+                    Some(format!("été{breaks}").as_str())
+                );
+                for (row, prefix) in rows[..3].iter().zip([
+                    format!("services:{eol}  - text: "),
+                    "- text: ".into(),
+                    "text: ".into(),
+                ]) {
+                    let range = &row.node.span;
+                    assert_eq!(
+                        &source[range.start as usize..range.end as usize],
+                        format!("{prefix}{scalar}{tail}")
+                    );
+                }
+                let next = &rows[3].node.span;
+                assert_eq!(&source[next.start as usize..next.end as usize], "next: 1");
+                assert!(rows[0].node.span.end <= next.start);
+
+                let source = format!("steps:{eol}  - {scalar}{eol}  {eol}  - next{eol}");
+                let rows = scan::rows(source.as_bytes())?;
+                let item = &rows[1].node.span;
+                assert_eq!(
+                    &source[item.start as usize..item.end as usize],
+                    format!("- {scalar}{tail}")
+                );
+                assert!(item.end <= rows[2].node.span.start);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_scalar_preserves_indented_blank_content_and_stops_at_eof() -> TestResult {
+    let source = "description: |-\n  first\n     \n  \nnext: ok";
     let rows = scan::rows(source.as_bytes())?;
-    let names: Vec<_> = rows.iter().filter_map(|row| row.name.as_deref()).collect();
-    assert_eq!(names, ["a\nb", "a  b", "a\0b", r"a\u{0}b"]);
-    let paths = paths(source)?;
+    assert_eq!(rows[0].content.as_deref(), Some("first\n   "));
     assert_eq!(
-        paths,
-        [
-            "a.yaml",
-            "a.yaml#a b.1",
-            "a.yaml#a b.2",
-            r"a.yaml#a\\u{0}b.1",
-            r"a.yaml#a\\u{0}b.2"
-        ]
+        &source[..rows[0].node.span.end as usize],
+        "description: |-\n  first\n     "
     );
+    let unterminated = "description: |\r\n  last";
+    assert_eq!(
+        scan::rows(unterminated.as_bytes())?[0].node.span.end as usize,
+        unterminated.len()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_kept_empty_block_excludes_the_siblings_indentation() -> TestResult {
+    let source = "items:\n  - |+\n\n  - end\n";
+    let rows = scan::rows(source.as_bytes())?;
+    assert_eq!(rows[1].content.as_deref(), Some("\n"));
+    let item = &rows[1].node.span;
+    assert_eq!(&source[item.start as usize..item.end as usize], "- |+\n\n");
     Ok(())
 }
 

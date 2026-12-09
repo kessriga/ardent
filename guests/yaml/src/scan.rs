@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use ardent_format_guest::{self as guest, scanner};
-use granit_parser::{Scanner, StrInput, TokenType};
+use granit_parser::{Scanner, Span, StrInput, TokenType};
 use scanner::{ByteRange, Position, ScanError};
 use tree_sitter::{Node, Tree};
 
@@ -55,29 +55,31 @@ pub(super) fn rows(source: &[u8]) -> Result<Vec<Row>, ScanError> {
                 pair.child_by_field_name("value").and_then(payload),
             ),
         };
-        let name = key
+        let key = key
             .filter(is_scalar)
-            .and_then(|node| scalars.remove(&node.start_byte()))
-            .map(Cow::into_owned);
-        let content = value
+            .and_then(|node| scalars.remove(&node.start_byte()));
+        let scalar = value
             .filter(is_scalar)
-            .and_then(|node| scalars.remove(&node.start_byte()))
-            .map(Cow::into_owned);
-        let key_label = name.as_deref().map(key_label);
-        let label = key_label
-            .filter(|label| !label.is_empty())
-            .unwrap_or_else(|| kind.into());
-        let label_ranges = key
-            .filter(|_| name.is_some())
-            .map(span)
-            .into_iter()
-            .collect();
+            .and_then(|node| scalars.remove(&node.start_byte()));
+        let mut extent = span(syntax);
+        if let Some(scalar) = &scalar {
+            // A document can have its own closing marker after the scalar.
+            if value.is_some_and(|node| node.end_byte() == syntax.end_byte()) {
+                extent.end = scalar.span.end;
+            } else {
+                extent.end = extent.end.max(scalar.span.end);
+            }
+        }
+        let label_ranges = key.as_ref().map(|key| key.span).into_iter().collect();
+        let name = key.map(|key| key.value.into_owned());
+        let content = scalar.map(|scalar| scalar.value.into_owned());
+        let label = name.as_deref().map_or_else(|| kind.into(), key_label);
         rows.push(Row {
             node: scanner::Node {
                 parent,
                 kind: kind.into(),
                 label,
-                span: span(syntax),
+                span: extent,
                 label_ranges,
             },
             name,
@@ -85,24 +87,33 @@ pub(super) fn rows(source: &[u8]) -> Result<Vec<Row>, ScanError> {
         });
         children(value, Some(index), &mut pending);
     }
+    // A block scalar at the end of a collection can extend the collection’s tree-sitter range.
+    for index in (0..rows.len()).rev() {
+        let child = &rows[index].node;
+        if let Some(parent) = child.parent {
+            let end = child.span.end;
+            let container = &mut rows[parent as usize].node.span;
+            container.end = container.end.max(end);
+        }
+    }
     Ok(rows)
 }
 
 // Node paths and outline rows use a single-line label. CEL receives the exact decoded key.
 fn key_label(name: &str) -> String {
-    let mut label = String::new();
-    for word in name.split_ascii_whitespace() {
-        if !label.is_empty() {
-            label.push(' ');
-        }
-        for ch in word.chars() {
-            if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
-                label.extend(ch.escape_default());
-            } else {
-                label.push(ch);
-            }
+    let escape = |ch: char| ch.is_control() || matches!(ch, '\\' | '"' | '\u{2028}' | '\u{2029}');
+    if !name.is_empty() && !name.chars().any(escape) {
+        return name.to_owned();
+    }
+    let mut label = String::from("\"");
+    for ch in name.chars() {
+        if escape(ch) {
+            label.extend(ch.escape_default());
+        } else {
+            label.push(ch);
         }
     }
+    label.push('"');
     label
 }
 
@@ -167,16 +178,21 @@ fn span(node: Node<'_>) -> ByteRange {
     }
 }
 
+struct Scalar<'a> {
+    value: Cow<'a, str>,
+    span: ByteRange,
+}
+
 // The lexer decodes escapes, indentation, folding and chomping in their original document context.
 fn scalar_values<'a>(
     tree: &Tree,
     source: &'a str,
-) -> Result<HashMap<usize, Cow<'a, str>>, ScanError> {
+) -> Result<HashMap<usize, Scalar<'a>>, ScanError> {
     // A block scalar's syntax starts at its header; the lexer reports its span from its first content line.
     let mut starts = Vec::new();
     guest::highlighting::visit(tree, |node| {
         if is_scalar(&node) {
-            starts.push(node.start_byte());
+            starts.push((span(node), node.kind() == "block_scalar"));
             false
         } else {
             true
@@ -186,7 +202,7 @@ fn scalar_values<'a>(
     let mut values = HashMap::with_capacity(starts.len());
     let mismatch = || ScanError::Failure("YAML scalar tokens differ from the syntax tree".into());
     for token in Scanner::new(StrInput::new(source)) {
-        let (_, token) = token
+        let (token_span, token) = token
             .map_err(|error| {
                 ScanError::Syntax(Position {
                     line: error.marker().line() as u32,
@@ -195,11 +211,63 @@ fn scalar_values<'a>(
             })?
             .into_parts();
         if let TokenType::Scalar(_, value) = token {
-            values.insert(starts.next().ok_or_else(mismatch)?, value);
+            let (mut syntax, block) = starts.next().ok_or_else(mismatch)?;
+            let start = syntax.start as usize;
+            if block {
+                let end = token_span.end.byte_offset().ok_or_else(mismatch)?;
+                let spelling = source.get(start..end).ok_or_else(mismatch)?;
+                syntax.end = (start + block_end(spelling, token_span, &value)) as u32;
+            }
+            values.insert(
+                start,
+                Scalar {
+                    value,
+                    span: syntax,
+                },
+            );
         }
     }
     if starts.next().is_some() {
         return Err(mismatch());
     }
     Ok(values)
+}
+
+// The lexer consumes following indentation while looking for the end of a block. Retain only
+// source lines belonging to the value, with their original LF or CRLF bytes.
+fn block_end(spelling: &str, token: Span, value: &str) -> usize {
+    let (header_end, mut start) = line_end(spelling);
+    let body = value.trim_end_matches('\n');
+    let trailing_breaks = value.len() - body.len();
+    let indent = token.indent.unwrap_or_else(|| token.start.col());
+    let mut remaining = trailing_breaks;
+    let mut end = header_end;
+    while start < spelling.len() {
+        let (length, next) = line_end(&spelling[start..]);
+        if !body.is_empty() && length > indent {
+            end = start + length;
+            remaining = trailing_breaks;
+        }
+        if remaining > 0 && next > length {
+            end = start + next;
+            remaining -= 1;
+        }
+        start += next;
+    }
+    end
+}
+
+// Return the byte offsets before and after the first line break.
+fn line_end(text: &str) -> (usize, usize) {
+    let Some(end) = text.find(['\r', '\n']) else {
+        return (text.len(), text.len());
+    };
+    (
+        end,
+        end + if text[end..].starts_with("\r\n") {
+            2
+        } else {
+            1
+        },
+    )
 }
