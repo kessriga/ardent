@@ -83,7 +83,7 @@ fn declarations(dir: &Path, original: &Value) -> io::Result<Config> {
             .flat_map(|tags| tags.values_mut())
         {
             if let Some(tag) = tag.as_object_mut() {
-                for key in ["fields", "owned-empty", "child-defaults"] {
+                for key in ["fields", "owned-empty", "child-defaults", "computed"] {
                     tag.remove(key);
                 }
             }

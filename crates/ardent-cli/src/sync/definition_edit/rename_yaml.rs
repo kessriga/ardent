@@ -20,7 +20,7 @@ fn read(text: &str) -> io::Result<Value> {
     yaml::read_project_record(text).map_err(io::Error::other)
 }
 
-fn edit_key(
+pub(super) fn edit_key(
     doc: &Document,
     section: &str,
     path: &[&str],

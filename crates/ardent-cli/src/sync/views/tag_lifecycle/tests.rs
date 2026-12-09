@@ -110,6 +110,45 @@ fn rename_moves_typed_uses_and_preserves_strings_and_hidden_values() -> Result<(
 }
 
 #[test]
+fn renaming_a_tag_keeps_yaml_tagged_expressions() -> Result<(), Box<dyn Error>> {
+    let temp = tempdir()?;
+    let config_path = temp.path().join(FILE_NAME);
+    let text = r#"schema: 1
+tag-definitions:
+  base:
+    properties: {caption: string}
+    computed:
+      base.caption: !template 'hello $name' # keep the template
+  another:
+    tags: [base]
+    computed: {base.caption: !formula node.kind}
+"#;
+    fs::write(&config_path, text)?;
+    let defs = Config::from_yaml(text)?.tag_definitions;
+    let (_, revision) = preview(temp.path(), &defs, "base")?;
+    commit(
+        temp.path(),
+        &defs,
+        "base",
+        Some("renamed"),
+        &revision,
+        &|| true,
+    )?;
+    let updated = fs::read_to_string(&config_path)?;
+    Config::from_yaml(&updated)?;
+    assert!(
+        updated.contains("renamed.caption: !template 'hello $name' # keep the template"),
+        "{updated}"
+    );
+    assert!(
+        updated.contains("renamed.caption: !formula node.kind"),
+        "{updated}"
+    );
+    super::migration::preview_update_config(temp.path(), &updated)?;
+    Ok(())
+}
+
+#[test]
 fn rename_and_delete_project_tags_with_computed_declarations() -> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
     let config_path = dir.path().join(FILE_NAME);
