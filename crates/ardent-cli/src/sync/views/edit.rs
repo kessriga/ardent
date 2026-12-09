@@ -55,7 +55,7 @@ pub(crate) fn save_edit_with_result(
             project.set_action_enabled(target, revision, value, active)?;
             return Ok(None);
         }
-        EditKind::Source { revision } | EditKind::ReviewedSource { revision, .. } => {
+        EditKind::Source { revision, .. } | EditKind::ReviewedSource { revision, .. } => {
             let changed = if target.kind.unset_declaration().is_some() {
                 project.unset_source_field(target, revision, active)?
             } else if let EditKind::ReviewedSource { digest, .. } = &target.kind {
@@ -72,16 +72,6 @@ pub(crate) fn save_edit_with_result(
                 }
                 Some(error) => Err(io::Error::other(SourceSyncFailure(error))),
                 None => Ok((changed.node_path != target.node).then_some(changed.node_path)),
-            };
-        }
-        EditKind::NodeSource { .. } => {
-            let changed = project.save_node_edit(target, value, active)?;
-            return match changed.refresh_error {
-                Some(error) => Err(io::Error::other(NodeSourceSyncFailure {
-                    node_path: changed.node_path,
-                    error,
-                })),
-                None => Ok(Some(changed.node_path)),
             };
         }
         EditKind::RefreshSource => {

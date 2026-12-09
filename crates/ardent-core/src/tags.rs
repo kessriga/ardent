@@ -6,7 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::actions::{CreateGrant, NodeEditDeclaration, PrimaryAction};
+use crate::actions::{CreateGrant, NodeEditDeclaration};
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields, ViewEntry};
@@ -231,8 +231,6 @@ pub enum ActionVerb {
     #[serde(skip)]
     DeleteProperty,
     #[serde(skip)]
-    SetContents,
-    #[serde(skip)]
     DeleteNode,
     #[serde(skip)]
     MoveNode,
@@ -251,7 +249,6 @@ impl ActionVerb {
             Self::AppendListItem => "Appends an item to the selected list.",
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
-            Self::SetContents => "Replaces the editable contents of the selected node.",
             Self::MoveNode => "Moves the node and its descendants before or after a sibling.",
             Self::DeleteNode => crate::actions::DELETE_NODE_DESCRIPTION,
         }
@@ -1099,14 +1096,7 @@ impl TagDefinitions {
             for (verb, target) in &tag.actions {
                 visit(*verb, target);
             }
-        } else if let Some((owner, tag)) = self.formats.get_key_value(owner) {
-            if tag
-                .edit_action
-                .as_ref()
-                .is_some_and(|decl| decl.action == PrimaryAction::SetContents)
-            {
-                visit(ActionVerb::SetContents, owner);
-            }
+        } else if let Some(tag) = self.formats.get(owner) {
             for grant in &tag.actions {
                 visit(ActionVerb::CreateNode, grant.child_type());
             }

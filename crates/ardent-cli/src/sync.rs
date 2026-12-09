@@ -520,7 +520,6 @@ fn run_with_lock(
             | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }
             | EditKind::ActionEnabled { .. }
-            | EditKind::NodeSource { .. }
             | EditKind::RefreshSource => Err(io::Error::other(
                 "Source properties require a source action",
             )),

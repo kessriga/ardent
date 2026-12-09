@@ -6,7 +6,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::tags::{FormatTag, TagDefinitions};
 
-use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError, TagNamespace, node_edits};
+use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError, TagNamespace};
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-tags" });
 use exports::ardent::format::node_tags::{Declaration, Group, Member, Value, ValueType};
@@ -262,9 +262,8 @@ impl Runtime {
             // The v0.1 layout ABI has two permissions. A partial grant remains closed.
             tag.is_final = !(layout.allow_custom_children && layout.allow_custom_properties);
         }
-        self.add_node_edits(format, &mut types)?;
         for (tag, edit) in primary_edits {
-            node_edits::install_primary_edit(&mut types, &tag, edit)?;
+            primary_edits::install_primary_edit(&mut types, &tag, edit)?;
         }
         self.add_create_grants(names, &mut types)?;
         self.add_property_grants(format, &mut types)?;
@@ -698,12 +697,12 @@ mod tests {
         assert!(select("absent", "system.root.name").is_err());
         let mut tags = [("demo.derived".into(), FormatTag::default())].into();
         let body = NodeEditDeclaration {
-            action: PrimaryAction::SetContents,
+            action: PrimaryAction::SetProperty("system.node.content".into()),
             editor: ArgumentEditor::Multiline,
         };
-        node_edits::install_primary_edit(&mut tags, "demo.derived", body.clone())?;
+        primary_edits::install_primary_edit(&mut tags, "demo.derived", body.clone())?;
         assert!(
-            node_edits::install_primary_edit(
+            primary_edits::install_primary_edit(
                 &mut tags,
                 "demo.derived",
                 select("derived", "demo.tag.priority")?
@@ -715,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn primary_edits_from_either_interface_require_a_structural_type() -> Result<(), RuntimeError> {
+    fn primary_edits_require_a_structural_type() -> Result<(), RuntimeError> {
         use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 
         let declarations = [decl("mixin", &["#system.tag"], true)];
@@ -732,7 +731,7 @@ mod tests {
             registry.primary_property("demo", "mixin", key.into(), &mut budget)?;
         for primary in [
             NodeEditDeclaration {
-                action: PrimaryAction::SetContents,
+                action: PrimaryAction::SetProperty("system.node.content".into()),
                 editor: ArgumentEditor::Multiline,
             },
             NodeEditDeclaration {
@@ -741,7 +740,7 @@ mod tests {
             },
             primary_property,
         ] {
-            assert!(node_edits::install_primary_edit(&mut tags, "demo.mixin", primary).is_err());
+            assert!(primary_edits::install_primary_edit(&mut tags, "demo.mixin", primary).is_err());
         }
         assert!(tags["demo.mixin"].edit_action.is_none());
         assert_eq!(tags["demo.mixin"].set_properties, [key]);

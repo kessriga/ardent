@@ -1,7 +1,6 @@
 //! Connect the terminal browser to project discovery, sync, and the source files on disk.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -402,7 +401,6 @@ fn assemble(
         tag_choices: None,
         property_catalog: None,
         orphaned_references: plugins.orphaned_references.clone(),
-        node_edits: BTreeMap::new(),
         action_revision,
         hidden_empty_nodes,
         tag_definitions,
@@ -471,6 +469,7 @@ mod tests {
     use ardent_core::outline::{Outline, ScannedNode};
     use ardent_core::structure::Stamp;
     use ardent_format::FormatPlugin;
+    use std::collections::BTreeMap;
     use std::fs;
     use std::sync::Arc;
     use std::time::SystemTime;

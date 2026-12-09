@@ -13,8 +13,8 @@ use crate::sync::CacheNames;
 /// Resolve persisted verb and property names before checking or changing an instance restriction.
 fn current_action_key(key: &str, type_tag: &str, definitions: &TagDefinitions) -> String {
     const VISIBILITY: &str = "rust.vis-item.visibility";
-    if matches!(key, "set-contents" | "edit-contents") {
-        return "set-content".into();
+    if matches!(key, "set-content" | "set-contents" | "edit-contents") {
+        return "set-property system.node.content".into();
     }
     if key == "delete" {
         return "delete-node".into();
@@ -384,7 +384,7 @@ mod tests {
         )?;
         assert_eq!(keys.len(), 2);
         for i in [1, 2] {
-            assert!(keys[&outline.nodes[i].path].contains("set-content"));
+            assert!(keys[&outline.nodes[i].path].contains("set-property system.node.content"));
         }
         Ok(())
     }

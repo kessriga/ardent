@@ -1,6 +1,5 @@
 //! Inspect action groups and start a specific choice at the reviewed revision.
 
-use crate::instance_actions::InspectorAction;
 use crate::keymap::Action;
 use ardent_core::actions::{ActionChoice, ActionParameter, AvailableActions, SiblingPlacement};
 use ardent_core::tags::ActionVerb;
@@ -180,39 +179,17 @@ impl ActionList {
                 ));
             }
         }
-        actions.create.clear();
-        actions.set_property.clear();
-        for action in InspectorAction::explain(target, actions) {
-            let verb = if action.key == "delete-node" {
-                ActionVerb::DeleteNode
-            } else {
-                ActionVerb::SetContents
-            };
-            let invocation = if verb == ActionVerb::DeleteNode && action.node_path == target {
+        if let Some(path) = actions.delete {
+            let invocation = if path == target {
                 Invocation::Delete
             } else {
                 Invocation::Close
             };
             entries.push(Entry::action(
-                format!("@{}", action.label),
-                verb,
+                "@delete-node".into(),
+                ActionVerb::DeleteNode,
                 Some(invocation),
             ));
-            let details = action
-                .signature
-                .arguments
-                .iter()
-                .flat_map(|parameter| Entry::parameter(1, parameter, parameter.name.clone()))
-                .chain(
-                    action
-                        .signature
-                        .editor
-                        .map(|editor| Entry::detail(1, format!("editor: {}", editor.as_str()))),
-                );
-            for mut row in details {
-                row.invocation = Some(Invocation::Close);
-                entries.push(row);
-            }
         }
         Self {
             entries,
@@ -395,9 +372,7 @@ impl ActionList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ardent_core::actions::{
-        ArgumentEditor, CreateSignature, NodeAction, NodeActionOffer, PropertyAction,
-    };
+    use ardent_core::actions::{CreateSignature, PropertyAction};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -556,7 +531,7 @@ mod tests {
             moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
-            node_edits: Vec::new(),
+
             revision: "r1".into(),
             create: vec![CreateSignature {
                 child_type: "rust.fn".into(),
@@ -631,42 +606,13 @@ mod tests {
     }
 
     #[test]
-    fn explains_the_live_node_edit_and_its_argument_editor() {
-        let target = "example#block";
-        let actions = AvailableActions {
-            moves: Vec::new(),
-            rejected_creations: Default::default(),
-            delete: None,
-            revision: String::new(),
-            create: Vec::new(),
-            set_property: Vec::new(),
-            node_edits: vec![NodeActionOffer {
-                node_path: target.into(),
-                action: NodeAction::SetContents,
-                editor: ArgumentEditor::Multiline,
-            }],
-        };
-        let mut list = ActionList::from_offers(target, actions);
-        list.navigate(Action::Unfold);
-        let rows = view(&list, 50, 5, 0).0;
-        assert!(rows.contains("▾ @set-content"));
-        assert!(rows.contains("▸ value"));
-        assert!(rows.contains("⚬ editor: multiline"));
-        list.navigate(Action::Next);
-        list.navigate(Action::Unfold);
-        let rows = view(&list, 60, 10, 0).0;
-        assert!(rows.contains("⚬ required: true"));
-        assert!(rows.contains("⚬ value-type: String"));
-    }
-
-    #[test]
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
             moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
-            node_edits: Vec::new(),
+
             revision: String::new(),
             create: vec![],
             set_property: (0..20)

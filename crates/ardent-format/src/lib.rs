@@ -29,6 +29,14 @@ pub struct PropertyUnset {
     pub value: Range<usize>,
 }
 
+/// Editor values and source spelling of a writable system.node.content property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentEdit {
+    pub range: Range<usize>,
+    pub initial: String,
+    pub multiline: bool,
+}
+
 /// Source values and their declaring members for the current outline revision.
 #[derive(Debug, Default)]
 pub struct SourceRows {

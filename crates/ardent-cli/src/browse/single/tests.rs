@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 
-fn rust() -> io::Result<FormatPlugin> {
+fn format_fixture(name: &str) -> io::Result<FormatPlugin> {
     let binary = std::env::current_exe()?;
     // Cargo puts test harnesses in <profile>/deps, beside the CLI tests' isolated home.
     let profile = binary
@@ -11,9 +11,13 @@ fn rust() -> io::Result<FormatPlugin> {
     let cache = profile.join("ardent-test-home/cache/ardent/compiled/shared");
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     InstalledPackages::for_sync(&repository, None, Some(&cache))
-        .and_then(|packages| packages.load_standalone_format("rust"))
+        .and_then(|packages| packages.load_standalone_format(name))
         .map_err(io::Error::other)?
-        .ok_or_else(|| io::Error::other("missing Rust format fixture"))
+        .ok_or_else(|| io::Error::other(format!("missing {name} format fixture")))
+}
+
+fn rust() -> io::Result<FormatPlugin> {
+    format_fixture("rust")
 }
 
 fn name_edit(document: &Document, name: &str) -> EditTarget {
@@ -36,7 +40,7 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<(
     for (suffix, action) in [
         ("#fn second", "@set-property system.root.name"),
         ("#fn second/params", ""),
-        ("#fn second/body", "@set-content"),
+        ("#fn second/body", "@set-property system.node.content"),
     ] {
         let index = doc
             .outline
@@ -85,6 +89,65 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<(
     assert!(stale.is_err());
     assert_eq!(fs::read_to_string(&path)?, external);
     assert!(!directory.path().join(".ardent").exists());
+    Ok(())
+}
+
+#[test]
+fn standalone_content_edits_preserve_rust_and_yaml_source() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    for (file, format, source, node, value, expected) in [
+        (
+            "lib.rs",
+            "rust",
+            "fn value() -> u8 { 1 }\n",
+            "lib.rs#fn value/body",
+            "\n    42\n",
+            "fn value() -> u8 {\n    42\n}\n",
+        ),
+        (
+            "settings.yaml",
+            "yaml",
+            "services:\n  - port: '8080' # public\n",
+            "settings.yaml#services/item.1/port",
+            "9090",
+            "services:\n  - port: '9090' # public\n",
+        ),
+    ] {
+        let path = dir.path().join(file);
+        fs::write(&path, source)?;
+        let (mut session, document) = Session::start(&path, format_fixture(format)?)?;
+        let target = document
+            .edits
+            .values()
+            .find(|target| target.node == node && target.row_name == "system.node.content")
+            .expect("editable content");
+        if format == "yaml" {
+            for container in ["settings.yaml#services", "settings.yaml#services/item.1"] {
+                let index = document
+                    .outline
+                    .nodes
+                    .iter()
+                    .position(|node| node.path == container)
+                    .expect("YAML container");
+                assert_eq!(document.node_edit_action(index), Some(""));
+            }
+        }
+        assert_eq!(
+            session
+                .save(target, value, &|| true, &|candidate| {
+                    assert_eq!(candidate, expected.as_bytes());
+                    Ok(())
+                })?
+                .as_deref(),
+            Some(node)
+        );
+        assert_eq!(fs::read_to_string(path)?, expected);
+        let refreshed = session.refreshed.take().expect("refreshed source");
+        assert!(refreshed.edits.values().any(|target| target.node == node
+            && target.row_name == "system.node.content"
+            && target.original == value));
+    }
+    assert!(!dir.path().join(".ardent").exists());
     Ok(())
 }
 

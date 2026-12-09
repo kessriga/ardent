@@ -126,9 +126,6 @@ impl InspectedActions {
         available
             .set_property
             .retain(|p| enabled(&p.node_path, &format!("set-property {}", p.declaration)));
-        available
-            .node_edits
-            .retain(|e| enabled(&e.node_path, e.action.as_str()));
         if !enabled(node, "move-node") {
             available.moves.clear();
         }

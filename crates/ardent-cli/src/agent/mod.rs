@@ -252,13 +252,6 @@ fn action_signatures(
             .collect();
         actions.push(json!({"verb":verb,"node_path":node,"parameters":parameters,"offers":offers}));
     }
-    for offer in available.node_edits {
-        actions.push(
-            json!({"verb":offer.action.as_str(),"node_path":offer.node_path,"parameters":[
-                {"name":"value","type":"String","required":true,"editor":offer.editor}
-            ]}),
-        );
-    }
     actions
 }
 

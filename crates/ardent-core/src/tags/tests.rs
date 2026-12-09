@@ -443,7 +443,7 @@ tag-definitions:
 #[test]
 fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
 -> Result<(), Box<dyn Error>> {
-    use crate::actions::ArgumentEditor;
+    use crate::actions::{ArgumentEditor, PrimaryAction};
 
     let edit = NodeEditDeclaration {
         action: PrimaryAction::SetProperty("system.root.name".into()),
@@ -580,8 +580,7 @@ fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<
 #[test]
 fn action_list_membership_and_fixed_children_follow_prototypes_without_granting_targets()
 -> Result<(), Box<dyn Error>> {
-    use crate::actions::ArgumentEditor;
-    use ActionVerb::{AddProperty, CreateNode, DeleteNode, MoveNode, SetContents, SetProperty};
+    use ActionVerb::{AddProperty, CreateNode, DeleteNode, MoveNode, SetProperty};
 
     let mut defs = Config::from_yaml(
         "schema: 1
@@ -597,10 +596,7 @@ tag-definitions:
             (
                 "demo.body".into(),
                 FormatTag {
-                    edit_action: Some(NodeEditDeclaration {
-                        action: PrimaryAction::SetContents,
-                        editor: ArgumentEditor::Multiline,
-                    }),
+                    set_properties: vec!["system.node.content".into()],
                     ..Default::default()
                 },
             ),
@@ -668,14 +664,7 @@ tag-definitions:
     );
     assert_eq!(
         defs.action_verbs("demo.body", &assigned)?,
-        [
-            SetProperty,
-            AddProperty,
-            CreateNode,
-            MoveNode,
-            DeleteNode,
-            SetContents
-        ]
+        [SetProperty, AddProperty, CreateNode, MoveNode, DeleteNode]
     );
     Ok(())
 }

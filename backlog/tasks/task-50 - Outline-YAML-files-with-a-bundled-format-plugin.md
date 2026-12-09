@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 17:38'
+updated_date: '2026-12-09 18:54'
 labels: []
 dependencies: []
 references:
@@ -74,6 +74,9 @@ and individual plugin names so readers can configure each provider.
 - [x] #14 An alias is a leaf at its source location, including when it refers to an enclosing collection.
 - [x] #15 Selecting `api: *base` previews that line. The fields of `defaults: &base` appear only under `defaults`.
 - [x] #16 One document sits under the file root even with ---. Multiple documents use document.1, document.2, and so on.
+- [x] #17 The outline, inspector, CLI and agent use the same property action to edit written Rust bodies and YAML scalar
+      entries or items. Collections and aliases offer no scalar edit. Removed verbs cannot execute, and previously
+      disabled edits stay disabled.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -96,6 +99,10 @@ Review fixes: preserve YAML key identities and multiline ranges; save raw inspec
 declaration and show typed results or local errors; enforce effective writability and allow type label extensions;
 preserve YAML expression tags in settings and rename. Verify the saved example, rebuilt component, and project fast
 gate.
+
+Use set-property system.node.content for Rust function bodies and written YAML scalar entries and items. Retire the old
+action and CLI aliases, honor persisted disabled-action settings, and exercise discovery, preview, save, stale edits,
+and reopening through the packaged formats.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -117,4 +124,11 @@ read-only. Format tag extensions can supply labels. Settings and tag renames pre
 with just check-fast (577 Rust tests and the install recipe), 172 guest tests and doctests, both packaging tests, a scan
 of 88 tracked YAML files, and strict validation of all 16 OpenSpec items. The maintainer’s final just check remains
 pending.
+
+Unified scalar and body editing under set-property system.node.content. The browser and inspector edit YAML values and
+Rust bodies through the same property writer as the CLI and agent. Earlier content verbs are rejected; stored
+restrictions still apply. The verified fast gate passed 581 Rust tests and the install recipe. All 175 guest tests and
+doctests, both packaging tests and strict OpenSpec validation passed. Terminal tests exercised both entry points, and
+packaged CLI tests covered quoted scalars, aliases, containers, stale revisions, nested Rust bodies and LF/CRLF/CR block
+values. The full finalization gate remains pending.
 <!-- SECTION:NOTES:END -->

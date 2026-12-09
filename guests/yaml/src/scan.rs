@@ -10,6 +10,7 @@ pub(super) struct Row {
     pub node: scanner::Node,
     pub name: Option<String>,
     pub content: Option<String>,
+    pub scalar_span: Option<ByteRange>,
 }
 
 pub(super) fn rows(source: &[u8]) -> Result<Vec<Row>, ScanError> {
@@ -72,6 +73,7 @@ pub(super) fn rows(source: &[u8]) -> Result<Vec<Row>, ScanError> {
         }
         let label_ranges = key.as_ref().map(|key| key.span).into_iter().collect();
         let name = key.map(|key| key.value.into_owned());
+        let scalar_span = scalar.as_ref().map(|value| value.span);
         let content = scalar.map(|scalar| scalar.value.into_owned());
         let label = name.as_deref().map_or_else(|| kind.into(), key_label);
         rows.push(Row {
@@ -84,6 +86,7 @@ pub(super) fn rows(source: &[u8]) -> Result<Vec<Row>, ScanError> {
             },
             name,
             content,
+            scalar_span,
         });
         children(value, Some(index), &mut pending);
     }

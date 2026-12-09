@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
-use crate::actions::{ArgumentEditor, NodeAction};
+use crate::actions::ArgumentEditor;
 use crate::tags::{MemberDefinition, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
@@ -160,6 +160,7 @@ pub enum EditKind {
     },
     Source {
         revision: String,
+        editor: ArgumentEditor,
     },
     ReviewedSource {
         revision: String,
@@ -167,11 +168,6 @@ pub enum EditKind {
     },
     ActionEnabled {
         revision: String,
-    },
-    NodeSource {
-        revision: String,
-        action: NodeAction,
-        editor: ArgumentEditor,
     },
     /// A source edit reached disk. Retrying this target only refreshes the outline.
     RefreshSource,

@@ -22,7 +22,7 @@ impl PickerPreview {
         service: Arc<Mutex<dyn SourceActions + Send>>,
         lifetime: Weak<()>,
     ) -> io::Result<Self> {
-        let EditKind::Source { revision } = &target.kind else {
+        let EditKind::Source { revision, .. } = &target.kind else {
             return Err(io::Error::other("A source property is required"));
         };
         let revision = revision.clone();

@@ -250,12 +250,11 @@ declaration. Leave the edit out of discovery for a node with a fixed or generate
 the outline and property editor. For example, Rust can change the name in `fn observe` while keeping the function body
 and its references intact.
 
-Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies the WIT
-operation `edit-contents` (exposed to callers as `set-content`) with the `multiline` editor. For content edits, return
-the scanner index and the exact byte range for each applicable node. A zero-length range can identify an empty body.
-During preparation, return the requested text at that same range. The host checks the range against the reviewed
-revision, verifies the resulting outline and publishes the change. Use `source-property-edits` for writable properties
-such as a parameter’s `declared-type`.
+A format can export `source-content-edits` to describe how to edit `system.node.content`. Return the scanner index,
+source range, initial text and editor mode for each supported instance. Use the same range in `source-property-edits`
+and its existing `prepare` operation. Rust bodies supply the text between their braces. YAML scalars supply decoded
+text. After preparing a replacement, the host rescans the candidate and checks the requested value and the surrounding
+source.
 
 Export `source-property-unsets` when a source property can be removed. Its `discover` function returns the scan node
 index, qualified property key, half-open byte range to delete and the editable value's byte range within it. Use

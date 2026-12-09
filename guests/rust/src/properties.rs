@@ -191,7 +191,7 @@ pub(super) fn initialization_fields(
                 .and_then(|n| n.utf8_text(source).ok()),
         ),
         "body" => {
-            let text = super::node_edits::body_interior(node)
+            let text = super::content_edits::body_interior(node)
                 .and_then(|range| std::str::from_utf8(source.get(range)?).ok())
                 .map(|body| {
                     let code = body.trim();

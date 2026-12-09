@@ -14,8 +14,8 @@ pub use session::FormatSession;
 use view_tags::ViewTag;
 pub use view_tags::ViewTags;
 
-use crate::{CreationOffers, SiblingPayloads, SourceRows};
-use ardent_core::actions::{CreateSignature, NodeAction, NodeEditRange, PropertyEdit};
+use crate::{ContentEdit, CreationOffers, SiblingPayloads, SourceRows};
+use ardent_core::actions::{CreateSignature, PropertyEdit};
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
 use ardent_core::layout;
@@ -584,12 +584,12 @@ impl FormatPlugin {
         })
     }
 
-    /// Discover intrinsic edits on scanner nodes, indexed in the outline including its file root.
-    pub fn node_edits(
+    /// Source content editor values by source outline index, including the file root at index zero.
+    pub fn content_edits(
         &mut self,
         source: &[u8],
-    ) -> Result<BTreeMap<usize, NodeEditRange>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.node_edits(source))
+    ) -> Result<BTreeMap<usize, ContentEdit>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.content_edits(source))
     }
 
     /// Discover a whole sibling group in one guest call. None means this scanner cannot move nodes.
@@ -620,17 +620,6 @@ impl FormatPlugin {
         node: Range<usize>,
     ) -> Result<Option<Range<usize>>, RuntimeError> {
         self.with_runtime(|runtime| runtime.deletion_extent(source, index, node))
-    }
-
-    /// Prepare a replacement for the same source revision and concrete node.
-    pub fn prepare_node_edit(
-        &mut self,
-        source: &[u8],
-        owner: usize,
-        action: NodeAction,
-        value: &str,
-    ) -> Result<(Range<usize>, Vec<u8>), RuntimeError> {
-        self.with_runtime(|runtime| runtime.prepare_node_edit(source, owner, action, value))
     }
 
     /// Discover source properties the format grants on this declaration and its signature parts.

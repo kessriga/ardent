@@ -376,3 +376,55 @@ fn checked_and_plain_markdown_items_share_positions_after_source_edits() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn editing_yaml_content_uses_the_selected_scalar_and_preserves_the_service_assignment() -> TestResult
+{
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "yaml", "format.wasm")?;
+    fs::create_dir(root.join("yaml"))?;
+    fs::write(dir.join("config.yaml"), CONFIG)?;
+    layout::write_atomic(&dir, TAG_FILE, TAGS.as_bytes())?;
+    fs::write(root.join(FILE), SOURCE)?;
+    let project = crate::sync::Project::new(root);
+    let mut plugins = DocumentPlugins::with_positions(project.positions.clone());
+    let open = |plugins: &mut DocumentPlugins| -> TestResult<Document> {
+        let report = crate::sync::run_at(&project, crate::sync::Run::Browse { verify: None })
+            .map_err(|error| error.to_string())?;
+        plugins.formats = report.browse_formats;
+        Ok(open_document(root, FILE, plugins, |_| {})?)
+    };
+    let content = |doc: &Document, path: &str| {
+        doc.edits
+            .values()
+            .find(|target| target.node == path && target.row_name == "system.node.content")
+            .cloned()
+    };
+    let item = "yaml/services.yaml#services/item.1";
+    let port = format!("{item}/port");
+    let name = format!("{item}/name");
+    let doc = open(&mut plugins)?;
+    assert!(content(&doc, "yaml/services.yaml#services").is_none());
+    assert!(content(&doc, item).is_none());
+    let port_edit = content(&doc, &port).ok_or("missing port edit")?;
+    let old_name_edit = content(&doc, &name).ok_or("missing name edit")?;
+    assert_eq!(port_edit.original, "8080");
+    crate::sync::views::save_edit(&project, &port_edit, "9090", &|| true)?;
+    assert!(crate::sync::views::save_edit(&project, &old_name_edit, "stale", &|| true).is_err());
+    let doc = open(&mut plugins)?;
+    let name_edit = content(&doc, &name).ok_or("missing refreshed name edit")?;
+    crate::sync::views::save_edit(&project, &name_edit, "web", &|| true)?;
+    let doc = open(&mut plugins)?;
+    assert_eq!(displayed(&doc, index(&doc, item)), "item.1: web");
+    assert_eq!(
+        content(&doc, &port).ok_or("missing updated port")?.original,
+        "9090"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(FILE))?,
+        SOURCE.replace("8080", "9090").replace("api", "web")
+    );
+    Ok(())
+}

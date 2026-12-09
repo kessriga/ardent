@@ -59,14 +59,12 @@ pub(crate) enum Action {
     DeleteNode,
     /// Place the selected subtree immediately before or after a sibling node path.
     MoveNode { direction: String, sibling: String },
-    /// Replace the selected node's editable contents.
-    #[command(name = "set-content", aliases = ["set-contents", "edit-contents"])]
-    SetContents {
+    /// Set a granted source property on this node.
+    SetProperty {
+        property: String,
         #[arg(allow_hyphen_values = true)]
         value: String,
     },
-    /// Set a granted source property on this node.
-    SetProperty { property: String, value: String },
     /// Create a child of this type with initialization values in preview order.
     #[command(alias = "create")]
     CreateNode {
@@ -108,7 +106,6 @@ impl Action {
                 (ActionVerb::MoveNode, vec![direction, sibling])
             }
             Self::DeleteNode => (ActionVerb::DeleteNode, vec![]),
-            Self::SetContents { value } => (ActionVerb::SetContents, vec![value]),
             Self::SetProperty { property, value } => {
                 (ActionVerb::SetProperty, vec![property, value])
             }
@@ -176,16 +173,6 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 writeln!(
                     output,
                     "delete-node on {target} (this node and all its descendants)"
-                )
-                .map_err(|e| e.to_string())?;
-            }
-            for edit in actions.node_edits {
-                writeln!(
-                    output,
-                    "{} <value> on {} ({})",
-                    edit.action.as_str(),
-                    edit.node_path,
-                    edit.editor.as_str()
                 )
                 .map_err(|e| e.to_string())?;
             }

@@ -15,7 +15,7 @@ mod diagnostic;
 mod highlight;
 mod namespace;
 pub(crate) use namespace::TagNamespace;
-mod node_edits;
+mod content_edits;
 mod nodes;
 mod placement;
 mod placement_discovery;

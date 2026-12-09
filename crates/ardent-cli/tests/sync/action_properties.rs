@@ -323,25 +323,36 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         "src/example.rs#fn sample/params/new_name"
     );
     assert!(
-        !action(&["run", "--revision", revision, body, "set-content", "stale"])?
-            .status
-            .success()
+        !action(&[
+            "run",
+            "--revision",
+            revision,
+            body,
+            "set-property",
+            "content",
+            "stale"
+        ])?
+        .status
+        .success()
     );
     let offered = action(&["list", body])?;
     assert!(offered.status.success());
     let offered = String::from_utf8(offered.stdout)?;
-    assert!(offered.contains("set-content <value>"));
+    assert!(
+        offered.contains("set-property content <value>"),
+        "{offered}"
+    );
     assert!(!offered.contains("edit-contents") && !offered.contains("set-contents"));
-    for alias in ["edit-contents", "set-contents"] {
+    for alias in ["set-content", "edit-contents", "set-contents"] {
         let preview = action(&["preview", body, alias, "42"])?;
         assert!(
-            preview.status.success(),
+            !preview.status.success(),
             "{alias}: {}",
             String::from_utf8_lossy(&preview.stderr)
         );
     }
     let text = "\n    fn nested() {}\n    let x = 1;\n";
-    let changed = action(&["run", body, "set-content", text])?;
+    let changed = action(&["run", body, "set-property", "system.node.content", text])?;
     assert!(
         changed.status.success(),
         "{}",
@@ -352,7 +363,7 @@ fn edit_a_parameter_and_a_body_through_revision_bound_actions() -> TestResult {
         fs::read_to_string(project.path(file))?,
         format!("fn sample(new_name: u8, kept: u8) {{{text}}}\nfn untouched() {{}}\n")
     );
-    let cleared = action(&["run", body, "edit-contents", ""])?;
+    let cleared = action(&["run", body, "set-property", "content", ""])?;
     assert!(
         cleared.status.success(),
         "{}",
@@ -396,7 +407,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         (
             "engine.rs#impl Engine/fn reset/body",
             "edit-contents",
-            &["set-content", "42"],
+            &["set-property", "content", "42"],
         ),
     ];
     for &(path, key, _) in cases {
@@ -683,5 +694,75 @@ fn create_then_check_a_markdown_task_and_keep_heading_depth() -> TestResult {
         fs::read_to_string(project.path(file))?,
         "## Tasks\r\n\r\n- Existing\r\n- [ ] Send notes\r\n"
     );
+    Ok(())
+}
+
+#[test]
+fn edit_yaml_scalars_and_refuse_containers_and_aliases() -> TestResult {
+    let dir = common::temp_dir()?;
+    common::create_project(dir.path(), &["yaml"])?;
+    let path = dir.path().join("services.yaml");
+    let source = "services:\n  - port: 8080 # public\n    name: \"api\"\n    ports: [80]\nempty: {}\ndefaults: &cfg [80]\nshared: *cfg\n";
+    fs::write(&path, source)?;
+    let action = |args: &[&str]| {
+        common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .arg("action")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+    };
+    let port = "services.yaml#services/item.1/port";
+    let preview = action(&["preview", port, "set-property", "content", "9090"])?;
+    assert!(
+        preview.status.success(),
+        "{}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    assert_eq!(fs::read_to_string(&path)?, source);
+    for (target, value) in [
+        (port, "9090"),
+        ("services.yaml#services/item.1/name", "web \"v2\""),
+        ("services.yaml#services/item.1/ports/item.1", "443"),
+    ] {
+        let result = action(&["run", target, "set-property", "system.node.content", value])?;
+        assert!(
+            result.status.success(),
+            "{target}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    let saved = fs::read_to_string(&path)?;
+    assert_eq!(
+        saved,
+        source
+            .replace("8080", "9090")
+            .replace("api", r#"web \"v2\""#)
+            .replace("ports: [80]", "ports: [443]")
+    );
+    for target in ["services", "services/item.1", "empty", "shared"] {
+        let target = format!("services.yaml#{target}");
+        let list = action(&["list", &target])?;
+        assert!(list.status.success());
+        assert!(!String::from_utf8(list.stdout)?.contains("set-property content "));
+        assert!(
+            !action(&["run", &target, "set-property", "content", "x"])?
+                .status
+                .success()
+        );
+    }
+    assert_eq!(fs::read_to_string(&path)?, saved);
+    for eol in ["\n", "\r\n", "\r"] {
+        fs::write(&path, format!("k: | # retain{eol}  previous"))?;
+        let result = action(&["run", "services.yaml#k", "set-property", "content", "a\n\n"])?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(&path)?,
+            format!("k: |+ # retain{eol}  a{eol}{eol}")
+        );
+    }
     Ok(())
 }

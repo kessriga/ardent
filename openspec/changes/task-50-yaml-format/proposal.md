@@ -9,6 +9,8 @@ to identify collapsed items such as services by a meaningful field while keeping
 
 - Bundle a YAML format plugin for `.yaml` and `.yml`. Outline mappings, sequences and documents in source order. An
   alias has its own source location.
+- Edit written YAML scalar entries and items through `set-property system.node.content`. Use the same action for Rust
+  function bodies and retire the dedicated content action.
 - Let a tag supply the presentation label of a node. Ship reusable list-position and child-summary tags. Projects
   explicitly assign their own domain tags, including the example `#service`.
 - Give CEL formulas an ordered list of direct children. Keep positional lookup separate from lookup by a child's
@@ -25,6 +27,8 @@ to identify collapsed items such as services by a meaningful field while keeping
 
 ### Modified Capabilities
 
+- `source-actions` unifies source content editing with other property edits.
+- `ardent-schemas` preserves existing per-node restrictions on content edits.
 - `node-tags` defines the shared presentation property and the utility tag declarations.
 - `computed-node-properties` defines direct-child inputs and tag-supplied computations.
 - `outline-browser` defines label precedence, fallback, namespace groups and provider settings.
@@ -34,5 +38,5 @@ to identify collapsed items such as services by a meaningful field while keeping
 ## Impact
 
 The change reaches guest packaging, the core declaration model, the CLI's plugin catalog and computed-property inputs,
-and the TUI's tag browser. The example project exercises the packaged plugin and explicit tag assignment together. YAML
-rewriting, automatic domain tag assignment and alias expansion are outside TASK-50.
+and the TUI's tag browser. The example project exercises the packaged plugin and explicit tag assignment together.
+Collection editing, automatic domain tag assignment and alias expansion are outside TASK-50.

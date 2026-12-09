@@ -763,7 +763,7 @@ placement. Deadlines, tags, restrictions and references stay with their nodes wh
 or preview expires if the move exchanges numbered paths with different saved entries or incoming references, even when
 the source bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
-The CLI also accepts the earlier verbs `create`, `delete`, `set-contents` and `edit-contents` in existing scripts.
+The CLI also accepts `create` and `delete`. To edit source content in scripts, use `set-property system.node.content`.
 
 The list includes `create-node rust.fn <name>` alongside the other child types permitted at this location. Listing reads
 the current source and tag assignments without updating project structures or views. A successful run prints the new
@@ -939,7 +939,8 @@ statements at the left margin and indent nested blocks normally. Enter saves the
 the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
 Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set-property name`, `set-property declared-type` and `set-content` actions for applicable nodes.
+agent sees the same `set-property name`, `set-property declared-type` and `set-property content` actions for applicable
+nodes.
 
 ### Show progress beside a heading
 
@@ -1009,6 +1010,10 @@ Run `ardent` in `examples/` and open `yaml/services.yaml`. Expand `services`. Th
 the second shows `item.2`. Expand the first item and select `name` to preview `name: api`. Both mappings have a `name`
 field. The project explicitly assigns its `#service` tag to the first item and saves that assignment under
 `.ardent/views/yaml/services.yaml/@tags.yaml`. Reopen the file to see the same labels.
+
+Select the first `port` and press `e`. Change `8080` to `9090` and save. You can make the same edit in the `content` row
+of the property inspector. The key and any trailing comment stay in place. Editing a quoted value opens its decoded
+text. The enclosing `services` sequence, empty collections and aliases have no scalar edit.
 
 The example project declares `#service` in `.ardent/config.yaml`.
 

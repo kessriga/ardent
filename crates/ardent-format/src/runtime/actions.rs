@@ -277,7 +277,6 @@ fn checked_insertion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ardent_core::actions::NodeAction;
     #[test]
     fn discovery_keeps_valid_siblings_and_reports_rejected_children() -> Result<(), RuntimeError> {
         let signatures = [
@@ -363,12 +362,7 @@ mod tests {
                 .is_empty()
         );
         assert!(scanner.prepare_property(b"sample", 1, "x", "y").is_err());
-        assert!(scanner.node_edits(b"sample")?.is_empty());
-        assert!(
-            scanner
-                .prepare_node_edit(b"sample", 1, NodeAction::SetContents, "name")
-                .is_err()
-        );
+        assert!(scanner.content_edits(b"sample")?.is_empty());
         assert!(
             scanner
                 .prepare_create(

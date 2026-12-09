@@ -118,6 +118,7 @@ pub fn run_single_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardent_core::actions::ArgumentEditor;
     use crate::render::{Paging, snapshot};
     use crate::tests::{editing_document, files};
     use crossterm::event::KeyCode;
@@ -149,6 +150,7 @@ mod tests {
         let target = doc.edits.get_mut(&(1, 2)).expect("deadline target");
         target.kind = EditKind::Source {
             revision: doc.action_revision.clone(),
+            editor: ArgumentEditor::SingleLine,
         };
         target.row_name = "demo.deadline".into();
         Ok(doc)

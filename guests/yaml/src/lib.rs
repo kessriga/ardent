@@ -5,6 +5,7 @@
 use ardent_format_guest::{self as guest, scanner, tags};
 use scanner::{Metadata, Node, ScanError};
 
+mod content_edits;
 mod scan;
 
 struct Component;
@@ -61,6 +62,15 @@ impl tags::Guest for Component {
 guest::export!(Component with_types_in guest);
 #[cfg(target_arch = "wasm32")]
 tags::export!(Component with_types_in tags);
+
+#[cfg(target_arch = "wasm32")]
+guest::content_edits::export!(Component with_types_in guest::content_edits);
+#[cfg(target_arch = "wasm32")]
+guest::primary_property_edits::export!(Component with_types_in guest::primary_property_edits);
+#[cfg(target_arch = "wasm32")]
+guest::property_actions::export!(Component with_types_in guest::property_actions);
+#[cfg(target_arch = "wasm32")]
+guest::editable_properties::export!(Component with_types_in guest::editable_properties);
 
 #[cfg(test)]
 mod tests;

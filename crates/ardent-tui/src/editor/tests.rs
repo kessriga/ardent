@@ -382,6 +382,7 @@ fn retry_after_a_committed_source_edit_only_syncs() {
         let mut document = editing_document("old")?;
         for edit in document.edits.values_mut() {
             edit.kind = EditKind::Source {
+                editor: ardent_core::actions::ArgumentEditor::SingleLine,
                 revision: "r1".into(),
             };
         }
@@ -421,6 +422,7 @@ fn retry_after_a_committed_source_edit_only_syncs() {
         *attempts.borrow(),
         [
             EditKind::Source {
+                editor: ardent_core::actions::ArgumentEditor::SingleLine,
                 revision: "r1".into()
             },
             EditKind::RefreshSource

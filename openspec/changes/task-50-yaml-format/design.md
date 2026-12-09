@@ -14,10 +14,19 @@ supplying package. Existing Markdown singleton items have a dotted node path and
 ## Goals / Non-Goals
 
 Keep source ranges, intrinsic names and presentation independently available. Give projects a reusable way to summarize
-explicitly tagged nodes. Use the existing package installation, outline, tag-resolution and refresh paths. Source
-editing actions for YAML are outside this change.
+explicitly tagged nodes. Use the existing package installation, outline, tag-resolution and refresh paths. Written YAML
+scalars support source edits. Collections and aliases remain selectable.
 
 ## Decisions
+
+### Edit the content property
+
+Declare `system.node.content` as the primary property on Rust bodies and YAML entries and items. A format offers an edit
+for a particular written value. Its editor metadata identifies the source range, initial text and editor mode. The
+existing property writer prepares the replacement. Rust supplies its exact body interior, including layout. YAML
+supplies decoded scalar text and preserves its source style where it can represent the new value. The host verifies the
+revision, range, new value and surrounding outline before writing. Reading a saved restriction on an earlier content
+verb disables the corresponding property action.
 
 ### Scan the written YAML tree
 

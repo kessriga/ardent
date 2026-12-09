@@ -20,11 +20,11 @@ use std::ops::Range;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
-use ardent_core::actions::{ArgumentEditor, NodeAction, PrimaryAction};
+use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
 use ardent_core::properties::ChoiceChanges;
 use ardent_core::properties::{
-    DeclarationField, EditKind, EditTarget, NodeSourceSyncFailure, Property, SourceSyncFailure,
+    DeclarationField, EditKind, EditTarget, EditTargets, NodeSourceSyncFailure, Property, SourceSyncFailure,
 };
 use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, TagSource, ValueType};
 use crossterm::event::KeyCode;
@@ -194,7 +194,7 @@ impl Draft {
             mode,
             target: target.clone(),
             editor: match target.kind {
-                EditKind::NodeSource { editor, .. } => editor,
+                EditKind::Source { editor, .. } => editor,
                 EditKind::Formula => ArgumentEditor::Multiline,
                 _ => ArgumentEditor::SingleLine,
             },
@@ -542,130 +542,58 @@ impl PropertyCursor {
 
 const EDIT_ACTION: &str = "system.node.edit-action";
 
-enum NodeEditor<'a> {
-    Property(&'a EditTarget),
-    Contents {
-        plugin: &'a str,
-        value: &'a str,
-        action: NodeAction,
-        editor: ArgumentEditor,
-    },
+fn source_edit_for_action<'a>(
+    edits: &'a EditTargets,
+    node: usize,
+    action: &str,
+) -> Option<&'a EditTarget> {
+    let key = action.strip_prefix("@set-property ")?;
+    edits
+        .range((node, 0)..=(node, usize::MAX))
+        .map(|(_, target)| target)
+        .find(|target| target.row_name == key && matches!(target.kind, EditKind::Source { .. }))
 }
 
 impl Document {
-    /// Clear a node's inherited edit action when its current format offers no matching source edit.
+    /// Resolve inherited primary actions against the source edits available on each instance.
     pub fn resolve_edit_actions(&mut self) {
-        let unavailable: Vec<_> = self
-            .declarations
-            .iter()
-            .filter_map(|(&(node, row), id)| {
-                if id != EDIT_ACTION {
-                    return None;
-                }
-                let value = &self.properties.get(&node)?.get(row)?.value;
-                (!value.is_empty() && self.offered_edit(node, value).is_none())
-                    .then_some((node, row))
-            })
-            .collect();
-        if unavailable.is_empty() {
-            return;
-        }
         let properties = Arc::make_mut(&mut self.properties);
-        for (node, row) in unavailable {
-            if let Some(property) = properties.get_mut(&node).and_then(|rows| rows.get_mut(row)) {
+        for (&(node, row), key) in &self.declarations {
+            if key != EDIT_ACTION {
+                continue;
+            }
+            if let Some(property) = properties.get_mut(&node).and_then(|rows| rows.get_mut(row))
+                && !property.value.is_empty()
+                && source_edit_for_action(&self.edits, node, &property.value).is_none()
+            {
                 property.value.clear();
             }
         }
     }
 
-    /// The effective primary action displayed in the node's property viewer.
+    /// The resolved outline action shown in this node’s property viewer.
     pub fn node_edit_action(&self, node: usize) -> Option<&str> {
         let (&(_, row), _) = self
             .declarations
             .range((node, 0)..=(node, usize::MAX))
-            .find(|(_, id)| id.as_str() == EDIT_ACTION)?;
+            .find(|(_, key)| key.as_str() == EDIT_ACTION)?;
         Some(&self.properties.get(&node)?.get(row)?.value)
     }
 
-    fn offered_edit(&self, index: usize, action: &str) -> Option<NodeEditor<'_>> {
-        if let Some(key) = action.strip_prefix("@set-property ") {
-            let target = self
-                .edits
-                .range((index, 0)..=(index, usize::MAX))
-                .map(|(_, target)| target)
-                .find(|target| {
-                    target.row_name == key && matches!(target.kind, EditKind::Source { .. })
-                })?;
-            return Some(NodeEditor::Property(target));
-        }
-        let range = self.node_edits.get(&index)?;
-        if action.strip_prefix('@') != Some(range.action.as_str()) {
-            return None;
-        }
-        let node = self.outline.nodes.get(index)?;
-        let declaration = self.tag_definitions.edit_action(&node.type_tag)?;
-        if declaration.action != range.action.into() {
-            return None;
-        }
-        let TagSource::Format(plugin) = self.tag_definitions.tag_source(&node.type_tag)? else {
-            return None;
-        };
-        Some(NodeEditor::Contents {
-            plugin,
-            value: std::str::from_utf8(self.bytes.get(range.range.clone())?).ok()?,
-            action: range.action,
-            editor: declaration.editor,
-        })
-    }
-
-    fn node_edit_target(&self, index: usize) -> Option<EditTarget> {
-        match self.offered_edit(index, self.node_edit_action(index)?)? {
-            NodeEditor::Property(target) => Some(target.clone()),
-            NodeEditor::Contents {
-                plugin,
-                value,
-                action,
-                editor,
-            } => Some(EditTarget {
-                kind: EditKind::NodeSource {
-                    revision: self.action_revision.clone(),
-                    action,
-                    editor,
-                },
-                file: self.outline.nodes.first()?.label.clone(),
-                node: self.outline.nodes[index].path.clone(),
-                plugin: plugin.into(),
-                entry: String::new(),
-                field: action.as_str().into(),
-                row_name: action.as_str().into(),
-                original: value.into(),
-            }),
-        }
+    pub(crate) fn node_edit_target(&self, node: usize) -> Option<&EditTarget> {
+        source_edit_for_action(&self.edits, node, self.node_edit_action(node)?)
     }
 }
 
 impl Page {
     fn primary_draft(&self, target: &EditTarget, preset: PropertyEditor) -> io::Result<Draft> {
+        let mut draft = self.property_draft(target, preset)?;
         let node = self.tree.selected;
-        let body = match &target.kind {
-            EditKind::NodeSource {
-                editor: ArgumentEditor::Multiline,
-                ..
-            } => self.document.body_text(node).filter(|body| {
-                self.document
-                    .node_edits
-                    .get(&node)
-                    .is_some_and(|edit| edit.range == body.interior())
-            }),
-            _ => None,
-        };
-        let mut draft = self.property_draft(target, preset, body)?;
         let doc = &self.document;
-        if matches!(target.kind, EditKind::Source { .. })
-            && let Some((_, declaration)) = doc.tag_definitions.edit_action_from(
-                &doc.outline.nodes[node].type_tag,
-                doc.tags.get(&node).map(Vec::as_slice).unwrap_or_default(),
-            )
+        if let Some((_, declaration)) = doc.tag_definitions.edit_action_from(
+            &doc.outline.nodes[node].type_tag,
+            doc.tags.get(&node).map(Vec::as_slice).unwrap_or_default(),
+        )
             && matches!(declaration.action, PrimaryAction::SetProperty(ref key) if key == &target.row_name)
         {
             draft.editor = declaration.editor;
@@ -683,12 +611,30 @@ impl Page {
         }
     }
 
-    fn property_draft(
-        &self,
-        target: &EditTarget,
-        preset: PropertyEditor,
-        body: Option<BodyText>,
-    ) -> io::Result<Draft> {
+    fn source_body_for_draft(&self, target: &EditTarget) -> Option<BodyText> {
+        if target.row_name != "system.node.content"
+            || !matches!(
+                target.kind,
+                EditKind::Source {
+                    editor: ArgumentEditor::Multiline,
+                    ..
+                }
+            )
+        {
+            return None;
+        }
+        let index = self
+            .document
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path == target.node)?;
+        let body = self.document.body_text(index)?;
+        (self.document.bytes.get(body.interior())? == target.original.as_bytes()).then_some(body)
+    }
+
+    fn property_draft(&self, target: &EditTarget, preset: PropertyEditor) -> io::Result<Draft> {
+        let body = self.source_body_for_draft(target);
         let mut draft = Draft::new(target, preset, body);
         if let EditKind::FixedChoices { member, .. } = &target.kind {
             let uses = self.document.property_uses.load(target)?;
@@ -738,7 +684,7 @@ impl Page {
         preset: PropertyEditor,
     ) -> io::Result<Option<(Draft, EditTarget)>> {
         if matches!(target.kind, EditKind::FixedChoices { .. }) {
-            let mut draft = self.property_draft(target, preset, None)?;
+            let mut draft = self.property_draft(target, preset)?;
             draft.text.clear();
             draft.caret = 0;
             let mut operation = draft.target.clone();
@@ -1002,7 +948,7 @@ impl Page {
         let node = self.tree.selected;
         let Some(((_, row), target)) = self.document.edits.range((node, 0)..=(node, usize::MAX)).find(|(_, target)| {
             target.row_name == property
-                && matches!(&target.kind, EditKind::Source { revision } if revision == &self.document.action_revision)
+                && matches!(&target.kind, EditKind::Source { revision, .. } if revision == &self.document.action_revision)
         }) else {
             return false;
         };
@@ -1010,7 +956,7 @@ impl Page {
             list: PropertyList::Modal,
             ..PropertyCursor::default()
         };
-        cursor.start_draft(self.property_draft(target, preset, None));
+        cursor.start_draft(self.property_draft(target, preset));
         if let Some(draft) = &mut cursor.draft {
             draft.picker = Some(PickerPreview::Editing);
         }
@@ -1422,10 +1368,7 @@ impl Page {
             .and_then(|c| c.draft.as_ref())
             .is_some_and(|draft| {
                 draft.target.kind == EditKind::RefreshSource
-                    || (matches!(
-                        draft.target.kind,
-                        EditKind::Source { .. } | EditKind::NodeSource { .. }
-                    ) && draft.saving())
+                    || (matches!(draft.target.kind, EditKind::Source { .. }) && draft.saving())
             })
     }
 }
@@ -1568,7 +1511,7 @@ impl Browser {
                 list: PropertyList::Node,
                 ..PropertyCursor::default()
             };
-            cursor.start_draft(page.primary_draft(&target, self.property_editor));
+            cursor.start_draft(page.primary_draft(target, self.property_editor));
             page.cursor = Some(cursor);
             return true;
         };
@@ -1692,7 +1635,7 @@ impl Browser {
                             page.cursor = Some(cursor);
                             return true;
                         }
-                        (Some(PickerPreview::Ready(digest)), EditKind::Source { revision }) => {
+                        (Some(PickerPreview::Ready(digest)), EditKind::Source { revision, .. }) => {
                             target.kind = EditKind::ReviewedSource {
                                 revision: revision.clone(),
                                 digest: digest.clone(),
@@ -1852,11 +1795,7 @@ impl Browser {
                 }
                 KeyCode::Char('e') => {
                     if let Some(target) = page.row_target(&cursor) {
-                        cursor.start_draft(page.property_draft(
-                            &target,
-                            self.property_editor,
-                            None,
-                        ));
+                        cursor.start_draft(page.property_draft(&target, self.property_editor));
                     }
                 }
                 KeyCode::Esc => return true,

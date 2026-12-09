@@ -1123,7 +1123,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.keys(b"el")?;
     session.wait_screen(
         &["fn reset properties", "type: #rust.body"],
-        &["─ @set-content "],
+        &["─ system.node.content "],
     )?;
     session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
     session.keys(b"e\x1b[B\r")?;
@@ -1137,7 +1137,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         ],
     )?;
     session.keys(b"qjjje")?;
-    session.wait_for("─ @set-content ")?;
+    session.wait_for("─ system.node.content ")?;
     session.keys(b"let copy = sum;\x1b\rlet _ = copy;\r")?;
     session.wait_until("save the visible function body", |_| {
         fs::read_to_string(&path).is_ok_and(|s| {
@@ -1146,9 +1146,24 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     })?;
     session.wait_screen(
         &["body"],
-        &["fn reset properties", "─ @set-content ", "Saving…"],
+        &["fn reset properties", "─ system.node.content ", "Saving…"],
     )?;
-    session.keys(b"q")?;
+    session.keys(b"p")?;
+    session.wait_for("body properties")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ content:")?;
+    session.keys(b"e")?;
+    session.wait_screen(
+        &["─ system.node.content ", "let copy = sum;", "let _ = copy;"],
+        &["Saving…"],
+    )?;
+    session.keys(b"\x1b\rlet done = true;\r")?;
+    session.wait_until("save the body from its content property", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| {
+            s == "fn reset(mut sum: u64) {\n    let copy = sum;\n    let _ = copy;\n    let done = true;\n}\n"
+        })
+    })?;
+    session.wait_screen(&["body properties"], &["─ system.node.content ", "Saving…"])?;
+    session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())
@@ -2141,6 +2156,43 @@ fn help_lists_commands_outside_a_project() -> io::Result<()> {
             "{help}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn edits_a_yaml_scalar_from_the_outline_and_property_inspector() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["yaml"])?;
+    let path = root.join("settings.yaml");
+    fs::write(&path, "port: 8080 # endpoint\nservices: []\n")?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("settings.yaml")?;
+    session.open_selected_file()?;
+    session.keys(b"je")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x7f\x7f\x7f\x7f9090\r")?;
+    session.wait_until("save the selected YAML scalar", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| s == "port: 9090 # endpoint\nservices: []\n")
+    })?;
+    session.wait_screen(&["port: 9090"], &["Editing", "Saving…"])?;
+    session.keys(b"p")?;
+    session.wait_for("port properties")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ content: 9090")?;
+    session.keys(b"e")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x7f\x7f\x7f\x7f8081\r")?;
+    session.wait_until("save the YAML content property", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| s == "port: 8081 # endpoint\nservices: []\n")
+    })?;
+    session.wait_screen(
+        &["port properties", "content: 8081"],
+        &["Editing", "Saving…"],
+    )?;
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
     Ok(())
 }
 

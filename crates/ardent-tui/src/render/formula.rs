@@ -2,7 +2,6 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
-use ardent_core::properties::EditKind;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
@@ -21,16 +20,7 @@ pub(super) fn draw(
     name: &str,
     show_key_hints: bool,
 ) {
-    let (marker, color) = match draft.kind() {
-        EditKind::NodeSource { .. } => ("@", Color::Magenta),
-        _ => ("", Color::Cyan),
-    };
-    let inner = window(
-        frame,
-        screen,
-        &format!("{marker}{}", printable(name)),
-        color,
-    );
+    let inner = window(frame, screen, &printable(name), Color::Cyan);
     let body = if show_key_hints {
         let status = draft.edit_status(inner.width.saturating_sub(1).into());
         super::pane_hints::footer(frame, inner, [status], 1)
@@ -137,10 +127,10 @@ fn visible_lines(draft: &Draft, area: Rect) -> Vec<Line<'static>> {
 
 #[cfg(test)]
 mod tests {
+    use ardent_core::properties::EditKind;
     use std::io;
 
     use ardent_core::config::PropertyEditor;
-    use ardent_core::properties::EditKind;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use ratatui::{Terminal, backend::TestBackend};
 

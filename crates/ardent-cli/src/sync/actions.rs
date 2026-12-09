@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use ardent_core::actions::{
     ActionChoice, ActionPreview, AvailableActions, CreateSignature, Created, InspectedActions,
-    NodeAction, PreviewRequest, PropertyAction, SourceActions,
+    PreviewRequest, PropertyAction, SourceActions,
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
@@ -22,7 +22,7 @@ use ardent_format::{CreationOffers, FormatPlugin};
 mod choices;
 mod deletion;
 pub(in crate::sync) mod discovery;
-mod node_edits;
+mod edit_structure;
 mod placement;
 mod preview;
 mod properties;
@@ -759,18 +759,6 @@ impl SourceActions for Project {
             .set_property_at(node, Some(revision), property, value)?
             .0)
     }
-    fn edit_node(
-        &mut self,
-        node: &str,
-        revision: &str,
-        action: NodeAction,
-        value: &str,
-    ) -> io::Result<Created> {
-        Ok(self
-            .edit_node_at(node, Some(revision), action, value, None)?
-            .0)
-    }
-
     fn delete(&mut self, node: &str, revision: &str) -> io::Result<Created> {
         self.delete_at(node, Some(revision), None)
             .map(|result| result.0)

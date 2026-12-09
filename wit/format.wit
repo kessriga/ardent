@@ -233,21 +233,14 @@ world property-actions {
     export source-property-edits;
 }
 
-/// Intrinsic edits on a node. The scan index excludes the file root.
-interface node-edits {
-    enum primary-action { set-name-property, edit-contents }
-    enum action { edit-contents }
-    enum editor { single-line, multiline }
-    record declaration { tag: string, operation: primary-action, argument-editor: editor }
-    record edit { node: u32, operation: action, start: u32, end: u32 }
-    record replacement { start: u32, end: u32, bytes: list<u8> }
-    declarations: func() -> list<declaration>;
-    discover: func(source: list<u8>) -> result<list<edit>, string>;
-    prepare: func(source: list<u8>, node: u32, operation: action, value: string) -> result<replacement, string>;
+/// Concrete editors for the inherited system.node.content source property.
+interface source-content-edits {
+    record content-edit { node: u32, start: u32, end: u32, initial: string, multiline: bool }
+    discover: func(source: list<u8>) -> result<list<content-edit>, string>;
 }
 
-world source-node-edits {
-    export node-edits;
+world content-property-edits {
+    export source-content-edits;
 }
 
 /// Remove a complete written subtree at its zero-based scanner index.

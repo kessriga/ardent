@@ -296,7 +296,7 @@ pub(super) fn action_list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instance_actions::{InspectorAction, Signature};
+    use crate::instance_actions::InspectorAction;
     use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
@@ -350,13 +350,10 @@ mod tests {
                 supported: true,
                 can_change_enabled: true,
                 label: "set-property return-type".into(),
-                signature: Signature {
-                    arguments: vec![
-                        ActionParameter::required("property", None),
-                        ActionParameter::property_value(Some("type".into())),
-                    ],
-                    ..Signature::default()
-                },
+                arguments: vec![
+                    ActionParameter::required("property", None),
+                    ActionParameter::property_value(Some("type".into())),
+                ],
             },
             InspectorAction {
                 rejection: None,
@@ -372,7 +369,7 @@ mod tests {
                 supported: false,
                 can_change_enabled: false,
                 label: "set-property visibility".into(),
-                signature: Signature::default(),
+                arguments: Vec::new(),
             },
             InspectorAction {
                 rejection: None,
@@ -388,13 +385,10 @@ mod tests {
                 supported: false,
                 can_change_enabled: false,
                 label: "create-node comment".into(),
-                signature: Signature {
-                    arguments: vec![ActionParameter::required(
-                        "child-type",
-                        Some("comment".into()),
-                    )],
-                    ..Signature::default()
-                },
+                arguments: vec![ActionParameter::required(
+                    "child-type",
+                    Some("comment".into()),
+                )],
             },
         ];
         let offers = InstanceActions::Ready(&actions);

@@ -3,9 +3,7 @@ use std::io;
 use std::sync::{Arc, mpsc};
 
 use KeyCode::{Char, Down, Enter, Right};
-use ardent_core::actions::{
-    ArgumentEditor, NodeAction, NodeEditDeclaration, NodeEditRange, PrimaryAction,
-};
+use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use ardent_core::outline::ScannedNode;
 use ardent_core::properties::{EditKind, Property};
 use ardent_core::tags::FormatTag;
@@ -14,6 +12,39 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::render::{Paging, snapshot};
 use crate::tests::{add_edit_action, files, scanned_document};
 use crate::{Browser, Document, Screen};
+
+fn body_target(doc: &mut Document, node: usize, original: &str) {
+    let key = "system.node.content";
+    let rows = Arc::make_mut(&mut doc.properties).entry(node).or_default();
+    let row = rows.len();
+    rows.push(Property {
+        name: "content".into(),
+        value: original.trim().into(),
+        inline: false,
+    });
+    doc.declarations.insert((node, row), key.into());
+    doc.edits.insert(
+        (node, row),
+        ardent_core::properties::EditTarget {
+            kind: EditKind::Source {
+                revision: doc.action_revision.clone(),
+                editor: ArgumentEditor::Multiline,
+            },
+            file: doc.outline.nodes[0].label.clone(),
+            node: doc.outline.nodes[node].path.clone(),
+            plugin: doc.outline.nodes[node]
+                .type_tag
+                .split('.')
+                .next()
+                .expect("namespace")
+                .into(),
+            entry: String::new(),
+            field: key.into(),
+            row_name: key.into(),
+            original: original.into(),
+        },
+    );
+}
 
 fn document(name: &str) -> Document {
     let source = format!("{name}: u32 {{}}");
@@ -55,20 +86,14 @@ fn document(name: &str) -> Document {
             (
                 "sample.block".into(),
                 schema(Some(NodeEditDeclaration {
-                    action: PrimaryAction::SetContents,
+                    action: PrimaryAction::SetProperty("system.node.content".into()),
                     editor: ArgumentEditor::Multiline,
                 })),
             ),
         ]
         .into(),
     );
-    doc.node_edits.insert(
-        2,
-        NodeEditRange {
-            action: NodeAction::SetContents,
-            range: body..body,
-        },
-    );
+    body_target(&mut doc, 2, "");
     doc.hidden_empty_nodes.insert(2);
     for (node, type_tag) in [(0, "sample.file"), (1, "sample.param")] {
         Arc::make_mut(&mut doc.properties).insert(
@@ -96,6 +121,7 @@ fn document(name: &str) -> Document {
         (1, row),
         ardent_core::properties::EditTarget {
             kind: EditKind::Source {
+                editor: ardent_core::actions::ArgumentEditor::SingleLine,
                 revision: doc.action_revision.clone(),
             },
             file: "src/#test.txt".into(),
@@ -109,7 +135,7 @@ fn document(name: &str) -> Document {
     );
     add_edit_action(&mut doc, 0, "@set-property system.root.name");
     add_edit_action(&mut doc, 1, "@set-property system.root.name");
-    add_edit_action(&mut doc, 2, "@set-content");
+    add_edit_action(&mut doc, 2, "@set-property system.node.content");
     doc.resolve_edit_actions();
     doc
 }
@@ -128,7 +154,7 @@ fn outline_edit_opens_only_the_declared_source_property() {
     local_name.row_name = key.into();
     local_name.original = "local value".into();
     doc.edits.insert((1, 3), local_name.clone());
-    assert_eq!(doc.node_edit_target(1), Some(local_name));
+    assert_eq!(doc.node_edit_target(1), Some(&local_name));
     assert_eq!(doc.node_edit_action(0), Some(""));
     doc.edits.clear();
     doc.resolve_edit_actions();
@@ -412,7 +438,7 @@ fn edit_body_contents_in_the_outline_and_return_to_the_body() {
         browser.key(key, 6, false, &load);
     }
     let rows = snapshot(&browser, 100, 30).0.join("\n");
-    assert!(rows.contains("─ @set-content "), "{rows}");
+    assert!(rows.contains("content"), "{rows}");
     browser.key(Char('q'), 6, false, &load);
     browser.handle_key(
         KeyEvent::new(Enter, KeyModifiers::ALT),
@@ -501,7 +527,7 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
                 FormatTag {
                     format_plugin: Some("rust".into()),
                     edit_action: Some(NodeEditDeclaration {
-                        action: PrimaryAction::SetContents,
+                        action: PrimaryAction::SetProperty("system.node.content".into()),
                         editor: ArgumentEditor::Multiline,
                     }),
                     ..Default::default()
@@ -509,14 +535,8 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
             )]
             .into(),
         );
-        doc.node_edits.insert(
-            1,
-            NodeEditRange {
-                action: NodeAction::SetContents,
-                range: edit.clone(),
-            },
-        );
-        add_edit_action(&mut doc, 1, "@set-content");
+        body_target(&mut doc, 1, &source[edit.clone()]);
+        add_edit_action(&mut doc, 1, "@set-property system.node.content");
         doc.resolve_edit_actions();
         Ok(doc)
     };

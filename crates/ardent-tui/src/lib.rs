@@ -5,7 +5,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ardent_core::actions::{NodeEditRange, SourceActions};
+use ardent_core::actions::SourceActions;
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
@@ -109,8 +109,6 @@ impl FileList {
 
 /// A snapshot for browsing one tracked source file.
 pub struct Document {
-    /// Live source ranges for the default edit action on each eligible outline node.
-    pub node_edits: BTreeMap<usize, NodeEditRange>,
     /// Revision of the source and owning format used for action discovery and execution.
     pub action_revision: String,
     /// Sorted, disjoint syntax spans in these source bytes. An empty list displays plain text.
@@ -167,7 +165,7 @@ impl Document {
             tag_choices: None,
             property_catalog: None,
             property_uses: Default::default(),
-            node_edits: Default::default(),
+
             highlights: Default::default(),
             properties: Default::default(),
             empty_strings: Default::default(),
@@ -913,7 +911,6 @@ mod tests {
         entries: &[ScannedNode],
     ) -> Document {
         Document {
-            node_edits: Default::default(),
             action_revision: format!("fixture:{format}:{text}"),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),

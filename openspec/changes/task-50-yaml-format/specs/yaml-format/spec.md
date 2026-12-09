@@ -73,3 +73,22 @@ dotted position in source order.
 - **WHEN** a second document with its own `services` key is appended
 - **THEN** the paths become `config.yaml#document.1/services` and `config.yaml#document.2/services`
 - **AND** deleting the second document restores `config.yaml#services`
+
+### Requirement: Edit written scalar values
+
+The YAML plugin SHALL offer `set-property system.node.content` on entries and items with a written scalar. The editor
+SHALL open the decoded scalar. Saving SHALL preserve the mapping key, item position, comments and surrounding source.
+Collections, aliases and missing values SHALL have no content edit. A stale or unrepresentable edit SHALL leave the file
+unchanged.
+
+#### Scenario: Change the port of a service
+
+- **WHEN** the reader selects `port: 8080 # public` and saves `9090` through the outline or property inspector
+- **THEN** the source reads `port: 9090 # public` and the same node displays `9090` after reopening
+- **AND** the enclosing `services` sequence offers no value edit, including when the sequence is empty
+
+#### Scenario: Preserve YAML scalar spelling
+
+- **WHEN** the reader edits a quoted scalar or a scalar sequence item
+- **THEN** the plugin preserves the existing quoting style when it can represent the new value and reopening yields the
+  requested scalar

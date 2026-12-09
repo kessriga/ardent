@@ -3,8 +3,11 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::io;
 
 use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::{actions::PropertyEdit, outline};
-use ardent_format::FormatPlugin;
+use ardent_core::{
+    actions::{ArgumentEditor, PropertyEdit},
+    outline,
+};
+use ardent_format::{ContentEdit, FormatPlugin};
 use ardent_tui::Document;
 
 use super::details::EditableProperties;
@@ -14,6 +17,7 @@ pub(super) fn attach(
     doc: &mut Document,
     plugin: &mut FormatPlugin,
     supported: &mut EditableProperties,
+    content_edits: &BTreeMap<usize, ContentEdit>,
     disabled: &BTreeMap<String, BTreeSet<String>>,
     fallback_content: &BTreeSet<usize>,
 ) -> io::Result<()> {
@@ -95,6 +99,16 @@ pub(super) fn attach(
                 continue;
             }
             let property = &doc.properties[&node][row];
+            let content = (key == "system.node.content")
+                .then(|| content_edits.get(&source))
+                .flatten();
+            if let Some(edit) = content
+                && (edit.range.start < item.range.start || edit.range.end > item.range.end)
+            {
+                return Err(io::Error::other(
+                    "content edit is outside the selected node",
+                ));
+            }
             let field = key
                 .rsplit_once('.')
                 .map_or(key.as_str(), |(_, field)| field);
@@ -103,6 +117,11 @@ pub(super) fn attach(
                 EditTarget {
                     kind: EditKind::Source {
                         revision: doc.action_revision.clone(),
+                        editor: if content.is_some_and(|edit| edit.multiline) {
+                            ArgumentEditor::Multiline
+                        } else {
+                            ArgumentEditor::SingleLine
+                        },
                     },
                     file: actions::source_file(&item.path),
                     node: item.path.clone(),
@@ -110,7 +129,9 @@ pub(super) fn attach(
                     entry: String::new(),
                     field: field.to_owned(),
                     row_name: key.clone(),
-                    original: if key == "system.node.content" && fallback_content.contains(&node) {
+                    original: if let Some(edit) = content {
+                        edit.initial.clone()
+                    } else if key == "system.node.content" && fallback_content.contains(&node) {
                         String::new()
                     } else {
                         property.value.clone()
@@ -216,7 +237,6 @@ mod tests {
             orphaned_references: Default::default(),
             tag_entries: Default::default(),
             local_members: Default::default(),
-            node_edits: BTreeMap::new(),
             action_revision: String::new(),
             highlights: Default::default(),
             properties: Default::default(),
@@ -304,10 +324,12 @@ mod tests {
         doc.edits
             .retain(|_, edit| !matches!(edit.kind, EditKind::Source { .. }));
         let mut per_owner = EditableProperties::PerOwner(BTreeMap::new());
+        let content = plugins.formats[0].content_edits(&doc.bytes)?;
         attach(
             &mut doc,
             &mut plugins.formats[0],
             &mut per_owner,
+            &content,
             &BTreeMap::new(),
             &BTreeSet::new(),
         )?;

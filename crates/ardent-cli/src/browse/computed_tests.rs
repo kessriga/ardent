@@ -13,7 +13,7 @@ use ardent_tui::Document;
 
 use super::{DocumentPlugins, load, open_document};
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const HEADING: &str = "notes.md#Installation steps";
 const FILE: &str = "notes.md";

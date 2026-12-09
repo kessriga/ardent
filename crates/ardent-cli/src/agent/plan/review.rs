@@ -50,6 +50,9 @@ impl ReviewedPlan {
                             .collect();
                         (Some(kind.clone()), fields)
                     }
+                    (Verb::SetProperty, [property, value]) if reviewed.replaces_body => {
+                        (None, vec![(property.clone(), value.clone())])
+                    }
                     _ => (
                         None,
                         action
@@ -61,10 +64,10 @@ impl ReviewedPlan {
                 };
                 PlanStep {
                     reason: action.reason.clone(),
-                    summary: action.summary(target, &reviewed.path),
+                    summary: action.summary(target, &reviewed.path, reviewed.replaces_body),
                     details,
                     initialized_type,
-                    replaces_contents: matches!(action.verb, Verb::SetContents),
+                    replaces_contents: reviewed.replaces_body,
                     arguments,
                 }
             })
@@ -73,7 +76,7 @@ impl ReviewedPlan {
 }
 
 impl Step {
-    fn summary(&self, target: &str, result: &str) -> String {
+    fn summary(&self, target: &str, result: &str, replaces_body: bool) -> String {
         let subject = name(target);
         match (self.verb, self.arguments.as_slice()) {
             (Verb::CreateNode, [kind]) if kind == "rust.fn" => {
@@ -90,6 +93,12 @@ impl Step {
                 format!("Add parameter {}{declared} to {owner}", name(result))
             }
             (Verb::CreateNode, [kind]) => format!("Create {kind} {}", leaf(result)),
+            (Verb::SetProperty, _) if replaces_body => {
+                format!(
+                    "Set body of {}",
+                    outline::parent_path(target).map(name).unwrap_or(subject)
+                )
+            }
             (Verb::SetProperty, [property, value]) => {
                 let label = property
                     .rsplit('.')
@@ -102,13 +111,6 @@ impl Step {
                     format!("Set {label} to {value} on {subject}")
                 }
             }
-            (Verb::SetContents, _) if leaf(target) == "body" => {
-                format!(
-                    "Set body of {}",
-                    outline::parent_path(target).map(name).unwrap_or(subject)
-                )
-            }
-            (Verb::SetContents, _) => format!("Set content of {subject}"),
             (Verb::DeleteNode, _) => format!("Delete subtree {target} and all its descendants"),
             (Verb::MoveNode, [direction, sibling]) => {
                 format!("Move subtree {subject} {direction} {}", leaf(sibling))

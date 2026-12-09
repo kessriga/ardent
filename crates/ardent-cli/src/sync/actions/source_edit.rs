@@ -53,7 +53,6 @@ pub(crate) fn inspect_single(
         Ok(AvailableActions {
             revision: revision.to_owned(),
             set_property: properties,
-            node_edits: source.node_action_offers()?,
             ..Default::default()
         })
     })
@@ -123,9 +122,6 @@ pub(crate) fn prepare_single_edit(
                     value,
                     Some((&target.row_name, active)),
                 )
-            }
-            EditKind::NodeSource { action, .. } => {
-                source.prepare_contents(*action, value, Some((target, active)))
             }
             _ => Err(io::Error::other("This edit requires a project.")),
         }

@@ -145,6 +145,7 @@ dependencies = [
  "ardent-core",
  "ardent-format-guest",
  "granit-parser",
+ "serde_json",
  "tree-sitter",
  "tree-sitter-yaml",
 ]

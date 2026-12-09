@@ -44,7 +44,7 @@ fn set_offers(browser: &mut Browser, supported: bool) {
             key: "set-property sample.fn.visibility".into(),
             node_path: node.path.clone(),
             label: "set-property visibility".into(),
-            signature: Signature::default(),
+            arguments: Vec::new(),
             enabled: supported,
             supported,
             can_change_enabled: supported,

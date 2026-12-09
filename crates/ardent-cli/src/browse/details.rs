@@ -5,13 +5,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::sync::tag_definitions::ViewDeclarations;
-use ardent_core::actions::{NodeEditRange, PropertyEdit};
+use ardent_core::actions::PropertyEdit;
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
 use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
-use ardent_format::{FormatPlugin, ViewPlugin};
+use ardent_format::{ContentEdit, FormatPlugin, ViewPlugin};
 use ardent_tui::Document;
 
 #[derive(Default)]
@@ -37,7 +37,7 @@ pub(super) enum EditableProperties {
 
 struct Cached {
     unsets: Option<BTreeSet<(usize, String)>>,
-    node_edits: Option<BTreeMap<usize, NodeEditRange>>,
+    content_edits: Option<BTreeMap<usize, ContentEdit>>,
     editable: Option<EditableProperties>,
     source_hash: String,
     format_revision: String,
@@ -162,46 +162,25 @@ impl DocumentPlugins {
         }) else {
             return Ok(());
         };
-        let properties = cached.editable.as_mut().map_or(Ok(()), |editable| {
-            super::source_edits::attach(document, plugin, editable, disabled, fallback_content)
-        });
-        let ranges = match &mut cached.node_edits {
-            Some(ranges) => ranges,
+        let Some(editable) = cached.editable.as_mut() else {
+            return Ok(());
+        };
+        let content = match &mut cached.content_edits {
+            Some(edits) => edits,
             slot => slot.insert(
                 plugin
-                    .node_edits(&document.bytes)
+                    .content_edits(&document.bytes)
                     .map_err(io::Error::other)?,
             ),
         };
-        if !ranges.is_empty() {
-            let source_nodes = document
-                .outline
-                .nodes
-                .iter()
-                .enumerate()
-                .filter(|(_, node)| node.source_range().is_some());
-            for (index, (display, node)) in source_nodes.enumerate() {
-                let Some(edit) = ranges.get(&index) else {
-                    continue;
-                };
-                if disabled
-                    .get(&node.path)
-                    .is_some_and(|actions| actions.contains(edit.action.as_str()))
-                {
-                    continue;
-                }
-                if edit.range.start >= node.range.start
-                    && edit.range.end <= node.range.end
-                    && document
-                        .tag_definitions
-                        .edit_action(&node.type_tag)
-                        .is_some_and(|decl| decl.action == edit.action.into())
-                {
-                    document.node_edits.insert(display, edit.clone());
-                }
-            }
-        }
-        properties
+        super::source_edits::attach(
+            document,
+            plugin,
+            editable,
+            content,
+            disabled,
+            fallback_content,
+        )
     }
 
     pub(super) fn clear(&mut self) {
@@ -226,7 +205,7 @@ impl DocumentPlugins {
         let cached = self.cached.get_or_insert_with(|| Cached {
             unsets: None,
             editable: None,
-            node_edits: None,
+            content_edits: None,
             source_hash: stamp.hash.clone(),
             format_revision: plugin.revision_hash.clone(),
             outline_len,
@@ -244,7 +223,7 @@ impl DocumentPlugins {
             cached.outline_len = outline_len;
             cached.editable = None;
             cached.unsets = None;
-            cached.node_edits = None;
+            cached.content_edits = None;
         }
         if cached.highlights.is_none() {
             cached.highlights = plugin.highlight(bytes).ok().map(Arc::from);

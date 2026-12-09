@@ -280,6 +280,11 @@ impl Runtime {
         let owner = source_node_index(source, owner_index)?.ok_or(RuntimeError::Invalid(
             "file root has no editable source declaration",
         ))?;
+        if value.len() > MAX_SOURCE_BYTES {
+            return Err(RuntimeError::Invalid(
+                "source property value exceeds source limit",
+            ));
+        }
         let edit = self
             .call(|i| match i.property_actions()? {
                 Some(bindings) => bindings.ardent_format_source_property_edits().call_prepare(

@@ -3,9 +3,7 @@ mod review;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use ardent_core::actions::{
-    NodeAction, PreviewRequest, PropertyAction, PropertyBinding, SiblingPlacement,
-};
+use ardent_core::actions::{PreviewRequest, PropertyAction, PropertyBinding, SiblingPlacement};
 use ardent_core::outline;
 use ardent_core::tags::ActionVerb;
 use ardent_tui::CommittedAgentEdit;
@@ -30,6 +28,7 @@ pub(super) struct ReviewedPlan {
 struct ReviewedStep {
     target_path: String,
     action: Step,
+    replaces_body: bool,
     path: String,
     hash: String,
     deletion_id: Option<String>,
@@ -54,12 +53,6 @@ pub(super) enum Verb {
     #[serde(alias = "create")]
     CreateNode,
     SetProperty,
-    #[serde(
-        rename = "set-content",
-        alias = "set-contents",
-        alias = "edit-contents"
-    )]
-    SetContents,
     #[serde(alias = "delete")]
     DeleteNode,
     MoveNode,
@@ -70,7 +63,6 @@ impl From<Verb> for ActionVerb {
         match verb {
             Verb::CreateNode => Self::CreateNode,
             Verb::SetProperty => Self::SetProperty,
-            Verb::SetContents => Self::SetContents,
             Verb::DeleteNode => Self::DeleteNode,
             Verb::MoveNode => Self::MoveNode,
         }
@@ -86,8 +78,8 @@ enum Displaced {
 struct ChangedTargets(Vec<(usize, Displaced)>);
 
 impl ChangedTargets {
-    fn record(&mut self, index: usize, verb: Verb, path: &str, paths: BTreeSet<String>) {
-        if matches!(verb, Verb::SetContents) {
+    fn record(&mut self, index: usize, replaces_body: bool, path: &str, paths: BTreeSet<String>) {
+        if replaces_body {
             self.0.push((index, Displaced::Contents(path.to_owned())));
         } else if !paths.is_empty() {
             self.0.push((index, Displaced::Paths(paths)));
@@ -194,11 +186,18 @@ impl Step {
         }
     }
 
+    fn sets_content(&self) -> bool {
+        matches!(self.verb, Verb::SetProperty)
+            && self
+                .arguments
+                .first()
+                .is_some_and(|p| p == "system.node.content")
+    }
+
     fn verb(&self) -> &'static str {
         match self.verb {
             Verb::CreateNode => "create-node",
             Verb::SetProperty => "set-property",
-            Verb::SetContents => NodeAction::SetContents.as_str(),
             Verb::DeleteNode => "delete-node",
             Verb::MoveNode => "move-node",
         }
@@ -245,7 +244,8 @@ impl Plan {
                 action.initialization = request.initialization;
                 action.scope = request.scope;
             }
-            if let (Verb::SetContents, [value]) = (action.verb, action.arguments.as_mut_slice()) {
+            let replaces_body = action.sets_content() && selected.is_rust_body();
+            if replaces_body && let [_, value] = action.arguments.as_mut_slice() {
                 selected.format_agent_contents(value);
             }
             let (edit, hash) = action.prepare(&mut selected, &path, active)?;
@@ -267,9 +267,10 @@ impl Plan {
                 &edit.remapped,
                 edit.deleted.as_deref(),
             );
-            rewritten.record(index, action.verb, &path, edit.displaced);
+            rewritten.record(index, replaces_body, &path, edit.displaced);
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
+                replaces_body,
                 target_path: path,
                 action,
                 path: edit.path,
@@ -346,7 +347,7 @@ impl ReviewedPlan {
                     .then_some(changed.node_path.as_str()),
             );
             revisions.insert(actions::source_file(&target), new_revision);
-            rewritten.record(index, action.verb, &target, displaced);
+            rewritten.record(index, reviewed.replaces_body, &target, displaced);
             results.push(changed.node_path);
         }
         Ok(())

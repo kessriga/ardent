@@ -86,7 +86,6 @@ impl TagDefinitions {
                 self.edit_action_from(type_tag, tags)
                     .map(|(_, edit)| match edit.action {
                         PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
-                        PrimaryAction::SetContents => "@set-content".into(),
                     })
             }
             "system.root.show-when-empty" => {

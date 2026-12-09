@@ -56,6 +56,15 @@
       the Backlog task through the CLI and validate the specs with `openspec validate --all --strict`. Record the
       maintainer's final `just check` result once review is complete and the gate passes.
 
+## 6. Source content editing
+
+- [x] 6.1 Route Rust body edits and YAML scalar edits through one source property writer. Remove the dedicated content
+      action from discovery, CLI commands, editor, agent plans and plugin contracts.
+- [x] 6.2 Preserve earlier disabled-action restrictions. Verify stale revisions, scope, styles, scalar rediscovery,
+      container and alias refusal, and Rust body layout and nested nodes.
+- [x] 6.3 Rebuild and verify the guest packages, update the guides, and run the fast gate and strict OpenSpec
+      validation.
+
 ## Workflow follow-up
 
 - Archive the change with the implementation and update TASK-50 in the same PR after final verification.

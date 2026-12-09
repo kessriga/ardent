@@ -514,6 +514,7 @@ mod tests {
             let target = doc.edits.get_mut(&(1, 2)).expect("deadline target");
             target.row_name = declaration.into();
             target.kind = EditKind::Source {
+                editor: ardent_core::actions::ArgumentEditor::SingleLine,
                 revision: doc.action_revision.clone(),
             };
             crate::tests::add_edit_action(&mut doc, 1, &format!("@set-property {declaration}"));

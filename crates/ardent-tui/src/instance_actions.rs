@@ -8,7 +8,7 @@ use std::io;
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 
-use ardent_core::actions::{ActionParameter, ArgumentEditor, AvailableActions, InspectedActions};
+use ardent_core::actions::{ActionParameter, AvailableActions, InspectedActions};
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
 use crate::{Browser, Document, Page, PropertyList, Screen};
@@ -23,13 +23,7 @@ pub(crate) struct InspectorAction {
     pub(crate) rejection: Option<String>,
     pub(crate) contributors: Vec<String>,
     pub(crate) label: String,
-    pub(crate) signature: Signature,
-}
-
-#[derive(Default)]
-pub(crate) struct Signature {
     pub(crate) arguments: Vec<ActionParameter>,
-    pub(crate) editor: Option<ArgumentEditor>,
 }
 
 impl InspectorAction {
@@ -51,45 +45,21 @@ impl InspectorAction {
                     target,
                     &choice.node_path,
                     format!("{verb} {}", choice.declaration.target),
-                    Signature {
-                        arguments: choice.arguments,
-                        ..Signature::default()
-                    },
+                    choice.arguments,
                 )
             })
             .collect();
         let actions = snapshot.supported;
-        for action in actions.node_edits {
-            entries.push(Self::offer(
-                target,
-                &action.node_path,
-                action.action.as_str().into(),
-                Signature {
-                    arguments: vec![ActionParameter::required("value", None)],
-                    editor: Some(action.editor),
-                },
-            ));
-        }
         if !actions.moves.is_empty() {
-            entries.push(Self::offer(
-                target,
-                target,
-                "move-node".into(),
-                Signature::default(),
-            ));
+            entries.push(Self::offer(target, target, "move-node".into(), Vec::new()));
         }
         if let Some(path) = actions.delete {
-            entries.push(Self::offer(
-                target,
-                &path,
-                "delete-node".into(),
-                Signature::default(),
-            ));
+            entries.push(Self::offer(target, &path, "delete-node".into(), Vec::new()));
         }
         entries
     }
 
-    fn offer(target: &str, path: &str, key: String, signature: Signature) -> Self {
+    fn offer(target: &str, path: &str, key: String, arguments: Vec<ActionParameter>) -> Self {
         let mut label = action_name(&key);
         if path != target {
             let relative = path
@@ -103,7 +73,7 @@ impl InspectorAction {
             declaration: None,
             key,
             label,
-            signature,
+            arguments,
             enabled: true,
             supported: true,
             rejection: None,
@@ -118,7 +88,7 @@ impl InspectorAction {
             declaration: None,
             label: action_name(&key),
             key,
-            signature: Signature::default(),
+            arguments: Vec::new(),
             supported: false,
             rejection: None,
             enabled: false,
@@ -266,15 +236,10 @@ fn describe_instance(
     let mut overrides = snapshot.disabled.remove(path).unwrap_or_default();
     let mut rows = Vec::new();
     for (contributors, key, declaration) in inherited_grants(doc, node) {
-        let mut action = if let Some(key) = key {
-            let overridden = overrides.remove(&key);
-            own.remove(&key)
-                .unwrap_or_else(|| InspectorAction::unavailable(path, key, overridden))
-        } else {
-            let mut action = InspectorAction::unavailable(path, "set-content".into(), false);
-            action.label = format!("set-content (#{})", declaration.target);
-            action
-        };
+        let overridden = overrides.remove(&key);
+        let mut action = own
+            .remove(&key)
+            .unwrap_or_else(|| InspectorAction::unavailable(path, key, overridden));
         if declaration.verb == ActionVerb::AddProperty {
             action.supported = !doc.node_is_final(node);
             action.enabled = action.supported;
@@ -301,7 +266,7 @@ fn describe_instance(
     rows.extend(descendants);
     for action in &mut rows {
         if let Some(key) = action.key.strip_prefix("set-property ")
-            && let Some(value) = action.signature.arguments.get_mut(1)
+            && let Some(value) = action.arguments.get_mut(1)
         {
             value.resolve_property(key, &doc.tag_definitions);
         }
@@ -324,7 +289,7 @@ fn attach_descendant_grants(doc: &Document, descendants: &mut [InspectorAction])
         if let Some(actions) = targets.remove(&descendant.path) {
             let mut grants: BTreeMap<_, _> = inherited_grants(doc, index)
                 .into_iter()
-                .filter_map(|(_, key, declaration)| Some((key?, declaration)))
+                .map(|(_, key, declaration)| (key, declaration))
                 .collect();
             for action in actions {
                 action.declaration = grants.remove(&action.key);
@@ -334,17 +299,10 @@ fn attach_descendant_grants(doc: &Document, descendants: &mut [InspectorAction])
 }
 
 /// A choice may appear under several contributing tags but only once in each effective list.
-fn inherited_grants(
-    doc: &Document,
-    node: usize,
-) -> Vec<(Vec<String>, Option<String>, ActionDeclaration)> {
+fn inherited_grants(doc: &Document, node: usize) -> Vec<(Vec<String>, String, ActionDeclaration)> {
     let type_tag = &doc.outline.nodes[node].type_tag;
-    let edit_owner = doc
-        .tag_definitions
-        .edit_action_source(type_tag)
-        .map(|(owner, _)| owner);
     let routes = std::iter::once(type_tag).chain(doc.tags.get(&node).into_iter().flatten());
-    let mut rows: Vec<(Vec<String>, Option<String>, ActionDeclaration)> = Vec::new();
+    let mut rows: Vec<(Vec<String>, String, ActionDeclaration)> = Vec::new();
     let mut indices = HashMap::<_, usize>::new();
     for tag in routes {
         let Some(metadata) = doc.tag_definitions.inspect_tag(tag) else {
@@ -370,17 +328,14 @@ fn inherited_grants(
             } else {
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
-                    ActionVerb::UnsetValue => Some("unset-value".into()),
-                    ActionVerb::DeleteProperty => Some("delete-property".into()),
-                    ActionVerb::AppendListItem => Some("append-list-item".into()),
-                    ActionVerb::AddProperty => Some("add-property".into()),
-                    ActionVerb::MoveNode => Some("move-node".into()),
-                    ActionVerb::DeleteNode => Some("delete-node".into()),
-                    ActionVerb::SetProperty => Some(format!("set-property {}", grant.target)),
-                    ActionVerb::CreateNode => Some(format!("create-node {}", grant.target)),
-                    ActionVerb::SetContents => {
-                        (edit_owner == Some(grant.target.as_str())).then(|| "set-content".into())
-                    }
+                    ActionVerb::UnsetValue => "unset-value".into(),
+                    ActionVerb::DeleteProperty => "delete-property".into(),
+                    ActionVerb::AppendListItem => "append-list-item".into(),
+                    ActionVerb::AddProperty => "add-property".into(),
+                    ActionVerb::MoveNode => "move-node".into(),
+                    ActionVerb::DeleteNode => "delete-node".into(),
+                    ActionVerb::SetProperty => format!("set-property {}", grant.target),
+                    ActionVerb::CreateNode => format!("create-node {}", grant.target),
                 };
                 rows.push((vec![tag.to_owned()], key, grant));
             }
