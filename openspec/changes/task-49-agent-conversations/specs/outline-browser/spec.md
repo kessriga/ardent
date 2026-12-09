@@ -27,8 +27,10 @@ diagnostics or progress arrive.
 #### Scenario: Another request is pending
 
 - **WHEN** the reader tries to submit a new bar question while an earlier request awaits a result or a decision
-- **THEN** the browser keeps the draft, identifies the pending request and indicates how to reopen it
+- **THEN** the draft keeps focus and its cursor position, and the bar names the pending target and offers Tab to reopen
+  it
 - **AND** the submission neither replaces the pending request nor approves an edit
+- **AND** Tab opens the pending request and preserves the draft until the reader returns to the bar
 
 ### Requirement: Read and continue a conversation in Ask agent
 
@@ -57,3 +59,10 @@ from `Agent` with visible labels. Esc SHALL close the modal and return focus to 
 - **WHEN** the reader closes the modal with Esc while awaiting a reply and the reply arrives
 - **THEN** focus stays in the outline and the message bar indicates a reply is ready with the configured reopen key
 - **AND** reopening the modal shows the reply once
+- **WHEN** the modal has no outline shortcut and the message bar has one
+- **THEN** the notice gives the configured bar shortcut followed by Tab
+
+#### Scenario: An existing shortcut uses an agent default
+
+- **WHEN** a personal outline binding already uses `:` or `G` and the corresponding agent binding uses its default
+- **THEN** the personal binding and the other browser preferences stay active

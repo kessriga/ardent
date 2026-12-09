@@ -126,6 +126,15 @@ impl Browser {
         }
         match key.code {
             KeyCode::Esc => self.agent_draft = None,
+            KeyCode::Tab
+                if self
+                    .dialog
+                    .iter()
+                    .chain(&self.background_dialog)
+                    .any(|dialog| dialog.kind == DialogKind::Agent) =>
+            {
+                self.open_dialog(Action::AskAgent);
+            }
             KeyCode::Enter if !input.values[0].trim().is_empty() => self.submit_bar_question(load),
             KeyCode::Enter => {}
             key => {
@@ -135,12 +144,11 @@ impl Browser {
         true
     }
 
-    fn submit_bar_question(&mut self, load: &impl Fn(&str) -> io::Result<Document>) {
-        let pending = self
-            .dialog
+    fn pending_agent(&self) -> Option<&Dialog> {
+        self.dialog
             .iter()
             .chain(&self.background_dialog)
-            .any(|dialog| {
+            .find(|dialog| {
                 dialog.kind == DialogKind::Agent
                     && matches!(
                         dialog.stage,
@@ -149,14 +157,11 @@ impl Browser {
                             | Stage::Review(_)
                             | Stage::Refresh(..)
                     )
-            });
-        if pending {
-            self.open_dialog(Action::AskAgent);
-            self.confirmation = Some((
-                "Finish the pending agent request. Your question is still in the message bar."
-                    .into(),
-                std::time::Instant::now(),
-            ));
+            })
+    }
+
+    fn submit_bar_question(&mut self, load: &impl Fn(&str) -> io::Result<Document>) {
+        if self.pending_agent().is_some() {
             return;
         }
         let Some(mut next) = self.new_dialog(Action::AskAgent) else {
@@ -180,16 +185,45 @@ impl Browser {
         }
     }
 
-    pub(crate) fn agent_ready_notice(&self) -> Option<String> {
+    pub(crate) fn agent_notice(&self) -> Option<String> {
+        if self.agent_draft_input().is_some()
+            && let Some(dialog) = self.pending_agent()
+        {
+            let status = if dialog.unread {
+                "Agent request ready"
+            } else {
+                "Pending request"
+            };
+            return Some(format!(
+                "{status} for {}. {}",
+                review_text(&dialog.request.node_path),
+                self.reopen_hint(Action::AskAgent)
+            ));
+        }
         let command = self
             .dialog
             .iter()
             .chain(&self.background_dialog)
             .find_map(|dialog| dialog.ready_command())?;
-        let keys = self.keymap.keys(Context::Outline, command);
         Some(format!(
-            "Agent request ready. Press {keys} in the outline to review."
+            "Agent request ready. {}",
+            self.reopen_hint(command)
         ))
+    }
+
+    fn reopen_hint(&self, command: Action) -> String {
+        if command == Action::AskAgent && self.agent_draft_input().is_some() {
+            return "Press Tab in the message bar to reopen.".into();
+        }
+        let keys = self.keymap.keys(Context::Outline, command);
+        if !keys.is_empty() {
+            return format!("Press {keys} in the outline to review.");
+        }
+        let compose = self.keymap.keys(Context::Outline, Action::ComposeAgent);
+        if command == Action::AskAgent && !compose.is_empty() {
+            return format!("Press {compose} in the outline, then Tab to reopen.");
+        }
+        "No outline shortcut is bound for this dialog.".into()
     }
 }
 

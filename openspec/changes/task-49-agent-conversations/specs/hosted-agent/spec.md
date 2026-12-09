@@ -57,6 +57,7 @@ Any change to the plan SHALL require fresh approval.
 - **WHEN** the reader presses `q` while the agent executes an approved plan
 - **THEN** the outline regains focus and the approved work continues
 - **AND** the reader can return with `G`, read the outcome and dismiss it with `q`
+- **AND** reopening the modal after dismissal puts the reader in the follow-up input
 
 ## ADDED Requirements
 
@@ -88,3 +89,9 @@ observed revisions.
 - **WHEN** the agent asks which property to change, the reader browses elsewhere, then reopens with `G` and answers
 - **THEN** the clarification belongs to the original request and uses its target and observed revisions
 - **AND** a resulting edit plan requires explicit approval before any write
+
+#### Scenario: Abandon a clarification
+
+- **WHEN** the reader presses Ctrl+G in the clarification input
+- **THEN** the modal closes and the reader can submit a fresh question on another node
+- **AND** the transcript keeps the earlier turns and the host sends no clarification answer

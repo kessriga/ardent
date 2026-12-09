@@ -9,6 +9,7 @@ pub(crate) use display::review_text;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
 use std::io;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -64,6 +65,7 @@ pub(super) struct Dialog {
     stage: Stage,
     input: Arguments,
     log: Vec<String>,
+    transcript_rows: RefCell<display::TranscriptRows>,
     pub(super) scroll: usize,
     pub(super) error_scroll: usize,
     pub(super) minimized: bool,
@@ -80,6 +82,12 @@ impl Dialog {
             _ => return None,
         };
         Some((message, self.error_scroll))
+    }
+
+    fn resume_prompt(&mut self) {
+        self.stage = Stage::Prompt;
+        self.log.clear();
+        self.scroll = usize::MAX;
     }
 
     fn reset_scroll(&mut self) {
@@ -106,6 +114,7 @@ impl Dialog {
             input: Arguments::text_field(),
             unread: false,
             log: Vec::new(),
+            transcript_rows: RefCell::default(),
             scroll: 0,
             error_scroll: 0,
             minimized: false,
@@ -453,6 +462,15 @@ impl Browser {
             key
         };
         let modifiers = key.modifiers - KeyModifiers::SHIFT;
+        if modifiers == KeyModifiers::CONTROL
+            && key.code == KeyCode::Char('g')
+            && matches!(dialog.stage, Stage::Clarify { .. })
+        {
+            dialog.input = Arguments::text_field();
+            dialog.resume_prompt();
+            dialog.minimized = true;
+            return true;
+        }
         if !modifiers.is_empty() {
             if modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
                 && matches!(dialog.stage, Stage::Prompt | Stage::Clarify { .. })
@@ -472,12 +490,16 @@ impl Browser {
                 if let Some(worker) = dialog.worker.take() {
                     self.cancelled_dialogs.0.push(worker.result);
                 }
-                dialog.stage = Stage::Prompt;
+                dialog.resume_prompt();
             }
             if matches!(dialog.stage, Stage::Review(_))
-                || (quit && matches!(dialog.stage, Stage::Refresh(..)))
+                || (quit
+                    && matches!(
+                        dialog.stage,
+                        Stage::Refresh(..) | Stage::Done | Stage::Failed(_) | Stage::Updated(_)
+                    ))
             {
-                dialog.stage = Stage::Prompt;
+                dialog.resume_prompt();
             }
             dialog.minimized = true;
             return true;
@@ -618,15 +640,13 @@ impl Browser {
                 }
             }
             (Stage::Review(_), KeyCode::Char('n' | 'N')) => {
-                dialog.stage = Stage::Prompt;
+                dialog.resume_prompt();
                 dialog.minimized = true;
             }
             (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter)
                 if dialog.kind == DialogKind::Agent =>
             {
-                dialog.stage = Stage::Prompt;
-                dialog.log.clear();
-                dialog.scroll = usize::MAX;
+                dialog.resume_prompt();
             }
             (Stage::ConfirmDelete, KeyCode::Char('n' | 'N'))
             | (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter) => {

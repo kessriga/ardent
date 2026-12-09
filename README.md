@@ -790,8 +790,11 @@ The question opens a modal labeled with its target, such as `Ask agent: notes.md
 including a literal colon. Page Up and Page Down scroll through the turns labeled **You** and **Agent**. Esc returns to
 the outline. A reply that arrives while you browse appears in the transcript, with a notice in the message bar. Press
 `G` to return to that exchange. To ask about another node, select it and submit a fresh question through `:`. The
-transcript marks the new target and keeps earlier turns until you close the browser. During planning, `q` cancels the
-request.
+transcript marks the new target and keeps earlier turns until you close the browser. While editing a bar question, Tab
+opens the current conversation and keeps the draft and cursor for your return. If a request is pending, Enter leaves the
+draft in the bar and shows the pending target. During planning, `q` cancels the request. At a clarification, Esc keeps
+your answer for later and Ctrl+G cancels the request. After an edit finishes, `q` dismisses the outcome. Reopening the
+conversation lets you type a follow-up.
 
 The agent previews an action with its arguments. If the host requests a property, it returns the declaration and the
 node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
@@ -996,7 +999,9 @@ To bind a punctuation character, use the symbol you type, such as `?`. If your t
 If you previously bound `j` to `outline.next_sibling`, move that binding to `outline.next` to use visible-row movement.
 
 The [bundled keymap](crates/ardent-tui/default-keymap.yaml) lists every configurable browser action and its default
-keys. Copy the entries you want to change into your personal keymap. Use `[]` to leave an action unbound.
+keys. Copy the entries you want to change into your personal keymap. Use `[]` to leave an action unbound. If you already
+use `:` or `G` in the outline, your personal binding takes precedence over the new agent default. You can assign another
+key to `outline.compose_agent` or `outline.ask_agent`.
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in the message bar and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and

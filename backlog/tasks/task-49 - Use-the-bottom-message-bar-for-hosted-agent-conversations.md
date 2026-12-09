@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 01:24'
+updated_date: '2026-12-09 06:54'
 labels: []
 dependencies: []
 references:
@@ -44,7 +44,7 @@ saved transcripts are outside this task.
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
@@ -53,6 +53,10 @@ saved transcripts are outside this task.
 <!-- SECTION:PLAN:BEGIN -->
 Extend hosted replies and carry prior turns with their targets. Keep the transcript and modal input in the browser. Add
 outline entry and verify both paths against the scenarios and checklist in the linked OpenSpec change.
+
+Fix pending-draft focus, clarification cancellation, outcome dismissal and unbound reopen hints. Preserve personal
+shortcuts and cache wrapped history across keystrokes. Cover the six review findings with tests and repeat the terminal
+timing check.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -64,4 +68,9 @@ G. The maintainer will run the final just check.
 
 The final just check-fast passed all 527 tests. Strict OpenSpec validation passed all 16 items. The final
 packaged-browser smoke repeated the full conversation flow successfully.
+
+Fixed all six review findings. The terminal checks covered a parked draft, clarification cancellation, a personal colon
+shortcut and reopening with the modal key unbound. Ten characters after a 650-line reply appeared in 0.23 seconds, down
+from 1.51 seconds in the same debug-terminal scenario. The final just check-fast passed 530 tests. Strict OpenSpec
+validation passed all 16 items.
 <!-- SECTION:NOTES:END -->

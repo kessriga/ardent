@@ -4,7 +4,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
-use super::{Dialog, DialogKind, Invocation, Stage};
+use super::{ConversationTurn, Dialog, DialogKind, Invocation, Stage};
 use crate::Browser;
 use crate::render::{self, Paging};
 use ratatui::buffer::CellWidth;
@@ -79,7 +79,7 @@ impl Dialog {
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
             Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
-            Stage::Clarify { .. } => "Enter send answer · Esc close",
+            Stage::Clarify { .. } => "Enter send answer · Ctrl+G cancel request · Esc hide",
             Stage::Review(_)
                 if inner.height < 2 || usize::from(inner.width) < compact_approval.len() =>
             {
@@ -176,20 +176,78 @@ impl Dialog {
             render::show_bar_cursor(frame, input);
         }
         let width = usize::from(history.width);
-        let mut transcript = if agent {
-            super::conversation::transcript_lines(&browser.conversation)
+        let height = usize::from(history.height);
+        let progress = lines
+            .iter()
+            .map(|line| review_text(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (rows, paging) = if agent {
+            self.transcript_rows.borrow_mut().page(
+                &browser.conversation,
+                &progress,
+                width,
+                height,
+                scroll,
+            )
         } else {
-            Vec::new()
+            wrapped_page(&progress, width, height, scroll)
         };
-        transcript.extend(lines.iter().map(|line| review_text(line)));
-        let (rows, paging) = wrapped_page(
-            &transcript.join("\n"),
-            width,
-            usize::from(history.height),
-            scroll,
-        );
         frame.render_widget(Paragraph::new(rows), history);
         paging
+    }
+}
+
+#[derive(Default)]
+pub(super) struct TranscriptRows {
+    width: usize,
+    turns: usize,
+    rows: Vec<String>,
+}
+
+impl TranscriptRows {
+    fn page(
+        &mut self,
+        turns: &[ConversationTurn],
+        progress: &str,
+        width: usize,
+        height: usize,
+        scroll: usize,
+    ) -> (Vec<Line<'static>>, Paging) {
+        if width == 0 || height == 0 {
+            return (Vec::new(), Paging::default());
+        }
+        // Turns are append-only for the lifetime of the browser.
+        if self.width != width || self.turns != turns.len() {
+            let text = super::conversation::transcript_lines(turns).join("\n");
+            self.rows = render::wrapped(&text, width).collect();
+            self.width = width;
+            self.turns = turns.len();
+        }
+        let progress: Vec<_> = render::wrapped(progress, width).collect();
+        let total = self.rows.len() + progress.len();
+        let first = if scroll >= total {
+            total.saturating_sub(height)
+        } else {
+            scroll
+        };
+        let rows = self.rows[first.min(self.rows.len())..]
+            .iter()
+            .chain(progress.iter().skip(first.saturating_sub(self.rows.len())))
+            .take(height)
+            .cloned()
+            .map(Line::from)
+            .collect();
+        (
+            rows,
+            Paging {
+                page_height: height,
+                width,
+                first_row: Some(first),
+                more: first.saturating_add(height) < total,
+                ..Paging::default()
+            },
+        )
     }
 }
 

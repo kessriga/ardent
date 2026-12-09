@@ -185,7 +185,7 @@ fn quitting_the_agent_preserves_typed_questions_and_approved_work() -> io::Resul
         browser
             .dialog
             .as_ref()
-            .is_some_and(|dialog| dialog.minimized && matches!(dialog.stage, Stage::Done))
+            .is_some_and(|dialog| dialog.minimized && matches!(dialog.stage, Stage::Prompt))
     );
     Ok(())
 }
@@ -1194,22 +1194,102 @@ fn a_pending_agent_reply_preserves_the_next_bar_question() {
         press(&mut browser, key);
     }
     assert_eq!(browser.conversation.len(), 1);
-    assert!(browser.agent_draft_input().is_none());
-    press(&mut browser, Esc);
+    let draft = browser.agent_draft_input().expect("draft retains focus");
+    assert_eq!((draft.values[0].as_str(), draft.caret), ("b", 1));
+    browser.message_hold = Duration::ZERO;
+    browser.expire_confirmation(Instant::now());
+    let notice = snapshot(&browser, 100, 24).0.join("\n");
+    assert!(
+        notice.contains("Pending request for notes.md. Press Tab"),
+        "{notice}"
+    );
+
     release.send(()).expect("finish planning");
     finish(&mut browser);
-    let rows = snapshot(&browser, 100, 24).0.join("\n");
-    assert!(rows.contains(":b"));
+    press(&mut browser, Enter);
+    press(&mut browser, KeyCode::Left);
+    press(&mut browser, Char('y'));
+    assert_eq!(browser.agent_draft_input().expect("draft").values[0], "yb");
+    assert_eq!(browser.conversation.len(), 2);
+    press(&mut browser, Tab);
+    assert!(matches!(
+        browser.dialog.as_ref().expect("unapproved plan").stage,
+        Stage::Review(_)
+    ));
+    press(&mut browser, Char('n'));
+    let draft = browser.agent_draft_input().expect("resume original draft");
+    assert_eq!(draft.values[0], "yb");
+    assert_eq!(draft.caret, 1);
+}
+
+#[test]
+fn cancel_clarification_and_submit_the_parked_draft_on_another_node() {
+    let (sent, requests) = mpsc::channel();
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(ConversationAgent(sent)));
+    browser.enter(&load);
+    press(&mut browser, Char('G'));
+    browser.dialog.as_mut().expect("dialog").stage = Stage::Clarify {
+        question: "Which property?".into(),
+        observed_revisions: Default::default(),
+    };
+    for key in [Char('q'), Esc, Down, Char(':'), Char('z'), Enter, Tab] {
+        press(&mut browser, key);
+    }
+    assert_eq!(
+        browser
+            .dialog
+            .as_ref()
+            .expect("clarification draft")
+            .input
+            .values[0],
+        "q"
+    );
+    browser.dialog_key(
+        KeyEvent::new(Char('g'), KeyModifiers::CONTROL),
+        &Paging::default(),
+        &load,
+    );
+    assert!(requests.try_recv().is_err());
+    press(&mut browser, Enter);
+    finish(&mut browser);
+    let next = requests.try_recv().expect("new request");
+    assert_eq!(next.prompt, "z");
+    assert_ne!(next.node_path, "notes.md");
+    assert!(next.clarifications.is_empty());
+}
+
+#[test]
+fn an_unbound_modal_can_be_reopened_from_the_message_bar() {
+    let mut browser = Browser::new(files(None));
+    let prefs = ardent_core::config::BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {outline: {ask_agent: [], compose_agent: ';'}}}",
+    )
+    .expect("preferences");
+    browser.keymap = crate::keymap::Keymap::new(&prefs).expect("keymap");
+    let (release, wait) = mpsc::channel();
+    browser.agent = Some(Arc::new(WaitingAgent(Mutex::new(wait))));
+    browser.enter(&load);
+    for key in [Char(';'), Char('a'), Enter, Esc] {
+        press(&mut browser, key);
+    }
+    release.send(()).expect("finish planning");
+    finish(&mut browser);
     assert!(
         browser
-            .agent_ready_notice()
-            .expect("ready notice")
-            .contains("G")
+            .agent_notice()
+            .expect("reply notice")
+            .contains("Press ; in the outline, then Tab")
     );
-    press(&mut browser, Esc);
-    press(&mut browser, Char('G'));
+    press(&mut browser, Char(';'));
+    press(&mut browser, Tab);
     assert!(matches!(
-        browser.dialog.as_ref().expect("pending plan").stage,
+        browser
+            .dialog
+            .as_ref()
+            .filter(|d| !d.minimized)
+            .expect("reopened plan")
+            .stage,
         Stage::Review(_)
     ));
 }
