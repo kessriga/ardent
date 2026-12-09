@@ -1,4 +1,6 @@
 //! Read a snapshot of a text value without acquiring an edit target.
+use std::cell::RefCell;
+
 use ardent_core::properties::Property;
 use ardent_core::tags;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -7,12 +9,14 @@ use crate::editor::{PropertyCursor, PropertyList};
 use crate::keymap::{Action, Context};
 use crate::project_dialog::review_text;
 use crate::render::Paging;
+use crate::render::source::RowIndex;
 use crate::{Browser, Page};
 
 pub(super) struct TextViewer {
     pub title: String,
     pub text: String,
     pub scroll: usize,
+    pub index: RefCell<RowIndex>,
 }
 
 impl TextViewer {
@@ -41,6 +45,7 @@ impl TextViewer {
                 .collect::<Vec<_>>()
                 .join("\n"),
             scroll: 0,
+            index: RefCell::default(),
         }
     }
 }
@@ -80,6 +85,7 @@ impl Page {
                 title: review_text(&property.name),
                 text: String::from_utf8_lossy(bytes).into_owned(),
                 scroll: 0,
+                index: RefCell::default(),
             });
         }
         self.can_view_property(position, property)

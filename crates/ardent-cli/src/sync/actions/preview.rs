@@ -391,15 +391,19 @@ impl Selection {
 }
 
 impl Project {
-    pub(crate) fn preview_action_at(
+    pub(crate) fn preview_agent_action(
         &self,
         path: &str,
-        revision: Option<&str>,
-        request: &PreviewRequest,
-        hosted: Option<&dyn Fn() -> bool>,
+        revision: &str,
+        mut request: PreviewRequest,
+        active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
-        let mut selected = self.select(path, revision, hosted)?;
-        selected.public_preview(path, request, hosted.unwrap_or(&|| true))
+        let mut selected = self.select(path, Some(revision), Some(active))?;
+        if let (ActionVerb::SetContents, [value]) = (request.verb, request.arguments.as_mut_slice())
+        {
+            selected.format_agent_contents(value);
+        }
+        selected.public_preview(path, &request, active)
     }
 
     pub(super) fn submit_preview(

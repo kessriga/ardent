@@ -948,25 +948,7 @@ pub(super) fn wrapped_page(
     height: usize,
     scroll: usize,
 ) -> (Vec<Line<'static>>, Paging) {
-    if width == 0 || height == 0 {
-        return (Vec::new(), Paging::default());
-    }
-    let mut first_row = scroll;
-    let mut lines = wrapped(text, width).skip(first_row).peekable();
-    // A resize can put the old page beyond the end of the text.
-    if first_row > 0 && lines.peek().is_none() {
-        first_row = wrapped(text, width).count().saturating_sub(height);
-        lines = wrapped(text, width).skip(first_row).peekable();
-    }
-    let visible = lines.by_ref().take(height).map(Line::from).collect();
-    let paging = Paging {
-        page_height: height,
-        width,
-        first_row: Some(first_row),
-        more: lines.next().is_some(),
-        ..Paging::default()
-    };
-    (visible, paging)
+    source::indexed_page(&Default::default(), text, width, height, scroll)
 }
 
 pub(super) fn wrapped(text: &str, width: usize) -> impl Iterator<Item = String> + '_ {

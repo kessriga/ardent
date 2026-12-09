@@ -38,6 +38,8 @@ struct ReviewedStep {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Step {
+    #[serde(deserialize_with = "super::read_reason")]
+    reason: String,
     #[serde(default)]
     initialization: Vec<PropertyBinding>,
     scope: Option<String>,
@@ -242,6 +244,9 @@ impl Plan {
                 action.arguments = request.arguments;
                 action.initialization = request.initialization;
                 action.scope = request.scope;
+            }
+            if let (Verb::SetContents, [value]) = (action.verb, action.arguments.as_mut_slice()) {
+                selected.format_agent_contents(value);
             }
             let (edit, hash) = action.prepare(&mut selected, &path, active)?;
             if !active() {

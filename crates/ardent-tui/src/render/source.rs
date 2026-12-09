@@ -16,7 +16,8 @@ use super::{Paging, page};
 use crate::body::BodyText;
 use crate::{Document, Page};
 pub(crate) use cursor::{Motion, ReadingCursor};
-pub(super) use rows::{RowIndex, styled_rows, visible_rows};
+pub(crate) use rows::RowIndex;
+pub(super) use rows::{indexed_page, styled_rows, visible_rows};
 
 impl Document {
     /// The body shown in the source pane and the body editor, including when edits are disabled.
@@ -30,6 +31,15 @@ fn body_text(node: &Node, bytes: &[u8]) -> Option<BodyText> {
         return None;
     }
     BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
+}
+
+/// Supply the surrounding Rust layout for bare proposed code. Explicit body interiors keep their bytes.
+pub fn format_agent_body(node: &Node, source: &[u8], value: &str) -> Option<String> {
+    let spacing = [' ', '\t', '\r', '\n'];
+    if value.is_empty() || (value.starts_with(spacing) && value.ends_with(spacing)) {
+        return None;
+    }
+    Some(body_text(node, source)?.format_agent_code(value))
 }
 
 /// The unwrapped passage displayed in Source, with the surrounding source indentation removed.

@@ -22,6 +22,12 @@ struct MappedLine {
     source: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BodyEdit {
+    Editor,
+    Agent,
+}
+
 impl BodyText {
     /// The interior must be the exact source range between the two block delimiters.
     pub(crate) fn from_source(source: &[u8], interior: Range<usize>) -> Option<Self> {
@@ -110,12 +116,28 @@ impl BodyText {
     }
 
     pub(crate) fn to_source(&self, edited: &str) -> String {
-        if edited == self.text {
+        self.replacement(edited, BodyEdit::Editor)
+    }
+
+    pub(crate) fn format_agent_code(&self, code: &str) -> String {
+        let code = code
+            .strip_suffix("\r\n")
+            .or_else(|| code.strip_suffix('\n'))
+            .unwrap_or(code);
+        self.replacement(code, BodyEdit::Agent)
+    }
+
+    fn replacement(&self, edited: &str, origin: BodyEdit) -> String {
+        if origin == BodyEdit::Editor && edited == self.text {
             return self.raw.clone();
         }
         let tokens = Tokens::new(edited);
-        let compact = !self.raw.contains('\n');
-        if compact && !edited.contains('\n') && !tokens.ends_in_line_comment {
+        let frame_body = origin == BodyEdit::Agent || !self.raw.contains('\n');
+        if origin == BodyEdit::Editor
+            && frame_body
+            && !edited.contains('\n')
+            && !tokens.ends_in_line_comment
+        {
             if self.raw.trim_matches([' ', '\t']).is_empty() && !edited.is_empty() {
                 return format!(" {edited} ");
             }
@@ -134,12 +156,12 @@ impl BodyText {
             result.push_str(&self.closing_indent);
             return result;
         }
-        if compact {
+        if frame_body {
             result.push_str(self.newline);
         } else {
             result.push_str(prefix);
         }
-        let first_at_margin = compact || prefix.contains('\n');
+        let first_at_margin = frame_body || prefix.contains('\n');
         for (index, (offset, line, ending)) in physical_lines(edited).enumerate() {
             if (first_at_margin || index > 0)
                 && !tokens.contains_line_start(offset)
@@ -148,9 +170,17 @@ impl BodyText {
                 result.push_str(&self.indent);
             }
             result.push_str(line);
-            result.push_str(ending);
+            let next_line = offset + line.len() + ending.len();
+            if origin == BodyEdit::Agent
+                && !ending.is_empty()
+                && !tokens.contains_line_start(next_line)
+            {
+                result.push_str(self.newline);
+            } else {
+                result.push_str(ending);
+            }
         }
-        if compact
+        if frame_body
             || layout_only(&self.raw)
             || (!suffix.contains('\n') && tokens.ends_in_line_comment)
         {

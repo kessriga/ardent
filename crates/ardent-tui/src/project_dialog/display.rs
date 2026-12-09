@@ -4,7 +4,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
-use super::{ConversationTurn, Dialog, DialogKind, Invocation, Stage};
+use super::{ConversationTurn, DecisionKeys, Dialog, DialogKind, Invocation, Stage};
 use crate::keymap::Context;
 use crate::render::{self, Paging};
 use crate::{Action, Browser};
@@ -75,20 +75,25 @@ impl Dialog {
 
         let agent = self.kind == DialogKind::Agent;
         let list_footer;
-        let approval = "Accept whole plan? Y/N";
+        let approval;
         let review_footer;
-        let compact_approval = "Accept? Y/N";
+        let compact_approval;
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
             Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Ctrl+G cancel request · Esc hide",
-            Stage::Review(_)
-                if inner.height < 2 || usize::from(inner.width) < compact_approval.len() =>
-            {
-                frame.render_widget(Paragraph::new("Resize to review the plan"), inner);
-                return Paging::default();
-            }
             Stage::Review(plan) => {
+                if let Some(choices) = DecisionKeys::new(&browser.keymap).choices() {
+                    approval = format!("Accept whole plan? {choices}");
+                    compact_approval = format!("Accept? {choices}");
+                } else {
+                    approval = "No free approval key · Esc close".to_owned();
+                    compact_approval = "Esc close".to_owned();
+                }
+                if inner.height < 2 || usize::from(inner.width) < compact_approval.len() {
+                    frame.render_widget(Paragraph::new("Resize to review the plan"), inner);
+                    return Paging::default();
+                }
                 let view_hint = plan.outline.selected_text().and_then(|_| {
                     browser
                         .keymap
@@ -96,7 +101,7 @@ impl Dialog {
                 });
                 let mut hints = browser.keymap.list_hints(&[]);
                 hints.extend(view_hint.iter().cloned());
-                hints.push(approval.into());
+                hints.push(approval.clone());
                 review_footer = hints.join(" · ");
                 if Line::from(review_footer.as_str()).width() <= usize::from(inner.width) {
                     &review_footer
@@ -106,9 +111,9 @@ impl Dialog {
                     list_footer = format!("{hint} · {compact_approval}");
                     &list_footer
                 } else if approval.len() <= usize::from(inner.width) {
-                    approval
+                    &approval
                 } else {
-                    compact_approval
+                    &compact_approval
                 }
             }
             Stage::Refresh(..) if agent => "Enter retry sync · Esc hide · q dismiss",

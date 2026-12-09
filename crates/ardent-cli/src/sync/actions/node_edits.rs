@@ -13,6 +13,15 @@ use ardent_format::MAX_SOURCE_BYTES;
 use super::{PreparedEdit, Project, Selection};
 
 impl Selection {
+    pub(crate) fn format_agent_contents(&self, value: &mut String) {
+        if let Some(index) = self.index
+            && let Some(formatted) =
+                ardent_tui::format_agent_body(&self.outline.nodes[index], &self.bytes, value)
+        {
+            *value = formatted;
+        }
+    }
+
     fn node_edit(&mut self) -> io::Result<Option<(usize, NodeEditDeclaration, NodeEditRange)>> {
         let Some(index) = self.index else {
             return Ok(None);

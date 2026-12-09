@@ -34,20 +34,24 @@ discover applicable actions before proposing a plan.
 
 For each proposed edit the agent SHALL first show a numbered outline of validated steps in execution order in a modal.
 Chat text, including a message saying “yes”, SHALL grant no approval. Planning permits read-only discovery. Each step
-SHALL have a concise summary and unfold to show its action, arguments, full target and references to earlier results.
-Folded deletion steps SHALL identify the subtree scope. Readers SHALL be able to select, unfold, fold and page through
-steps using the configured navigation keys. The selected row SHALL use the outline’s cursor and highlight at every
-nesting depth. For a creation with initialization fields, the child type SHALL appear as a foldable `argument` row
-containing those fields. Folding the row SHALL keep the target and action visible. All steps and creation arguments
-SHALL start folded. An expanded step SHALL mark `target`, `action` and `using` rows with the outline property circle and
-show them before its arguments. The `using` row SHALL list referenced prior results in execution order, including
-chained references, as `using: step 1, step 2`. Function bodies and multiline arguments SHALL occupy a selectable row
-with a line count. The view-text command (default `v`) SHALL open the full value in the read-only multiline viewer. Esc
-SHALL return to the selected row. Scalar fields SHALL use the outline property marker and identify any child that owns
-the field. Review SHALL omit internal creation scope tokens. The code preview SHALL omit boundary blank lines and common
-indentation, preserve internal line breaks and relative indentation, and leave the approved value intact. The bottom of
-the modal SHALL ask whether to accept the plan, with Yes and No choices. Only the reader's explicit Yes SHALL authorize
-the exact steps, in order, at most once. Any change to the plan SHALL require fresh approval.
+SHALL have a concise summary and unfold to show its action, arguments, full target, reason and references to earlier
+results. This includes plans to create a project tag. Each reason SHALL explain the request or a concrete choice, such
+as the parameter type or how the return type represents overflow. Folded deletion steps SHALL identify the subtree
+scope. Readers SHALL be able to select, unfold, fold and page through steps using the configured navigation keys. The
+selected row SHALL use the outline’s cursor and highlight at every nesting depth. For a creation with initialization
+fields, the child type SHALL appear as a foldable `argument` row containing those fields. Folding the row SHALL keep the
+target and action visible. All steps and creation arguments SHALL start folded. An expanded step SHALL mark `target`,
+`action`, `using` and `reason` rows with the outline property circle and show them before its arguments. The `using` row
+SHALL list referenced prior results in execution order, including chained references, as `using: step 1, step 2`.
+Function bodies and multiline arguments SHALL occupy a selectable row with a line count. The view-text command (default
+`v`) SHALL open the full value in the read-only multiline viewer. Esc SHALL return to the selected row. A multiline
+reason SHALL show its line count. The view-text command SHALL open any reason. Scalar fields SHALL use the outline
+property marker and identify any child that owns the field. Review SHALL omit internal creation scope tokens. The code
+preview SHALL omit boundary blank lines and common indentation, preserve internal line breaks and relative indentation,
+and leave the approved value intact. The bottom of the modal SHALL ask whether to accept the plan, with Yes and No
+choices. Only the reader's explicit Yes SHALL authorize the exact steps, in order, at most once. Configured navigation
+and view-text keys SHALL retain their actions during review. If a binding uses an approval key, the footer SHALL
+identify a separate approval key. Any change to the plan SHALL require fresh approval.
 
 #### Scenario: Review two steps
 
@@ -111,6 +115,9 @@ observed revisions.
 - **WHEN** the reader asks the agent to implement factorial in an eligible Rust scope
 - **THEN** the agent proposes a signature and body using the project's conventions and available actions
 - **AND** the reader can review the parameters, return type and body before approving any write
+- **AND** bare Rust body code appears on indented lines between the braces, using the target’s line endings and
+  preserving multiline literal contents
+- **AND** the approved body matches the reviewed bytes
 - **AND** a request for a declaration alone can still produce an empty function
 
 #### Scenario: Ask about a second node

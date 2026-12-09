@@ -46,6 +46,7 @@ impl HostedAgent for Agent {
         AgentPlan::reviewed(
             vec![
                 PlanStep {
+                    reason: "User request".into(),
                     summary: "Create function reset".into(),
                     details: vec!["create-node rust.fn reset on notes.md".into()],
                     initialized_type: None,
@@ -53,6 +54,7 @@ impl HostedAgent for Agent {
                     arguments: Vec::new(),
                 },
                 PlanStep {
+                    reason: "User request".into(),
                     summary: "Set return type to u32".into(),
                     details: vec!["set-property return-type u32 on step 1".into()],
                     initialized_type: None,
@@ -101,6 +103,70 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
             assert_eq!(writes.load(Ordering::SeqCst), 0);
         }
     }
+}
+
+#[test]
+fn remapped_navigation_on_a_wrapped_target_cannot_approve_the_plan() -> io::Result<()> {
+    use crate::keymap::Keymap;
+    use ardent_core::config::BrowserPreferences;
+
+    let mut browser = Browser::new(files(None));
+    let prefs = BrowserPreferences::from_yaml(
+        "schema: 1\nbrowser: {keymap: {properties: {next: y, view_text: n}}}",
+    )
+    .expect("bindings");
+    browser.keymap = Keymap::new(&prefs).expect("valid bindings");
+    browser.agent = Some(Arc::new(Agent(Arc::default())));
+    browser.enter(&load);
+    press(&mut browser, Char('G'));
+    let tag = "long_tag_name_".repeat(25);
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counter = writes.clone();
+    let step = PlanStep {
+        summary: format!("Create project tag #{tag}"),
+        details: vec![format!("target: #{tag}"), "action: create-tag".into()],
+        reason: "User request".into(),
+        arguments: vec![],
+        initialized_type: None,
+        replaces_contents: false,
+    };
+    browser.dialog.as_mut().expect("modal").stage =
+        Stage::Review(AgentPlan::reviewed(vec![step], move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })?);
+    let key = |browser: &mut Browser, key: KeyEvent| {
+        let paging = snapshot(browser, 40, 10).1;
+        browser.handle_key(key, &paging, &load, |_, _, _| unreachable!());
+    };
+    assert!(snapshot(&browser, 100, 20).0.join("\n").contains("F1/Esc"));
+    for code in [Char('l'), Char('y'), KeyCode::PageDown] {
+        key(&mut browser, code.into());
+    }
+    let (rows, _) = snapshot(&browser, 40, 10);
+    assert!(
+        rows.iter()
+            .any(|line| line.contains("> ") && line.contains("tag")),
+        "{rows:?}"
+    );
+    for code in [Char('y'), Char('y'), Char('n')] {
+        key(&mut browser, code.into());
+    }
+    assert!(browser.text_viewer.is_some());
+    key(&mut browser, Esc.into());
+    key(
+        &mut browser,
+        KeyEvent::new(KeyCode::F(1), KeyModifiers::SHIFT),
+    );
+    assert!(matches!(
+        browser.dialog.as_ref().expect("pending review").stage,
+        Stage::Review(_)
+    ));
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    key(&mut browser, KeyCode::F(1).into());
+    finish(&mut browser);
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    Ok(())
 }
 
 #[test]
@@ -227,7 +293,10 @@ impl HostedAgent for FailsAfterCommit {
     fn plan(&self, _: AgentRequest, _: &AgentFeedback) -> io::Result<AgentReply> {
         let writes = self.0.clone();
         AgentPlan::new(
-            vec!["create reset".into(), "set its return type".into()],
+            vec![
+                ("create reset".into(), "User request".into()),
+                ("set its return type".into(), "User request".into()),
+            ],
             move |feedback| {
                 writes.fetch_add(2, Ordering::SeqCst);
                 feedback.status("Step 1 completed: notes.md#fn reset");
@@ -297,7 +366,10 @@ fn hosted_delete_selects_the_parent_after_sync_retry_or_a_later_failure() -> io:
             "notes.md"
         };
         browser.dialog.as_mut().expect("agent").stage = Stage::Review(AgentPlan::new(
-            vec!["delete-node on the selected node and its descendants".into()],
+            vec![(
+                "delete-node on the selected node and its descendants".into(),
+                "User request".into(),
+            )],
             move |feedback| {
                 if retry {
                     return Err(io::Error::other(CommittedAgentEdit {
@@ -596,8 +668,14 @@ impl HostedAgent for WaitingAgent {
             .expect("wait for selection change")
             .recv()
             .expect("continue");
-        AgentPlan::new(vec![format!("create on {}", request.node_path)], |_| Ok(()))
-            .map(AgentReply::Plan)
+        AgentPlan::new(
+            vec![(
+                format!("create on {}", request.node_path),
+                "User request".into(),
+            )],
+            |_| Ok(()),
+        )
+        .map(AgentReply::Plan)
     }
 }
 
@@ -738,7 +816,10 @@ impl HostedAgent for ClarifyingAgent {
         assert_eq!(request.clarifications, [(question.into(), "q".into())]);
         assert_eq!(request.observed_revisions["other.rs"], "observed");
         AgentPlan::new(
-            vec!["set-property visibility pub on one".into()],
+            vec![(
+                "set-property visibility pub on one".into(),
+                "User request".into(),
+            )],
             |_| Ok(()),
         )
         .map(AgentReply::Plan)
@@ -1313,6 +1394,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     browser.enter(&load);
     press(&mut browser, Char('G'));
     let step = |summary: &str, body: &str| PlanStep {
+        reason: "Use checked arithmetic.\nReport overflow to the caller.".into(),
         summary: summary.into(),
         details: vec![
             "target: math.rs#fn a/body".into(),
@@ -1345,6 +1427,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
         "target: math.rs#fn a/body",
         "action: set-content",
         "using: step 1, step 2",
+        "reason: (2 lines)",
         "argument (2 lines)",
     ] {
         key(&mut browser, Char('j'));
@@ -1352,10 +1435,16 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     }
     key(&mut browser, Char('k'));
     key(&mut browser, Char('l'));
-    assert!(screen(&browser).contains(">   ⚬ using: step 1, step 2"));
+    assert!(screen(&browser).contains(">   ⚬ reason: (2 lines)"));
+    key(&mut browser, Char('v'));
+    assert!(
+        screen(&browser).contains("View reason")
+            && screen(&browser).contains("Report overflow to the caller.")
+    );
+    key(&mut browser, Esc);
     key(&mut browser, Char('h'));
     assert!(screen(&browser).contains("> ▾ 1 Short"));
-    for ch in ['j', 'j', 'j', 'j', 'v'] {
+    for ch in ['j', 'j', 'j', 'j', 'j', 'v'] {
         key(&mut browser, Char(ch));
     }
     assert!(screen(&browser).contains("View Short") && screen(&browser).contains("a();"));
@@ -1367,7 +1456,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(
         screen(&browser).contains(">   ⚬ argument (2 lines)") && !screen(&browser).contains("a();")
     );
-    for ch in ['j', 'l', 'j', 'j', 'j', 'j', 'v'] {
+    for ch in ['j', 'l', 'j', 'j', 'j', 'j', 'j', 'v'] {
         key(&mut browser, Char(ch));
     }
     let mut reached_end = false;

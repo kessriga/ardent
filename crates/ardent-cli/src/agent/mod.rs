@@ -29,10 +29,26 @@ struct Response {
 #[derive(serde::Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Proposal {
-    Answer { answer: String },
+    Answer {
+        answer: String,
+    },
     Plan(Plan),
-    CreateTag { create_tag: tags::Creation },
-    Clarify { question: String },
+    CreateTag {
+        create_tag: tags::Creation,
+        #[serde(deserialize_with = "read_reason")]
+        reason: String,
+    },
+    Clarify {
+        question: String,
+    },
+}
+
+fn read_reason<'de, D: serde::Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let reason = <String as serde::Deserialize>::deserialize(input)?;
+    if reason.trim().is_empty() {
+        return Err(serde::de::Error::custom("Plan steps require a reason"));
+    }
+    Ok(reason)
 }
 
 impl HostedAgent for Project {
@@ -98,10 +114,10 @@ impl HostedAgent for Project {
                 return Ok(AgentReply::Answer(answer));
             }
             Proposal::Plan(plan) => plan,
-            Proposal::CreateTag { create_tag } => {
+            Proposal::CreateTag { create_tag, reason } => {
                 let reviewed = tools.check_tag(create_tag)?.review()?;
                 let project = self.clone();
-                let plan = AgentPlan::reviewed(vec![reviewed.step()], move |feedback| {
+                let plan = AgentPlan::reviewed(vec![reviewed.step(reason)], move |feedback| {
                     let name = reviewed.execute(&project, &|| feedback.active())?;
                     feedback.report(format!("Created project tag #{name}"), None);
                     Ok(())
@@ -348,11 +364,11 @@ impl codex::Tools for ProjectTools<'_> {
                     initialization: call.initialization,
                     scope: call.scope,
                 };
-                let preview = self.project.preview_action_at(
+                let preview = self.project.preview_agent_action(
                     &call.node_path,
-                    Some(&call.revision),
-                    &request,
-                    Some(&|| self.feedback.active()),
+                    &call.revision,
+                    request,
+                    &|| self.feedback.active(),
                 )?;
                 observe(&mut self.revisions, &file, &call.revision)?;
                 Ok(serde_json::to_value(preview)?)
@@ -389,10 +405,14 @@ mod conversation_tests {
             Proposal::Plan(_)
         ));
         assert!(matches!(
-            decode(json!({"create_tag":{"name":"flag","type":null,"fields":[]}}))?.reply,
+            decode(json!({"reason":"User request","create_tag":{"name":"flag","type":null,"fields":[]}}))?.reply,
             Proposal::CreateTag { .. }
         ));
         for malformed in [
+            json!({"create_tag":{"name":"flag"}}),
+            json!({"reason":"  ", "create_tag":{"name":"flag"}}),
+            json!({"steps":[{"target":{"step":1},"verb":"delete-node","arguments":[]}]}),
+            json!({"steps":[{"reason":"\n","target":{"step":1},"verb":"delete-node","arguments":[]}]}),
             json!({"answer":3}),
             json!({"answer":"yes","steps":[]}),
             json!({}),

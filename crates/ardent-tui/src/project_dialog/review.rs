@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 
 use super::review_text;
-use crate::keymap::Action;
+use crate::keymap::{Action, Context, Keymap};
 use crate::render::{self, PROPERTY_MARKER, Paging};
 use crate::text_viewer::TextViewer;
 
@@ -12,6 +13,7 @@ use crate::text_viewer::TextViewer;
 #[derive(Debug)]
 pub struct PlanStep {
     pub summary: String,
+    pub reason: String,
     pub details: Vec<String>,
     /// When present, the argument rows initialize this child type.
     pub initialized_type: Option<String>,
@@ -20,11 +22,51 @@ pub struct PlanStep {
     pub arguments: Vec<(String, String)>,
 }
 
+/// Use a distinct confirmation key when either spelling of Y is a configured command.
+pub(super) struct DecisionKeys {
+    accept: Option<KeyCode>,
+    reject: KeyCode,
+}
+
+impl DecisionKeys {
+    pub(super) fn new(keymap: &Keymap) -> Self {
+        let free = |key: KeyCode| keymap.resolve(Context::Properties, key.into()).is_none();
+        let accept = if free(KeyCode::Char('y')) && free(KeyCode::Char('Y')) {
+            Some(KeyCode::Char('Y'))
+        } else {
+            (1..=24)
+                .map(KeyCode::F)
+                .chain(['Y', 'y', '!'].map(KeyCode::Char))
+                .find(|&key| free(key))
+        };
+        let reject = if free(KeyCode::Char('n')) && free(KeyCode::Char('N')) {
+            KeyCode::Char('N')
+        } else {
+            KeyCode::Esc
+        };
+        Self { accept, reject }
+    }
+
+    pub(super) fn choices(&self) -> Option<String> {
+        Some(format!("{}/{}", self.accept?, self.reject))
+    }
+
+    pub(super) fn accepts(&self, key: KeyCode) -> bool {
+        self.accept == Some(key)
+            || (key == KeyCode::Char('y') && self.accept == Some(KeyCode::Char('Y')))
+    }
+
+    pub(super) fn rejects(&self, key: KeyCode) -> bool {
+        self.reject == key || (key == KeyCode::Char('n') && self.reject == KeyCode::Char('N'))
+    }
+}
+
 // Variant order matches the order of the selectable rows.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
     Step,
     Detail(usize),
+    Reason,
     Initializer,
     Value(usize),
 }
@@ -101,6 +143,7 @@ impl PlanOutline {
         for step in &self.steps {
             lines.push(step.summary.clone());
             lines.extend(step.details.iter().cloned());
+            lines.push(format!("reason: {}", step.reason));
             if let Some(kind) = &step.initialized_type {
                 lines.push(format!("argument: {kind:?}"));
             }
@@ -147,6 +190,14 @@ impl PlanOutline {
                     .push(((index, Part::Detail(i)), rows.lines.len()));
                 rows.text("  ", &format!("{PROPERTY_MARKER} {detail}"), width);
             }
+            rows.positions
+                .push(((index, Part::Reason), rows.lines.len()));
+            let reason = if step.reason.contains('\n') {
+                line_count(step.reason.lines().count())
+            } else {
+                step.reason.clone()
+            };
+            rows.text("  ", &format!("{PROPERTY_MARKER} reason: {reason}"), width);
             let fields_visible = if let Some(kind) = &step.initialized_type {
                 let group = (index, Part::Initializer);
                 let header = format!("  {} argument: {kind:?}", self.marker(group));
@@ -193,16 +244,23 @@ impl PlanOutline {
     }
 
     pub(super) fn selected_text(&self) -> Option<(&str, &str)> {
-        let (step, Part::Value(i)) = self.selected else {
-            return None;
-        };
-        let (label, value) = self.steps[step].arguments.get(i)?;
-        (self.steps[step].replaces_contents || value.contains('\n')).then_some((label, value))
+        let (idx, part) = self.selected;
+        let step = &self.steps[idx];
+        match part {
+            Part::Reason => Some(("reason", &step.reason)),
+            Part::Value(i) => {
+                let (label, value) = step.arguments.get(i)?;
+                (step.replaces_contents || value.contains('\n')).then_some((label, value))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn viewer(&self) -> Option<TextViewer> {
         let (label, value) = self.selected_text()?;
-        let title = if self.steps[self.selected.0].replaces_contents {
+        let title = if matches!(self.selected.1, Part::Value(_))
+            && self.steps[self.selected.0].replaces_contents
+        {
             &self.steps[self.selected.0].summary
         } else {
             label
@@ -228,8 +286,15 @@ impl PlanOutline {
         let selected = rows
             .positions
             .iter()
-            .find(|(node, row)| *node == self.selected && (first..end).contains(row))
-            .map(|(_, row)| row - first);
+            .enumerate()
+            .find_map(|(i, &(node, start))| {
+                let stop = rows
+                    .positions
+                    .get(i + 1)
+                    .map_or(rows.lines.len(), |&(_, row)| row);
+                (node == self.selected && start < end && first < stop)
+                    .then(|| start.saturating_sub(first))
+            });
         let visible = rows.lines.into_iter().skip(first).take(height);
         render::selected_list(frame, area, visible, selected);
         Paging {
@@ -263,7 +328,10 @@ impl PlanOutline {
                 }
             }
             Action::Unfold => {
-                if matches!(self.selected.1, Part::Detail(_) | Part::Value(_)) {
+                if matches!(
+                    self.selected.1,
+                    Part::Detail(_) | Part::Reason | Part::Value(_)
+                ) {
                     return true;
                 }
                 if !self.open.insert(self.selected)
@@ -310,6 +378,7 @@ mod tests {
         let value = "\n\tfirst\n\n\t  second\n";
         let mut outline = PlanOutline::new(vec![PlanStep {
             summary: "Create item".into(),
+            reason: "User request".into(),
             initialized_type: Some("example.item".into()),
             replaces_contents: false,
             arguments: vec![
@@ -328,7 +397,13 @@ mod tests {
         };
         let mut scroll = 0;
         assert_eq!(outline.rows(40).lines.len(), 1);
-        for action in [Action::Unfold, Action::Next, Action::Next, Action::Unfold] {
+        for action in [
+            Action::Unfold,
+            Action::Next,
+            Action::Next,
+            Action::Next,
+            Action::Unfold,
+        ] {
             outline.navigate(action, &paging, &mut scroll);
         }
         let rows = outline.rows(40).lines.join("\n");

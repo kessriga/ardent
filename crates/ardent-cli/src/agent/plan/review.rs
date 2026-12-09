@@ -60,6 +60,7 @@ impl ReviewedPlan {
                     ),
                 };
                 PlanStep {
+                    reason: action.reason.clone(),
                     summary: action.summary(target, &reviewed.path),
                     details,
                     initialized_type,

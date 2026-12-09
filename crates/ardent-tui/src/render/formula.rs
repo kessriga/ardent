@@ -66,7 +66,8 @@ pub(super) fn draw_viewer(
         ),
     ];
     let body = super::pane_hints::footer(frame, inner, hints.into_iter().flatten(), 1);
-    let (rows, page) = super::wrapped_page(
+    let (rows, page) = super::source::indexed_page(
+        &viewer.index,
         &viewer.text,
         body.width.into(),
         body.height.into(),

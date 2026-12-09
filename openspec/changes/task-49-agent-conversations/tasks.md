@@ -28,6 +28,10 @@
       with `v`. Open single-line content with the same key. Remove shared indentation when viewing multiline content and
       plan arguments.
 
+- [x] 2.7 Require a reason for each proposed edit and open it with `v`. Keep configured plan navigation distinct from
+      approval. Preserve the cursor on wrapped rows and show the full target of a tag creation. Apply Rust body layout
+      before preview and verify the approved bytes.
+
 ## 3. Outline entry and verification
 
 - [x] 3.1 Bind `:` for message-bar input and `G` for the modal in the default outline keymap. Test submit, blank input,

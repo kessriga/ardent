@@ -28,6 +28,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
+use review::DecisionKeys;
 
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
 
@@ -449,22 +450,25 @@ impl Browser {
             self.show_key_hints = !self.show_key_hints;
             return true;
         }
-        let decision_key = (key.modifiers - KeyModifiers::SHIFT).is_empty()
-            && matches!(
-                key.code,
-                KeyCode::Esc | KeyCode::Char('q' | 'y' | 'Y' | 'n' | 'N')
-            );
+        let decisions =
+            matches!(dialog.stage, Stage::Review(_)).then(|| DecisionKeys::new(&self.keymap));
         if let Stage::Review(plan) = &mut dialog.stage
-            && !decision_key
             && let Some(action) = self.keymap.resolve(Context::Properties, key)
         {
-            if action == Action::ViewText {
-                self.text_viewer = plan.outline.viewer();
-                return true;
+            match action {
+                Action::ViewText => self.text_viewer = plan.outline.viewer(),
+                Action::Next
+                | Action::Previous
+                | Action::Fold
+                | Action::Unfold
+                | Action::PageUp
+                | Action::PageDown => {
+                    plan.outline.navigate(action, paging, &mut dialog.scroll);
+                }
+                Action::ToggleHints => self.show_key_hints = !self.show_key_hints,
+                _ => {}
             }
-            if plan.outline.navigate(action, paging, &mut dialog.scroll) {
-                return true;
-            }
+            return true;
         }
         let key = if let Stage::Available(list) = &mut dialog.stage {
             match self.keymap.resolve(Context::Properties, key) {
@@ -650,8 +654,11 @@ impl Browser {
             (Stage::Prompt | Stage::Clarify { .. }, key) => {
                 dialog.input.edit(key);
             }
-            (Stage::Review(_), KeyCode::Char('y' | 'Y'))
-                if paging.page_height > 0 && paging.width > 0 =>
+            (Stage::Review(_), code)
+                if key.modifiers.is_empty()
+                    && paging.page_height > 0
+                    && paging.width > 0
+                    && decisions.as_ref().is_some_and(|keys| keys.accepts(code)) =>
             {
                 if let Stage::Review(plan) = std::mem::replace(&mut dialog.stage, Stage::Done) {
                     dialog.work(true, "Executing approved plan…", move |feedback| {
@@ -661,7 +668,7 @@ impl Browser {
                     });
                 }
             }
-            (Stage::Review(_), KeyCode::Char('n' | 'N')) => {
+            (Stage::Review(_), key) if decisions.as_ref().is_some_and(|keys| keys.rejects(key)) => {
                 dialog.resume_prompt();
                 dialog.minimized = true;
             }

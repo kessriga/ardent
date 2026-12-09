@@ -223,8 +223,8 @@ tag-extensions:
     );
     fs::write(&tagfile, &original)?;
     let steps = json!({"steps":[
-        {"verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.mod","fresh","2"]},
-        {"verb":"create-node","target":{"step":1},"arguments":["rust.fn","run","1"]}
+        {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.mod","fresh","2"]},
+        {"reason":"User request","verb":"create-node","target":{"step":1},"arguments":["rust.fn","run","1"]}
     ]});
     let review = |steps: &serde_json::Value| -> io::Result<_> {
         let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
@@ -289,8 +289,8 @@ tag-extensions:
         .replace(&outline.nodes[0].fingerprint, &module.fingerprint);
     fs::write(&tagfile, original)?;
     let rename = json!({"steps":[
-        {"verb":"set-property","target":{"node_path":module.path},"arguments":["name","renamed"]},
-        {"verb":"create-node","target":{"step":1},"arguments":["rust.fn","run","1"]}
+        {"reason":"User request","verb":"set-property","target":{"node_path":module.path},"arguments":["name","renamed"]},
+        {"reason":"User request","verb":"create-node","target":{"step":1},"arguments":["rust.fn","run","1"]}
     ]});
     let (plan, observed) = review(&rename)?;
     plan.execute(&project, observed, &|| true, &|_, _| {})?;
@@ -360,7 +360,7 @@ tag-extensions:
             .is_some_and(|s| s.contains("review.reason"))
     );
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
-        {"verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.fn","fresh"]}
+        {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.fn","fresh"]}
     ]}))?;
     let error = plan
         .review(

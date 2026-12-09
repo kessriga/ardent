@@ -88,14 +88,15 @@ pub struct AgentPlan {
 
 impl AgentPlan {
     pub fn new(
-        steps: Vec<String>,
+        steps: Vec<(String, String)>,
         execute: impl FnOnce(&AgentFeedback) -> io::Result<()> + Send + 'static,
     ) -> io::Result<Self> {
         Self::reviewed(
             steps
                 .into_iter()
-                .map(|summary| PlanStep {
+                .map(|(summary, reason)| PlanStep {
                     summary,
+                    reason,
                     details: Vec::new(),
                     initialized_type: None,
                     replaces_contents: false,
@@ -112,6 +113,9 @@ impl AgentPlan {
     ) -> io::Result<Self> {
         if steps.is_empty() || steps.iter().any(|step| step.summary.trim().is_empty()) {
             return Err(io::Error::other("The agent supplied an empty plan."));
+        }
+        if steps.iter().any(|step| step.reason.trim().is_empty()) {
+            return Err(io::Error::other("Each plan step requires a reason."));
         }
         Ok(Self {
             outline: PlanOutline::new(steps),
