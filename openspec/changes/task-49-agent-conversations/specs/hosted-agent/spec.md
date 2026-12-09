@@ -36,10 +36,13 @@ For each proposed edit the agent SHALL first show a numbered outline of validate
 Chat text, including a message saying “yes”, SHALL grant no approval. Planning permits read-only discovery. Each step
 SHALL have a concise summary and unfold to show its action, arguments, full target and references to earlier results.
 Folded deletion steps SHALL identify the subtree scope. Readers SHALL be able to select, unfold, fold and page through
-steps using the configured navigation keys. Replacement contents SHALL preserve line breaks. Short bodies SHALL start
-unfolded and folded bodies SHALL show a line count. The bottom of the modal SHALL ask whether to accept the plan, with
-Yes and No choices. Only the reader's explicit Yes SHALL authorize the exact steps, in order, at most once. Any change
-to the plan SHALL require fresh approval.
+steps using the configured navigation keys. Every multiline argument SHALL fold independently under its step. Scalar
+fields SHALL use the outline property marker and identify any child that owns the field. Review SHALL omit internal
+creation scope tokens. The preview SHALL omit boundary blank lines and common indentation, preserve internal line breaks
+and relative indentation, and leave the approved value intact. Short bodies SHALL start unfolded and folded bodies SHALL
+show a line count. The bottom of the modal SHALL ask whether to accept the plan, with Yes and No choices. Only the
+reader's explicit Yes SHALL authorize the exact steps, in order, at most once. Any change to the plan SHALL require
+fresh approval.
 
 #### Scenario: Review two steps
 
@@ -52,7 +55,7 @@ to the plan SHALL require fresh approval.
 #### Scenario: Inspect a replacement body
 
 - **WHEN** a plan proposes replacing a long function body
-- **THEN** the reader can unfold the step and page through the proposed code
+- **THEN** the reader can unfold the step, select its Argument row, unfold it and page through the proposed code
 - **AND** moving between steps and folding them leaves the source untouched
 
 #### Scenario: Refuse an unapproved write

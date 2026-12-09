@@ -48,12 +48,14 @@ impl HostedAgent for Agent {
                 PlanStep {
                     summary: "Create function reset".into(),
                     details: vec!["create-node rust.fn reset on notes.md".into()],
-                    contents: None,
+                    replaces_contents: false,
+                    arguments: Vec::new(),
                 },
                 PlanStep {
                     summary: "Set return type to u32".into(),
                     details: vec!["set-property return-type u32 on step 1".into()],
-                    contents: None,
+                    replaces_contents: false,
+                    arguments: Vec::new(),
                 },
             ],
             move |progress| {
@@ -1314,11 +1316,12 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
             "Action: set-contents".into(),
             "Target: math.rs#fn a/body".into(),
         ],
-        contents: Some(body.into()),
+        replaces_contents: true,
+        arguments: vec![("Argument".into(), body.into())],
     };
     let plan = AgentPlan::reviewed(
         vec![
-            step("Short", "    a();\n    b();"),
+            step("Short", "\r\n    a();\r\n      b();\r\n    "),
             step("Long", "first\nsecond\nthird\nfourth\nlast\u{202e}"),
         ],
         |_| unreachable!("navigation cannot approve a plan"),
@@ -1326,16 +1329,36 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     browser.dialog.as_mut().expect("modal").stage = Stage::Review(plan);
     let screen = |b: &Browser| snapshot(b, 66, 14).0.join("\n");
     let start = screen(&browser);
-    assert!(
-        start.contains("›▾ 1 Short") && start.contains("    b();"),
-        "{start}"
-    );
+    let lines: Vec<_> = start.lines().collect();
+    let header = lines
+        .iter()
+        .position(|row| row.contains("▾ Argument (2 lines)"))
+        .expect("body argument");
+    let column = lines
+        .iter()
+        .find_map(|row| row.find("›▾ 1 Short"))
+        .expect("selected step");
+    assert_eq!(lines[header + 1].find("a();"), Some(column), "{start}");
+    assert_eq!(lines[header + 2].find("b();"), Some(column + 2), "{start}");
     assert!(start.contains("▸ 2 Long (5 lines)") && !start.contains("first"));
-    for key in ['h', 'j', 'l'] {
-        let (_, paging) = snapshot(&browser, 66, 9);
-        browser.dialog_key(Char(key).into(), &paging, &load);
+    let key = |browser: &mut Browser, ch| {
+        let (_, paging) = snapshot(browser, 66, 12);
+        browser.dialog_key(Char(ch).into(), &paging, &load);
+    };
+    for ch in ['j', 'h'] {
+        key(&mut browser, ch);
     }
-    assert!(screen(&browser).contains("›▾ 2 Long"));
+    let folded = screen(&browser);
+    assert!(
+        folded.contains("▾ 1 Short")
+            && folded.contains("›▸ Argument (2 lines)")
+            && !folded.contains("a();"),
+        "{folded}"
+    );
+    for ch in ['j', 'l', 'j', 'l'] {
+        key(&mut browser, ch);
+    }
+    assert!(screen(&browser).contains("›▾ Argument (5 lines)"));
     let mut tail = false;
     for _ in 0..10 {
         let (rows, paging) = snapshot(&browser, 42, 7);
@@ -1349,6 +1372,9 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(tail);
     let (_, paging) = snapshot(&browser, 42, 7);
     browser.dialog_key(Char('h').into(), &paging, &load);
+    assert!(screen(&browser).contains("›▸ Argument (5 lines)"));
+    key(&mut browser, 'h');
+    key(&mut browser, 'h');
     assert!(screen(&browser).contains("›▸ 2 Long (5 lines)"));
     press(&mut browser, Char('n'));
     assert!(browser.dialog.as_ref().is_some_and(|d| d.minimized));

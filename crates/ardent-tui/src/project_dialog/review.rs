@@ -1,98 +1,204 @@
-use crate::keymap::Action;
-use crate::render::{self, Paging};
+use std::collections::BTreeSet;
+
 use ratatui::text::Line;
 
 use super::review_text;
+use crate::keymap::Action;
+use crate::render::{self, PROPERTY_MARKER, Paging};
 
 /// A validated operation and the arguments the reader can inspect before approval.
 #[derive(Debug)]
 pub struct PlanStep {
     pub summary: String,
     pub details: Vec<String>,
-    pub contents: Option<String>,
+    pub replaces_contents: bool,
+    /// Field labels paired with the original values in execution order.
+    pub arguments: Vec<(String, String)>,
 }
 
-struct Entry {
-    step: PlanStep,
-    open: bool,
-}
+// The step header precedes its argument headers in outline order.
+type Node = (usize, Option<usize>);
 
 pub(super) struct PlanOutline {
-    entries: Vec<Entry>,
-    selected: usize,
+    steps: Vec<PlanStep>,
+    open: BTreeSet<Node>,
+    selected: Node,
+}
+
+#[derive(Default)]
+struct Rows {
+    lines: Vec<String>,
+    headers: Vec<(Node, usize)>,
+}
+
+impl Rows {
+    fn header(&mut self, node: Node, label: &str, width: usize) {
+        self.headers.push((node, self.lines.len()));
+        self.lines.push(render::ellipsize(label, width));
+    }
+
+    fn text(&mut self, prefix: &str, text: &str, width: usize) {
+        if text.is_empty() {
+            self.lines.push(String::new());
+        } else {
+            self.lines.extend(
+                render::wrapped(
+                    &review_text(text),
+                    width.saturating_sub(prefix.len()).max(1),
+                )
+                .map(|part| format!("{prefix}{part}")),
+            );
+        }
+    }
+}
+
+fn preview_lines(value: &str) -> Vec<&str> {
+    let lines: Vec<_> = value.lines().collect();
+    let blank = |line: &&str| line.trim_matches([' ', '\t']).is_empty();
+    let Some(start) = lines.iter().position(|line| !blank(line)) else {
+        return Vec::new();
+    };
+    let end = lines.iter().rposition(|line| !blank(line)).unwrap_or(start);
+    let lines = &lines[start..=end];
+    let first = lines[0];
+    let mut margin = &first[..first.len() - first.trim_start_matches([' ', '\t']).len()];
+    for line in lines.iter().filter(|line| !blank(line)) {
+        let shared = margin
+            .bytes()
+            .zip(line.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        margin = &margin[..shared];
+    }
+    lines
+        .iter()
+        .map(|line| {
+            if blank(line) {
+                ""
+            } else {
+                &line[margin.len()..]
+            }
+        })
+        .collect()
+}
+
+fn line_count(lines: usize) -> String {
+    format!("({lines} {})", if lines == 1 { "line" } else { "lines" })
 }
 
 impl PlanOutline {
     pub(super) fn new(steps: Vec<PlanStep>) -> Self {
-        let entries = steps
-            .into_iter()
-            .map(|step| {
-                let open = step
-                    .contents
-                    .as_ref()
-                    .is_some_and(|body| body.lines().count() <= 4 && body.len() <= 240);
-                Entry { step, open }
-            })
-            .collect();
+        let mut open = BTreeSet::new();
+        for (index, step) in steps.iter().enumerate() {
+            for (i, (_, value)) in step.arguments.iter().enumerate() {
+                if (step.replaces_contents || value.contains('\n'))
+                    && value.len() <= 240
+                    && preview_lines(value).len() <= 4
+                {
+                    open.insert((index, None));
+                    open.insert((index, Some(i)));
+                }
+            }
+        }
         Self {
-            entries,
-            selected: 0,
+            steps,
+            open,
+            selected: (0, None),
         }
     }
 
     pub(super) fn transcript(&self) -> String {
-        self.entries
-            .iter()
-            .flat_map(|entry| {
-                let step = &entry.step;
-                std::iter::once(&step.summary)
-                    .chain(&step.details)
-                    .chain(&step.contents)
-            })
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("\n")
+        let mut lines = Vec::new();
+        for step in &self.steps {
+            lines.push(step.summary.clone());
+            lines.extend(step.details.iter().cloned());
+            lines.extend(
+                step.arguments
+                    .iter()
+                    .map(|(label, value)| format!("{label}: {value}")),
+            );
+        }
+        lines.join("\n")
     }
 
-    fn rows(&self, width: usize) -> Vec<(usize, String)> {
-        let mut rows = Vec::new();
-        for (index, entry) in self.entries.iter().enumerate() {
-            let selected = if index == self.selected { "›" } else { " " };
-            let fold = if entry.open { "▾" } else { "▸" };
-            let step = &entry.step;
+    fn marker(&self, node: Node) -> String {
+        let cursor = if node == self.selected { '›' } else { ' ' };
+        let fold = if self.open.contains(&node) {
+            '▾'
+        } else {
+            '▸'
+        };
+        format!("{cursor}{fold}")
+    }
+
+    fn rows(&self, width: usize) -> Rows {
+        let mut rows = Rows::default();
+        for (index, step) in self.steps.iter().enumerate() {
+            let node = (index, None);
             let mut label = format!(
-                "{selected}{fold} {} {}",
+                "{} {} {}",
+                self.marker(node),
                 index + 1,
                 review_text(&step.summary)
             );
-            if let Some(contents) = &step.contents
-                && !entry.open
-            {
-                let count = contents.lines().count();
-                let suffix = format!(" ({count} {})", if count == 1 { "line" } else { "lines" });
-                label = render::ellipsize(&label, width.saturating_sub(suffix.len())) + &suffix;
-            }
-            rows.push((index, render::ellipsize(&label, width)));
-            if entry.open {
-                let details = step.details.iter().map(String::as_str);
-                // A plain host step may have a long label but no separate details.
-                let plain = (step.details.is_empty() && step.contents.is_none())
-                    .then_some(step.summary.as_str());
-                let body = step.contents.iter().flat_map(|s| s.split('\n'));
-                for line in details.chain(plain).chain(body) {
-                    let safe = review_text(line);
-                    if safe.is_empty() {
-                        rows.push((index, String::new()));
-                    } else {
-                        rows.extend(
-                            render::wrapped(&safe, width.saturating_sub(4).max(1))
-                                .map(|part| (index, format!("    {part}"))),
-                        );
-                    }
+            if !self.open.contains(&node) {
+                if let [(_, value)] = step.arguments.as_slice()
+                    && (step.replaces_contents || value.contains('\n'))
+                {
+                    let suffix = format!(" {}", line_count(preview_lines(value).len()));
+                    label = render::ellipsize(&label, width.saturating_sub(suffix.len())) + &suffix;
                 }
+                rows.header(node, &label, width);
+                continue;
+            }
+            rows.header(node, &label, width);
+            for (i, (label, value)) in step.arguments.iter().enumerate() {
+                self.argument_rows(&mut rows, (index, Some(i)), label, value, width);
+            }
+            for detail in &step.details {
+                rows.text("    ", detail, width);
+            }
+            if step.arguments.is_empty() && step.details.is_empty() {
+                rows.text("    ", &step.summary, width);
             }
         }
         rows
+    }
+
+    fn argument_rows(&self, rows: &mut Rows, node: Node, label: &str, value: &str, width: usize) {
+        if !self.steps[node.0].replaces_contents && !value.contains('\n') {
+            rows.text(
+                "    ",
+                &format!("{PROPERTY_MARKER} {label}: {value:?}"),
+                width,
+            );
+            return;
+        }
+        let lines = preview_lines(value);
+        let header = format!(
+            "  {} {} {}",
+            self.marker(node),
+            review_text(label),
+            line_count(lines.len())
+        );
+        rows.headers.push((node, rows.lines.len()));
+        rows.text("", &header, width);
+        if self.open.contains(&node) {
+            if lines.is_empty() {
+                rows.text(
+                    "",
+                    if value.is_empty() {
+                        "(empty)"
+                    } else {
+                        "(whitespace only)"
+                    },
+                    width,
+                );
+            }
+            for line in lines {
+                rows.text("", line, width);
+            }
+        }
     }
 
     pub(super) fn page(
@@ -101,14 +207,14 @@ impl PlanOutline {
         height: usize,
         scroll: usize,
     ) -> (Vec<Line<'static>>, Paging) {
-        let rows = self.rows(width);
+        let rows = self.rows(width).lines;
         let first = scroll.min(rows.len().saturating_sub(height));
         let more = first + height < rows.len();
         let visible = rows
             .into_iter()
             .skip(first)
             .take(height)
-            .map(|(_, line)| Line::from(line))
+            .map(Line::from)
             .collect();
         (
             visible,
@@ -127,28 +233,49 @@ impl PlanOutline {
             return false;
         }
         let first = paging.first_row.unwrap_or(0);
+        let rows = self.rows(paging.width);
+        let index = rows
+            .headers
+            .partition_point(|(node, _)| *node < self.selected);
+        let mut destination = index;
         match action {
-            Action::Next => self.selected = (self.selected + 1).min(self.entries.len() - 1),
-            Action::Previous => self.selected = self.selected.saturating_sub(1),
-            Action::Fold | Action::Unfold => {
-                self.entries[self.selected].open = action == Action::Unfold
+            Action::Next => destination = (index + 1).min(rows.headers.len() - 1),
+            Action::Previous => destination = index.saturating_sub(1),
+            Action::Fold => {
+                if !self.open.remove(&self.selected) && self.selected.1.is_some() {
+                    destination = rows
+                        .headers
+                        .partition_point(|(node, _)| node.0 < self.selected.0);
+                }
+            }
+            Action::Unfold => {
+                if !self.open.insert(self.selected)
+                    && self.selected.1.is_none()
+                    && rows
+                        .headers
+                        .get(index + 1)
+                        .is_some_and(|(node, _)| node.0 == self.selected.0)
+                {
+                    destination = index + 1;
+                }
             }
             Action::PageDown | Action::PageUp => {
-                let rows = self.rows(paging.width);
                 *scroll = if action == Action::PageDown {
                     first
                         .saturating_add(paging.page_height)
-                        .min(rows.len().saturating_sub(paging.page_height))
+                        .min(rows.lines.len().saturating_sub(paging.page_height))
                 } else {
                     first.saturating_sub(paging.page_height)
                 };
-                self.selected = rows[*scroll].0;
+                let count = rows.headers.partition_point(|(_, row)| *row <= *scroll);
+                self.selected = rows.headers[count.saturating_sub(1)].0;
                 return true;
             }
             _ => return false,
         }
-        let rows = self.rows(paging.width);
-        let header = rows.partition_point(|(owner, _)| *owner < self.selected);
+        // Folding only changes rows following the affected header.
+        let (node, header) = rows.headers[destination];
+        self.selected = node;
         if header < first
             || header >= first + paging.page_height
             || (action == Action::Unfold && header + 1 >= first + paging.page_height)
@@ -156,5 +283,38 @@ impl PlanOutline {
             *scroll = header;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_multiline_arguments_fold_separately_and_keep_the_original_values() {
+        let value = "\n\tfirst\n\n\t  second\n";
+        let mut outline = PlanOutline::new(vec![PlanStep {
+            summary: "Create item".into(),
+            replaces_contents: false,
+            arguments: vec![
+                ("name".into(), "example".into()),
+                ("description".into(), value.into()),
+                ("notes".into(), "a\nb".into()),
+            ],
+            details: vec![],
+        }]);
+        let original = outline.transcript();
+        assert!(original.contains(value));
+        let (rows, paging) = outline.page(40, 20, 0);
+        let rows: Vec<_> = rows.iter().map(Line::to_string).collect();
+        assert!(rows.iter().any(|r| r.contains("⚬ name: \"example\"")));
+        assert!(rows.windows(3).any(|r| r == ["first", "", "  second"]));
+        let mut scroll = 0;
+        outline.navigate(Action::Next, &paging, &mut scroll);
+        outline.navigate(Action::Fold, &paging, &mut scroll);
+        let rows = outline.rows(40).lines.join("\n");
+        assert!(rows.contains("›▸ description (3 lines)") && !rows.contains("second"));
+        assert!(rows.contains("▾ notes (2 lines)\na\nb"));
+        assert_eq!(outline.transcript(), original);
     }
 }

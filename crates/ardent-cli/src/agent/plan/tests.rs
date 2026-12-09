@@ -81,7 +81,18 @@ fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
             .details
             .contains(&"Uses the result of step 1".into())
     );
-    assert_eq!(steps[3].contents.as_deref(), Some(body));
+    assert_eq!(steps[3].arguments, [("Argument".into(), body.into())]);
+    assert!(
+        steps[1]
+            .arguments
+            .contains(&("system.root.name".into(), "n".into()))
+    );
+    assert!(
+        steps[1]
+            .details
+            .iter()
+            .all(|line| !line.starts_with("Scope:"))
+    );
     assert_eq!(fs::read(&file)?, source);
     std::thread::scope(|scope| {
         reviewed.execute(&project, revisions, &|| true, &|message, _| {
@@ -235,9 +246,9 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     let approved = plan.review(&project, &mut observed, &|| true)?;
     assert!(
         approved.review_steps()[0]
-            .details
-            .join(" ")
-            .contains("first-field system.root.name")
+            .arguments
+            .iter()
+            .any(|(label, _)| label == "first-field system.root.name")
     );
     let changed = project.execute_preview(file, &revision, &request, &digest)?;
     assert_eq!(changed.node_path, node_path);
@@ -617,9 +628,8 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     };
     assert!(
         plan.review_steps()[0]
-            .details
-            .join(" ")
-            .contains("demo.item.visibility")
+            .arguments
+            .contains(&("Argument".into(), "demo.item.visibility".into()))
     );
     let error = plan
         .execute(&project, revisions.clone(), &|| true, &|_, _| {})
@@ -632,9 +642,8 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     let approved = plan.review(&project, &mut revisions, &|| true)?;
     assert!(
         approved.review_steps()[0]
-            .details
-            .join(" ")
-            .contains("rust.vis-item.visibility")
+            .arguments
+            .contains(&("Argument".into(), "rust.vis-item.visibility".into()))
     );
     approved.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(fs::read(dir.path().join("a.rs"))?, b"pub fn reset() {}\n");
@@ -1035,11 +1044,13 @@ fn a_reviewed_sibling_move_binds_the_neighbor_and_returns_the_moved_field() -> i
     let dismissed = review(&mut revisions)?;
     assert_eq!(
         dismissed.review_steps()[0].details,
+        [format!("Target: {right}"), "Action: move-node".into()]
+    );
+    assert_eq!(
+        dismissed.review_steps()[0].arguments,
         [
-            format!("Target: {right}"),
-            "Action: move-node".into(),
-            "Argument: \"before\"".into(),
-            format!("Argument: {left:?}")
+            ("Argument".into(), "before".into()),
+            ("Argument".into(), left.into())
         ]
     );
     drop(dismissed);

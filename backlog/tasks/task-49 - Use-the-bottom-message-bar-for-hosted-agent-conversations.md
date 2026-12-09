@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 08:16'
+updated_date: '2026-12-09 08:37'
 labels: []
 dependencies: []
 references:
@@ -65,6 +65,9 @@ executes the full function plan.
 
 Render the validated steps as a keyboard-navigable outline in plan review. Verify factorial labels, code folding,
 paging, and whole-plan approval.
+
+Show argument values as outline entries, fold multiline arguments independently, and keep internal creation scope tokens
+out of the review.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -96,4 +99,9 @@ factorial plan showed four named steps, exposed the return type dependency, and 
 Rejection preserved the source. Approval produced a Rust function that compiled and passed checks for 0!, 5!, 20! and
 overflow at 21!. The final just check-fast passed 536 tests, and strict OpenSpec validation passed all 16 items. The
 full gate remains with the maintainer.
+
+Plan review uses the outline property marker for scalar fields and shows each multiline argument as a separate fold. The
+factorial browser check verified the parameter fields, the hidden scope token, independent argument folding and the code
+alignment. Rejection preserved the file, and the approved function compiled and passed the factorial checks. The final
+just check-fast passed 537 tests, and all 16 OpenSpec items passed strict validation.
 <!-- SECTION:NOTES:END -->

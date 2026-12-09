@@ -26,30 +26,24 @@ impl ReviewedPlan {
                 if let Target::Result { step } = &action.target {
                     details.push(format!("Uses the result of step {step}"));
                 }
-                let contents = if matches!(action.verb, Verb::SetContents) {
-                    action.arguments.first().cloned()
-                } else {
-                    details.extend(
-                        action
-                            .arguments
-                            .iter()
-                            .map(|arg| format!("Argument: {arg:?}")),
-                    );
-                    None
-                };
+                let mut arguments: Vec<_> = action
+                    .arguments
+                    .iter()
+                    .map(|value| ("Argument".into(), value.clone()))
+                    .collect();
                 for binding in &action.initialization {
-                    details.push(format!(
-                        "{} {} = {:?}",
-                        binding.owner, binding.declaration, binding.value
-                    ));
-                }
-                if let Some(scope) = &action.scope {
-                    details.push(format!("Scope: {scope}"));
+                    let label = if binding.owner == "." {
+                        binding.declaration.clone()
+                    } else {
+                        format!("{} {}", binding.owner, binding.declaration)
+                    };
+                    arguments.push((label, binding.value.clone()));
                 }
                 PlanStep {
                     summary: action.summary(target, &reviewed.path),
                     details,
-                    contents,
+                    replaces_contents: matches!(action.verb, Verb::SetContents),
+                    arguments,
                 }
             })
             .collect()
@@ -80,7 +74,11 @@ impl Step {
                     .next()
                     .unwrap_or(property)
                     .replace('-', " ");
-                format!("Set {label} to {value} on {subject}")
+                if value.contains('\n') {
+                    format!("Set {label} on {subject}")
+                } else {
+                    format!("Set {label} to {value} on {subject}")
+                }
             }
             (Verb::SetContents, _) if leaf(target) == "body" => {
                 format!(

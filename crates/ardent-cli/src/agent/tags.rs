@@ -3,6 +3,7 @@ use std::io;
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::project_tags::{TagDraft, TagHost};
+use ardent_tui::PlanStep;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -92,24 +93,13 @@ pub(super) struct Reviewed {
 }
 
 impl Reviewed {
-    pub(super) fn step(&self) -> ardent_tui::PlanStep {
-        ardent_tui::PlanStep {
+    pub(super) fn step(&self) -> PlanStep {
+        PlanStep {
             summary: format!("Create project tag #{}", self.draft.name),
-            details: vec![self.description()],
-            contents: None,
+            details: vec![format!("Type: #{}", self.draft.type_tag)],
+            replaces_contents: false,
+            arguments: self.draft.fields.clone().into_iter().collect(),
         }
-    }
-
-    fn description(&self) -> String {
-        let draft = &self.draft;
-        let mut description = format!(
-            "Create project tag #{} with type #{}",
-            draft.name, draft.type_tag
-        );
-        for (field, value) in &draft.fields {
-            description.push_str(&format!(" {field} = {value:?}"));
-        }
-        description
     }
 
     pub(super) fn execute(
@@ -163,7 +153,12 @@ mod tests {
         );
         let default = json!({"name":"later","type":null,"fields":[]});
         let cancelled = check(default.clone())?.review()?;
-        assert!(cancelled.description().contains("type #system.tag"));
+        assert!(
+            cancelled
+                .step()
+                .details
+                .contains(&"Type: #system.tag".into())
+        );
         drop(cancelled);
         let missing = json!({"name":"bug","type":"issue","fields":[]});
         let preview = check(missing.clone())?.response()?;
@@ -171,7 +166,12 @@ mod tests {
         assert!(check(missing)?.review().is_err());
         let complete = json!({"name":"bug","type":"issue","fields":[{"declaration":"issue.severity","value":"3"}]});
         let approve = || check(complete.clone())?.review();
-        assert!(approve()?.description().contains(r#"issue.severity = "3""#));
+        assert!(
+            approve()?
+                .step()
+                .arguments
+                .contains(&("issue.severity".into(), "3".into()))
+        );
         assert!(approve()?.execute(&project, &|| false).is_err());
         assert_eq!(fs::read_to_string(&config)?, before);
         let replay = approve()?;
