@@ -134,10 +134,9 @@ pub(super) fn draw(
                 can_delete_property: rows.get(selected).is_some_and(|row| {
                     row.deletable_property(&open.document, inspection).is_some()
                 }),
-                can_view_text: rows.get(selected).is_some_and(|r| {
-                    r.property.value.contains('\n')
-                        || open.property_source(r.node_property).is_some()
-                }),
+                can_view_text: rows
+                    .get(selected)
+                    .is_some_and(|r| open.can_view_property(r.node_property, &r.property)),
                 can_edit_action: rows
                     .get(selected)
                     .is_some_and(|row| row.action_enabled_node().is_some()),
@@ -946,11 +945,15 @@ mod tests {
     }
 
     #[test]
-    fn writable_source_content_shows_one_row_and_opens_the_full_multiline_value() {
-        for (value, expected) in [
-            ("first", "first"),
-            ("first\n", "first"),
-            ("    if ready {\n\n        call();\n    }", "(4 lines)"),
+    fn source_content_shows_one_row_and_opens_the_full_value() {
+        for (value, expected, viewed) in [
+            ("first", "first", "first"),
+            ("first\n", "first", "first"),
+            (
+                "    if ready {\n\n        call();\n    }",
+                "(4 lines)",
+                "if ready {\n\n    call();\n}",
+            ),
         ] {
             let load = |_: &str| {
                 let mut doc = editing_document(value)?;
@@ -963,17 +966,21 @@ mod tests {
                 Ok(doc)
             };
             let mut browser = Browser::new(files(None));
+            browser.show_key_hints = true;
             browser.enter(&load);
             for key in [Down, Char('p'), Down, Down] {
                 browser.key(key, 0, false, &load);
             }
             let screen = |b: &Browser| snapshot(b, 96, 24).0.join("\n");
-            assert!(screen(&browser).contains(&format!("> ⚬ content: {expected}")));
-            if value.lines().count() > 1 {
-                browser.key(Char('v'), 0, false, &load);
-                let viewer = browser.text_viewer.as_ref().expect("viewer");
-                assert_eq!(viewer.text, "if ready {\n\n    call();\n}");
-            }
+            let before = screen(&browser);
+            assert!(before.contains(&format!("> ⚬ content: {expected}")));
+            assert!(before.contains("v view"));
+            browser.key(Char('v'), 0, false, &load);
+            let viewer = browser.text_viewer.as_ref().expect("content viewer");
+            assert_eq!(viewer.title, "content");
+            assert_eq!(viewer.text, viewed);
+            browser.key(Esc, 0, false, &load);
+            assert_eq!(screen(&browser), before);
         }
     }
 

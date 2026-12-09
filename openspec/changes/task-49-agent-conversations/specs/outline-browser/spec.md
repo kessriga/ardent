@@ -18,6 +18,12 @@ property is writable.
 - **AND** typing and edit commands leave the value unchanged
 - **AND** Esc returns to the same property after scrolling
 
+#### Scenario: Read single-line content
+
+- **WHEN** the reader selects a populated single-line `content` row and presses the view-text key
+- **THEN** the read-only View content window opens with the full value
+- **AND** Esc returns to the selected row
+
 #### Scenario: Read the original source
 
 - **WHEN** the reader selects a node’s `source-range` and presses the view-text key

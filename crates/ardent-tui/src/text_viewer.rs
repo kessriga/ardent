@@ -1,4 +1,4 @@
-//! Read a snapshot of a multiline value without acquiring an edit target.
+//! Read a snapshot of a text value without acquiring an edit target.
 use ardent_core::properties::Property;
 use ardent_core::tags;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -43,17 +43,24 @@ impl TextViewer {
             scroll: 0,
         }
     }
-
-    fn property(property: &Property) -> Option<Self> {
-        property
-            .value
-            .contains('\n')
-            .then(|| Self::new(&property.name, property.value.lines()))
-    }
 }
 
 impl Page {
-    pub(super) fn property_source(&self, position: Option<(usize, usize)>) -> Option<&[u8]> {
+    pub(super) fn can_view_property(
+        &self,
+        position: Option<(usize, usize)>,
+        property: &Property,
+    ) -> bool {
+        property.value.contains('\n')
+            || self.property_source(position).is_some()
+            || position.is_some_and(|pos| {
+                self.document.declarations.get(&pos).is_some_and(|key| {
+                    self.document.declaration_for_row(key) == "system.node.content"
+                }) && (!property.value.is_empty() || self.document.empty_strings.contains(&pos))
+            })
+    }
+
+    fn property_source(&self, position: Option<(usize, usize)>) -> Option<&[u8]> {
         let (node, row) = position?;
         if self.document.declarations.get(&(node, row))? != tags::SOURCE_RANGE {
             return None;
@@ -75,7 +82,8 @@ impl Page {
                 scroll: 0,
             });
         }
-        TextViewer::property(property)
+        self.can_view_property(position, property)
+            .then(|| TextViewer::new(&property.name, property.value.lines()))
     }
 
     pub(super) fn property_text_viewer(&self, cursor: &PropertyCursor) -> Option<TextViewer> {

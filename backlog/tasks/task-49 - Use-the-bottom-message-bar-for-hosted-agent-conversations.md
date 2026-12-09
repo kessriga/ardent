@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 12:22'
+updated_date: '2026-12-09 12:33'
 labels: []
 dependencies: []
 references:
@@ -152,4 +152,7 @@ The property viewer uses format-supplied content and falls back to the Source pa
 file and list content, Markdown checkbox text, and original byte ranges in the packaged terminal. The Rust body viewer
 removed the shared margin and kept nested indentation. The raw viewer preserved markers, braces and indentation. The
 fast gate passed 543 tests and strict OpenSpec validation passed all 16 items. The maintainer retains the full gate.
+
+The view-text key now opens View content for a single line. The terminal check opened Done on a Markdown checkbox,
+returned to the selected row with Esc, and confirmed the source file was unchanged.
 <!-- SECTION:NOTES:END -->

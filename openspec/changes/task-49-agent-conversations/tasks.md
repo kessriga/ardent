@@ -24,7 +24,8 @@
       restrictions and commands. Show Rust body content and verify its single-line and multiline property rows.
 
 - [x] 2.6 Use the Source passage when the format supplies no content. Show source byte offsets and open the exact range
-      with `v`. Remove shared indentation when viewing multiline content and plan arguments.
+      with `v`. Open single-line content with the same key. Remove shared indentation when viewing multiline content and
+      plan arguments.
 
 ## 3. Outline entry and verification
 
