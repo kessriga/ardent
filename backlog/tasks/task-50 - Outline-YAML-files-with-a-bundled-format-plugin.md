@@ -4,7 +4,7 @@ title: Outline YAML files with a bundled format plugin
 status: To Do
 assignee: []
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 15:34'
+updated_date: '2026-12-09 15:37'
 labels: []
 dependencies: []
 references:
@@ -67,6 +67,8 @@ and individual plugin names so readers can configure each provider.
 - [ ] #9 A service shows item.1: api when name is its second field. Switching key-name to id uses the id value.
 - [ ] #10 A missing, ambiguous or nonscalar summary falls back to the item label with a reason in the inspector.
 - [ ] #11 The tag browser groups by namespace. Settings list system and each plugin separately.
+- [ ] #12 Users define #service in project configuration and explicitly assign it to individual YAML items.
+- [ ] #13 A test opens the YAML example in examples/ and checks both rows: tagged `item.1: api` and untagged `item.2`.
 <!-- AC:END -->
 
 ## Definition of Done
