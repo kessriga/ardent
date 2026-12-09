@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 07:34'
+updated_date: '2026-12-09 08:16'
 labels: []
 dependencies: []
 references:
@@ -62,6 +62,9 @@ Replace release-number checks with app-server compatibility checks and verify st
 
 Let the hosted agent draft a Rust implementation from the requested behavior and verify that the host reviews and
 executes the full function plan.
+
+Render the validated steps as a keyboard-navigable outline in plan review. Verify factorial labels, code folding,
+paging, and whole-plan approval.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -87,4 +90,10 @@ The hosted planner now drafts a signature and body for implementation requests. 
 watcher sync interrupting approved steps, so execution now waits for the project lock and rechecks the approved
 revision. With a scripted factorial plan, rejection preserved the source and approval produced a function that compiled
 and passed checks for 0!, 5!, 20! and overflow at 21!.
+
+The agent modal now shows each validated edit as a foldable step. In a packaged terminal with a scripted agent, the
+factorial plan showed four named steps, exposed the return type dependency, and folded and unfolded the proposed code.
+Rejection preserved the source. Approval produced a Rust function that compiled and passed checks for 0!, 5!, 20! and
+overflow at 21!. The final just check-fast passed 536 tests, and strict OpenSpec validation passed all 16 items. The
+full gate remains with the maintainer.
 <!-- SECTION:NOTES:END -->

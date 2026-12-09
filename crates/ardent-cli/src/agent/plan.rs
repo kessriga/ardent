@@ -1,3 +1,5 @@
+mod review;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
@@ -26,6 +28,7 @@ pub(super) struct ReviewedPlan {
 
 #[derive(Debug)]
 struct ReviewedStep {
+    target_path: String,
     action: Step,
     path: String,
     hash: String,
@@ -166,7 +169,7 @@ impl Step {
     }
 
     fn bind_property(&mut self, offers: &[PropertyAction], path: &str) -> io::Result<()> {
-        let [property, _] = self.arguments.as_mut_slice() else {
+        let [property, value] = self.arguments.as_mut_slice() else {
             return Err(io::Error::other(
                 "set-property requires a property and a value",
             ));
@@ -180,8 +183,7 @@ impl Step {
             Ok(())
         } else {
             Err(io::Error::other(format!(
-                "Action is unavailable: {}",
-                self.describe(Some(path))
+                "Action is unavailable: set-property {property:?} {value:?} on {path:?}"
             )))
         }
     }
@@ -194,35 +196,6 @@ impl Step {
             Verb::DeleteNode => "delete-node",
             Verb::MoveNode => "move-node",
         }
-    }
-
-    fn describe(&self, resolved: Option<&str>) -> String {
-        let target = match (&self.target, self.verb, resolved) {
-            (Target::Node { node_path }, _, _) => format!("{node_path:?}"),
-            (Target::Result { step }, Verb::MoveNode, Some(path)) => {
-                format!("{path:?} (the result of step {step})")
-            }
-            (Target::Result { step }, _, _) => format!("the result of step {step}"),
-        };
-        if let (Verb::MoveNode, [direction, sibling]) = (self.verb, self.arguments.as_slice()) {
-            return format!("move-node {target} and all its descendants {direction} {sibling:?}");
-        }
-        if matches!(self.verb, Verb::DeleteNode) {
-            return format!("delete-node {target} and all its descendants");
-        }
-        let arguments = self
-            .arguments
-            .iter()
-            .map(|arg| format!("{arg:?}"))
-            .chain(self.initialization.iter().map(|binding| {
-                format!(
-                    "{} {} = {:?}",
-                    binding.owner, binding.declaration, binding.value
-                )
-            }))
-            .collect::<Vec<_>>()
-            .join(" ");
-        format!("{} {arguments} on {target}", self.verb())
     }
 }
 
@@ -288,6 +261,7 @@ impl Plan {
             rewritten.record(index, action.verb, &path, edit.displaced);
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
+                target_path: path,
                 action,
                 path: edit.path,
                 hash,
@@ -303,19 +277,6 @@ impl Plan {
 }
 
 impl ReviewedPlan {
-    pub(super) fn descriptions(&self) -> Vec<String> {
-        self.steps
-            .iter()
-            .map(|reviewed| {
-                let previous = match reviewed.action.target {
-                    Target::Result { step } => step.checked_sub(1).and_then(|i| self.steps.get(i)),
-                    Target::Node { .. } => None,
-                };
-                reviewed.action.describe(previous.map(|s| s.path.as_str()))
-            })
-            .collect()
-    }
-
     pub(super) fn execute(
         self,
         project: &Project,

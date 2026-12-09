@@ -101,7 +101,7 @@ impl HostedAgent for Project {
             Proposal::CreateTag { create_tag } => {
                 let reviewed = tools.check_tag(create_tag)?.review()?;
                 let project = self.clone();
-                let plan = AgentPlan::new(vec![reviewed.description()], move |feedback| {
+                let plan = AgentPlan::reviewed(vec![reviewed.step()], move |feedback| {
                     let name = reviewed.execute(&project, &|| feedback.active())?;
                     feedback.report(format!("Created project tag #{name}"), None);
                     Ok(())
@@ -121,7 +121,7 @@ impl HostedAgent for Project {
         let reviewed = plan.review(self, &mut tools.revisions, &active)?;
         let revisions = tools.revisions;
         let project = self.clone();
-        AgentPlan::new(reviewed.descriptions(), move |feedback| {
+        AgentPlan::reviewed(reviewed.review_steps(), move |feedback| {
             reviewed.execute(
                 &project,
                 revisions,

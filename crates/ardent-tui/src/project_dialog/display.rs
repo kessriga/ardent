@@ -74,7 +74,8 @@ impl Dialog {
 
         let agent = self.kind == DialogKind::Agent;
         let list_footer;
-        let full_approval = "Accept this plan? [Y]es / [N]o · q close";
+        let approval = "Accept whole plan? Y/N";
+        let review_footer;
         let compact_approval = "Accept? Y/N";
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
@@ -86,10 +87,18 @@ impl Dialog {
                 frame.render_widget(Paragraph::new("Resize to review the plan"), inner);
                 return Paging::default();
             }
-            Stage::Review(_) if usize::from(inner.width) < full_approval.chars().count() => {
-                compact_approval
+            Stage::Review(_) => {
+                let mut hints = browser.keymap.list_hints(&[]);
+                hints.push(approval.into());
+                review_footer = hints.join(" · ");
+                if Line::from(review_footer.as_str()).width() <= usize::from(inner.width) {
+                    &review_footer
+                } else if approval.len() <= usize::from(inner.width) {
+                    approval
+                } else {
+                    compact_approval
+                }
             }
-            Stage::Review(_) => full_approval,
             Stage::Refresh(..) if agent => "Enter retry sync · Esc hide · q dismiss",
             Stage::Refresh(..) => "Enter retry sync · q/Esc close",
             Stage::Done | Stage::Failed(_) | Stage::Updated(_) if agent => {
@@ -137,14 +146,7 @@ impl Dialog {
         let mut lines = Vec::new();
         match &self.stage {
             Stage::Review(plan) => {
-                let review = plan
-                    .steps
-                    .iter()
-                    .map(|step| format!("• {}", review_text(step)))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let (rows, paging) = wrapped_page(
-                    &review,
+                let (rows, paging) = plan.outline.page(
                     usize::from(content.width),
                     usize::from(content.height),
                     scroll,

@@ -32,18 +32,28 @@ discover applicable actions before proposing a plan.
 
 ### Requirement: Approve each plan before execution
 
-For each proposed edit the agent SHALL first show a bulleted plan in execution order in a modal. Chat text, including a
-message saying “yes”, SHALL grant no approval. Planning permits read-only discovery. Each step SHALL name its action,
-arguments and target, including references to earlier results. The bottom of the modal SHALL ask whether to accept the
-plan, with Yes and No choices. Only the reader's explicit Yes SHALL authorize the exact steps, in order, at most once.
-Any change to the plan SHALL require fresh approval.
+For each proposed edit the agent SHALL first show a numbered outline of validated steps in execution order in a modal.
+Chat text, including a message saying “yes”, SHALL grant no approval. Planning permits read-only discovery. Each step
+SHALL have a concise summary and unfold to show its action, arguments, full target and references to earlier results.
+Folded deletion steps SHALL identify the subtree scope. Readers SHALL be able to select, unfold, fold and page through
+steps using the configured navigation keys. Replacement contents SHALL preserve line breaks. Short bodies SHALL start
+unfolded and folded bodies SHALL show a line count. The bottom of the modal SHALL ask whether to accept the plan, with
+Yes and No choices. Only the reader's explicit Yes SHALL authorize the exact steps, in order, at most once. Any change
+to the plan SHALL require fresh approval.
 
 #### Scenario: Review two steps
 
 - **WHEN** the reader asks to create `reset` with return type `u32` in the selected impl
-- **THEN** the modal shows `create-node rust.fn reset` on that impl followed by `set-property return-type u32` on the
-  function created in step one
+- **THEN** the modal lists “Create function reset” followed by “Set return type to u32 on reset”
+- **AND** unfolding the first step identifies the selected impl and unfolding the second identifies the result of step
+  one
 - **AND** the source remains identical while the question is open and after No, `q` or Esc
+
+#### Scenario: Inspect a replacement body
+
+- **WHEN** a plan proposes replacing a long function body
+- **THEN** the reader can unfold the step and page through the proposed code
+- **AND** moving between steps and folding them leaves the source untouched
 
 #### Scenario: Refuse an unapproved write
 

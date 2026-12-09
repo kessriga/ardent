@@ -38,7 +38,7 @@ use explorer::Explorer;
 use keymap::{Action, Keymap};
 pub use project_dialog::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
-    HostedAgent, Speaker,
+    HostedAgent, PlanStep, Speaker,
 };
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;

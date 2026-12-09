@@ -92,7 +92,15 @@ pub(super) struct Reviewed {
 }
 
 impl Reviewed {
-    pub(super) fn description(&self) -> String {
+    pub(super) fn step(&self) -> ardent_tui::PlanStep {
+        ardent_tui::PlanStep {
+            summary: format!("Create project tag #{}", self.draft.name),
+            details: vec![self.description()],
+            contents: None,
+        }
+    }
+
+    fn description(&self) -> String {
         let draft = &self.draft;
         let mut description = format!(
             "Create project tag #{} with type #{}",

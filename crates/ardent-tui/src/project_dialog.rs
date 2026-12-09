@@ -4,8 +4,10 @@ mod action_list;
 mod agent;
 mod conversation;
 mod display;
+mod review;
 pub(crate) use conversation::input_line;
 pub(crate) use display::review_text;
+pub use review::PlanStep;
 #[cfg(test)]
 mod tests;
 
@@ -143,6 +145,9 @@ impl Dialog {
         self.log.push(status.into());
         self.stage = Stage::Waiting;
         self.reset_scroll();
+        if self.kind == DialogKind::Agent && writing {
+            self.scroll = usize::MAX;
+        }
         match thread::Builder::new()
             .name("outline-dialog".into())
             .spawn(move || {
@@ -292,7 +297,7 @@ impl Dialog {
             let text = match &self.stage {
                 Stage::Answer(answer) => Some(answer.clone()),
                 Stage::Clarify { question, .. } => Some(question.clone()),
-                Stage::Review(plan) => Some(plan.steps.join("\n")),
+                Stage::Review(plan) => Some(plan.outline.transcript()),
                 _ => None,
             };
             if let Some(text) = text {
@@ -302,7 +307,7 @@ impl Dialog {
                     text,
                 });
             }
-            if matches!(self.stage, Stage::Answer(_) | Stage::Clarify { .. }) {
+            if worker.writing || matches!(self.stage, Stage::Answer(_) | Stage::Clarify { .. }) {
                 self.scroll = reading_position;
             }
             if matches!(self.stage, Stage::Answer(_)) {
@@ -442,6 +447,18 @@ impl Browser {
             && self.keymap.resolve(Context::Properties, key) == Some(Action::ToggleHints)
         {
             self.show_key_hints = !self.show_key_hints;
+            return true;
+        }
+        let decision_key = (key.modifiers - KeyModifiers::SHIFT).is_empty()
+            && matches!(
+                key.code,
+                KeyCode::Esc | KeyCode::Char('q' | 'y' | 'Y' | 'n' | 'N')
+            );
+        if let Stage::Review(plan) = &mut dialog.stage
+            && !decision_key
+            && let Some(action) = self.keymap.resolve(Context::Properties, key)
+            && plan.outline.navigate(action, paging, &mut dialog.scroll)
+        {
             return true;
         }
         let key = if let Stage::Available(list) = &mut dialog.stage {

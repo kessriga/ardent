@@ -1,3 +1,4 @@
+use super::review::{PlanOutline, PlanStep};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
@@ -81,7 +82,7 @@ impl std::error::Error for CommittedAgentEdit {}
 
 /// Render the steps from the validated plan captured by the one-use execution callback.
 pub struct AgentPlan {
-    pub(super) steps: Vec<String>,
+    pub(super) outline: PlanOutline,
     pub(super) execute: Execute,
 }
 
@@ -90,11 +91,28 @@ impl AgentPlan {
         steps: Vec<String>,
         execute: impl FnOnce(&AgentFeedback) -> io::Result<()> + Send + 'static,
     ) -> io::Result<Self> {
-        if steps.is_empty() || steps.iter().any(|step| step.trim().is_empty()) {
+        Self::reviewed(
+            steps
+                .into_iter()
+                .map(|summary| PlanStep {
+                    summary,
+                    details: Vec::new(),
+                    contents: None,
+                })
+                .collect(),
+            execute,
+        )
+    }
+
+    pub fn reviewed(
+        steps: Vec<PlanStep>,
+        execute: impl FnOnce(&AgentFeedback) -> io::Result<()> + Send + 'static,
+    ) -> io::Result<Self> {
+        if steps.is_empty() || steps.iter().any(|step| step.summary.trim().is_empty()) {
             return Err(io::Error::other("The agent supplied an empty plan."));
         }
         Ok(Self {
-            steps,
+            outline: PlanOutline::new(steps),
             execute: Box::new(execute),
         })
     }

@@ -32,8 +32,12 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let plan = plan.review(&project, &mut revisions, &|| true)?;
-    let review = plan.descriptions();
-    assert!(review[2].ends_with("on the result of step 2"));
+    let review = plan.review_steps();
+    assert!(
+        review[2]
+            .details
+            .contains(&"Uses the result of step 2".into())
+    );
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     plan.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
@@ -57,7 +61,27 @@ fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let reviewed = plan.review(&project, &mut revisions, &|| true)?;
-    assert!(reviewed.descriptions()[3].contains("acc.checked_mul(i)"));
+    let steps = reviewed.review_steps();
+    assert_eq!(
+        steps.iter().map(|s| s.summary.as_str()).collect::<Vec<_>>(),
+        [
+            "Create function factorial",
+            "Add parameter n: u64 to factorial",
+            "Set return type to Option<u64> on factorial",
+            "Set body of factorial"
+        ]
+    );
+    assert!(
+        steps[2]
+            .details
+            .contains(&"Target: a.rs#fn factorial".into())
+    );
+    assert!(
+        steps[2]
+            .details
+            .contains(&"Uses the result of step 1".into())
+    );
+    assert_eq!(steps[3].contents.as_deref(), Some(body));
     assert_eq!(fs::read(&file)?, source);
     std::thread::scope(|scope| {
         reviewed.execute(&project, revisions, &|| true, &|message, _| {
@@ -209,7 +233,12 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     }]}))?;
     let mut observed = BTreeMap::from([("a.rs".into(), revision.clone())]);
     let approved = plan.review(&project, &mut observed, &|| true)?;
-    assert!(approved.descriptions()[0].contains("first-field system.root.name"));
+    assert!(
+        approved.review_steps()[0]
+            .details
+            .join(" ")
+            .contains("first-field system.root.name")
+    );
     let changed = project.execute_preview(file, &revision, &request, &digest)?;
     assert_eq!(changed.node_path, node_path);
     assert!(
@@ -368,7 +397,7 @@ fn review_rejects_changed_source_and_unavailable_properties() -> io::Result<()> 
     assert_eq!(
         return_type()?
             .review(&project, &mut revisions, &|| true)?
-            .descriptions()
+            .review_steps()
             .len(),
         1
     );
@@ -460,7 +489,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let mut revisions = reviews();
     let plan = serde_json::from_value::<Plan>(steps.clone())?;
     let plan = plan.review(&project, &mut revisions, &|| true)?;
-    let summary = plan.descriptions();
+    let summary = plan.review_steps();
     assert_eq!(summary.len(), 5);
     assert_eq!(fs::read(&file)?, source);
     assert!(
@@ -532,12 +561,12 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     let rename = |path| json!({"verb":"set-property","target":{"node_path":path},"arguments":["name","renamed"]});
     let use_result =
         json!({"verb":"set-property","target":{"step":1},"arguments":["name","again"]});
-    let review = |steps| -> io::Result<Vec<String>> {
+    let review = |steps| -> io::Result<Vec<ardent_tui::PlanStep>> {
         let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
         Ok(plan
             .review(&project, &mut revisions, &|| true)?
-            .descriptions())
+            .review_steps())
     };
     for invalid in [
         json!([change_type, rename(inner)]),
@@ -579,13 +608,19 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     let plan = super::ReviewedPlan {
         tag_revisions: Default::default(),
         steps: vec![super::ReviewedStep {
+            target_path: path.into(),
             action: step,
             path: path.into(),
             hash: String::new(),
             deletion_id: None,
         }],
     };
-    assert!(plan.descriptions()[0].contains("demo.item.visibility"));
+    assert!(
+        plan.review_steps()[0]
+            .details
+            .join(" ")
+            .contains("demo.item.visibility")
+    );
     let error = plan
         .execute(&project, revisions.clone(), &|| true, &|_, _| {})
         .expect_err("same local name cannot substitute for the approved declaration");
@@ -595,7 +630,12 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     let mut revisions = revisions;
     let plan: Plan = serde_json::from_value(json!({"steps":[proposal]}))?;
     let approved = plan.review(&project, &mut revisions, &|| true)?;
-    assert!(approved.descriptions()[0].contains("rust.vis-item.visibility"));
+    assert!(
+        approved.review_steps()[0]
+            .details
+            .join(" ")
+            .contains("rust.vis-item.visibility")
+    );
     approved.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(fs::read(dir.path().join("a.rs"))?, b"pub fn reset() {}\n");
     Ok(())
@@ -905,10 +945,10 @@ fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
         {"verb":"create-node","target":{"step":1},"arguments":["rust.fn","fresh"]}
     ]}))?;
     let plan = plan.review(&project, &mut revisions, &|| true)?;
-    let review = plan.descriptions();
+    let review = plan.review_steps();
     assert_eq!(
-        review[0],
-        format!("delete-node {target:?} and all its descendants")
+        review[0].summary,
+        format!("Delete subtree {target} and all its descendants")
     );
     let file = dir.path().join("a.rs");
     assert_eq!(fs::read(&file)?, source);
@@ -938,12 +978,12 @@ fn review_rejects_excess_delete_arguments_and_reassigned_sibling_paths() -> io::
     let (dir, project) = rust_project(source)?;
     let first = "a.rs#fn twin.1";
     let delete = |target, arguments: Value| json!({"verb":"delete-node","target":{"node_path":target},"arguments":arguments});
-    let review = |steps| -> io::Result<Vec<String>> {
+    let review = |steps| -> io::Result<Vec<ardent_tui::PlanStep>> {
         let plan = serde_json::from_value::<Plan>(json!({"steps":steps}))?;
         let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
         Ok(plan
             .review(&project, &mut revisions, &|| true)?
-            .descriptions())
+            .review_steps())
     };
     assert!(review(json!([delete(first, json!(["extra"]))])).is_err());
     for path in [first, "a.rs#fn twin.1/params/a", "a.rs#fn twin.2"] {
@@ -965,7 +1005,7 @@ fn approved_plan_changes_the_receiver_and_binding_on_separate_parameters() -> io
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let plan = plan.review(&project, &mut revisions, &|| true)?;
-    assert_eq!(plan.descriptions().len(), 2);
+    assert_eq!(plan.review_steps().len(), 2);
     let path = dir.path().join("a.rs");
     assert_eq!(fs::read(&path)?, source);
     plan.execute(&project, revisions, &|| true, &|_, _| {})?;
@@ -994,8 +1034,13 @@ fn a_reviewed_sibling_move_binds_the_neighbor_and_returns_the_moved_field() -> i
     };
     let dismissed = review(&mut revisions)?;
     assert_eq!(
-        dismissed.descriptions()[0],
-        format!("move-node {right:?} and all its descendants before {left:?}")
+        dismissed.review_steps()[0].details,
+        [
+            format!("Target: {right}"),
+            "Action: move-node".into(),
+            "Argument: \"before\"".into(),
+            format!("Argument: {left:?}")
+        ]
     );
     drop(dismissed);
     assert_eq!(fs::read(&path)?, source);

@@ -43,10 +43,18 @@ impl HostedAgent for Agent {
         assert_eq!(request.revision, load("notes.md")?.action_revision);
         feedback.status("Reading project");
         let applied = Arc::clone(&self.0);
-        AgentPlan::new(
+        AgentPlan::reviewed(
             vec![
-                "create-node rust.fn reset on notes.md".into(),
-                "set-property return-type u32 on step 1".into(),
+                PlanStep {
+                    summary: "Create function reset".into(),
+                    details: vec!["create-node rust.fn reset on notes.md".into()],
+                    contents: None,
+                },
+                PlanStep {
+                    summary: "Set return type to u32".into(),
+                    details: vec!["set-property return-type u32 on step 1".into()],
+                    contents: None,
+                },
             ],
             move |progress| {
                 applied.fetch_add(1, Ordering::SeqCst);
@@ -72,9 +80,9 @@ fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
         press(&mut browser, Enter);
         finish(&mut browser);
         let rows = snapshot(&browser, 68, 20).0.join("\n");
-        assert!(rows.contains("• create-node rust.fn reset"));
-        assert!(rows.contains("• set-property return-type u32"));
-        assert!(rows.contains("Accept this plan? [Y]es / [N]o"));
+        assert!(rows.contains("1 Create function reset"));
+        assert!(rows.contains("2 Set return type to u32"));
+        assert!(rows.contains("Accept whole plan? Y/N"));
         press(&mut browser, Enter);
         assert_eq!(writes.load(Ordering::SeqCst), 0);
         press(&mut browser, decision);
@@ -116,7 +124,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
     let (rows, paging) = snapshot(&browser, 40, 4);
     let text = rows.join("\n");
     assert!(
-        text.contains("• create-node rust.fn reset") && text.contains("Accept? Y/N"),
+        text.contains("1 Create function reset") && text.contains("Accept whole plan? Y/N"),
         "{text}"
     );
     let mut paging = paging;
@@ -126,7 +134,7 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
         browser.dialog_key(PageDown.into(), &paging, &load);
         let (rows, next) = snapshot(&browser, 40, 4);
         paging = next;
-        if rows.join("\n").contains("• set-property return-type u32") {
+        if rows.join("\n").contains("2 Set return type to u32") {
             second_step = true;
             break;
         }
@@ -622,7 +630,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
     );
     finish(&mut browser);
     let rows = snapshot(&browser, 68, 20).0.join("\n");
-    assert!(!rows.contains("Accept this plan?"));
+    assert!(!rows.contains("Accept whole plan?"));
     press(&mut browser, Char('y'));
     assert!(matches!(
         browser.dialog.as_ref().map(|d| &d.stage),
@@ -631,7 +639,7 @@ fn browsing_during_planning_preserves_the_request_selection() {
     press(&mut browser, Char('G'));
     let rows = snapshot(&browser, 68, 20).0.join("\n");
     assert!(rows.contains("Ask agent: notes.md"));
-    assert!(rows.contains("• create on notes.md"));
+    assert!(rows.contains("1 create on notes.md"));
     press(&mut browser, Esc);
     assert!(
         browser
@@ -765,9 +773,9 @@ fn answers_a_question_before_reviewing_and_accepts_altgr_text() {
         let rows = snapshot(&browser, 68, 20).0.join("\n");
         if word == "reset" {
             assert!(rows.contains("Which function?"));
-            assert!(!rows.contains("Accept this plan?"));
+            assert!(!rows.contains("Accept whole plan?"));
         } else {
-            assert!(rows.contains("Accept this plan?"));
+            assert!(rows.contains("Accept whole plan?"));
         }
     }
 }
@@ -1292,4 +1300,57 @@ fn an_unbound_modal_can_be_reopened_from_the_message_bar() {
             .stage,
         Stage::Review(_)
     ));
+}
+
+#[test]
+fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(Agent(Arc::default())));
+    browser.enter(&load);
+    press(&mut browser, Char('G'));
+    let step = |summary: &str, body: &str| PlanStep {
+        summary: summary.into(),
+        details: vec![
+            "Action: set-contents".into(),
+            "Target: math.rs#fn a/body".into(),
+        ],
+        contents: Some(body.into()),
+    };
+    let plan = AgentPlan::reviewed(
+        vec![
+            step("Short", "    a();\n    b();"),
+            step("Long", "first\nsecond\nthird\nfourth\nlast\u{202e}"),
+        ],
+        |_| unreachable!("navigation cannot approve a plan"),
+    )?;
+    browser.dialog.as_mut().expect("modal").stage = Stage::Review(plan);
+    let screen = |b: &Browser| snapshot(b, 66, 14).0.join("\n");
+    let start = screen(&browser);
+    assert!(
+        start.contains("›▾ 1 Short") && start.contains("    b();"),
+        "{start}"
+    );
+    assert!(start.contains("▸ 2 Long (5 lines)") && !start.contains("first"));
+    for key in ['h', 'j', 'l'] {
+        let (_, paging) = snapshot(&browser, 66, 9);
+        browser.dialog_key(Char(key).into(), &paging, &load);
+    }
+    assert!(screen(&browser).contains("›▾ 2 Long"));
+    let mut tail = false;
+    for _ in 0..10 {
+        let (rows, paging) = snapshot(&browser, 42, 7);
+        if rows.join("\n").contains(r"last\u{202e}") {
+            tail = true;
+            break;
+        }
+        assert!(paging.more);
+        browser.dialog_key(KeyCode::PageDown.into(), &paging, &load);
+    }
+    assert!(tail);
+    let (_, paging) = snapshot(&browser, 42, 7);
+    browser.dialog_key(Char('h').into(), &paging, &load);
+    assert!(screen(&browser).contains("›▸ 2 Long (5 lines)"));
+    press(&mut browser, Char('n'));
+    assert!(browser.dialog.as_ref().is_some_and(|d| d.minimized));
+    Ok(())
 }
