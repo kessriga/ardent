@@ -2,17 +2,71 @@
 
 ### Requirement: Approve each plan before execution
 
-For each request the agent SHALL first show a bulleted plan in execution order in a modal. Planning permits read-only
-discovery. Each step SHALL name its action, arguments and target, including references to earlier results. The bottom of
-the modal SHALL ask whether to accept the plan, with Yes and No choices. Only the reader's explicit Yes SHALL authorize
-the exact steps, in order, at most once. Any change to the plan SHALL require fresh approval.
+Planning SHALL permit read-only discovery. Before writing, the agent SHALL show a numbered outline of validated steps in
+execution order. Only an explicit Yes to the modal’s whole-plan question SHALL authorize those exact steps, in order,
+once. No dismisses the plan. Chat text grants no approval. Changing the plan SHALL require fresh approval.
+
+#### Scenario: Inspect a folded plan
+
+- **WHEN** the agent proposes edits, including a project tag
+- **THEN** each step starts folded and shows a concise summary
+- **AND** a deletion identifies the subtree it removes
+- **AND** the reader can select, unfold, fold and page with the configured keys
+- **AND** the selected row has the outline cursor and highlight at every depth, including when a page starts on a
+  continuation line
+
+#### Scenario: Identify what each step changes and why
+
+- **WHEN** the reader unfolds a step
+- **THEN** its full target, action and reason appear above the arguments with lowercase labels and the outline property
+  circle
+- **AND** a step that depends on earlier results shows the chain in execution order, for example
+  `⚬ using: step 1, step 2`
+- **AND** the reason identifies the request or explains a concrete choice such as a parameter type or overflow behavior
+- **AND** the reader can open any reason with the view-text key (default `v`)
+- **AND** a multiline reason shows its line count
+
+#### Scenario: Inspect creation arguments
+
+- **WHEN** a creation step has initialization fields
+- **THEN** its child type appears in a folded `argument` row that unfolds to show the fields
+- **AND** scalar fields use the outline property circle and identify their owning child, with internal creation scope
+  tokens omitted
+- **AND** folding the argument leaves the target and action visible
+
+#### Scenario: Inspect a multiline value
+
+- **WHEN** a step contains a function body or multiline argument
+- **THEN** its selectable argument row shows the line count and the view-text key opens its full value in the read-only
+  viewer
+- **AND** the code preview removes boundary blank lines and common indentation, preserving internal line breaks,
+  relative indentation and the approved bytes
+- **AND** Esc returns to the selected row
+
+#### Scenario: Review with a personal keymap
+
+- **WHEN** a navigation or view-text binding uses an approval key
+- **THEN** it retains its configured action and the footer identifies a separate approval key
 
 #### Scenario: Review two steps
 
 - **WHEN** the reader asks to create `reset` with return type `u32` in the selected impl
-- **THEN** the modal shows `create rust.fn reset` on that impl followed by `set-property return-type u32` on the
-  function created in step one
+- **THEN** the modal lists “Create function reset” followed by “Set return type to u32 on reset”
+- **AND** unfolding the first step identifies the selected impl and unfolding the second identifies the result of step
+  one
 - **AND** the source remains identical while the question is open and after No, `q` or Esc
+
+#### Scenario: Select plan details
+
+- **WHEN** the reader moves down or up through an expanded step
+- **THEN** the cursor visits each visible detail and argument in display order, including scalar initialization fields
+- **AND** folding from a leaf selects its parent
+
+#### Scenario: Inspect a replacement body
+
+- **WHEN** a plan proposes replacing a long function body
+- **THEN** the reader can unfold the step, select its `argument` row, press `v` and page through the proposed code
+- **AND** opening, scrolling and closing the text viewer leaves the source untouched
 
 #### Scenario: Refuse an unapproved write
 
@@ -23,13 +77,14 @@ the exact steps, in order, at most once. Any change to the plan SHALL require fr
 
 #### Scenario: Close an agent request
 
-- **WHEN** the reader presses the default outline key `g`
+- **WHEN** the reader presses the default outline key `G`
 - **THEN** Ardent opens Ask agent or restores the pending request
-- **AND** in the request and clarification fields `q` enters text and Esc closes the window
+- **AND** in the modal input `q` and `:` enter text and Esc closes the window while retaining the transcript
 - **AND** pressing `q` during planning cancels the request, and pressing it during review dismisses the unapproved plan
 
 #### Scenario: Return to the outline during an approved edit
 
 - **WHEN** the reader presses `q` while the agent executes an approved plan
 - **THEN** the outline regains focus and the approved work continues
-- **AND** the reader can return with `g`, read the outcome and dismiss it with `q`
+- **AND** the reader can return with `G`, read the outcome and dismiss it with `q`
+- **AND** reopening the modal after dismissal puts the reader in the follow-up input

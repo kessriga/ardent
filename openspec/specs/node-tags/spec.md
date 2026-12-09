@@ -334,9 +334,10 @@ a selector computes zero eligible targets, it SHALL offer no selection.
 
 ### Requirement: Inspect structural node properties
 
-The `#system.node` prototype SHALL declare `system.node.content` as an optional String and `system.node.edit-action` as
-the primary source action for its instances. A format MAY supply a content value for a node or choose a more specific
-primary edit. The default primary edit SHALL be the single-line `@set-property system.root.name` action.
+The `#system.node` prototype SHALL declare optional String properties `content` and `source-range`. Ardent SHALL use the
+format’s content value when supplied and the unwrapped Source passage otherwise. For a source-backed node,
+`source-range` SHALL show zero-based byte offsets with an exclusive end. The primary `system.node.edit-action` SHALL
+default to the single-line `@set-property system.root.name` action. A format MAY choose another primary edit.
 
 #### Scenario: Inspect a structural type and a mixin
 
@@ -356,15 +357,20 @@ primary edit. The default primary edit SHALL be the single-line `@set-property s
 
 - **WHEN** a formula, template or view plugin reads the former short name `text` on a bundled type that now supplies
   `system.node.content`
-- **THEN** both `text` and `content` resolve to the original source value
+- **THEN** `text` and `content` both resolve to the format’s value
 - **AND** an earlier component that still declares its own local `text` property keeps that declaration
 
 #### Scenario: Inspect content on a leaf and a container
 
 - **WHEN** a reader inspects a Markdown paragraph followed by a list
-- **THEN** the paragraph shows its written text in `system.node.content` and the list leaves that property unset
+- **THEN** the paragraph shows its extracted text in `system.node.content` and the list shows the entire list
 - **AND** an action instance with type `#system.action` inherits `system.tag.actions` without inheriting the structural
   content or primary edit properties
+
+#### Scenario: Inspect a child without source syntax
+
+- **WHEN** the reader inspects a project-only child
+- **THEN** the child has no source range or source passage to supply as content
 
 ### Requirement: Resolve property and action values from their declarations
 

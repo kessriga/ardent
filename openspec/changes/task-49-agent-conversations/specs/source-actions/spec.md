@@ -4,11 +4,15 @@
 
 ### Requirement: Discover and invoke actions without interaction
 
-Ardent SHALL let callers list and invoke actions on a node path without a terminal. Discovery SHALL report the permitted
-verb, action arguments and permitted selector values. Noninteractive create commands SHALL accept the child type
-followed by initialization values in preview order. Ardent SHALL report missing or invalid properties before writing.
-The CLI SHALL advertise `create-node`, `delete-node` and `set-content` and accept `create`, `delete` and `edit-contents`
-as aliases. It SHALL also accept `set-contents` as an alias for `set-content`.
+Callers SHALL be able to list and invoke actions on a node path without a terminal. Discovery SHALL list permitted
+verbs, arguments and selector values. Create SHALL accept the child type followed by initialization values in preview
+order. Missing or invalid properties SHALL fail before any write.
+
+#### Scenario: Use an earlier action spelling
+
+- **WHEN** the CLI advertises `create-node`, `delete-node` and `set-content`
+- **THEN** it accepts `create` for creation, `delete` for deletion, and both `edit-contents` and `set-contents` for
+  content replacement
 
 #### Scenario: An agent creates a named function
 

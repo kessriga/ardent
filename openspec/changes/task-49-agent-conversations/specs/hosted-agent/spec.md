@@ -4,10 +4,9 @@
 
 ### Requirement: Start a session in the open project
 
-Ardent SHALL allow a reader to start a Codex session from the outline using an eligible ChatGPT account without an API
-key. Each new exchange SHALL capture the selected outline context, node path and observed source revision at submission.
-Modal follow-ups SHALL use the exchange target even if the reader moves the outline selection. The host SHALL validate
-the target and observed revisions before acting. The agent SHALL be able to navigate the outline by node path and
+A reader with an eligible ChatGPT account SHALL be able to start Codex from the outline without an API key. Submission
+SHALL capture the outline context, node path and observed source revision. Modal follow-ups SHALL retain that target.
+The host SHALL validate the target and revisions before acting. The agent SHALL be able to navigate by node path and
 discover applicable actions before proposing a plan.
 
 #### Scenario: Create here after moving the cursor
@@ -32,26 +31,51 @@ discover applicable actions before proposing a plan.
 
 ### Requirement: Approve each plan before execution
 
-For each proposed edit the agent SHALL first show a numbered outline of validated steps in execution order in a modal.
-Chat text, including a message saying “yes”, SHALL grant no approval. Planning permits read-only discovery. Each step
-SHALL have a concise summary and unfold to show its action, arguments, full target, reason and references to earlier
-results. This includes plans to create a project tag. Each reason SHALL explain the request or a concrete choice, such
-as the parameter type or how the return type represents overflow. Folded deletion steps SHALL identify the subtree
-scope. Readers SHALL be able to select, unfold, fold and page through steps using the configured navigation keys. The
-selected row SHALL use the outline’s cursor and highlight at every nesting depth. For a creation with initialization
-fields, the child type SHALL appear as a foldable `argument` row containing those fields. Folding the row SHALL keep the
-target and action visible. All steps and creation arguments SHALL start folded. An expanded step SHALL mark `target`,
-`action`, `using` and `reason` rows with the outline property circle and show them before its arguments. The `using` row
-SHALL list referenced prior results in execution order, including chained references, as `using: step 1, step 2`.
-Function bodies and multiline arguments SHALL occupy a selectable row with a line count. The view-text command (default
-`v`) SHALL open the full value in the read-only multiline viewer. Esc SHALL return to the selected row. A multiline
-reason SHALL show its line count. The view-text command SHALL open any reason. Scalar fields SHALL use the outline
-property marker and identify any child that owns the field. Review SHALL omit internal creation scope tokens. The code
-preview SHALL omit boundary blank lines and common indentation, preserve internal line breaks and relative indentation,
-and leave the approved value intact. The bottom of the modal SHALL ask whether to accept the plan, with Yes and No
-choices. Only the reader's explicit Yes SHALL authorize the exact steps, in order, at most once. Configured navigation
-and view-text keys SHALL retain their actions during review. If a binding uses an approval key, the footer SHALL
-identify a separate approval key. Any change to the plan SHALL require fresh approval.
+Planning SHALL permit read-only discovery. Before writing, the agent SHALL show a numbered outline of validated steps in
+execution order. Only an explicit Yes to the modal’s whole-plan question SHALL authorize those exact steps, in order,
+once. No dismisses the plan. Chat text grants no approval. Changing the plan SHALL require fresh approval.
+
+#### Scenario: Inspect a folded plan
+
+- **WHEN** the agent proposes edits, including a project tag
+- **THEN** each step starts folded and shows a concise summary
+- **AND** a deletion identifies the subtree it removes
+- **AND** the reader can select, unfold, fold and page with the configured keys
+- **AND** the selected row has the outline cursor and highlight at every depth, including when a page starts on a
+  continuation line
+
+#### Scenario: Identify what each step changes and why
+
+- **WHEN** the reader unfolds a step
+- **THEN** its full target, action and reason appear above the arguments with lowercase labels and the outline property
+  circle
+- **AND** a step that depends on earlier results shows the chain in execution order, for example
+  `⚬ using: step 1, step 2`
+- **AND** the reason identifies the request or explains a concrete choice such as a parameter type or overflow behavior
+- **AND** the reader can open any reason with the view-text key (default `v`)
+- **AND** a multiline reason shows its line count
+
+#### Scenario: Inspect creation arguments
+
+- **WHEN** a creation step has initialization fields
+- **THEN** its child type appears in a folded `argument` row that unfolds to show the fields
+- **AND** scalar fields use the outline property circle and identify their owning child, with internal creation scope
+  tokens omitted
+- **AND** folding the argument leaves the target and action visible
+
+#### Scenario: Inspect a multiline value
+
+- **WHEN** a step contains a function body or multiline argument
+- **THEN** its selectable argument row shows the line count and the view-text key opens its full value in the read-only
+  viewer
+- **AND** the code preview removes boundary blank lines and common indentation, preserving internal line breaks,
+  relative indentation and the approved bytes
+- **AND** Esc returns to the selected row
+
+#### Scenario: Review with a personal keymap
+
+- **WHEN** a navigation or view-text binding uses an approval key
+- **THEN** it retains its configured action and the footer identifies a separate approval key
 
 #### Scenario: Review two steps
 
