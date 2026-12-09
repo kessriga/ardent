@@ -74,33 +74,12 @@ impl Rows {
 }
 
 fn preview_lines(value: &str) -> Vec<&str> {
-    let lines: Vec<_> = value.lines().collect();
     let blank = |line: &&str| line.trim_matches([' ', '\t']).is_empty();
-    let Some(start) = lines.iter().position(|line| !blank(line)) else {
-        return Vec::new();
-    };
-    let end = lines.iter().rposition(|line| !blank(line)).unwrap_or(start);
-    let lines = &lines[start..=end];
-    let first = lines[0];
-    let mut margin = &first[..first.len() - first.trim_start_matches([' ', '\t']).len()];
-    for line in lines.iter().filter(|line| !blank(line)) {
-        let shared = margin
-            .bytes()
-            .zip(line.bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
-        margin = &margin[..shared];
+    let mut lines: Vec<_> = value.lines().skip_while(blank).collect();
+    while lines.last().is_some_and(blank) {
+        lines.pop();
     }
     lines
-        .iter()
-        .map(|line| {
-            if blank(line) {
-                ""
-            } else {
-                &line[margin.len()..]
-            }
-        })
-        .collect()
 }
 
 fn line_count(lines: usize) -> String {

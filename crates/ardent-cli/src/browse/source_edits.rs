@@ -15,6 +15,7 @@ pub(super) fn attach(
     plugin: &mut FormatPlugin,
     supported: &mut EditableProperties,
     disabled: &BTreeMap<String, BTreeSet<String>>,
+    fallback_content: &BTreeSet<usize>,
 ) -> io::Result<()> {
     let source_indices: BTreeMap<_, _> = doc
         .outline
@@ -109,7 +110,11 @@ pub(super) fn attach(
                     entry: String::new(),
                     field: field.to_owned(),
                     row_name: key.clone(),
-                    original: property.value.clone(),
+                    original: if key == "system.node.content" && fallback_content.contains(&node) {
+                        String::new()
+                    } else {
+                        property.value.clone()
+                    },
                 },
             ));
         }
@@ -304,6 +309,7 @@ mod tests {
             &mut plugins.formats[0],
             &mut per_owner,
             &BTreeMap::new(),
+            &BTreeSet::new(),
         )?;
         assert_eq!(doc.edits, batched);
         let edit = |doc: &Document, label: &str, field: &str| {

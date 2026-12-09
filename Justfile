@@ -28,7 +28,7 @@ test-recipes:
 # Run the fast checks after each fix.
 check-fast: fmt-check
     cargo test --locked -p ardent-core -p ardent-tui --lib
-    cargo test --locked -p ardent-cli --bin ardent -- project_tags:: tag_lifecycle:: agent::tags:: agent::conversation_tests:: agent::codex::tests:: agent::plan::tests::review_and_apply_a_complete_function_implementation browse::tag_catalog::tests:: reorder::property::tests::
+    cargo test --locked -p ardent-cli --bin ardent -- project_tags:: tag_lifecycle:: agent::tags:: agent::conversation_tests:: agent::codex::tests:: agent::plan::tests::review_and_apply_a_complete_function_implementation browse::tag_catalog::tests:: sync::views::source_inputs::tests:: reorder::property::tests::
     cargo test --locked -p ardent-cli --test sync fast::
 
 # Run the full workspace and recipe checks after the last fix.

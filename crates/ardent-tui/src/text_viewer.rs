@@ -1,5 +1,6 @@
 //! Read a snapshot of a multiline value without acquiring an edit target.
 use ardent_core::properties::Property;
+use ardent_core::tags;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::editor::{PropertyCursor, PropertyList};
@@ -15,11 +16,28 @@ pub(super) struct TextViewer {
 }
 
 impl TextViewer {
-    pub fn new(title: &str, lines: impl Iterator<Item = impl AsRef<str>>) -> Self {
+    pub fn new<'a>(title: &str, lines: impl Iterator<Item = &'a str> + Clone) -> Self {
+        let indentation = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+        let margin = lines
+            .clone()
+            .filter_map(|line| {
+                let indent = indentation(line);
+                (indent < line.len()).then_some(indent)
+            })
+            .min()
+            .unwrap_or(0);
         Self {
             title: review_text(title),
             text: lines
-                .map(|line| review_text(line.as_ref()))
+                .map(|line| {
+                    let indent = indentation(line);
+                    let text = &line[indent..];
+                    if text.is_empty() {
+                        String::new()
+                    } else {
+                        " ".repeat(indent - margin) + &review_text(text)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n"),
             scroll: 0,
@@ -35,19 +53,45 @@ impl TextViewer {
 }
 
 impl Page {
+    pub(super) fn property_source(&self, position: Option<(usize, usize)>) -> Option<&[u8]> {
+        let (node, row) = position?;
+        if self.document.declarations.get(&(node, row))? != tags::SOURCE_RANGE {
+            return None;
+        }
+        self.document
+            .bytes
+            .get(self.document.outline.nodes.get(node)?.source_range()?)
+    }
+
+    fn view_property(
+        &self,
+        position: Option<(usize, usize)>,
+        property: &Property,
+    ) -> Option<TextViewer> {
+        if let Some(bytes) = self.property_source(position) {
+            return Some(TextViewer {
+                title: review_text(&property.name),
+                text: String::from_utf8_lossy(bytes).into_owned(),
+                scroll: 0,
+            });
+        }
+        TextViewer::property(property)
+    }
+
     pub(super) fn property_text_viewer(&self, cursor: &PropertyCursor) -> Option<TextViewer> {
         let inspection = cursor.inspections.last();
         if inspection.is_none() && cursor.list == PropertyList::Inline {
-            let (_, property) = self
+            let (row, property) = self
                 .property_rows(self.tree.selected, cursor.list)
                 .nth(cursor.row)?;
-            return TextViewer::property(property);
+            return self.view_property(Some((self.tree.selected, row)), property);
         }
         let (folds, root) = inspection.map_or((&cursor.folds, cursor.row), |entry| {
             (&entry.folds, entry.row)
         });
         let rows = self.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
-        TextViewer::property(&rows.get(folds.position(&rows, root))?.property)
+        let row = rows.get(folds.position(&rows, root))?;
+        self.view_property(row.node_property, &row.property)
     }
 }
 

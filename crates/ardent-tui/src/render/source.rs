@@ -6,6 +6,7 @@ mod rows;
 use std::borrow::Cow;
 
 use ardent_core::highlight::{Category, Highlight};
+use ardent_core::outline::Node;
 use ardent_core::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -20,32 +21,64 @@ pub(super) use rows::{RowIndex, styled_rows, visible_rows};
 impl Document {
     /// The body shown in the source pane and the body editor, including when edits are disabled.
     pub(crate) fn body_text(&self, index: usize) -> Option<BodyText> {
-        let node = self.outline.nodes.get(index)?;
-        if node.type_tag != "rust.body" || node.range.len() < 2 {
-            return None;
-        }
-        BodyText::from_source(&self.bytes, node.range.start + 1..node.range.end - 1)
+        body_text(self.outline.nodes.get(index)?, &self.bytes)
     }
+}
+
+fn body_text(node: &Node, bytes: &[u8]) -> Option<BodyText> {
+    if node.type_tag != "rust.body" || node.range.len() < 2 {
+        return None;
+    }
+    BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
+}
+
+/// The unwrapped passage displayed in Source, with the surrounding source indentation removed.
+pub fn source_content<'a>(node: &Node, bytes: &'a [u8]) -> Option<Cow<'a, str>> {
+    let range = node.source_range()?;
+    let passage = bytes.get(range.clone())?;
+    if let Some(body) = body_text(node, bytes) {
+        return Some(Cow::Owned(body.text().to_owned()));
+    }
+    let text = String::from_utf8_lossy(passage);
+    if !text.contains('\n') {
+        return Some(text);
+    }
+    let indent = passage_indent(bytes, range.start, passage);
+    if indent == 0 {
+        return Some(text);
+    }
+    let mut lines = text.split_inclusive('\n');
+    let mut content = String::from(lines.next().unwrap_or_default());
+    for line in lines {
+        content.push_str(&line[leading_indent(line.as_bytes()).min(indent)..]);
+    }
+    Some(Cow::Owned(content))
+}
+
+fn passage_indent(bytes: &[u8], start: usize, passage: &[u8]) -> usize {
+    if passage.is_empty() || passage.len() == bytes.len() {
+        return 0;
+    }
+    closing_indent(passage).unwrap_or_else(|| {
+        let before = &bytes[..start];
+        leading_indent(before.rsplit(|&b| b == b'\n').next().unwrap_or_default())
+    })
 }
 
 impl Page {
     pub(crate) fn preview_indent(&self) -> usize {
         let node = &self.document.outline.nodes[self.tree.selected];
-        let bytes = &self.document.bytes;
-        let Some(range) = node.source_range() else {
-            return 0;
-        };
-        if self.body_preview.is_some() || range.is_empty() || range == (0..bytes.len()) {
+        if self.body_preview.is_some() {
             return 0;
         }
-        let Some(passage) = bytes.get(range.clone()) else {
-            return 0;
-        };
-        if let Some(indent) = closing_indent(passage) {
-            return indent;
-        }
-        let before = &bytes[..range.start];
-        leading_indent(before.rsplit(|&b| b == b'\n').next().unwrap_or_default())
+        node.source_range()
+            .and_then(|range| {
+                self.document
+                    .bytes
+                    .get(range.clone())
+                    .map(|p| passage_indent(&self.document.bytes, range.start, p))
+            })
+            .unwrap_or_default()
     }
 
     pub(crate) fn restore_reading(&mut self, previous: &mut Self) {
@@ -450,6 +483,10 @@ mod tests {
                 .map(|row| row.text)
                 .collect::<Vec<_>>();
             assert_eq!(displayed, lines, "{format}.{kind}");
+            assert_eq!(
+                super::source_content(&page.document.outline.nodes[1], text.as_bytes()).as_deref(),
+                Some(lines.join("\n").as_str())
+            );
         }
         Ok(())
     }

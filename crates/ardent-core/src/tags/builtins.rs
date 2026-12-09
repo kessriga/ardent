@@ -1,5 +1,6 @@
 use super::{
-    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, ROOT, TAG, ValueType,
+    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, ROOT, SOURCE_RANGE,
+    TAG, ValueType,
 };
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
@@ -101,6 +102,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "Action",
                 "The primary source action for nodes with this type.",
             ),
+            (
+                SOURCE_RANGE,
+                "String",
+                "The node’s zero-based byte offsets in the source file, with an exclusive end.",
+            ),
         ],
         ACTION => &[
             (
@@ -194,7 +200,10 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
                 | "system.property.inherit-value"
                 | "system.action.enabled"
         ),
-        inherit_value: !matches!(key, "system.tag.final" | "system.root.description"),
+        inherit_value: !matches!(
+            key,
+            "system.tag.final" | "system.root.description" | SOURCE_RANGE
+        ),
         ..PropertyDefinition::new(*kind, false)
     })
 }

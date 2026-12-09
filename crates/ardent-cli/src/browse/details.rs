@@ -149,6 +149,7 @@ impl DocumentPlugins {
         document: &mut Document,
         stamp: &Stamp,
         disabled: &BTreeMap<String, BTreeSet<String>>,
+        fallback_content: &BTreeSet<usize>,
     ) -> io::Result<()> {
         let Some(plugin) = self
             .formats
@@ -163,7 +164,7 @@ impl DocumentPlugins {
             return Ok(());
         };
         let properties = cached.editable.as_mut().map_or(Ok(()), |editable| {
-            super::source_edits::attach(document, plugin, editable, disabled)
+            super::source_edits::attach(document, plugin, editable, disabled, fallback_content)
         });
         let ranges = match &mut cached.node_edits {
             Some(ranges) => ranges,

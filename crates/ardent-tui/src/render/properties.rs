@@ -134,9 +134,10 @@ pub(super) fn draw(
                 can_delete_property: rows.get(selected).is_some_and(|row| {
                     row.deletable_property(&open.document, inspection).is_some()
                 }),
-                can_view_text: rows
-                    .get(selected)
-                    .is_some_and(|r| r.property.value.contains('\n')),
+                can_view_text: rows.get(selected).is_some_and(|r| {
+                    r.property.value.contains('\n')
+                        || open.property_source(r.node_property).is_some()
+                }),
                 can_edit_action: rows
                     .get(selected)
                     .is_some_and(|row| row.action_enabled_node().is_some()),
@@ -199,8 +200,11 @@ pub(super) fn draw(
                     && row.property.value.contains('\n')
                 {
                     let count = row.property.value.lines().count();
-                    display.to_mut().value =
-                        format!("({count} {})", if count == 1 { "line" } else { "lines" });
+                    display.to_mut().value = if source_content && count == 1 {
+                        row.property.value.lines().next().unwrap_or_default().into()
+                    } else {
+                        format!("({count} {})", if count == 1 { "line" } else { "lines" })
+                    };
                 }
                 if draft.is_none() {
                     if let Some(label) = row.list_preview() {
@@ -903,8 +907,51 @@ mod tests {
     }
 
     #[test]
+    fn view_source_range_opens_only_the_selected_nodes_exact_passage() {
+        use ardent_core::tags::SOURCE_RANGE;
+        for passage in ["- [x] Café", "  {\r\n\t    café();\r\n  }\r\n", ""] {
+            let load = |_: &str| {
+                let mut doc = editing_document("")?;
+                let prefix = "🐚 ";
+                doc.bytes = format!("{prefix}{passage} after").into_bytes();
+                let end = prefix.len() + passage.len();
+                doc.outline.nodes[1].range = prefix.len()..end;
+                let fields = Arc::make_mut(&mut doc.properties)
+                    .get_mut(&1)
+                    .expect("fields");
+                for (i, key) in [SOURCE_RANGE, "custom.source-range"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    doc.declarations.insert((1, i), key.into());
+                    fields[i].name = "source-range".into();
+                    fields[i].value = format!("{}..{end}", prefix.len());
+                }
+                Ok(doc)
+            };
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            for key in [Down, Char('p'), Char('v')] {
+                browser.key(key, 0, false, &load);
+            }
+            assert_eq!(
+                browser.text_viewer.as_ref().expect("raw viewer").text,
+                passage
+            );
+            for key in [Esc, Down, Char('v')] {
+                browser.key(key, 0, false, &load);
+            }
+            assert!(browser.text_viewer.is_none());
+        }
+    }
+
+    #[test]
     fn writable_source_content_shows_one_row_and_opens_the_full_multiline_value() {
-        for (value, expected) in [("first", "first"), ("first\n\nlast", "(3 lines)")] {
+        for (value, expected) in [
+            ("first", "first"),
+            ("first\n", "first"),
+            ("    if ready {\n\n        call();\n    }", "(4 lines)"),
+        ] {
             let load = |_: &str| {
                 let mut doc = editing_document(value)?;
                 doc.declarations
@@ -922,11 +969,10 @@ mod tests {
             }
             let screen = |b: &Browser| snapshot(b, 96, 24).0.join("\n");
             assert!(screen(&browser).contains(&format!("> ⚬ content: {expected}")));
-            if value.contains('\n') {
-                assert!(!screen(&browser).contains("content: first"));
+            if value.lines().count() > 1 {
                 browser.key(Char('v'), 0, false, &load);
                 let viewer = browser.text_viewer.as_ref().expect("viewer");
-                assert_eq!(viewer.text, value);
+                assert_eq!(viewer.text, "if ready {\n\n    call();\n}");
             }
         }
     }

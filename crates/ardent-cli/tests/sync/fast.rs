@@ -39,7 +39,11 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
                 Some(if is_node { "system.node" } else { "system.tag" }),
                 "{id}"
             );
-            for key in ["system.node.content", "system.node.edit-action"] {
+            for key in [
+                "system.node.content",
+                "system.node.edit-action",
+                ardent_core::tags::SOURCE_RANGE,
+            ] {
                 assert_eq!(
                     tag.properties.iter().any(|k| k == key),
                     is_node,

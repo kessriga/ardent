@@ -14,9 +14,15 @@ property is writable.
 
 - **WHEN** the reader selects a read-only multiline property and presses `v`
 - **THEN** the viewer opens at the beginning of its text
+- **AND** the viewer removes the indentation shared by nonblank lines and preserves nested indentation and blank lines
 - **AND** typing and edit commands leave the value unchanged
 - **AND** Esc returns to the same property after scrolling
 
+#### Scenario: Read the original source
+
+- **WHEN** the reader selects a node’s `source-range` and presses the view-text key
+- **THEN** the read-only viewer opens the exact source slice, preserving markers, indentation and line breaks
+- **AND** the command works for single-line and empty ranges
 
 ### Requirement: Compose a question from the outline
 

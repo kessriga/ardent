@@ -502,11 +502,14 @@ fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<
         for key in [
             "system.node.content",
             "system.node.edit-action",
+            SOURCE_RANGE,
             "system.tag.actions",
         ] {
             assert!(keys.iter().any(|k| k == key), "{id}: {key}");
         }
         assert!(defs.is_format_member(id, "system.node.content"));
+        assert!(defs.is_format_member(id, SOURCE_RANGE));
+        assert!(!defs.grants_property(id, &[], SOURCE_RANGE)?);
     }
     assert_eq!(
         defs.property_definition("system.tag.actions")

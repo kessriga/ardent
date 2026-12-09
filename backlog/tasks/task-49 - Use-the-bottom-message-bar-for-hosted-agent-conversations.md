@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 00:22'
-updated_date: '2026-12-09 11:39'
+updated_date: '2026-12-09 12:22'
 labels: []
 dependencies: []
 references:
@@ -84,6 +84,13 @@ viewing.
 
 Supply the source text between the braces as system.node.content on written Rust body nodes. Check inline, multiline,
 empty and bodyless cases and rebuild the Rust plugin.
+
+Remove the shared leading indentation when opening text with v. Preserve nesting, blank lines, source values and plan
+approval text. Verify a nested Rust body in the terminal.
+
+Keep format-supplied content and use the Source passage when a node has no separate value. Verify the crests parameter
+declaration, a whole file, a list and a checkbox. Expose source-range as zero-based byte offsets and open its exact text
+with v, preserving original indentation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -140,4 +147,9 @@ preserves existing CLI spellings and disabled-action restrictions. Written Rust 
 Verified the single-line row, multiline count, v viewer, chained plan references, and approved factorial implementation
 in the packaged browser. All 540 fast checks, 160 guest tests, two packaging tests, and 16 strict OpenSpec items passed.
 The maintainer retains the full gate.
+
+The property viewer uses format-supplied content and falls back to the Source passage. Verified the crests parameter,
+file and list content, Markdown checkbox text, and original byte ranges in the packaged terminal. The Rust body viewer
+removed the shared margin and kept nested indentation. The raw viewer preserved markers, braces and indentation. The
+fast gate passed 543 tests and strict OpenSpec validation passed all 16 items. The maintainer retains the full gate.
 <!-- SECTION:NOTES:END -->

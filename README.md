@@ -217,8 +217,9 @@ property until it has a value. An empty row does not create a value in the sourc
 followed by `properties`. Select a row with `j` / `k` or Down / Up. A right arrow marks a folded row. Press `l` to
 unfold it or `h` to fold it. On a leaf, `h` takes you to its parent. Press `?` to show or hide the primary keys from
 your keymap, including the group controls. Esc goes back one level and `q` closes the list. Press `e` on a writable
-value to edit it. Press `v` on a multiline value to open its read-only viewer. Scroll with `j` and `k` or Page Down and
-Page Up. Esc returns to the same property. When hints are on, the footer shows the editing controls.
+value to edit it. Press `v` on a multiline value to open its read-only viewer. Text starts at the left edge and nested
+lines keep their relative indentation. Scroll with `j` and `k` or Page Down and Page Up. Esc returns to the same
+property. When hints are on, the footer shows the editing controls.
 
 On a Rust function, read its written visibility in the `#rust.fn` group. Unfold `type: #rust.fn` to see the same
 definition that `t` opens. Its values, declarations, children and action grants belong to `#rust.fn` wherever you unfold
@@ -341,13 +342,18 @@ which children you can create on a particular node, inspect the `child-type` arg
 come from explicit child-type grants in the format plugin or the project’s tags. A structural leaf still shows
 `@create-node` in its properties. If it has no child-type grants, the selector is empty and creation cannot run.
 
-Structural nodes also inherit an optional String property, `system.node.content`. For example, a Markdown paragraph and
-a Rust documentation comment both expose their written text as `content`. A Rust function’s `body` node supplies the
-code between its braces. The property viewer shows a single line directly. For multiline content it shows
-`content: (N lines)`. Select the row and press `v` to read it. A Rust function or Markdown list leaves `content` unset.
-Inspecting the declaration with `p` shows the shared `system.node.content` setting. An existing `show-when-empty`
-override on a former format-local `text` property still applies on that type. To set the shared default, set
-`property-overrides.content` under the `system.node` entry in `tag-extensions`.
+The `content` property shows the text the format extracts. For a Markdown checkbox written as `- [x] Done`, that is
+`Done`. For a Rust function body, it is the code between the braces. When the format supplies no value, Ardent uses the
+Source passage. For example, a Rust parameter shows its declaration, a list shows its items, and a file shows the whole
+file. The property viewer shows single-line content directly. On `content: (N lines)`, press `v` to read it.
+
+Select `source-range` to see where the node appears in the file. The offsets count bytes from zero and exclude the end.
+Press `v` on that row to read the exact passage, including markers, braces and original indentation. This also works for
+a single line. Project-only nodes have no source range.
+
+Inspect the shared `system.node.content` declaration with `p`. An existing `show-when-empty` override on a former
+format-local `text` property still applies on that type. To set the shared default, set `property-overrides.content`
+under the `system.node` entry in `tag-extensions`.
 
 A tag can require named direct children. For example, `children: [review]` under the `review` definition gives every
 node carrying that tag a `review` child. If no source child has that name, Ardent shows an empty child. Selecting it

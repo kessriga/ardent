@@ -41,6 +41,7 @@ pub use project_dialog::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
     HostedAgent, PlanStep, Speaker,
 };
+pub use render::source::source_content;
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::Tree;

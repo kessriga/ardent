@@ -23,6 +23,9 @@
 - [x] 2.5 Mark plan detail rows and list referenced steps. Rename the public content action and preserve older action
       restrictions and commands. Show Rust body content and verify its single-line and multiline property rows.
 
+- [x] 2.6 Use the Source passage when the format supplies no content. Show source byte offsets and open the exact range
+      with `v`. Remove shared indentation when viewing multiline content and plan arguments.
+
 ## 3. Outline entry and verification
 
 - [x] 3.1 Bind `:` for message-bar input and `G` for the modal in the default outline keymap. Test submit, blank input,
