@@ -114,7 +114,7 @@ impl<'a> Projection<'a, '_> {
                         label.clone()
                     }),
                     property: Cow::Owned(property("", String::new())),
-                    ordinary_list: None,
+                    structured_kind: None,
                     declaration: None,
                     contents: Contents::Scalar,
                     node_property: None,
@@ -311,7 +311,7 @@ mod tests {
             )
             .expect("action lookup status");
             assert!(
-                super::super::lists::ordinary_kind(&doc, declaration.as_deref(), &contents)
+                super::super::lists::structured_kind(&doc, declaration.as_deref(), &contents)
                     .is_none()
             );
         }

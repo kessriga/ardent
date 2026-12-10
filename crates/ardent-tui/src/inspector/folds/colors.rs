@@ -84,6 +84,7 @@ impl Row<'_> {
             | Contents::ActionEnabled { .. }
             | Contents::NodePath
             | Contents::LiteralText
+            | Contents::ValueField(_)
             | Contents::Scalar
             | Contents::SuppliedEmpty => None,
         };

@@ -372,6 +372,26 @@ preview its original bytes and expose its properties and effective edit-action.
 - **WHEN** the optional user settings file is missing
 - **THEN** User Settings shows the expected path and the reader can return without creating a file
 
+### Requirement: Inspect and edit composite value fields
+
+The property viewer SHALL show the type’s compact representation on the parent. The edit key on that row SHALL leave the
+view and selection unchanged. Unfolding the value SHALL show its fields. A writable field SHALL edit the composite
+through its property writer. A computed composite SHALL expose read-only fields. Field inspection SHALL identify its
+type, owning property and available edit action.
+
+#### Scenario: Edit both range fields
+
+- **GIVEN** a writable Range property with value `12..27`
+- **WHEN** a reader unfolds it and changes the fields to `40` and `50` in one draft
+- **THEN** saving validates both fields together and the parent shows `40..50`
+- **AND** cancelling or saving an invalid range leaves the stored value intact
+
+#### Scenario: Choose a declared range from a field
+
+- **GIVEN** a Range property whose allowed values are `12..27` and `40..50`
+- **WHEN** a reader edits either endpoint and selects `40..50`
+- **THEN** the editor submits that complete range through the property writer
+
 ## REMOVED Requirements
 
 ### Requirement: Edit property definitions on the selected node

@@ -2311,6 +2311,55 @@ fn edits_a_yaml_scalar_from_the_outline_and_property_inspector() -> io::Result<(
 }
 
 #[test]
+fn edits_range_fields_and_inspects_the_source_span() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    fs::write(
+        root.join("notes.md"),
+        include_str!("../../../examples/notes.md"),
+    )?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    properties: {foo: range}\n",
+    )?;
+    let dir = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&dir)?;
+    let tags = dir.join("@tags.yaml");
+    fs::write(
+        &tags,
+        "schema: 1\nentries:\n  - id: 8m2tw4g6kp\n    anchor: {path: 'notes.md#list.1/item.2', fingerprint: 9b9ce72d777f1219, status: confirmed}\n    fields: {tags: [review], review.foo: 12..27}\n",
+    )?;
+    let (master, slave) = pty::open_terminal(48)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[Bp")?;
+    session.wait_for("item.2 properties")?;
+    session.select_lower_property_row("▸ type:", "▸ source-range:")?;
+    session.keys(b"p")?;
+    session.wait_screen(&["value-type: Range", "formula: sourceRange(node)"], &[])?;
+    session.keys(b"\x1b")?;
+    session.wait_selected_property("▸ source-range:")?;
+    session.keys(b"elj")?;
+    session.wait_selected_property("⚬ start:")?;
+    session.keys(b"ej")?;
+    session.wait_selected_property("⚬ end:")?;
+    session.select_lower_property_row("⚬ end:", "▸ foo: 12..27")?;
+    session.keys(b"elj")?;
+    session.wait_selected_property("⚬ start: 12")?;
+    session.keys(b"e\x1b[F\x7f\x7f40\t\x1b[F\x7f\x7f50\r")?;
+    session.wait_until("save both range fields", |_| {
+        fs::read_to_string(&tags).is_ok_and(|text| text.contains("review.foo: 40..50"))
+    })?;
+    session.wait_for("foo: 40..50")?;
+    session.keys(b"\x03")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();

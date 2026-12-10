@@ -368,7 +368,16 @@ either to open **View content**.
 
 Select `source-range` to see where the node appears in the file. The offsets count bytes from zero and exclude the end.
 Press `v` on that row to read the exact passage, including markers, braces and original indentation. This also works for
-a single line. Project-only nodes have no source range.
+a single line. Unfold the row to see its integer fields, `start` and `end`. Its formula, `sourceRange(node)`, reads the
+span from the outline. In CEL, `sourceRange(node).end - sourceRange(node).start` gives its length in bytes.
+`sourceRange(node)` returns `null` for project-only nodes and unwritten syntax, such as a missing Rust `where` clause.
+An empty file has the range `0..0`.
+
+For a writable `Range` property such as `foo: 12..27`, unfold the value and press `e` on either field. The parent shows
+the range and has no edit action. Press `p` on a field to inspect its type, owning property and edit action. Use `Tab`
+to switch fields in the draft and `Enter` to save both endpoints. The start can equal the end. If the property declares
+a fixed list of allowed ranges, editing either field opens that list. Select a whole range to keep its endpoints
+together.
 
 Inspect the shared `system.node.content` declaration with `p`. An existing `show-when-empty` override on a former
 format-local `text` property still applies on that type. To set the shared default, set `property-overrides.content`

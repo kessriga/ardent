@@ -489,6 +489,11 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
 
 pub(super) const PROPERTY_MARKER: char = '⚬';
 
+enum OutlineProperty<'a> {
+    Inline(usize, &'a Property),
+    Projected(usize, &'a crate::inspector::Row<'a>),
+}
+
 fn outline_rows(
     frame: &mut Frame<'_>,
     nodes: Rect,
@@ -497,23 +502,72 @@ fn outline_rows(
     outline_cursor: Option<&PropertyCursor>,
     dropdown_visible_rows: u16,
 ) {
+    let selected = open.tree.selected;
+    let inline = open
+        .cursor
+        .as_ref()
+        .filter(|c| c.list == PropertyList::Inline);
+    let projected = inline
+        .map(|c| open.fold_rows(c.list, None, &c.folds))
+        .unwrap_or_default();
+    let focused = inline.map(|cursor| cursor.folds.position(&projected, cursor.row));
+    let focused_row = outline_cursor
+        .and(focused)
+        .and_then(|i| projected.get(i)?.node_property);
     let rows = || {
         open.tree.visible().flat_map(|index| {
-            std::iter::once((index, None)).chain(
-                open.property_rows(index, PropertyList::Inline)
-                    .map(move |property| (index, Some(property))),
-            )
+            let use_projection = index == selected && inline.is_some();
+            let ordinary = open
+                .property_rows(index, PropertyList::Inline)
+                .take(if use_projection { 0 } else { usize::MAX })
+                .map(|(i, p)| Some(OutlineProperty::Inline(i, p)));
+            let fields = projected
+                .iter()
+                .enumerate()
+                .take(if use_projection { projected.len() } else { 0 })
+                .map(|(i, row)| Some(OutlineProperty::Projected(i, row)));
+            std::iter::once(None)
+                .chain(ordinary)
+                .chain(fields)
+                .map(move |p| (index, p))
         })
     };
-    let selected = open.tree.selected;
-    let focused_row = outline_cursor
-        .filter(|cursor| cursor.list == PropertyList::Inline)
-        .and_then(|cursor| {
-            let (row, _) = open
-                .property_rows(selected, PropertyList::Inline)
-                .nth(cursor.row)?;
-            Some((selected, row))
-        });
+    let line = |(index, property)| {
+        let field = match property {
+            Some(OutlineProperty::Projected(i, row))
+                if (row.is_value_field() || row.composite_kind().is_some())
+                    && let Some(cursor) = inline =>
+            {
+                let indent = outline_indent(open.tree.row_prefix(index).0 + 1, nodes.width.into());
+                let prefix = format!("{}{}", " ".repeat(indent), row.prefix(&cursor.folds));
+                let draft = outline_cursor.and_then(|c| c.draft.as_ref());
+                let mut display = row.property.clone();
+                if let Some(text) = draft.and_then(|d| d.inactive_field_text(&row.path)) {
+                    display.to_mut().value = text.into();
+                }
+                let style = PropertyStyle::new(
+                    row.writable_target(open).is_none(),
+                    &prefix,
+                    &display,
+                    row.name_tag_color(&open.document.tag_definitions),
+                    Vec::new(),
+                );
+                return property_line(
+                    &prefix,
+                    &display,
+                    &style,
+                    draft.filter(|_| Some(i) == focused),
+                    nodes.width.into(),
+                );
+            }
+            Some(OutlineProperty::Projected(_, row)) => {
+                row.node_property.map(|(_, i)| (i, row.property.as_ref()))
+            }
+            Some(OutlineProperty::Inline(i, p)) => Some((i, p)),
+            None => None,
+        };
+        outline_line(open, index, field, nodes.width, theme, focused_row)
+    };
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
     if let Some(input) = open.tag_input.as_ref().filter(|input| !input.deleting()) {
@@ -530,9 +584,6 @@ fn outline_rows(
             (node_position + 1, 0)
         };
         let start = position.saturating_sub(height.saturating_sub(1));
-        let line = |(index, property)| {
-            outline_line(open, index, property, nodes.width, theme, focused_row)
-        };
         let visible = rows()
             .take(position)
             .skip(start)
@@ -564,9 +615,6 @@ fn outline_rows(
         let position = insertion + draft.focused_row();
         let start = position.saturating_sub(height.saturating_sub(1));
         let indent = (2 * (open.tree.row_prefix(selected).0 + 1)).min(usize::from(nodes.width) / 2);
-        let line = |(index, property)| {
-            outline_line(open, index, property, nodes.width, theme, focused_row)
-        };
         let before = rows().take(insertion).skip(start).map(line);
         let draft_lines = draft.lines(
             indent,
@@ -601,12 +649,15 @@ fn outline_rows(
         }
         return;
     }
-    let properties = open.property_rows(selected, PropertyList::Inline).count();
+    let properties = inline.map_or_else(
+        || open.property_rows(selected, PropertyList::Inline).count(),
+        |_| projected.len(),
+    );
     let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
     let (position, start) = match &open.cursor {
         Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
-            let position = node_position + 1 + cursor.row;
+            let position = node_position + 1 + focused.unwrap_or(cursor.row);
             let show_block = node_position.saturating_sub(height.saturating_sub(block_height));
             (
                 position,
@@ -620,9 +671,7 @@ fn outline_rows(
             node_position.saturating_sub(height.saturating_sub(block_height)),
         ),
     };
-    let visible = rows().skip(start).take(height).map(|(index, property)| {
-        outline_line(open, index, property, nodes.width, theme, focused_row)
-    });
+    let visible = rows().skip(start).take(height).map(line);
     selected_list(frame, nodes, visible, position - start);
     if let Some(values) = outline_cursor.and_then(|cursor| cursor.draft.as_ref()?.value_choices()) {
         let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());

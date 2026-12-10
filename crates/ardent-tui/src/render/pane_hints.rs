@@ -62,6 +62,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         {
             &[
                 (&[Next, Previous], "move"),
+                (&[Fold, Unfold], "fold"),
                 (&[ShowProperties], "property"),
                 (&[ShowTag], "tag"),
                 (&[Edit], "edit"),
@@ -73,7 +74,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         _ => return body,
     };
     let hints = groups.iter().filter_map(|&(actions, label)| match actions {
-        [Edit] if browser.is_single_file() && context == Context::Properties && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.row_target(cursor)).is_some()) => None,
+        [Fold, Unfold] if context == Context::Properties && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.inline_field_navigation(Unfold)) => None,
+        [Edit] if context == Context::Properties && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.row_target(cursor)).is_some()) => None,
         [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
         [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,

@@ -11,7 +11,7 @@ mod declaration_edit_tests;
 #[cfg(test)]
 mod expression_tests;
 mod folds;
-pub(crate) use folds::{Folds, ListControls, append_declaration_rows, append_list_draft_row};
+pub(crate) use folds::{Folds, ListControls, Row, append_declaration_rows, append_list_draft_row};
 
 use crate::editor::{PropertyCursor, PropertyList};
 use crate::render::PropertyValue;
@@ -303,6 +303,12 @@ impl Page {
                     properties.to_vec(),
                 )
             }
+            (InspectionKind::Property, _) if row.is_value_field() => {
+                let (_, path) = row.path.split_last()?;
+                let parent = rows.iter().find(|r| r.path == path)?;
+                let (key, fields) = row.value_field_details(parent, self)?;
+                (InspectionSubject::Property { key, owned: false }, fields)
+            }
             (InspectionKind::Property, _) if let Some((name, properties)) = row.argument() => (
                 InspectionSubject::Argument(name.to_owned()),
                 properties.to_vec(),
@@ -516,6 +522,46 @@ mod tests {
                     "unreachable property {path:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn range_field_metadata_opens_the_owner_and_value_type_declarations() {
+        use ardent_core::tags::SOURCE_RANGE;
+        use crossterm::event::KeyCode::Right;
+        use std::sync::Arc;
+
+        let load = |_: &str| {
+            let mut doc = editing_document("12..27")?;
+            Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node properties")[2]
+                .name = "source-range".into();
+            doc.declarations.insert((1, 2), SOURCE_RANGE.into());
+            doc.edits.clear();
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |browser: &mut Browser, key| browser.key(key, 5, false, &load);
+        press(&mut browser, Down);
+        press(&mut browser, Char('p'));
+        browser.select_inspector_path(&[SOURCE_RANGE], &load);
+        press(&mut browser, Right);
+        browser.select_inspector_path(&[SOURCE_RANGE, "start"], &load);
+        press(&mut browser, Char('p'));
+        for (row, declaration) in [
+            ("property", SOURCE_RANGE),
+            ("system.property.value-type", "system.property.value-type"),
+        ] {
+            browser.select_inspector_path(&[row], &load);
+            press(&mut browser, Char('p'));
+            let shown = snapshot(&browser, 100, 30).0.join("\n");
+            assert!(
+                shown.contains(&format!("⁘{declaration} properties")),
+                "{shown}"
+            );
+            press(&mut browser, Esc);
         }
     }
 

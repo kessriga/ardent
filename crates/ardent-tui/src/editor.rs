@@ -1,6 +1,7 @@
 //! Select a property's display row while retaining its stored identity across document reloads.
 
 mod add_property;
+mod composite;
 mod list;
 mod property_list;
 use ardent_core::view::FieldValue;
@@ -166,6 +167,7 @@ pub(super) struct Draft {
     mode: Mode,
     target: EditTarget,
     list: Option<ListDraft>,
+    composite: Option<composite::CompositeDraft>,
     pub(crate) append_path: Option<Vec<String>>,
     ordinary_list: Option<ardent_core::tags::PropertyDefinition>,
     replacement: Option<(usize, String)>,
@@ -200,6 +202,7 @@ impl Draft {
             lifetime: Arc::new(()),
             add_property: None,
             list: None,
+            composite: None,
             append_path: None,
             ordinary_list: None,
             replacement: None,
@@ -372,9 +375,7 @@ impl Draft {
         match self.picker.as_ref()? {
             PickerPreview::Editing => None,
             PickerPreview::Pending(_) => Some("Previewing property edit…"),
-            PickerPreview::Ready(_) => {
-                Some("Press Enter to apply the previewed value, or Esc to cancel.")
-            }
+            PickerPreview::Ready(_) => Some("Press Enter to apply the previewed value."),
         }
     }
 
@@ -396,29 +397,36 @@ impl Draft {
         if let Some((_, hint)) = &self.replacement {
             return hint.clone();
         }
+        let escape = match self.mode {
+            Mode::Insert if self.choices.is_none() => "Esc normal",
+            Mode::Normal(Some(_)) if self.choices.is_none() => "Esc cancel operator",
+            _ => "Esc cancel",
+        };
         let hints: &[&str] = match self.mode {
-            _ if let Some(hint) = self.declaration_hint() => {
-                let escape = match self.mode {
-                    Mode::Insert if self.choices.is_none() => "Esc normal",
-                    Mode::Normal(Some(_)) if self.choices.is_none() => "Esc cancel operator",
-                    _ => "Esc cancel",
-                };
-                &[hint, escape]
-            }
+            _ if let Some(hint) = self.declaration_hint() => &[hint, escape],
+            _ if let Some(picker) = &self.picker => match picker {
+                PickerPreview::Editing if self.value_choices().is_some() => {
+                    &["Ctrl+j/k or ↑/↓ choose", "Enter preview", escape]
+                }
+                PickerPreview::Editing => &["Enter preview", escape],
+                PickerPreview::Pending(_) => &[escape],
+                PickerPreview::Ready(_) => &["Enter apply", escape],
+            },
             _ if self.value_choices().is_some() => {
-                &["Ctrl+j/k or ↑/↓ choose", "Enter select", "Esc cancel"]
+                &["Ctrl+j/k or ↑/↓ choose", "Enter select", escape]
             }
-            _ if self.picker.is_some() => &["Enter preview/apply", "Esc cancel"],
-            Mode::Standard if self.multiline_name().is_none() => &["Enter save", "Esc cancel"],
-            Mode::Insert if self.multiline_name().is_none() => &["Enter save", "Esc normal"],
-            Mode::Standard => &["Enter save", "Esc cancel", "Alt+Enter newline"],
-            Mode::Insert => &["Enter save", "Alt+Enter newline"],
-            Mode::Normal(None) => &["Esc cancel", "Enter save"],
-            Mode::Normal(Some(Operator::Replace)) => &["Type replacement", "Esc cancel"],
-            Mode::Normal(Some(_)) => &["w/e/b motion", "Esc cancel operator"],
+            Mode::Standard | Mode::Insert if self.multiline_name().is_none() => {
+                &["Enter save", escape]
+            }
+            Mode::Standard => &["Enter save", escape, "Alt+Enter newline"],
+            Mode::Insert => &["Enter save", "Alt+Enter newline", escape],
+            Mode::Normal(None) => &[escape, "Enter save"],
+            Mode::Normal(Some(Operator::Replace)) => &["Type replacement", escape],
+            Mode::Normal(Some(_)) => &["w/e/b motion", escape],
         };
         let mut status = self.mode_label().unwrap_or_default().to_owned();
-        for &hint in hints {
+        let next_field = self.composite.as_ref().map(|_| "Tab next field");
+        for hint in hints.iter().copied().chain(next_field) {
             let separator = if status.is_empty() { "" } else { " | " };
             if status.len() + separator.len() + hint.len() > width {
                 break;
@@ -902,15 +910,7 @@ impl Page {
     }
 
     pub(super) fn row_target(&self, cursor: &PropertyCursor) -> Option<Cow<'_, EditTarget>> {
-        let entry = cursor.inspections.last();
-        if cursor.list == PropertyList::Modal || entry.is_some() {
-            let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
-            let rows = self.fold_rows(cursor.list, entry.map(|e| e.source()), folds);
-            let row = rows.get(folds.position(&rows, root))?;
-            return row.writable_target(self);
-        }
-        let position = self.selected_node_property(cursor)?;
-        self.document.edits.get(&position).map(Cow::Borrowed)
+        self.selected_property_row(cursor)?.writable_target(self)
     }
 
     fn read_only_named<'a>(
@@ -953,11 +953,15 @@ impl Page {
             list: PropertyList::Modal,
             ..PropertyCursor::default()
         };
-        cursor.start_draft(self.property_draft(target, preset));
+        if let Some(fields) = self.source_field_cursor(target, preset) {
+            cursor = fields;
+        } else {
+            cursor.start_draft(self.property_draft(target, preset));
+            self.select_node_property(&mut cursor, *row);
+        }
         if let Some(draft) = &mut cursor.draft {
             draft.picker = Some(PickerPreview::Editing);
         }
-        self.select_node_property(&mut cursor, *row);
         self.cursor = Some(cursor);
         true
     }
@@ -1142,6 +1146,22 @@ impl Page {
         {
             if !draft.saving()
                 && self.delete_property_target(cursor).as_ref() != Some(&draft.target)
+            {
+                cursor.field_unavailable();
+            }
+            return;
+        }
+        if let Some(draft) = cursor.draft.as_ref()
+            && (draft.composite.is_some()
+                || draft
+                    .choices
+                    .as_ref()
+                    .is_some_and(|choices| !choices.kind.value_fields().is_empty()))
+        {
+            if !draft.saving()
+                && !self
+                    .row_target(cursor)
+                    .is_some_and(|target| *target == draft.target)
             {
                 cursor.field_unavailable();
             }
@@ -1508,7 +1528,11 @@ impl Browser {
                 list: PropertyList::Node,
                 ..PropertyCursor::default()
             };
-            cursor.start_draft(page.primary_draft(target, self.property_editor));
+            if let Some(fields) = page.source_field_cursor(target, self.property_editor) {
+                cursor = fields;
+            } else {
+                cursor.start_draft(page.primary_draft(target, self.property_editor));
+            }
             page.cursor = Some(cursor);
             return true;
         };
@@ -1540,6 +1564,18 @@ impl Browser {
                 _ if draft.saving() => {}
                 _ if draft.confirmation.is_some()
                     && !matches!(key, KeyCode::Enter | KeyCode::Esc) => {}
+                KeyCode::Tab
+                    if let Some(name) = draft.next_composite_field(self.property_editor) =>
+                {
+                    let folds = cursor
+                        .inspections
+                        .last_mut()
+                        .map_or(&mut cursor.folds, |i| &mut i.folds);
+                    if let Some(last) = folds.selected.last_mut() {
+                        *last = name;
+                    }
+                    cursor.error = None;
+                }
                 KeyCode::Enter => {
                     if draft.list.is_none() && draft.value_choices().is_some() {
                         let Some(value) = draft.choices.as_ref().and_then(|choices| {
@@ -1602,6 +1638,27 @@ impl Browser {
                         }
                     }
                     let mut target = draft.target.clone();
+                    let value = if let Some(result) = draft.composite_value() {
+                        match result {
+                            Ok(value) => Cow::Owned(value),
+                            Err(error) => {
+                                cursor.error = Some(error);
+                                page.cursor = Some(cursor);
+                                return true;
+                            }
+                        }
+                    } else if draft.ordinary_list.is_some() {
+                        match draft.ordinary_list_value() {
+                            Ok(value) => Cow::Owned(value),
+                            Err(error) => {
+                                cursor.error = Some(error);
+                                page.cursor = Some(cursor);
+                                return true;
+                            }
+                        }
+                    } else {
+                        draft.source_value()
+                    };
                     match (&draft.picker, &target.kind) {
                         (Some(PickerPreview::Editing), EditKind::Source { .. }) => {
                             let result = self
@@ -1613,7 +1670,7 @@ impl Browser {
                                 .and_then(|host| {
                                     PickerPreview::start(
                                         &target,
-                                        draft.source_value().into_owned(),
+                                        value.into_owned(),
                                         host,
                                         Arc::downgrade(&draft.lifetime),
                                     )
@@ -1640,18 +1697,6 @@ impl Browser {
                         }
                         _ => {}
                     }
-                    let value = if draft.ordinary_list.is_some() {
-                        match draft.ordinary_list_value() {
-                            Ok(value) => Cow::Owned(value),
-                            Err(error) => {
-                                cursor.error = Some(error);
-                                page.cursor = Some(cursor);
-                                return true;
-                            }
-                        }
-                    } else {
-                        draft.source_value()
-                    };
                     match submit(&target, &value, Arc::downgrade(&draft.lifetime)) {
                         Ok(pending) => {
                             draft.pending = Some(pending);
@@ -1739,7 +1784,10 @@ impl Browser {
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
                 KeyCode::Char('x') => {
-                    if let Some(target) = page.row_target(&cursor) {
+                    if let Some(target) = page
+                        .selected_property_row(&cursor)
+                        .and_then(|row| row.unset_writer(page))
+                    {
                         let result = page.unset_target(&target, self.property_editor);
                         match result {
                             Ok(Some((mut draft, operation))) => {
@@ -1791,8 +1839,9 @@ impl Browser {
                     return true;
                 }
                 KeyCode::Char('e') => {
-                    if let Some(target) = page.row_target(&cursor) {
-                        cursor.start_draft(page.property_draft(&target, self.property_editor));
+                    if let Some(draft) = page.selected_property_draft(&cursor, self.property_editor)
+                    {
+                        cursor.start_draft(draft);
                     }
                 }
                 KeyCode::Esc => return true,

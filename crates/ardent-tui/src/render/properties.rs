@@ -132,8 +132,8 @@ pub(super) fn draw(
                     .get(selected)
                     .is_some_and(|r| open.can_view_property(r.node_property, &r.property)),
                 can_edit: rows.get(selected).is_some_and(|row| {
-                    if open.source_only {
-                        row.edit_target(&open.document).is_some()
+                    if open.source_only || row.is_value_field() {
+                        row.writable_target(open).is_some()
                     } else {
                         row.action_enabled_node().is_some()
                     }
@@ -197,6 +197,13 @@ pub(super) fn draw(
                 };
                 let mut display =
                     display_property(&row.property, row.declaration.as_deref(), template);
+                if let Some(text) = cursor
+                    .draft
+                    .as_ref()
+                    .and_then(|d| d.inactive_field_text(&row.path))
+                {
+                    display.to_mut().value = text.into();
+                }
                 let source_content = row.declaration.as_deref() == Some("system.node.content");
                 if draft.is_none()
                     && template.is_none()
@@ -937,6 +944,43 @@ mod tests {
             }
             assert!(browser.text_viewer.is_none());
         }
+    }
+
+    #[test]
+    fn view_source_range_skips_an_unwritten_slot() -> io::Result<()> {
+        use ardent_core::tags::{FormatTag, SOURCE_RANGE};
+
+        let load = |_: &str| {
+            let mut doc = editing_document("")?;
+            let node = &mut doc.outline.nodes[1];
+            node.range = 2..2;
+            node.type_tag = "rust.where".into();
+            doc.tag_definitions.extend_format_metadata(
+                [(
+                    node.type_tag.clone(),
+                    FormatTag {
+                        empty_spelling: Some("where".into()),
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+            );
+            doc.declarations.insert((1, 0), SOURCE_RANGE.into());
+            let field = &mut Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("fields")[0];
+            field.name = "source-range".into();
+            field.value.clear();
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let Some(Screen::Outline(open)) = browser.screen() else {
+            return Err(io::Error::other("expected an open document"));
+        };
+        let row = &open.document.properties[&1][0];
+        assert!(!open.can_view_property(Some((1, 0)), row));
+        Ok(())
     }
 
     #[test]

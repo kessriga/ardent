@@ -182,7 +182,7 @@ impl Browser {
             | Action::ShowProperties
             | Action::ShowTag
             | Action::Edit => !multiline,
-            Action::Fold | Action::Unfold if context == Context::Properties => false,
+            Action::Fold | Action::Unfold if context == Context::Properties => true,
             Action::Fold | Action::Unfold | Action::ToggleGroup | Action::ToggleGroups
                 if context == Context::Inspector =>
             {
@@ -191,7 +191,7 @@ impl Browser {
             Action::PageUp | Action::PageDown => true,
             _ => !multiline && !list_modal,
         });
-        if context == Context::Inspector
+        if matches!(context, Context::Inspector | Context::Properties)
             && cursor.is_some_and(|cursor| cursor.error.is_none())
             && let Some(
                 action @ (Action::Fold
@@ -203,7 +203,9 @@ impl Browser {
             ) = action
             && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
         {
-            page.navigate_property(action);
+            if context == Context::Inspector || page.inline_field_navigation(action) {
+                page.navigate_property(action);
+            }
             return false;
         }
         if inspecting && context == Context::Inspector && action == Some(Action::Edit) {

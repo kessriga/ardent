@@ -34,7 +34,7 @@ pub(crate) struct Row<'a> {
     pub path: Vec<String>,
     pub declaration: Option<String>,
     pub node_property: Option<(usize, usize)>,
-    ordinary_list: Option<tags::ValueType>,
+    structured_kind: Option<tags::ValueType>,
     contents: Contents,
     tag_leaf: bool,
 }
@@ -46,6 +46,7 @@ pub(crate) enum Contents {
     AllowedType(String, Vec<Field>),
     Scalar,
     LiteralText,
+    ValueField(Option<Box<EditTarget>>),
     SuppliedEmpty,
     NodePath,
     ActionEnabled { key: String, node_path: String },
@@ -128,10 +129,10 @@ impl<'a> Row<'a> {
                 .cloned()
                 .unwrap_or_else(|| format!("{index}/{}", field.name)),
         );
-        let ordinary_list = lists::ordinary_kind(doc, declaration.as_deref(), &contents);
+        let structured_kind = lists::structured_kind(doc, declaration.as_deref(), &contents);
         Self {
             section: None,
-            ordinary_list,
+            structured_kind,
             property: Cow::Borrowed(field),
             root,
             path,
@@ -154,7 +155,7 @@ pub(crate) fn append_declaration_rows(
         path: vec![path],
         section,
         property: Cow::Owned(property(name, value)),
-        ordinary_list: None,
+        structured_kind: None,
         declaration: None,
         contents: Contents::LiteralText,
         node_property: None,
@@ -271,6 +272,52 @@ impl Row<'_> {
         }
     }
 
+    pub(super) fn value_field_details(
+        &self,
+        parent: &Self,
+        page: &Page,
+    ) -> Option<(String, Vec<Field>)> {
+        if !self.is_value_field() {
+            return None;
+        }
+        let field = parent
+            .composite_kind()?
+            .value_fields()
+            .iter()
+            .find(|f| f.name == self.property.name)?;
+        let key = parent.declaration.as_deref()?;
+        let owner = parent
+            .expression(&page.document)
+            .map_or(Contents::LiteralText, Contents::TagExpression);
+        let edit = self
+            .writable_target(page)
+            .map_or_else(String::new, |target| {
+                if matches!(target.kind, EditKind::Source { .. }) {
+                    format!("@set-property {}", target.row_name)
+                } else {
+                    "properties.edit (browser)".into()
+                }
+            });
+        Some((
+            format!("{key}.{}", field.name),
+            vec![
+                (
+                    "property".into(),
+                    property("property", key.into()),
+                    Some(key.into()),
+                    owner,
+                ),
+                value_type_field(&field.value_type.into(), None),
+                (
+                    "edit-action".into(),
+                    property("edit-action", edit),
+                    None,
+                    Contents::LiteralText,
+                ),
+            ],
+        ))
+    }
+
     pub(super) fn reference_fields(&self) -> Option<(&str, &[Field])> {
         match &self.contents {
             Contents::AllowedType(id, fields) => Some((id, fields)),
@@ -284,6 +331,23 @@ impl Row<'_> {
     }
 
     pub(crate) fn writable_target<'p>(&self, page: &'p Page) -> Option<Cow<'p, EditTarget>> {
+        if self.composite_kind().is_some() {
+            return None;
+        }
+        if let Contents::ValueField(target) = &self.contents {
+            return target.as_deref().cloned().map(Cow::Owned);
+        }
+        self.value_writer(page)
+    }
+
+    pub(crate) fn unset_writer<'p>(&self, page: &'p Page) -> Option<Cow<'p, EditTarget>> {
+        if self.is_value_field() {
+            return None;
+        }
+        self.value_writer(page)
+    }
+
+    fn value_writer<'p>(&self, page: &'p Page) -> Option<Cow<'p, EditTarget>> {
         if page.source_only {
             return self.edit_target(&page.document).map(Cow::Borrowed);
         }
@@ -460,11 +524,23 @@ impl Row<'_> {
         })
     }
 
+    pub(crate) fn composite_kind(&self) -> Option<tags::ValueType> {
+        self.structured_kind
+            .filter(|kind| !kind.value_fields().is_empty())
+    }
+
+    pub(crate) fn is_value_field(&self) -> bool {
+        matches!(self.contents, Contents::ValueField(_))
+    }
+
     fn expandable(&self) -> bool {
+        if self.composite_kind().is_some() {
+            return true;
+        }
         if self.tag_value().is_some() {
             return !self.tag_leaf;
         }
-        if self.ordinary_list.is_some() {
+        if self.structured_kind.is_some() {
             return !matches!(self.property.value.as_str(), "" | "[]");
         }
         if let Contents::FixedChoices(_, _, entries) | Contents::List(_, entries) = &self.contents {
@@ -473,6 +549,7 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
+                | Contents::ValueField(_)
                 | Contents::LiteralText
                 | Contents::SuppliedEmpty
                 | Contents::ActionEnabled { .. }
@@ -490,7 +567,7 @@ impl Row<'_> {
             Contents::LiteralText
                 | Contents::TagExpression(_)
                 | Contents::FixedChoices(_, tags::ValueType::String, _)
-        ) || self.ordinary_list == Some(tags::ValueType::StringList)
+        ) || self.structured_kind == Some(tags::ValueType::StringList)
             || doc.literal_string_value(self.declaration.as_deref())
     }
 
@@ -515,7 +592,9 @@ impl Row<'_> {
     }
 
     pub(crate) fn is_list_summary(&self) -> bool {
-        self.ordinary_list.is_some()
+        self.structured_kind
+            .and_then(tags::ValueType::item_type)
+            .is_some()
             || matches!(
                 self.contents,
                 Contents::List(..)
@@ -549,6 +628,11 @@ impl Row<'_> {
 }
 
 impl Folds {
+    pub(crate) fn focus_field(&mut self, field: &str) {
+        self.opened.insert(self.selected.clone());
+        self.selected.push(field.into());
+    }
+
     pub(crate) fn instance_action_selected(&self) -> bool {
         self.action_parent().is_some()
     }
@@ -708,7 +792,7 @@ impl Page {
     pub(crate) fn fold_rows<'a>(
         &'a self,
         list: PropertyList,
-        inspection: Option<InspectionRows<'a>>,
+        inspection: Option<InspectionRows<'_>>,
         folds: &Folds,
     ) -> Vec<Row<'a>> {
         let mut projection = Projection {
@@ -746,14 +830,13 @@ impl Page {
                 for (root, (index, field)) in
                     self.property_rows(self.tree.selected, list).enumerate()
                 {
-                    projection.rows.push(Row::from_node(
-                        &self.document,
-                        root,
-                        self.tree.selected,
-                        index,
-                        field,
-                        &[],
-                    ));
+                    let row =
+                        Row::from_node(&self.document, root, self.tree.selected, index, field, &[]);
+                    if row.composite_kind().is_some() {
+                        projection.append(row, &mut Vec::new());
+                    } else {
+                        projection.rows.push(row);
+                    }
                 }
             }
         }
@@ -799,13 +882,15 @@ impl Page {
         )
     }
 
+    pub(crate) fn selected_property_row(&self, cursor: &PropertyCursor) -> Option<Row<'_>> {
+        let entry = cursor.inspections.last();
+        let (root, folds) = entry.map_or((cursor.row, &cursor.folds), |e| (e.row, &e.folds));
+        let rows = self.fold_rows(cursor.list, entry.map(|e| e.source()), folds);
+        let index = folds.position(&rows, root);
+        rows.into_iter().nth(index)
+    }
+
     pub(crate) fn selected_node_property(&self, cursor: &PropertyCursor) -> Option<(usize, usize)> {
-        if cursor.list == PropertyList::Inline {
-            let (index, _) = self
-                .property_rows(self.tree.selected, cursor.list)
-                .nth(cursor.row)?;
-            return Some((self.tree.selected, index));
-        }
         let rows = self.fold_rows(cursor.list, None, &cursor.folds);
         rows.get(cursor.folds.position(&rows, cursor.row))?
             .node_property
@@ -815,6 +900,7 @@ impl Page {
     pub(crate) fn select_node_property(&self, cursor: &mut PropertyCursor, index: usize) {
         if cursor.list == PropertyList::Inline {
             cursor.row = index;
+            cursor.folds.selected.clear();
             return;
         }
         self.reveal_value(cursor, self.tree.selected, index, None, Vec::new());
@@ -890,6 +976,18 @@ impl Page {
             (0..self.properties(parent).len()).find(|&index| matching_row((parent, index)))?;
         self.reveal_value(cursor, parent, index, outer_root, path);
         Some(())
+    }
+
+    pub(crate) fn inline_field_navigation(&self, action: Action) -> bool {
+        if matches!(action, Action::Previous | Action::Next) {
+            return true;
+        }
+        let Some(cursor) = &self.cursor else {
+            return false;
+        };
+        let rows = self.fold_rows(cursor.list, None, &cursor.folds);
+        rows.get(cursor.folds.position(&rows, cursor.row))
+            .is_some_and(|row| row.composite_kind().is_some() || row.is_value_field())
     }
 
     pub(crate) fn navigate_property(&mut self, action: Action) {
@@ -974,14 +1072,14 @@ impl<'a> Projection<'a, '_> {
 
     fn field(&mut self, root: usize, parent: &[String], field: Field, ancestors: &mut Vec<String>) {
         let (id, field, declaration, contents) = field;
-        let ordinary_list =
-            lists::ordinary_kind(&self.page.document, declaration.as_deref(), &contents);
+        let structured_kind =
+            lists::structured_kind(&self.page.document, declaration.as_deref(), &contents);
         let mut path = parent.to_vec();
         path.push(id);
         self.append(
             Row {
                 root,
-                ordinary_list,
+                structured_kind,
                 path,
                 section: None,
                 property: Cow::Owned(field),
@@ -1024,8 +1122,36 @@ impl<'a> Projection<'a, '_> {
             row.property.to_mut().value = summary;
             row.contents = contents;
         }
+        if let Some(kind) = row.composite_kind() {
+            let fields = if open {
+                let target = row.value_writer(self.page);
+                let wire = target
+                    .as_deref()
+                    .map_or(row.property.value.as_str(), |t| &t.original);
+                let values = kind.field_values(wire).unwrap_or_default();
+                kind.value_fields()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, field)| {
+                        (
+                            field.name.to_owned(),
+                            property(field.name, values.get(i).cloned().unwrap_or_default()),
+                            None,
+                            Contents::ValueField(target.as_deref().cloned().map(Box::new)),
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.rows.push(row);
+            for field in fields {
+                self.field(root, &path, field, ancestors);
+            }
+            return;
+        }
         let fields = match &mut row.contents {
-            _ if open && let Some(kind) = row.ordinary_list => {
+            _ if open && let Some(kind) = row.structured_kind => {
                 lists::ordinary_fields(kind, &row.property.value)
             }
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
@@ -1113,12 +1239,23 @@ fn property(name: &str, value: String) -> Property {
     }
 }
 
-fn type_contents(kind: tags::DeclaredType, owner: Option<&str>) -> Contents {
-    if kind.setting_fields().is_empty() {
-        Contents::Scalar
-    } else {
-        Contents::ValueType(kind, owner.map(str::to_owned))
+fn type_contents(value_type: &tags::PropertyType, owner: Option<&str>) -> Contents {
+    match value_type.declared() {
+        Some(kind) if !kind.setting_fields().is_empty() => {
+            Contents::ValueType(kind.clone(), owner.map(str::to_owned))
+        }
+        _ => Contents::Scalar,
     }
+}
+
+fn value_type_field(value_type: &tags::PropertyType, owner: Option<&str>) -> Field {
+    let key = "system.property.value-type";
+    (
+        key.into(),
+        property("value-type", value_type.to_string()),
+        Some(key.into()),
+        type_contents(value_type, owner),
+    )
 }
 
 pub(super) fn property_fields(
@@ -1140,7 +1277,7 @@ pub(super) fn property_fields(
     let description = definition
         .description
         .or_else(|| editable.then(String::new));
-    let bindings = [
+    let mut bindings: Vec<_> = [
         ("system.root.description", description),
         (
             "system.property.formula",
@@ -1148,10 +1285,6 @@ pub(super) fn property_fields(
                 Some(PropertyExpression::Formula(text)) => Some(text.clone()),
                 _ => None,
             },
-        ),
-        (
-            "system.property.value-type",
-            Some(definition.value_type.to_string()),
         ),
         (
             "system.property.inline",
@@ -1198,16 +1331,16 @@ pub(super) fn property_fields(
                 kind.unwrap_or(tags::ValueType::String),
                 allowed.clone().unwrap_or_default(),
             )
-        } else if key == "system.property.value-type"
-            && let Some(kind) = definition.value_type.declared()
-        {
-            type_contents(kind.clone(), editable.then_some(owner))
         } else {
             metadata_contents(&field, Some(key), owner)
         };
         Some((key.into(), field, Some(key.into()), contents))
     })
     .collect();
+    bindings.push(value_type_field(
+        &definition.value_type,
+        editable.then_some(owner),
+    ));
     instance_fields(definitions, "system.property", bindings)
 }
 
