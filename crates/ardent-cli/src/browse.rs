@@ -398,6 +398,7 @@ fn assemble(
         tags: tag_rows.labels,
         declarations: view.declarations,
         names: Default::default(),
+        expressions: Default::default(),
         diagnostics,
         highlights: details.highlights,
         properties: view.rows,

@@ -11,5 +11,5 @@ in project and single-file browsing.
 #### Scenario: Load the bundled Markdown list declaration
 
 - **WHEN** Ardent loads the Markdown package
-- **THEN** the list type includes `utils.check-counter` and supplies its own computed `system.node.label`
+- **THEN** the list type includes `utils.check-counter` and supplies the conditional template for `system.node.label`
 - **AND** a package that names an unknown local type in its manifest tag settings receives a declaration error

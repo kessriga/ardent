@@ -8,6 +8,8 @@ use ardent_core::theme::Rgb;
 
 #[cfg(test)]
 mod declaration_edit_tests;
+#[cfg(test)]
+mod expression_tests;
 mod folds;
 pub(crate) use folds::{Folds, ListControls, append_declaration_rows, append_list_draft_row};
 
@@ -270,6 +272,9 @@ impl Page {
                         definitions.declared_property_definition(key)?,
                         key,
                         definitions,
+                        definitions
+                            .tag_expression(key.rsplit_once('.')?.0, key)
+                            .as_ref(),
                     ),
                 ),
             };
@@ -327,7 +332,12 @@ impl Page {
                         key: key.into(),
                         owned: row.owned_property_key(&self.document).is_some(),
                     },
-                    folds::property_fields(definition, key, &self.document.tag_definitions),
+                    folds::property_fields(
+                        definition,
+                        key,
+                        &self.document.tag_definitions,
+                        row.expression(&self.document).as_ref(),
+                    ),
                 )
             }
             (InspectionKind::Property, _) => return None,

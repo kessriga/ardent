@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use ardent_core::actions::PrimaryAction;
 use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
-use ardent_core::tags::{self, ChildDefaultField, PropertyDefinition, TagDefinitions, TagMetadata};
+use ardent_core::tags::{
+    self, ChildDefaultField, PropertyDefinition, PropertyExpression, TagDefinitions, TagMetadata,
+};
 
 mod actions;
 mod colors;
@@ -54,6 +56,7 @@ pub(crate) enum Contents {
     PropertyName(String),
     FixedChoices(String, tags::ValueType, Vec<String>),
     TagField(String, tags::ValueType),
+    TagExpression(PropertyExpression),
     DeclaredChild(String, String),
     ChildDefault(String, String, ChildDefaultField),
     Children(Vec<usize>),
@@ -349,6 +352,19 @@ impl Row<'_> {
         self.owned_property_key(doc)
     }
 
+    pub(super) fn expression(&self, doc: &Document) -> Option<PropertyExpression> {
+        if let Some(position) = self.node_property {
+            return doc.expressions.get(&position).cloned();
+        }
+        match &self.contents {
+            Contents::TagExpression(expression) => Some(expression.clone()),
+            Contents::TagField(owner, _) => doc
+                .tag_definitions
+                .tag_expression(owner, self.declaration.as_deref()?),
+            _ => None,
+        }
+    }
+
     pub(crate) fn declaration_owner(&self) -> Option<(&str, DeclarationField)> {
         match &self.contents {
             Contents::Definition(owner, field) => Some((owner, *field)),
@@ -402,7 +418,9 @@ impl Row<'_> {
                         doc.tag_definitions.tag_field_section(owner)?,
                         key.as_str(),
                         key.as_str(),
-                        self.property.value.clone(),
+                        doc.tag_definitions
+                            .tag_property_value(owner, key)
+                            .unwrap_or_default(),
                     )
                 }
                 (_, Contents::ChildDefault(owner, child, field)) => (
@@ -456,13 +474,16 @@ impl Row<'_> {
                 | Contents::Definition(..)
                 | Contents::PropertyName(_)
                 | Contents::TagField(..)
+                | Contents::TagExpression(_)
         )
     }
 
     pub(crate) fn literal_string_value(&self, doc: &Document) -> bool {
         matches!(
             self.contents,
-            Contents::LiteralText | Contents::FixedChoices(_, tags::ValueType::String, _)
+            Contents::LiteralText
+                | Contents::TagExpression(_)
+                | Contents::FixedChoices(_, tags::ValueType::String, _)
         ) || self.ordinary_list == Some(tags::ValueType::StringList)
             || doc.literal_string_value(self.declaration.as_deref())
     }
@@ -1097,6 +1118,7 @@ pub(super) fn property_fields(
     definition: PropertyDefinition,
     owner: &str,
     definitions: &TagDefinitions,
+    expression: Option<&PropertyExpression>,
 ) -> Vec<Field> {
     let declared = definition.kind();
     let kind = declared.map(tags::ValueType::choice_kind);
@@ -1113,6 +1135,13 @@ pub(super) fn property_fields(
         .or_else(|| editable.then(String::new));
     let bindings = [
         ("system.root.description", description),
+        (
+            "system.property.when",
+            match expression {
+                Some(PropertyExpression::ConditionalTemplate { when, .. }) => Some(when.clone()),
+                _ => None,
+            },
+        ),
         (
             "system.property.value-type",
             Some(definition.value_type.to_string()),
@@ -1157,6 +1186,11 @@ pub(super) fn property_fields(
         ),
     ]
     .into_iter()
+    .chain(
+        expression
+            .and_then(PropertyExpression::source)
+            .map(|(key, text)| (key, Some(text.to_owned()))),
+    )
     .filter_map(|(key, value)| {
         let field = property(key, value?);
         let contents = if key == "system.property.allowed-values"
@@ -1297,6 +1331,9 @@ fn entity_fields(
             "system.argument.allowed-values"
                 | "system.property.allowed-values"
                 | "system.property.target-tag"
+                | "system.property.formula"
+                | "system.property.template"
+                | "system.property.when"
         ) {
             continue;
         }
@@ -1437,7 +1474,19 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("system.tag.children"),
         Contents::List(Items::Children(owner.into()), meta.children),
     );
-    let keys = meta.properties;
+    let mut keys = meta.properties;
+    let sources = definitions.presentation_sources(owner, &[]).ok();
+    // A mixin can supply a node's label without itself being a node.
+    if !keys.iter().any(|key| key == "system.node.label")
+        && (sources
+            .as_ref()
+            .is_some_and(|s| s.contains("system.node.label"))
+            || definitions
+                .tag_property_value(owner, "system.node.label")
+                .is_some())
+    {
+        keys.push("system.node.label".into());
+    }
     let (summary, contents) = declared_actions(owner, &meta.actions, definitions);
     add("actions", summary, Some("system.tag.actions"), contents);
     add(
@@ -1454,12 +1503,23 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
     );
     entity_fields(type_tag.as_deref(), &tag_ids, &keys, fields, |key| {
         let value = definitions.tag_property_value(owner, key);
-        let contents = definitions
-            .tag_field_kind(owner, key)
-            .map_or(Contents::Scalar, |kind| {
-                Contents::TagField(owner.into(), kind)
-            });
-        (value, contents)
+        let expression = sources.as_ref().and_then(|sources| {
+            sources
+                .for_field(key, value.as_deref())
+                .map(|(expression, _)| expression)
+        });
+        let shown = value.or_else(|| {
+            expression
+                .as_ref()?
+                .source()
+                .map(|(_, text)| text.to_owned())
+        });
+        let contents = match (definitions.tag_field_kind(owner, key), expression) {
+            (Some(kind), _) => Contents::TagField(owner.into(), kind),
+            (None, Some(expression)) => Contents::TagExpression(expression),
+            _ => Contents::Scalar,
+        };
+        (shown, contents)
     })
 }
 

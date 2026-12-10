@@ -242,6 +242,7 @@ mod tests {
             properties: Default::default(),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
+            expressions: Default::default(),
             tags: Default::default(),
             declarations: [((1, 0), "demo.derived.value".into())].into(),
             tag_definitions: Default::default(),

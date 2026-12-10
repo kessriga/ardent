@@ -40,11 +40,11 @@
   "utils.check-counter": {
     "description": "Counts checked and unchecked checkboxes among the direct children.",
     "properties": {
-      "checkbox-count": "integer",
+      "item-count": "integer",
       "checked-count": "integer"
     },
     "computed": {
-      "utils.check-counter.checkbox-count": {
+      "utils.check-counter.item-count": {
         "formula": "children.filter(c, 'utils.checkbox.is-checked' in c.properties).size()"
       },
       "utils.check-counter.checked-count": {

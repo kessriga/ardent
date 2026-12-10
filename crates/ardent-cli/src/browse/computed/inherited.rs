@@ -58,7 +58,7 @@ impl Plan {
         &self,
         document: &Document,
         source: Inputs<'_>,
-        programs: &mut BTreeMap<String, Result<Formula, String>>,
+        programs: &mut Programs,
         fuel: &mut Fuel,
     ) -> BTreeMap<usize, Results> {
         let supplied_scalar = |index, row| self.supplied_scalar(document, index, row);
@@ -134,6 +134,9 @@ impl Plan {
                 match &expression {
                     PropertyExpression::Formula(text) => {
                         *plan.expressions.entry(text.clone()).or_default() += 1;
+                    }
+                    PropertyExpression::ConditionalTemplate { when, .. } => {
+                        *plan.expressions.entry(predicate_program(when)).or_default() += 1;
                     }
                     PropertyExpression::ListPosition => {
                         plan.positions.entry(index).or_insert_with(|| {
@@ -255,58 +258,81 @@ impl Rules {
 }
 
 type Results = BTreeMap<usize, Result<String, String>>;
+type Programs = BTreeMap<String, Result<Formula, String>>;
+
+// The guest returns all scalars as text. CEL's conditional requires a Boolean
+// before the guest converts its result, so the string "true" cannot pass a guard.
+fn predicate_program(when: &str) -> String {
+    format!("({when}\n) ? true : false")
+}
 
 enum Expression<'a> {
     Position,
-    Template(Result<NameTemplate, String>),
+    Template {
+        template: Result<NameTemplate, String>,
+        predicate: Option<String>,
+    },
     Formula(&'a str),
 }
 
 impl<'a> Expression<'a> {
     fn new(field: &'a Field) -> Self {
         match &field.expression {
-            PropertyExpression::Template(text) => {
-                Self::Template(NameTemplate::parse(text).map_err(|e| e.to_string()))
-            }
+            PropertyExpression::Template(text) => Self::Template {
+                template: NameTemplate::parse(text).map_err(|e| e.to_string()),
+                predicate: None,
+            },
+            PropertyExpression::ConditionalTemplate { when, template } => Self::Template {
+                template: NameTemplate::parse(template).map_err(|e| e.to_string()),
+                predicate: Some(predicate_program(when)),
+            },
             PropertyExpression::ListPosition => Self::Position,
             PropertyExpression::Formula(text) => Self::Formula(text),
         }
     }
 
-    fn reads_dynamic_properties(
-        &self,
-        programs: &BTreeMap<String, Result<Formula, String>>,
-    ) -> bool {
-        let Self::Formula(text) = self else {
-            return false;
-        };
-        programs
-            .get(*text)
-            .and_then(|p| p.as_ref().ok())
+    fn program(&self) -> Option<&str> {
+        match self {
+            Self::Template { predicate, .. } => predicate.as_deref(),
+            Self::Formula(text) => Some(text),
+            Self::Position => None,
+        }
+    }
+
+    fn reads_dynamic_properties(&self, programs: &Programs) -> bool {
+        self.program()
+            .and_then(|text| programs.get(text)?.as_ref().ok())
             .and_then(|p| p.inputs().node.as_ref())
             .is_some_and(|node| node.properties.is_none())
     }
+
     fn dependencies(
         &self,
-        programs: &BTreeMap<String, Result<Formula, String>>,
+        programs: &Programs,
         names: &BTreeMap<&str, usize>,
         scope: &BTreeMap<String, String>,
     ) -> Vec<usize> {
-        match self {
-            Self::Template(Ok(template)) => template
-                .references()
-                .filter_map(|key| names.get(bound(scope, key)).copied())
-                .collect(),
-            Self::Formula(text) => programs
-                .get(*text)
+        if let Some(text) = self.program() {
+            return programs
+                .get(text)
                 .and_then(|p| p.as_ref().ok())
                 .and_then(|p| p.inputs().node.as_ref()?.properties.as_deref())
                 .unwrap_or_default()
                 .iter()
                 .filter_map(|key| names.get(bound(scope, key)).copied())
-                .collect(),
-            _ => Vec::new(),
+                .collect();
         }
+        if let Self::Template {
+            template: Ok(template),
+            ..
+        } = self
+        {
+            return template
+                .references()
+                .filter_map(|key| names.get(bound(scope, key)).copied())
+                .collect();
+        }
+        Vec::new()
     }
 }
 
@@ -424,7 +450,7 @@ fn evaluate_node(
     fields: &[Field],
     position: Option<usize>,
     inputs: &mut DocumentInputs<'_>,
-    programs: &mut BTreeMap<String, Result<Formula, String>>,
+    programs: &mut Programs,
     fuel: &mut Fuel,
 ) -> Results {
     let node = &doc.outline.nodes[index];
@@ -439,8 +465,8 @@ fn evaluate_node(
         &by_name,
         inputs.source.properties.legacy_text(index, &node.type_tag),
     );
-    let expressions: Vec<_> = fields.iter().map(Expression::new).collect();
-    let dependencies: Vec<_> = expressions
+    let mut expressions: Vec<_> = fields.iter().map(Expression::new).collect();
+    let mut dependencies: Vec<_> = expressions
         .iter()
         .zip(fields)
         .map(|(e, f)| e.dependencies(programs, &by_name, &f.scope))
@@ -464,20 +490,17 @@ fn evaluate_node(
         }
         let field = &fields[i];
         inputs.scope = Some(Arc::clone(&field.scope));
-        let result = match &expressions[i] {
-            Expression::Position => position
-                .map(|n| n.to_string())
-                .ok_or_else(|| "missing list position".to_owned()),
-            Expression::Template(template) => values.template(template, &field.scope),
-            Expression::Formula(text) => programs
-                .get_mut(*text)
+        let expression = &mut expressions[i];
+        let evaluated = expression.program().map(|text| {
+            programs
+                .get_mut(text)
                 .ok_or_else(|| "missing compiled formula".to_owned())
-                .and_then(|formula| fuel.evaluate(formula, inputs, index)),
-        };
+                .and_then(|formula| fuel.evaluate(formula, inputs, index))
+        });
         // The guest preserves CEL's NoSuchKey diagnostic. Only wait for keys that this
         // node actually computes, then pay for a fresh evaluation with the updated value.
         if dynamic.contains(&i)
-            && let Err(error) = &result
+            && let Some(Err(error)) = &evaluated
             && let Some(prerequisite) = error
                 .strip_prefix("No such key: ")
                 .and_then(|key| by_name.get(bound(&field.scope, key)))
@@ -487,6 +510,27 @@ fn evaluate_node(
             waiting[*prerequisite].push(i);
             continue;
         }
+        if let Expression::Template { predicate, .. } = expression
+            && matches!(&evaluated, Some(Ok(value)) if value == "true")
+        {
+            // Only an active template depends on its interpolated properties.
+            *predicate = None;
+            dependencies[i] = expression.dependencies(programs, &by_name, &field.scope);
+            ready.push_front(i);
+            continue;
+        }
+        let result = match (expression, evaluated) {
+            (Expression::Position, _) => position
+                .map(|n| n.to_string())
+                .ok_or_else(|| "missing list position".to_owned()),
+            (_, Some(Err(error))) => Err(error),
+            (Expression::Formula(_), Some(value)) => value,
+            (Expression::Template { .. }, Some(Ok(value))) if value == "false" => Ok(String::new()),
+            (Expression::Template { template, .. }, None) => {
+                values.template(template, &field.scope)
+            }
+            _ => Err("expected a Boolean template predicate".to_owned()),
+        };
         let result = result.and_then(|value| validate_result(doc, field, value));
         if let Ok(value) = &result {
             values
@@ -565,6 +609,9 @@ fn publish(doc: &mut Document, index: usize, fields: Vec<Field>, mut results: Re
         let Some(result) = results.remove(&field.row) else {
             continue;
         };
+        if !matches!(field.expression, PropertyExpression::ListPosition) {
+            doc.expressions.insert((index, field.row), field.expression);
+        }
         let row = &mut rows[field.row];
         if field.declaration == LABEL {
             label = Some(result.as_ref().ok().cloned());

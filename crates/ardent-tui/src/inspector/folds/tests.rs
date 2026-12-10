@@ -211,6 +211,7 @@ tag-extensions:
             .expect("enabled"),
         "system.action.enabled",
         &schema,
+        None,
     ));
 }
 

@@ -7,8 +7,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::ValueType;
 use super::{
-    ActionVerb, AssignmentError, FormatTag, MemberDefinition, NODE, ROOT, TAG, TagDefinitions,
-    builtins,
+    ActionVerb, AssignmentError, FormatTag, MemberDefinition, NODE, PropertyExpression, ROOT, TAG,
+    TagDefinitions, builtins,
 };
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::theme::Rgb;
@@ -62,7 +62,7 @@ impl TagDefinitions {
             .owned_empty_tag_fields(owner)
             .is_some_and(|fields| fields.contains(key))
         {
-            return None;
+            return (key == "system.node.label").then(String::new);
         }
         self.local_tag_field(owner, key)
             .or_else(|| self.prototype_value(owner, &[], key))
@@ -103,7 +103,7 @@ impl TagDefinitions {
         }
     }
 
-    /// Initial text for an instance label override and the CEL source to recheck when no template exists.
+    /// Initial text for an instance label override and the CEL source or condition to recheck on save.
     /// Call only when neither the instance nor its defaults supplies a literal label.
     pub fn computed_label_for_edit(
         &self,
@@ -124,8 +124,11 @@ impl TagDefinitions {
             }
         });
         match expression {
-            Some(super::PropertyExpression::Template(text)) => (text.clone(), None),
-            Some(super::PropertyExpression::Formula(text)) => (String::new(), Some(text.clone())),
+            Some(PropertyExpression::Template(text)) => (text.clone(), None),
+            Some(PropertyExpression::Formula(text)) => (String::new(), Some(text.clone())),
+            Some(PropertyExpression::ConditionalTemplate { when, template }) => {
+                (template.clone(), Some(when.clone()))
+            }
             _ => (String::new(), None),
         }
     }

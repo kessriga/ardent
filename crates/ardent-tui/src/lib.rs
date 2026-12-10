@@ -11,7 +11,7 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::tags::{Members, PropertyDefinition, TagDefinitions};
+use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
 use ardent_core::theme::Theme;
 #[cfg(test)]
 use crossterm::event::KeyCode;
@@ -114,6 +114,8 @@ pub struct Document {
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
     pub properties: Arc<NodeProperties>,
+    /// Authored expressions for evaluated property rows, including expressions that failed.
+    pub expressions: BTreeMap<(usize, usize), PropertyExpression>,
     /// Supplied String values whose text is empty, indexed by node and property row.
     pub empty_strings: BTreeSet<(usize, usize)>,
     /// Empty nodes the reader hides, unless needed to reach a visible descendant.
@@ -167,6 +169,7 @@ impl Document {
 
             highlights: Default::default(),
             properties: Default::default(),
+            expressions: Default::default(),
             empty_strings: Default::default(),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
@@ -943,6 +946,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),

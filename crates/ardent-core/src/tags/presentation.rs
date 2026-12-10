@@ -7,11 +7,25 @@ use super::{AssignmentError, FormatTag, Members, TagDefinitions, TagReference, V
 
 /// A tag-owned expression. Its key identifies the property declaration whose value it supplies.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum PropertyExpression {
     ListPosition,
     Formula(String),
     Template(String),
+    ConditionalTemplate { when: String, template: String },
+}
+
+impl PropertyExpression {
+    /// The property metadata and authored text for calculations written in the project or package.
+    pub fn source(&self) -> Option<(&'static str, &str)> {
+        match self {
+            Self::Template(text) | Self::ConditionalTemplate { template: text, .. } => {
+                Some(("system.property.template", text))
+            }
+            Self::Formula(text) => Some(("system.property.formula", text)),
+            Self::ListPosition => None,
+        }
+    }
 }
 
 pub type TagExpressions = BTreeMap<String, PropertyExpression>;
@@ -38,7 +52,13 @@ impl PresentationSources {
         let inherited = self.expressions.get(key);
         if let Some(raw) = supplied
             && (key == "system.node.label"
-                || matches!(inherited, Some(PropertyExpression::Template(_))))
+                || matches!(
+                    inherited,
+                    Some(
+                        PropertyExpression::Template(_)
+                            | PropertyExpression::ConditionalTemplate { .. }
+                    )
+                ))
         {
             if raw.is_empty() && inherited.is_none() {
                 return None;
@@ -152,7 +172,11 @@ impl TagDefinitions {
                     .declared_property_definition(key)
                     .and_then(|d| d.kind());
                 match (expression, kind) {
-                    (PropertyExpression::Template(_), Some(ValueType::String))
+                    (
+                        PropertyExpression::Template(_)
+                        | PropertyExpression::ConditionalTemplate { .. },
+                        Some(ValueType::String),
+                    )
                     | (PropertyExpression::ListPosition, Some(ValueType::Integer))
                     | (PropertyExpression::Formula(_), Some(_)) => {}
                     _ => return Err(format!("{id}: invalid computed property {key}")),
@@ -169,9 +193,13 @@ impl TagDefinitions {
             .map(|tag| &tag.computed)
             .chain(self.custom.values().map(|tag| &tag.computed))
             .any(|rules| {
-                rules
-                    .values()
-                    .any(|r| matches!(r, PropertyExpression::Formula(_)))
+                rules.values().any(|r| {
+                    matches!(
+                        r,
+                        PropertyExpression::Formula(_)
+                            | PropertyExpression::ConditionalTemplate { .. }
+                    )
+                })
             })
     }
 
@@ -189,6 +217,15 @@ impl TagDefinitions {
         };
         self.expressions_on(owner)
             .is_some_and(|rules| rules.contains_key(key))
+    }
+
+    /// Return the effective expression on a tag before a particular node supplies its own values.
+    pub fn tag_expression(&self, owner: &str, key: &str) -> Option<PropertyExpression> {
+        let sources = self.presentation_sources(owner, &[]).ok()?;
+        let supplied = self.tag_property_value(owner, key);
+        sources
+            .for_field(key, supplied.as_deref())
+            .map(|(rule, _)| rule)
     }
 
     /// Resolve inherited expressions in the same order as property defaults.
@@ -333,6 +370,38 @@ tag-definitions:
         );
         let invalid = text.replace("badge.summary:", "badge.unknown:");
         assert!(Config::from_yaml(&invalid).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn conditional_templates_accept_string_overrides_and_require_string_declarations()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let config = r#"schema: 1
+tag-definitions:
+  badge:
+    properties: {caption: string}
+    computed:
+      badge.caption: {conditional-template: {when: "node.kind == 'heading'", template: "$label!"}}
+"#;
+        let definitions = Config::from_yaml(config)?.tag_definitions;
+        assert!(definitions.has_property_formulas());
+        let sources = definitions.presentation_sources("badge", &[])?;
+        assert_eq!(
+            sources.for_field("badge.caption", None),
+            Some((
+                PropertyExpression::ConditionalTemplate {
+                    when: "node.kind == 'heading'".into(),
+                    template: "$label!".into()
+                },
+                Some("badge")
+            ))
+        );
+        assert_eq!(
+            sources.for_field("badge.caption", Some("custom $name")),
+            Some((PropertyExpression::Template("custom $name".into()), None))
+        );
+        assert!(Config::from_yaml(&config.replace("caption: string", "caption: integer")).is_err());
+        assert!(Config::from_yaml(&config.replace("when:", "unless:")).is_err());
         Ok(())
     }
 

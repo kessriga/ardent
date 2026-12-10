@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 02:22'
+updated_date: '2026-12-10 08:48'
 labels: []
 dependencies:
   - TASK-51
@@ -125,6 +125,9 @@ refresh, opening a project file, and returning to the original selection in the 
 Move checkbox progress to a utils.check-counter mixin on Markdown lists. Remove top-level computed configuration,
 exact-path evaluation and saves. Verify direct checked and total counts, nested isolation, refresh after editing, and
 standalone browsing.
+
+Keep checklist counts as CEL fields, rename the total to item-count, and apply a string template on Markdown checklists.
+Show the effective authored template or formula when inspecting a property in the outline or in the tag catalog.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -173,4 +176,12 @@ Markdown list progress now comes from the read-only counts on #utils.check-count
 changed list [2/3] to list [3/3] after saving a checkbox. Project and standalone tests cover refresh, nested and plain
 lists, and unrelated checked declarations. Both settings scopes reject the former top-level computed key. The fast gate,
 guest packaging tests and strict OpenSpec validation passed.
+
+Renamed the total to item-count. Inspect either counter on #utils.check-counter to see its authored CEL. A terminal
+regression opens the shift-log list, follows label with p, and reads the literal template. A separate condition keeps a
+plain list’s ordinary label, type and node path. Verified the raw expression on project and standalone lists and in the
+tag catalog.
+
+The final just check-fast run and strict OpenSpec validation passed. Terminal smoke tests also followed both the
+standalone label and the project tag-catalog formula with p.
 <!-- SECTION:NOTES:END -->

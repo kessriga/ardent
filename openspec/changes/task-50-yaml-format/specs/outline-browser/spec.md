@@ -302,6 +302,15 @@ item SHALL fall back to its item label and identify the failed property in the i
 - **WHEN** the effective presentation is empty
 - **THEN** the row shows the ordinary outline label and selecting it opens the same source
 
+#### Scenario: Inspect how a property gets its value
+
+- **WHEN** the reader presses `p` on `label: list [2/3]` in a Markdown checklist's properties
+- **THEN** the inspector shows the literal template `$label [${checked-count}/${item-count}]`
+- **WHEN** the reader inspects `item-count` or `checked-count` under `#utils.check-counter` in the tag catalog
+- **THEN** the inspector shows the CEL formula for the selected property
+- **AND** inspecting a node whose tag or instance supplies a different expression shows the effective source for that
+  node
+
 ### Requirement: Identify settings by provider
 
 Settings SHALL list `system` and configured plugin packages as the top-level rows. Each scope SHALL show its authored

@@ -956,10 +956,18 @@ editors in the property viewer.
 Run `ardent` in `examples/`, open `markdown/shift-log.md`, and expand **Evening shift → East ladder**. The list row
 shows `[2/3]`. Check “Copy the late reading when the spray clears.” and the same row shows `[3/3]` after refresh.
 
-Press `p` on the list to inspect `checked-count` and `checkbox-count`. Every Markdown list inherits these integer
-properties from `#utils.check-counter`. A Markdown checkbox exposes its source marker as `utils.checkbox.is-checked`.
-The counter reads this property on direct children, so a plain bullet adds nothing and a nested list has its own count.
-A list of three unchecked tasks shows `[0/3]`. A list with no checkboxes shows its ordinary label.
+Press `p` on the list and select `label`. Its value is `list [2/3]`. Press `p` again to see the template exactly as
+written on `#markdown.list`:
+
+```text
+$label [${checked-count}/${item-count}]
+```
+
+The separate `when` row controls when the template applies. All Markdown lists inherit two integer properties from
+`#utils.check-counter`. `item-count` counts direct children with a checkbox marker. `checked-count` counts the checked
+ones. Open either property with `p` to see its CEL formula. You can also open the property under
+`utils → #utils.check-counter` in the tag catalog. Plain bullets leave both counts alone. A nested checklist has its own
+counts, and a list with no direct checkboxes keeps its ordinary label.
 
 To define a calculation for your project, declare a property on a tag and put its formula under that tag's `computed`
 key. Apply the tag to the nodes that need it. In Common Expression Language (CEL), `node` is the receiving node,

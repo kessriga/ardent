@@ -298,6 +298,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),

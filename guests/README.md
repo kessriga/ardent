@@ -23,10 +23,12 @@ together under each parent. The package declares its own node types through its 
 
 Use the format package's `tags` map to add prototypes and computed properties to a type the component declares. Key the
 map by the type's local name. Under that name, list qualified prototypes in `tags` and give each computed property's
-qualified name and expression in `computed`. The Markdown package uses `list` to attach `utils.check-counter` and
-calculate `system.node.label` from its two counts. Its `checkbox` type inherits `utils.checkbox` and supplies the
-Boolean `utils.checkbox.is-checked` from its own source property. Another format can supply the same property to use the
-counter. A list with two checked boxes out of three displays `[2/3]` after its ordinary label.
+qualified name and expression in `computed`. The Markdown package attaches `utils.check-counter` to `list`. Its
+conditional label has two parts. The `when` CEL predicate tests whether the total is nonzero. The `template` string is
+`$label [${checked-count}/${item-count}]`. A false condition supplies an empty label, so the list shows its ordinary
+label. Its `checkbox` type inherits `utils.checkbox` and supplies the Boolean `utils.checkbox.is-checked` from its own
+source property. Another format can supply the same property to use the counter. A list with two checked boxes out of
+three displays `[2/3]` after its ordinary label.
 
 ```sh
 python guests/package.py target/guests/wasm32-wasip2/release plugins

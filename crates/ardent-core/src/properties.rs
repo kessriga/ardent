@@ -187,7 +187,7 @@ pub enum EditKind {
         local: Option<String>,
     },
     UnsetTag {
-        /// An inherited CEL label has no editable template text; retain its source for save validation.
+        /// CEL source or template condition to recheck when saving an inherited label override.
         label_formula: Option<String>,
         type_tag: String,
         declaration: ValueType,

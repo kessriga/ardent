@@ -1118,6 +1118,7 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+    use ardent_core::tags::PropertyExpression;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -1266,10 +1267,12 @@ mod tests {
                 .iter()
                 .any(|tag| tag.id() == "utils.check-counter")
         );
-        assert!(
-            definitions["notes.list"]
-                .computed
-                .contains_key("system.node.label")
+        assert_eq!(
+            definitions["notes.list"].computed.get("system.node.label"),
+            Some(&PropertyExpression::ConditionalTemplate {
+                when: "node.properties['item-count'] != '0'".into(),
+                template: "$label [${checked-count}/${item-count}]".into(),
+            })
         );
         assert!(
             definitions["notes.checkbox"]

@@ -2318,7 +2318,7 @@ fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Resul
     let source = include_str!("../../../examples/markdown/shift-log.md");
     let path = root.join("shift-log.md");
     fs::write(&path, source)?;
-    let (master, slave) = pty::open_terminal(32)?;
+    let (master, slave) = pty::open_terminal(48)?;
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("shift-log.md")?;
     session.open_selected_file()?;
@@ -2330,7 +2330,11 @@ fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Resul
         &["Evening shift", "East ladder", "list [3/3]"],
         &["list [2/3]"],
     )?;
-    session.keys(b"q")?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("▸ type:", "⚬ label: list [3/3]")?;
+    session.keys(b"p")?;
+    session.wait_for("template: $label [${checked-count}/${item-count}]")?;
+    session.keys(b"\x03")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())

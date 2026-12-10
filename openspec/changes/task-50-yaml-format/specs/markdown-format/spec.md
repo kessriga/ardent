@@ -18,10 +18,10 @@ inside each nested list.
 
 ### Requirement: Show progress on Markdown checklists
 
-Every `#markdown.list` SHALL inherit `#utils.check-counter`. Its label SHALL append `[checked/total]` when it has
-checkboxes among its direct children and use the ordinary label otherwise. The inspector SHALL expose both counts as
-read-only integers. Each `#markdown.checkbox` SHALL supply the Boolean `utils.checkbox.is-checked` from its own source
-marker. A project property with the same short name as the source property SHALL leave both counts unchanged.
+Every `#markdown.list` SHALL inherit the read-only CEL integers `checked-count` and `item-count` from
+`#utils.check-counter`. They SHALL count checked and total direct children that supply the Boolean
+`utils.checkbox.is-checked` from their source marker. The label SHALL apply the literal template
+`$label [${checked-count}/${item-count}]` when `item-count` is nonzero and show the ordinary label otherwise.
 
 #### Scenario: Mixed, nested and empty checklists
 
@@ -30,3 +30,9 @@ marker. A project property with the same short name as the source property SHALL
 - **WHEN** the reader unchecks the outer task
 - **THEN** the outer list displays `[0/3]` at the same node path
 - **AND** a list containing only plain bullets keeps its ordinary label
+
+#### Scenario: Preserve list identity when checkbox membership changes
+
+- **WHEN** a reader adds the first direct checkbox or removes the last one
+- **THEN** the list retains its type, node path and list actions
+- **AND** a project tag that also supplies a property named `checked` has no effect on the count

@@ -15,7 +15,9 @@ tags:
     "tags": ["utils.check-counter"]
     "computed":
       "system.node.label":
-        "formula": "node.properties['utils.check-counter.checkbox-count'] == '0' ? '' : node.label + ' [' + node.properties['utils.check-counter.checked-count'] + '/' + node.properties['utils.check-counter.checkbox-count'] + ']'"
+        "conditional-template":
+          "when": "node.properties['item-count'] != '0'"
+          "template": "$label [${checked-count}/${item-count}]"
 files:
   - "*.md"
   - "*.markdown"

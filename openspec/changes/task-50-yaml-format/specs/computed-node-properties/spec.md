@@ -79,3 +79,15 @@ limits.
   `key-name` values
 - **THEN** each item shows its own child's content, including after reopening the file
 - **AND** removing the tag from one item removes that contribution only from that item
+
+### Requirement: Apply a string template conditionally
+
+A conditional template SHALL evaluate its `when` CEL predicate in the receiving node's context and within the document's
+formula limits. A true predicate SHALL expand the `template` string. A false predicate SHALL yield the empty string. A
+failed predicate SHALL identify the affected property in the inspector.
+
+#### Scenario: Preserve the ordinary label of a plain list
+
+- **WHEN** a Markdown list's item count goes from one to zero
+- **THEN** the same list changes from its interpolated label to its ordinary label
+- **AND** inspecting the label still shows the literal template and the separate condition

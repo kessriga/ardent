@@ -72,8 +72,11 @@ trailing colon in the outline.
 The Markdown package makes its `list` type inherit `utils.check-counter`. The mixin declares two integer properties
 whose CEL formulas count direct children that supply `utils.checkbox.is-checked` and the checked subset. Each
 `markdown.checkbox` inherits `utils.checkbox` and supplies its Boolean state from its own `checked` source property. The
-list type uses the counts in its label and returns an empty label when the total is zero. Both counts and presentation
-follow normal tag resolution in project and single-file browsing.
+`markdown.list` type supplies the label template `$label [${checked-count}/${item-count}]`. Its separate `when`
+predicate tests whether the total is nonzero. An empty label falls back to the ordinary list label. This keeps the
+list's type and actions stable when a checkbox is added or removed. Property inspection exposes the raw template and its
+condition, or the CEL for a formula property. Both counts and presentation follow normal tag resolution in project and
+single-file browsing.
 
 ### Evaluate inherited formulas over direct children
 

@@ -183,3 +183,57 @@ tag-definitions:
     assert_eq!(invalid.names[&first], "item.1: api");
     Ok(())
 }
+
+#[test]
+fn conditional_templates_evaluate_only_the_selected_branch_and_require_a_boolean() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let root = root.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "yaml", "format.wasm")?;
+    let mut yaml = FormatPlugin::load(&dir, "yaml")?.ok_or("missing YAML")?;
+    let file = "sample.yaml";
+    scan(root, file, &mut yaml, "example: ready\n")?;
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+formats: {yaml: {}}
+tag-definitions:
+  badge:
+    properties: {caption: string, detail: string, flag: string, hidden: string, invalid: string}
+    computed:
+      badge.caption: {conditional-template: {when: 'node.properties.flag == "yes"', template: '$detail'}}
+      badge.detail: {template: 'Ready $name'}
+      badge.flag: {formula: '"yes"'}
+      badge.hidden: {conditional-template: {when: 'false', template: '$hidden $missing'}}
+      badge.invalid: {conditional-template: {when: '"true"', template: 'unexpected'}}
+      system.node.label: {template: '$caption'}
+tag-extensions:
+  yaml.entry: {tags: [badge]}
+"#,
+    )?;
+    let document = open_document(root, file, &mut DocumentPlugins::new(vec![yaml]), |_| {})?;
+    let index = document
+        .outline
+        .nodes
+        .iter()
+        .position(|node| node.name() == "example")
+        .ok_or("entry")?;
+    assert_eq!(document.names[&index], "Ready example");
+    assert!(
+        document.properties[&index]
+            .iter()
+            .any(|row| row.name == "hidden" && row.value.is_empty())
+    );
+    assert_eq!(document.diagnostics.len(), 1, "{:?}", document.diagnostics);
+    assert!(
+        document.diagnostics[0].contains("badge.invalid"),
+        "{:?}",
+        document.diagnostics
+    );
+    assert!(
+        document.properties[&index]
+            .iter()
+            .any(|row| row.name == "invalid" && row.value.starts_with("<error:"))
+    );
+    Ok(())
+}

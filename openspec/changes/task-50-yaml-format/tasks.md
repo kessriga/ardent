@@ -79,6 +79,9 @@
       work limits, diagnostics and the independent source and stored property editors.
 - [x] 7.3 Update the example and reader documentation and verify the fast gate and strict spec validation.
 
+- [x] 7.4 Expose the `item-count` and `checked-count` CEL formulas in property inspection and show the unexpanded label
+      template on a Markdown checklist. Verify access from the list and the tag catalog.
+
 ## Workflow follow-up
 
 - Archive the change with the implementation and update TASK-50 in the same PR after final verification.
