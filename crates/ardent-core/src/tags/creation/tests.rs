@@ -86,7 +86,7 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
     let kind = ValueType::Integer.with_setting(min, "2")?;
     format.properties.insert(
         "level".into(),
-        crate::tags::MemberDefinition::draft(kind, None, None),
+        crate::tags::MemberDefinition::draft(kind, None),
     );
     defs.resolve_formats(
         BTreeMap::from([

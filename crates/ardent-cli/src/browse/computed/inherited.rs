@@ -583,7 +583,7 @@ fn validate_result(doc: &Document, field: &Field, value: String) -> Result<Strin
             definition.value_type
         ));
     };
-    if definition.target_tag.is_some() {
+    if definition.value_type.target_tag().is_some() {
         return Err(
             "computed references with a target-tag constraint require target resolution".to_owned(),
         );

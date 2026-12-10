@@ -73,7 +73,7 @@ enum TypeWire<'a> {
 }
 
 // Serde structs also accept positional sequences. Property type descriptors require named keys.
-fn mapping<'de, D, T>(input: D) -> Result<T, D::Error>
+pub(in crate::tags) fn mapping<'de, D, T>(input: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

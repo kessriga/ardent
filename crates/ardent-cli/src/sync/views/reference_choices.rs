@@ -40,7 +40,7 @@ pub(in crate::sync) fn needs_catalog(root: &Path, tags: &TagDefinitions) -> io::
             entry.properties.values().any(|member| {
                 let definition = member.property_definition();
                 definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
-                    || definition.target_tag.is_some()
+                    || definition.value_type.target_tag().is_some()
             })
         }))
 }
@@ -163,7 +163,7 @@ impl Targets {
     }
 
     fn choices(&self, definition: &PropertyDefinition, tags: &TagDefinitions) -> Vec<FieldValue> {
-        let accepts = |path: &str| self.accepts(path, definition.target_tag.as_deref(), tags);
+        let accepts = |path: &str| self.accepts(path, definition.value_type.target_tag(), tags);
         if let Some(fixed) = &definition.allowed_values {
             return fixed
                 .iter()
@@ -277,7 +277,9 @@ impl CreationChoices {
                 else {
                     continue;
                 };
-                if definition.allowed_values.is_none() && definition.target_tag.is_none() {
+                if definition.allowed_values.is_none()
+                    && definition.value_type.target_tag().is_none()
+                {
                     continue;
                 }
                 let targets = targets.get_or_init(|| {
@@ -444,7 +446,7 @@ impl Targets {
             return Err(io::Error::other("expected a node reference"));
         };
         if !Reference::path_in_text(marker)
-            .is_some_and(|p| self.accepts(p, definition.target_tag.as_deref(), defs))
+            .is_some_and(|p| self.accepts(p, definition.value_type.target_tag(), defs))
         {
             return Err(io::Error::other(format!(
                 "{marker}: reference target is unavailable or outside its declaration"
@@ -456,6 +458,7 @@ impl Targets {
 
 #[cfg(test)]
 mod tests {
+    use ardent_core::tags::DeclaredType;
     use std::error::Error;
     use std::time::SystemTime;
 
@@ -514,8 +517,12 @@ mod tests {
             )?;
             report.files.push((file.to_owned(), None));
         }
-        let mut member = PropertyDefinition::new("Reference", false);
-        member.target_tag = Some("review".into());
+        let member = PropertyDefinition::new(
+            DeclaredType::from(ValueType::Reference)
+                .with_target_tag("review")
+                .expect("reference type"),
+            false,
+        );
         let targets = Targets::read(root, &report.files, &report.tag_definitions)?;
         assert_eq!(
             targets.choices(&member, &report.tag_definitions),
@@ -536,8 +543,12 @@ mod tests {
         assert!(validate(root, &report, &fixed, "@[b.md]").is_err());
         validate(root, &report, &member, "@[b.md]")?;
         assert!(validate(root, &report, &member, "@[c.md]").is_err());
-        let mut list = PropertyDefinition::new("List<Reference>", false);
-        list.target_tag = Some("review".into());
+        let mut list = PropertyDefinition::new(
+            DeclaredType::from(ValueType::ReferenceList)
+                .with_target_tag("review")
+                .expect("reference type"),
+            false,
+        );
         validate(root, &report, &list, r#"["@[b.md]","@[a.md]","@[b.md]"]"#)?;
         validate(root, &report, &list, "[]")?;
         assert!(validate(root, &report, &list, r#"["@[b.md]","@[c.md]"]"#).is_err());

@@ -143,8 +143,8 @@ fn apply_to_entry(
                     .insert(format!("@self.{}", target.field), value);
             }
             if matches!(member, MemberDefinition::Detailed {
-                kind: ValueType::Reference | ValueType::ReferenceList, allowed_values: Some(choices), ..
-            } if !choices.is_empty())
+                kind, allowed_values: Some(choices), ..
+            } if !choices.is_empty() && kind.kind().choice_kind() == ValueType::Reference)
             {
                 context
                     .index()

@@ -166,11 +166,6 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "Whether prototypes supply this property's value.",
             ),
             (
-                "system.property.target-tag",
-                "Tag",
-                "The tag that a reference target must have.",
-            ),
-            (
                 "system.property.allowed-values",
                 "List<Value>",
                 "The values permitted in this context.",

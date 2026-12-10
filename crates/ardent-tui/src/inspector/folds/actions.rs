@@ -364,7 +364,7 @@ fn argument(
         arg.value_type.type_name(),
         Some("system.argument.value-type"),
     );
-    value_type.3 = super::type_contents(arg.value_type, None);
+    value_type.3 = super::type_contents(arg.value_type.into(), None);
     fields.push(value_type);
     if let Some(constraint) = &arg.constraint {
         fields.push(scalar("constraint", constraint, None));

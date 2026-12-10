@@ -4,7 +4,7 @@ use std::sync::{Arc, mpsc};
 
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property, PropertyOwner};
-use ardent_core::tags::{MemberDefinition, TAG_VIEW, ValueType};
+use ardent_core::tags::{DeclaredType, MemberDefinition, ReferenceType, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
 use crossterm::event::KeyEvent;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
@@ -704,7 +704,7 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
             unreachable!("the concrete node owns the declaration")
         };
         assert_eq!(fingerprint, &load("")?.outline.nodes[1].fingerprint);
-        assert!(matches!(member, MemberDefinition::Detailed { kind: ValueType::Integer, allowed_values: Some(values), .. } if values.len() == 1));
+        assert!(matches!(member, MemberDefinition::Detailed { kind, allowed_values: Some(values), .. } if kind.kind() == ValueType::Integer && values.len() == 1));
         saved.set(true);
         let (sender, pending) = mpsc::channel();
         sender.send(Ok(None)).expect("live receiver");
@@ -1032,7 +1032,12 @@ fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_own
                 .add_property(
                     "review",
                     "next",
-                    MemberDefinition::draft(ValueType::Reference, None, Some("rust.fn".into())),
+                    MemberDefinition::draft(
+                        DeclaredType::from(ValueType::Reference)
+                            .with_target_tag("rust.fn")
+                            .expect("reference type"),
+                        None,
+                    ),
                 )
                 .map_err(io::Error::other)?;
         }
@@ -1083,10 +1088,8 @@ fn nested_tag_draft_can_target_another_formats_tag_and_final_closes_only_its_own
         &load,
         |target, _, _| {
             assert!(matches!(&target.kind, EditKind::AddProperty {
-            owner: PropertyOwner::Tag(tag), member: MemberDefinition::Detailed {
-                kind: ValueType::Reference, target_tag: Some(restriction), ..
-            }
-        } if tag == "review" && restriction == "rust.fn"));
+            owner: PropertyOwner::Tag(tag), member
+        } if tag == "review" && member.target_tag() == Some("rust.fn")));
             assert_eq!(target.field, "next");
             Err(io::Error::other("review already declares next"))
         },
@@ -1159,7 +1162,7 @@ tag-definitions:
             .tag_definitions;
         let attempts = attempts.clone();
         doc.reference_choices = crate::ReferenceChoices::new(move |definition| {
-            assert_eq!(definition.target_tag.as_deref(), Some("review"));
+            assert_eq!(definition.value_type.target_tag(), Some("review"));
             if matches!(attempts.fetch_add(1, Ordering::Relaxed), 0 | 2) {
                 return Ok(vec![FieldValue::Text("@[notes.md]".into())]);
             }
@@ -1197,6 +1200,8 @@ tag-definitions:
 
     browser.select_inspector_path(&["review.next"], &load);
     press(&mut browser, Char('p'));
+    browser.select_inspector_path(&["system.property.value-type"], &load);
+    press(&mut browser, Right);
     let declaration = screen(&browser);
     assert!(declaration.contains("target-tag: review"), "{declaration}");
     browser.select_inspector_path(&["system.property.allowed-values"], &load);
@@ -1436,7 +1441,6 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
                 Some(vec![ardent_core::tags::DeclarationValue::Text(
                     "@[notes.md]".into(),
                 )]),
-                None,
             );
             if local {
                 doc.tag_entries.insert(1, "entry".into());
@@ -1509,13 +1513,19 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
                 "false",
             ),
             (
-                "system.property.target-tag",
-                DeclarationField::PropertyTargetTag,
+                "target-tag",
+                DeclarationField::type_setting(ValueType::Reference, ReferenceType::TARGET_TAG),
                 "review".chars().map(Char).collect(),
                 "review",
             ),
         ] {
-            browser.select_inspector_path(&[row], &load);
+            if field.is_reference_target() {
+                browser.select_inspector_path(&["system.property.value-type"], &load);
+                press(&mut browser, Right);
+                browser.select_inspector_path(&["system.property.value-type", row], &load);
+            } else {
+                browser.select_inspector_path(&[row], &load);
+            }
             press(&mut browser, Char('e'));
             assert!(browser.typing());
             for input in inputs {
@@ -1562,7 +1572,7 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
             .cloned()
             .map(DeclarationValue::Text)
             .collect();
-        let member = MemberDefinition::draft(ValueType::String, Some(choices), None);
+        let member = MemberDefinition::draft(ValueType::String, Some(choices));
         doc.tag_definitions
             .add_property("review", "state", member.clone())
             .map_err(io::Error::other)?;

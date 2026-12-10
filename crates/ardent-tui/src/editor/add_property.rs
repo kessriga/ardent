@@ -5,7 +5,7 @@ mod catalog;
 use ardent_core::config::{self, PropertyEditor};
 use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::PropertyChoice;
-use ardent_core::tags::{DeclarationValue, MemberDefinition, TAG_VIEW, ValueType};
+use ardent_core::tags::{DeclarationValue, DeclaredType, MemberDefinition, TAG_VIEW, ValueType};
 use crossterm::event::{KeyCode, KeyEvent};
 use std::{collections::BTreeMap, io, sync::mpsc};
 
@@ -363,7 +363,6 @@ impl Draft {
             return Ok(true);
         };
         let current = self.text.as_str();
-        let mut target_tag = None;
         match form.field {
             Field::Name => {
                 let choices = self
@@ -451,21 +450,18 @@ impl Draft {
                 form.options.push(DeclarationValue::try_from(value)?);
             }
             _ => {
+                let mut kind = DeclaredType::from(form.kind.ok_or("Choose a value type.")?);
                 if form.field == Field::TargetTag {
                     if current.trim().is_empty() {
                         return Err("Enter a target tag ID.".into());
                     }
-                    target_tag = Some(current.to_owned());
+                    kind = kind.with_target_tag(current)?;
                 }
                 let options = (form.field == Field::Option).then(|| form.options.clone());
                 let EditKind::AddProperty { member, .. } = &mut self.target.kind else {
                     return Ok(false);
                 };
-                *member = MemberDefinition::draft(
-                    form.kind.ok_or("Choose a value type.")?,
-                    options,
-                    target_tag,
-                );
+                *member = MemberDefinition::draft(kind, options);
                 return Ok(true);
             }
         }

@@ -74,10 +74,18 @@ impl Edit<'_> {
     pub fn member(&self, member: &mut Value) -> io::Result<()> {
         let parsed: MemberDefinition = serde_json::from_value(member.clone())?;
         if let Some(map) = member.as_object_mut() {
-            if let Some(value) = map.get_mut("target-tag")
-                && !self.scalar(value)
-            {
+            if parsed.target_tag() == Some(self.old) {
+                let kind = parsed
+                    .declared_type()
+                    .with_target_tag(self.new.unwrap_or_default())
+                    .map_err(io::Error::other)?;
+                let key = if map.contains_key("type") {
+                    "type"
+                } else {
+                    "value-type"
+                };
                 map.remove("target-tag");
+                map.insert(key.into(), serde_json::to_value(kind)?);
             }
             if let Some(kind) = parsed.property_definition().kind()
                 && let Some(values) = map.get_mut("allowed-values").and_then(Value::as_array_mut)

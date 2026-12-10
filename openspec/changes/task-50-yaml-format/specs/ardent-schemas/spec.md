@@ -20,3 +20,17 @@ Stored `set-content`, `edit-contents` and `set-contents` restrictions SHALL disa
 
 - **WHEN** a node has a stored `disabled-actions` entry for a retired content verb
 - **THEN** discovery omits the content property edit and direct execution rejects it for that node
+
+## ADDED Requirements
+
+### Requirement: Store the target tag on a reference type
+
+A reference restriction SHALL be stored on the reference type descriptor. It SHALL apply to each item of a list of
+references. An unrestricted reference or list MAY use its existing type name.
+
+#### Scenario: Round-trip a restricted reference
+
+- **WHEN** the reader saves a reference type with the target tag `review`
+- **THEN** the property stores `value-type: {reference: {target-tag: review}}`
+- **AND** a list stores `value-type: {list: {reference: {target-tag: review}}}`
+- **AND** previously saved declarations with `target-tag` alongside `value-type` retain the same restriction when read

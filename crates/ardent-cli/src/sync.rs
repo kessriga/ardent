@@ -14,7 +14,7 @@ use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::structure::{self, Stamp, Structure};
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{ReferenceType, TagDefinitions};
 use ardent_core::view::Reference;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
@@ -460,11 +460,17 @@ fn run_with_lock(
                         | EditKind::DeleteProperty { .. }
                         | EditKind::AddProperty { .. }
                         | EditKind::Declaration {
-                            field: DeclarationField::PropertyTargetTag,
+                            field: DeclarationField::ValueTypeSetting {
+                                setting: ReferenceType::TARGET_TAG,
+                                ..
+                            },
                             ..
                         }
                         | EditKind::LocalDeclaration {
-                            field: DeclarationField::PropertyTargetTag,
+                            field: DeclarationField::ValueTypeSetting {
+                                setting: ReferenceType::TARGET_TAG,
+                                ..
+                            },
                             ..
                         }
                 ) =>

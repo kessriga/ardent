@@ -47,7 +47,7 @@ fn check_position(document: &Document, node: usize, expected: i64) {
             .declared_property_definition("utils.li.index")
             .expect("index declaration")
             .value_type,
-        PropertyType::Typed(ValueType::Integer)
+        PropertyType::from(ValueType::Integer)
     );
     let (&(_, position), _) = document
         .declarations

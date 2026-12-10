@@ -494,7 +494,7 @@ Here `review-note` survives reopening with no value. The declarations and values
 it after a rename or move. If the node disappears, its orphaned entry retains both for recovery.
 
 Use `allowed-values` for fixed choices on either owner. A declaration such as
-`reviewer: {value-type: reference, target-tag: review}` offers references to nodes with the effective tag `review`,
+`reviewer: {value-type: {reference: {target-tag: review}}}` offers references to nodes with the effective tag `review`,
 including nodes that inherit it through another tag. In a property value or picker, a reference such as
 `@[list.md#list.1/item.1]` appears as `item.1` in pink. An orphaned reference appears as `×item.1`. Move the cursor onto
 the row or picker choice to see the full stored address.
@@ -508,10 +508,10 @@ Normal mode and keeps the text you typed. When declaring a property, its name an
 mode. Renaming a choice updates its uses. If a removed choice is still in use, the editor shows the count and asks you
 to choose its replacement. Removing the last choice allows any value of the declared type. Number choices treat `1` and
 `1.0` as the same value. If an older declaration contains both, you can remove one occurrence and keep the saved uses.
-Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction would
-exclude a saved value, Ardent reports the conflict and preserves the declaration. When you save fixed Reference choices,
-each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails to scan,
-fix it and retry the restriction change.
+For a Reference or List of Reference, unfold `value-type` and edit `target-tag`. Enter a tag ID to restrict each
+reference or clear it to allow any target. If a new restriction would exclude a saved value, Ardent reports the conflict
+and preserves the declaration. When you save fixed Reference choices, each target must exist and satisfy the target-tag
+setting, including choices you kept. If a target file fails to scan, fix it and retry the restriction change.
 
 To set an Integer range, press `p` on the property, unfold `value-type` with `l`, and press `e` on `min` or `max`. Both
 endpoints are optional and inclusive. On a List of Integer, the same range applies to every item. Press `x` on a bound

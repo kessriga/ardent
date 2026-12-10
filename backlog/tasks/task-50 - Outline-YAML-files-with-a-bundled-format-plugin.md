@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 09:38'
+updated_date: '2026-12-10 11:08'
 labels: []
 dependencies:
   - TASK-51
@@ -134,6 +134,9 @@ including empty values.
 
 Show the unexpanded label template on the selected property row in the modal and inline inspector. Keep the resolved
 label on the outline and when the property cursor moves away.
+
+Move the optional target tag onto the Reference value type for scalar and list properties, preserve existing
+declarations, and verify editing, target selection and validation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -198,4 +201,8 @@ allowed-values row. Removed system.property.when from the built-in declarations.
 Selecting label in the inspector shows its effective template. In both the shift-log terminal regression and a
 standalone Markdown browser session, moving away restored the resolved value and pressing p still opened the template
 details.
+
+Reference and List<Reference> expose target-tag under value-type. The inspector omits it from String and Integer
+declarations. Both project and node-local declarations read the earlier sibling spelling. The system-tag migration
+preserved a detached entry and its comment, and a second run changed zero files.
 <!-- SECTION:NOTES:END -->

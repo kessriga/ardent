@@ -36,8 +36,7 @@ impl Descriptions {
             .cloned();
         MemberDefinition::Detailed {
             inherit_value: true,
-            target_tag: None,
-            kind,
+            kind: kind.into(),
             inline: member.inline,
             required: self
                 .required

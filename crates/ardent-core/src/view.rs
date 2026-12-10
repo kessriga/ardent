@@ -761,7 +761,6 @@ mod tests {
                         .map(|p| DeclarationValue::Text(format!("@[{p}]")))
                         .collect(),
                 ),
-                None,
             )
         };
         entry

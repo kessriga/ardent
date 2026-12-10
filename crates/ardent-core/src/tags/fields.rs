@@ -73,15 +73,11 @@ impl TagDefinitions {
                     if member.settings().0.choice_kind() != ValueType::Reference {
                         return None;
                     }
-                    let target = match member {
-                        MemberDefinition::Detailed { target_tag, .. } => target_tag.as_deref(),
-                        _ => None,
-                    };
                     Some((
                         owner.as_str(),
                         key.as_str(),
                         Reference::path_in_text(marker)?,
-                        target,
+                        member.target_tag(),
                     ))
                 })
             })

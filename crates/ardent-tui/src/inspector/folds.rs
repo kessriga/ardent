@@ -52,7 +52,7 @@ pub(crate) enum Contents {
     Fields(Vec<Field>),
     InheritedActions(String),
     Definition(String, DeclarationField),
-    ValueType(tags::ValueType, Option<String>),
+    ValueType(tags::DeclaredType, Option<String>),
     PropertyName(String),
     FixedChoices(String, tags::ValueType, Vec<String>),
     TagField(String, tags::ValueType),
@@ -200,11 +200,13 @@ impl Row<'_> {
         match &self.contents {
             Contents::Tag(id) | Contents::AllowedType(id, _) => Some(id),
             Contents::TagField(_, tags::ValueType::Tag)
-            | Contents::Definition(_, DeclarationField::PropertyTargetTag)
-                if !self.property.value.is_empty() =>
-            {
-                Some(&self.property.value)
-            }
+            | Contents::Definition(
+                _,
+                DeclarationField::ValueTypeSetting {
+                    setting: tags::ReferenceType::TARGET_TAG,
+                    ..
+                },
+            ) if !self.property.value.is_empty() => Some(&self.property.value),
             Contents::ChildDefault(_, _, field) if field.kind == tags::ValueType::Tag => {
                 field.value.as_deref()
             }
@@ -1034,7 +1036,7 @@ impl<'a> Projection<'a, '_> {
                     let contents = owner.as_ref().map_or(Contents::Scalar, |key| {
                         Contents::Definition(
                             key.clone(),
-                            DeclarationField::type_setting(*kind, setting),
+                            DeclarationField::type_setting(kind.kind(), setting),
                         )
                     });
                     (
@@ -1111,7 +1113,7 @@ fn property(name: &str, value: String) -> Property {
     }
 }
 
-fn type_contents(kind: tags::ValueType, owner: Option<&str>) -> Contents {
+fn type_contents(kind: tags::DeclaredType, owner: Option<&str>) -> Contents {
     if kind.setting_fields().is_empty() {
         Contents::Scalar
     } else {
@@ -1157,12 +1159,6 @@ pub(super) fn property_fields(
             Some(definition.required.to_string()),
         ),
         (
-            "system.property.target-tag",
-            definition.target_tag.or_else(|| {
-                (editable && kind == Some(tags::ValueType::Reference)).then(String::new)
-            }),
-        ),
-        (
             "system.property.allowed-values",
             Some(match allowed.as_deref() {
                 None | Some([]) => "[]".into(),
@@ -1201,9 +1197,9 @@ pub(super) fn property_fields(
                 allowed.clone().unwrap_or_default(),
             )
         } else if key == "system.property.value-type"
-            && let Some(declared) = declared
+            && let Some(kind) = definition.value_type.declared()
         {
-            type_contents(declared, editable.then_some(owner))
+            type_contents(kind.clone(), editable.then_some(owner))
         } else {
             metadata_contents(&field, Some(key), owner)
         };
@@ -1228,9 +1224,6 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
         }
         Some("system.property.required") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyRequired)
-        }
-        Some("system.property.target-tag") => {
-            Contents::Definition(owner.into(), DeclarationField::PropertyTargetTag)
         }
         Some("system.root.description") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDescription)

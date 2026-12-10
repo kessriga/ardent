@@ -214,11 +214,8 @@ tag-extensions:
         None,
     );
     assert_fields(&fields);
-    for key in [
-        "system.property.formula",
-        "system.property.template",
-        "system.property.target-tag",
-    ] {
+    assert!(fields.iter().all(|field| field.1.name != "target-tag"));
+    for key in ["system.property.formula", "system.property.template"] {
         assert!(
             fields
                 .iter()

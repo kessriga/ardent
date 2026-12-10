@@ -883,7 +883,6 @@ mod tests {
                 PropertyDefinition {
                     value_type: "String".into(),
                     inherit_value: true,
-                    target_tag: None,
                     required: false,
                     inline: true,
                     show_when_empty: None,

@@ -329,10 +329,11 @@ impl ViewEntry {
         }
         for member in self.properties.values() {
             if let MemberDefinition::Detailed {
-                kind: ValueType::Reference | ValueType::ReferenceList,
+                kind,
                 allowed_values: Some(choices),
                 ..
             } = member
+                && kind.kind().choice_kind() == ValueType::Reference
             {
                 for choice in choices {
                     if let DeclarationValue::Text(text) = choice {
@@ -423,10 +424,11 @@ impl ViewEntry {
         }
         for member in self.properties.values_mut() {
             if let MemberDefinition::Detailed {
-                kind: ValueType::Reference | ValueType::ReferenceList,
+                kind,
                 allowed_values: Some(choices),
                 ..
             } = member
+                && kind.kind().choice_kind() == ValueType::Reference
             {
                 for choice in choices {
                     if let DeclarationValue::Text(text) = choice {

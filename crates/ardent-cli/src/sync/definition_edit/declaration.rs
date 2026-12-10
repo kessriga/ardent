@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, io};
 
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditTarget};
-use ardent_core::tags::ValueType;
+use ardent_core::tags::DeclaredType;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
 
@@ -87,8 +87,20 @@ pub(super) fn edit(
     if matches!(field, DeclarationField::ValueTypeSetting { .. }) {
         let kind = definitions
             .project_property_source(&target.field)
-            .and_then(|(_, member)| member.property_definition().kind())
+            .map(|(_, member)| member.declared_type())
             .ok_or_else(stale)?;
+        if let Some(legacy) = fields.get("target-tag") {
+            config_edit::detach_aliases(doc, &mapping, "target-tag", || Ok(legacy.clone()))
+                .map_err(io::Error::other)?;
+            mapping.remove("target-tag");
+            if mapping
+                .merged(&doc.build_anchor_registry())
+                .map_err(io::Error::other)?
+                .contains_key("target-tag")
+            {
+                mapping.set("target-tag", ScalarValue::null());
+            }
+        }
         return set_value_type(doc, &mapping, &resolved, kind);
     }
     let key = if field == DeclarationField::PropertyInline && fields.contains_key("visible") {
@@ -111,7 +123,6 @@ pub(super) fn edit(
         DeclarationField::PropertyDescription
         | DeclarationField::TagDescription
         | DeclarationField::TagColor
-        | DeclarationField::PropertyTargetTag
             if updated.local.is_none() =>
         {
             mapping.remove(key);
@@ -134,7 +145,7 @@ fn set_value_type(
     doc: &Document,
     mapping: &Mapping,
     original: &YamlValue,
-    kind: ValueType,
+    kind: DeclaredType,
 ) -> io::Result<()> {
     let fields = original.as_mapping().ok_or_else(stale)?;
     let key = if fields.contains_key("type") {

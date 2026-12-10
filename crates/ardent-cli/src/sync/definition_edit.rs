@@ -61,14 +61,14 @@ pub(super) fn commit(
     {
         views::reference_choices::validate(root, report, &definition, value)?;
     }
-    let type_setting = matches!(
+    let integer_setting = matches!(
         target.kind.writer(),
         EditKind::Declaration {
-            field: DeclarationField::ValueTypeSetting { .. },
+            field: field @ DeclarationField::ValueTypeSetting { .. },
             ..
-        }
+        } if !field.is_reference_target()
     );
-    let catalog = if edited != original && !type_setting {
+    let catalog = if edited != original && !integer_setting {
         views::reference_choices::declaration::validate(
             root,
             report,
@@ -86,7 +86,7 @@ pub(super) fn commit(
                 "The edit closed.",
             ));
         }
-        if type_setting && edited != original {
+        if integer_setting && edited != original {
             views::reference_choices::declaration::validate(
                 root,
                 report,

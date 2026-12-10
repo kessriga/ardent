@@ -75,13 +75,6 @@ impl TagDefinitions {
             for members in declared {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
-                    if definition.target_tag.is_some()
-                        && member.settings().0.choice_kind() != super::ValueType::Reference
-                    {
-                        return Err(format!(
-                            "{owner}.{name}: target-tag requires a reference property"
-                        ));
-                    }
                     let kind = member.settings().0.choice_kind();
                     if let Some(choices) = definition.allowed_values
                         && let Some(value) =

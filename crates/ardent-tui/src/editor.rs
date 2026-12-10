@@ -712,9 +712,7 @@ impl Page {
                         };
                         ""
                     }
-                    DeclarationField::TagColor
-                    | DeclarationField::PropertyTargetTag
-                    | DeclarationField::ValueTypeSetting { .. } => "",
+                    DeclarationField::TagColor | DeclarationField::ValueTypeSetting { .. } => "",
                     _ => return Ok(None),
                 }
             }
@@ -844,6 +842,7 @@ impl Page {
         let doc = &self.document;
         if let EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } =
             target.kind
+            && !field.is_reference_target()
             && let DeclarationField::ValueTypeSetting { setting, .. } = field
         {
             return doc.edit_value_choices(setting.value_type, None, false, &target.original);

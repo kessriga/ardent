@@ -51,10 +51,7 @@ pub(in crate::sync) fn validate(
     let EditKind::Declaration { field, .. } = *target.kind.writer() else {
         return Ok(None);
     };
-    if !matches!(
-        field,
-        PropertyRequired | PropertyTargetTag | ValueTypeSetting { .. }
-    ) {
+    if !matches!(field, PropertyRequired | ValueTypeSetting { .. }) {
         return Ok(None);
     }
     let key = target.field.as_str();
@@ -63,7 +60,7 @@ pub(in crate::sync) fn validate(
         .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;
     let property = member.property_definition();
     if field == PropertyRequired && !property.required
-        || field == PropertyTargetTag && property.target_tag.is_none()
+        || field.is_reference_target() && property.value_type.target_tag().is_none()
     {
         return Ok(None);
     }
@@ -178,7 +175,7 @@ impl Targets {
         .ok_or_else(|| io::Error::other(format!("{owner}: expected a node reference")))?;
         if !self.0.contains_key(path) {
             let file = actions::source_file(path);
-            if property.target_tag.is_some()
+            if property.value_type.target_tag().is_some()
                 && let Ok(i) = report.files.binary_search_by(|(name, _)| name.cmp(&file))
                 && let Some(error) = &report.files[i].1
             {
@@ -190,7 +187,7 @@ impl Targets {
         }
         if self.accepts(
             path,
-            property.target_tag.as_deref(),
+            property.value_type.target_tag(),
             &report.tag_definitions,
         ) {
             return Ok(());
@@ -222,6 +219,7 @@ mod tests {
     use super::super::Target;
     use super::*;
     use ardent_core::config::Config;
+    use ardent_core::tags::DeclaredType;
 
     #[test]
     fn a_target_tag_edit_checks_each_saved_list_item_but_keeps_an_existing_orphan()
@@ -252,8 +250,12 @@ mod tests {
             ]
             .into(),
         );
-        let mut list = PropertyDefinition::new("List<Reference>", false);
-        list.target_tag = Some("review".into());
+        let mut list = PropertyDefinition::new(
+            DeclaredType::from(ValueType::ReferenceList)
+                .with_target_tag("review")
+                .expect("reference type"),
+            false,
+        );
         let saved =
             |paths: &[&str]| FieldValue::Texts(paths.iter().map(|p| format!("@[{p}]")).collect());
         targets.validate_saved_value(

@@ -1024,7 +1024,6 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         Some(PropertyDefinition {
             value_type: "Integer".into(),
             inherit_value: true,
-            target_tag: None,
             required: false,
             inline: true,
             show_when_empty: None,
@@ -1852,7 +1851,7 @@ fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<
         (ValueType::Boolean, "false"),
         (ValueType::Reference, "@[notes.md]"),
     ] {
-        let declaration = MemberDefinition::draft(kind, Some(vec![]), None);
+        let declaration = MemberDefinition::draft(kind, Some(vec![]));
         assert!(declaration.property_definition().parse(input).is_some());
         assert_eq!(
             declaration.keeps_reference_markers_literal(),

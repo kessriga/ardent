@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
 use crate::actions::ArgumentEditor;
-use crate::tags::{MemberDefinition, TypeSetting, ValueType};
+use crate::tags::{MemberDefinition, ReferenceType, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -28,7 +28,6 @@ pub enum DeclarationField {
     PropertyInline,
     PropertyInheritValue,
     PropertyRequired,
-    PropertyTargetTag,
     PropertyShowWhenEmpty,
     PropertyDescription,
     TagDescription,
@@ -44,13 +43,22 @@ impl DeclarationField {
         }
     }
 
+    pub fn is_reference_target(self) -> bool {
+        matches!(
+            self,
+            Self::ValueTypeSetting {
+                setting: ReferenceType::TARGET_TAG,
+                ..
+            }
+        )
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ValueTypeSetting { setting, .. } => setting.name,
             Self::PropertyInline => "inline",
             Self::PropertyInheritValue => "inherit-value",
             Self::PropertyRequired => "required",
-            Self::PropertyTargetTag => "target-tag",
             Self::PropertyDescription | Self::TagDescription => "description",
             Self::TagColor => "color",
             Self::PropertyShowWhenEmpty | Self::TagShowWhenEmpty => "show-when-empty",
@@ -70,7 +78,6 @@ impl DeclarationField {
                 | Self::PropertyInline
                 | Self::PropertyInheritValue
                 | Self::PropertyRequired
-                | Self::PropertyTargetTag
                 | Self::PropertyShowWhenEmpty
                 | Self::PropertyDescription
         )

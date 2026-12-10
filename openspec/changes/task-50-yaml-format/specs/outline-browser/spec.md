@@ -311,6 +311,13 @@ item SHALL fall back to its item label and identify the failed property in the i
 - **WHEN** a reader inspects a property that has neither a formula nor a template
 - **THEN** all declared rows appear, including empty `formula`, `template` and unset constraint rows
 
+#### Scenario: Inspect a reference target restriction
+
+- **WHEN** a reader unfolds `value-type` on a Reference or List of Reference property
+- **THEN** the type shows its optional `target-tag` setting and an editable declaration permits changing or clearing it
+- **WHEN** the reader inspects a String property such as `label`
+- **THEN** its declaration has no `target-tag` field
+
 #### Scenario: Inspect how a property gets its value
 
 - **WHEN** the reader moves the property cursor onto `label` in a Markdown checklist's properties

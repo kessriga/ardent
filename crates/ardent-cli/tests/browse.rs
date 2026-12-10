@@ -2683,11 +2683,16 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             "value-type: Integer",
             "inline: true",
         ],
-        &[],
+        &["target-tag:"],
     )?;
     session.keys(b"\x1b")?;
-    session.wait_for("> ⚬ review.priority: 1")?;
-    session.keys(b"e\x1b[F\x7f2\r")?;
+    session.wait_screen(
+        &["item.2 properties", "> ⚬ review.priority: 1"],
+        &["⁘review.priority properties"],
+    )?;
+    session.keys(b"e")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x1b[F\x7f2\r")?;
     session.wait_until("save the new review priority", |_| {
         fs::read_to_string(&tags).is_ok_and(|text| {
             text.contains("issue.priority: 3") && text.contains("review.priority: 2")

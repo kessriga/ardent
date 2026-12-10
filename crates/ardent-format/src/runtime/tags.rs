@@ -1124,8 +1124,7 @@ mod tests {
             schema["rust.vis-item"].properties["visibility"],
             MemberDefinition::Detailed {
                 inherit_value: true,
-                target_tag: None,
-                kind: CoreType::String,
+                kind: CoreType::String.into(),
                 inline: true,
                 show_when_empty: None,
                 description: Some("The visibility modifier written on the declaration.".into()),
