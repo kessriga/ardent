@@ -11,7 +11,7 @@ use std::sync::{Arc, mpsc};
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
-use ardent_format::MAX_SOURCE_BYTES;
+use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use ardent_tui::{BrowserUpdate, Document};
 
 use crate::sync;
@@ -22,6 +22,7 @@ mod computed_tests;
 mod details;
 mod properties;
 mod refresh;
+pub(crate) mod single;
 mod source_edits;
 mod tag_catalog;
 mod theme;
@@ -35,7 +36,7 @@ use theme::ThemeWatcher;
 pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     ardent_tui::require_terminal()?;
     let root = sync::find_root(working_dir).map_err(|err| io::Error::other(err.to_string()))?;
-    let (themes, palette) = ThemeWatcher::start(&root)?;
+    let (themes, palette) = ThemeWatcher::start(Some(&root))?;
     let project = sync::Project::new(root.clone());
     let mut refresh = Refresh::start(project.clone())?;
     let mut invalid_selector = false;
@@ -222,7 +223,7 @@ fn load(
     observed: impl FnOnce(Preview),
 ) -> io::Result<Document> {
     let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
-    let mut structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
+    let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
         .map_err(io::Error::other)?;
     if !structure.outline.matches_source_path(path) {
         return Err(io::Error::other(
@@ -257,22 +258,50 @@ fn load(
         path,
         Revision::from_source(&metadata, hash),
     ));
+    let revision = plugins
+        .positions
+        .revision(path, structure.action_revision());
+    assemble(Some(root), path, bytes, structure, plugins, revision)
+}
+
+pub(super) fn single_document(
+    path: &str,
+    bytes: Vec<u8>,
+    structure: Structure,
+    plugin: FormatPlugin,
+    revision: String,
+) -> io::Result<Document> {
+    let mut plugins = DocumentPlugins::new(vec![plugin]);
+    assemble(None, path, bytes, structure, &mut plugins, revision)
+}
+
+fn assemble(
+    project: Option<&Path>,
+    path: &str,
+    bytes: Vec<u8>,
+    mut structure: Structure,
+    plugins: &mut DocumentPlugins,
+    action_revision: String,
+) -> io::Result<Document> {
+    let ardent_dir = project.map(|root| root.join(ARDENT_DIR));
     let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
     let (tag_definitions, metadata_error) =
         match plugins.document_tags(&structure.stamp, &structure.outline) {
             Ok(definitions) => (definitions, None),
             Err(error) => (plugins.tag_definitions.clone(), Some(error.to_string())),
         };
-    let source_count = structure.outline.nodes.len();
-    sync::views::children::document(
-        &root.join(ARDENT_DIR),
-        path,
-        &mut structure.outline,
-        &tag_definitions,
-        &plugins.conflicting_tag_nodes,
-    )?;
-    if source_count != structure.outline.nodes.len() {
-        details.remap(&structure.outline);
+    if let Some(dir) = &ardent_dir {
+        let source_count = structure.outline.nodes.len();
+        sync::views::children::document(
+            dir,
+            path,
+            &mut structure.outline,
+            &tag_definitions,
+            &plugins.conflicting_tag_nodes,
+        )?;
+        if source_count != structure.outline.nodes.len() {
+            details.remap(&structure.outline);
+        }
     }
     let mut source_inputs = sync::views::SourceInputs {
         rows: details.properties.clone(),
@@ -286,17 +315,23 @@ fn load(
     details.properties = source_inputs.rows.clone();
     details.declarations = source_inputs.declarations.clone();
     let mut stored = sync::views::StoredInputs::default();
-    let mut view = sync::views::properties(
-        &mut plugins.views,
-        &root.join(ARDENT_DIR),
-        path,
-        &structure,
-        &source_inputs,
-        plugins
-            .computed
-            .matches(&structure.stamp.format)
-            .then_some(&mut stored),
-    );
+    let mut view = match &ardent_dir {
+        Some(dir) => sync::views::properties(
+            &mut plugins.views,
+            dir,
+            path,
+            &structure,
+            &source_inputs,
+            plugins
+                .computed
+                .matches(&structure.stamp.format)
+                .then_some(&mut stored),
+        ),
+        None => sync::views::ViewProperties {
+            rows: source_inputs.rows.clone(),
+            ..Default::default()
+        },
+    };
     if metadata_error.is_some() {
         view.view_declarations.clear();
         view.unset = Default::default();
@@ -319,15 +354,17 @@ fn load(
         );
     }
     view.edits.extend(presentation.edits);
-    let mut tag_rows = sync::views::tag_properties(
-        &root.join(ARDENT_DIR),
-        path,
-        &structure,
-        (&tag_definitions, &plugins.conflicting_tag_nodes),
-        &mut view.rows,
-        &mut view.edits,
-        &mut view.declarations,
-    );
+    let mut tag_rows = ardent_dir.as_ref().map_or_else(Default::default, |dir| {
+        sync::views::tag_properties(
+            dir,
+            path,
+            &structure,
+            (&tag_definitions, &plugins.conflicting_tag_nodes),
+            &mut view.rows,
+            &mut view.edits,
+            &mut view.declarations,
+        )
+    });
     presentation.diagnostics.extend(metadata_error);
     presentation.diagnostics.extend(details.edit_error.take());
     let defaults =
@@ -349,7 +386,9 @@ fn load(
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
     presentation.diagnostics.append(&mut tag_rows.diagnostics);
     let projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
-    let (reference_choices, property_uses) = property_services(root, plugins, &tag_definitions);
+    let (reference_choices, property_uses) = project
+        .map(|root| property_services(root, plugins, &tag_definitions))
+        .unwrap_or_default();
     let mut document = Document {
         source_unsets: details.unsets,
         property_uses,
@@ -358,9 +397,7 @@ fn load(
         property_catalog: None,
         orphaned_references: plugins.orphaned_references.clone(),
         node_edits: BTreeMap::new(),
-        action_revision: plugins
-            .positions
-            .revision(path, structure.action_revision()),
+        action_revision,
         hidden_empty_nodes,
         tag_definitions,
         property_definitions: projection.definitions,
@@ -388,14 +425,17 @@ fn load(
         bytes,
     };
     properties::attach_unset(&mut document, path);
-    if let Err(error) = sync::views::disabled_actions(
-        &root.join(ARDENT_DIR),
-        path,
-        &document.outline,
-        &document.tag_definitions,
-        &plugins.conflicting_tag_nodes,
-    )
-    .and_then(|disabled| {
+    let disabled = match &ardent_dir {
+        Some(dir) => sync::views::disabled_actions(
+            dir,
+            path,
+            &document.outline,
+            &document.tag_definitions,
+            &plugins.conflicting_tag_nodes,
+        ),
+        None => Ok(BTreeMap::new()),
+    };
+    if let Err(error) = disabled.and_then(|disabled| {
         plugins.source_edit_targets(
             &mut document,
             &structure.stamp,
@@ -407,6 +447,7 @@ fn load(
             .diagnostics
             .push(format!("Source property edits unavailable: {error}"));
     }
+    document.resolve_edit_actions();
     Ok(document)
 }
 

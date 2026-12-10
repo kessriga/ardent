@@ -12,7 +12,7 @@ use crate::xdg;
 
 use super::{SyncError, project_patterns};
 
-pub(super) fn compilation_dir(root: &Path, scope: CompilationCache) -> Option<PathBuf> {
+pub(crate) fn compilation_dir(root: &Path, scope: CompilationCache) -> Option<PathBuf> {
     let compiled = xdg::home("XDG_CACHE_HOME", ".cache")?.join("ardent/compiled");
     let root = root.canonicalize().ok()?;
     let directory = match scope {

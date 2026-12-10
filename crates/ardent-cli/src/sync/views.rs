@@ -474,6 +474,7 @@ impl StoredInputs {
 }
 
 /// Keep the stored entry's identity separate from the tag declaration shared by its rows.
+#[derive(Default)]
 pub(crate) struct ViewProperties {
     pub unset: unset_fields::UnsetFields,
     pub rows: Arc<NodeProperties>,

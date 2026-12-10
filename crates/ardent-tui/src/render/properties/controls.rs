@@ -10,7 +10,7 @@ pub(super) struct RowActions {
     pub list: ListControls,
     pub can_add_property: bool,
     pub can_delete_property: bool,
-    pub can_edit_action: bool,
+    pub can_edit: bool,
     pub can_view_text: bool,
 }
 
@@ -55,7 +55,7 @@ pub(super) fn draw(
         if row.can_delete_property {
             actions.push((Action::DeleteProperty, "delete property"));
         }
-        if row.can_edit_action {
+        if row.can_edit {
             actions.push((Action::Edit, "edit"));
         }
         keymap.list_hints(&actions)

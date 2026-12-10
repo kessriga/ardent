@@ -236,6 +236,9 @@ pub(super) fn confirmation(
 }
 
 fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
+    if browser.is_single_file() {
+        return document(frame, area, browser);
+    }
     if area.width < 60 {
         return match browser.focus {
             Focus::Explorer => {

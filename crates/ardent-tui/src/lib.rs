@@ -26,6 +26,8 @@ mod instance_actions;
 mod keymap;
 mod project_dialog;
 mod render;
+mod single_file;
+pub use single_file::{SingleFile, run_single_file};
 mod startup;
 mod tag_outline;
 mod terminal;
@@ -73,6 +75,8 @@ pub struct BrowserTheme {
 
 /// Project sync and theme reloads can finish independently.
 pub enum BrowserUpdate {
+    /// Open a source document in this terminal. Escape returns to the calling browser.
+    OpenSingleFile(Box<SingleFile>),
     /// Activity reported by the initial sync before the explorer receives the file list.
     StartupStatus(String),
     Files(FileList),
@@ -166,6 +170,7 @@ struct SavedSelection {
 
 struct Page {
     document: Document,
+    source_only: bool,
     tree: Tree,
     inspected_actions: instance_actions::Cache,
     cursor: Option<PropertyCursor>,
@@ -184,6 +189,7 @@ impl Page {
         let tree = Tree::new(&document.outline, &document.hidden_empty_nodes)?;
         Ok(Self {
             document,
+            source_only: false,
             tree,
             inspected_actions: Default::default(),
             cursor: None,
@@ -251,6 +257,9 @@ impl Page {
     }
 
     fn restore(&mut self, mut previous: Self) {
+        if previous.source_only {
+            self.restrict_to_source();
+        }
         self.tree.restore(
             &self.document.outline,
             &previous.tree,
@@ -397,6 +406,8 @@ enum Focus {
 }
 
 struct Browser {
+    inspect_source: Option<Arc<single_file::Inspect>>,
+    pending_file: Option<Box<SingleFile>>,
     theme: BrowserTheme,
     list: FileList,
     startup: Option<FormatWarmup>,
@@ -434,6 +445,8 @@ struct Browser {
 impl Browser {
     fn new(list: FileList) -> Self {
         Self {
+            inspect_source: None,
+            pending_file: None,
             theme: BrowserTheme::default(),
             explorer: Explorer::new(&list.files),
             list,
@@ -465,6 +478,14 @@ impl Browser {
             inspector_worker: None,
             refresh_failures: BTreeMap::new(),
             diagnostic_scroll: 0,
+        }
+    }
+
+    fn watched_path(&self) -> Option<&str> {
+        if self.reading_tag_choices() {
+            Some(TAG_CATALOG)
+        } else {
+            self.open_path()
         }
     }
 
@@ -528,6 +549,7 @@ impl Browser {
         load: &impl Fn(&str) -> io::Result<Document>,
     ) -> Vec<crossterm::event::KeyEvent> {
         match update {
+            BrowserUpdate::OpenSingleFile(file) => self.pending_file = Some(file),
             BrowserUpdate::StartupStatus(message) => {
                 if let Some(startup) = &mut self.startup {
                     startup.sync_status = Some(message);
@@ -885,6 +907,18 @@ mod tests {
             outline: Outline::build(format, file, text.as_bytes(), entries),
             bytes: text.into_bytes(),
         }
+    }
+
+    pub(super) fn add_edit_action(doc: &mut Document, node: usize, action: &str) {
+        let rows = Arc::make_mut(&mut doc.properties).entry(node).or_default();
+        let row = rows.len();
+        rows.push(Property {
+            name: "edit-action".into(),
+            value: action.into(),
+            inline: false,
+        });
+        doc.declarations
+            .insert((node, row), "system.node.edit-action".into());
     }
 
     pub(super) fn editing_document(value: &str) -> io::Result<Document> {

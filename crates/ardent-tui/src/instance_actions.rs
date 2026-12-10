@@ -5,12 +5,10 @@ mod projection_tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 
-use ardent_core::actions::{
-    ActionParameter, ArgumentEditor, AvailableActions, InspectedActions, SourceActions,
-};
+use ardent_core::actions::{ActionParameter, ArgumentEditor, AvailableActions, InspectedActions};
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
 use crate::{Browser, Document, Page, PropertyList, Screen};
@@ -401,18 +399,16 @@ impl Discovery {
     fn start(
         page: &Page,
         node: usize,
-        host: Arc<Mutex<dyn SourceActions + Send>>,
+        inspect: impl FnOnce(&str, &str, &dyn Fn() -> bool) -> io::Result<InspectedActions>
+        + Send
+        + 'static,
     ) -> io::Result<Self> {
         let path = page.document.outline.nodes[node].path.clone();
         let revision = page.document.action_revision.clone();
         let lifetime = Arc::downgrade(&page.inspected_actions.lifetime);
         let result = thread::Builder::new()
             .name("inspect-actions".into())
-            .spawn(move || {
-                host.lock()
-                    .map_err(|_| io::Error::other("Source actions unavailable"))?
-                    .inspect_actions(&path, &revision, &|| lifetime.strong_count() > 0)
-            })?;
+            .spawn(move || inspect(&path, &revision, &|| lifetime.strong_count() > 0))?;
         Ok(Self {
             node,
             page: Arc::downgrade(&page.inspected_actions.lifetime),
@@ -435,7 +431,18 @@ impl Discovery {
         page.inspected_actions.previous.remove(&path);
         match result {
             Ok(available) => {
-                let actions = describe_instance(&page.document, self.node, available);
+                let mut actions = describe_instance(&page.document, self.node, available);
+                if page.source_only {
+                    actions.retain_mut(|action| {
+                        action.can_change_enabled = false;
+                        action.declaration.as_ref().is_some_and(|grant| {
+                            matches!(
+                                grant.verb,
+                                ActionVerb::SetProperty | ActionVerb::SetContents
+                            )
+                        })
+                    });
+                }
                 page.inspected_actions.entries.insert(path, actions);
             }
             Err(error) => {
@@ -480,7 +487,20 @@ impl Browser {
             return false;
         };
         let path = &page.document.outline.nodes[node].path;
-        let Some(host) = self.actions.clone() else {
+        let worker = if let Some(inspect) = self.inspect_source.clone() {
+            Discovery::start(page, node, move |path, revision, _| {
+                Ok(InspectedActions {
+                    supported: inspect(path, revision)?,
+                    disabled: BTreeMap::new(),
+                })
+            })
+        } else if let Some(host) = self.actions.clone() {
+            Discovery::start(page, node, move |path, revision, active| {
+                host.lock()
+                    .map_err(|_| io::Error::other("Source actions unavailable"))?
+                    .inspect_actions(path, revision, active)
+            })
+        } else {
             page.inspected_actions.previous.remove(path);
             let snapshot = InspectedActions {
                 supported: AvailableActions::default(),
@@ -491,7 +511,7 @@ impl Browser {
             page.restore_instance_action_cursor();
             return true;
         };
-        match Discovery::start(page, node, host) {
+        match worker {
             Ok(worker) => {
                 self.inspector_worker = Some(worker);
                 false

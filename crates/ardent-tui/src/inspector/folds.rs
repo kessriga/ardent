@@ -278,6 +278,22 @@ impl Row<'_> {
         doc.edits.get(&self.node_property?)
     }
 
+    pub(crate) fn writable_target<'p>(&self, page: &'p Page) -> Option<Cow<'p, EditTarget>> {
+        if page.source_only {
+            return self.edit_target(&page.document).map(Cow::Borrowed);
+        }
+        if self
+            .action_enabled_node()
+            .is_some_and(|path| !page.action_restriction_ready(path))
+        {
+            return None;
+        }
+        self.action_enabled_target(&page.document)
+            .or_else(|| self.declaration_edit_target(&page.document, page.tree.selected))
+            .map(Cow::Owned)
+            .or_else(|| self.edit_target(&page.document).map(Cow::Borrowed))
+    }
+
     pub(crate) fn action_enabled_node(&self) -> Option<&str> {
         match &self.contents {
             Contents::ActionEnabled { node_path, .. } => Some(node_path),
@@ -718,7 +734,8 @@ impl Page {
     }
 
     pub(crate) fn inline_owned_property(&self, cursor: &PropertyCursor) -> Option<&str> {
-        if cursor.list != PropertyList::Inline || !cursor.inspections.is_empty() {
+        if self.source_only || cursor.list != PropertyList::Inline || !cursor.inspections.is_empty()
+        {
             return None;
         }
         let position = self.selected_node_property(cursor)?;
@@ -730,6 +747,9 @@ impl Page {
     }
 
     pub(crate) fn delete_property_target(&self, cursor: &PropertyCursor) -> Option<EditTarget> {
+        if self.source_only {
+            return None;
+        }
         let target = |key: &str| {
             self.document.member_edit_target(
                 key,

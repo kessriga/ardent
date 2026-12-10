@@ -162,6 +162,23 @@ ignore rules, and it skips a subdirectory that holds its own `.ardent/` as a sep
 error, `ardent sync` reports the file with the line and column of the error, keeps the structure from its last scan, and
 exits with status 1.
 
+### Browse one file
+
+Run `ardent browse notes.rs` to open a single file, including an ignored file inside a project. Ardent matches the file
+name against user-installed format plugins. It reports the matching names if several plugins claim the file. Project
+pins and tracking rules apply when browsing the project.
+
+Select a node to preview its source. Press `p` to inspect its properties and available source actions, or `e` to use its
+effective edit action. When another view opens a file, Esc closes the file and returns to that view. Shortcut hints keep
+their setting when you return. Saving writes to the opened file and checks that the file still matches the revision you
+inspected. Single-file browsing creates no project or stored annotations.
+
+If another editor saves the file during publication, Ardent reports a conflict. If a further save prevents a clean
+restore, the message gives the directory containing the displaced version. Compare it with the current file before
+retrying your edit. If Ardent stops during replacement, look for a `.ardent-*` staging directory beside the source file.
+On Unix, single-file edits require a filesystem that supports atomic exchange of two file names. On Windows, Ardent
+checks that the file’s named streams total at most 64 MiB before saving.
+
 ### Browse a project
 
 Run `ardent` in an interactive terminal anywhere inside the project to open the browser. You can also run

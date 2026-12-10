@@ -52,12 +52,14 @@ enum Command {
     Sync,
     /// Replace installed release plugins with the copies bundled with this executable
     Update,
-    /// Browse tracked files, their outlines, and source text in a terminal
-    Browse,
+    /// Browse the project, or open a single source file directly
+    Browse { file: Option<PathBuf> },
 }
 
 fn main() -> ExitCode {
-    let command = Cli::parse().command.unwrap_or(Command::Browse);
+    let command = Cli::parse()
+        .command
+        .unwrap_or(Command::Browse { file: None });
     let working_dir = match env::current_dir() {
         Ok(dir) => dir,
         Err(err) => return fail(format_args!("cannot read the working directory: {err}")),
@@ -94,7 +96,13 @@ fn main() -> ExitCode {
                 .map_err(|error| error.to_string()),
         ),
         Command::Sync => sync(working_dir),
-        Command::Browse => match browse::run(&working_dir) {
+        Command::Browse { file: Some(file) } => {
+            match browse::single::run(&working_dir.join(file)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => fail(err),
+            }
+        }
+        Command::Browse { file: None } => match browse::run(&working_dir) {
             Ok(status) => status,
             Err(err) => fail(err),
         },

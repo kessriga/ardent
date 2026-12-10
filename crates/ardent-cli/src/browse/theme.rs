@@ -27,7 +27,7 @@ pub(super) struct Appearance {
 }
 
 impl ThemeWatcher {
-    pub fn start(root: &Path) -> io::Result<(Self, BrowserTheme)> {
+    pub fn start(root: Option<&Path>) -> io::Result<(Self, BrowserTheme)> {
         let user_dir = crate::xdg::config_dir();
         let mut selectors = Selectors::new(root, user_dir.as_deref());
         let mut poll = move || {

@@ -149,7 +149,7 @@ impl Page {
     }
 
     pub(crate) fn can_add_property(&self, cursor: &PropertyCursor) -> bool {
-        self.declaration_target(cursor).is_ok()
+        !self.source_only && self.declaration_target(cursor).is_ok()
     }
 
     pub(crate) fn select_added_declaration(&mut self, target: &EditTarget) {
@@ -254,6 +254,9 @@ impl Page {
 
 impl Browser {
     pub(crate) fn start_add_property(&mut self) {
+        if self.is_single_file() {
+            return;
+        }
         if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) {
             page.start_declaration(self.property_editor);
         }

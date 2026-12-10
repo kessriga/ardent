@@ -13,6 +13,7 @@ use ardent_core::actions::{
 use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
+use super::source_edit::EditSource;
 use super::{PreparedEdit, Project, Selection, node_edits};
 
 mod marker;
@@ -27,7 +28,7 @@ pub(crate) struct Granted {
 impl Granted {
     fn verify_candidate(
         &self,
-        before: &mut Selection,
+        before: &mut EditSource<'_>,
         after: &Outline,
         bytes: &[u8],
         inserted: Range<usize>,
@@ -49,7 +50,7 @@ impl Granted {
                 ));
             }
             node_edits::verify_structure(
-                &before.outline,
+                before.outline,
                 self.target,
                 self.edit.range.clone(),
                 after,
@@ -58,12 +59,12 @@ impl Granted {
             )?;
             return Ok((
                 self.target,
-                changed_paths(&before.outline, &original.path, &self.edit),
+                changed_paths(before.outline, &original.path, &self.edit),
             ));
         }
         let displaced = check_structure(
-            &before.outline,
-            &before.bytes,
+            before.outline,
+            before.bytes,
             self.edit.range.clone(),
             after,
             bytes,
@@ -76,7 +77,7 @@ impl Granted {
             .position(|node| node.path == original.path && node.type_tag == original.type_tag)
             .ok_or_else(|| io::Error::other("property edit changed the target node"))?;
         let checkbox = super::bundled_declaration(
-            &before.plugin,
+            before.plugin,
             &self.edit.key(),
             "markdown",
             "checkbox.checked",
@@ -164,15 +165,14 @@ pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
     })
 }
 
-impl Selection {
+impl EditSource<'_> {
     fn property_grants(&mut self) -> io::Result<Vec<Granted>> {
         let Some(selected) = self.index else {
             return Ok(Vec::new());
         };
-        let tags = self.tags.lookup(
-            &self.file,
-            self.tag_outline.as_ref().unwrap_or(&self.outline),
-        );
+        let tags = self
+            .project_tags
+            .map(|(tags, outline)| tags.lookup(self.file, outline));
         let nodes = &self.outline.nodes;
         let parent = outline::parent_path(&nodes[selected].path)
             .and_then(|path| nodes.iter().position(|node| node.path == path));
@@ -180,7 +180,7 @@ impl Selection {
         for owner in [Some(selected), parent].into_iter().flatten() {
             let edits = self
                 .plugin
-                .property_edits(&self.bytes, owner)
+                .property_edits(self.bytes, owner)
                 .map_err(io::Error::other)?;
             let candidates = nodes.iter().enumerate().filter(|(index, n)| {
                 (*index == owner || outline::parent_path(&n.path) == Some(&nodes[owner].path))
@@ -190,8 +190,11 @@ impl Selection {
                 owner,
                 edits,
                 candidates,
-                &self.definitions,
-                |_, node| tags.assigned(node, &self.bytes, &self.definitions),
+                self.definitions,
+                |_, node| match &tags {
+                    Some(tags) => tags.assigned(node, self.bytes, self.definitions),
+                    None => Ok(Vec::new()),
+                },
             )?);
         }
         if !unambiguous(&grants) {
@@ -246,8 +249,7 @@ impl Project {
 
 impl Selection {
     pub(crate) fn available_properties(&mut self) -> io::Result<Vec<PropertyAction>> {
-        let grants = self.property_grants()?;
-        Ok(self.property_actions(grants))
+        self.edit_source().available_properties()
     }
 
     pub(crate) fn collect_offers(
@@ -261,7 +263,7 @@ impl Selection {
         Ok(AvailableActions {
             revision,
             set_property,
-            node_edits: self.node_action_offers()?,
+            node_edits: self.edit_source().node_action_offers()?,
             moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
             create: creations.signatures,
@@ -286,18 +288,23 @@ impl Selection {
         }
         if let Some(declaration) = key.strip_prefix("set-property ") {
             return Ok(self
+                .edit_source()
                 .property_grants()?
                 .iter()
                 .any(|grant| Some(grant.target) == self.index && grant.edit.key() == declaration));
         }
         Ok(self
+            .edit_source()
             .node_action_offers()?
             .iter()
             .any(|offer| offer.action.as_str() == key))
     }
+}
 
-    fn property_actions(&self, grants: Vec<Granted>) -> Vec<PropertyAction> {
-        grants
+impl EditSource<'_> {
+    pub(super) fn available_properties(&mut self) -> io::Result<Vec<PropertyAction>> {
+        Ok(self
+            .property_grants()?
             .into_iter()
             .map(|g| PropertyAction {
                 node_path: self.outline.nodes[g.target].path.clone(),
@@ -305,7 +312,7 @@ impl Selection {
                 property: g.edit.local_name().to_owned(),
                 constraint: g.edit.constraint,
             })
-            .collect()
+            .collect())
     }
 }
 
@@ -332,7 +339,9 @@ impl Project {
             .map_err(|error| io::Error::other(error.to_string()))?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
         selection
-            .commit(self, |selected| selected.prepare_unset(target, active))
+            .commit(self, |selected| {
+                selected.edit_source().prepare_unset(target, active)
+            })
             .map(|(created, _, _)| created)
     }
 
@@ -427,13 +436,15 @@ impl Project {
         reviewed: Option<(&str, &dyn Fn() -> bool)>,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
         selection.commit(self, |selected| {
-            selected.prepare_property(path, property, value, reviewed)
+            selected
+                .edit_source()
+                .prepare_property(path, property, value, reviewed)
         })
     }
 }
 
-impl Selection {
-    fn prepare_unset(
+impl EditSource<'_> {
+    pub(super) fn prepare_unset(
         &mut self,
         target: &EditTarget,
         active: &dyn Fn() -> bool,
@@ -471,7 +482,7 @@ impl Selection {
         }
         let unset = self
             .plugin
-            .property_unsets(&self.bytes, &self.outline)
+            .property_unsets(self.bytes, self.outline)
             .map_err(io::Error::other)?
             .remove(&(index, key.to_owned()))
             .ok_or_else(stale)?;
@@ -482,13 +493,13 @@ impl Selection {
         {
             return Err(stale());
         }
-        let mut bytes = self.bytes.clone();
+        let mut bytes = self.bytes.to_vec();
         bytes.drain(range.clone());
         let next = self
             .plugin
-            .outline(&self.file, &bytes)
+            .outline(self.file, &bytes)
             .map_err(io::Error::other)?;
-        let expected_displaced = displaced_paths(&self.outline, &target.node, value_range);
+        let expected_displaced = displaced_paths(self.outline, &target.node, value_range);
         grant.edit.range = range.clone();
         let (node, displaced) =
             grant.verify_candidate(self, &next, &bytes, range.start..range.start, "")?;
@@ -512,7 +523,7 @@ impl Selection {
         })
     }
 
-    pub(crate) fn prepare_property(
+    pub(super) fn prepare_property(
         &mut self,
         path: &str,
         property: &str,
@@ -545,7 +556,7 @@ impl Selection {
         }
         let (range, replacement) = self
             .plugin
-            .prepare_property(&self.bytes, grant.owner, &grant.edit.property, value)
+            .prepare_property(self.bytes, grant.owner, &grant.edit.property, value)
             .map_err(io::Error::other)?;
         if range != grant.edit.range
             || self.bytes.get(range.clone()).is_none()
@@ -557,24 +568,24 @@ impl Selection {
         }
         let before = self
             .plugin
-            .source_properties(&self.bytes, &self.outline)
+            .source_properties(self.bytes, self.outline)
             .map_err(io::Error::other)?;
         let current = property_value(&before, grant.target, &key).or_else(|| {
             (key == "system.root.name").then(|| self.outline.nodes[grant.target].name())
         });
         let checkbox =
-            super::bundled_declaration(&self.plugin, &key, "markdown", "checkbox.checked");
+            super::bundled_declaration(self.plugin, &key, "markdown", "checkbox.checked");
         let matches = if checkbox {
             marker::declared_boolean(&before, &key)
                 && marker::checkbox(
-                    &self.bytes,
+                    self.bytes,
                     self.outline.nodes[grant.target].range.start,
                     range.clone(),
                     current,
                     &replacement,
                     value,
                 )
-        } else if super::bundled_declaration(&self.plugin, &key, "rust", "generic.bound")
+        } else if super::bundled_declaration(self.plugin, &key, "rust", "generic.bound")
             && current.is_none()
         {
             range.is_empty()
@@ -584,7 +595,7 @@ impl Selection {
         } else if let Some(token) = self.definitions.boolean_marker(&key) {
             marker::declared_boolean(&before, &key)
                 && marker::matches_edit(
-                    &self.bytes,
+                    self.bytes,
                     range.clone(),
                     current,
                     &replacement,
@@ -606,11 +617,11 @@ impl Selection {
             ));
         }
         let inserted = range.start..range.start + replacement.len();
-        let mut candidate = self.bytes.clone();
+        let mut candidate = self.bytes.to_vec();
         candidate.splice(range.clone(), replacement);
         let outline = self
             .plugin
-            .outline(&self.file, &candidate)
+            .outline(self.file, &candidate)
             .map_err(io::Error::other)?;
         let (index, displaced) =
             grant.verify_candidate(self, &outline, &candidate, inserted, value)?;

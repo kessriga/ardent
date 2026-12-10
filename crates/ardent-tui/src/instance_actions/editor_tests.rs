@@ -144,6 +144,77 @@ fn refreshed_action_rows_stay_visible_until_the_current_offers_arrive() {
 }
 
 #[test]
+fn standalone_inspection_shows_per_node_support_without_project_controls() -> io::Result<()> {
+    use ardent_core::actions::PropertyAction;
+    use ardent_core::tags::FormatTag;
+
+    let mut doc = document("")?;
+    let tag = doc.outline.nodes[0].type_tag.clone();
+    doc.tag_definitions.extend_format_metadata(
+        [(
+            tag.clone(),
+            FormatTag {
+                set_properties: vec![format!("{tag}.return-type"), format!("{tag}.visibility")],
+                ..Default::default()
+            },
+        )]
+        .into(),
+    );
+    let return_type = format!("{tag}.return-type");
+    let mut browser = Browser::new(files(None)).file_browser(
+        doc,
+        Arc::new(move |node, _| {
+            Ok(AvailableActions {
+                set_property: vec![PropertyAction {
+                    node_path: node.into(),
+                    property: "return-type".into(),
+                    declaration: return_type.clone(),
+                    constraint: "Rust type".into(),
+                }],
+                ..Default::default()
+            })
+        }),
+    )?;
+    press(&mut browser, &[Char('p')]);
+    browser.poll_instance_actions();
+    let worker = browser
+        .inspector_worker
+        .take()
+        .expect("source action lookup");
+    assert!(worker.finish(page_mut(&mut browser)));
+    let screen = crate::render::snapshot(&browser, 110, 30).0.join("\n");
+    assert!(
+        screen.contains("@set-property")
+            && !screen.contains("@create-node")
+            && !screen.contains("@add-property"),
+        "{screen}"
+    );
+    select(&mut browser, "actions");
+    press(&mut browser, &[Char('l')]);
+    select(&mut browser, "@set-property");
+    press(&mut browser, &[Char('p')]);
+    for name in ["arguments", "property", "allowed-values"] {
+        select(&mut browser, name);
+        press(&mut browser, &[Char('l')]);
+    }
+    for (name, enabled) in [("return-type", true), ("visibility", false)] {
+        select(&mut browser, name);
+        press(&mut browser, &[Char('l')]);
+        select(&mut browser, "enabled");
+        let screen = crate::render::snapshot(&browser, 110, 30).0.join("\n");
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains('>') && line.contains(&format!("enabled: {enabled}"))),
+            "{screen}"
+        );
+        press(&mut browser, &[Char('e')]);
+        assert!(!browser.typing());
+    }
+    Ok(())
+}
+
+#[test]
 fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let mut browser = Browser::new(files(None));
     browser.enter(&document);

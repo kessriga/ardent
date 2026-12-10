@@ -12,7 +12,7 @@ use ardent_core::tags::FormatTag;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::render::{Paging, snapshot};
-use crate::tests::{files, scanned_document};
+use crate::tests::{add_edit_action, files, scanned_document};
 use crate::{Browser, Document, Screen};
 
 fn document(name: &str) -> Document {
@@ -36,6 +36,7 @@ fn document(name: &str) -> Document {
         ],
     );
     let schema = |action| FormatTag {
+        format_plugin: Some("example-package".into()),
         edit_action: action,
         ..FormatTag::default()
     };
@@ -106,6 +107,10 @@ fn document(name: &str) -> Document {
             original: name.into(),
         },
     );
+    add_edit_action(&mut doc, 0, "@set-property system.root.name");
+    add_edit_action(&mut doc, 1, "@set-property system.root.name");
+    add_edit_action(&mut doc, 2, "@set-content");
+    doc.resolve_edit_actions();
     doc
 }
 
@@ -113,26 +118,76 @@ fn document(name: &str) -> Document {
 fn outline_edit_opens_only_the_declared_source_property() {
     let mut doc = document("self");
     let key = "sample.param.name";
-    doc.tag_definitions.extend_format_metadata(
-        [(
-            "sample.param".into(),
-            FormatTag {
-                edit_action: Some(NodeEditDeclaration {
-                    action: PrimaryAction::SetProperty(key.into()),
-                    editor: ArgumentEditor::SingleLine,
-                }),
-                ..Default::default()
-            },
-        )]
-        .into(),
-    );
+    Arc::make_mut(&mut doc.properties)
+        .get_mut(&1)
+        .expect("parameter")[2]
+        .value = format!("@set-property {key}");
     // root.name is writable and has the same local name as the preferred property.
     assert!(doc.node_edit_target(1).is_none());
     let mut local_name = doc.edits[&(1, 1)].clone();
     local_name.row_name = key.into();
     local_name.original = "local value".into();
-    doc.edits.insert((1, 2), local_name.clone());
+    doc.edits.insert((1, 3), local_name.clone());
     assert_eq!(doc.node_edit_target(1), Some(local_name));
+    assert_eq!(doc.node_edit_action(0), Some(""));
+    doc.edits.clear();
+    doc.resolve_edit_actions();
+    assert_eq!(doc.node_edit_action(1), Some(""));
+    assert_eq!(doc.node_edit_target(1), None);
+}
+
+#[test]
+fn primary_property_uses_its_declared_editor_only_from_the_outline() {
+    let load = |_: &str| {
+        let mut doc = document("x");
+        doc.tag_definitions.extend_format_metadata(
+            [(
+                "sample.param".into(),
+                FormatTag {
+                    format_plugin: Some("example-package".into()),
+                    edit_action: Some(NodeEditDeclaration {
+                        action: PrimaryAction::SetProperty("system.root.name".into()),
+                        editor: ArgumentEditor::Multiline,
+                    }),
+                    ..FormatTag::default()
+                },
+            )]
+            .into(),
+        );
+        Ok(doc)
+    };
+    for from_inspector in [false, true] {
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        browser.key(Down, 6, false, &load);
+        if from_inspector {
+            browser.key(Char('p'), 6, false, &load);
+            browser.select_inspector_path(&["system.root.name"], &load);
+        }
+        browser.key(Char('e'), 6, false, &load);
+        let draft = browser
+            .property_cursor()
+            .and_then(|c| c.draft.as_ref())
+            .expect("name editor");
+        assert_eq!(
+            draft.multiline_name(),
+            (!from_inspector).then_some("system.root.name")
+        );
+        if !from_inspector {
+            browser.handle_key(
+                KeyEvent::new(Enter, KeyModifiers::ALT),
+                &Paging::default(),
+                &load,
+                |_, _, _| Err(io::Error::other("newline must not save")),
+            );
+            browser.key(Char('y'), 6, false, &load);
+            assert!(browser.edit_key(Enter, |target, text, _| {
+                assert!(matches!(target.kind, EditKind::Source { .. }));
+                assert_eq!(text, "x\ny");
+                Ok(mpsc::channel().1)
+            }));
+        }
+    }
 }
 
 #[test]
@@ -373,6 +428,7 @@ fn edit_body_contents_in_the_outline_and_return_to_the_body() {
         |target, text, _| {
             assert_eq!(target.node, document("x").outline.nodes[2].path);
             assert_eq!(target.original, "");
+            assert_eq!(target.plugin, "example-package");
             assert_eq!(text, "q\nx");
             let (tx, rx) = mpsc::channel();
             tx.send(Ok(Some(target.node.clone())))
@@ -443,6 +499,7 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
             [(
                 "rust.body".into(),
                 FormatTag {
+                    format_plugin: Some("rust".into()),
                     edit_action: Some(NodeEditDeclaration {
                         action: PrimaryAction::SetContents,
                         editor: ArgumentEditor::Multiline,
@@ -459,6 +516,8 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
                 range: edit.clone(),
             },
         );
+        add_edit_action(&mut doc, 1, "@set-content");
+        doc.resolve_edit_actions();
         Ok(doc)
     };
     let mut browser = Browser::new(files(None));

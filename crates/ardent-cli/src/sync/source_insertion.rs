@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Seek, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
@@ -12,6 +12,7 @@ use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use same_file::Handle;
 use serde::{Deserialize, Serialize};
 
+mod replacement;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "android"))]
 mod unix_metadata;
 #[cfg(windows)]
@@ -19,6 +20,7 @@ mod windows_metadata;
 
 use super::{actions::PreparedEdit, source};
 use crate::{staging::Stage, update};
+pub(super) use replacement::{RecoveryRequired, Replacement};
 
 pub(super) struct Insertion {
     pub edit: PreparedEdit,
@@ -229,7 +231,7 @@ impl<'a> Target<'a> {
             .parent()
             .ok_or_else(|| io::Error::other("missing source directory"))?;
         let directory = Directory::open(root, relative_dir)?;
-        let revision = directory.revision(name, original)?;
+        let revision = directory.revision(name, original, None)?;
         Ok(Self {
             root,
             relative_dir,
@@ -240,9 +242,13 @@ impl<'a> Target<'a> {
     }
 
     pub(super) fn verify(&self, original: &[u8]) -> io::Result<()> {
+        self.verify_against(original, None)
+    }
+
+    fn verify_against(&self, original: &[u8], locked: Option<&File>) -> io::Result<()> {
         let directory = Directory::open(self.root, self.relative_dir)?;
         if self.directory.identity()? != directory.identity()?
-            || self.revision != directory.revision(self.name, original)?
+            || self.revision != directory.revision(self.name, original, locked)?
         {
             return Err(stale());
         }
@@ -266,6 +272,10 @@ impl<'a> Target<'a> {
         let staged = self.stage(candidate)?;
         before_write()?;
         staged.publish(self, original)?;
+        self.sync_parent()
+    }
+
+    pub(super) fn sync_parent(&self) -> io::Result<()> {
         layout::sync_dir(&self.directory.pinned_path()?)
     }
 
@@ -293,21 +303,10 @@ impl<'a> Target<'a> {
         Ok(Replacement {
             identity,
             staging_dir,
-            _stage: stage,
+            digest: blake3::hash(candidate),
+            access: replacement::Access::read(&staged_path, &staged)?,
+            stage,
         })
-    }
-}
-
-pub(super) struct Replacement {
-    pub(super) identity: FileIdentity,
-    staging_dir: Directory,
-    _stage: Stage,
-}
-
-impl Replacement {
-    pub(super) fn publish(self, target: &Target<'_>, original: &[u8]) -> io::Result<()> {
-        target.verify(original)?;
-        target.directory.publish(&self.staging_dir, target.name)
     }
 }
 
@@ -320,6 +319,10 @@ pub(super) struct FileIdentity {
 }
 
 impl FileIdentity {
+    pub(super) fn revision(self, digest: &str) -> String {
+        format!("{digest}:{}:{}", self.volume, self.index)
+    }
+
     pub(super) fn read(file: &File) -> io::Result<Self> {
         #[cfg(unix)]
         {
@@ -497,7 +500,12 @@ impl Directory {
         Handle::from_file(file.try_clone()?)
     }
 
-    fn revision(&self, name: &OsStr, expected: &[u8]) -> io::Result<Revision> {
+    fn revision(
+        &self,
+        name: &OsStr,
+        expected: &[u8],
+        locked: Option<&File>,
+    ) -> io::Result<Revision> {
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         #[cfg(unix)]
@@ -559,8 +567,11 @@ impl Directory {
                 "source must be a writable regular file with one link",
             ));
         }
+        // Windows grants reads through the locking handle. The returned identity still comes from the live path.
+        let mut reader = locked.unwrap_or(&file);
+        reader.rewind()?;
         if metadata.len() != expected.len() as u64
-            || source::read(&file, metadata.len(), MAX_SOURCE_BYTES)? != expected
+            || source::read(reader, metadata.len(), MAX_SOURCE_BYTES)? != expected
         {
             return Err(stale());
         }
@@ -573,18 +584,6 @@ impl Directory {
             #[cfg(windows)]
             metadata: windows_metadata::MetadataStamp::read(&self.path.join(name), &metadata)?,
         })
-    }
-
-    #[cfg(unix)]
-    fn publish(&self, stage: &Directory, name: &OsStr) -> io::Result<()> {
-        // Address the destination by its open directory even if an ancestor is renamed.
-        rustix::fs::renameat(&stage.file, "candidate", &self.file, name)?;
-        Ok(())
-    }
-
-    #[cfg(windows)]
-    fn publish(&self, stage: &Directory, name: &OsStr) -> io::Result<()> {
-        std::fs::rename(stage.path.join("candidate"), self.path.join(name))
     }
 }
 

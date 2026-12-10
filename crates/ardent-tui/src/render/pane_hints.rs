@@ -72,23 +72,31 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         _ => return body,
     };
     let hints = groups.iter().filter_map(|&(actions, label)| match actions {
+        [Edit] if browser.is_single_file() && context == Context::Properties && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.row_target(cursor)).is_some()) => None,
         [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
         [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
         [BrowseTags | AssignTag] if browser.tag_host.is_none() => None,
         [Edit | Delete] if matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() && open.catalog_tag().and_then(|id| open.document.tag_definitions.tag_source(id)) != Some(TagSource::Project)) => None,
-        [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() || open.document.node_edits.contains_key(&open.tree.selected)) => None,
+        [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() || open.document.node_edit_action(open.tree.selected).is_some_and(|action| !action.is_empty())) => None,
         [ShowActions | CreateChild | Delete] | [MoveSiblingDown, MoveSiblingUp] if browser.actions.is_none() => None,
         [AskAgent | ComposeAgent] if browser.agent.is_none() => None,
         _ => browser.keymap.hint(context, actions, label),
     });
-    let close = if context == Context::Properties || browser.open_path() == Some(crate::TAG_CATALOG)
-    {
-        "q/Esc close"
-    } else {
-        "q quit"
-    };
-    footer(frame, body, hints.chain(std::iter::once(close.into())), 1)
+    let close: &[&str] =
+        if context == Context::Properties || browser.open_path() == Some(crate::TAG_CATALOG) {
+            &["q/Esc close"]
+        } else if browser.is_single_file() {
+            &["Esc close file", "q quit"]
+        } else {
+            &["q quit"]
+        };
+    footer(
+        frame,
+        body,
+        hints.chain(close.iter().copied().map(String::from)),
+        1,
+    )
 }
 
 pub(super) fn footer(

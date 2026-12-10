@@ -1,0 +1,156 @@
+use super::*;
+use std::fs;
+
+fn rust() -> io::Result<FormatPlugin> {
+    let binary = std::env::current_exe()?;
+    // Cargo puts test harnesses in <profile>/deps, beside the CLI tests' isolated home.
+    let profile = binary
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| io::Error::other("missing Cargo profile directory"))?;
+    let cache = profile.join("ardent-test-home/cache/ardent/compiled/shared");
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    InstalledPackages::for_sync(&repository, None, Some(&cache))
+        .and_then(|packages| packages.load_standalone_format("rust"))
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other("missing Rust format fixture"))
+}
+
+fn name_edit(document: &Document, name: &str) -> EditTarget {
+    document
+        .edits
+        .values()
+        .find(|target| target.row_name == "system.root.name" && target.original == name)
+        .expect("format-backed name edit")
+        .clone()
+}
+
+#[test]
+fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("one#file.rs");
+    let original = "fn first() {}\nfn second() {}\n";
+    fs::write(&path, original)?;
+    let (mut session, doc) = Session::start(&path, rust()?)?;
+    assert!(doc.tag_entries.is_empty() && doc.tag_choices.is_none());
+    for (suffix, action) in [
+        ("#fn second", "@set-property system.root.name"),
+        ("#fn second/params", ""),
+        ("#fn second/body", "@set-content"),
+    ] {
+        let index = doc
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path.ends_with(suffix))
+            .expect("Rust outline node");
+        assert_eq!(doc.node_edit_action(index), Some(action), "{suffix}");
+    }
+    let edit = name_edit(&doc, "second");
+    let expected = "fn first() {}\nfn renamed() {}\n";
+    let rejected = session
+        .save(&edit, "renamed", &|| true, &|candidate| {
+            assert_eq!(candidate, expected.as_bytes());
+            Err(io::Error::other("invalid for this scope"))
+        })
+        .expect_err("calling view rejects these bytes");
+    assert_eq!(rejected.to_string(), "invalid for this scope");
+    assert_eq!(fs::read_to_string(&path)?, original);
+    let saved = session
+        .save(&edit, "renamed", &|| true, &|_| Ok(()))?
+        .expect("new node path");
+    assert_eq!(fs::read_to_string(&path)?, expected);
+    let refreshed = session.refreshed.take().expect("refreshed source");
+    assert_eq!(name_edit(&refreshed, "renamed").node, saved);
+    let mut refresh_only = edit.clone();
+    refresh_only.node = saved.clone();
+    refresh_only.kind = EditKind::RefreshSource;
+    let retry = session.save(&refresh_only, "unused", &|| true, &|_| {
+        Err(io::Error::other("a refresh must not prepare a write"))
+    })?;
+    assert_eq!(retry, Some(saved));
+    let refreshed_target = name_edit(&refreshed, "first");
+    let replace = directory.path().join("replacement.rs");
+    fs::write(&replace, expected)?;
+    fs::rename(&replace, &path)?;
+    assert!(
+        session
+            .save(&refreshed_target, "wrong", &|| true, &|_| Ok(()))
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&path)?, expected);
+    let latest = name_edit(&session.reload()?, "first");
+    let external = "fn external() {}\n";
+    let stale = session.save(&latest, "lost", &|| true, &|_| fs::write(&path, external));
+    assert!(stale.is_err());
+    assert_eq!(fs::read_to_string(&path)?, external);
+    assert!(!directory.path().join(".ardent").exists());
+    Ok(())
+}
+
+#[test]
+fn trait_method_inspection_keeps_the_formats_grants_and_argument_constraints() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("api.rs");
+    fs::write(&path, "trait Api { fn answer(); }")?;
+    let (session, doc) = Session::start(&path, rust()?)?;
+    let node = doc
+        .outline
+        .nodes
+        .iter()
+        .find(|node| node.label == "fn answer")
+        .expect("method");
+    let bytes = read_revision(&path, &session.plugin, &doc.action_revision)?;
+    let actions = actions::inspect_single(
+        session.plugin,
+        "api.rs",
+        &bytes,
+        &node.path,
+        &doc.action_revision,
+    )?;
+    assert!(
+        actions
+            .set_property
+            .iter()
+            .any(|offer| offer.declaration == "rust.fn.return-type"
+                && offer.node_path == node.path
+                && offer.constraint.contains("Rust type"))
+    );
+    assert!(
+        !actions
+            .set_property
+            .iter()
+            .any(|offer| offer.declaration == "rust.vis-item.visibility")
+    );
+    assert!(actions.create.is_empty() && actions.delete.is_none() && actions.moves.is_empty());
+    Ok(())
+}
+
+#[test]
+fn two_sessions_cannot_both_publish_an_edit_to_the_same_revision() -> io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("concurrent.rs");
+    fs::write(&path, "fn original() {}\n")?;
+    let plugin = rust()?;
+    let (mut first, first_doc) = Session::start(&path, plugin.clone())?;
+    let (mut second, second_doc) = Session::start(&path, plugin)?;
+    let first_edit = name_edit(&first_doc, "original");
+    let second_edit = name_edit(&second_doc, "original");
+    let barrier = std::sync::Barrier::new(2);
+    let validate = |_: &[u8]| {
+        barrier.wait();
+        Ok(())
+    };
+    let outcomes = std::thread::scope(|scope| {
+        let a = scope.spawn(|| first.save(&first_edit, "one", &|| true, &validate));
+        let b = second.save(&second_edit, "two", &|| true, &validate);
+        (a.join().expect("first writer"), b)
+    });
+    assert_ne!(outcomes.0.is_ok(), outcomes.1.is_ok());
+    let written = if outcomes.0.is_ok() { "one" } else { "two" };
+    assert_eq!(fs::read_to_string(path)?, format!("fn {written}() {{}}\n"));
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod embedded;
