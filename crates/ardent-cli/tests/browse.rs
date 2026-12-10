@@ -754,9 +754,9 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"?")?;
     session.wait_screen(
         &[
-            "T browse tags · t assign tag",
-            "jk move · hl fold · Tab properties",
-            "p property list · m resize",
+            "T browse tags · S settings · t assign tag",
+            "jk move · hl fold",
+            "Tab properties · p property list · m resize",
         ],
         &["hjkl move"],
     )?;
@@ -2531,7 +2531,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
         &["#markdown.task", "View markdown-task"],
     )?;
     session.keys(b"t")?;
-    session.wait_for("tags: [#markdown.task")?;
+    session.wait_for("tags: [#utils.li, #utils.checkbox, #markdown.task]")?;
     session.keys(b"\x1b")?;
     session.wait_for("item.1 properties")?;
     session.select_lower_property_row("▸ type: #markdown.checkbox", "⚬ deadline:")?;

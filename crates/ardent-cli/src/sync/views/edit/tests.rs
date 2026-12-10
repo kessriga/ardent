@@ -270,6 +270,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
             "system.root.description",
             "system.root.show-when-empty",
             "system.tag.final",
+            "system.node.label",
             "issue.priority",
             "review.reviewer",
             "review.priority",
