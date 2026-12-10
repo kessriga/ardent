@@ -2339,7 +2339,10 @@ fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Resul
     session.keys(b"j")?;
     session.wait_selected_property(template_row)?;
     session.keys(b"p")?;
-    session.wait_for("template: $label [${checked-count}/${item-count}]")?;
+    session.wait_screen(
+        &["type: #system.property", "formula:", "value-type: String"],
+        &["template:"],
+    )?;
     session.keys(b"\x03")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 11:08'
+updated_date: '2026-12-10 11:27'
 labels: []
 dependencies:
   - TASK-51
@@ -137,6 +137,9 @@ label on the outline and when the property cursor moves away.
 
 Move the optional target tag onto the Reference value type for scalar and list properties, preserve existing
 declarations, and verify editing, target selection and validation.
+
+Remove the template metadata field. Show the effective unexpanded text on every selected interpolated string property
+and the resolved text off the cursor. Verify node and tag inspection and preserve CEL formula metadata.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -205,4 +208,8 @@ details.
 Reference and List<Reference> expose target-tag under value-type. The inspector omits it from String and Integer
 declarations. Both project and node-local declarations read the earlier sibling spelling. The system-tag migration
 preserved a detached entry and its comment, and a second run changed zero files.
+
+Removed system.property.template. A terminal check on a project-defined caption showed Ready $name on focus and Ready
+sample.md off focus in both the modal and inline views. Property details retain formula. The checklist terminal
+regression also verifies the literal label and the absence of the template field.
 <!-- SECTION:NOTES:END -->

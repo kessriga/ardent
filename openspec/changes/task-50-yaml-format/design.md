@@ -74,9 +74,9 @@ whose CEL formulas count direct children that supply `utils.checkbox.is-checked`
 `markdown.checkbox` inherits `utils.checkbox` and supplies its Boolean state from its own `checked` source property. The
 `markdown.list` type supplies the label template `$label [${checked-count}/${item-count}]`. Its separate `when`
 predicate tests whether the total is nonzero. An empty label falls back to the ordinary list label. This keeps the
-list's type and actions stable when a checkbox is added or removed. Property inspection shows the inherited `template`
-and `formula` rows, with their authored text when supplied. Both counts and presentation follow normal tag resolution in
-project and single-file browsing.
+list's type and actions stable when a checkbox is added or removed. Selecting an interpolated string shows its authored
+text on the property row. The `formula` field shows the authored CEL for calculated properties. Both counts and
+presentation follow normal tag resolution in project and single-file browsing.
 
 ### Evaluate inherited formulas over direct children
 

@@ -187,10 +187,7 @@ impl Document {
         }
     }
 
-    fn label_template(&self, position: (usize, usize)) -> Option<&str> {
-        if self.declaration_for_row(self.declarations.get(&position)?) != "system.node.label" {
-            return None;
-        }
+    fn property_template(&self, position: (usize, usize)) -> Option<&str> {
         match self.expressions.get(&position)? {
             PropertyExpression::Template(template)
             | PropertyExpression::ConditionalTemplate { template, .. } => Some(template),

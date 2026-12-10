@@ -136,11 +136,6 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         ],
         PROPERTY => &[
             (
-                "system.property.template",
-                "String",
-                "The unexpanded template supplying this property's value.",
-            ),
-            (
                 "system.property.formula",
                 "String",
                 "The CEL formula supplying this property's value.",

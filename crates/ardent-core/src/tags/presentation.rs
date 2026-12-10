@@ -16,13 +16,12 @@ pub enum PropertyExpression {
 }
 
 impl PropertyExpression {
-    /// The property metadata and authored text for calculations written in the project or package.
-    pub fn source(&self) -> Option<(&'static str, &str)> {
+    /// The authored expression as shown on its declaring tag.
+    pub fn source(&self) -> Option<&str> {
         match self {
-            Self::Template(text) | Self::ConditionalTemplate { template: text, .. } => {
-                Some(("system.property.template", text))
-            }
-            Self::Formula(text) => Some(("system.property.formula", text)),
+            Self::Template(text)
+            | Self::ConditionalTemplate { template: text, .. }
+            | Self::Formula(text) => Some(text),
             Self::ListPosition => None,
         }
     }

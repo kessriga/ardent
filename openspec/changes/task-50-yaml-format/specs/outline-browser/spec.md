@@ -309,7 +309,7 @@ item SHALL fall back to its item label and identify the failed property in the i
 #### Scenario: Inspect a property with a stored value
 
 - **WHEN** a reader inspects a property that has neither a formula nor a template
-- **THEN** all declared rows appear, including empty `formula`, `template` and unset constraint rows
+- **THEN** all declared rows appear, including an empty `formula` and unset constraint rows
 
 #### Scenario: Inspect a reference target restriction
 
@@ -322,7 +322,9 @@ item SHALL fall back to its item label and identify the failed property in the i
 
 - **WHEN** the reader moves the property cursor onto `label` in a Markdown checklist's properties
 - **THEN** the row shows the literal template `$label [${checked-count}/${item-count}]`
-- **AND** pressing `p` on that row shows the same template in the property details
+- **AND** the same cursor behavior applies to other interpolated string properties in the property viewer and inline
+  outline
+- **AND** the property declaration has no separate `template` field
 - **WHEN** the cursor moves to another property
 - **THEN** the label row shows its resolved value, such as `list [2/3]`
 - **WHEN** the reader inspects `item-count` or `checked-count` under `#utils.check-counter` in the tag catalog

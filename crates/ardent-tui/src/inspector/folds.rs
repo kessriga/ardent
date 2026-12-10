@@ -354,8 +354,8 @@ impl Row<'_> {
         self.owned_property_key(doc)
     }
 
-    pub(crate) fn label_template<'d>(&self, doc: &'d Document) -> Option<&'d str> {
-        doc.label_template(self.node_property?)
+    pub(crate) fn property_template<'d>(&self, doc: &'d Document) -> Option<&'d str> {
+        doc.property_template(self.node_property?)
     }
 
     pub(super) fn expression(&self, doc: &Document) -> Option<PropertyExpression> {
@@ -1143,6 +1143,13 @@ pub(super) fn property_fields(
     let bindings = [
         ("system.root.description", description),
         (
+            "system.property.formula",
+            match expression {
+                Some(PropertyExpression::Formula(text)) => Some(text.clone()),
+                _ => None,
+            },
+        ),
+        (
             "system.property.value-type",
             Some(definition.value_type.to_string()),
         ),
@@ -1180,11 +1187,6 @@ pub(super) fn property_fields(
         ),
     ]
     .into_iter()
-    .chain(
-        expression
-            .and_then(PropertyExpression::source)
-            .map(|(key, text)| (key, Some(text.to_owned()))),
-    )
     .filter_map(|(key, value)| {
         let field = property(key, value?);
         let contents = if key == "system.property.allowed-values"
@@ -1486,12 +1488,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
                 .for_field(key, value.as_deref())
                 .map(|(expression, _)| expression)
         });
-        let shown = value.or_else(|| {
-            expression
-                .as_ref()?
-                .source()
-                .map(|(_, text)| text.to_owned())
-        });
+        let shown = value.or_else(|| expression.as_ref()?.source().map(str::to_owned));
         let contents = match (definitions.tag_field_kind(owner, key), expression) {
             (Some(kind), _) => Contents::TagField(owner.into(), kind),
             (None, Some(expression)) => Contents::TagExpression(expression),

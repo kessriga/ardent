@@ -1123,7 +1123,7 @@ impl Page {
                     &row.prefix(&cursor.folds),
                     &row.property,
                     row.declaration.as_deref(),
-                    row.label_template(&self.document),
+                    row.property_template(&self.document),
                 );
                 cursor.folds.selected.clone_from(&row.path);
                 cursor.row = row.root;
@@ -1270,7 +1270,7 @@ impl Page {
                     &selected.prefix(&cursor.folds),
                     &selected.property,
                     selected.declaration.as_deref(),
-                    selected.label_template(&self.document),
+                    selected.property_template(&self.document),
                 );
             }
             if !cursor.inspections.is_empty() {

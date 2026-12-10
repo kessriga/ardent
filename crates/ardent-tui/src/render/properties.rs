@@ -191,7 +191,7 @@ pub(super) fn draw(
                 });
                 let read_only = draft.is_none() && !writable(index);
                 let template = if index == selected && draft.is_none() {
-                    row.label_template(&open.document)
+                    row.property_template(&open.document)
                 } else {
                     None
                 };

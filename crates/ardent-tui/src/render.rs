@@ -701,7 +701,7 @@ fn outline_line(
             .get(&(index, row))
             .map(|id| open.document.declaration_for_row(id));
         let template = if focused && draft.is_none() {
-            open.document.label_template((index, row))
+            open.document.property_template((index, row))
         } else {
             None
         };
