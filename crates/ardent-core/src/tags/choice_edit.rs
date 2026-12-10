@@ -110,9 +110,7 @@ impl ChoiceEdit {
         let mut updated = original.clone();
         match &mut updated {
             MemberDefinition::Type(_) if values.is_empty() => {}
-            MemberDefinition::Type(_) => {
-                updated = MemberDefinition::draft(declared, Some(values), None)
-            }
+            MemberDefinition::Type(_) => updated = MemberDefinition::draft(declared, Some(values)),
             MemberDefinition::Detailed { allowed_values, .. } => *allowed_values = Some(values),
         }
         Ok(Self {
@@ -199,7 +197,7 @@ mod tests {
             .iter()
             .map(|s| DeclarationValue::Text((*s).into()))
             .collect();
-        MemberDefinition::draft(ValueType::String, Some(options), None)
+        MemberDefinition::draft(ValueType::String, Some(options))
     }
 
     #[test]
@@ -282,7 +280,7 @@ mod tests {
             .cloned()
             .map(DeclarationValue::try_from)
             .collect::<Result<_, _>>()?;
-        let original = MemberDefinition::draft(ValueType::Number, Some(options), None);
+        let original = MemberDefinition::draft(ValueType::Number, Some(options));
         let decide = |edited: &[(Option<usize>, FieldValue)],
                       replacements: BTreeMap<usize, usize>| {
             ChoiceEdit::new(&original, &baseline, edited, &replacements)

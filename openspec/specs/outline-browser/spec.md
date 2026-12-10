@@ -207,12 +207,13 @@ content and keep navigation and paging usable.
 
 The ordinary outline label SHALL include the one-based dotted position for every sibling in a repeated label group
 across all formats. A singleton's ordinary label SHALL be its original label. The browser SHALL display the ordinary
-label by default and supply that same text as `$label` in a configured name.
+label when no presentation rule applies and supply that same text as `$label` in a tag template.
 
 #### Scenario: Read a nested list
 
 - **WHEN** the reader expands a two-item list whose first item contains a one-item list
-- **THEN** the outer list shows `item.1` and `item.2`, and the inner list shows `item`
+- **THEN** the outer list shows `item.1` and `item.2`, and the inner list shows `item.1` through its list-item
+  presentation
 - **AND** selecting each row shows the source for its node path
 
 #### Scenario: Read repeated names
@@ -531,7 +532,7 @@ editable. Esc SHALL leave Insert, cancel a pending command, or discard the draft
 
 #### Scenario: Correct one character
 
-- **WHEN** a reader opens the formula `21` in Vim Normal mode and types `xr4`
+- **WHEN** a reader opens the text value `21` in Vim Normal mode and types `xr4`
 - **THEN** the draft contains `4` and the block cursor rests on it
 - **AND** pressing `i` shows a vertical bar before `4` and Esc restores the block cursor
 - **AND** `x` and `r` operate on one grapheme and preserve line breaks
@@ -539,23 +540,22 @@ editable. Esc SHALL leave Insert, cancel a pending command, or discard the draft
 
 ### Requirement: Format the outline row with a name template
 
-The browser SHALL expand string properties, including `name`, once. Each placeholder SHALL refer to the ordinary label
-or a property of the same node. It SHALL accept `$identifier`, braced names such as `${total-checked}`, and `$$` for a
-literal dollar sign. A custom name SHALL appear in its property row and as the outline label. A malformed placeholder or
-a missing value SHALL produce a diagnostic. A failed name SHALL leave the ordinary outline label visible.
+The browser SHALL expand tag-supplied string templates once. Each placeholder SHALL refer to the ordinary label or a
+property of the same node. It SHALL accept `$identifier`, braced names such as `${total-checked}`, and `$$` for a
+literal dollar sign. A malformed placeholder or a missing value SHALL produce a diagnostic. When a presentation is
+empty, the browser SHALL display the ordinary label.
 
 #### Scenario: Follow progress without renaming a heading
 
-- **WHEN** the heading `# Installation steps` has three of five items checked and the rule uses
-  `name: '$label [$checked_count/$task_count]'`
-- **THEN** the outline shows `Installation steps [3/5]`, with the usual branch marker and selection behavior
-- **AND** checking one more item shows `Installation steps [4/5]` at the same node path with the same resolved anchor
-- **AND** the source preview still shows the heading line `# Installation steps`
+- **WHEN** a project assigns a heading a tag with a label template `$label [${checked-count}/${task-count}]` and the
+  counts are 3 and 5
+- **THEN** the outline displays the heading followed by `[3/5]`
+- **AND** checking another item updates the label at the same node path and keeps the source heading intact
 
 #### Scenario: Read an empty section
 
-- **WHEN** a heading with its own progress name has no checkbox items in its section
-- **THEN** its outline row ends in `[0/0]`
+- **WHEN** the same heading tag supplies counts of zero in an empty section
+- **THEN** its template displays `[0/0]`
 
 #### Scenario: Expand data once
 
@@ -573,27 +573,6 @@ a missing value SHALL produce a diagnostic. A failed name SHALL leave the ordina
 - **WHEN** the template reads `$cheked_count` and that name has no value
 - **THEN** the browser identifies the missing name and shows the ordinary label
 - **AND** valid computed properties remain available under the node
-
-### Requirement: Edit property definitions on the selected node
-
-The browser SHALL show each configured formula, string and name in the node's inline properties. On a string property,
-`e` SHALL open its unexpanded text in place. On a formula, `e` SHALL open its CEL source in a modal above the browser.
-The browser SHALL center the formula editor, apply the configured property editing preset, and show enabled shortcut
-hints on its last content line. Saving SHALL persist only that definition on that node and refresh its values. Canceling
-SHALL discard the draft.
-
-#### Scenario: Edit a heading name in place
-
-- **WHEN** the reader presses `e` on the `name` row for the evening East ladder
-- **THEN** the row shows its template with editable placeholders
-- **AND** saving a different template changes the evening heading's display and leaves the morning heading's name intact
-
-#### Scenario: Repair a formula
-
-- **WHEN** a configured count has a CEL error and the reader presses `e` on its row
-- **THEN** a floating editor opens with the formula that failed and only the property name in its title
-- **AND** in Vim, with hints enabled the last content line shows `NORMAL` or `INSERT` before the shortcuts
-- **AND** saving a valid formula refreshes its value and any name that uses it
 
 ### Requirement: Inspect all properties on the selected node
 
@@ -663,9 +642,9 @@ return to its row in the modal when the target still exists.
 
 #### Scenario: Respect the selected property's editor
 
-- **WHEN** the reader presses the default edit key `e` on a source property
+- **WHEN** the reader presses the default edit key `e` on a calculated property
 - **THEN** that row stays selected and no editor opens
-- **AND** editing a configured formula opens its existing formula editor above the list
+- **AND** source-backed scalar properties with an edit grant open their declared editor
 
 #### Scenario: Correct a rejected value
 
@@ -681,8 +660,9 @@ return to its row in the modal when the target still exists.
 
 #### Scenario: Show a formula error once
 
-- **WHEN** the formula editor rejects a draft opened from the property list
-- **THEN** the reason appears once in the bottom message bar and the formula stays editable
+- **WHEN** the selected node inherits a formula that reads a missing property
+- **THEN** the inspector identifies the failed property and reports the error once
+- **AND** the reader can still inspect an independent successful calculation
 
 #### Scenario: Select a list summary
 
@@ -1236,10 +1216,10 @@ defaults SHALL include defaults inherited through the parent tag. Unrelated proj
 
 ### Requirement: Inspect properties by contributor
 
-Root values SHALL stay unfolded without a separator. Other inherited properties SHALL appear once under the first direct
-contributor that supplies them, starting with the subject’s type and continuing through its listed tags in order. Local,
-view and computed rows SHALL retain their groups. Only top-level groups SHALL have selectable separators. The viewer
-SHALL provide configurable bindings to toggle one group (Tab) or all groups with separators (Shift+Tab).
+The inspector SHALL show every declared property, including empty ones. Root values SHALL stay unfolded without a
+separator. Other inherited properties and formulas SHALL appear once under the first direct contributor, starting with
+the type and then its tags in order. Local and view rows SHALL retain their groups. Only top-level groups SHALL have
+selectable separators. Configurable bindings SHALL toggle one group (Tab) or all groups with separators (Shift+Tab).
 
 #### Scenario: Inspect an action choice
 
@@ -1737,29 +1717,29 @@ to edit or clear an optional setting on a writable declaration and inspect the s
 ### Requirement: Browse tags in the outline
 
 By default, `T` SHALL open the project's tag catalog in the outline pane. The outline SHALL show all available tags,
-including unused tags, under foldable System, Project, and plugin groups. Each plugin group SHALL display the supplying
-package name with dashes replaced by spaces and the first letter of each word capitalized. Normal outline navigation and
-property inspection SHALL work on the corresponding rows. The reader SHALL be able to return to the source outline.
+including unused tags, under foldable groups named for each namespace exactly as declared, with `project` for
+unqualified project tags. Packages sharing a namespace SHALL share its group. Normal outline navigation and property
+inspection SHALL work on the corresponding rows. The reader SHALL be able to return to the source outline.
 
 #### Scenario: Browse two packages with the same namespace
 
 - **WHEN** a reader opens Tags in a project with the Markdown format plugin, the markdown-task view plugin and an unused
   project tag
-- **THEN** expanding Markdown shows `#markdown.checkbox`, expanding Markdown Task shows `#markdown.task`, and expanding
-  Project shows the unused tag
+- **THEN** expanding `markdown` shows both `#markdown.checkbox` and `#markdown.task`, and expanding `project` shows the
+  unused tag
 - **AND** folding one group hides its rows while the other expanded groups remain visible
 
 #### Scenario: Distinguish project properties and actions by type
 
-- **WHEN** a reader unfolds Project
+- **WHEN** a reader unfolds `project`
 - **THEN** a project tag whose type derives directly or indirectly from `#system.property` appears with `⁘`, one whose
   type derives from `#system.action` appears with `@`, and other project tags appear with `#`
 - **AND** inspection, rename and delete resolve the selected tag by its full ID
 
 #### Scenario: Sort entries inside a source group
 
-- **WHEN** a reader unfolds a source group containing actions, properties and ordinary tags
-- **THEN** the rows appear directly under the source, ordered by kind (actions, properties, tags) and then by full ID
+- **WHEN** a reader unfolds a namespace group containing actions, properties and ordinary tags
+- **THEN** the rows appear directly under the group, ordered by kind (actions, properties, tags) and then by full ID
   within each kind
 
 #### Scenario: Unfold direct property declarations
@@ -1772,9 +1752,9 @@ property inspection SHALL work on the corresponding rows. The reader SHALL be ab
 #### Scenario: Manage a definition using outline commands
 
 - **WHEN** the reader presses `o` anywhere in the tag outline
-- **THEN** Project unfolds and the new tag draft appears after its last tag, in view
+- **THEN** `project` unfolds and the new tag draft appears after its last tag, in view
 - **WHEN** the reader completes the required fields and confirms
-- **THEN** the new tag appears under Project even if no node carries it
+- **THEN** the new tag appears under `project` even if no node carries it
 - **WHEN** the reader presses `p` on `#review`
 - **THEN** the property viewer title identifies `#review` with a single leading hash
 - **WHEN** the reader opens its properties with `p` and adds a property using the existing declaration editor
@@ -2043,3 +2023,105 @@ same source bytes.
   source node
 - **THEN** its preview shows the selected passage in the actual file and `p` shows the format properties for that node
 - **AND** the same source edits are available as when opening that file directly with that format
+
+### Requirement: Select the effective presentation label
+
+The browser SHALL use the resolved nonempty `system.node.label`. An empty presentation SHALL show the ordinary outline
+label. Templates SHALL continue to expand the reserved `$label` as the ordinary label. A failed child summary on a list
+item SHALL fall back to its item label and identify the failed property in the inspector.
+
+#### Scenario: Clear the presentation
+
+- **WHEN** the effective presentation is empty
+- **THEN** the row shows the ordinary outline label and selecting it opens the same source
+
+#### Scenario: Inspect an unrestricted argument
+
+- **WHEN** a reader inspects an action argument whose type allows any value
+- **THEN** its declared `allowed-values` row appears empty
+
+#### Scenario: Inspect a property with a stored value
+
+- **WHEN** a reader inspects a property that has neither a formula nor a template
+- **THEN** all declared rows appear, including an empty `formula` and unset constraint rows
+
+#### Scenario: Inspect a reference target restriction
+
+- **WHEN** a reader unfolds `value-type` on a Reference or List of Reference property
+- **THEN** the type shows its optional `target-tag` setting and an editable declaration permits changing or clearing it
+- **WHEN** the reader inspects a String property such as `label`
+- **THEN** its declaration has no `target-tag` field
+
+#### Scenario: Inspect how a property gets its value
+
+- **WHEN** the reader moves the property cursor onto `label` in a Markdown checklist's properties
+- **THEN** the row shows the literal template `$label [${checked-count}/${item-count}]`
+- **AND** the same cursor behavior applies to other interpolated string properties in the property viewer and inline
+  outline
+- **AND** the property declaration has no separate `template` field
+- **WHEN** the cursor moves to another property
+- **THEN** the label row shows its resolved value, such as `list [2/3]`
+- **WHEN** the reader inspects `item-count` or `checked-count` under `#utils.check-counter` in the tag catalog
+- **THEN** the inspector shows the CEL formula for the selected property
+- **AND** inspecting a node whose tag or instance supplies a different expression shows the effective source for that
+  node
+
+### Requirement: Identify settings by provider
+
+Settings SHALL list `system` and configured plugin packages as the top-level rows. Each scope SHALL show its authored
+YAML in source order within each provider, even in projects that do not track YAML. Selecting a source node SHALL
+preview its original bytes and expose its properties and effective edit-action.
+
+#### Scenario: Configure packages that share a namespace
+
+- **WHEN** the reader opens the provider list with the `markdown` and `markdown-task` packages enabled
+- **THEN** the list includes separate entries for `system`, `markdown` and `markdown-task`
+- **AND** selecting either plugin identifies that package's settings
+
+#### Scenario: Browse nested settings
+
+- **WHEN** a reader opens settings with `formats.markdown.files` set to a list of patterns
+- **THEN** the reader can unfold `markdown`, unfold `files` and select each pattern to preview its value
+- **AND** folding all returns selection to `system` at the top level
+- **AND** a package configured as an empty mapping has no child settings
+
+#### Scenario: Cycle between settings scopes
+
+- **WHEN** a reader presses `S` three times from the explorer or a source outline
+- **THEN** the browser opens Project Settings, opens User Settings, then restores the original selection
+- **AND** each scope lists only settings authored in that file
+- **AND** both scopes keep the project explorer available with its usual layout, navigation and file updates
+- **AND** opening a tracked file from the explorer leaves settings and opens its project outline
+- **AND** Esc from either settings outline restores the original selection directly
+
+#### Scenario: Edit settings through their YAML nodes
+
+- **WHEN** a reader inspects a scalar with `p` and saves a permitted source edit
+- **THEN** the single-file session validates the complete candidate configuration for the selected scope
+- **AND** a valid edit updates that source file and refreshes the selected node without storing annotations
+- **AND** a rejected edit preserves the original bytes and reports the validation error
+
+#### Scenario: Open settings without a user configuration
+
+- **WHEN** the optional user settings file is missing
+- **THEN** User Settings shows the expected path and the reader can return without creating a file
+
+### Requirement: Inspect and edit composite value fields
+
+The property viewer SHALL show the type’s compact representation on the parent. The edit key on that row SHALL leave the
+view and selection unchanged. Unfolding the value SHALL show its fields. A writable field SHALL edit the composite
+through its property writer. A computed composite SHALL expose read-only fields. Field inspection SHALL identify its
+type, owning property and available edit action.
+
+#### Scenario: Edit both range fields
+
+- **GIVEN** a writable Range property with value `12..27`
+- **WHEN** a reader unfolds it and changes the fields to `40` and `50` in one draft
+- **THEN** saving validates both fields together and the parent shows `40..50`
+- **AND** cancelling or saving an invalid range leaves the stored value intact
+
+#### Scenario: Choose a declared range from a field
+
+- **GIVEN** a Range property whose allowed values are `12..27` and `40..50`
+- **WHEN** a reader edits either endpoint and selects `40..50`
+- **THEN** the editor submits that complete range through the property writer

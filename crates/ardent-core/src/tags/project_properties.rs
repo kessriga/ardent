@@ -27,7 +27,7 @@ impl PropertyChoice {
 }
 
 fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition, String> {
-    let kind = definition.kind().ok_or_else(|| {
+    let kind = definition.value_type.declared().ok_or_else(|| {
         format!(
             "The value type {} cannot be stored on a project property",
             definition.value_type
@@ -43,14 +43,13 @@ fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition,
         })
         .transpose()?;
     Ok(MemberDefinition::Detailed {
-        kind,
+        kind: kind.clone(),
         allowed_values,
         required: definition.required,
         inline: definition.inline,
         inherit_value: definition.inherit_value,
         description: definition.description,
         show_when_empty: definition.show_when_empty,
-        target_tag: definition.target_tag,
     })
 }
 
@@ -135,14 +134,13 @@ impl TagDefinitions {
             format!("The value type {value_type} of #{id} cannot be stored on a project property")
         })?;
         Ok(MemberDefinition::Detailed {
-            kind,
+            kind: kind.into(),
             required: value("system.property.required").as_deref() == Some("true"),
             inline: value("system.property.inline").as_deref() == Some("true"),
             inherit_value: value("system.property.inherit-value").as_deref() != Some("false"),
             description: self.tag_description(id).map(str::to_owned),
             show_when_empty: Some(self.show_when_empty(id)),
             allowed_values: None,
-            target_tag: None,
         })
     }
 }

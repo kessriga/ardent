@@ -6,7 +6,7 @@ use std::process::Command;
 use ardent_tui::{BrowserTheme, BrowserUpdate, FileList};
 use vt100::Parser;
 
-use super::{open, read_document, rust};
+use super::{Session, open, rust};
 
 #[path = "../../../../tests/common/pty.rs"]
 mod pty;
@@ -39,7 +39,7 @@ fn parent_view() -> io::Result<()> {
     ardent_tui::run(
         parent,
         BrowserTheme::default(),
-        |path| read_document(Path::new(path), &plugin).map(|(document, _)| document),
+        |path| Session::start(Path::new(path), plugin.clone()).map(|(_, document)| document),
         |_| {
             if Path::new("open-child").exists()
                 && let Some(file) = child.take()

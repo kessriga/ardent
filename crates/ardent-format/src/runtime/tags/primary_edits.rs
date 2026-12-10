@@ -1,4 +1,6 @@
 use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+use ardent_core::tags::FormatTag;
+use std::collections::BTreeMap;
 
 use super::{CALL_FUEL, MAX_SOURCE_BYTES, Registry, Runtime, RuntimeError, TagNamespace};
 
@@ -68,4 +70,24 @@ impl Registry<'_> {
             editor: ArgumentEditor::SingleLine,
         })
     }
+}
+
+pub(super) fn install_primary_edit(
+    tags: &mut BTreeMap<String, FormatTag>,
+    owner: &str,
+    edit: NodeEditDeclaration,
+) -> Result<(), RuntimeError> {
+    let tag = tags.get_mut(owner).ok_or(RuntimeError::Invalid(
+        "node edit declared on an unknown tag",
+    ))?;
+    if !tag.is_node {
+        return Err(RuntimeError::Invalid(
+            "a format mixin cannot declare a primary node edit",
+        ));
+    }
+    if tag.edit_action.is_some() {
+        return Err(RuntimeError::Invalid("duplicate default node edit"));
+    }
+    tag.edit_action = Some(edit);
+    Ok(())
 }

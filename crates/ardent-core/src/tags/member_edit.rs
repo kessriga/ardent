@@ -1,5 +1,5 @@
 //! Editing authored settings on a project or node-local property declaration.
-use super::{MemberDefinition, TagDefinitions, ValueType};
+use super::{MemberDefinition, TagDefinitions};
 use crate::properties::DeclarationField;
 
 impl MemberDefinition {
@@ -10,9 +10,8 @@ impl MemberDefinition {
             (ValueTypeSetting { owner, setting }, member)
                 if owner == member.settings().0.unconfigured() =>
             {
-                member.settings().0.setting_value(setting)
+                member.declared_type().setting_value(setting)
             }
-            (PropertyTargetTag, Self::Detailed { target_tag, .. }) => target_tag.clone(),
             (PropertyDescription, Self::Detailed { description, .. }) => description.clone(),
             (
                 PropertyShowWhenEmpty,
@@ -55,7 +54,7 @@ impl MemberDefinition {
 
     pub fn own_empty_description(&mut self) {
         if let Self::Type(kind) = self {
-            *self = Self::detailed(*kind, None, None);
+            *self = Self::detailed((*kind).into(), None);
         }
         if let Self::Detailed { description, .. } = self {
             *description = Some(String::new());
@@ -71,7 +70,7 @@ impl MemberDefinition {
         use DeclarationField::*;
         match self {
             Self::Type(kind) => {
-                let mut detailed = Self::detailed(*kind, None, None);
+                let mut detailed = Self::detailed((*kind).into(), None);
                 detailed.set_declaration_field(field, draft)?;
                 if self.local_declaration_value(field) != detailed.local_declaration_value(field) {
                     *self = detailed;
@@ -79,7 +78,6 @@ impl MemberDefinition {
             }
             Self::Detailed {
                 kind,
-                target_tag,
                 required,
                 inline,
                 inherit_value,
@@ -87,11 +85,8 @@ impl MemberDefinition {
                 description,
                 ..
             } => match field {
-                ValueTypeSetting { owner, setting } if owner == kind.unconfigured() => {
+                ValueTypeSetting { owner, setting } if owner == kind.kind().unconfigured() => {
                     *kind = kind.with_setting(setting, draft)?
-                }
-                PropertyTargetTag if kind.choice_kind() == ValueType::Reference => {
-                    *target_tag = (!draft.is_empty()).then(|| draft.to_owned())
                 }
                 PropertyRequired => *required = field.parse_boolean(draft)?,
                 PropertyInheritValue => *inherit_value = field.parse_boolean(draft)?,

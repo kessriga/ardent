@@ -7,6 +7,97 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn tag_and_node_local_range_choices_compare_endpoints() -> Result<(), Box<dyn Error>> {
+    let source = "schema: 1
+tag-definitions:
+  region:
+    properties: {span: {value-type: range, allowed-values: [+012..027]}}
+    fields: {region.span: 12..27}";
+    let mut defs = Config::from_yaml(source)?.tag_definitions;
+    defs.set_tag_field("region", "region.span", "12..27")?;
+    assert_eq!(
+        defs.tag_property_value("region", "region.span").as_deref(),
+        Some("12..27")
+    );
+    assert!(
+        defs.set_tag_field("region", "region.span", "12..28")
+            .is_err()
+    );
+    assert!(
+        Config::from_yaml(&source.replace("region.span: 12..27", "region.span: 27..12")).is_err()
+    );
+
+    let view = ViewFile::from_yaml(
+        "schema: 1
+entries:
+  - anchor: {path: x, fingerprint: '0000000000000000', status: confirmed}
+    properties: {span: {value-type: range, allowed-values: [12..27]}}
+    fields: {'@self.span': +012..027}",
+    )?;
+    let mut reopened = ViewFile::from_yaml(&yaml::to_string(&view)?)?;
+    let entry = &mut reopened.entries[0];
+    let assignment = defs.assignment_for_entry(None, entry)?;
+    assert!(
+        assignment
+            .properties
+            .iter()
+            .any(|p| p.key == "@self.span" && p.value == "12..27")
+    );
+    entry
+        .fields
+        .insert("@self.span".into(), FieldValue::Text("12..28".into()));
+    assert!(defs.assignment_for_entry(None, entry).is_err());
+    Ok(())
+}
+
+#[test]
+fn derived_computations_make_their_inherited_fields_read_only() -> Result<(), Box<dyn Error>> {
+    let text = "schema: 1
+tag-definitions:
+  base: {properties: {priority: integer}}
+  calculated: {tags: [base], computed: {base.priority: {formula: '3'}}}
+  derived: {tags: [calculated]}";
+    let mut defs = Config::from_yaml(text)?.tag_definitions;
+    let key = "base.priority";
+    assert!(defs.set_tag_field("derived", key, "5").is_err());
+    assert!(defs.unset_tag_field("derived", key).is_err());
+    defs.set_tag_field("base", key, "5")?;
+    for field in ["fields: {base.priority: 5}", "owned-empty: [base.priority]"] {
+        let invalid = text.replace(
+            "derived: {tags: [calculated]}",
+            &format!("derived: {{tags: [calculated], {field}}}"),
+        );
+        assert!(Config::from_yaml(&invalid).is_err());
+    }
+    let mut view = ViewFile::from_yaml(
+        "schema: 1
+entries:
+  - anchor: {path: x, fingerprint: '0000000000000000', status: confirmed}
+    fields: {}",
+    )?;
+    let entry = &mut view.entries[0];
+    for (ty, tags, writable) in [
+        ("system.node", vec!["base".into()], true),
+        ("system.node", vec!["derived".into()], false),
+        ("derived", vec![], false),
+    ] {
+        assert_eq!(
+            defs.writable_instance_members(ty, &tags)?.contains_key(key),
+            writable
+        );
+        entry.owned_empty.clear();
+        entry.fields.insert("tags".into(), FieldValue::Texts(tags));
+        entry.fields.insert(key.into(), FieldValue::Integer(5));
+        assert_eq!(defs.assignment_for_entry(Some(ty), entry).is_ok(), writable);
+        entry.fields.shift_remove(key);
+        assert!(defs.assignment_for_entry(Some(ty), entry).is_ok());
+        entry.owned_empty.insert(key.into());
+        assert_eq!(defs.assignment_for_entry(Some(ty), entry).is_ok(), writable);
+    }
+    Ok(())
+}
+
+#[test]
 fn chosen_types_resolve_required_fields_without_changing_node_identity()
 -> Result<(), Box<dyn Error>> {
     let text = "schema: 1
@@ -396,7 +487,7 @@ tag-definitions:
 #[test]
 fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
 -> Result<(), Box<dyn Error>> {
-    use crate::actions::ArgumentEditor;
+    use crate::actions::{ArgumentEditor, PrimaryAction};
 
     let edit = NodeEditDeclaration {
         action: PrimaryAction::SetProperty("system.root.name".into()),
@@ -533,8 +624,7 @@ fn structural_types_and_mixins_expose_their_own_prototype_contracts() -> Result<
 #[test]
 fn action_list_membership_and_fixed_children_follow_prototypes_without_granting_targets()
 -> Result<(), Box<dyn Error>> {
-    use crate::actions::ArgumentEditor;
-    use ActionVerb::{AddProperty, CreateNode, DeleteNode, MoveNode, SetContents, SetProperty};
+    use ActionVerb::{AddProperty, CreateNode, DeleteNode, MoveNode, SetProperty};
 
     let mut defs = Config::from_yaml(
         "schema: 1
@@ -550,10 +640,7 @@ tag-definitions:
             (
                 "demo.body".into(),
                 FormatTag {
-                    edit_action: Some(NodeEditDeclaration {
-                        action: PrimaryAction::SetContents,
-                        editor: ArgumentEditor::Multiline,
-                    }),
+                    set_properties: vec!["system.node.content".into()],
                     ..Default::default()
                 },
             ),
@@ -621,14 +708,7 @@ tag-definitions:
     );
     assert_eq!(
         defs.action_verbs("demo.body", &assigned)?,
-        [
-            SetProperty,
-            AddProperty,
-            CreateNode,
-            MoveNode,
-            DeleteNode,
-            SetContents
-        ]
+        [SetProperty, AddProperty, CreateNode, MoveNode, DeleteNode]
     );
     Ok(())
 }
@@ -809,6 +889,7 @@ fn an_unset_member_still_qualifies_another_members_label() -> Result<(), Box<dyn
 fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Box<dyn Error>> {
     let config = CONFIG.replace("tags: [issue]", "tags: [issue, markdown.checkbox]");
     let mut defs = Config::from_yaml(&config)?.tag_definitions;
+    defs.custom.remove("service");
     assert_eq!(
         defs.referenced_format_tags(),
         BTreeSet::from(["markdown.checkbox"])
@@ -849,6 +930,7 @@ fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Bo
             "system.root.show-when-empty",
             "system.tag.final",
             "issue.priority",
+            "system.node.label",
             "markdown.item.done",
             "review.reviewer",
             "review.priority"
@@ -986,7 +1068,6 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         Some(PropertyDefinition {
             value_type: "Integer".into(),
             inherit_value: true,
-            target_tag: None,
             required: false,
             inline: true,
             show_when_empty: None,
@@ -1814,7 +1895,7 @@ fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<
         (ValueType::Boolean, "false"),
         (ValueType::Reference, "@[notes.md]"),
     ] {
-        let declaration = MemberDefinition::draft(kind, Some(vec![]), None);
+        let declaration = MemberDefinition::draft(kind, Some(vec![]));
         assert!(declaration.property_definition().parse(input).is_some());
         assert_eq!(
             declaration.keeps_reference_markers_literal(),

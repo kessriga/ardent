@@ -43,7 +43,11 @@ pub(in crate::sync) fn patch_map(
         let Some(next) = after.get(key) else {
             materialize_merge(mapping, original)?;
             config_edit::detach_aliases(doc, mapping, key, || {
-                yaml_value(previous).map_err(|e| e.to_string())
+                original
+                    .as_mapping()
+                    .and_then(|fields| fields.get(key))
+                    .cloned()
+                    .ok_or_else(|| invalid().to_string())
             })
             .map_err(io::Error::other)?;
             mapping.remove(key.as_str());
@@ -146,12 +150,43 @@ pub(in crate::sync) fn render(
             let (map, original) = mapping_at(&doc, section, [])?;
             materialize_merge(&map, &original)?;
             if !map.contains_key(old) {
-                map.set(old, yaml_value(&tag)?);
+                let source = original
+                    .as_mapping()
+                    .and_then(|m| m.get(old))
+                    .ok_or_else(invalid)?;
+                map.set(old, source);
             }
             if !map.rename_key(old, new) {
                 return Err(invalid());
             }
             before.insert(new.into(), tag);
+        }
+        if let Some(new_owner) = new {
+            // Rename computed keys in the syntax tree to keep their expression tags and comments.
+            for (id, tag) in before.iter_mut() {
+                let Some(computed) = tag.get_mut("computed") else {
+                    continue;
+                };
+                let keys: Vec<_> = computed
+                    .as_object()
+                    .ok_or_else(invalid)?
+                    .keys()
+                    .filter_map(|key| {
+                        let (owner, member) = key.rsplit_once('.')?;
+                        (owner == old).then(|| (key.clone(), format!("{new_owner}.{member}")))
+                    })
+                    .collect();
+                for (from, to) in keys {
+                    super::rename_yaml::edit_key(
+                        &doc,
+                        section,
+                        &[id, "computed"],
+                        computed,
+                        &from,
+                        Some(&to),
+                    )?;
+                }
+            }
         }
         if *before != *after {
             let (mapping, original) = mapping_at(&doc, section, [])?;

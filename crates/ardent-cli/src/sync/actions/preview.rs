@@ -2,8 +2,8 @@
 use std::{collections::BTreeMap, io};
 
 use ardent_core::actions::{
-    ActionPreview, CreateSignature, Created, DraftProperty, Initialization, NodeAction,
-    PreviewRequest, PropertyBinding,
+    ActionPreview, CreateSignature, Created, DraftProperty, Initialization, PreviewRequest,
+    PropertyBinding,
 };
 use ardent_core::tags::ActionVerb;
 use ardent_core::{outline::Outline, structure};
@@ -149,10 +149,6 @@ impl Selection {
                 self.prepare_move(&ardent_core::actions::SiblingPlacement::parse(args)?)?,
             ),
             (ActionVerb::DeleteNode, []) => Preview::Complete(self.prepare_delete()?),
-            (ActionVerb::SetContents, [value]) => Preview::Complete(
-                self.edit_source()
-                    .prepare_contents(NodeAction::SetContents, value, None)?,
-            ),
             _ => return Err(io::Error::other("Invalid action arguments")),
         };
         if !active() {
@@ -329,8 +325,6 @@ impl Selection {
             match request.verb {
                 ActionVerb::CreateNode => "create-node",
                 ActionVerb::SetProperty => "set-property",
-                // Keep previously issued preview digests valid across the public verb rename.
-                ActionVerb::SetContents => "set-contents",
                 ActionVerb::DeleteNode => "delete-node",
                 ActionVerb::MoveNode => "move-node",
                 ActionVerb::UnsetValue => "unset-value",
@@ -403,7 +397,9 @@ impl Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
         let mut selected = self.select(path, Some(revision), Some(active))?;
-        if let (ActionVerb::SetContents, [value]) = (request.verb, request.arguments.as_mut_slice())
+        if let (ActionVerb::SetProperty, [property, value]) =
+            (request.verb, request.arguments.as_mut_slice())
+            && matches!(property.as_str(), "system.node.content" | "content")
         {
             selected.format_agent_contents(value);
         }

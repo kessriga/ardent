@@ -33,7 +33,8 @@ pub fn run(project: &Path) -> Result<(), String> {
     };
     let parse = |text: &str| sync::settings::project(root, text, sync::settings::Read::Full);
     let config = parse(&original).map_err(|err| format!("{}: {err}", path.display()))?;
-    sync::validate_patterns(project, &config).map_err(|err| err.to_string())?;
+    sync::validate_patterns(project, &config)
+        .map_err(|err| format!("{}: {err}", project.join(&path).display()))?;
     let installed = plugin::available_for_init(existing.as_ref().map(|_| root))?;
     let mut rows = enabled_rows(&config, &installed);
     picker::checklist("Enabled plugins", &mut rows, Mode::Enable)?;

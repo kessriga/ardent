@@ -1,4 +1,33 @@
 {
   "kind": "format",
-  "namespace": "markdown"
+  "namespace": "markdown",
+  "list-items": ["item", "checkbox"],
+  "tags": {
+    "heading": {
+      "computed": {
+        "markdown.heading.level": {"formula": "markdown.headingLevel(node)"}
+      }
+    },
+    "checkbox": {
+      "tags": ["utils.checkbox"],
+      "computed": {
+        "utils.checkbox.is-checked": {
+          "formula": "node.properties.checked"
+        }
+      }
+    },
+    "list": {
+      "tags": [
+        "utils.check-counter"
+      ],
+      "computed": {
+        "system.node.label": {
+          "conditional-template": {
+            "when": "node.properties['item-count'] != '0'",
+            "template": "$label [${checked-count}/${item-count}]"
+          }
+        }
+      }
+    }
+  }
 }

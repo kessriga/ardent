@@ -1,6 +1,7 @@
 //! Settings carried by a property type and applied to every value of that type.
 
 mod wire;
+pub(super) use wire::mapping;
 
 use serde::{Deserialize, Serialize};
 

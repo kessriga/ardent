@@ -1,12 +1,12 @@
 # Ardent
 
-Ardent is a terminal outliner for structured text. It reads the files in a project, such as Markdown, Rust, or HTML, and
+Ardent is a terminal outliner for structured text. It reads the files in a project, such as Markdown, Rust, or YAML, and
 shows each file as a tree of nodes, in the same outline form that Roam Research and Tana use.
 
-> **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown and
-> Rust supply outlines. Readers can create children, edit source properties and delete permitted subtrees in both
-> formats. They can also preview and approve an agent's plan to make those edits. The markdown-task view plugin shows
-> stored deadlines on checkbox items. Run `backlog milestone list` for milestone progress.
+> **Status:** Ardent can initialize projects, manage plugins, sync source files and browse their outlines. Markdown,
+> Rust and YAML supply outlines. Readers can create children, edit source properties and delete permitted subtrees in
+> Markdown and Rust. They can also preview and approve an agent's plan to make those edits. The markdown-task view
+> plugin shows stored deadlines on checkbox items. Run `backlog milestone list` for milestone progress.
 
 ## Idea
 
@@ -15,6 +15,7 @@ round. The source files stay the source of truth, and Ardent derives an outline 
 
 - A Markdown file becomes a tree of headings, lists, and paragraphs.
 - A Rust file becomes a tree of modules, items, and function bodies.
+- A YAML file becomes a tree of mapping entries and sequence items.
 - An HTML file becomes a tree of elements.
 
 On top of that outline, Ardent keeps **views**: extra data attached to nodes. Examples are the cyclomatic complexity of
@@ -33,9 +34,9 @@ curl -fsSL https://raw.githubusercontent.com/kessriga/ardent/main/scripts/instal
 ```
 
 The installer builds Ardent from source. Add Cargo's install `bin` directory to your `PATH` (usually `~/.cargo/bin`). It
-installs Markdown, Rust, and markdown-task under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/` and keeps release
-copies beside the executable. Reinstalling refreshes the user packages even when a component changes at the same
-version. Other named plugins and project copies keep their files.
+installs the markdown, markdown-task, rust and yaml packages under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/`
+and keeps release copies beside the executable. Reinstalling refreshes the user packages even when a component changes
+at the same version. Other named plugins and project copies keep their files.
 
 Installers that share a Cargo destination take turns publishing the release. Installers that target the same user
 refresh the bundled plugins together, even when the executables are in different Cargo roots. The executable inherits
@@ -53,8 +54,8 @@ files can remove them.
 ## Choose the plugins for a project
 
 Run `ardent init` in the project root. Under **Enabled plugins**, use the arrows to move, Space to toggle a plugin, and
-Enter to save. Press q, Escape or Ctrl-C to cancel. The first time, every box starts unchecked. Choose Markdown, Rust or
-any other installed plugin you want this project to use. Then run `ardent` to browse.
+Enter to save. Press q, Escape or Ctrl-C to cancel. The first time, every box starts unchecked. Choose the plugins you
+want this project to use. For example, select `yaml` to outline `.yaml` and `.yml` files. Then run `ardent` to browse.
 
 Run `ardent init` again at the project root to change the selection. Each name appears once, even when you have both a
 user copy and a project copy. The project copy takes precedence. If the effective copy is absent, has an invalid
@@ -367,7 +368,16 @@ either to open **View content**.
 
 Select `source-range` to see where the node appears in the file. The offsets count bytes from zero and exclude the end.
 Press `v` on that row to read the exact passage, including markers, braces and original indentation. This also works for
-a single line. Project-only nodes have no source range.
+a single line. Unfold the row to see its integer fields, `start` and `end`. Its formula, `sourceRange(node)`, reads the
+span from the outline. In CEL, `sourceRange(node).end - sourceRange(node).start` gives its length in bytes.
+`sourceRange(node)` returns `null` for project-only nodes and unwritten syntax, such as a missing Rust `where` clause.
+An empty file has the range `0..0`.
+
+For a writable `Range` property such as `foo: 12..27`, unfold the value and press `e` on either field. The parent shows
+the range and has no edit action. Press `p` on a field to inspect its type, owning property and edit action. Use `Tab`
+to switch fields in the draft and `Enter` to save both endpoints. The start can equal the end. If the property declares
+a fixed list of allowed ranges, editing either field opens that list. Select a whole range to keep its endpoints
+together.
 
 Inspect the shared `system.node.content` declaration with `p`. An existing `show-when-empty` override on a former
 format-local `text` property still applies on that type. To set the shared default, set `property-overrides.content`
@@ -493,7 +503,7 @@ Here `review-note` survives reopening with no value. The declarations and values
 it after a rename or move. If the node disappears, its orphaned entry retains both for recovery.
 
 Use `allowed-values` for fixed choices on either owner. A declaration such as
-`reviewer: {value-type: reference, target-tag: review}` offers references to nodes with the effective tag `review`,
+`reviewer: {value-type: {reference: {target-tag: review}}}` offers references to nodes with the effective tag `review`,
 including nodes that inherit it through another tag. In a property value or picker, a reference such as
 `@[list.md#list.1/item.1]` appears as `item.1` in pink. An orphaned reference appears as `×item.1`. Move the cursor onto
 the row or picker choice to see the full stored address.
@@ -507,10 +517,10 @@ Normal mode and keeps the text you typed. When declaring a property, its name an
 mode. Renaming a choice updates its uses. If a removed choice is still in use, the editor shows the count and asks you
 to choose its replacement. Removing the last choice allows any value of the declared type. Number choices treat `1` and
 `1.0` as the same value. If an older declaration contains both, you can remove one occurrence and keep the saved uses.
-Reference properties also offer `target-tag`. Enter a tag ID or clear the text to remove it. If a new restriction would
-exclude a saved value, Ardent reports the conflict and preserves the declaration. When you save fixed Reference choices,
-each target must exist and satisfy the target-tag setting, including choices you kept. If a target file fails to scan,
-fix it and retry the restriction change.
+For a Reference or List of Reference, unfold `value-type` and edit `target-tag`. Enter a tag ID to restrict each
+reference or clear it to allow any target. If a new restriction would exclude a saved value, Ardent reports the conflict
+and preserves the declaration. When you save fixed Reference choices, each target must exist and satisfy the target-tag
+setting, including choices you kept. If a target file fails to scan, fix it and retry the restriction change.
 
 To set an Integer range, press `p` on the property, unfold `value-type` with `l`, and press `e` on `min` or `max`. Both
 endpoints are optional and inclusive. On a List of Integer, the same range applies to every item. Press `x` on a bound
@@ -564,14 +574,25 @@ plugins, then run `ardent migrate-system-tags` and `ardent sync`. The migration 
 host-owned `@tags` views, including detached entries. A plugin that stores tag IDs in its own files must migrate those
 values itself.
 
-Press `T` in the explorer or outline to browse all tags, including unused ones. Unfold System, Project, or a plugin
-group such as Markdown Task to see its entries. Each group lists actions (`@name`), then properties (`⁘name`), then
-ordinary tags (`#name`), alphabetically within each kind. Unfold an entry to see the properties it declares directly.
-Press `p` on a property row to inspect its definition. A project tag inherits its marker through its type or
-contributing prototypes. Press `p` on a tag to open its properties. Press `o` anywhere in the tag outline to unfold
-Project and start a new tag at the bottom of that group. Press `e` on a project tag to rename it. Press `T` or Esc in
-the tag outline to return to the source selection. In a tag’s property viewer, select `tags` and press `a` to choose
-another prototype. Enter saves the choice in the project configuration.
+Press `T` in the explorer or outline to browse all tags, including unused ones. Unfold a namespace such as `system` or
+`markdown`. The Markdown format plugin and the markdown-task view plugin share the `markdown` group. Unqualified project
+tags appear under `project`. Each group lists actions (`@name`), then properties (`⁘name`), then ordinary tags
+(`#name`), alphabetically within each kind. Unfold an entry to see the properties it declares directly. Press `p` on a
+property row to inspect its definition. A project tag inherits its marker through its type or contributing prototypes.
+Press `p` on a tag to open its properties. Press `o` anywhere in the tag outline to unfold `project` and start a new tag
+at the bottom of that group. Press `e` on a project tag to rename it. Press `T` or Esc in the tag outline to return to
+the source selection. In a tag’s property viewer, select `tags` and press `a` to choose another prototype. Enter saves
+the choice in the project configuration.
+
+Press `S` in the explorer or outline to open **Project Settings** (`.ardent/config.yaml`). Press `S` again to open
+**User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`), then once more to return to your original selection. Esc
+closes either settings outline directly. The project explorer stays available in both views. Opening a file from the
+explorer leaves settings and opens that file. Opening User Settings shows the expected path if the optional file is
+missing.
+
+Each scope shows its own settings under `system` and the configured plugin names. In the example project, unfold `yaml`,
+then `files`, to see its patterns. Press `p` to inspect a YAML node or `e` to edit a scalar with an `edit-action`.
+Ardent validates the edited configuration before saving it to that file.
 
 On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
 `Create #review` first and `#reviewer` below it. Enter on the first choice starts creation. Select an existing tag and
@@ -758,7 +779,7 @@ placement. Deadlines, tags, restrictions and references stay with their nodes wh
 or preview expires if the move exchanges numbered paths with different saved entries or incoming references, even when
 the source bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
-The CLI also accepts the earlier verbs `create`, `delete`, `set-contents` and `edit-contents` in existing scripts.
+The CLI also accepts `create` and `delete`. To edit source content in scripts, use `set-property system.node.content`.
 
 The list includes `create-node rust.fn <name>` alongside the other child types permitted at this location. Listing reads
 the current source and tag assignments without updating project structures or views. A successful run prints the new
@@ -933,67 +954,99 @@ standard editor or Vim Insert mode. The source pane and editor show the body bet
 statements at the left margin and indent nested blocks normally. Enter saves the draft at the method’s indentation in
 the file. Select the function to see its signature and braces. A bodyless signature has no editable body.
 
-Open the parameter or body tag’s properties to inspect `edit-action`. The action list describes the argument editor. The
-agent sees the same `set-property name`, `set-property declared-type` and `set-content` actions for applicable nodes.
+Press `p` on a node to inspect its `edit-action`. This is the action that `e` opens in the outline. In the YAML service
+example, `port` shows `@set-property system.node.content`. Both `services` and `item.1` have an empty `edit-action`, so
+pressing `e` there leaves the outline in place. Disabling the selected action also clears the property on that node.
+Inspect the type tag to see its default. Individual properties such as a Markdown checkbox’s `checked` keep their own
+editors in the property viewer.
 
-### Show progress beside a heading
+### See progress on a Markdown checklist
 
-Run `ardent` in `examples/` and open `markdown/shift-log.md`. Expand **North Pier shift log** and **Evening shift**.
-Only the evening **East ladder** has a count. In a text editor, check “Copy the late reading when the spray clears.” and
-save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The source heading still reads
-`### East ladder`.
+Run `ardent` in `examples/`, open `markdown/shift-log.md`, and expand **Evening shift → East ladder**. The list row
+shows `[2/3]`. Check “Copy the late reading when the spray clears.” and the same row shows `[3/3]` after refresh.
 
-Select that heading and press `p` to open its property list. Move to `@computed.name` and press `e` to edit
-`$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
-centered window. The title shows the property name. With hints on, the footer shows editing shortcuts and, in Vim, the
-current mode. In Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines.
-In Standard or Vim Insert mode, Alt+Enter inserts a line break in the formula. Enter saves the definition for this node.
-In the standard editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a
-property to repair a formula or template that failed.
+Press `p` on the list. The `label` row shows the same text as the outline. Move the cursor onto `label` to see the
+template supplied by `#markdown.list`.
 
-To define properties for another node, enter its format and exact node path under `computed` in `.ardent/config.yaml`.
-For example, this rule gives the `Installation steps` heading in `notes.md` a progress name and counts its unfinished
-tasks with a stored deadline. The Markdown format plugin supplies checkbox state. The optional `markdown-task` view
-plugin supplies deadlines.
-
-```yaml
-computed:
-  markdown:
-    'notes.md#Installation steps':
-      properties:
-        checked_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" &&
-            has(n.properties.checked) && n.properties.checked == "true").size()
-        task_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" && has(n.properties.checked)).size()
-        unfinished_with_deadline: >-
-          descendants.filter(n, n.in_section && n.kind == "item" &&
-            has(n.properties.checked) && n.properties.checked == "false" &&
-            "markdown-task" in n.views &&
-            n.views["markdown-task"].exists(e, has(e.deadline) && e.deadline != "")).size()
-      name: '$label [$checked_count/$task_count]'
+```text
+$label [${checked-count}/${item-count}]
 ```
 
-Each value in `properties` is a Common Expression Language (CEL) formula that returns text, a number or a boolean.
-`node` is the selected node. `descendants` contains all nodes beneath it in document order. Each has a `kind`, an
-ordinary `label`, source `properties`, and a `views` map from plugin names to lists of stored field maps. Test
-`n.in_section` to skip nested nodes of the selected kind and everything beneath them. On a heading this counts
-checkboxes in its lists and stops at subheadings. Plain list items have no `checked` property.
+On any interpolated string property, moving the cursor onto the row shows the authored text. Moving away shows the
+resolved value. All Markdown lists inherit two integer properties from `#utils.check-counter`. `item-count` counts
+direct children with a checkbox marker. `checked-count` counts the checked ones. Open either property with `p` to see
+its CEL formula. You can also open the property under `utils → #utils.check-counter` in the tag catalog. Plain bullets
+leave both counts alone. A nested checklist has its own counts, and a list with no direct checkboxes keeps its ordinary
+label.
 
-Read source content with `node.properties.content` in a formula or `$content` in a template. Existing formulas using
-`node.properties.text` and templates using `$text` still read the same value on the bundled Markdown and Rust types that
-previously exposed `text`.
+To define a calculation for your project, declare a property on a tag and put its formula under that tag's `computed`
+key. Apply the tag to the nodes that need it. In Common Expression Language (CEL), `node` is the receiving node,
+`children` contains its immediate children, and `descendants` includes all levels in source order. The Markdown counter
+includes a child in the total when `'utils.checkbox.is-checked' in c.properties`, and in the checked count when
+`c.properties['utils.checkbox.is-checked'] == 'true'`. A formula can also read source properties such as
+`node.properties.content` and stored fields through the node's `views` map. Use `in_section` to skip descendants of
+nested headings. For example,
+`descendants.filter(n, n.in_section && "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()`
+counts nodes in the current section that have a stored Markdown task deadline.
 
-Use `strings` beside `properties` to define other string properties, for example
-`strings: {progress: '$checked_count of $task_count done'}`. String properties, including `name`, support interpolation.
-`$label` gives the ordinary outline label, including any sibling position. Use `$property` for a property of the same
-node, `${total-checked}` for a name with a hyphen, and `$$` for a dollar sign. The browser expands each placeholder once
-and limits the result to 64 KiB. Text returned by a CEL formula stays literal, so a result such as `$5` appears as `$5`
-in the row and in any template that references it. If the name cannot expand, the outline shows the ordinary label.
+In a Markdown document, `markdown.headingLevel(node)` returns a heading's depth from 1 to 6. The Markdown plugin reads
+the heading marker, including the underline on a setext heading. Select a heading, press `p`, select `level`, and press
+`p` again to see this formula. To count second-level headings in a section, use
+`descendants.filter(n, n.kind == 'heading' && markdown.headingLevel(n) == 2).size()`.
 
-An external edit to a checkbox, stored field or definition refreshes the displayed values. The browser identifies a
-failed formula and continues evaluating independent formulas within the document's work limit. If a source edit changes
-the node path itself, update that key in `.ardent/config.yaml` to point to the renamed or moved node.
+A tag can set `system.node.label` to a formula or a string template. In a template, `$label` gives the ordinary outline
+label and `$name` gives the intrinsic name. Use `${checked-count}` for a property name containing a hyphen and `$$` for
+a literal dollar sign. An empty label uses the ordinary outline label. The inspector shows any formula diagnostic on the
+affected property.
+
+### Label a YAML sequence item
+
+Run `ardent` in `examples/` and open `yaml/services.yaml`. Expand `services`. The first item shows `item.1: api`, and
+the second shows `item.2`. Expand the first item and select `name` to preview `name: api`. Both mappings have a `name`
+field. The project explicitly assigns its `#service` tag to the first item and saves that assignment under
+`.ardent/views/yaml/services.yaml/@tags.yaml`. Reopen the file to see the same labels.
+
+Select the first `port` and press `e`. Change `8080` to `9090` and save. You can make the same edit in the `content` row
+of the property inspector. The key and any trailing comment stay in place. Editing a quoted value opens its decoded
+text. The enclosing `services` sequence, empty collections and aliases have no scalar edit.
+
+The example project declares `#service` in `.ardent/config.yaml`.
+
+```yaml
+tag-definitions:
+  service:
+    color: "#32828a"
+    tags: [utils.li, utils.labeled]
+    fields:
+      utils.labeled.key-name: name
+      system.node.label: '${item-label}: ${key-value}'
+```
+
+`#utils.li` defines `index` with the CEL formula `listPosition(node)`. It counts list items under the same parent from
+one. Inspect `index` to see its formula. The tag builds `item-label` with `$name.$index`. A Markdown list with one item
+has the intrinsic name `item`, the ordinary label `item` and the displayed label `item.1`. Its node path ends in
+`list.1/item.1`.
+
+`#utils.labeled` reads the scalar content of the direct child named by `key-name`. The project chooses `name`. For
+another file, it could choose `port` to show `item.1: 8080`. The lookup follows the key even if you move it within the
+mapping. The shared formula uses `children.filter(c, c.name == node.properties['key-name']).only().properties.content`.
+Ardent’s `only()` helper requires exactly one match. If the key is missing, appears twice or names a collection, the
+first item shows `item.1` and the browser reports the failed property. CEL formulas can also use positions. Here
+`children[0]` is the first direct child, `port` in this example.
+
+To calculate a project tag’s own property, declare the property and give its qualified name a formula under `computed`
+on the same tag. For example, a tag named `summary` can declare `first-key` as a string and set
+`summary.first-key: {formula: 'children[0].name'}`. Its `system.node.label` template can then use `${first-key}`.
+
+YAML mapping keys retain their spaces. For example, `"a b"` and `"a  b"` keep distinct node paths when reordered.
+
+Sequence paths follow the item position. Insert `- name: proxy` before the first service and the path to `name: api`
+changes from `yaml/services.yaml#services/item.1/name` to `yaml/services.yaml#services/item.2/name`. The `#service`
+assignment still points to `item.1`, so the first item now shows `item.1: proxy` and the second shows `item.2`.
+
+A single document can start with `---` and keep the path `yaml/services.yaml#services`. Append a second document with
+its own `services` key and the entries move to `yaml/services.yaml#document.1/services` and
+`yaml/services.yaml#document.2/services`. Remove the second document to restore the original path.
 
 ### Customize browser keys
 
@@ -1051,7 +1104,7 @@ text opens in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w
 word end and previous word start. Use `i` to insert before the cursor, `I` at the first nonblank, `a` after the cursor
 or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its text. Use `x` to delete the
 character under the cursor, or `r` followed by a character to replace it. Esc cancels a pending replacement. Inline
-fields and formula windows use a block cursor in Normal mode and a vertical bar in Insert mode.
+fields and multiline editors use a block cursor in Normal mode and a vertical bar in Insert mode.
 
 For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
 Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value
@@ -1168,11 +1221,13 @@ Use these terms with these meanings in code, specs, and tasks.
 ## Building
 
 After each code fix, run only `just check-fast`. The fast command checks formatting, runs the core and terminal unit
-tests, and exercises Markdown and Rust sync through the CLI.
+tests, and exercises Markdown, Rust and YAML sync through the CLI.
 
 After the last fix, the maintainer runs `just check` manually. It checks formatting, runs Clippy and all workspace
 tests, builds the binary, and tests the install and format recipes. Record the passing result in the task's final
-summary. Run `just` to list all development commands.
+summary. Cargo optimizes third-party dependencies in test builds because several tests use Wasmtime to compile the
+bundled plugins from scratch. Ardent's own crates keep their debug settings. Run `just` to list all development
+commands.
 
 Run `just install` to install the release binary and bundled plugins. Cargo chooses the install root using its normal
 configuration, including `CARGO_INSTALL_ROOT` and `install.root`. To override it, run `just install /path/to/root`. Add

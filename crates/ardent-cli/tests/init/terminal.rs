@@ -172,10 +172,11 @@ fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
     fs::rename(release.path().join("plugins"), user.path().join("plugins"))?;
     std::os::unix::fs::symlink(user.path(), home.path().join("ardent"))?;
     let before = snapshot(user.path())?;
-    for keys in [b"\r".as_slice(), b"\x1b[B\x1b[B \r"] {
+    for keys in [b"\r".as_slice(), b"\x1b[B\x1b[B \x1b[B \r"] {
         let project = temp_dir()?;
         fs::write(project.path().join("main.rs"), "fn main() {}\n")?;
         fs::write(project.path().join("readme.md"), "# Heading\n")?;
+        fs::write(project.path().join("config.yml"), "server: api\n")?;
         let (status, output) = interact_with_home(
             project.path(),
             24,
@@ -188,7 +189,8 @@ fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
             output.contains("Enabled plugins")
                 && output.contains("[ ] markdown")
                 && output.contains("[ ] markdown-task")
-                && output.contains("[ ] rust"),
+                && output.contains("[ ] rust")
+                && output.contains("[ ] yaml"),
             "{output}"
         );
         assert!(!output.contains("install them"), "{output}");
@@ -200,7 +202,7 @@ fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
         if keys == b"\r" {
             assert!(config.formats.is_empty() && config.views.is_empty());
         } else {
-            assert_eq!(config.formats.keys().collect::<Vec<_>>(), ["rust"]);
+            assert_eq!(config.formats.keys().collect::<Vec<_>>(), ["rust", "yaml"]);
             let sync = crate::common::ardent_command(release.executable())
                 .arg("sync")
                 .env("XDG_CONFIG_HOME", home.path())
@@ -212,6 +214,7 @@ fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
                 String::from_utf8_lossy(&sync.stderr)
             );
             assert!(root.join("cache/files/main.rs/structure.yaml").is_file());
+            assert!(root.join("cache/files/config.yml/structure.yaml").is_file());
             assert!(!root.join("cache/files/readme.md").exists());
         }
     }

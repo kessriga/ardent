@@ -5,7 +5,7 @@ use ardent_core::tags::ValueType;
 
 use super::{Contents, Document, Field, Page, PropertyCursor, PropertyList, Row, property};
 
-pub(super) fn ordinary_kind(
+pub(super) fn structured_kind(
     doc: &Document,
     declaration: Option<&str>,
     contents: &Contents,
@@ -16,7 +16,7 @@ pub(super) fn ordinary_kind(
         Contents::Scalar => doc.definition(declaration?)?.kind()?,
         _ => return None,
     };
-    kind.item_type().map(|_| kind)
+    (kind.item_type().is_some() || !kind.value_fields().is_empty()).then_some(kind)
 }
 
 pub(super) fn ordinary_fields(kind: ValueType, value: &str) -> Vec<Field> {
@@ -55,7 +55,9 @@ pub(super) fn item_fields(
 
 impl Row<'_> {
     fn list_header(&self, doc: &Document) -> bool {
-        self.ordinary_list.is_some()
+        self.structured_kind
+            .and_then(ValueType::item_type)
+            .is_some()
             || matches!(
                 self.contents,
                 Contents::FixedChoices(..) | Contents::List(..) | Contents::Children(_)
@@ -127,11 +129,7 @@ impl Page {
             (entry.row, &entry.folds)
         });
         let rows = self.fold_rows(cursor.list, inspection.map(|entry| entry.source()), folds);
-        let position = if cursor.list == PropertyList::Inline && inspection.is_none() {
-            cursor.row
-        } else {
-            folds.position(&rows, root)
-        };
+        let position = folds.position(&rows, root);
         self.enclosing_list(&rows, position)
     }
 
@@ -211,7 +209,7 @@ pub(crate) fn append_list_draft_row(rows: &mut Vec<Row<'_>>, parent: &[String]) 
             section: None,
             declaration: None,
             node_property: None,
-            ordinary_list: None,
+            structured_kind: None,
             contents: Contents::Scalar,
             tag_leaf: false,
         },

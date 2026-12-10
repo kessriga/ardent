@@ -4,12 +4,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use ardent_core::config::CompilationCache;
 use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, patterns};
 use ardent_tui::{Document, SingleFile};
 
-use crate::sync::{actions, source};
+use super::DocumentPlugins;
+use crate::sync::{actions, settings, source};
 use crate::{plugin, xdg};
 
 #[cfg(test)]
@@ -76,10 +78,7 @@ fn select_format(path: &Path) -> io::Result<FormatPlugin> {
         }
     };
     plugin::read_user(&user, name, || {
-        let cache = crate::sync::settings::compilation_dir(
-            directory,
-            ardent_core::config::CompilationCache::User,
-        );
+        let cache = settings::compilation_dir(directory, CompilationCache::User);
         let format = InstalledPackages::for_sync(&user, None, cache.as_deref())
             .and_then(|packages| packages.load_standalone_format(name))
             .map_err(|error| error.to_string())?
@@ -140,6 +139,7 @@ pub(crate) fn open(
 struct Session {
     path: PathBuf,
     plugin: FormatPlugin,
+    document_plugins: DocumentPlugins,
     handle: File,
     refreshed: Option<Document>,
 }
@@ -150,12 +150,15 @@ fn name(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| io::Error::other("expected a UTF-8 file name"))
 }
 
-fn read_document(path: &Path, plugin: &FormatPlugin) -> io::Result<(Document, File)> {
+fn read_document(
+    path: &Path,
+    plugin: &mut FormatPlugin,
+    document_plugins: &mut DocumentPlugins,
+) -> io::Result<(Document, File)> {
     let name = name(path)?;
     let handle = source::open_regular(path)?;
     let metadata = handle.metadata()?;
     let bytes = source::read(&handle, metadata.len(), MAX_SOURCE_BYTES)?;
-    let mut plugin = plugin.clone();
     let outline = plugin.outline(name, &bytes).map_err(io::Error::other)?;
     let stamp = Stamp {
         size: bytes.len() as u64,
@@ -167,7 +170,7 @@ fn read_document(path: &Path, plugin: &FormatPlugin) -> io::Result<(Document, Fi
     };
     let structure = Structure::new(stamp, outline);
     let revision = source::file_revision(&handle, &structure.action_revision())?;
-    let document = super::single_document(name, bytes, structure, plugin, revision)?;
+    let document = super::assemble(None, name, bytes, structure, document_plugins, revision)?;
     Ok((document, handle))
 }
 
@@ -187,13 +190,18 @@ fn read_revision(path: &Path, plugin: &FormatPlugin, revision: &str) -> io::Resu
 }
 
 impl Session {
-    fn start(path: &Path, plugin: FormatPlugin) -> io::Result<(Self, Document)> {
+    fn start(path: &Path, mut plugin: FormatPlugin) -> io::Result<(Self, Document)> {
         let path = std::path::absolute(path)?;
-        let (document, handle) = read_document(&path, &plugin)?;
+        let mut document_plugins = DocumentPlugins::new(vec![plugin.clone()]);
+        document_plugins.compilation_dir = path
+            .parent()
+            .and_then(|directory| settings::compilation_dir(directory, CompilationCache::User));
+        let (document, handle) = read_document(&path, &mut plugin, &mut document_plugins)?;
         Ok((
             Self {
                 path,
                 plugin,
+                document_plugins,
                 handle,
                 refreshed: None,
             },
@@ -202,7 +210,8 @@ impl Session {
     }
 
     fn reload(&mut self) -> io::Result<Document> {
-        let (document, handle) = read_document(&self.path, &self.plugin)?;
+        let (document, handle) =
+            read_document(&self.path, &mut self.plugin, &mut self.document_plugins)?;
         self.handle = handle;
         Ok(document)
     }
@@ -215,7 +224,7 @@ impl Session {
         validate: &dyn Fn(&[u8]) -> io::Result<()>,
     ) -> io::Result<Option<String>> {
         let node = match target.kind.writer() {
-            EditKind::Source { revision } | EditKind::NodeSource { revision, .. } => {
+            EditKind::Source { revision, .. } => {
                 let bytes = read_revision(&self.path, &self.plugin, revision)?;
                 let edit = actions::prepare_single_edit(
                     self.plugin.clone(),

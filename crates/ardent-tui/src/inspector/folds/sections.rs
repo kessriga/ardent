@@ -114,7 +114,7 @@ impl<'a> Projection<'a, '_> {
                         label.clone()
                     }),
                     property: Cow::Owned(property("", String::new())),
-                    ordinary_list: None,
+                    structured_kind: None,
                     declaration: None,
                     contents: Contents::Scalar,
                     node_property: None,
@@ -172,8 +172,7 @@ impl<'a> Projection<'a, '_> {
             let is_type = tag == &item.type_tag;
             let declared = schema.action_declarations(tag, &[]).is_ok_and(|actions| {
                 actions.iter().any(|a| {
-                    (!self.page.source_only
-                        || matches!(a.verb, ActionVerb::SetProperty | ActionVerb::SetContents))
+                    (!self.page.source_only || a.verb == ActionVerb::SetProperty)
                         && (is_type
                             || a.granted_by.iter().any(|owner| {
                                 !matches!(
@@ -219,8 +218,6 @@ fn external_source(key: &str, name: &str, entity: &str) -> String {
         format!("View {provider}")
     } else if key.starts_with("@node/") || key.starts_with("@self:") {
         entity.into()
-    } else if key.starts_with("@computed.") {
-        "Computed".into()
     } else {
         key.rsplit_once('.')
             .map_or_else(|| entity.into(), |(owner, _)| format!("#{owner}"))
@@ -296,7 +293,7 @@ pub(super) fn action_list(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instance_actions::{InspectorAction, Signature};
+    use crate::instance_actions::InspectorAction;
     use ardent_core::actions::ActionParameter;
     use ardent_core::tags::{ActionDeclaration, ActionVerb};
 
@@ -314,7 +311,7 @@ mod tests {
             )
             .expect("action lookup status");
             assert!(
-                super::super::lists::ordinary_kind(&doc, declaration.as_deref(), &contents)
+                super::super::lists::structured_kind(&doc, declaration.as_deref(), &contents)
                     .is_none()
             );
         }
@@ -350,13 +347,10 @@ mod tests {
                 supported: true,
                 can_change_enabled: true,
                 label: "set-property return-type".into(),
-                signature: Signature {
-                    arguments: vec![
-                        ActionParameter::required("property", None),
-                        ActionParameter::property_value(Some("type".into())),
-                    ],
-                    ..Signature::default()
-                },
+                arguments: vec![
+                    ActionParameter::required("property", None),
+                    ActionParameter::property_value(Some("type".into())),
+                ],
             },
             InspectorAction {
                 rejection: None,
@@ -372,7 +366,7 @@ mod tests {
                 supported: false,
                 can_change_enabled: false,
                 label: "set-property visibility".into(),
-                signature: Signature::default(),
+                arguments: Vec::new(),
             },
             InspectorAction {
                 rejection: None,
@@ -388,13 +382,10 @@ mod tests {
                 supported: false,
                 can_change_enabled: false,
                 label: "create-node comment".into(),
-                signature: Signature {
-                    arguments: vec![ActionParameter::required(
-                        "child-type",
-                        Some("comment".into()),
-                    )],
-                    ..Signature::default()
-                },
+                arguments: vec![ActionParameter::required(
+                    "child-type",
+                    Some("comment".into()),
+                )],
             },
         ];
         let offers = InstanceActions::Ready(&actions);

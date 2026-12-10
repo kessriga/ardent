@@ -1,0 +1,108 @@
+# Computed node properties
+
+## MODIFIED Requirements
+
+### Requirement: Evaluate properties for the configured node
+
+For each node that inherits a formula from its type or tags, Ardent SHALL expose `node` and its `descendants` in
+document order to each named formula. Each input node SHALL expose its kind, ordinary label, source properties by name,
+and resolved stored entries grouped by enabled view plugin. A successful expression yielding text, an integer, a finite
+floating-point number, boolean or Range SHALL supply the value of the declared property. Range-valued inputs and results
+SHALL expose integer fields `start` and `end`. The built-in `sourceRange(node)` SHALL return the scanned span, or `null`
+for a node without source syntax. An optional Range result of `null` SHALL leave the property unset. Formulas SHALL
+evaluate independently.
+
+#### Scenario: Calculate the byte length of a child
+
+- **GIVEN** a source-backed child whose span is `12..27`
+- **WHEN** a formula evaluates `sourceRange(children[0]).end - sourceRange(children[0]).start` for that child
+- **THEN** the result is 15
+
+#### Scenario: Distinguish an unwritten Rust clause from an empty file
+
+- **GIVEN** a Rust function without a `where` clause
+- **WHEN** a formula evaluates `sourceRange(node)` on its `where` child
+- **THEN** the result is `null`
+- **AND** evaluating the same formula on an empty source file yields `0..0`
+
+#### Scenario: Count checkbox items in a section
+
+- **WHEN** a heading with a section-counting tag contains two checked items, one unchecked item and a plain item, and
+  its subheading contains one checked and one unchecked item
+- **THEN** a count on the heading filtered by `in_section` shows 2/3, with the Markdown format plugin alone
+- **AND** the subheading contributes to a formula using all `descendants`, which can count 3/5 across both sections
+
+#### Scenario: Find deadlines from a particular view
+
+- **WHEN** one unfinished item has two resolved markdown-task entries with a deadline and another has a deadline only
+  from a different view plugin
+- **THEN** a formula counting items with any markdown-task deadline counts one item
+- **AND** orphaned entries contribute to neither item
+
+### Requirement: Refresh values with their inputs
+
+The browser SHALL update affected values and names on the next document refresh after a checkbox, stored view field,
+formula, tag assignment, template or contributing plugin changes. An edit through the browser SHALL refresh dependent
+rows after the save. Removing a tag assignment SHALL remove the values supplied only through that assignment.
+
+#### Scenario: Edit only a stored deadline
+
+- **WHEN** a reader adds a stored deadline to an unfinished checkbox with no deadline and the document refreshes
+- **THEN** the unfinished-with-deadline count increases by one while the checked and total counts keep their values
+- **AND** checking that item increases the checked count and decreases the unfinished-with-deadline count
+
+#### Scenario: Change a formula with the same source bytes
+
+- **WHEN** a reader changes the checked-count formula to count unchecked items
+- **THEN** the next refresh shows the revised result in both the property row and the label that uses the count
+
+## ADDED Requirements
+
+### Requirement: Read ordered direct children in CEL
+
+Ardent SHALL expose `children` to a formula as a list of the selected node's direct children in source order with
+zero-based CEL indexing. Child facts SHALL include intrinsic name and source properties, including scalar content where
+supplied. Changes to child order, membership or content SHALL take effect on refresh. Existing `node` and `descendants`
+inputs SHALL retain their meanings.
+
+#### Scenario: Follow a position through a deletion
+
+- **WHEN** a node has children A, B and C and a formula reads `children[1]`'s name
+- **THEN** the displayed result is B
+- **WHEN** A is deleted
+- **THEN** the same expression gives C
+- **WHEN** B is also deleted
+- **THEN** the inspector reports an out-of-range evaluation and independent formulas still display their values
+
+#### Scenario: Exclude grandchildren from a keyed lookup
+
+- **WHEN** an item contains only `metadata: {name: api}` and its rule reads the direct child named `name`
+- **THEN** the result identifies a missing child
+- **WHEN** a sibling of `metadata` named `name` is added with value `worker`
+- **THEN** the rule returns `worker`
+
+### Requirement: Evaluate tag formulas on the receiving node
+
+A node SHALL evaluate a formula inherited through its type or assigned tags against its own resolved inputs, including
+the inherited or overridden summary key. Unrelated nodes SHALL retain their existing presentation. Formula, template and
+dependency errors SHALL identify the failed property and preserve independent results within the existing evaluation
+limits.
+
+#### Scenario: Use one declaration on two nodes
+
+- **WHEN** two tagged items inherit the same formula and select different scalar children through their effective
+  `key-name` values
+- **THEN** each item shows its own child's content, including after reopening the file
+- **AND** removing the tag from one item removes that contribution only from that item
+
+### Requirement: Apply a string template conditionally
+
+A conditional template SHALL evaluate its `when` CEL predicate in the receiving node's context and within the document's
+formula limits. A true predicate SHALL expand the `template` string. A false predicate SHALL yield the empty string. A
+failed predicate SHALL identify the affected property in the inspector.
+
+#### Scenario: Preserve the ordinary label of a plain list
+
+- **WHEN** a Markdown list's item count goes from one to zero
+- **THEN** the same list changes from its interpolated label to its ordinary label
+- **AND** inspecting the label still shows the literal template

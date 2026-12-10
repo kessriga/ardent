@@ -3,8 +3,11 @@ use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::io;
 
 use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::{actions::PropertyEdit, outline};
-use ardent_format::FormatPlugin;
+use ardent_core::{
+    actions::{ArgumentEditor, PropertyEdit},
+    outline,
+};
+use ardent_format::{ContentEdit, FormatPlugin};
 use ardent_tui::Document;
 
 use super::details::EditableProperties;
@@ -14,6 +17,7 @@ pub(super) fn attach(
     doc: &mut Document,
     plugin: &mut FormatPlugin,
     supported: &mut EditableProperties,
+    content_edits: &BTreeMap<usize, ContentEdit>,
     disabled: &BTreeMap<String, BTreeSet<String>>,
     fallback_content: &BTreeSet<usize>,
 ) -> io::Result<()> {
@@ -95,6 +99,16 @@ pub(super) fn attach(
                 continue;
             }
             let property = &doc.properties[&node][row];
+            let content = (key == "system.node.content")
+                .then(|| content_edits.get(&source))
+                .flatten();
+            if let Some(edit) = content
+                && (edit.range.start < item.range.start || edit.range.end > item.range.end)
+            {
+                return Err(io::Error::other(
+                    "content edit is outside the selected node",
+                ));
+            }
             let field = key
                 .rsplit_once('.')
                 .map_or(key.as_str(), |(_, field)| field);
@@ -103,6 +117,11 @@ pub(super) fn attach(
                 EditTarget {
                     kind: EditKind::Source {
                         revision: doc.action_revision.clone(),
+                        editor: if content.is_some_and(|edit| edit.multiline) {
+                            ArgumentEditor::Multiline
+                        } else {
+                            ArgumentEditor::SingleLine
+                        },
                     },
                     file: actions::source_file(&item.path),
                     node: item.path.clone(),
@@ -110,7 +129,9 @@ pub(super) fn attach(
                     entry: String::new(),
                     field: field.to_owned(),
                     row_name: key.clone(),
-                    original: if key == "system.node.content" && fallback_content.contains(&node) {
+                    original: if let Some(edit) = content {
+                        edit.initial.clone()
+                    } else if key == "system.node.content" && fallback_content.contains(&node) {
                         String::new()
                     } else {
                         property.value.clone()
@@ -216,12 +237,12 @@ mod tests {
             orphaned_references: Default::default(),
             tag_entries: Default::default(),
             local_members: Default::default(),
-            node_edits: BTreeMap::new(),
             action_revision: String::new(),
             highlights: Default::default(),
             properties: Default::default(),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
+            expressions: Default::default(),
             tags: Default::default(),
             declarations: [((1, 0), "demo.derived.value".into())].into(),
             tag_definitions: Default::default(),
@@ -290,7 +311,7 @@ mod tests {
         for file in ["plugin.yaml", "format.wasm"] {
             fs::copy(release.join(file), installed.join(file))?;
         }
-        let source = "fn reset() {}\ntrait Tick { fn tick(); }\n";
+        let source = "fn reset() {}\ntrait Tick { fn tick(&self); }\n";
         fs::write(root.join("lib.rs"), source)?;
         fs::write(dir.join("config.yaml"), "schema: 1\nformats: {rust: {}}\n")?;
         let session = sync::Project::new(root);
@@ -300,14 +321,34 @@ mod tests {
         let load =
             |plugins: &mut browse::DocumentPlugins| browse::load(root, "lib.rs", plugins, |_| {});
         let mut doc = load(&mut plugins)?;
+        for (path, expected) in [
+            ("lib.rs#fn reset", "@set-property system.root.name"),
+            ("lib.rs#fn reset/params", ""),
+            ("lib.rs#fn reset/body", "@set-property system.node.content"),
+            ("lib.rs#trait Tick/fn tick/body", ""),
+            (
+                "lib.rs#trait Tick/fn tick/params/self",
+                "@set-property rust.receiver.receiver-form",
+            ),
+        ] {
+            let index = doc
+                .outline
+                .nodes
+                .iter()
+                .position(|node| node.path == path)
+                .expect(path);
+            assert_eq!(doc.node_edit_action(index), Some(expected), "{path}");
+        }
         let batched = doc.edits.clone();
         doc.edits
             .retain(|_, edit| !matches!(edit.kind, EditKind::Source { .. }));
         let mut per_owner = EditableProperties::PerOwner(BTreeMap::new());
+        let content = plugins.formats[0].content_edits(&doc.bytes)?;
         attach(
             &mut doc,
             &mut plugins.formats[0],
             &mut per_owner,
+            &content,
             &BTreeMap::new(),
             &BTreeSet::new(),
         )?;
@@ -341,7 +382,7 @@ mod tests {
         sync::views::save_edit(&session, &visibility, "pub", &|| true)?;
         assert_eq!(
             fs::read_to_string(root.join("lib.rs"))?,
-            "pub fn reset() -> u32 {}\ntrait Tick { fn tick(); }\n"
+            "pub fn reset() -> u32 {}\ntrait Tick { fn tick(&self); }\n"
         );
         Ok(())
     }

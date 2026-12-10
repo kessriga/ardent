@@ -22,7 +22,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph,
+    Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -236,7 +236,7 @@ pub(super) fn confirmation(
 }
 
 fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
-    if browser.is_single_file() {
+    if !browser.shows_project_explorer() {
         return document(frame, area, browser);
     }
     if area.width < 60 {
@@ -332,7 +332,7 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
                     let marker = if failed { "! " } else { "" };
                     format!("{indent}{marker}{name}")
                 };
-                if browser.open_path() == Some(&entry.path) {
+                if browser.settings_scope.is_none() && browser.open_path() == Some(&entry.path) {
                     Line::styled(label, Color::Cyan)
                 } else if index == selected {
                     Line::styled(label, Color::Yellow)
@@ -377,14 +377,25 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         );
         return Paging::default();
     }
-    let title = browser.open_path().map_or_else(
-        || "Outline".to_owned(),
-        |path| format!("Outline  {}", printable(path)),
-    );
+    let title = match browser.settings_scope {
+        Some(crate::SettingsScope::Project) => "Project Settings".to_owned(),
+        Some(crate::SettingsScope::User) => "User Settings".to_owned(),
+        None => browser.open_path().map_or_else(
+            || "Outline".into(),
+            |path| format!("Outline  {}", printable(path)),
+        ),
+    };
     let Some(Screen::Outline(open)) = browser.screen() else {
         let body = pane(frame, area, title.as_str(), browser.focus == Focus::Outline);
-        if matches!(browser.screen(), Some(Screen::Unavailable { .. })) {
-            frame.render_widget("Outline unavailable", body);
+        if let Some(Screen::Unavailable { message, .. }) = browser.screen() {
+            if browser.settings_scope.is_some() {
+                frame.render_widget(
+                    Paragraph::new(message.as_str()).wrap(Wrap { trim: false }),
+                    body,
+                );
+            } else {
+                frame.render_widget("Outline unavailable", body);
+            }
             return Paging::default();
         }
         if !browser.list.files.is_empty() {
@@ -478,6 +489,11 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
 
 pub(super) const PROPERTY_MARKER: char = '⚬';
 
+enum OutlineProperty<'a> {
+    Inline(usize, &'a Property),
+    Projected(usize, &'a crate::inspector::Row<'a>),
+}
+
 fn outline_rows(
     frame: &mut Frame<'_>,
     nodes: Rect,
@@ -486,23 +502,72 @@ fn outline_rows(
     outline_cursor: Option<&PropertyCursor>,
     dropdown_visible_rows: u16,
 ) {
+    let selected = open.tree.selected;
+    let inline = open
+        .cursor
+        .as_ref()
+        .filter(|c| c.list == PropertyList::Inline);
+    let projected = inline
+        .map(|c| open.fold_rows(c.list, None, &c.folds))
+        .unwrap_or_default();
+    let focused = inline.map(|cursor| cursor.folds.position(&projected, cursor.row));
+    let focused_row = outline_cursor
+        .and(focused)
+        .and_then(|i| projected.get(i)?.node_property);
     let rows = || {
         open.tree.visible().flat_map(|index| {
-            std::iter::once((index, None)).chain(
-                open.property_rows(index, PropertyList::Inline)
-                    .map(move |property| (index, Some(property))),
-            )
+            let use_projection = index == selected && inline.is_some();
+            let ordinary = open
+                .property_rows(index, PropertyList::Inline)
+                .take(if use_projection { 0 } else { usize::MAX })
+                .map(|(i, p)| Some(OutlineProperty::Inline(i, p)));
+            let fields = projected
+                .iter()
+                .enumerate()
+                .take(if use_projection { projected.len() } else { 0 })
+                .map(|(i, row)| Some(OutlineProperty::Projected(i, row)));
+            std::iter::once(None)
+                .chain(ordinary)
+                .chain(fields)
+                .map(move |p| (index, p))
         })
     };
-    let selected = open.tree.selected;
-    let focused_row = outline_cursor
-        .filter(|cursor| cursor.list == PropertyList::Inline)
-        .and_then(|cursor| {
-            let (row, _) = open
-                .property_rows(selected, PropertyList::Inline)
-                .nth(cursor.row)?;
-            Some((selected, row))
-        });
+    let line = |(index, property)| {
+        let field = match property {
+            Some(OutlineProperty::Projected(i, row))
+                if (row.is_value_field() || row.composite_kind().is_some())
+                    && let Some(cursor) = inline =>
+            {
+                let indent = outline_indent(open.tree.row_prefix(index).0 + 1, nodes.width.into());
+                let prefix = format!("{}{}", " ".repeat(indent), row.prefix(&cursor.folds));
+                let draft = outline_cursor.and_then(|c| c.draft.as_ref());
+                let mut display = row.property.clone();
+                if let Some(text) = draft.and_then(|d| d.inactive_field_text(&row.path)) {
+                    display.to_mut().value = text.into();
+                }
+                let style = PropertyStyle::new(
+                    row.writable_target(open).is_none(),
+                    &prefix,
+                    &display,
+                    row.name_tag_color(&open.document.tag_definitions),
+                    Vec::new(),
+                );
+                return property_line(
+                    &prefix,
+                    &display,
+                    &style,
+                    draft.filter(|_| Some(i) == focused),
+                    nodes.width.into(),
+                );
+            }
+            Some(OutlineProperty::Projected(_, row)) => {
+                row.node_property.map(|(_, i)| (i, row.property.as_ref()))
+            }
+            Some(OutlineProperty::Inline(i, p)) => Some((i, p)),
+            None => None,
+        };
+        outline_line(open, index, field, nodes.width, theme, focused_row)
+    };
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
     let height = usize::from(nodes.height);
     if let Some(input) = open.tag_input.as_ref().filter(|input| !input.deleting()) {
@@ -519,9 +584,6 @@ fn outline_rows(
             (node_position + 1, 0)
         };
         let start = position.saturating_sub(height.saturating_sub(1));
-        let line = |(index, property)| {
-            outline_line(open, index, property, nodes.width, theme, focused_row)
-        };
         let visible = rows()
             .take(position)
             .skip(start)
@@ -553,9 +615,6 @@ fn outline_rows(
         let position = insertion + draft.focused_row();
         let start = position.saturating_sub(height.saturating_sub(1));
         let indent = (2 * (open.tree.row_prefix(selected).0 + 1)).min(usize::from(nodes.width) / 2);
-        let line = |(index, property)| {
-            outline_line(open, index, property, nodes.width, theme, focused_row)
-        };
         let before = rows().take(insertion).skip(start).map(line);
         let draft_lines = draft.lines(
             indent,
@@ -590,12 +649,15 @@ fn outline_rows(
         }
         return;
     }
-    let properties = open.property_rows(selected, PropertyList::Inline).count();
+    let properties = inline.map_or_else(
+        || open.property_rows(selected, PropertyList::Inline).count(),
+        |_| projected.len(),
+    );
     let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
     let (position, start) = match &open.cursor {
         Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
-            let position = node_position + 1 + cursor.row;
+            let position = node_position + 1 + focused.unwrap_or(cursor.row);
             let show_block = node_position.saturating_sub(height.saturating_sub(block_height));
             (
                 position,
@@ -609,9 +671,7 @@ fn outline_rows(
             node_position.saturating_sub(height.saturating_sub(block_height)),
         ),
     };
-    let visible = rows().skip(start).take(height).map(|(index, property)| {
-        outline_line(open, index, property, nodes.width, theme, focused_row)
-    });
+    let visible = rows().skip(start).take(height).map(line);
     selected_list(frame, nodes, visible, position - start);
     if let Some(values) = outline_cursor.and_then(|cursor| cursor.draft.as_ref()?.value_choices()) {
         let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
@@ -689,7 +749,12 @@ fn outline_line(
             .declarations
             .get(&(index, row))
             .map(|id| open.document.declaration_for_row(id));
-        let mut display = property_style::display_property(property, declaration);
+        let template = if focused && draft.is_none() {
+            open.document.property_template((index, row))
+        } else {
+            None
+        };
+        let mut display = property_style::display_property(property, declaration, template);
         if draft.is_none() {
             property_style::display_empty_value(
                 &mut display,
@@ -1057,7 +1122,6 @@ mod tests {
             }];
         }
         let page = Page::new(Document {
-            node_edits: Default::default(),
             action_revision: String::new(),
             outline: Outline::build("test", "a", b"a", &children),
             hidden_empty_nodes: Default::default(),
@@ -1068,6 +1132,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),
@@ -1453,7 +1518,6 @@ mod tests {
         let load = |path: &str| {
             let bytes = b"first\nsecond".to_vec();
             Ok(Document {
-                node_edits: Default::default(),
                 action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
@@ -1463,6 +1527,7 @@ mod tests {
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
+                expressions: Default::default(),
                 empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
@@ -1507,7 +1572,6 @@ mod tests {
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {
-                node_edits: Default::default(),
                 action_revision: String::new(),
                 hidden_empty_nodes: Default::default(),
                 names: Default::default(),
@@ -1517,6 +1581,7 @@ mod tests {
                 declarations: Default::default(),
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
+                expressions: Default::default(),
                 empty_strings: Default::default(),
                 property_definitions: Default::default(),
                 reference_choices: Default::default(),
@@ -1559,7 +1624,6 @@ mod tests {
             children: vec![],
         };
         let mut open = Page::new(crate::Document {
-            node_edits: Default::default(),
             action_revision: String::new(),
             outline: Outline::build("test", "a", &bytes, &[child]),
             hidden_empty_nodes: Default::default(),
@@ -1570,6 +1634,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),

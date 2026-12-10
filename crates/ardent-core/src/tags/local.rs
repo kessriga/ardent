@@ -35,13 +35,10 @@ impl TagDefinitions {
             return Err(format!("invalid property name {name:?}"));
         }
         let definition = member.property_definition();
-        if let Some(tag) = &definition.target_tag {
-            if member.settings().0.choice_kind() != ValueType::Reference {
-                return Err(format!("{name}: target-tag requires a reference property"));
-            }
-            if !self.contains_tag(tag) {
-                return Err(format!("{name}: unknown target tag {tag:?}"));
-            }
+        if let Some(tag) = definition.value_type.target_tag()
+            && !self.contains_tag(tag)
+        {
+            return Err(format!("{name}: unknown target tag {tag:?}"));
         }
         let kind = member.settings().0.choice_kind();
         if let Some(values) = &definition.allowed_values {

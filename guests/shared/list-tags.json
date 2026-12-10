@@ -1,0 +1,57 @@
+{
+  "utils.li": {
+    "description": "An item positioned within its enclosing list.",
+    "tags": [
+      "system.node"
+    ],
+    "properties": {
+      "index": "integer",
+      "item-label": "string"
+    },
+    "computed": {
+      "utils.li.index": {
+        "formula": "listPosition(node)"
+      },
+      "utils.li.item-label": {
+        "template": "$name.$index"
+      },
+      "system.node.label": {
+        "template": "${item-label}"
+      }
+    }
+  },
+  "utils.labeled": {
+    "description": "Summarize a node using the scalar content of a named direct child.",
+    "properties": {
+      "key-name": "string",
+      "key-value": "string"
+    },
+    "computed": {
+      "utils.labeled.key-value": {
+        "formula": "children.filter(c, c.name == node.properties['key-name']).only().properties.content"
+      }
+    }
+  },
+  "utils.checkbox": {
+    "description": "Exposes a checkbox state to list counters.",
+    "properties": {
+      "is-checked": "boolean"
+    },
+    "computed": {}
+  },
+  "utils.check-counter": {
+    "description": "Counts checked and unchecked checkboxes among the direct children.",
+    "properties": {
+      "item-count": "integer",
+      "checked-count": "integer"
+    },
+    "computed": {
+      "utils.check-counter.item-count": {
+        "formula": "children.filter(c, 'utils.checkbox.is-checked' in c.properties).size()"
+      },
+      "utils.check-counter.checked-count": {
+        "formula": "children.filter(c, 'utils.checkbox.is-checked' in c.properties && c.properties['utils.checkbox.is-checked'] == 'true').size()"
+      }
+    }
+  }
+}

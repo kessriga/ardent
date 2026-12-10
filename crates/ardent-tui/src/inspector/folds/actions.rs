@@ -40,7 +40,6 @@ impl<'a> Grant<'a> {
             "create-node" => ActionVerb::CreateNode,
             "move-node" => ActionVerb::MoveNode,
             "delete-node" => ActionVerb::DeleteNode,
-            "set-content" => ActionVerb::SetContents,
             _ => return None,
         };
         Some(Self {
@@ -83,7 +82,7 @@ impl<'a> Grant<'a> {
     fn value_argument(&self, definitions: &TagDefinitions) -> Field {
         let mut value = self
             .instance
-            .and_then(|action| action.signature.arguments.get(1))
+            .and_then(|action| action.arguments.get(1))
             .cloned()
             .unwrap_or_else(|| ActionParameter::property_value(None));
         value.resolve_property(self.target, definitions);
@@ -161,7 +160,6 @@ fn rows(
             | ActionVerb::DeleteProperty
             | ActionVerb::AppendListItem
             | ActionVerb::AddProperty
-            | ActionVerb::SetContents
             | ActionVerb::DeleteNode
             | ActionVerb::MoveNode => {
                 rows.extend(
@@ -242,7 +240,6 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         ActionVerb::DeleteProperty => "delete-property",
         ActionVerb::AppendListItem => "append-list-item",
         ActionVerb::AddProperty => "add-property",
-        ActionVerb::SetContents => "set-content",
         ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };
@@ -260,31 +257,9 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
             .iter()
             .map(|parameter| argument(parameter, None, definitions))
             .collect(),
-        ActionVerb::SetContents => {
-            vec![argument(
-                &ActionParameter::required("value", None),
-                None,
-                definitions,
-            )]
-        }
         _ => Vec::new(),
     };
     fields.push(arguments(inputs));
-    if grant.verb == ActionVerb::SetContents && !grant.target.is_empty() {
-        fields.push((
-            "target-type".into(),
-            property("target-type", grant.target.into()),
-            None,
-            Contents::Tag(grant.target.into()),
-        ));
-        if let Some(editor) = grant
-            .instance
-            .and_then(|a| a.signature.editor)
-            .or_else(|| definitions.edit_action(grant.target).map(|a| a.editor))
-        {
-            fields.push(scalar("editor", editor.as_str(), None));
-        }
-    }
     let label = grant.instance.map_or(name, |a| a.label.as_str());
     let mut key = if grant.target.is_empty() {
         name.to_owned()
@@ -389,7 +364,7 @@ fn argument(
         arg.value_type.type_name(),
         Some("system.argument.value-type"),
     );
-    value_type.3 = super::type_contents(arg.value_type, None);
+    value_type.3 = super::type_contents(&arg.value_type.into(), None);
     fields.push(value_type);
     if let Some(constraint) = &arg.constraint {
         fields.push(scalar("constraint", constraint, None));

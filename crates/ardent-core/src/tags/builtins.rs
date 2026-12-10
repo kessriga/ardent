@@ -1,11 +1,17 @@
+use std::sync::LazyLock;
+
 use super::{
-    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, ROOT, SOURCE_RANGE,
-    TAG, ValueType,
+    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, PropertyExpression,
+    ROOT, SOURCE_RANGE, TAG, TagExpressions, ValueType,
 };
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
 pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefinition)] {
     match tag {
+        NODE => &[(
+            "system.node.label",
+            MemberDefinition::Type(ValueType::String),
+        )],
         ACTION => &[(
             "system.action.enabled",
             MemberDefinition::Type(ValueType::Boolean),
@@ -93,6 +99,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         ],
         NODE => &[
             (
+                "system.node.label",
+                "String",
+                "The template used to present this node in the outline.",
+            ),
+            (
                 "system.node.content",
                 "String",
                 "The source content supplied for this node.",
@@ -100,11 +111,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
             (
                 "system.node.edit-action",
                 "Action",
-                "The primary source action for nodes with this type.",
+                "The source action opened by the outline edit key. Empty when this node has no primary edit.",
             ),
             (
                 SOURCE_RANGE,
-                "String",
+                "Range",
                 "The node’s zero-based byte offsets in the source file, with an exclusive end.",
             ),
         ],
@@ -127,6 +138,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         ],
         PROPERTY => &[
             (
+                "system.property.formula",
+                "String",
+                "The CEL formula supplying this property's value.",
+            ),
+            (
                 "system.property.required",
                 "Boolean",
                 "Whether this property must have a value on a complete node.",
@@ -145,11 +161,6 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "system.property.inherit-value",
                 "Boolean",
                 "Whether prototypes supply this property's value.",
-            ),
-            (
-                "system.property.target-tag",
-                "Tag",
-                "The tag that a reference target must have.",
             ),
             (
                 "system.property.allowed-values",
@@ -176,6 +187,16 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         ],
         _ => &[],
     }
+}
+
+pub(super) fn expressions(owner: &str) -> Option<&'static TagExpressions> {
+    static NODE_FORMULAS: LazyLock<TagExpressions> = LazyLock::new(|| {
+        TagExpressions::from([(
+            SOURCE_RANGE.to_owned(),
+            PropertyExpression::Formula("sourceRange(node)".to_owned()),
+        )])
+    });
+    (owner == NODE).then(|| &*NODE_FORMULAS)
 }
 
 pub(super) fn default_value(key: &str) -> Option<&'static str> {

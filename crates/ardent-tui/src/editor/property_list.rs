@@ -138,7 +138,7 @@ mod tests {
             };
             let target = target.clone();
             let page = Page::new(doc)?;
-            let mut draft = page.property_draft(&target, PropertyEditor::Standard, None)?;
+            let mut draft = page.property_draft(&target, PropertyEditor::Standard)?;
             let list = draft.list.as_mut().expect("item editor");
             list.begin_item(None).map_err(io::Error::other)?;
             list.accept_item(added).map_err(io::Error::other)?;

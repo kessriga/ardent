@@ -5,7 +5,7 @@ use std::ops::Range;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
 use ardent_core::tags::{ActionVerb, PropertyDefinition, TagDefinitions};
-use ardent_format::SourceRows;
+use ardent_format::{ContentEdit, SourceRows};
 
 use ardent_core::actions::{
     AvailableActions, Created, PreviewRequest, PropertyAction, PropertyEdit,
@@ -14,7 +14,7 @@ use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::source_edit::EditSource;
-use super::{PreparedEdit, Project, Selection, node_edits};
+use super::{PreparedEdit, Project, Selection, edit_structure};
 
 mod marker;
 
@@ -23,6 +23,7 @@ pub(crate) struct Granted {
     pub(crate) target: usize,
     pub(crate) edit: PropertyEdit,
     ambiguous_target: bool,
+    content: Option<ContentEdit>,
 }
 
 impl Granted {
@@ -35,6 +36,40 @@ impl Granted {
         requested: &str,
     ) -> io::Result<(usize, BTreeSet<String>)> {
         let original = &before.outline.nodes[self.target];
+        if self.content.is_some() {
+            edit_structure::verify_structure(
+                before.outline,
+                self.target,
+                self.edit.range.clone(),
+                after,
+                inserted.clone(),
+                edit_structure::StructureChange::Contents,
+            )?;
+            let after_edit = before
+                .plugin
+                .content_edits(bytes)
+                .map_err(io::Error::other)?
+                .remove(&self.target);
+            let granted = before
+                .plugin
+                .property_edits(bytes, self.owner)
+                .map_err(io::Error::other)?;
+            let written = after_edit.filter(|edit| {
+                edit.initial == requested && content_range_matches(bytes, &inserted, &edit.range)
+            });
+            if !granted.iter().any(|edit| {
+                edit.target_type == self.edit.target_type
+                    && edit.property == self.edit.property
+                    && written
+                        .as_ref()
+                        .is_some_and(|content| content.range == edit.range)
+            }) {
+                return Err(io::Error::other(
+                    "edit did not produce the requested content on its target",
+                ));
+            }
+            return Ok((self.target, BTreeSet::new()));
+        }
         if self.edit.property == "system.root.name" {
             let projected = before
                 .plugin
@@ -49,13 +84,13 @@ impl Granted {
                     "name edit did not produce the requested name span",
                 ));
             }
-            node_edits::verify_structure(
+            edit_structure::verify_structure(
                 before.outline,
                 self.target,
                 self.edit.range.clone(),
                 after,
                 inserted,
-                node_edits::StructureChange::Name,
+                edit_structure::StructureChange::Name,
             )?;
             return Ok((
                 self.target,
@@ -153,6 +188,7 @@ pub(crate) fn owner_grants<'a>(
             target,
             edit,
             ambiguous_target,
+            content: None,
         });
     }
     Ok(grants)
@@ -163,6 +199,22 @@ pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
     grants.iter().all(|grant| {
         !grant.ambiguous_target && declarations.insert((grant.target, grant.edit.key()))
     })
+}
+
+impl Selection {
+    pub(crate) fn is_rust_body(&self) -> bool {
+        self.index
+            .is_some_and(|index| self.outline.nodes[index].type_tag == "rust.body")
+    }
+
+    pub(crate) fn format_agent_contents(&self, value: &mut String) {
+        if let Some(index) = self.index
+            && let Some(formatted) =
+                ardent_tui::format_agent_body(&self.outline.nodes[index], &self.bytes, value)
+        {
+            *value = formatted;
+        }
+    }
 }
 
 impl EditSource<'_> {
@@ -206,6 +258,28 @@ impl EditSource<'_> {
                 disabled.contains(&format!("set-property {}", grant.edit.key()))
             })
         });
+        if grants
+            .iter()
+            .any(|g| g.edit.property == "system.node.content")
+        {
+            let mut content = self
+                .plugin
+                .content_edits(self.bytes)
+                .map_err(io::Error::other)?;
+            for grant in grants
+                .iter_mut()
+                .filter(|g| g.edit.property == "system.node.content")
+            {
+                if let Some(edit) = content.remove(&grant.target) {
+                    if edit.range != grant.edit.range {
+                        return Err(io::Error::other(
+                            "content editor differs from its property range",
+                        ));
+                    }
+                    grant.content = Some(edit);
+                }
+            }
+        }
         Ok(grants)
     }
 }
@@ -263,7 +337,6 @@ impl Selection {
         Ok(AvailableActions {
             revision,
             set_property,
-            node_edits: self.edit_source().node_action_offers()?,
             moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
             create: creations.signatures,
@@ -293,11 +366,7 @@ impl Selection {
                 .iter()
                 .any(|grant| Some(grant.target) == self.index && grant.edit.key() == declaration));
         }
-        Ok(self
-            .edit_source()
-            .node_action_offers()?
-            .iter()
-            .any(|offer| offer.action.as_str() == key))
+        Ok(false)
     }
 }
 
@@ -401,16 +470,30 @@ impl Project {
                         "The source property declaration changed. Reopen it before editing.",
                     ));
                 }
-                let rows = selected
-                    .plugin
-                    .source_properties(&selected.bytes, &selected.outline)
-                    .map_err(io::Error::other)?;
-                let current = property_value(&rows, index, &target.row_name)
-                    .or_else(|| {
-                        (target.row_name == "system.root.name")
-                            .then(|| selected.outline.nodes[index].name())
-                    })
-                    .unwrap_or_default();
+                let editor = if target.row_name == "system.node.content" {
+                    selected
+                        .plugin
+                        .content_edits(&selected.bytes)
+                        .map_err(io::Error::other)?
+                        .remove(&index)
+                } else {
+                    None
+                };
+                let current = if let Some(edit) = editor {
+                    edit.initial
+                } else {
+                    let rows = selected
+                        .plugin
+                        .source_properties(&selected.bytes, &selected.outline)
+                        .map_err(io::Error::other)?;
+                    property_value(&rows, index, &target.row_name)
+                        .or_else(|| {
+                            (target.row_name == "system.root.name")
+                                .then(|| selected.outline.nodes[index].name())
+                        })
+                        .unwrap_or_default()
+                        .to_owned()
+                };
                 if current != target.original {
                     return Err(io::Error::other(
                         "The original property value changed. Reopen it before editing.",
@@ -575,7 +658,19 @@ impl EditSource<'_> {
         });
         let checkbox =
             super::bundled_declaration(self.plugin, &key, "markdown", "checkbox.checked");
-        let matches = if checkbox {
+        let raw_content = grant.content.as_ref().is_some_and(|editor| {
+            self.bytes[range.clone()] == *editor.initial.as_bytes()
+                && replacement == value.as_bytes()
+        });
+        let matches = if let Some(editor) = &grant.content {
+            if !editor.multiline && value.contains(['\n', '\r']) {
+                return Err(io::Error::other(
+                    "this source property requires one line of text",
+                ));
+            }
+            // Encoded values must round-trip through the source property; raw values preserve the submitted bytes.
+            raw_content || current == Some(editor.initial.as_str())
+        } else if checkbox {
             marker::declared_boolean(&before, &key)
                 && marker::checkbox(
                     self.bytes,
@@ -631,7 +726,7 @@ impl EditSource<'_> {
             .map_err(io::Error::other)?;
         let written = property_value(&rows, index, &key)
             .or_else(|| (key == "system.root.name").then(|| outline.nodes[index].name()));
-        if written != Some(value)
+        if (!raw_content && written != Some(value))
             || (checkbox || self.definitions.boolean_marker(&key).is_some())
                 && !marker::declared_boolean(&rows, &key)
         {
@@ -657,6 +752,14 @@ impl EditSource<'_> {
             displaced,
         })
     }
+}
+
+// A newly written EOF line break can become the separator outside the next editable value.
+fn content_range_matches(bytes: &[u8], inserted: &Range<usize>, next: &Range<usize>) -> bool {
+    next == inserted
+        || next.start == inserted.start
+            && inserted.end == bytes.len()
+            && matches!(bytes.get(next.end..), Some(b"\n" | b"\r\n" | b"\r"))
 }
 
 fn matches_property_edit(
@@ -787,6 +890,17 @@ fn check_structure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rediscovery_can_exclude_only_one_final_line_break() {
+        assert!(content_range_matches(b"x\ny\n", &(2..4), &(2..3)));
+        assert!(content_range_matches(b"p\r\n", &(0..3), &(0..1)));
+        assert!(content_range_matches(b"p\r", &(0..2), &(0..1)));
+        assert!(!content_range_matches(b"p\nq", &(0..2), &(0..1)));
+        assert!(!content_range_matches(b"p\n\n", &(0..3), &(0..1)));
+        assert!(!content_range_matches(b"p!\n", &(0..3), &(0..1)));
+        assert!(!content_range_matches(b"p\n", &(0..2), &(1..1)));
+    }
 
     #[test]
     fn source_property_bounds_intersect_with_the_plugin_editor() -> Result<(), String> {

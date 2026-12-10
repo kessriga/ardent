@@ -934,6 +934,7 @@ fn picker_submits_the_selected_descendants_existing_source_edit() -> io::Result<
         let mut doc = editing_document("tomorrow")?;
         let field = doc.edits.get_mut(&(1, 2)).expect("deadline field");
         field.kind = EditKind::Source {
+            editor: ardent_core::actions::ArgumentEditor::SingleLine,
             revision: doc.action_revision.clone(),
         };
         field.row_name = "demo.deadline".into();
@@ -1047,7 +1048,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
             moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
-            node_edits: Vec::new(),
+
             revision: String::new(),
             create: vec![],
             set_property,
@@ -1128,7 +1129,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
                 moves: Vec::new(),
                 rejected_creations: Default::default(),
                 delete: None,
-                node_edits: Vec::new(),
+
                 revision: String::new(),
                 create: vec![],
                 set_property: vec![],
@@ -1398,7 +1399,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
         summary: summary.into(),
         details: vec![
             "target: math.rs#fn a/body".into(),
-            "action: set-content".into(),
+            "action: set-property".into(),
             "using: step 1, step 2".into(),
         ],
         initialized_type: None,
@@ -1425,7 +1426,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     key(&mut browser, Char('l'));
     for label in [
         "target: math.rs#fn a/body",
-        "action: set-content",
+        "action: set-property",
         "using: step 1, step 2",
         "reason: (2 lines)",
         "argument (2 lines)",

@@ -6,7 +6,18 @@ use std::sync::Arc;
 
 use ardent_computed_bindings::computed as bindings;
 use bindings::Guest;
-use bindings::ardent::computed::types::{EvaluationError, Inputs};
+use bindings::ardent::computed::{
+    functions,
+    types::{
+        EvaluationError, Inputs, ResultType, Scalar, ScalarType, Signature as PluginSignature,
+    },
+};
+use cel::common::decls::Signature;
+use cel::common::types::{
+    BOOL_TYPE, CelBool, CelInt, CelNull, CelString, INT_TYPE, LIST_TYPE, MAP_TYPE, STRING_TYPE,
+};
+use cel::common::value::CowVal;
+use cel::objects::KeyRef;
 use cel::{Context, Env, ExecutionError, Program, RuntimeOptions, Value};
 use serde_json::Value as Json;
 
@@ -17,44 +28,115 @@ pub struct Formula;
 #[cfg(target_arch = "wasm32")]
 bindings::export!(Formula with_types_in bindings);
 
+struct Compiled {
+    env: Arc<Env>,
+    program: Program,
+}
+
 thread_local! {
-    static ENV: Arc<Env> = {
-        let mut env = Env::stdlib();
-        env.set_options(RuntimeOptions::default().with_max_iterations(100_000));
-        Arc::new(env)
+    static PROGRAM: RefCell<Option<Compiled>> = const { RefCell::new(None) };
+}
+
+fn environment(functions: &[PluginSignature]) -> Result<Env, String> {
+    let mut env = Env::stdlib();
+    env.set_options(RuntimeOptions::default().with_max_iterations(100_000));
+    env.add_member_overload("only", "list.only()", LIST_TYPE, vec![], only)
+        .and_then(|()| {
+            env.add_overload(
+                "listPosition",
+                "listPosition(map)",
+                Signature::new(vec![MAP_TYPE]).returns(INT_TYPE),
+                list_position,
+            )
+        })
+        .and_then(|()| {
+            env.add_overload(
+                "sourceRange",
+                "sourceRange(map)",
+                Signature::new(vec![MAP_TYPE]),
+                source_range,
+            )
+        })
+        .map_err(|e| e.to_string())?;
+    for function in functions {
+        let name = function.name.clone();
+        let kind = match function.returns {
+            ScalarType::Boolean => BOOL_TYPE,
+            ScalarType::Integer => INT_TYPE,
+            ScalarType::Text => STRING_TYPE,
+        };
+        env.add_overload_with(
+            &function.name,
+            &format!("{}(map)", function.name),
+            Signature::new(vec![MAP_TYPE]).returns(kind),
+            move |args| invoke(&name, args),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(env)
+}
+
+fn invoke<'b, 'v>(name: &str, args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
+    let [node] = args.as_slice() else {
+        return Err(ExecutionError::invalid_argument_count(1, args.len()));
     };
-    static PROGRAM: RefCell<Option<Program>> = const { RefCell::new(None) };
+    let index = node
+        .as_indexer()
+        .and_then(|map| map.get(&CelString::from("node_id")).ok())
+        .and_then(|v| u32::try_from(*v.downcast_ref::<CelInt>()?.inner()).ok())
+        .ok_or_else(|| ExecutionError::function_error(name, "expected an outline node"))?;
+    match functions::invoke(name, index).map_err(|e| ExecutionError::function_error(name, e))? {
+        Scalar::Boolean(value) => Ok(CowVal::owned(CelBool::from(value))),
+        Scalar::Integer(value) => Ok(CowVal::owned(CelInt::from(value))),
+        Scalar::Text(value) => Ok(CowVal::owned(CelString::from(value))),
+    }
 }
 
 impl Guest for Formula {
-    fn compile(expression: String) -> Result<Inputs, String> {
+    fn compile(expression: String, functions: Vec<PluginSignature>) -> Result<Inputs, String> {
         PROGRAM.with_borrow_mut(|slot| {
             *slot = None;
-            let inputs = inputs::analyze(&expression)?;
-            *slot = Some(
-                ENV.with(|env| env.compile(&expression))
-                    .map_err(|err| err.to_string())?,
-            );
+            let inputs = inputs::analyze_with_functions(&expression, &functions)?;
+            let env = Arc::new(environment(&functions)?);
+            let program = env.compile(&expression).map_err(|e| e.to_string())?;
+            *slot = Some(Compiled { env, program });
             Ok(inputs)
         })
     }
 
-    fn evaluate(input: String) -> Result<String, EvaluationError> {
+    fn evaluate(input: String, expected: ResultType) -> Result<String, EvaluationError> {
         let variables: HashMap<String, Json> = serde_json::from_str(&input)
             .map_err(|err| EvaluationError::Failure(err.to_string()))?;
-        let mut context = Context::with_env(ENV.with(Arc::clone));
-        for (name, value) in variables {
-            context.add_variable_from_value(name, input_value(value)?);
-        }
         let value = PROGRAM.with_borrow(|slot| {
-            let program = slot
+            let compiled = slot
                 .as_ref()
                 .ok_or_else(|| EvaluationError::Failure("no compiled formula".into()))?;
-            program.execute(&context).map_err(|error| match error {
-                ExecutionError::IterationBudgetExceeded { .. } => EvaluationError::ExecutionLimit,
-                error => EvaluationError::Failure(error.to_string()),
-            })
+            let mut context = Context::with_env(Arc::clone(&compiled.env));
+            for (name, value) in variables {
+                context.add_variable_from_value(name, input_value(value)?);
+            }
+            compiled
+                .program
+                .execute(&context)
+                .map_err(|error| match error {
+                    ExecutionError::IterationBudgetExceeded { .. } => {
+                        EvaluationError::ExecutionLimit
+                    }
+                    error => EvaluationError::Failure(error.to_string()),
+                })
         })?;
+        if matches!(expected, ResultType::Range) {
+            if value == Value::Null {
+                return Ok(String::new());
+            }
+            return range_endpoints(&value)
+                .map(|(start, end)| format!("{start}..{end}"))
+                .ok_or_else(|| {
+                    EvaluationError::Failure(
+                        "expected a Range with ordered integer endpoints".into(),
+                    )
+                });
+        }
         match value {
             Value::String(text) => Ok(Arc::unwrap_or_clone(text)),
             Value::Bool(flag) => Ok(flag.to_string()),
@@ -64,6 +146,83 @@ impl Guest for Formula {
             _ => Err(EvaluationError::UnsupportedResult),
         }
     }
+}
+
+fn range_endpoints(value: &Value) -> Option<(i64, i64)> {
+    let Value::Map(map) = value else { return None };
+    match (
+        map.get(&KeyRef::String("start")),
+        map.get(&KeyRef::String("end")),
+    ) {
+        (Some(Value::Int(start)), Some(Value::Int(end))) if map.map.len() == 2 && start <= end => {
+            Some((*start, *end))
+        }
+        _ => None,
+    }
+}
+
+fn source_range<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
+    let [node] = args.as_slice() else {
+        return Err(ExecutionError::invalid_argument_count(1, args.len()));
+    };
+    let map = node
+        .as_indexer()
+        .ok_or_else(|| ExecutionError::function_error("sourceRange", "expected an outline node"))?;
+    if !map
+        .get(&CelString::from("kind"))
+        .is_ok_and(|kind| kind.downcast_ref::<CelString>().is_some())
+    {
+        return Err(ExecutionError::function_error(
+            "sourceRange",
+            "expected an outline node",
+        ));
+    }
+    match map.get(&CelString::from("source_range")) {
+        Ok(span) => {
+            if range_endpoints(&Value::try_from(span.as_ref())?).is_none() {
+                return Err(ExecutionError::function_error(
+                    "sourceRange",
+                    "invalid source byte range",
+                ));
+            }
+            Ok(CowVal::Owned(span.into_owned()))
+        }
+        Err(ExecutionError::NoSuchKey(_)) => Ok(CowVal::owned(CelNull)),
+        Err(error) => Err(error),
+    }
+}
+
+fn list_position<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
+    let [node] = args.as_slice() else {
+        return Err(ExecutionError::invalid_argument_count(1, args.len()));
+    };
+    node.as_indexer()
+        .and_then(|map| map.get(&CelString::from("list_position")).ok())
+        .and_then(|value| value.downcast_ref::<CelInt>().copied())
+        .map(CowVal::owned)
+        .ok_or_else(|| ExecutionError::function_error("listPosition", "expected a list item"))
+}
+
+/// Select the unique match of a filtered list and report why selection failed.
+fn only<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
+    let [list] = args.as_slice() else {
+        return Err(ExecutionError::invalid_argument_count(1, args.len()));
+    };
+    let iterable = list
+        .as_iterable()
+        .ok_or_else(|| ExecutionError::function_error("only", "expected a list"))?;
+    let mut items = iterable.iter();
+    let item = items
+        .next()
+        .ok_or_else(|| ExecutionError::function_error("only", "no matching item"))?
+        .clone_as_boxed();
+    if items.next().is_some() {
+        return Err(ExecutionError::function_error(
+            "only",
+            "ambiguous match: multiple items",
+        ));
+    }
+    Ok(CowVal::Owned(item))
 }
 
 fn input_value(value: Json) -> Result<Value, EvaluationError> {
@@ -99,16 +258,78 @@ fn input_value(value: Json) -> Result<Value, EvaluationError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Formula, Guest};
+    use super::{Formula, Guest, ResultType};
+
+    #[test]
+    fn list_position_reads_only_the_requested_nodes_position()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let inputs = Formula::compile("listPosition(children[1]) + 1".into(), vec![])?;
+        let child = inputs.children.expect("child input");
+        assert!(child.list_position);
+        assert!(child.properties.is_some_and(|p| p.is_empty()));
+        assert!(child.views.is_some_and(|v| v.is_empty()));
+        assert_eq!(
+            Formula::evaluate(
+                r#"{"children":[{},{"list_position":2}]}"#.into(),
+                ResultType::Scalar
+            )?,
+            "3"
+        );
+        let error = Formula::evaluate(r#"{"children":[{},{}]}"#.into(), ResultType::Scalar)
+            .expect_err("non-list node");
+        assert!(
+            error.to_string().contains("expected a list item"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn source_range_exposes_integer_fields_and_preserves_absence()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let input =
+            r#"{"children":[{"kind":"file","source_range":{"start":0,"end":0}},{"kind":"node"}]}"#;
+        let inputs = Formula::compile("sourceRange(children[0])".into(), vec![])?;
+        let facts = inputs.children.expect("requested child facts");
+        assert!(facts.source_range);
+        assert!(facts.properties.is_some_and(|p| p.is_empty()));
+        assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "0..0");
+        Formula::compile("sourceRange(children[1])".into(), vec![])?;
+        assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "");
+        Formula::compile(
+            "sourceRange(children[1]) == null && sourceRange(children[0]).end == 0".into(),
+            vec![],
+        )?;
+        assert_eq!(Formula::evaluate(input.into(), ResultType::Scalar)?, "true");
+        for expr in [
+            "sourceRange({}) == null",
+            "sourceRange({'kind':'file', 'source_range':42}) + 1",
+        ] {
+            Formula::compile(expr.into(), vec![])?;
+            assert!(Formula::evaluate("{}".into(), ResultType::Scalar).is_err());
+        }
+        for invalid in [
+            "'12..27'",
+            "{'start':27,'end':12}",
+            "{'start':12,'end':27,'extra':true}",
+        ] {
+            Formula::compile(invalid.into(), vec![])?;
+            assert!(Formula::evaluate("{}".into(), ResultType::Range).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn stored_integers_support_signed_and_unsigned_arithmetic()
     -> Result<(), Box<dyn std::error::Error>> {
         let input = r#"{"node":{"views":{"test":[{"signed":4,"unsigned":18446744073709551614}]}}}"#;
-        Formula::compile("node.views.test[0].signed + 1".into())?;
-        assert_eq!(Formula::evaluate(input.into())?, "5");
-        Formula::compile("node.views.test[0].unsigned + 1u".into())?;
-        assert_eq!(Formula::evaluate(input.into())?, "18446744073709551615");
+        Formula::compile("node.views.test[0].signed + 1".into(), vec![])?;
+        assert_eq!(Formula::evaluate(input.into(), ResultType::Scalar)?, "5");
+        Formula::compile("node.views.test[0].unsigned + 1u".into(), vec![])?;
+        assert_eq!(
+            Formula::evaluate(input.into(), ResultType::Scalar)?,
+            "18446744073709551615"
+        );
         Ok(())
     }
 }

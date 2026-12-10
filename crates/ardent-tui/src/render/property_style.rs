@@ -38,8 +38,12 @@ pub(crate) fn list_label(items: impl Iterator<Item = impl AsRef<str>>) -> String
 pub(super) fn display_property<'a>(
     property: &'a Property,
     declaration: Option<&str>,
+    property_template: Option<&str>,
 ) -> Cow<'a, Property> {
     let mut display = Cow::Borrowed(property);
+    if let Some(template) = property_template {
+        template.clone_into(&mut display.to_mut().value);
+    }
     if declaration == Some("system.root.type")
         && !property.name.is_empty()
         && !property.value.is_empty()

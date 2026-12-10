@@ -26,6 +26,19 @@ fn keys(draft: &mut Draft, commands: &str) {
 }
 
 #[test]
+fn picker_footer_follows_the_preview() {
+    use super::PickerPreview;
+
+    let mut draft = draft("12");
+    draft.picker = Some(PickerPreview::Editing);
+    assert!(draft.edit_status(80).contains("Enter preview"));
+    draft.picker = Some(PickerPreview::Pending(mpsc::channel().1));
+    assert!(!draft.edit_status(80).contains("Enter"));
+    draft.picker = Some(PickerPreview::Ready("digest".into()));
+    assert!(draft.edit_status(80).contains("Enter apply"));
+}
+
+#[test]
 fn x_deletes_and_r_replaces_one_grapheme_on_the_current_line() {
     let mut d = draft("e\u{301}👩‍💻!\r\nnext");
     keys(&mut d, "x");
@@ -382,6 +395,7 @@ fn retry_after_a_committed_source_edit_only_syncs() {
         let mut document = editing_document("old")?;
         for edit in document.edits.values_mut() {
             edit.kind = EditKind::Source {
+                editor: ardent_core::actions::ArgumentEditor::SingleLine,
                 revision: "r1".into(),
             };
         }
@@ -421,6 +435,7 @@ fn retry_after_a_committed_source_edit_only_syncs() {
         *attempts.borrow(),
         [
             EditKind::Source {
+                editor: ardent_core::actions::ArgumentEditor::SingleLine,
                 revision: "r1".into()
             },
             EditKind::RefreshSource

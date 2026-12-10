@@ -186,18 +186,14 @@ impl ValueChoices {
     }
 
     pub fn from_values(kind: ValueType, values: Vec<String>, current: &str) -> Self {
-        let numeric_key = |text: &str| kind.parse(text).and_then(|v| kind.choice_key(&v));
         let selected = values
             .iter()
             .position(|v| v == current)
             .or_else(|| {
-                if kind != ValueType::Number {
-                    return None;
-                }
-                let key = numeric_key(current)?;
+                let key = equivalent_choice_key(kind, current)?;
                 values
                     .iter()
-                    .position(|v| numeric_key(v).as_ref() == Some(&key))
+                    .position(|v| equivalent_choice_key(kind, v).as_ref() == Some(&key))
             })
             .unwrap_or_default();
         Self {
@@ -300,15 +296,10 @@ impl ValueChoices {
 
     pub fn value_for<'a>(&'a self, original: &'a str) -> Option<&'a str> {
         let selected = self.value()?;
-        if self.kind == ValueType::Number {
-            let key = |value: &str| {
-                self.kind
-                    .parse(value)
-                    .and_then(|v| self.kind.choice_key(&v))
-            };
-            if key(original).is_some_and(|original| key(selected).as_ref() == Some(&original)) {
-                return Some(original);
-            }
+        if equivalent_choice_key(self.kind, original)
+            .is_some_and(|key| equivalent_choice_key(self.kind, selected).as_ref() == Some(&key))
+        {
+            return Some(original);
         }
         Some(selected)
     }
@@ -370,6 +361,13 @@ impl ValueChoices {
             self.matches.sort_by_key(|&(_, score)| Reverse(score));
         }
         self.selected = Some(0);
+    }
+}
+
+fn equivalent_choice_key(kind: ValueType, text: &str) -> Option<String> {
+    match kind {
+        ValueType::Number | ValueType::Range => kind.choice_key(&kind.parse(text)?),
+        _ => None,
     }
 }
 

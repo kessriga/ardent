@@ -83,7 +83,7 @@ fn declarations(dir: &Path, original: &Value) -> io::Result<Config> {
             .flat_map(|tags| tags.values_mut())
         {
             if let Some(tag) = tag.as_object_mut() {
-                for key in ["fields", "owned-empty", "child-defaults"] {
+                for key in ["fields", "owned-empty", "child-defaults", "computed"] {
                     tag.remove(key);
                 }
             }
@@ -135,6 +135,7 @@ fn render_view(original: &str, before: &ViewFile, after: &ViewFile) -> io::Resul
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
     let root = doc.as_mapping().ok_or_else(stale)?;
+    let authored = read(original)?;
     let resolved = YamlValue::from_document(&doc).map_err(io::Error::other)?;
     let entries = resolved
         .as_mapping()
@@ -168,6 +169,16 @@ fn render_view(original: &str, before: &ViewFile, after: &ViewFile) -> io::Resul
             .ok_or_else(stale)?;
         let mut old_json = serde_json::to_value(old)?;
         let mut new_json = serde_json::to_value(new)?;
+        if old.properties != new.properties {
+            // Patch the authored type spelling so legacy target tags and YAML aliases survive the comparison.
+            let members = &authored["entries"][index]["properties"];
+            old_json["properties"] = members.clone();
+            let mut updated = members.clone();
+            for member in updated.as_object_mut().ok_or_else(stale)?.values_mut() {
+                for_each_name(|edit| edit.member(member))?;
+            }
+            new_json["properties"] = updated;
+        }
         if old.owned_empty != new.owned_empty {
             // The in-memory set is sorted; each YAML item's comment belongs to its authored position.
             let keys = source
@@ -332,7 +343,10 @@ entries:
             entry["fields"]["disabled-actions"],
             json!(["set-property system.node.content"])
         );
-        assert_eq!(entry["properties"]["contact"]["target-tag"], "system.node");
+        assert_eq!(
+            entry["properties"]["contact"]["value-type"]["reference"]["target-tag"],
+            "system.node"
+        );
         assert_eq!(entry["owned-empty"], json!(["system.root.description"]));
         assert_eq!(run(project.path())?, 0);
         assert_eq!(fs::read_to_string(dir.join(VIEW))?, view);

@@ -5,13 +5,13 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ardent_core::actions::{NodeEditRange, SourceActions};
+use ardent_core::actions::SourceActions;
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::tags::{Members, PropertyDefinition, TagDefinitions};
+use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
 use ardent_core::theme::Theme;
 #[cfg(test)]
 use crossterm::event::KeyCode;
@@ -27,7 +27,8 @@ mod keymap;
 mod project_dialog;
 mod render;
 mod single_file;
-pub use single_file::{SingleFile, run_single_file};
+pub use single_file::{SettingsFile, SettingsScope, SingleFile, run_single_file};
+mod settings;
 mod startup;
 mod tag_outline;
 mod terminal;
@@ -55,7 +56,7 @@ pub type LoadPropertyCatalog = dyn Fn(&dyn Fn() -> bool) -> io::Result<BTreeMap<
 pub type TagChoices = dyn Fn() -> io::Result<Vec<String>> + Send + Sync;
 
 /// Tracked source files and project diagnostics from one sync.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FileList {
     /// Project-relative source paths in ascending string order, each paired with its scan error, if any.
     /// The browser uses this order to find the selected file again after a refresh.
@@ -107,14 +108,14 @@ impl FileList {
 
 /// A snapshot for browsing one tracked source file.
 pub struct Document {
-    /// Live source ranges for the default edit action on each eligible outline node.
-    pub node_edits: BTreeMap<usize, NodeEditRange>,
     /// Revision of the source and owning format used for action discovery and execution.
     pub action_revision: String,
     /// Sorted, disjoint syntax spans in these source bytes. An empty list displays plain text.
     pub highlights: Arc<[Highlight]>,
     /// Plugin properties keyed by node index in this outline.
     pub properties: Arc<NodeProperties>,
+    /// Authored expressions for evaluated property rows, including expressions that failed.
+    pub expressions: BTreeMap<(usize, usize), PropertyExpression>,
     /// Supplied String values whose text is empty, indexed by node and property row.
     pub empty_strings: BTreeSet<(usize, usize)>,
     /// Empty nodes the reader hides, unless needed to reach a visible descendant.
@@ -156,6 +157,44 @@ pub struct Document {
 }
 
 impl Document {
+    fn read_only(outline: Outline, bytes: Vec<u8>) -> Self {
+        Self {
+            outline,
+            tag_definitions: Default::default(),
+            action_revision: Default::default(),
+            reference_choices: Default::default(),
+            tag_choices: None,
+            property_catalog: None,
+            property_uses: Default::default(),
+
+            highlights: Default::default(),
+            properties: Default::default(),
+            expressions: Default::default(),
+            empty_strings: Default::default(),
+            hidden_empty_nodes: Default::default(),
+            names: Default::default(),
+            tag_entries: Default::default(),
+            local_members: Default::default(),
+            tags: Default::default(),
+            declarations: Default::default(),
+            view_declarations: Default::default(),
+            property_definitions: Default::default(),
+            source_unsets: Default::default(),
+            orphaned_references: Default::default(),
+            diagnostics: Vec::new(),
+            edits: Default::default(),
+            bytes,
+        }
+    }
+
+    fn property_template(&self, position: (usize, usize)) -> Option<&str> {
+        match self.expressions.get(&position)? {
+            PropertyExpression::Template(template)
+            | PropertyExpression::ConditionalTemplate { template, .. } => Some(template),
+            _ => None,
+        }
+    }
+
     fn node_label(&self, index: usize) -> &str {
         self.names
             .get(&index)
@@ -350,6 +389,7 @@ impl Screen {
         error: Option<&str>,
         load: &impl Fn(&str) -> io::Result<Document>,
         previous: Option<Self>,
+        page: fn(Document) -> io::Result<Page>,
     ) -> Self {
         let result = match error {
             Some(message) => Err(message.to_owned()),
@@ -361,7 +401,7 @@ impl Screen {
                         previous: None,
                     });
                 }
-                result => result.and_then(Page::new).map_err(|err| err.to_string()),
+                result => result.and_then(page).map_err(|err| err.to_string()),
             },
         };
         let previous = match previous {
@@ -407,14 +447,16 @@ enum Focus {
 
 struct Browser {
     inspect_source: Option<Arc<single_file::Inspect>>,
-    pending_file: Option<Box<SingleFile>>,
+    pending_file: Option<single_file::EmbeddedFile>,
+    settings_scope: Option<SettingsScope>,
+    open_settings: Option<std::rc::Rc<single_file::OpenSettings>>,
     theme: BrowserTheme,
     list: FileList,
     startup: Option<FormatWarmup>,
     explorer: Explorer,
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
-    before_tags: Option<OpenFile>,
+    before_catalog: Option<OpenFile>,
     pending_catalog: Option<tag_outline::PendingCatalog>,
     focus: Focus,
     last_right: Focus,
@@ -447,12 +489,14 @@ impl Browser {
         Self {
             inspect_source: None,
             pending_file: None,
+            settings_scope: None,
+            open_settings: None,
             theme: BrowserTheme::default(),
             explorer: Explorer::new(&list.files),
             list,
             startup: None,
             opened: None,
-            before_tags: None,
+            before_catalog: None,
             pending_catalog: None,
             focus: Focus::Explorer,
             last_right: Focus::Outline,
@@ -501,7 +545,7 @@ impl Browser {
         self.cancel_pending_open();
         self.diagnostic_scroll = 0;
         self.opened = None;
-        self.before_tags = None;
+        self.before_catalog = None;
         self.pending_catalog = None;
         self.last_right = Focus::Outline;
         self.minimized = None;
@@ -549,7 +593,9 @@ impl Browser {
         load: &impl Fn(&str) -> io::Result<Document>,
     ) -> Vec<crossterm::event::KeyEvent> {
         match update {
-            BrowserUpdate::OpenSingleFile(file) => self.pending_file = Some(file),
+            BrowserUpdate::OpenSingleFile(file) => {
+                self.pending_file = Some(single_file::EmbeddedFile::Source(file))
+            }
             BrowserUpdate::StartupStatus(message) => {
                 if let Some(startup) = &mut self.startup {
                     startup.sync_status = Some(message);
@@ -586,6 +632,9 @@ impl Browser {
             self.explorer.refresh(&list.files);
         }
         self.list = list;
+        if self.settings_scope.is_some() {
+            return;
+        }
         if let Some(file) = self.opened.take() {
             if file.path == TAG_CATALOG {
                 self.reload(file, None, load);
@@ -627,7 +676,12 @@ impl Browser {
         } else {
             None
         };
-        file.screen = Screen::load(&file.path, error, load, Some(file.screen));
+        let page = if self.settings_scope.is_some() {
+            Page::settings
+        } else {
+            Page::new
+        };
+        file.screen = Screen::load(&file.path, error, load, Some(file.screen), page);
         if previous_diagnostics.is_some_and(|old| old != file.screen.diagnostics()) {
             self.diagnostic_scroll = 0;
         }
@@ -660,11 +714,11 @@ impl Browser {
             }
             self.closed_draft_message = None;
             self.diagnostic_scroll = 0;
-            self.before_tags = None;
+            self.before_catalog = None;
             self.pending_catalog = None;
             self.opened = Some(OpenFile {
                 path: path.clone(),
-                screen: Screen::load(path, error.as_deref(), load, None),
+                screen: Screen::load(path, error.as_deref(), load, None, Page::new),
             });
             self.focus = Focus::Outline;
             self.last_right = Focus::Outline;
@@ -801,11 +855,13 @@ pub fn run_with_agent(
     services: (
         impl SourceActions + Send + 'static,
         impl HostedAgent + 'static,
+        impl Fn(SettingsScope) -> io::Result<SettingsFile> + 'static,
     ),
 ) -> io::Result<()> {
-    let (actions, agent) = services;
+    let (actions, agent, open_settings) = services;
     let mut browser = action_browser(list.into(), theme, preferences, actions);
     browser.agent = Some(Arc::new(agent));
+    browser.open_settings = Some(std::rc::Rc::new(open_settings));
     terminal::run(browser, load, refresh, save)
 }
 
@@ -823,6 +879,13 @@ fn action_browser(
     browser.tag_host = actions.project_tags();
     browser.actions = Some(Arc::new(Mutex::new(actions)));
     browser
+}
+
+/// Check that a browser preference record defines valid keyboard bindings.
+pub fn validate_keymap(preferences: &BrowserPreferences) -> Result<(), String> {
+    Keymap::new(preferences)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn configured(
@@ -882,7 +945,6 @@ mod tests {
         entries: &[ScannedNode],
     ) -> Document {
         Document {
-            node_edits: Default::default(),
             action_revision: format!("fixture:{format}:{text}"),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
@@ -892,6 +954,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),

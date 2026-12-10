@@ -5,7 +5,7 @@ use ardent_core::properties::Property;
 use ardent_core::tags;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::editor::{PropertyCursor, PropertyList};
+use crate::editor::PropertyCursor;
 use crate::keymap::{Action, Context};
 use crate::project_dialog::review_text;
 use crate::render::Paging;
@@ -70,9 +70,9 @@ impl Page {
         if self.document.declarations.get(&(node, row))? != tags::SOURCE_RANGE {
             return None;
         }
-        self.document
-            .bytes
-            .get(self.document.outline.nodes.get(node)?.source_range()?)
+        let node = self.document.outline.nodes.get(node)?;
+        let range = self.document.tag_definitions.written_range(node)?;
+        self.document.bytes.get(range)
     }
 
     fn view_property(
@@ -94,12 +94,6 @@ impl Page {
 
     pub(super) fn property_text_viewer(&self, cursor: &PropertyCursor) -> Option<TextViewer> {
         let inspection = cursor.inspections.last();
-        if inspection.is_none() && cursor.list == PropertyList::Inline {
-            let (row, property) = self
-                .property_rows(self.tree.selected, cursor.list)
-                .nth(cursor.row)?;
-            return self.view_property(Some((self.tree.selected, row)), property);
-        }
         let (folds, root) = inspection.map_or((&cursor.folds, cursor.row), |entry| {
             (&entry.folds, entry.row)
         });

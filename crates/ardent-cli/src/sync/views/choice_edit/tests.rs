@@ -287,7 +287,7 @@ fn first_numeric_restriction_and_legacy_duplicate_repairs_preserve_signed_zero_u
             .cloned()
             .map(DeclarationValue::try_from)
             .collect::<Result<_, _>>()?;
-        let member = MemberDefinition::draft(ValueType::NumberList, Some(options), None);
+        let member = MemberDefinition::draft(ValueType::NumberList, Some(options));
         let mut view = fixture.view(MAIN_VIEW)?;
         view.entries[0].properties.insert("state".into(), member);
         let saved = Values(vec![Integer(0), Number(-0.0)]);

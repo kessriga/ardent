@@ -2,7 +2,7 @@ use super::*;
 use crate::sync::Report;
 use crate::sync::definition_edit;
 use ardent_core::properties::EditKind;
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{ReferenceType, TagDefinitions, ValueType};
 use std::fs;
 
 const CONFIG: &str = "\
@@ -125,7 +125,6 @@ fn list_created_on_a_format_tag_preserves_values_across_edits() -> io::Result<()
         member: MemberDefinition::draft(
             ValueType::StringList,
             Some(["b", "a"].map(|v| DeclarationValue::Text(v.into())).into()),
-            None,
         ),
     };
     let saved = definition_edit::edit(original, &list, "", &formats)?;
@@ -207,7 +206,7 @@ fn lists_seed_typed_values_on_a_custom_tag_when_declarations_are_extended() -> i
         let mut add = target("tag-extensions", name);
         add.kind = EditKind::AddProperty {
             owner: PropertyOwner::Tag("review".into()),
-            member: MemberDefinition::draft(kind, choices, None),
+            member: MemberDefinition::draft(kind, choices),
         };
         let saved = definition_edit::edit(&extended, &add, "", &formats)?;
         let config = Config::browse_settings(&saved).map_err(io::Error::other)?;
@@ -576,7 +575,8 @@ fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::
 
 #[test]
 fn target_tag_requires_a_reference_and_a_known_tag() -> io::Result<()> {
-    use DeclarationField::PropertyTargetTag;
+    let target_tag =
+        DeclarationField::type_setting(ValueType::Reference, ReferenceType::TARGET_TAG);
     let source = r##"schema: 1
 tag-definitions:
   review:
@@ -589,17 +589,21 @@ tag-definitions:
     assert!(
         config
             .tag_definitions
-            .declaration_edit("review.score", PropertyTargetTag)
+            .declaration_edit("review.score", target_tag)
             .is_none()
     );
-    let reference = open_target(source, &formats, "review.peer", PropertyTargetTag)?;
+    let reference = open_target(source, &formats, "review.peer", target_tag)?;
     assert!(definition_edit::edit(source, &reference, "missing", &formats).is_err());
     let saved = definition_edit::edit(source, &reference, "review", &formats)?;
-    let filled = open_target(&saved, &formats, "review.peer", PropertyTargetTag)?;
+    let yaml: serde_json::Value = ardent_core::yaml::read(&saved, 1).map_err(io::Error::other)?;
+    let peer = &yaml["tag-definitions"]["review"]["properties"]["peer"];
+    assert_eq!(peer["value-type"]["reference"]["target-tag"], "review");
+    assert!(peer.get("target-tag").is_none());
+    let filled = open_target(&saved, &formats, "review.peer", target_tag)?;
     assert_eq!(filled.original, "review");
     let cleared = definition_edit::edit(&saved, &filled, "", &formats)?;
     assert!(
-        open_target(&cleared, &formats, "review.peer", PropertyTargetTag)?
+        open_target(&cleared, &formats, "review.peer", target_tag)?
             .original
             .is_empty()
     );
@@ -869,12 +873,40 @@ fn target_tag_checks_explicit_tag_fields_and_named_child_defaults()
             &config,
             &report.tag_definitions,
             "review.peer",
-            DeclarationField::PropertyTargetTag,
+            DeclarationField::type_setting(ValueType::Reference, ReferenceType::TARGET_TAG),
         )?;
         let error = definition_edit::commit(root, &target, "review", &|| true, &report)
             .expect_err("dest.md does not carry #review");
         assert!(error.to_string().contains("dest.md"), "{error}");
         assert_eq!(fs::read_to_string(&config_file)?, config);
     }
+    Ok(())
+}
+
+#[test]
+fn cancellation_and_external_edits_preserve_the_configuration() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join(ardent_core::config::FILE_NAME);
+    let source = "schema: 1\ntag-definitions: {review: {properties: {score: integer}}}\n";
+    fs::write(&path, source)?;
+    let target = open_target(
+        source,
+        &TagDefinitions::default(),
+        "review.score",
+        DeclarationField::PropertyInline,
+    )?;
+    let commit = |active: &dyn Fn() -> bool| {
+        definition_edit::commit(dir.path(), &target, "true", active, &Report::default())
+    };
+    let err = commit(&|| false).expect_err("cancelled save");
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(fs::read_to_string(&path)?, source);
+    let external = format!("{source}# from another editor\n");
+    let result = commit(&|| {
+        fs::write(&path, &external).expect("simulate an external edit");
+        true
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(&path)?, external);
     Ok(())
 }

@@ -14,15 +14,15 @@ pub use session::FormatSession;
 use view_tags::ViewTag;
 pub use view_tags::ViewTags;
 
-use crate::{CreationOffers, SiblingPayloads, SourceRows};
-use ardent_core::actions::{CreateSignature, NodeAction, NodeEditRange, PropertyEdit};
+use crate::{ContentEdit, CreationOffers, SiblingPayloads, SourceRows};
+use ardent_core::actions::{CreateSignature, PropertyEdit};
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
 use ardent_core::layout;
 use ardent_core::outline::{Outline, ScannedNode};
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::structure;
-use ardent_core::tags::FormatTag;
+use ardent_core::tags::{FormatTag, TagDefinitions, TagExpressions, TagReference};
 use ardent_core::view::{FieldValue, Fields};
 use ardent_core::yaml::{self, ReadError};
 use serde::Deserialize;
@@ -76,6 +76,15 @@ enum EditType {
     Date,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormatTagSettings {
+    #[serde(default)]
+    tags: Vec<TagReference>,
+    #[serde(default)]
+    computed: TagExpressions,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FormatManifest {
@@ -87,6 +96,10 @@ struct FormatManifest {
     component: String,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default, rename = "list-items")]
+    list_items: Vec<String>,
+    #[serde(default)]
+    tags: BTreeMap<String, FormatTagSettings>,
     #[serde(default)]
     prefixes: BTreeMap<String, Vec<String>>,
 }
@@ -294,6 +307,16 @@ impl<'a> InstalledPackages<'a> {
             .transpose()
     }
 
+    /// Load a format shipped with the executable, verifying it in memory.
+    pub fn load_bundled_format(
+        &self,
+        release: &Path,
+        name: &str,
+    ) -> Result<FormatPlugin, PluginError> {
+        config::check_plugin_name(name)?;
+        FormatPlugin::load_directory(None, &release.join(name), name, self.cache.clone(), || {})
+    }
+
     /// Notify the caller before a verification cache miss starts component compilation.
     pub fn load_format_with_verification(
         &self,
@@ -467,12 +490,22 @@ pub struct FormatPlugin {
     pub version: String,
     pub format_hash: String,
     pub default_files: Vec<String>,
+    list_items: Vec<String>,
+    tags: BTreeMap<String, FormatTagSettings>,
     pub default_prefixes: BTreeMap<String, Vec<String>>,
     verification_record: String,
     scanner: SharedScanner,
 }
 
 impl FormatPlugin {
+    pub fn uses_list_tags(&self) -> bool {
+        !self.list_items.is_empty()
+            || self
+                .tags
+                .values()
+                .any(|tag| tag.tags.iter().any(|r| TagDefinitions::is_list_tag(r.id())))
+    }
+
     fn tag_namespace(&self) -> TagNamespace<'_> {
         TagNamespace {
             package: &self.name,
@@ -516,6 +549,8 @@ impl FormatPlugin {
             revision_hash: structure::content_hash(verified.record.as_bytes()),
             version: manifest.version,
             default_files: manifest.files,
+            list_items: manifest.list_items,
+            tags: manifest.tags,
             default_prefixes: manifest.prefixes,
             format_hash: verified.component_hash,
             verification_record: verified.record,
@@ -576,12 +611,12 @@ impl FormatPlugin {
         })
     }
 
-    /// Discover intrinsic edits on scanner nodes, indexed in the outline including its file root.
-    pub fn node_edits(
+    /// Source content editor values by source outline index, including the file root at index zero.
+    pub fn content_edits(
         &mut self,
         source: &[u8],
-    ) -> Result<BTreeMap<usize, NodeEditRange>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.node_edits(source))
+    ) -> Result<BTreeMap<usize, ContentEdit>, RuntimeError> {
+        self.with_runtime(|runtime| runtime.content_edits(source))
     }
 
     /// Discover a whole sibling group in one guest call. None means this scanner cannot move nodes.
@@ -612,17 +647,6 @@ impl FormatPlugin {
         node: Range<usize>,
     ) -> Result<Option<Range<usize>>, RuntimeError> {
         self.with_runtime(|runtime| runtime.deletion_extent(source, index, node))
-    }
-
-    /// Prepare a replacement for the same source revision and concrete node.
-    pub fn prepare_node_edit(
-        &mut self,
-        source: &[u8],
-        owner: usize,
-        action: NodeAction,
-        value: &str,
-    ) -> Result<(Range<usize>, Vec<u8>), RuntimeError> {
-        self.with_runtime(|runtime| runtime.prepare_node_edit(source, owner, action, value))
     }
 
     /// Discover source properties the format grants on this declaration and its signature parts.
@@ -669,7 +693,37 @@ impl FormatPlugin {
 
     /// Return format-owned type declarations for resolving inheritance in the project registry.
     pub fn tag_definitions(&mut self) -> Result<BTreeMap<String, FormatTag>, RuntimeError> {
-        self.with_runtime(|runtime| runtime.tag_definitions(self.tag_namespace()))
+        let mut tags =
+            self.with_runtime(|runtime| runtime.tag_definitions(self.tag_namespace()))?;
+        for local in &self.list_items {
+            let item = tags
+                .get_mut(&format!("{}.{local}", self.namespace))
+                .filter(|tag| tag.is_node)
+                .ok_or(RuntimeError::Invalid(
+                    "list-items must name a declared structural type",
+                ))?;
+            item.tags.push("utils.li".into());
+        }
+        for (local, settings) in &self.tags {
+            let tag = tags.get_mut(&format!("{}.{local}", self.namespace)).ok_or(
+                RuntimeError::Invalid("manifest tag settings must name a declared format type"),
+            )?;
+            tag.tags.extend(settings.tags.iter().cloned());
+            for (key, expression) in &settings.computed {
+                let key = if key.starts_with(&format!("{}.", self.name)) {
+                    self.tag_namespace().property(key)?
+                } else {
+                    key.clone()
+                };
+                tag.computed.insert(key, expression.clone());
+            }
+        }
+        if !self.tags.is_empty() {
+            TagDefinitions::default()
+                .resolve_formats(tags.clone(), Default::default())
+                .map_err(RuntimeError::Failure)?;
+        }
+        Ok(tags)
     }
 
     /// Return display values and full declaration keys for a matching outline revision.
@@ -715,7 +769,7 @@ impl FormatPlugin {
             .map(|rows| rows.properties)
     }
 
-    fn with_runtime<T>(
+    pub(crate) fn with_runtime<T>(
         &self,
         call: impl FnOnce(&mut Runtime) -> Result<T, RuntimeError>,
     ) -> Result<T, RuntimeError> {
@@ -1071,6 +1125,7 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+    use ardent_core::tags::PropertyExpression;
 
     type TestResult = Result<(), Box<dyn Error>>;
 
@@ -1183,6 +1238,20 @@ mod tests {
         assert_eq!(outline.nodes[0].type_tag, "demo.file");
         assert_eq!(outline.nodes[1].type_tag, "demo.text");
         assert!(current.source_properties(b"text", &outline).is_ok());
+
+        for (setting, message) in [
+            ("absent: {}", "must name a declared format type"),
+            ("file: {tags: [utils.absent]}", "unresolved tag"),
+            ("file: {tags: [demo.file]}", "cyclic tag hierarchy"),
+        ] {
+            fs::write(
+                &path,
+                format!("{base}namespace: demo\ntags: {{{setting}}}\n"),
+            )?;
+            let mut plugin = packages.load_standalone_format("probe")?.expect("format");
+            let error = plugin.tag_definitions().expect_err("invalid tag settings");
+            assert!(error.to_string().contains(message), "{error}");
+        }
         Ok(())
     }
 
@@ -1199,6 +1268,32 @@ mod tests {
         let mut format =
             FormatPlugin::load(project.path(), "markdown")?.ok_or("missing Markdown plugin")?;
         let definitions = format.tag_definitions()?;
+        assert_eq!(
+            definitions["notes.heading"]
+                .computed
+                .get("notes.heading.level"),
+            Some(&PropertyExpression::Formula(
+                "markdown.headingLevel(node)".into()
+            ))
+        );
+        assert!(
+            definitions["notes.list"]
+                .tags
+                .iter()
+                .any(|tag| tag.id() == "utils.check-counter")
+        );
+        assert_eq!(
+            definitions["notes.list"].computed.get("system.node.label"),
+            Some(&PropertyExpression::ConditionalTemplate {
+                when: "node.properties['item-count'] != '0'".into(),
+                template: "$label [${checked-count}/${item-count}]".into(),
+            })
+        );
+        assert!(
+            definitions["notes.checkbox"]
+                .computed
+                .contains_key("utils.checkbox.is-checked")
+        );
         assert!(
             definitions["notes.list"]
                 .actions

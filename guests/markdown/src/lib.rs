@@ -9,6 +9,7 @@ mod actions;
 mod creation_drafts;
 mod deletion;
 mod highlight;
+mod node_functions;
 mod parse;
 mod placement;
 mod placement_discovery;
@@ -69,6 +70,8 @@ impl Guest for Component {
 
 #[cfg(target_arch = "wasm32")]
 guest::export!(Component with_types_in guest);
+#[cfg(target_arch = "wasm32")]
+guest::node_functions::export!(Component with_types_in guest::node_functions);
 #[cfg(target_arch = "wasm32")]
 guest::query::export!(Component with_types_in guest::query);
 #[cfg(target_arch = "wasm32")]

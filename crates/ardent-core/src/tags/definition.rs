@@ -5,7 +5,7 @@ use std::ops::{Deref, Index};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use super::{TagDefinitions, ValueType};
+use super::{DeclaredType, PropertyType, TagDefinitions, ValueType};
 use crate::properties::DeclarationField;
 
 impl std::fmt::Display for ValueType {
@@ -26,67 +26,12 @@ impl std::fmt::Display for ValueType {
     }
 }
 
-/// A property's configured value type, or a display name supplied by a read-only provider.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PropertyType {
-    Typed(ValueType),
-    Named(String),
-}
-
-impl PropertyType {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Typed(kind) => kind.type_name(),
-            Self::Named(name) => name,
-        }
-    }
-}
-
-impl From<ValueType> for PropertyType {
-    fn from(kind: ValueType) -> Self {
-        Self::Typed(kind)
-    }
-}
-
-impl From<&str> for PropertyType {
-    fn from(name: &str) -> Self {
-        ValueType::from_member_type_name(name)
-            .map(Self::Typed)
-            .unwrap_or_else(|| Self::Named(name.into()))
-    }
-}
-
-impl From<String> for PropertyType {
-    fn from(name: String) -> Self {
-        Self::from(name.as_str())
-    }
-}
-
-impl From<&String> for PropertyType {
-    fn from(name: &String) -> Self {
-        Self::from(name.as_str())
-    }
-}
-
-impl std::fmt::Display for PropertyType {
-    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str(self.as_str())
-    }
-}
-
-impl PartialEq<&str> for PropertyType {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
-    }
-}
-
 /// Metadata displayed when inspecting a property declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertyDefinition {
     pub value_type: PropertyType,
     pub allowed_values: Option<Vec<crate::view::FieldValue>>,
     pub inherit_value: bool,
-    pub target_tag: Option<String>,
     pub inline: bool,
     pub required: bool,
     pub show_when_empty: Option<bool>,
@@ -132,10 +77,7 @@ impl PropertyDefinition {
     }
 
     pub fn kind(&self) -> Option<ValueType> {
-        match &self.value_type {
-            PropertyType::Typed(kind) => Some(*kind),
-            PropertyType::Named(name) => ValueType::from_member_type_name(name),
-        }
+        self.value_type.declared().map(DeclaredType::kind)
     }
 
     /// Whether marker-shaped text in this property's value is literal data.
@@ -149,7 +91,6 @@ impl PropertyDefinition {
             value_type: value_type.into(),
             inline,
             inherit_value: true,
-            target_tag: None,
             required: false,
             allowed_values: None,
             show_when_empty: None,
@@ -170,6 +111,7 @@ fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
                 | ValueType::NodePath
                 | ValueType::Property
                 | ValueType::Color
+                | ValueType::Range
                 | ValueType::TypeReference
         )
         || (kind == ValueType::String && has_fixed_options)
@@ -195,14 +137,8 @@ pub enum MemberDefinition {
             skip_serializing_if = "super::is_true"
         )]
         inherit_value: bool,
-        #[serde(
-            default,
-            rename = "target-tag",
-            skip_serializing_if = "Option::is_none"
-        )]
-        target_tag: Option<String>,
-        #[serde(rename = "value-type", alias = "type")]
-        kind: ValueType,
+        #[serde(flatten, with = "super::property_type::member_fields")]
+        kind: DeclaredType,
         #[serde(default, alias = "visible")]
         inline: bool,
         #[serde(
@@ -263,25 +199,26 @@ impl MemberDefinition {
     }
 
     pub fn draft(
-        kind: ValueType,
+        kind: impl Into<DeclaredType>,
         allowed_values: Option<Vec<super::DeclarationValue>>,
-        target_tag: Option<String>,
     ) -> Self {
-        if kind == kind.unconfigured() && allowed_values.is_none() && target_tag.is_none() {
-            return Self::Type(kind);
+        let kind = kind.into();
+        if let DeclaredType::Plain(plain) = kind
+            && plain == plain.unconfigured()
+            && allowed_values.is_none()
+        {
+            return Self::Type(plain);
         }
-        Self::detailed(kind, allowed_values, target_tag)
+        Self::detailed(kind, allowed_values)
     }
 
     pub(super) fn detailed(
-        kind: ValueType,
+        kind: DeclaredType,
         allowed_values: Option<Vec<super::DeclarationValue>>,
-        target_tag: Option<String>,
     ) -> Self {
         Self::Detailed {
             kind,
             allowed_values,
-            target_tag,
             inherit_value: true,
             required: false,
             inline: false,
@@ -293,7 +230,7 @@ impl MemberDefinition {
     pub(super) fn settings(&self) -> (ValueType, bool) {
         match self {
             Self::Type(kind) => (*kind, false),
-            Self::Detailed { kind, inline, .. } => (*kind, *inline),
+            Self::Detailed { kind, inline, .. } => (kind.kind(), *inline),
         }
     }
 
@@ -307,21 +244,32 @@ impl MemberDefinition {
         Some(super::DeclarationValue::List(items).value())
     }
 
+    pub fn declared_type(&self) -> DeclaredType {
+        match self {
+            Self::Type(kind) => (*kind).into(),
+            Self::Detailed { kind, .. } => kind.clone(),
+        }
+    }
+
+    pub fn target_tag(&self) -> Option<&str> {
+        match self {
+            Self::Detailed { kind, .. } => kind.target_tag(),
+            Self::Type(_) => None,
+        }
+    }
+
     pub fn property_definition(&self) -> PropertyDefinition {
-        let (kind, inline) = self.settings();
-        let mut definition = PropertyDefinition::new(kind, inline);
+        let mut definition = PropertyDefinition::new(self.declared_type(), self.settings().1);
         if let Self::Detailed {
             description,
             required,
             inherit_value,
-            target_tag,
             show_when_empty,
             ..
         } = self
         {
             definition.required = *required;
             definition.inherit_value = *inherit_value;
-            definition.target_tag.clone_from(target_tag);
             definition.allowed_values = self
                 .fixed_choices()
                 .map(|values| values.iter().map(super::DeclarationValue::value).collect());
@@ -401,15 +349,9 @@ impl TagDefinitions {
         }
         self.project_members().any(|(_, members)| {
             members.values().any(|member| {
-                matches!(
-                    member,
-                    MemberDefinition::Detailed {
-                        kind: ValueType::Reference | ValueType::ReferenceList,
-                        target_tag: Some(_),
-                        ..
-                    }
-                ) || (member.settings().0.choice_kind() == ValueType::Tag
-                    && member.fixed_choices().is_none())
+                member.target_tag().is_some()
+                    || (member.settings().0.choice_kind() == ValueType::Tag
+                        && member.fixed_choices().is_none())
             })
         })
     }
@@ -418,7 +360,7 @@ impl TagDefinitions {
         let choices = self.project_members().flat_map(|(_, members)| {
             members.iter().flat_map(|(_, member)| match member {
                 MemberDefinition::Detailed {
-                    kind: ValueType::Tag | ValueType::TagList,
+                    kind: DeclaredType::Plain(ValueType::Tag | ValueType::TagList),
                     allowed_values: Some(values),
                     ..
                 } => values.as_slice(),
@@ -452,12 +394,10 @@ impl TagDefinitions {
                 super::DeclarationValue::Text(tag) => Some(tag.as_str()),
                 _ => None,
             });
-        literals.chain(self.project_members().flat_map(|(_, members)| {
-            members.values().filter_map(|member| match member {
-                MemberDefinition::Detailed { target_tag, .. } => target_tag.as_deref(),
-                _ => None,
-            })
-        }))
+        literals.chain(
+            self.project_members()
+                .flat_map(|(_, members)| members.values().filter_map(MemberDefinition::target_tag)),
+        )
     }
 
     /// Locate a qualified declaration in the project configuration. Inherited members keep the declaring tag's key.

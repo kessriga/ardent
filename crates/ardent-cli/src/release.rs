@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ardent_core::layout;
-use ardent_format::{InstalledPackages, PluginError};
+use ardent_format::{FormatPlugin, InstalledPackages, PluginError};
 
 pub(super) struct ReleasePlugin {
     pub(super) name: &'static str,
@@ -44,6 +44,11 @@ pub(super) const RELEASE: &[ReleasePlugin] = &[
         kind: Kind::Format,
         required_files: &["plugin.yaml", "format.wasm", "README.md"],
     },
+    ReleasePlugin {
+        name: "yaml",
+        kind: Kind::Format,
+        required_files: &["plugin.yaml", "format.wasm"],
+    },
 ];
 
 pub(super) fn release_dir() -> Result<PathBuf, (PathBuf, io::Error)> {
@@ -65,6 +70,24 @@ pub(super) fn release_dir() -> Result<PathBuf, (PathBuf, io::Error)> {
         Ok(_) => {}
     }
     Ok(dir)
+}
+
+pub(super) fn settings_format(
+    project_dir: &Path,
+    cache: Option<&Path>,
+) -> io::Result<FormatPlugin> {
+    let dir = release_dir()
+        .map_err(|(path, err)| io::Error::other(format!("{}: {err}", path.display())))?;
+    let packages =
+        InstalledPackages::for_sync(project_dir, None, cache).map_err(io::Error::other)?;
+    read_release(&dir, || {
+        require_directory(&dir)?;
+        require_directory(&dir.join("yaml"))?;
+        packages
+            .load_bundled_format(&dir, "yaml")
+            .map_err(|err| (dir.join("yaml"), io::Error::other(err)))
+    })
+    .map_err(|(path, err)| io::Error::other(format!("{}: {err}", path.display())))
 }
 
 impl ReleasePlugin {

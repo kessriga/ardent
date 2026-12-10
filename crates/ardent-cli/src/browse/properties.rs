@@ -195,7 +195,7 @@ pub(super) fn finish(
                 .is_some_and(|keys| keys.contains(key))
                 || view.unset.owns_empty(node, key)
             {
-                None
+                (key == "system.node.label").then(String::new)
             } else if key == "system.root.name" {
                 Some(item.name().to_owned())
             } else {
@@ -330,18 +330,13 @@ pub(super) fn finish(
     }
 }
 
-/// Attach typed write targets after placeholder rows have acquired their effective display values.
+/// Capture the inherited or stored text used by save validation before rendering tag expressions.
 pub(super) fn attach_unset(doc: &mut Document, file: &str) {
     let mut member_cache = BTreeMap::new();
+    let mut label_cache = BTreeMap::new();
     for (&node, entry) in &doc.tag_entries {
         let item = &doc.outline.nodes[node];
-        let assigned = doc
-            .tags
-            .get(&node)
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
+        let assigned = doc.tags.get(&node).map(Vec::as_slice).unwrap_or_default();
         let members = member_cache
             .entry((&item.type_tag, assigned))
             .or_insert_with_key(|(kind, assigned)| {
@@ -369,19 +364,37 @@ pub(super) fn attach_unset(doc: &mut Document, file: &str) {
             } else {
                 continue;
             };
-            doc.edits.entry(position).or_insert_with(|| EditTarget {
-                kind: EditKind::UnsetTag {
-                    type_tag: item.type_tag.clone(),
-                    declaration,
-                    fingerprint: item.fingerprint.clone(),
-                },
-                file: file.into(),
-                node: item.path.clone(),
-                plugin: tags::TAG_VIEW.into(),
-                entry: entry.clone(),
-                row_name: field.clone(),
-                field,
-                original: doc.properties[&node][position.1].value.clone(),
+            doc.edits.entry(position).or_insert_with(|| {
+                let raw = &doc.properties[&node][position.1].value;
+                let (original, label_formula) = if key == "system.node.label"
+                    && raw.is_empty()
+                    && !doc.empty_strings.contains(&position)
+                {
+                    label_cache
+                        .entry((&item.type_tag, assigned))
+                        .or_insert_with(|| {
+                            doc.tag_definitions
+                                .computed_label_for_edit(&item.type_tag, assigned)
+                        })
+                        .clone()
+                } else {
+                    (raw.clone(), None)
+                };
+                EditTarget {
+                    kind: EditKind::UnsetTag {
+                        label_formula,
+                        type_tag: item.type_tag.clone(),
+                        declaration,
+                        fingerprint: item.fingerprint.clone(),
+                    },
+                    file: file.into(),
+                    node: item.path.clone(),
+                    plugin: tags::TAG_VIEW.into(),
+                    entry: entry.clone(),
+                    row_name: field.clone(),
+                    field,
+                    original,
+                }
             });
         }
     }

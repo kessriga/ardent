@@ -32,6 +32,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         ],
         (Context::Outline, Some(Screen::Outline(open))) if open.create.is_none() => &[
             (&[BrowseTags], "browse tags"),
+            (&[BrowseSettings], "settings"),
             (&[AssignTag], "assign tag"),
             (&[Next, Previous], "move"),
             (&[Fold, Unfold], "fold"),
@@ -61,6 +62,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         {
             &[
                 (&[Next, Previous], "move"),
+                (&[Fold, Unfold], "fold"),
                 (&[ShowProperties], "property"),
                 (&[ShowTag], "tag"),
                 (&[Edit], "edit"),
@@ -72,10 +74,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         _ => return body,
     };
     let hints = groups.iter().filter_map(|&(actions, label)| match actions {
-        [Edit] if browser.is_single_file() && context == Context::Properties && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.row_target(cursor)).is_some()) => None,
+        [Fold, Unfold] if context == Context::Properties && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.inline_field_navigation(Unfold)) => None,
+        [Edit] if context == Context::Properties && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.row_target(cursor)).is_some()) => None,
         [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
         [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
+        [BrowseSettings] if browser.open_settings.is_none() => None,
         [BrowseTags | AssignTag] if browser.tag_host.is_none() => None,
         [Edit | Delete] if matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() && open.catalog_tag().and_then(|id| open.document.tag_definitions.tag_source(id)) != Some(TagSource::Project)) => None,
         [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() || open.document.node_edit_action(open.tree.selected).is_some_and(|action| !action.is_empty())) => None,

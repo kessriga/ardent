@@ -132,8 +132,8 @@ pub(super) fn draw(
                     .get(selected)
                     .is_some_and(|r| open.can_view_property(r.node_property, &r.property)),
                 can_edit: rows.get(selected).is_some_and(|row| {
-                    if open.source_only {
-                        row.edit_target(&open.document).is_some()
+                    if open.source_only || row.is_value_field() {
+                        row.writable_target(open).is_some()
                     } else {
                         row.action_enabled_node().is_some()
                     }
@@ -190,15 +190,29 @@ pub(super) fn draw(
                             || row.action_enabled_node().is_some())
                 });
                 let read_only = draft.is_none() && !writable(index);
-                let mut display = display_property(&row.property, row.declaration.as_deref());
+                let template = if index == selected && draft.is_none() {
+                    row.property_template(&open.document)
+                } else {
+                    None
+                };
+                let mut display =
+                    display_property(&row.property, row.declaration.as_deref(), template);
+                if let Some(text) = cursor
+                    .draft
+                    .as_ref()
+                    .and_then(|d| d.inactive_field_text(&row.path))
+                {
+                    display.to_mut().value = text.into();
+                }
                 let source_content = row.declaration.as_deref() == Some("system.node.content");
                 if draft.is_none()
+                    && template.is_none()
                     && (source_content || read_only)
-                    && row.property.value.contains('\n')
+                    && display.value.contains('\n')
                 {
-                    let count = row.property.value.lines().count();
+                    let count = display.value.lines().count();
                     display.to_mut().value = if source_content && count == 1 {
-                        row.property.value.lines().next().unwrap_or_default().into()
+                        display.value.lines().next().unwrap_or_default().into()
                     } else {
                         format!("({count} {})", if count == 1 { "line" } else { "lines" })
                     };
@@ -312,8 +326,9 @@ impl PropertyValue {
         prefix: &str,
         property: &Property,
         declaration: Option<&str>,
+        template: Option<&str>,
     ) {
-        let property = display_property(property, declaration);
+        let property = display_property(property, declaration, template);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
             && rendered.text != property_text(prefix, &property.name, &property.value)
@@ -385,6 +400,7 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use crate::value_choices::ValueChoices;
+    use ardent_core::actions::ArgumentEditor;
     use ardent_core::config::BrowserPreferences;
     use ardent_core::properties::{EditKind, Property};
     use ardent_core::tags::ValueType;
@@ -514,6 +530,7 @@ mod tests {
             let target = doc.edits.get_mut(&(1, 2)).expect("deadline target");
             target.row_name = declaration.into();
             target.kind = EditKind::Source {
+                editor: ArgumentEditor::SingleLine,
                 revision: doc.action_revision.clone(),
             };
             crate::tests::add_edit_action(&mut doc, 1, &format!("@set-property {declaration}"));
@@ -662,10 +679,10 @@ mod tests {
         let prefix = "⚬ ";
         let _ = value.page(prefix, &property, &PropertyStyle::default(), 25);
         value.scroll = 40;
-        value.refresh_text(prefix, &property, None);
+        value.refresh_text(prefix, &property, None, None);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
-        value.refresh_text(prefix, &property, None);
+        value.refresh_text(prefix, &property, None, None);
         assert_eq!(value.scroll, 0);
         let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
@@ -682,16 +699,16 @@ mod tests {
         let key = Some("system.root.type");
         let (_, page) = value.page(
             "▸ ",
-            &display_property(&property, key),
+            &display_property(&property, key, None),
             &PropertyStyle::default(),
             12,
         );
         assert!(page.more);
         value.scroll = 3;
-        value.refresh_text("▸ ", &property, key);
+        value.refresh_text("▸ ", &property, key, None);
         assert_eq!(value.scroll, 3);
         property.value.push('x');
-        value.refresh_text("▸ ", &property, key);
+        value.refresh_text("▸ ", &property, key, None);
         assert_eq!(value.scroll, 0);
     }
 
@@ -930,6 +947,43 @@ mod tests {
     }
 
     #[test]
+    fn view_source_range_skips_an_unwritten_slot() -> io::Result<()> {
+        use ardent_core::tags::{FormatTag, SOURCE_RANGE};
+
+        let load = |_: &str| {
+            let mut doc = editing_document("")?;
+            let node = &mut doc.outline.nodes[1];
+            node.range = 2..2;
+            node.type_tag = "rust.where".into();
+            doc.tag_definitions.extend_format_metadata(
+                [(
+                    node.type_tag.clone(),
+                    FormatTag {
+                        empty_spelling: Some("where".into()),
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+            );
+            doc.declarations.insert((1, 0), SOURCE_RANGE.into());
+            let field = &mut Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("fields")[0];
+            field.name = "source-range".into();
+            field.value.clear();
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let Some(Screen::Outline(open)) = browser.screen() else {
+            return Err(io::Error::other("expected an open document"));
+        };
+        let row = &open.document.properties[&1][0];
+        assert!(!open.can_view_property(Some((1, 0)), row));
+        Ok(())
+    }
+
+    #[test]
     fn source_content_shows_one_row_and_opens_the_full_value() {
         for (value, expected, viewed) in [
             ("first", "first", "first"),
@@ -1065,7 +1119,11 @@ mod tests {
         let prefs = BrowserPreferences::from_yaml(
             "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x, unset_value: z}}}",
         ).expect("test bindings");
-        for kind in [EditKind::Stored, EditKind::String, EditKind::Formula] {
+        let multiline = EditKind::Source {
+            revision: editing_document("123")?.action_revision,
+            editor: ArgumentEditor::Multiline,
+        };
+        for kind in [EditKind::Stored, multiline.clone()] {
             let value = RefCell::new(String::from("123"));
             let load = |_: &str| {
                 let mut doc = editing_document(&value.borrow())?;
@@ -1116,8 +1174,8 @@ mod tests {
             );
             let screen = snapshot(&browser, 74, 18).0.join("\n");
             assert!(screen.contains("123"));
-            assert_eq!(screen.contains("┌─ deadline "), kind == EditKind::Formula);
-            if kind != EditKind::Formula {
+            assert_eq!(screen.contains("┌─ deadline "), kind == multiline);
+            if kind != multiline {
                 assert!(screen.contains("Enter save | Esc cancel"), "{screen}");
                 assert!(!screen.contains("q/Esc close"), "{screen}");
                 assert!(screen.contains("> ⚬ deadline: 123"), "{screen}");

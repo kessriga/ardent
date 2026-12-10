@@ -11,7 +11,9 @@ pub use package::{
 };
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
+    Signature as FunctionSignature,
 };
+pub use runtime::node_functions::NodeFunctions;
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
 
@@ -27,6 +29,14 @@ pub struct SiblingPayloads {
 pub struct PropertyUnset {
     pub removal: Range<usize>,
     pub value: Range<usize>,
+}
+
+/// Editor values and source spelling of a writable system.node.content property.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContentEdit {
+    pub range: Range<usize>,
+    pub initial: String,
+    pub multiline: bool,
 }
 
 /// Source values and their declaring members for the current outline revision.

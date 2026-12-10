@@ -23,7 +23,7 @@ impl Page {
         preset: PropertyEditor,
         edit: ItemEdit,
     ) -> io::Result<Draft> {
-        let mut draft = self.property_draft(target, preset, None)?;
+        let mut draft = self.property_draft(target, preset)?;
         match edit {
             ItemEdit::Append => draft.begin_list_item(&self.document, preset, None),
             ItemEdit::Replace(index) => draft.begin_list_item(&self.document, preset, Some(index)),

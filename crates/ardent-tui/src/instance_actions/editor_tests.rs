@@ -44,7 +44,7 @@ fn set_offers(browser: &mut Browser, supported: bool) {
             key: "set-property sample.fn.visibility".into(),
             node_path: node.path.clone(),
             label: "set-property visibility".into(),
-            signature: Signature::default(),
+            arguments: Vec::new(),
             enabled: supported,
             supported,
             can_change_enabled: supported,
@@ -161,7 +161,8 @@ fn standalone_inspection_shows_per_node_support_without_project_controls() -> io
         .into(),
     );
     let return_type = format!("{tag}.return-type");
-    let mut browser = Browser::new(files(None)).file_browser(
+    let mut browser = Browser::new(files(None));
+    browser.open_single_document(
         doc,
         Arc::new(move |node, _| {
             Ok(AvailableActions {

@@ -228,7 +228,7 @@ impl Affected {
             };
             for marker in markers {
                 if !Reference::path_in_text(marker)
-                    .is_some_and(|p| targets.accepts(p, definition.target_tag.as_deref(), defs))
+                    .is_some_and(|p| targets.accepts(p, definition.value_type.target_tag(), defs))
                 {
                     return Err(missing_required(entity, key));
                 }

@@ -1,0 +1,21 @@
+[package]
+name = "ardent-yaml-component"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+ardent-format-guest.workspace = true
+granit-parser = { version = "2.2.0", default-features = false }
+serde_json = "1"
+tree-sitter.workspace = true
+tree-sitter-yaml.workspace = true
+
+[dev-dependencies]
+ardent-core.workspace = true

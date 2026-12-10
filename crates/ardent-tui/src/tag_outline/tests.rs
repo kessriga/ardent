@@ -241,46 +241,47 @@ fn create_suggestion_respects_package_names_and_required_lists_accept_json() {
 }
 
 #[test]
-fn format_and_view_groups_sort_their_own_rows_by_kind_then_full_id() -> io::Result<()> {
+fn namespaces_combine_packages_and_sort_rows_by_kind_then_full_id() -> io::Result<()> {
     use ardent_core::tags::FormatTag;
     let mut catalog = catalog();
-    let mut formats = BTreeMap::new();
-    for (prefix, provider) in [
-        (
-            "demo",
-            FormatTag {
-                format_plugin: Some("demo".into()),
-                ..FormatTag::default()
-            },
-        ),
-        (
-            "view",
-            FormatTag {
-                view_plugin: Some("markdown-task".into()),
-                ..FormatTag::default()
-            },
-        ),
+    let mut tags = BTreeMap::new();
+    for (id, base, format) in [
+        ("markdown.checkbox", "utils.li", true),
+        ("markdown.field", "system.property", true),
+        ("markdown.action", "system.action", false),
+        ("markdown.task", "system.tag", false),
     ] {
-        for (name, parent) in [
-            ("aardvark", "system.tag"),
-            ("field", "system.property"),
-            ("z-action", "system.action"),
-            ("b-action", "system.action"),
-        ] {
-            formats.insert(
-                format!("{prefix}.{name}"),
-                FormatTag {
-                    tags: vec![parent.into()],
-                    ..provider.clone()
-                },
-            );
-        }
+        tags.insert(
+            id.into(),
+            FormatTag {
+                tags: vec![base.into()],
+                format_plugin: format.then(|| "markdown".into()),
+                view_plugin: (!format).then(|| "markdown-task".into()),
+                ..Default::default()
+            },
+        );
     }
     catalog
         .definitions
-        .resolve_formats(formats, Default::default())
+        .resolve_formats(tags, Default::default())
         .map_err(io::Error::other)?;
     let doc = Document::tag_catalog(catalog, Default::default(), Default::default());
+    let labels: Vec<_> = doc
+        .outline
+        .nodes
+        .iter()
+        .filter(|n| n.path.starts_with("Tags#markdown/"))
+        .map(|n| n.label.as_str())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "@markdown.action",
+            "⁘markdown.field",
+            "#markdown.checkbox",
+            "#markdown.task"
+        ]
+    );
     let groups: Vec<_> = doc
         .outline
         .nodes
@@ -288,29 +289,25 @@ fn format_and_view_groups_sort_their_own_rows_by_kind_then_full_id() -> io::Resu
         .filter(|row| row.kind == "group")
         .map(|row| row.label.as_str())
         .collect();
-    assert_eq!(groups, ["System", "Project", "Demo", "Markdown Task"]);
-    for (group, prefix) in [
-        ("Format plugin demo", "demo"),
-        ("View plugin markdown-task", "view"),
+    assert_eq!(groups, ["system", "project", "markdown", "utils"]);
+    let mut page = Page::new(doc)?;
+    let outline = &page.document.outline;
+    for path in [
+        "Tags#project/issue",
+        "Tags#markdown/markdown.task",
+        "Tags#markdown",
     ] {
-        let path = format!("Tags#{group}/");
-        let labels: Vec<_> = doc
-            .outline
-            .nodes
-            .iter()
-            .filter(|row| row.path.starts_with(&path))
-            .map(|row| &row.label)
-            .collect();
-        assert_eq!(
-            labels,
-            [
-                &format!("@{prefix}.b-action"),
-                &format!("@{prefix}.z-action"),
-                &format!("⁘{prefix}.field"),
-                &format!("#{prefix}.aardvark"),
-            ]
-        );
+        assert!(page.tree.reveal(outline, path));
     }
+    page.tree.navigate(Action::Fold);
+    let visible: Vec<_> = page
+        .tree
+        .visible()
+        .map(|i| outline.nodes[i].label.as_str())
+        .collect();
+    assert!(visible.contains(&"#issue"));
+    assert!(!visible.contains(&"#markdown.task"));
+    assert!(!visible.contains(&"#markdown.checkbox"));
     Ok(())
 }
 
@@ -341,16 +338,25 @@ tag-definitions:
         press(&mut browser, key);
     }
     let outline = view(&browser);
-    let labels = ["@command", "@qa.command", "⁘field", "⁘qa.field", "#review"];
-    let positions = labels.map(|label| outline.find(label).expect(label));
-    assert!(positions.is_sorted(), "{outline}");
+    assert!(
+        outline.contains("@command") && outline.contains("⁘field") && outline.contains("#review"),
+        "{outline}"
+    );
     for id in ["qa.field", "qa.command"] {
         let Screen::Outline(page) = &mut browser.opened.as_mut().expect("catalog").screen else {
             unreachable!("expected tag outline")
         };
         page.tree
-            .reveal(&page.document.outline, &format!("Tags#Project/{id}"));
+            .reveal(&page.document.outline, &format!("Tags#qa/{id}"));
         assert_eq!(page.catalog_tag(), Some(id));
+        assert_eq!(
+            page.document.outline.nodes[page.tree.selected].label,
+            if id == "qa.field" {
+                "⁘qa.field"
+            } else {
+                "@qa.command"
+            }
+        );
         press(&mut browser, Char('p'));
         assert!(view(&browser).contains(&format!("{id} properties")));
         press(&mut browser, Esc);
@@ -407,12 +413,12 @@ tag-extensions:
     load(TAG_CATALOG)?;
     press(&mut browser, Char('T'));
     for (group, id, children) in [
-        ("Project", "task", &["due"][..]),
-        ("Project", "field", &["units"][..]),
-        ("Project", "publish", &["target"][..]),
-        ("Format plugin demo", "demo.item", &["local", "extra"][..]),
+        ("project", "task", &["due"][..]),
+        ("project", "field", &["units"][..]),
+        ("project", "publish", &["target"][..]),
+        ("demo", "demo.item", &["local", "extra"][..]),
         (
-            "Built-in",
+            "system",
             "system.action",
             &["enabled", "granted-by", "arguments"][..],
         ),

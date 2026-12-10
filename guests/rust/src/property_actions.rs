@@ -34,7 +34,7 @@ impl ardent_format_guest::editable_properties::Guest for Component {
                         let properties = edits
                             .into_iter()
                             .map(|edit| {
-                                if edit.property == "system.root.name" {
+                                if edit.property.starts_with("system.") {
                                     edit.property
                                 } else {
                                     format!("{}.{}", edit.target_type, edit.property)
@@ -55,6 +55,7 @@ impl Guest for Component {
     fn grants() -> Vec<Grant> {
         [
             ("vis-item", "visibility"),
+            ("body", "system.node.content"),
             ("fn", "return-type"),
             ("parameter", "declared-type"),
             ("field", "declared-type"),
@@ -92,6 +93,13 @@ impl Guest for Component {
             .into_iter()
             .find(|edit| edit.property == property)
             .ok_or("property is not editable on this declaration")?;
+        if property == "system.node.content" {
+            return Ok(Replacement {
+                start: edit.start,
+                end: edit.end,
+                bytes: value.into_bytes(),
+            });
+        }
         if value.is_empty() || value.trim() != value {
             return Err(edit.constraint);
         }
@@ -197,6 +205,18 @@ fn edits_for_node(
     node: Node<'_>,
     source: &[u8],
 ) -> Option<Result<Vec<PropertyEdit>, String>> {
+    if kind == "body" {
+        let range = super::content_edits::body_interior(node)?;
+        return Some(
+            property_edit(
+                "rust.body",
+                "system.node.content",
+                range,
+                "Rust block contents",
+            )
+            .map(|edit| vec![edit]),
+        );
+    }
     let visibility = properties::visibility_range(kind, node);
     let name = properties::name(kind, node).filter(|name| {
         source.get(name.byte_range()) != Some(b"_")

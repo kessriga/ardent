@@ -56,7 +56,7 @@ pub(super) fn replace(
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
 
-    if *field == DeclarationField::PropertyTargetTag {
+    if field.is_reference_target() {
         let key = format!("@self.{}", target.field);
         let definition = definitions
             .entry_property_definition(entry, &key)

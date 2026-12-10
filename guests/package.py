@@ -83,7 +83,7 @@ def stage_packages(build_directory, staging):
         kind = declarations.pop("kind")
         if kind not in {"format", "view"}:
             raise ValueError(f"{path}: unknown package kind {kind!r}")
-        allowed = {"namespace", "tags", "writable_fields"} if kind == "view" else {"namespace"}
+        allowed = {"namespace", "tags", "writable_fields"} if kind == "view" else {"namespace", "list-items", "tags"}
         if extra := declarations.keys() - allowed:
             raise ValueError(f"{path}: unknown package fields: {', '.join(sorted(extra))}")
         packages.append((kind, path, declarations))

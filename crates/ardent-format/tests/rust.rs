@@ -7,7 +7,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use ardent_core::actions::{ArgumentEditor, NodeAction, NodeEditDeclaration, PrimaryAction};
+use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use ardent_core::tags::TagReference;
 use ardent_core::yaml;
 
@@ -151,8 +151,8 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
     assert_eq!(
         tags["rust.body"].edit_action,
         Some(NodeEditDeclaration {
-            action: PrimaryAction::SetContents,
-            editor: ArgumentEditor::Multiline
+            action: PrimaryAction::SetProperty("system.node.content".into()),
+            editor: ArgumentEditor::SingleLine
         })
     );
     let outline = rust.outline("a.rs", source)?;
@@ -173,14 +173,16 @@ fn intrinsic_edits_use_the_granted_range_on_the_written_node() -> Result<(), Box
             node.path
         );
     }
-    let edits = rust.node_edits(source)?;
+    let edits = rust.content_edits(source)?;
     assert_eq!(edits.len(), 1);
     for (index, edit) in edits {
-        assert_eq!(edit.action, NodeAction::SetContents);
+        assert!(edit.multiline);
+        assert_eq!(edit.initial, "");
         assert_eq!(outline.nodes[index].label, "body");
         let (original, value) = ("", "\n // braces stay in source\n");
         assert_eq!(&source[edit.range.clone()], original.as_bytes());
-        let (range, replacement) = rust.prepare_node_edit(source, index, edit.action, value)?;
+        let (range, replacement) =
+            rust.prepare_property(source, index, "system.node.content", value)?;
         assert_eq!(range, edit.range);
         assert_eq!(replacement, value.as_bytes());
     }

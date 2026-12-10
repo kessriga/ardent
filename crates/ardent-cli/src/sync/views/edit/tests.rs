@@ -1,9 +1,10 @@
+use ardent_core::properties::DeclarationField;
 use std::error::Error;
 use std::fs;
 use std::sync::Arc;
 
 use ardent_core::structure::Structure;
-use ardent_core::tags::{MemberDefinition, ValueType};
+use ardent_core::tags::{DeclaredType, MemberDefinition, ReferenceType, ValueType};
 use ardent_core::view::ViewFile;
 use ardent_core::{layout, yaml};
 
@@ -269,6 +270,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
             "system.root.description",
             "system.root.show-when-empty",
             "system.tag.final",
+            "system.node.label",
             "issue.priority",
             "review.reviewer",
             "review.priority",
@@ -564,6 +566,7 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
         .ok_or("missing body")?;
     let mut target = EditTarget {
         kind: EditKind::UnsetTag {
+            label_formula: None,
             declaration: ValueType::Boolean,
             type_tag: body.type_tag.clone(),
             fingerprint: body.fingerprint.clone(),
@@ -600,6 +603,7 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
     fs::write(dir.join("config.yaml"), &config)?;
     target.entry = entry.id.clone().ok_or("missing entry id")?;
     target.kind = EditKind::UnsetTag {
+        label_formula: None,
         declaration: ValueType::String,
         type_tag: body.type_tag.clone(),
         fingerprint: body.fingerprint.clone(),
@@ -697,6 +701,7 @@ fn adding_a_local_declaration_creates_one_entry_and_checks_its_owner() -> Result
     assert_eq!(fs::read(&path)?, first);
     let mut value = EditTarget {
         kind: EditKind::UnsetTag {
+            label_formula: None,
             type_tag,
             fingerprint,
             declaration: ValueType::String,
@@ -794,7 +799,6 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
             member: MemberDefinition::draft(
                 ValueType::Reference,
                 Some(vec![DeclarationValue::Text("@[notes.md]".into())]),
-                None,
             ),
         },
         row_name: "related".into(),
@@ -811,7 +815,6 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
     *member = MemberDefinition::draft(
         ValueType::ReferenceList,
         Some(vec![DeclarationValue::Text("@[missing.md]".into())]),
-        None,
     );
     let project_declaration = EditKind::AddProperty {
         owner: PropertyOwner::Tag("review".into()),
@@ -858,7 +861,6 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
                 .map(|v| DeclarationValue::Text(v.into()))
                 .into(),
         ),
-        None,
     );
     let values = FieldValue::Texts(vec!["@[notes.md]".into(), "@[notes.md#list.1]".into()]);
     let mut list = tag_target.clone();
@@ -1111,7 +1113,12 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
             .inherit_value
     );
     let previous = fs::read(&path)?;
-    let restriction = target("link", &link, PropertyTargetTag, "");
+    let restriction = target(
+        "link",
+        &link,
+        DeclarationField::type_setting(ValueType::Reference, ReferenceType::TARGET_TAG),
+        "",
+    );
     assert!(save_edit(&session, &restriction, "markdown.checkbox", &|| true).is_err());
     assert_eq!(fs::read(&path)?, previous);
 
@@ -1179,7 +1186,8 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
 #[test]
 fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
 -> Result<(), Box<dyn Error>> {
-    use ardent_core::properties::DeclarationField::PropertyTargetTag;
+    let target_tag =
+        DeclarationField::type_setting(ValueType::Reference, ReferenceType::TARGET_TAG);
 
     let project = project()?;
     let root = project.path();
@@ -1206,7 +1214,7 @@ fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
     let id = owner.id.as_ref().ok_or("missing test entry ID")?;
     let local = EditTarget {
         kind: EditKind::LocalDeclaration {
-            field: PropertyTargetTag,
+            field: target_tag,
             member,
         },
         file: "notes.md".into(),
@@ -1219,12 +1227,12 @@ fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
     };
     let inherited = EditTarget {
         kind: EditKind::Declaration {
-            field: PropertyTargetTag,
+            field: target_tag,
             local: None,
         },
         entry: "tag-definitions".into(),
         field: "review.peer".into(),
-        row_name: PropertyTargetTag.name().into(),
+        row_name: target_tag.name().into(),
         ..local.clone()
     };
     layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
@@ -1249,7 +1257,8 @@ fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
 
 #[test]
 fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(), Box<dyn Error>> {
-    use ardent_core::properties::DeclarationField::PropertyTargetTag;
+    let target_tag =
+        DeclarationField::type_setting(ValueType::Reference, ReferenceType::TARGET_TAG);
     use ardent_core::tags::DeclarationValue;
     use ardent_core::view::{Reference, Status};
 
@@ -1260,9 +1269,10 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
     let session = sync::Project::new(root);
     let marker = "@[removed.md]";
     let member = MemberDefinition::draft(
-        ValueType::Reference,
+        DeclaredType::from(ValueType::Reference)
+            .with_target_tag("markdown.checkbox")
+            .expect("reference type"),
         Some(vec![DeclarationValue::Text(marker.into())]),
-        Some("markdown.checkbox".into()),
     );
     let mut view = ViewFile::from_yaml(TAGS)?;
     let owner = &mut view.entries[0];
@@ -1285,7 +1295,7 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
     let id = owner.id.as_ref().ok_or("missing test entry ID")?;
     let target = EditTarget {
         kind: EditKind::LocalDeclaration {
-            field: PropertyTargetTag,
+            field: target_tag,
             member: member.clone(),
         },
         file: "notes.md".into(),
@@ -1295,7 +1305,7 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
         row_name: format!("@self:{id}.link"),
         field: "link".into(),
         original: member
-            .local_declaration_value(PropertyTargetTag)
+            .local_declaration_value(target_tag)
             .ok_or("missing test constraint")?,
     };
     save_edit(&session, &target, "", &|| true)?;
@@ -1307,6 +1317,6 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
         declaration.allowed_values,
         Some(vec![FieldValue::Text(marker.into())])
     );
-    assert!(declaration.target_tag.is_none());
+    assert!(declaration.value_type.target_tag().is_none());
     Ok(())
 }

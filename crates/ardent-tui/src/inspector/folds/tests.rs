@@ -93,6 +93,7 @@ fn list_selection_preserves_duplicate_positions_and_appends_after_existing_rows(
     let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
     target.field = "review.labels".into();
     target.kind = EditKind::UnsetTag {
+        label_formula: None,
         type_tag: doc.outline.nodes[1].type_tag.clone(),
         declaration: tags::ValueType::StringList,
         fingerprint: doc.outline.nodes[1].fingerprint.clone(),
@@ -204,13 +205,26 @@ tag-extensions:
             .iter()
             .any(|f| f.2.as_deref() == Some("system.root.tags") && f.1.value == "#reviewed")
     );
-    assert_fields(&property_fields(
+    let fields = property_fields(
         schema
             .property_definition("system.action.enabled")
             .expect("enabled"),
         "system.action.enabled",
         &schema,
-    ));
+        None,
+    );
+    assert_fields(&fields);
+    assert!(fields.iter().all(|field| field.1.name != "target-tag"));
+    assert!(
+        fields
+            .iter()
+            .any(|field| field.0 == "system.property.formula" && field.1.value.is_empty())
+    );
+    assert!(
+        fields
+            .iter()
+            .all(|field| field.0 != "system.property.template")
+    );
 }
 
 #[test]
@@ -268,9 +282,9 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
             .any(|f| f.0 == "system.argument.required" && f.1.value == "true")
     );
     assert!(
-        !sibling
+        sibling
             .iter()
-            .any(|f| f.0 == "system.argument.allowed-values")
+            .any(|f| f.0 == "system.argument.allowed-values" && f.1.value.is_empty())
     );
 }
 
@@ -1164,7 +1178,7 @@ fn assigned_tag_children_follow_the_node_that_carries_the_tag() -> io::Result<()
 }
 
 #[test]
-fn the_node_owns_its_local_fields_and_computed_overrides() -> io::Result<()> {
+fn the_node_owns_its_local_fields() -> io::Result<()> {
     let mut doc = function_document(false);
     let properties = Arc::make_mut(&mut doc.properties)
         .get_mut(&1)
@@ -1174,7 +1188,7 @@ fn the_node_owns_its_local_fields_and_computed_overrides() -> io::Result<()> {
     properties.push(property("deadline", "Friday".into()));
     doc.declarations.insert(
         (1, index + 1),
-        format!("@node/{}.@computed.deadline", doc.outline.nodes[1].path),
+        format!("@node/{}.deadline", doc.outline.nodes[1].path),
     );
     let mut page = Page::new(doc)?;
     page.tree.navigate(Action::Next);
@@ -1201,7 +1215,7 @@ fn the_node_owns_its_local_fields_and_computed_overrides() -> io::Result<()> {
 }
 
 #[test]
-fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -> io::Result<()> {
+fn a_node_named_like_a_view_section_folds_independently_after_a_rename() -> io::Result<()> {
     let node = |label: &str| -> io::Result<Page> {
         let mut doc = function_document(false);
         doc.outline.nodes[1].label = label.into();
@@ -1209,7 +1223,7 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
             .get_mut(&1)
             .expect("function");
         for (key, name, value) in [
-            ("@computed.deadline", "deadline", "Friday"),
+            ("@view.rust.schedule.deadline", "deadline", "Friday"),
             ("@node/sample.rs#outer.memo", "memo", "a local value"),
         ] {
             doc.declarations.insert((1, fields.len()), key.into());
@@ -1219,7 +1233,7 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
         page.tree.navigate(Action::Next);
         Ok(page)
     };
-    let mut before = node("Computed")?;
+    let mut before = node("View schedule")?;
     before.show_properties();
     focus(&mut before, &["@node/sample.rs#outer.memo"]);
     before.navigate_property(Action::ToggleGroup);
@@ -1239,7 +1253,7 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
         assert!(visible.iter().any(|r| r.property.value == "Friday"));
         assert!(!visible.iter().any(|r| r.property.value == "a local value"));
     };
-    assert_folded(&before, "Computed");
+    assert_folded(&before, "View schedule");
     let mut renamed = node("Renamed")?;
     renamed.restore_cursor(&mut before);
     assert_folded(&renamed, "Renamed");
@@ -1394,7 +1408,7 @@ fn shared_values_follow_the_first_direct_route_and_keep_their_edit_target_across
             ("rust.fn.modifier.visibility", "visibility", "pub"),
             ("issue.priority", "issue.priority", "3"),
             ("review.priority", "review.priority", "1"),
-            ("@computed.deadline", "deadline", "Friday"),
+            ("@view.rust.schedule.deadline", "deadline", "Friday"),
         ] {
             let at = (1, properties.len());
             properties.push(property(name, value.into()));

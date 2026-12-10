@@ -6,7 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::actions::{CreateGrant, NodeEditDeclaration, PrimaryAction};
+use crate::actions::{CreateGrant, NodeEditDeclaration};
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields, ViewEntry};
@@ -25,13 +25,19 @@ mod lists;
 mod local;
 mod member_edit;
 mod metadata;
+mod presentation;
+pub use presentation::{PresentationSources, PropertyExpression, TagExpressions};
 mod project_properties;
+mod property_type;
+pub use property_type::{DeclaredType, PropertyType, ReferenceType};
+mod range;
+pub use range::RangeValue;
 mod references;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
-pub use definition::{MemberDefinition, Members, PropertyDefinition, PropertyType};
+pub use definition::{MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
@@ -153,6 +159,8 @@ pub struct FormatTag {
     )]
     pub tags: Vec<TagReference>,
     pub properties: Members,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub computed: TagExpressions,
     pub description: Option<String>,
 }
 
@@ -205,6 +213,7 @@ impl Default for FormatTag {
             child_types: BTreeMap::new(),
             tags: Vec::new(),
             properties: Members::default(),
+            computed: BTreeMap::new(),
             description: None,
         }
     }
@@ -226,8 +235,6 @@ pub enum ActionVerb {
     #[serde(skip)]
     DeleteProperty,
     #[serde(skip)]
-    SetContents,
-    #[serde(skip)]
     DeleteNode,
     #[serde(skip)]
     MoveNode,
@@ -246,7 +253,6 @@ impl ActionVerb {
             Self::AppendListItem => "Appends an item to the selected list.",
             Self::CreateNode => "Creates a child under a node.",
             Self::SetProperty => "Sets a source property on a node.",
-            Self::SetContents => "Replaces the editable contents of the selected node.",
             Self::MoveNode => "Moves the node and its descendants before or after a sibling.",
             Self::DeleteNode => crate::actions::DELETE_NODE_DESCRIPTION,
         }
@@ -280,6 +286,8 @@ struct CustomTag {
     description: Option<String>,
     #[serde(default)]
     properties: Members,
+    #[serde(default)]
+    computed: TagExpressions,
     #[serde(flatten)]
     values: fields::TagFields,
 }
@@ -338,6 +346,7 @@ pub enum ValueType {
     Integer,
     BoundedInteger(IntegerBounds),
     Number,
+    Range,
     StringList,
     BooleanList,
     IntegerList,
@@ -368,6 +377,7 @@ impl ValueType {
         "Boolean",
         "Integer",
         "Number",
+        "Range",
         "ValueType",
         "Tag",
         "Reference",
@@ -419,6 +429,9 @@ impl ValueType {
                 serde_json::to_string(value).ok()
             }
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
+            (Self::Range, FieldValue::Text(v)) => {
+                v.parse::<RangeValue>().ok().map(|r| r.to_string())
+            }
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::BoundedInteger(bounds), value) if bounds.contains(value) => {
                 Self::Integer.display(value)
@@ -498,6 +511,10 @@ impl ValueType {
             Self::Color => Rgb::try_from(draft.to_owned())
                 .ok()
                 .map(|_| FieldValue::Text(draft.to_owned())),
+            Self::Range => draft
+                .parse::<RangeValue>()
+                .ok()
+                .map(|range| FieldValue::Text(range.to_string())),
             Self::Argument => {
                 valid_property_name(draft).then(|| FieldValue::Text(draft.to_owned()))
             }
@@ -673,9 +690,11 @@ impl TagDefinitions {
     /// Attach declarations checked by the format host after project configuration has loaded.
     pub fn resolve_formats(
         &mut self,
-        formats: BTreeMap<String, FormatTag>,
-        deferred_tags: BTreeSet<String>,
+        mut formats: BTreeMap<String, FormatTag>,
+        mut deferred_tags: BTreeSet<String>,
     ) -> Result<(), String> {
+        Self::include_list_tags(&mut formats)?;
+        deferred_tags.retain(|id| !formats.contains_key(id));
         if let Some(missing) = self
             .referenced_format_tags()
             .into_iter()
@@ -684,6 +703,11 @@ impl TagDefinitions {
             return Err(format!("unknown format tag reference {missing:?}"));
         }
         for (id, tag) in &formats {
+            if self.custom.contains_key(id) {
+                return Err(format!(
+                    "tag {id:?} is declared by both the project and a plugin"
+                ));
+            }
             if id.starts_with("system.") {
                 return Err(format!("{id}: system is reserved for built-in tags"));
             }
@@ -713,6 +737,7 @@ impl TagDefinitions {
         let validate = || {
             self.validate_creation_declarations()?;
             self.validate_hierarchy(PrototypeEdges::All)?;
+            self.validate_expressions()?;
             self.validate_tag_fields()?;
             self.validate_child_defaults()
         };
@@ -939,6 +964,14 @@ impl TagDefinitions {
         namespaces: impl Iterator<Item = String>,
     ) -> Result<(), String> {
         self.package_namespaces = namespaces.collect();
+        // Package manifests supply shared list declarations after reading the project configuration.
+        if self
+            .referenced_format_tags()
+            .iter()
+            .any(|id| Self::is_list_tag(id))
+        {
+            self.package_namespaces.insert("utils".into());
+        }
         if self.package_namespaces.contains("system") {
             return Err("system is reserved for built-in tags".into());
         }
@@ -995,6 +1028,7 @@ impl TagDefinitions {
             }
         }
         self.validate_hierarchy(PrototypeEdges::BeforeFormatResolution)?;
+        self.validate_expressions()?;
         self.validate_tag_fields()?;
         self.validate_creation_declarations()?;
         self.validate_child_defaults()
@@ -1075,14 +1109,7 @@ impl TagDefinitions {
             for (verb, target) in &tag.actions {
                 visit(*verb, target);
             }
-        } else if let Some((owner, tag)) = self.formats.get_key_value(owner) {
-            if tag
-                .edit_action
-                .as_ref()
-                .is_some_and(|decl| decl.action == PrimaryAction::SetContents)
-            {
-                visit(ActionVerb::SetContents, owner);
-            }
+        } else if let Some(tag) = self.formats.get(owner) {
             for grant in &tag.actions {
                 visit(ActionVerb::CreateNode, grant.child_type());
             }
@@ -1196,6 +1223,13 @@ impl TagDefinitions {
         ]);
         let type_tag = type_tag.filter(|id| self.contains_tag(id));
         self.visit_prototypes(type_tag.into_iter(), |id| {
+            if id == NODE {
+                members.extend(
+                    builtins::node_members(id)
+                        .iter()
+                        .map(|(key, def)| ((*key).to_owned(), def)),
+                );
+            }
             if let Some(custom) = self.custom.get(id) {
                 members.extend(
                     custom
@@ -1236,17 +1270,44 @@ impl TagDefinitions {
         Ok(members)
     }
 
+    fn read_only_computations(&self, owner: &str) -> impl Iterator<Item = &str> {
+        self.expressions_on(owner)
+            .into_iter()
+            .flat_map(|expressions| expressions.keys().map(String::as_str))
+            // A node may override its presentation template, including explicitly clearing it.
+            .filter(|key| *key != "system.node.label")
+    }
+
+    fn computed_instance_members<'a>(
+        &'a self,
+        type_tag: Option<&'a str>,
+        tags: &'a [String],
+    ) -> Result<BTreeSet<&'a str>, AssignmentError> {
+        let roots = type_tag
+            .filter(|id| self.contains_tag(id))
+            .into_iter()
+            .chain(tags.iter().map(String::as_str));
+        let mut keys = BTreeSet::new();
+        self.visit_prototypes(roots, |id| {
+            keys.extend(self.read_only_computations(id));
+        })?;
+        Ok(keys)
+    }
+
     /// Writable instance fields retain the qualified key of the tag that declared them.
     pub fn writable_instance_members(
         &self,
         type_tag: &str,
         tags: &[String],
     ) -> Result<BTreeMap<String, ValueType>, AssignmentError> {
+        let computed = self.computed_instance_members(Some(type_tag), tags)?;
         Ok(self
             .node_members(Some(type_tag), tags)?
             .into_iter()
             .filter(|(key, _)| {
-                self.property_view(key).is_none() && !self.is_format_member(type_tag, key)
+                self.property_view(key).is_none()
+                    && !self.is_format_member(type_tag, key)
+                    && !computed.contains(key.as_str())
             })
             .map(|(key, decl)| (key, decl.settings().0))
             .collect())
@@ -1262,7 +1323,7 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         fields: &Fields,
     ) -> Result<TagAssignment, AssignmentError> {
-        self.assignment_with_members(type_tag, fields, &Members::default())
+        self.assignment_with_members(type_tag, fields, &Members::default(), &BTreeSet::new())
     }
 
     pub fn assignment_for_entry(
@@ -1283,7 +1344,12 @@ impl TagDefinitions {
                 return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
             }
         }
-        self.assignment_with_members(type_tag, &entry.fields, &entry.properties)
+        self.assignment_with_members(
+            type_tag,
+            &entry.fields,
+            &entry.properties,
+            &entry.owned_empty,
+        )
     }
 
     fn assignment_with_members(
@@ -1291,6 +1357,7 @@ impl TagDefinitions {
         type_tag: Option<&str>,
         fields: &Fields,
         local: &Members,
+        owned_empty: &BTreeSet<String>,
     ) -> Result<TagAssignment, AssignmentError> {
         if let Some((key, view)) = fields
             .keys()
@@ -1328,6 +1395,16 @@ impl TagDefinitions {
             if applied.insert(id.as_str()) {
                 assignment.tags.push((id.clone(), self.tag_color(id)));
             }
+        }
+        let computed = self.computed_instance_members(type_tag, ids)?;
+        if let Some(key) = fields
+            .keys()
+            .chain(owned_empty)
+            .find(|key| computed.contains(key.as_str()) || self.computed_member(key))
+        {
+            return Err(AssignmentError::Invalid(format!(
+                "{key} is computed and cannot be set in @tags.yaml"
+            )));
         }
         let mut declarations = self.node_members(type_tag, ids)?;
         for (name, member) in local.iter() {

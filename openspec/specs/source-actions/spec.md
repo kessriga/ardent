@@ -13,9 +13,9 @@ order. Missing or invalid properties SHALL fail before any write.
 
 #### Scenario: Use an earlier action spelling
 
-- **WHEN** the CLI advertises `create-node`, `delete-node` and `set-content`
-- **THEN** it accepts `create` for creation, `delete` for deletion, and both `edit-contents` and `set-contents` for
-  content replacement
+- **WHEN** the CLI advertises `create-node` and `delete-node`
+- **THEN** it also accepts `create` and `delete` for these operations
+- **AND** callers edit contents through `set-property system.node.content`; the retired content verbs are rejected
 
 #### Scenario: An agent creates a named function
 
@@ -133,10 +133,10 @@ and availability at the reviewed revision. Inspection SHALL leave source unchang
 
 ### Requirement: Edit a source node’s name or contents
 
-The `system.node.edit-action` default SHALL select the single-line `@set-property system.root.name` grant from
-`#system.root`. A format MAY select a granted source property or `set-content` with a single-line or multiline editor.
-Discovery SHALL require an effective grant and a concrete edit offer. The host SHALL apply the requested text only at
-the granted range in the reviewed revision, preserve unrelated nodes and return the resulting node path.
+The default `system.node.edit-action` SHALL select the single-line `@set-property system.root.name` grant from
+`#system.root`. A format MAY select a granted source property and a single-line or multiline editor. Discovery SHALL
+require an effective grant and a concrete edit offer. The host SHALL use the plugin to encode the value at the granted
+range in the reviewed revision, preserve unrelated nodes and return the resulting node path.
 
 #### Scenario: Change a Rust parameter name or type
 
@@ -165,6 +165,26 @@ the granted range in the reviewed revision, preserve unrelated nodes and return 
 - **THEN** the editor opens its current `receiver-form`, and saving applies the same revision-bound `set-property`
   action that an approved agent plan uses
 - **AND** disabling that action on the instance also disables its outline shortcut
+
+### Requirement: Show the effective outline edit action
+
+Each source node’s `system.node.edit-action` SHALL contain the inherited primary action only if that instance offers the
+action and it is enabled. Otherwise the property SHALL be empty. The outline edit key and its hint SHALL use this
+resolved property. Inspecting the type tag SHALL show its declared default.
+
+#### Scenario: Inspect the outline edit on a YAML scalar and its parent
+
+- **WHEN** a YAML mapping in a sequence contains a written scalar named `port`
+- **THEN** the scalar’s `edit-action` reads `@set-property system.node.content` and the outline edit key opens that
+  value
+- **AND** the mapping’s `edit-action` is empty and the outline edit key leaves it selected
+- **WHEN** the reader disables the scalar’s content edit
+- **THEN** its `edit-action` becomes empty and the outline edit key leaves it selected
+
+#### Scenario: Inspect a Markdown item with editable properties
+
+- **WHEN** a checkbox has an editable `checked` property and a stored deadline supplied by the Markdown task view
+- **THEN** its `edit-action` is empty and each property can still be edited in the property viewer
 
 ### Requirement: Enable actions on a concrete instance
 

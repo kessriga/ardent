@@ -7,6 +7,7 @@ use ardent_core::outline::ScannedNode;
 mod engine;
 pub use engine::{
     LeadingSyntax, PluginError, QueryEngine, ScanError as QueryScanError, WrittenSibling,
+    parse_tree,
 };
 
 wit_bindgen::generate!({ path: "../../wit", world: "format-plugin", pub_export_macro: true });
@@ -51,11 +52,9 @@ pub mod actions {
     };
 }
 
-pub mod node_edits {
-    wit_bindgen::generate!({ path: "../../wit", world: "source-node-edits", pub_export_macro: true });
-    pub use exports::ardent::format::node_edits::{
-        Action, Declaration, Edit, Editor, Guest, PrimaryAction, Replacement,
-    };
+pub mod content_edits {
+    wit_bindgen::generate!({ path: "../../wit", world: "content-property-edits", pub_export_macro: true });
+    pub use exports::ardent::format::source_content_edits::{ContentEdit, Guest};
 }
 
 pub mod placement;
@@ -68,6 +67,13 @@ pub mod deletion {
 pub mod boolean_markers {
     wit_bindgen::generate!({ path: "../../wit", world: "boolean-markers", pub_export_macro: true });
     pub use exports::ardent::format::boolean_property_markers::{Guest, Marker};
+}
+
+pub mod node_functions {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-node-functions", pub_export_macro: true });
+    pub use exports::ardent::format::node_functions::{
+        Declaration, Entry, Guest, Scalar, ScalarType,
+    };
 }
 
 pub mod property_unsets {
@@ -126,16 +132,22 @@ pub fn scan(
     source: &[u8],
 ) -> Result<Vec<Node>, ScanError> {
     let engine = engine.map_err(|error| ScanError::Failure(error.to_string()))?;
-    let roots = engine.scan(source).map_err(|error| match error {
-        QueryScanError::Syntax { line, column } => ScanError::Syntax(Position {
-            line: line as u32,
-            column: column as u32,
-        }),
-        other => ScanError::Failure(other.to_string()),
-    })?;
+    let roots = engine.scan(source).map_err(ScanError::from)?;
     let mut nodes = Vec::new();
     flatten(roots, None, &mut nodes);
     Ok(nodes)
+}
+
+impl From<QueryScanError> for ScanError {
+    fn from(error: QueryScanError) -> Self {
+        match error {
+            QueryScanError::Syntax { line, column } => Self::Syntax(Position {
+                line: line as u32,
+                column: column as u32,
+            }),
+            other => Self::Failure(other.to_string()),
+        }
+    }
 }
 
 fn byte_range(range: Range<usize>) -> ByteRange {

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
-use crate::actions::{ArgumentEditor, NodeAction};
-use crate::tags::{MemberDefinition, TypeSetting, ValueType};
+use crate::actions::ArgumentEditor;
+use crate::tags::{MemberDefinition, ReferenceType, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -28,7 +28,6 @@ pub enum DeclarationField {
     PropertyInline,
     PropertyInheritValue,
     PropertyRequired,
-    PropertyTargetTag,
     PropertyShowWhenEmpty,
     PropertyDescription,
     TagDescription,
@@ -44,13 +43,22 @@ impl DeclarationField {
         }
     }
 
+    pub fn is_reference_target(self) -> bool {
+        matches!(
+            self,
+            Self::ValueTypeSetting {
+                setting: ReferenceType::TARGET_TAG,
+                ..
+            }
+        )
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ValueTypeSetting { setting, .. } => setting.name,
             Self::PropertyInline => "inline",
             Self::PropertyInheritValue => "inherit-value",
             Self::PropertyRequired => "required",
-            Self::PropertyTargetTag => "target-tag",
             Self::PropertyDescription | Self::TagDescription => "description",
             Self::TagColor => "color",
             Self::PropertyShowWhenEmpty | Self::TagShowWhenEmpty => "show-when-empty",
@@ -70,7 +78,6 @@ impl DeclarationField {
                 | Self::PropertyInline
                 | Self::PropertyInheritValue
                 | Self::PropertyRequired
-                | Self::PropertyTargetTag
                 | Self::PropertyShowWhenEmpty
                 | Self::PropertyDescription
         )
@@ -160,6 +167,7 @@ pub enum EditKind {
     },
     Source {
         revision: String,
+        editor: ArgumentEditor,
     },
     ReviewedSource {
         revision: String,
@@ -167,11 +175,6 @@ pub enum EditKind {
     },
     ActionEnabled {
         revision: String,
-    },
-    NodeSource {
-        revision: String,
-        action: NodeAction,
-        editor: ArgumentEditor,
     },
     /// A source edit reached disk. Retrying this target only refreshes the outline.
     RefreshSource,
@@ -191,6 +194,8 @@ pub enum EditKind {
         local: Option<String>,
     },
     UnsetTag {
+        /// CEL source or template condition to recheck when saving an inherited label override.
+        label_formula: Option<String>,
         type_tag: String,
         declaration: ValueType,
         fingerprint: String,
@@ -199,8 +204,6 @@ pub enum EditKind {
         declaration: ValueType,
         original: FieldValue,
     },
-    String,
-    Formula,
 }
 
 impl EditKind {

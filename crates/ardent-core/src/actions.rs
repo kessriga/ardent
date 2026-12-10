@@ -91,26 +91,6 @@ pub struct PropertyAction {
     pub constraint: String,
 }
 
-/// A source operation on the node itself. Properties use the ordinary set-property action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum NodeAction {
-    #[serde(
-        rename = "set-content",
-        alias = "set-contents",
-        alias = "edit-contents"
-    )]
-    SetContents,
-}
-
-impl NodeAction {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SetContents => "set-content",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ArgumentEditor {
@@ -133,39 +113,11 @@ impl ArgumentEditor {
 pub enum PrimaryAction {
     #[serde(alias = "set")]
     SetProperty(String),
-    #[serde(
-        rename = "set-content",
-        alias = "set-contents",
-        alias = "edit-contents"
-    )]
-    SetContents,
-}
-
-impl From<NodeAction> for PrimaryAction {
-    fn from(action: NodeAction) -> Self {
-        match action {
-            NodeAction::SetContents => Self::SetContents,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct NodeEditDeclaration {
     pub action: PrimaryAction,
-    pub editor: ArgumentEditor,
-}
-
-/// Exact source span that initializes the editor for this revision.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NodeEditRange {
-    pub action: NodeAction,
-    pub range: Range<usize>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct NodeActionOffer {
-    pub node_path: String,
-    pub action: NodeAction,
     pub editor: ArgumentEditor,
 }
 
@@ -181,7 +133,6 @@ pub struct AvailableActions {
     /// Valid direction and sibling pairs for this target and revision.
     pub moves: Vec<SiblingPlacement>,
     pub set_property: Vec<PropertyAction>,
-    pub node_edits: Vec<NodeActionOffer>,
 }
 
 /// Plugin-supported grants before per-instance restrictions, from the same project snapshot.
@@ -216,7 +167,6 @@ pub trait SourceActions {
             create: self.list(node, revision)?,
             rejected_creations: BTreeMap::new(),
             set_property: self.properties(node, revision)?,
-            node_edits: Vec::new(),
         })
     }
 
@@ -277,16 +227,6 @@ pub trait SourceActions {
         _value: &str,
     ) -> io::Result<Created> {
         Err(io::Error::other("no property edit is available"))
-    }
-
-    fn edit_node(
-        &mut self,
-        _node: &str,
-        _revision: &str,
-        _action: NodeAction,
-        _value: &str,
-    ) -> io::Result<Created> {
-        Err(io::Error::other("no node edit is available"))
     }
 
     fn delete(&mut self, _node: &str, _revision: &str) -> io::Result<Created> {

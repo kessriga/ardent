@@ -131,6 +131,7 @@ fn lists_child_type_members_and_existing_conditional_defaults() -> Result<(), Bo
     assert_eq!(
         keys,
         BTreeSet::from([
+            "system.node.label",
             "system.root.description",
             "system.root.show-when-empty",
             "system.tag.final",

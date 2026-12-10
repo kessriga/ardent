@@ -24,6 +24,8 @@ use vt100::{Parser, Screen};
 
 // Keep cold component compilation outside the deadlines for terminal interaction.
 static BROWSER_CACHE: LazyLock<io::Result<()>> = LazyLock::new(|| {
+    let cache = common::test_home().join("cache/ardent/compiled/shared");
+    ardent_format::CelEngine::new(Some(&cache)).map_err(io::Error::other)?;
     let project = common::temp_dir()?;
     let release = release::stage_release()?;
     common::create_project(project.path(), &["markdown", "rust"])?;
@@ -752,9 +754,9 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
     session.keys(b"?")?;
     session.wait_screen(
         &[
-            "T browse tags · t assign tag",
-            "jk move · hl fold · Tab properties",
-            "p property list · m resize",
+            "T browse tags · S settings · t assign tag",
+            "jk move · hl fold",
+            "Tab properties · p property list · m resize",
         ],
         &["hjkl move"],
     )?;
@@ -930,6 +932,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
                 && selected_property_row(&text).is_some_and(|row| row.starts_with(&saved))
         })?;
         session.keys(b"qA")?;
+        session.wait_for("Actions: lib.rs#fn first")?;
         session.select_lower_property_row("> ▸", "▸ @set-property")?;
         session.keys(b"l")?;
         if after == "false" {
@@ -937,6 +940,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
             session.keys(b"\r")?;
             session.wait_screen(&["Actions:", "▸ visibility (disabled)"], &["Editing"])?;
             session.keys(b"qjA")?;
+            session.wait_for("Actions: lib.rs#fn second")?;
             session.select_lower_property_row("> ▸", "▸ @set-property")?;
             session.keys(b"l")?;
         }
@@ -1123,7 +1127,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.keys(b"el")?;
     session.wait_screen(
         &["fn reset properties", "type: #rust.body"],
-        &["─ @set-content "],
+        &["─ system.node.content "],
     )?;
     session.select_lower_property_row("▾ body", "⚬ show-when-empty: false")?;
     session.keys(b"e\x1b[B\r")?;
@@ -1137,7 +1141,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
         ],
     )?;
     session.keys(b"qjjje")?;
-    session.wait_for("─ @set-content ")?;
+    session.wait_for("─ system.node.content ")?;
     session.keys(b"let copy = sum;\x1b\rlet _ = copy;\r")?;
     session.wait_until("save the visible function body", |_| {
         fs::read_to_string(&path).is_ok_and(|s| {
@@ -1146,9 +1150,24 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     })?;
     session.wait_screen(
         &["body"],
-        &["fn reset properties", "─ @set-content ", "Saving…"],
+        &["fn reset properties", "─ system.node.content ", "Saving…"],
     )?;
-    session.keys(b"q")?;
+    session.keys(b"p")?;
+    session.wait_for("body properties")?;
+    session.select_lower_property_row("> ▸ type:", "⚬ content:")?;
+    session.keys(b"e")?;
+    session.wait_screen(
+        &["─ system.node.content ", "let copy = sum;", "let _ = copy;"],
+        &["Saving…"],
+    )?;
+    session.keys(b"\x1b\rlet done = true;\r")?;
+    session.wait_until("save the body from its content property", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| {
+            s == "fn reset(mut sum: u64) {\n    let copy = sum;\n    let _ = copy;\n    let done = true;\n}\n"
+        })
+    })?;
+    session.wait_screen(&["body properties"], &["─ system.node.content ", "Saving…"])?;
+    session.keys(b"qq")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
     Ok(())
@@ -2145,6 +2164,251 @@ fn help_lists_commands_outside_a_project() -> io::Result<()> {
 }
 
 #[test]
+fn cycles_and_edits_settings() -> io::Result<()> {
+    let workspace = common::temp_dir()?;
+    let personal = common::temp_dir()?;
+    let root = workspace.path();
+    common::create_project(root, &["markdown"])?;
+    let project_path = root.join(".ardent/config.yaml");
+    let project_yaml = concat!(
+        "schema: 1\nformats:\n  markdown:\n    files: ['unused', '*.md'] # keep\n",
+        "tag-definitions:\n  base:\n    properties: {caption: string}\n",
+        "    computed: {base.caption: !template hello}\n",
+    );
+    fs::write(&project_path, project_yaml)?;
+    fs::write(root.join("caller.md"), "# Caller\n")?;
+    let user_dir = personal.path().join("ardent");
+    let user_path = user_dir.join("config.yaml");
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.env("XDG_CONFIG_HOME", personal.path());
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open_command(command, root, &slave, master)?;
+    session.wait_for("caller.md")?;
+    session.open_selected_file()?;
+    session.keys(b"jS")?;
+    session.wait_screen(
+        &[
+            "Project Settings",
+            "system",
+            "markdown",
+            "Explorer",
+            "caller.md",
+        ],
+        &[],
+    )?;
+    fs::write(root.join("next.md"), "# Switched file\n")?;
+    session.wait_screen(&["Project Settings", "Explorer", "next.md"], &[])?;
+    session.keys(b"jljljp")?;
+    session.wait_screen(
+        &[
+            "properties",
+            "content: unused",
+            "edit-action: @set-property",
+        ],
+        &[],
+    )?;
+    session.keys(b"qe")?;
+    session.wait_for("Editing")?;
+    session.keys(b"x\r")?;
+    session.wait_until("save the real project pattern", |_| {
+        fs::read_to_string(&project_path)
+            .is_ok_and(|s| s == project_yaml.replace("unused", "unusedx"))
+    })?;
+    session.wait_screen(&["unusedx"], &["Saving", "Editing"])?;
+    session.keys(b"S")?;
+    session.wait_screen(
+        &["User Settings", "config.yaml", "Explorer", "next.md"],
+        &["markdown"],
+    )?;
+    assert!(!user_path.exists());
+    session.keys(b"S")?;
+    session.wait_for("Outline  caller.md")?;
+    session.keys(b"p")?;
+    session.wait_for("Caller properties")?;
+    session.keys(b"q")?;
+
+    fs::create_dir_all(&user_dir)?;
+    let user_yaml = "schema: 1\nbrowser: {dropdown_visible_rows: 3} # personal\n";
+    fs::write(&user_path, user_yaml)?;
+    session.keys(b"SS")?;
+    session.wait_screen(
+        &["User Settings", "system", "Explorer", "caller.md"],
+        &["markdown"],
+    )?;
+    session.keys(b"ljjlje")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x7f0\r")?;
+    session.wait_for("Editing")?;
+    session.wait_for("invalid")?;
+    assert_eq!(fs::read_to_string(&user_path)?, user_yaml);
+    session.keys(b"\x7f4\r")?;
+    session.wait_until("save a valid user preference", |_| {
+        fs::read_to_string(&user_path).is_ok_and(|s| s == user_yaml.replace(": 3", ": 4"))
+    })?;
+    session.wait_screen(
+        &["dropdown_visible_rows: 4"],
+        &["Editing", "Saving", "properties"],
+    )?;
+    session.keys(b"\x1b")?;
+    session.wait_for("Outline  caller.md")?;
+    assert!(!user_dir.join(".ardent").exists());
+    session.keys(b"S")?;
+    session.wait_for("Project Settings")?;
+    session.keys(b"\x1b[Z")?;
+    session.wait_focused_pane("Explorer")?;
+    session.keys(b"j\r")?;
+    session.wait_screen(
+        &["Outline  next.md", "Switched file", "Explorer"],
+        &["Project Settings"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn edits_a_yaml_scalar_from_the_outline_and_property_inspector() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["yaml"])?;
+    let path = root.join("settings.yaml");
+    fs::write(&path, "port: 8080 # endpoint\nservices: []\n")?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("settings.yaml")?;
+    session.open_selected_file()?;
+    session.keys(b"je")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x7f\x7f\x7f\x7f9090\r")?;
+    session.wait_until("save the selected YAML scalar", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| s == "port: 9090 # endpoint\nservices: []\n")
+    })?;
+    session.wait_screen(&["port: 9090"], &["Editing", "Saving…"])?;
+    session.keys(b"p")?;
+    session.wait_screen(
+        &[
+            "port properties",
+            "edit-action: @set-property system.node.content",
+        ],
+        &[],
+    )?;
+    session.select_lower_property_row("> ▸ type:", "⚬ content: 9090")?;
+    session.keys(b"e")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x7f\x7f\x7f\x7f8081\r")?;
+    session.wait_until("save the YAML content property", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| s == "port: 8081 # endpoint\nservices: []\n")
+    })?;
+    session.wait_screen(
+        &["port properties", "content: 8081"],
+        &["Editing", "Saving…"],
+    )?;
+    session.keys(b"qjep")?;
+    session.wait_screen(
+        &["services properties", "edit-action:"],
+        &["edit-action: @", "Editing"],
+    )?;
+    session.keys(b"qq")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn edits_range_fields_and_inspects_the_source_span() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    fs::write(
+        root.join("notes.md"),
+        include_str!("../../../examples/notes.md"),
+    )?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    properties: {foo: range}\n",
+    )?;
+    let dir = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&dir)?;
+    let tags = dir.join("@tags.yaml");
+    fs::write(
+        &tags,
+        "schema: 1\nentries:\n  - id: 8m2tw4g6kp\n    anchor: {path: 'notes.md#list.1/item.2', fingerprint: 9b9ce72d777f1219, status: confirmed}\n    fields: {tags: [review], review.foo: 12..27}\n",
+    )?;
+    let (master, slave) = pty::open_terminal(48)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[Bp")?;
+    session.wait_for("item.2 properties")?;
+    session.select_lower_property_row("▸ type:", "▸ source-range:")?;
+    session.keys(b"p")?;
+    session.wait_screen(&["value-type: Range", "formula: sourceRange(node)"], &[])?;
+    session.keys(b"\x1b")?;
+    session.wait_selected_property("▸ source-range:")?;
+    session.keys(b"elj")?;
+    session.wait_selected_property("⚬ start:")?;
+    session.keys(b"ej")?;
+    session.wait_selected_property("⚬ end:")?;
+    session.select_lower_property_row("⚬ end:", "▸ foo: 12..27")?;
+    session.keys(b"elj")?;
+    session.wait_selected_property("⚬ start: 12")?;
+    session.keys(b"e\x1b[F\x7f\x7f40\t\x1b[F\x7f\x7f50\r")?;
+    session.wait_until("save both range fields", |_| {
+        fs::read_to_string(&tags).is_ok_and(|text| text.contains("review.foo: 40..50"))
+    })?;
+    session.wait_for("foo: 40..50")?;
+    session.keys(b"\x03")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    let source = include_str!("../../../examples/markdown/shift-log.md");
+    let path = root.join("shift-log.md");
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(48)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("shift-log.md")?;
+    session.open_selected_file()?;
+    session.keys(b"jp")?;
+    session.select_lower_property_row("▸ type:", "⚬ level: 1")?;
+    session.keys(b"p")?;
+    session.wait_for("formula: markdown.headingLevel(node)")?;
+    session.keys(b"qk")?;
+    // Open the title, skip the folded morning shift, then open the evening's east ladder.
+    session.keys(b"\x1b[C\x1b[C\x1b[Cj\x1b[C\x1b[C\x1b[C\x1b[C")?;
+    session.wait_screen(&["Evening shift", "East ladder", "list [2/3]"], &[])?;
+    fs::write(path, source.replace("- [ ] Copy", "- [x] Copy"))?;
+    session.wait_screen(
+        &["Evening shift", "East ladder", "list [3/3]"],
+        &["list [2/3]"],
+    )?;
+    session.keys(b"p")?;
+    let template_row = "⚬ label: $label [${checked-count}/${item-count}]";
+    session.wait_for("⚬ label: list [3/3]")?;
+    session.select_lower_property_row("▸ type:", template_row)?;
+    session.keys(b"k")?;
+    session.wait_for("⚬ label: list [3/3]")?;
+    session.keys(b"j")?;
+    session.wait_selected_property(template_row)?;
+    session.keys(b"p")?;
+    session.wait_screen(
+        &["type: #system.property", "formula:", "value-type: String"],
+        &["template:"],
+    )?;
+    session.keys(b"\x03")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -2171,10 +2435,25 @@ fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Resul
                 && !text.contains("- First step")
                 && !text.contains("- Last step")
                 && text.lines().any(|row| {
-                    row.contains('>') && row.trim_end_matches('│').trim_end().ends_with(" item")
+                    row.contains('>') && row.trim_end_matches('│').trim_end().ends_with(" item.1")
                 })
         },
     )?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("▸ type:", "⚬ index: 1")?;
+    session.keys(b"p")?;
+    session.wait_for("formula: listPosition(node)")?;
+    session.keys(b"q")?;
+    session.keys(b"\x1b[D\x1b[D")?;
+    session.wait_until("fold the singleton list", |screen| {
+        let text = screen.contents();
+        text.matches("item.1").count() == 1 && text.contains("item.2")
+    })?;
+    session.keys(b"\x1b[C\x1b[C")?;
+    session.wait_until("recover the same index after unfolding", |screen| {
+        let text = screen.contents();
+        text.matches("item.1").count() == 2 && text.contains("- Only child")
+    })?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -2257,7 +2536,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
         &["#markdown.task", "View markdown-task"],
     )?;
     session.keys(b"t")?;
-    session.wait_for("tags: [#markdown.task")?;
+    session.wait_for("tags: [#utils.li, #utils.checkbox, #markdown.task]")?;
     session.keys(b"\x1b")?;
     session.wait_for("item.1 properties")?;
     session.select_lower_property_row("▸ type: #markdown.checkbox", "⚬ deadline:")?;
@@ -2372,12 +2651,9 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
 
 #[test]
 fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
-    // This example also loads computed properties. Keep their cold compilation outside the input deadline.
-    let cache = common::test_home().join("cache/ardent/compiled/shared");
-    ardent_format::CelEngine::new(Some(&cache)).map_err(io::Error::other)?;
     let project = common::temp_dir()?;
     let root = project.path();
-    common::create_project(root, &["markdown", "rust", "markdown-task"])?;
+    common::create_project(root, &["markdown", "rust", "yaml", "markdown-task"])?;
     let dir = root.join(".ardent/views/notes.md");
     fs::create_dir_all(&dir)?;
     let tags = dir.join("@tags.yaml");
@@ -2388,8 +2664,8 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     fs::write(
         root.join(".ardent/config.yaml"),
         include_str!("../../../examples/.ardent/config.yaml").replace(
-            "computed:\n  markdown:\n",
-            "computed:\n  markdown:\n    'notes.md#list.1/item.2': {strings: {deadline: Friday}}\n",
+            "    children: [review]\n    properties:",
+            "    children: [review]\n    fields: {review.deadline: Friday}\n    properties:\n      deadline: {value-type: string, inline: true}",
         ),
     )?;
     let mut example = ardent_core::view::ViewFile::from_yaml(include_str!(
@@ -2405,7 +2681,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     fs::write(&deadline, original_deadline)?;
     fs::write(root.join("notes.md"), notes)?;
     let open = || -> io::Result<Session> {
-        let (master, slave) = pty::open_terminal(30)?;
+        let (master, slave) = pty::open_terminal(48)?;
         let mut session = Session::open(root, &slave, master)?;
         session.wait_for("notes.md")?;
         session.open_selected_file()?;
@@ -2419,7 +2695,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             &[
                 "checked: false",
                 "task.deadline: 2026-12-01",
-                "@computed.deadline: Friday",
+                "review.deadline: Friday",
                 "issue.priority: 3",
                 "review.priority:",
             ],
@@ -2474,11 +2750,16 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             "value-type: Integer",
             "inline: true",
         ],
-        &[],
+        &["target-tag:"],
     )?;
     session.keys(b"\x1b")?;
-    session.wait_for("> ⚬ review.priority: 1")?;
-    session.keys(b"e\x1b[F\x7f2\r")?;
+    session.wait_screen(
+        &["item.2 properties", "> ⚬ review.priority: 1"],
+        &["⁘review.priority properties"],
+    )?;
+    session.keys(b"e")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x1b[F\x7f2\r")?;
     session.wait_until("save the new review priority", |_| {
         fs::read_to_string(&tags).is_ok_and(|text| {
             text.contains("issue.priority: 3") && text.contains("review.priority: 2")

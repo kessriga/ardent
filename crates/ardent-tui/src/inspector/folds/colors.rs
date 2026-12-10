@@ -72,6 +72,7 @@ impl Row<'_> {
             | Contents::List(Items::Children(_), _)
             | Contents::ChildDefault(..)
             | Contents::DeclaredChild(..)
+            | Contents::TagExpression(_)
             | Contents::TagField(..)
             | Contents::Definition(..)
             | Contents::PropertyName(_)
@@ -83,6 +84,7 @@ impl Row<'_> {
             | Contents::ActionEnabled { .. }
             | Contents::NodePath
             | Contents::LiteralText
+            | Contents::ValueField(_)
             | Contents::Scalar
             | Contents::SuppliedEmpty => None,
         };

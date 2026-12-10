@@ -116,6 +116,9 @@ impl Browser {
             return false;
         }
         let action = self.keymap.resolve(context, key);
+        if action == Some(Action::BrowseSettings) {
+            return self.cycle_settings();
+        }
         if self.is_single_file()
             && matches!(
                 action,
@@ -179,7 +182,7 @@ impl Browser {
             | Action::ShowProperties
             | Action::ShowTag
             | Action::Edit => !multiline,
-            Action::Fold | Action::Unfold if context == Context::Properties => false,
+            Action::Fold | Action::Unfold if context == Context::Properties => true,
             Action::Fold | Action::Unfold | Action::ToggleGroup | Action::ToggleGroups
                 if context == Context::Inspector =>
             {
@@ -188,7 +191,7 @@ impl Browser {
             Action::PageUp | Action::PageDown => true,
             _ => !multiline && !list_modal,
         });
-        if context == Context::Inspector
+        if matches!(context, Context::Inspector | Context::Properties)
             && cursor.is_some_and(|cursor| cursor.error.is_none())
             && let Some(
                 action @ (Action::Fold
@@ -200,7 +203,9 @@ impl Browser {
             ) = action
             && let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
         {
-            page.navigate_property(action);
+            if context == Context::Inspector || page.inline_field_navigation(action) {
+                page.navigate_property(action);
+            }
             return false;
         }
         if inspecting && context == Context::Inspector && action == Some(Action::Edit) {
@@ -312,7 +317,17 @@ impl Browser {
                 };
                 self.edit_key(key, submit);
             }
-            Some(Action::Open) if self.focus == Focus::Explorer => self.enter(load),
+            Some(Action::Open) if self.focus == Focus::Explorer => {
+                if self.settings_scope.is_some()
+                    && self
+                        .explorer
+                        .selected_entry()
+                        .is_some_and(|entry| !entry.directory)
+                {
+                    return true;
+                }
+                self.enter(load);
+            }
             Some(action) => self.navigate(action, frame),
             None => {}
         }
@@ -321,7 +336,7 @@ impl Browser {
 
     pub(super) fn set_focus(&mut self, target: Focus) {
         if self.focus == target
-            || (self.is_single_file() && target == Focus::Explorer)
+            || (!self.shows_project_explorer() && target == Focus::Explorer)
             || self.opened.is_none()
             || (target == Focus::Source && !matches!(self.screen(), Some(Screen::Outline(_))))
         {

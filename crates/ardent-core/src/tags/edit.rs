@@ -1,6 +1,6 @@
 //! Project-owned tag and property settings.
 
-use super::{TagDefinitions, ValueType, builtins, extensions::PropertyOverride};
+use super::{TagDefinitions, builtins, extensions::PropertyOverride};
 use crate::properties::DeclarationField;
 use crate::theme::Rgb;
 
@@ -57,17 +57,11 @@ impl TagDefinitions {
             | PropertyInline
             | PropertyRequired
             | PropertyInheritValue
-            | PropertyTargetTag
             | ValueTypeSetting { .. } => {
                 let (section, member) = self.project_property_source(key)?;
                 if let ValueTypeSetting { owner, setting } = field
                     && (owner != member.settings().0.unconfigured()
-                        || !owner.setting_fields().contains(&setting))
-                {
-                    return None;
-                }
-                if field == PropertyTargetTag
-                    && member.settings().0.choice_kind() != ValueType::Reference
+                        || !member.declared_type().setting_fields().contains(&setting))
                 {
                     return None;
                 }
@@ -194,14 +188,13 @@ impl TagDefinitions {
             | PropertyDescription
             | PropertyRequired
             | PropertyInheritValue
-            | PropertyTargetTag
             | ValueTypeSetting { .. } => {
                 let (_, member) = self
                     .project_property_source(key)
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
                 updated.set_declaration_field(field, value)?;
-                if matches!(field, PropertyTargetTag | ValueTypeSetting { .. }) {
+                if matches!(field, ValueTypeSetting { .. }) {
                     let (_, name) = key.rsplit_once('.').ok_or("missing property owner")?;
                     self.validate_member(name, &updated)?;
                 }

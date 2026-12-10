@@ -1,7 +1,7 @@
 # Building the plugins
 
 Run the commands below from the repository root. The release components use Rust 1.96.0 and WASI SDK 34. Set
-`WASI_SDK_PATH` to the unpacked SDK. Its C compiler builds tree-sitter and the two grammars.
+`WASI_SDK_PATH` to the unpacked SDK. Its C compiler builds tree-sitter and its grammars.
 
 ```sh
 rustup toolchain install 1.96.0 --target wasm32-wasip2
@@ -11,15 +11,39 @@ python3 guests/build.py
 For a byte-for-byte rebuild, use the same checkout, registry and toolchain paths. Cargo includes paths in crate hashes,
 so builds in different directories can produce different component bytes.
 
-Use a Python environment with `wasmtime==51.0.0` to package the components. The packager reads the Markdown and Rust
-format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. Each bundled guest’s
+Use a Python environment with `wasmtime==51.0.0` to package the components. The packager reads the Markdown, Rust and
+YAML format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. Each bundled guest’s
 `package.json` supplies its namespace and any additional declarations for the generated `plugin.yaml`. The packager
-stages all three packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
+stages all four packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
 `guests/rust/README.md`.
+
+A format package can list local type names under `list-items` in its `package.json`. For example, the Markdown guest
+declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to those structural types and counts them
+together under each parent. The package declares its own node types through its component as usual.
+
+Use the format package's `tags` map to add prototypes and computed properties to a type the component declares. Key the
+map by the type's local name. Under that name, list qualified prototypes in `tags` and give each computed property's
+qualified name and expression in `computed`. The Markdown package attaches `utils.check-counter` to `list`. Its
+conditional label has two parts. The `when` CEL predicate tests whether the total is nonzero. The `template` string is
+`$label [${checked-count}/${item-count}]`. A false condition supplies an empty label, so the list shows its ordinary
+label. Its `checkbox` type inherits `utils.checkbox` and supplies the Boolean `utils.checkbox.is-checked` from its own
+source property. Another format can supply the same property to use the counter. A list with two checked boxes out of
+three displays `[2/3]` after its ordinary label.
 
 ```sh
 python guests/package.py target/guests/wasm32-wasip2/release plugins
 ```
+
+A format can export the optional `source-node-functions` world. In `describe`, give each function a local CEL
+identifier, a description and its return type (`integer`, `boolean` or `text`). A function takes one outline node.
+Formulas use the package name as the function namespace, with hyphens written as underscores. A tag namespace override
+preserves the function name.
+
+On the first call to a function for an opened document, Ardent calls `evaluate(name, source)` with that document's
+bytes. Return each applicable scanner node index once with its typed result. Omit nodes outside the function's domain.
+Ardent reuses the results for the current evaluation and reports an error on a call for an omitted node. Markdown
+exposes `markdown.headingLevel(node)` this way. Its manifest declares the call as the formula for
+`markdown.heading.level`.
 
 The browser embeds the CEL evaluator for computed properties. After changing its source or WIT interface, rebuild the
 guests with `python3 guests/build.py` and copy the evaluator into the host crate.
@@ -246,12 +270,11 @@ declaration. Leave the edit out of discovery for a node with a fixed or generate
 the outline and property editor. For example, Rust can change the name in `fn observe` while keeping the function body
 and its references intact.
 
-Export `source-node-edits` to override a type's primary edit. For example, the Rust `body` tag specifies the WIT
-operation `edit-contents` (exposed to callers as `set-content`) with the `multiline` editor. For content edits, return
-the scanner index and the exact byte range for each applicable node. A zero-length range can identify an empty body.
-During preparation, return the requested text at that same range. The host checks the range against the reviewed
-revision, verifies the resulting outline and publishes the change. Use `source-property-edits` for writable properties
-such as a parameter’s `declared-type`.
+A format can export `source-content-edits` to describe how to edit `system.node.content`. Return the scanner index,
+source range, initial text and editor mode for each supported instance. Use the same range in `source-property-edits`
+and its existing `prepare` operation. Rust bodies supply the text between their braces. YAML scalars supply decoded
+text. After preparing a replacement, the host rescans the candidate and checks the requested value and the surrounding
+source.
 
 Export `source-property-unsets` when a source property can be removed. Its `discover` function returns the scan node
 index, qualified property key, half-open byte range to delete and the editable value's byte range within it. Use

@@ -1,0 +1,105 @@
+use std::collections::BTreeSet;
+use std::io;
+use std::ops::Range;
+
+use ardent_core::outline::{self, Node, Outline};
+
+fn contains(outer: &Range<usize>, inner: &Range<usize>) -> bool {
+    outer.start <= inner.start && inner.end <= outer.end
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum StructureChange {
+    Name,
+    Contents,
+}
+
+pub(super) fn verify_structure<'a>(
+    before: &Outline,
+    index: usize,
+    removed: Range<usize>,
+    after: &'a Outline,
+    added: Range<usize>,
+    change: StructureChange,
+) -> io::Result<&'a Node> {
+    let bad = || io::Error::other("node edit changed another outline node or lost its target");
+    let original = &before.nodes[index];
+    let target = after.nodes.get(index).ok_or_else(bad)?;
+    if original.kind != target.kind
+        || original.type_tag != target.type_tag
+        || original.range.start != target.range.start
+        || original.range.end - removed.len() + added.len() != target.range.end
+        || outline::parent_path(&original.path) != outline::parent_path(&target.path)
+        || (change == StructureChange::Contents && original.path != target.path)
+        || (change == StructureChange::Name && original.fingerprint != target.fingerprint)
+    {
+        return Err(bad());
+    }
+
+    let ancestors: BTreeSet<_> =
+        std::iter::successors(Some(original.path.as_str()), |p| outline::parent_path(p)).collect();
+    let old_prefix = format!("{}/", original.path);
+    let new_prefix = format!("{}/", target.path);
+    // Each surviving descendant of a renamed node must keep its relative path.
+    // A contents edit can replace any descendants wholly inside its advertised text.
+    let outside = |node: &Node, prefix: &str, span: &Range<usize>| {
+        change != StructureChange::Contents
+            || !node.path.starts_with(prefix)
+            || !contains(span, &node.range)
+    };
+    let mut previous = before
+        .nodes
+        .iter()
+        .filter(|n| outside(n, &old_prefix, &removed));
+    let mut current = after
+        .nodes
+        .iter()
+        .filter(|n| outside(n, &new_prefix, &added));
+    loop {
+        match (previous.next(), current.next()) {
+            (None, None) => return Ok(target),
+            (Some(old), Some(new)) => {
+                let same_path = if old.path == original.path {
+                    new.path == target.path
+                } else if let Some(child) = old.path.strip_prefix(&old_prefix) {
+                    new.path.strip_prefix(&new_prefix) == Some(child)
+                } else {
+                    old.path == new.path
+                };
+                let expected = shifted_range(
+                    &old.range,
+                    ancestors.contains(old.path.as_str()),
+                    &removed,
+                    added.len(),
+                )
+                .ok_or_else(bad)?;
+                if !same_path
+                    || old.type_tag != new.type_tag
+                    || old.kind != new.kind
+                    || new.range != expected
+                {
+                    return Err(bad());
+                }
+            }
+            _ => return Err(bad()),
+        }
+    }
+}
+
+fn shifted_range(
+    original: &Range<usize>,
+    encloses_target: bool,
+    removed: &Range<usize>,
+    added: usize,
+) -> Option<Range<usize>> {
+    if encloses_target && contains(original, removed) {
+        return Some(original.start..original.end - removed.len() + added);
+    }
+    if original.end <= removed.start {
+        return Some(original.clone());
+    }
+    if original.start >= removed.end {
+        return Some(original.start - removed.len() + added..original.end - removed.len() + added);
+    }
+    None
+}

@@ -2,6 +2,8 @@ schema: 1
 formats:
   markdown: {}
   rust: {}
+  yaml:
+    files: ["*.yaml", "*.yml"]
 views:
   markdown-task: {}
 exclude: []
@@ -23,13 +25,9 @@ tag-definitions:
     properties:
       reviewer: {value-type: string, inline: true}
       priority: {value-type: integer, inline: true, description: "Priority of the review."}
-computed:
-  markdown:
-    'markdown/shift-log.md#North Pier shift log/Evening shift/East ladder':
-      properties:
-        checked_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" &&
-            has(n.properties.checked) && n.properties.checked == "true").size()
-        task_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" && has(n.properties.checked)).size()
-      name: '$label [$checked_count/$task_count]'
+  service:
+    color: "#32828a"
+    tags: [utils.li, utils.labeled]
+    fields:
+      utils.labeled.key-name: name
+      system.node.label: '${item-label}: ${key-value}'

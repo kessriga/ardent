@@ -282,7 +282,6 @@ mod tests {
     fn page() -> io::Result<Page> {
         let bytes = b"0123456789".to_vec();
         Page::new(Document {
-            node_edits: Default::default(),
             action_revision: String::new(),
             outline: Outline::build("test", "a.txt", &bytes, &[]),
             highlights: [Highlight {
@@ -299,6 +298,7 @@ mod tests {
             declarations: Default::default(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             reference_choices: Default::default(),

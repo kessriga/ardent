@@ -77,6 +77,7 @@ pub(crate) enum Action {
     ShowProperties,
     ShowTag,
     BrowseTags,
+    BrowseSettings,
     AssignTag,
     ShowActions,
     Edit,
@@ -325,6 +326,7 @@ const COMMANDS: &[Command] = commands! {
     }
     "explorer" {
         "show_tags" => BrowseTags,
+        "show_settings" => BrowseSettings,
         "previous" => Previous,
         "next" => Next,
         "left" => Left,
@@ -339,6 +341,7 @@ const COMMANDS: &[Command] = commands! {
     }
     "outline" {
         "show_tags" => BrowseTags,
+        "show_settings" => BrowseSettings,
         "assign_tag" => AssignTag,
         "previous" => Previous,
         "next" => Next,

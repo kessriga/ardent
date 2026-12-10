@@ -14,7 +14,7 @@ use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::structure::{self, Stamp, Structure};
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{ReferenceType, TagDefinitions};
 use ardent_core::view::Reference;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
@@ -460,11 +460,17 @@ fn run_with_lock(
                         | EditKind::DeleteProperty { .. }
                         | EditKind::AddProperty { .. }
                         | EditKind::Declaration {
-                            field: DeclarationField::PropertyTargetTag,
+                            field: DeclarationField::ValueTypeSetting {
+                                setting: ReferenceType::TARGET_TAG,
+                                ..
+                            },
                             ..
                         }
                         | EditKind::LocalDeclaration {
-                            field: DeclarationField::PropertyTargetTag,
+                            field: DeclarationField::ValueTypeSetting {
+                                setting: ReferenceType::TARGET_TAG,
+                                ..
+                            },
                             ..
                         }
                 ) =>
@@ -520,7 +526,6 @@ fn run_with_lock(
             | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }
             | EditKind::ActionEnabled { .. }
-            | EditKind::NodeSource { .. }
             | EditKind::RefreshSource => Err(io::Error::other(
                 "Source properties require a source action",
             )),
@@ -560,17 +565,6 @@ fn run_with_lock(
                 owner: PropertyOwner::Tag(_),
                 ..
             } => definition_edit::commit(&ardent_dir, target, value, active, &report),
-            EditKind::String | EditKind::Formula => {
-                let valid = format.is_some_and(|format| format.name == target.plugin)
-                    && report
-                        .files
-                        .iter()
-                        .any(|(path, err)| path == &target.file && err.is_none());
-                validate_definition_node(root, &ardent_dir, target, valid, &report.tag_definitions)
-                    .and_then(|()| {
-                        definition_edit::commit(&ardent_dir, target, value, active, &report)
-                    })
-            }
         }
         .map_err(|source| SyncError::Io {
             path: ardent_dir,
@@ -599,43 +593,6 @@ fn run_with_lock(
     Ok(report)
 }
 
-fn validate_definition_node(
-    root: &Path,
-    dir: &Path,
-    target: &EditTarget,
-    tracked: bool,
-    definitions: &TagDefinitions,
-) -> io::Result<()> {
-    let stale = || io::Error::other("The selected node is no longer available.");
-    if !tracked {
-        return Err(stale());
-    }
-    let cached = source::open_regular(&dir.join(layout::structure_path(&target.file)))?;
-    let mut structure =
-        Structure::from_yaml(&io::read_to_string(cached)?).map_err(io::Error::other)?;
-    views::children::document(
-        dir,
-        &target.file,
-        &mut structure.outline,
-        definitions,
-        &Default::default(),
-    )?;
-    let file = source::open_regular(&root.join(&target.file))?;
-    let size = file.metadata()?.len();
-    let bytes = source::read(file, size, MAX_SOURCE_BYTES)?;
-    if !structure.outline.matches_source_path(&target.file)
-        || !structure
-            .outline
-            .nodes
-            .iter()
-            .any(|node| node.path == target.node)
-        || structure.stamp.hash != structure::content_hash(&bytes)
-    {
-        return Err(stale());
-    }
-    Ok(())
-}
-
 pub(crate) fn find_root(working_dir: &Path) -> Result<PathBuf, SyncError> {
     match project_root::find(working_dir) {
         Ok(Some(root)) => Ok(root),
@@ -656,15 +613,14 @@ pub(super) fn validate_config(root: &Path) -> Result<(), SyncError> {
             result => result,
         },
     )?;
-    validate_patterns(root, &config)
+    validate_patterns(root, &config).map_err(|source| SyncError::Pattern {
+        path: dir.join(config::FILE_NAME),
+        source,
+    })
 }
 
-pub(crate) fn validate_patterns(root: &Path, config: &Config) -> Result<(), SyncError> {
-    project_patterns(root, config).map_err(|source| SyncError::Pattern {
-        path: root.join(ARDENT_DIR).join(config::FILE_NAME),
-        source,
-    })?;
-    Ok(())
+pub(crate) fn validate_patterns(root: &Path, config: &Config) -> Result<(), PatternError> {
+    project_patterns(root, config).map(|_| ())
 }
 
 fn project_patterns<'a>(

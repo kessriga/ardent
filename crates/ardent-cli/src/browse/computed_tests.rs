@@ -1,3 +1,7 @@
+mod check_counter;
+mod tag_labels;
+mod yaml_example;
+
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -5,12 +9,13 @@ use std::path::Path;
 use ardent_core::config::Config;
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Stamp, Structure};
+use ardent_core::tags::ValueType;
 use ardent_format::{FormatPlugin, InstalledPackages};
 use ardent_tui::Document;
 
 use super::{DocumentPlugins, load, open_document};
 
-type TestResult = Result<(), Box<dyn Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const HEADING: &str = "notes.md#Installation steps";
 const FILE: &str = "notes.md";
@@ -30,21 +35,6 @@ const SOURCE: &str = "\
 # Other
 - [x] Outside
 ";
-
-fn readme_rules() -> Result<Config, Box<dyn Error>> {
-    let yaml = include_str!("../../../../README.md")
-        .split("```yaml\n")
-        .skip(1)
-        .filter_map(|block| block.split_once("\n```").map(|(yaml, _)| yaml))
-        .find(|yaml| yaml.lines().any(|line| line == "computed:"))
-        .ok_or("README is missing the computed rules example")?;
-    let config = if yaml.lines().any(|line| line.starts_with("schema:")) {
-        yaml.to_owned()
-    } else {
-        format!("schema: 1\n{yaml}")
-    };
-    Ok(Config::browse_settings(&config)?)
-}
 
 fn install(dir: &Path, name: &str, component: &str) -> TestResult {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -79,6 +69,210 @@ fn scan(root: &Path, path: &str, plugin: &mut FormatPlugin, text: &str) -> TestR
     Ok(())
 }
 
+#[test]
+fn format_functions_read_the_selected_descendants_after_source_edits() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  summary:
+    properties: {depth: integer, file-depth: integer}
+    computed:
+      summary.file-depth: {formula: markdown.headingLevel(node)}
+      summary.depth:
+        formula: descendants.filter(n, n.kind == 'heading').map(n, markdown.headingLevel(n))[1] + 10
+tag-extensions:
+  markdown.file: {tags: [summary]}
+",
+    )?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    let mut plugins = DocumentPlugins::new(vec![markdown.clone()]);
+    for (source, depth) in [
+        ("# First\n\nSecond\n------\n", 2),
+        ("# First\n\n#### Second\n", 4),
+    ] {
+        scan(root, FILE, &mut markdown, source)?;
+        let document = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(
+            matches!(document.diagnostics.as_slice(), [error]
+            if error.contains("summary.file-depth") && error.contains("markdown.headingLevel is unavailable on this node")),
+            "{:?}",
+            document.diagnostics
+        );
+        let heading = document
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.name() == "Second")
+            .ok_or("missing Second")?;
+        for (index, key, expected) in [
+            (0, "summary.depth", depth + 10),
+            (heading, "markdown.heading.level", depth),
+        ] {
+            let (&(_, row), _) = document
+                .declarations
+                .range((index, 0)..=(index, usize::MAX))
+                .find(|(_, id)| id.as_str() == key)
+                .ok_or("missing property")?;
+            assert_eq!(document.properties[&index][row].value, expected.to_string());
+            assert!(!document.edits.contains_key(&(index, row)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn range_formulas_use_the_selected_nodes_and_preserve_endpoint_types() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  summary:
+    properties: {span: range, length: integer, text: string, missing: range, present: boolean}
+    computed:
+      summary.span: {formula: "sourceRange(children[1])"}
+      summary.length: {formula: "node.properties.span.end - node.properties.span.start"}
+      summary.text: {formula: "'12..27'"}
+      summary.missing: {formula: "null"}
+      summary.present: {formula: "has(node.properties.missing)"}
+tag-extensions:
+  markdown.file: {tags: [summary]}
+"#,
+    )?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    let mut plugins = DocumentPlugins::new(vec![markdown.clone()]);
+    for source in ["# First\n\n# π", "# Previous\n\n# Longer heading"] {
+        let start = source.rfind('#').ok_or("missing heading marker")?;
+        scan(root, FILE, &mut markdown, source)?;
+        let document = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(
+            document.diagnostics.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
+        for (key, expected) in [
+            ("system.node.source-range", format!("0..{}", source.len())),
+            ("summary.span", format!("{start}..{}", source.len())),
+            ("summary.length", (source.len() - start).to_string()),
+            ("summary.text", "12..27".into()),
+            ("summary.missing", String::new()),
+            ("summary.present", "false".into()),
+        ] {
+            let (&(_, row), _) = document
+                .declarations
+                .range((0, 0)..=(0, usize::MAX))
+                .find(|(_, id)| id.as_str() == key)
+                .ok_or_else(|| format!("missing {key}"))?;
+            assert_eq!(document.properties[&0][row].value, expected, "{key}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_ranges_distinguish_omitted_slots_from_written_syntax() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  signature:
+    properties: {constraint: range}
+    computed:
+      signature.constraint: {formula: "sourceRange(children.filter(c, c.name == 'where').only())"}
+tag-extensions:
+  rust.fn: {tags: [signature]}
+"#,
+    )?;
+    let path = "lib.rs";
+    let mut rust = FormatPlugin::load(&dir, "rust")?.ok_or("missing Rust format")?;
+    let mut plugins = DocumentPlugins::new(vec![rust.clone()]);
+    for (source, where_span) in [
+        ("", ""),
+        ("fn f() {}", ""),
+        ("fn f<T>() where T: Copy {}", "10..23"),
+    ] {
+        scan(root, path, &mut rust, source)?;
+        let document = open_document(root, path, &mut plugins, |_| {})?;
+        assert!(
+            document.diagnostics.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
+        let property = |path: &str, key: &str| {
+            let node = document.outline.nodes.iter().position(|n| n.path == path)?;
+            let (&(_, row), _) = document
+                .declarations
+                .range((node, 0)..=(node, usize::MAX))
+                .find(|(_, id)| id.as_str() == key)?;
+            Some(document.properties.get(&node)?.get(row)?.value.as_str())
+        };
+        let file_span = format!("0..{}", source.len());
+        assert_eq!(
+            property(path, "system.node.source-range"),
+            Some(file_span.as_str())
+        );
+        if !source.is_empty() {
+            assert_eq!(
+                property("lib.rs#fn f/where", "system.node.source-range"),
+                Some(where_span)
+            );
+            assert_eq!(
+                property("lib.rs#fn f", "signature.constraint"),
+                Some(where_span)
+            );
+            let start = source.find('{').ok_or("missing body")?;
+            let body_span = format!("{start}..{}", source.len());
+            assert_eq!(
+                property("lib.rs#fn f/body", "system.node.source-range"),
+                Some(body_span.as_str())
+            );
+        }
+    }
+    Ok(())
+}
+
+fn named_headings(document: &Document) -> Vec<usize> {
+    document
+        .names
+        .keys()
+        .copied()
+        .filter(|&index| document.outline.nodes[index].kind == "heading")
+        .collect()
+}
+
+const PROGRESS: &str = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  progress:
+    properties:
+      checked-count: integer
+      task-count: integer
+      unfinished-with-deadline: integer
+    computed:
+      progress.checked-count: {formula: 'descendants.filter(n, n.in_section && has(n.properties.checked) && n.properties.checked == "true").size()'}
+      progress.task-count: {formula: 'descendants.filter(n, n.in_section && has(n.properties.checked)).size()'}
+      progress.unfinished-with-deadline:
+        formula: >-
+          descendants.filter(n, n.in_section && has(n.properties.checked) && n.properties.checked == "false" &&
+            "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()
+      system.node.label: {template: '$label [${checked-count}/${task-count}]'}
+"#;
+
 fn check_heading(document: &Document, label: &str, checked: usize, total: usize, deadlines: usize) {
     assert!(
         document.diagnostics.is_empty(),
@@ -90,112 +284,59 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
         .nodes
         .iter()
         .position(|n| n.kind == "heading" && n.label == label)
-        .expect("heading in test source");
+        .expect("heading");
     assert_eq!(
         document.names[&index],
         format!("{label} [{checked}/{total}]")
     );
-    let properties = &document.properties[&index];
     for (name, value) in [
-        ("root.name", label),
-        ("@computed.name", document.names[&index].as_str()),
+        ("checked-count", checked),
+        ("task-count", total),
+        ("unfinished-with-deadline", deadlines),
     ] {
-        assert!(
-            properties
-                .iter()
-                .any(|p| p.name == name && p.value == value),
-            "{name}"
-        );
-    }
-    for (name, value) in [
-        ("checked_count", checked),
-        ("task_count", total),
-        ("unfinished_with_deadline", deadlines),
-    ] {
-        let position = properties
+        let row = document.properties[&index]
             .iter()
             .position(|p| p.name == name)
-            .expect("documented computed property");
-        assert_eq!(properties[position].value, value.to_string());
-        let (_, definition) = document
-            .property_definition(index, position)
-            .expect("declaration");
-        assert_eq!(definition.value_type, "Dyn");
-        assert!(properties[position].inline);
+            .expect("computed property");
+        assert_eq!(document.properties[&index][row].value, value.to_string());
         assert_eq!(
-            document.edits[&(index, position)].kind,
-            ardent_core::properties::EditKind::Formula
+            document
+                .property_definition(index, row)
+                .expect("declared property")
+                .1
+                .kind(),
+            Some(ValueType::Integer)
         );
+        assert!(!document.edits.contains_key(&(index, row)));
     }
 }
 
 #[test]
-fn reopening_a_definition_reads_the_latest_save_without_a_watcher_update() -> TestResult {
+fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
     let project = tempfile::tempdir()?;
     let root = project.path();
     let dir = root.join(ARDENT_DIR);
     install(&dir, "markdown", "format.wasm")?;
     let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
     scan(root, FILE, &mut markdown, SOURCE)?;
+    fs::write(dir.join("config.yaml"), PROGRESS)?;
+    let outline = markdown.outline(FILE, SOURCE.as_bytes())?;
+    let heading = outline
+        .nodes
+        .iter()
+        .find(|node| node.path == HEADING)
+        .ok_or("heading")?;
+    let assignment = format!(
+        "schema: 1\nentries:\n  - anchor: {{path: '{HEADING}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [progress]}}\n",
+        heading.fingerprint
+    );
+    layout::write_atomic(&dir, "views/notes.md/@tags.yaml", assignment.as_bytes())?;
     let mut plugins = DocumentPlugins::new(vec![markdown]);
-
-    for formula in ["21", "4", "6"] {
-        fs::write(
-            dir.join("config.yaml"),
-            format!(
-                "schema: 1\ncomputed:\n  markdown:\n    '{HEADING}':\n      properties: {{count: '{formula}'}}\n      name: '$label [$count]'\n"
-            ),
-        )?;
-        let reopened = open_document(root, FILE, &mut plugins, |_| {})?;
-        assert_eq!(
-            reopened.names[&1],
-            format!("Installation steps [{formula}]")
-        );
-        let count = reopened
-            .edits
-            .values()
-            .find(|row| row.field == "count")
-            .ok_or("missing count definition")?;
-        assert_eq!(count.original, formula);
-    }
-    Ok(())
-}
-
-#[test]
-fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
-    let project = tempfile::tempdir()?;
-    let root = project.path();
-    let dir = root.join(ARDENT_DIR);
-    install(&dir, "markdown", "format.wasm")?;
-    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
-    scan(root, FILE, &mut markdown, SOURCE)?;
-    let mut plugins = DocumentPlugins::new(vec![markdown]);
-    plugins
-        .computed
-        .configure(readme_rules()?.computed.unwrap_or_default(), None);
-    let open = |plugins: &mut DocumentPlugins| load(root, FILE, plugins, |_| {});
-
+    let open = |plugins: &mut DocumentPlugins| open_document(root, FILE, plugins, |_| {});
     let document = open(&mut plugins)?;
     check_heading(&document, "Installation steps", 2, 3, 0);
-    assert_eq!(document.names.len(), 1);
+    assert_eq!(named_headings(&document), [1]);
 
-    let configured = readme_rules()?.computed.ok_or("missing README rules")?;
-    let mut more = configured.clone();
-    let nodes = more
-        .get_mut("markdown")
-        .ok_or("missing Markdown definitions")?;
-    let rule = nodes
-        .get(HEADING)
-        .ok_or("missing heading definition")?
-        .clone();
-    nodes.insert(format!("{HEADING}/Verify"), rule.clone());
-    nodes.insert("notes.md#Empty".into(), rule);
-    plugins.computed.configure(more, None);
-    let selected = open(&mut plugins)?;
-    check_heading(&selected, "Installation steps", 2, 3, 0);
-    check_heading(&selected, "Verify", 1, 2, 0);
-    check_heading(&selected, "Empty", 0, 0, 0);
-    plugins.computed.configure(configured, None);
     let pending = document
         .outline
         .nodes
@@ -234,6 +375,14 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     );
     let enabled = open(&mut plugins)?;
     for (index, node) in enabled.outline.nodes.iter().enumerate() {
+        if node.type_tag == "markdown.heading" {
+            assert_eq!(
+                enabled.node_edit_action(index),
+                Some("@set-property system.root.name")
+            );
+        } else if node.type_tag == "markdown.checkbox" || node.type_tag == "markdown.item" {
+            assert_eq!(enabled.node_edit_action(index), Some(""));
+        }
         let has_task = enabled
             .tags
             .get(&index)
@@ -272,7 +421,7 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     let with_deadline = open(&mut plugins)?;
     assert_eq!(with_deadline.bytes, document.bytes);
     check_heading(&with_deadline, "Installation steps", 2, 3, 1);
-    assert_eq!(with_deadline.names.len(), 1);
+    assert_eq!(named_headings(&with_deadline), [1]);
     let (&(item, row), edit) = with_deadline
         .edits
         .iter()
@@ -293,25 +442,17 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     layout::write_atomic(&dir, probe_file, b"schema: [broken")?;
     check_heading(&open(&mut plugins)?, "Installation steps", 2, 3, 1);
 
-    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
-    let heading_rule = rules
-        .get_mut("markdown")
-        .and_then(|kinds| kinds.get_mut(HEADING))
-        .ok_or("missing heading rule")?;
-    heading_rule.properties.insert(
-        "all_views".into(),
-        "size(node.views) + descendants.size()".into(),
+    let extended = PROGRESS.replace(
+        "    computed:",
+        "      all-views: integer\n      lookup: boolean\n    computed:\n      progress.all-views: {formula: 'size(node.views) + descendants.size()'}\n      progress.lookup: {formula: 'node.label in node.views'}",
     );
-    heading_rule
-        .properties
-        .insert("lookup".into(), "node.label in node.views".into());
-    plugins.computed.configure(rules, None);
+    fs::write(dir.join("config.yaml"), extended)?;
     let broken = open(&mut plugins)?;
     assert!(
         broken
             .diagnostics
             .iter()
-            .any(|e| e.contains("all_views:") && e.contains("test-view"))
+            .any(|e| e.contains("all-views:") && e.contains("test-view"))
     );
     assert!(
         broken
@@ -327,11 +468,9 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     layout::write_atomic(&dir, probe_file, bad_entry.as_bytes())?;
     let scoped = open(&mut plugins)?;
     assert!(scoped.diagnostics.is_empty(), "{:?}", scoped.diagnostics);
-    assert!(scoped.properties[&1].iter().any(|p| p.name == "all_views"));
+    assert!(scoped.properties[&1].iter().any(|p| p.name == "all-views"));
     layout::write_atomic(&dir, probe_file, b"schema: 1\nentries: []\n")?;
-    plugins
-        .computed
-        .configure(readme_rules()?.computed.unwrap_or_default(), None);
+    fs::write(dir.join("config.yaml"), PROGRESS)?;
 
     layout::write_atomic(
         &dir,
@@ -343,18 +482,18 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     assert!(
         heading
             .iter()
-            .any(|p| p.name == "checked_count" && p.value == "2")
+            .any(|p| p.name == "checked-count" && p.value == "2")
     );
     assert!(
         heading
             .iter()
-            .any(|p| p.name == "unfinished_with_deadline" && p.value == "<error>")
+            .any(|p| p.name == "unfinished-with-deadline" && p.value.starts_with("<error:"))
     );
     assert!(
         incomplete
             .diagnostics
             .iter()
-            .any(|s| s.contains("unfinished_with_deadline") && s.contains("unavailable"))
+            .any(|s| s.contains("unfinished-with-deadline") && s.contains("unavailable"))
     );
     layout::write_atomic(&dir, "views/notes.md/markdown-task.yaml", stored.as_bytes())?;
 
@@ -370,26 +509,63 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
         checked.bytes[checked.outline.nodes[1].range.clone()]
             .starts_with(b"# Installation steps\n")
     );
-    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
-    rules
-        .get_mut("markdown")
-        .and_then(|kinds| kinds.get_mut(HEADING))
-        .ok_or("missing heading rule")?
-        .properties
-        .insert("checked_count".into(), "9".into());
-    plugins.computed.configure(rules, None);
+    let edited = PROGRESS.replace("descendants.filter(n, n.in_section && has(n.properties.checked) && n.properties.checked == \"true\").size()", "9");
+    fs::write(dir.join("config.yaml"), edited)?;
     assert_eq!(open(&mut plugins)?.names[&1], "Installation steps [9/3]");
-    plugins.computed.configure(Default::default(), None);
-    let removed = open(&mut plugins)?;
-    assert!(removed.names.is_empty());
-    assert!(
-        removed
-            .properties
-            .values()
-            .flatten()
-            .all(|p| p.name != "checked_count")
-    );
+    layout::write_atomic(
+        &dir,
+        "views/notes.md/@tags.yaml",
+        b"schema: 1\nentries: []\n",
+    )?;
+    assert!(named_headings(&open(&mut plugins)?).is_empty());
     assert_eq!(fs::read_to_string(root.join(FILE))?, updated);
+    Ok(())
+}
+
+#[test]
+fn paragraph_tag_formulas_and_templates_read_source_content() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let mut format = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    scan(root, FILE, &mut format, "Hello\n")?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  echo:
+    properties: {same: boolean}
+    computed:
+      echo.same: {formula: 'node.properties.text == node.properties.content'}
+      system.node.label: {template: '$text | $content | $same'}
+tag-extensions:
+  markdown.paragraph: {tags: [echo]}
+"#;
+    let explicit = config.replace(
+        "properties: {same: boolean}",
+        "properties: {same: boolean, text: string}\n    fields: {echo.text: own}",
+    );
+    let mut plugins = DocumentPlugins::new(vec![format]);
+    for (settings, name, text_count) in [
+        (config, "Hello | Hello | true", 0),
+        (explicit.as_str(), "own | Hello | false", 1),
+    ] {
+        fs::write(dir.join("config.yaml"), settings)?;
+        let document = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(
+            document.diagnostics.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
+        assert_eq!(document.names[&1], name);
+        assert_eq!(
+            document.properties[&1]
+                .iter()
+                .filter(|row| row.name == "text")
+                .count(),
+            text_count,
+        );
+    }
     Ok(())
 }
 
@@ -463,16 +639,14 @@ fn annotated(/*keep*/) { /*keep*/ }
 formats: {rust: {}}
 tag-definitions:
   review: {color: "#0000ff"}
-computed:
-  rust:
-    'sample.rs#fn unit':
-      properties: {parts: 'descendants.size()'}
+  part-count:
+    properties: {parts: integer}
+    computed: {part-count.parts: {formula: 'descendants.size()'}}
+tag-extensions:
+  rust.fn: {tags: [part-count]}
 "##,
     )?;
     plugins.tag_definitions = config.tag_definitions;
-    plugins
-        .computed
-        .configure(config.computed.unwrap_or_default(), None);
 
     let document = load(root, path, &mut plugins, |_| {})?;
     let index = |suffix: &str| {

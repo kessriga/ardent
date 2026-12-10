@@ -1,17 +1,17 @@
 //! Connect the terminal browser to project discovery, sync, and the source files on disk.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
-use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
+use ardent_format::{MAX_SOURCE_BYTES, NodeFunctions};
 use ardent_tui::{BrowserUpdate, Document};
 
 use crate::sync;
@@ -22,6 +22,7 @@ mod computed_tests;
 mod details;
 mod properties;
 mod refresh;
+mod settings;
 pub(crate) mod single;
 mod source_edits;
 mod tag_catalog;
@@ -41,7 +42,12 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut refresh = Refresh::start(project.clone())?;
     let mut invalid_selector = false;
     let mut failed = false;
-    let plugins = RefCell::new(DocumentPlugins::with_positions(project.positions.clone()));
+    let plugins = Rc::new(RefCell::new(DocumentPlugins::with_positions(
+        project.positions.clone(),
+    )));
+    let settings_plugins = Rc::clone(&plugins);
+    let settings_root = root.clone();
+    let settings_yaml = RefCell::new(None);
     let observed = Cell::new(None);
     let save_project = project.clone();
     let catalog_project = project.clone();
@@ -142,7 +148,17 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 },
             )
         },
-        (actions, project),
+        (actions, project, move |scope| {
+            let mut yaml = settings_yaml.borrow_mut();
+            let yaml = match &mut *yaml {
+                Some(format) => format,
+                slot => slot.insert(crate::release::settings_format(
+                    &settings_root.join(ARDENT_DIR),
+                    settings_plugins.borrow().compilation_dir.as_deref(),
+                )?),
+            };
+            settings::open(&settings_root, scope, yaml)
+        }),
     )?;
     Ok(if failed || invalid_selector {
         ExitCode::FAILURE
@@ -207,10 +223,6 @@ fn open_document(
     let mut definitions = config.tag_definitions;
     definitions.use_format_metadata(&plugins.tag_definitions);
     plugins.tag_definitions = definitions;
-    plugins.computed.configure(
-        config.computed.unwrap_or_default(),
-        plugins.compilation_dir.as_deref(),
-    );
     load(root, path, plugins, observed)
 }
 
@@ -264,17 +276,6 @@ fn load(
     assemble(Some(root), path, bytes, structure, plugins, revision)
 }
 
-pub(super) fn single_document(
-    path: &str,
-    bytes: Vec<u8>,
-    structure: Structure,
-    plugin: FormatPlugin,
-    revision: String,
-) -> io::Result<Document> {
-    let mut plugins = DocumentPlugins::new(vec![plugin]);
-    assemble(None, path, bytes, structure, &mut plugins, revision)
-}
-
 fn assemble(
     project: Option<&Path>,
     path: &str,
@@ -310,7 +311,7 @@ fn assemble(
         ..Default::default()
     };
     for (i, node) in structure.outline.nodes.iter().enumerate() {
-        source_inputs.include_source(i, node, &bytes);
+        source_inputs.include_source(i, node, &bytes, &tag_definitions);
     }
     details.properties = source_inputs.rows.clone();
     details.declarations = source_inputs.declarations.clone();
@@ -322,9 +323,8 @@ fn assemble(
             path,
             &structure,
             &source_inputs,
-            plugins
-                .computed
-                .matches(&structure.stamp.format)
+            tag_definitions
+                .has_property_formulas()
                 .then_some(&mut stored),
         ),
         None => sync::views::ViewProperties {
@@ -336,24 +336,6 @@ fn assemble(
         view.view_declarations.clear();
         view.unset = Default::default();
     }
-    let inputs = computed::Inputs {
-        properties: &source_inputs,
-        source_error: details.property_error.as_deref(),
-        stored: &stored,
-    };
-    let mut presentation = plugins.computed.apply(
-        &structure.stamp.format,
-        &structure.outline,
-        inputs,
-        &mut view.rows,
-    );
-    for (&position, target) in &presentation.edits {
-        view.declarations.insert(
-            position,
-            format!("@node/{}.@computed.{}", target.node, target.field),
-        );
-    }
-    view.edits.extend(presentation.edits);
     let mut tag_rows = ardent_dir.as_ref().map_or_else(Default::default, |dir| {
         sync::views::tag_properties(
             dir,
@@ -365,8 +347,8 @@ fn assemble(
             &mut view.declarations,
         )
     });
-    presentation.diagnostics.extend(metadata_error);
-    presentation.diagnostics.extend(details.edit_error.take());
+    let mut diagnostics: Vec<_> = metadata_error.into_iter().collect();
+    diagnostics.extend(details.edit_error.take());
     let defaults =
         sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tag_rows.labels);
     let mut hidden_empty_nodes = properties::hidden_empty_nodes(
@@ -384,7 +366,7 @@ fn assemble(
             .is_none_or(|members| members.is_empty())
     });
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
-    presentation.diagnostics.append(&mut tag_rows.diagnostics);
+    diagnostics.append(&mut tag_rows.diagnostics);
     let projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
     let (reference_choices, property_uses) = project
         .map(|root| property_services(root, plugins, &tag_definitions))
@@ -396,7 +378,6 @@ fn assemble(
         tag_choices: None,
         property_catalog: None,
         orphaned_references: plugins.orphaned_references.clone(),
-        node_edits: BTreeMap::new(),
         action_revision,
         hidden_empty_nodes,
         tag_definitions,
@@ -416,8 +397,9 @@ fn assemble(
         tag_entries: tag_rows.writable_entries,
         tags: tag_rows.labels,
         declarations: view.declarations,
-        names: presentation.names,
-        diagnostics: presentation.diagnostics,
+        names: Default::default(),
+        expressions: Default::default(),
+        diagnostics,
         highlights: details.highlights,
         properties: view.rows,
         edits: view.edits,
@@ -433,7 +415,7 @@ fn assemble(
             &document.tag_definitions,
             &plugins.conflicting_tag_nodes,
         ),
-        None => Ok(BTreeMap::new()),
+        None => Ok(Default::default()),
     };
     if let Err(error) = disabled.and_then(|disabled| {
         plugins.source_edit_targets(
@@ -448,6 +430,31 @@ fn assemble(
             .push(format!("Source property edits unavailable: {error}"));
     }
     document.resolve_edit_actions();
+    plugins
+        .computed
+        .set_cache_dir(plugins.compilation_dir.as_deref());
+    let functions = plugins
+        .formats
+        .iter()
+        .find(|p| p.name == structure.stamp.format && p.format_hash == structure.stamp.format_hash)
+        .and_then(|plugin| {
+            match NodeFunctions::for_document(plugin, &document.bytes, &document.outline) {
+                Ok(functions) => functions.map(Arc::new),
+                Err(error) => {
+                    document
+                        .diagnostics
+                        .push(format!("Format functions unavailable: {error}"));
+                    None
+                }
+            }
+        });
+    plugins.computed.present_tags(
+        &mut document,
+        &source_inputs,
+        &stored,
+        details.property_error.as_deref(),
+        functions,
+    );
     Ok(document)
 }
 
@@ -458,6 +465,7 @@ mod tests {
     use ardent_core::outline::{Outline, ScannedNode};
     use ardent_core::structure::Stamp;
     use ardent_format::FormatPlugin;
+    use std::collections::BTreeMap;
     use std::fs;
     use std::sync::Arc;
     use std::time::SystemTime;

@@ -1,0 +1,10 @@
+schema: 1
+name: "yaml"
+version: "0.1.0"
+kind: format
+component: format.wasm
+namespace: "yaml"
+list-items: ["item"]
+files:
+  - "*.yaml"
+  - "*.yml"

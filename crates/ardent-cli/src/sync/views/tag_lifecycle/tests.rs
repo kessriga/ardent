@@ -110,6 +110,100 @@ fn rename_moves_typed_uses_and_preserves_strings_and_hidden_values() -> Result<(
 }
 
 #[test]
+fn renaming_a_tag_keeps_yaml_tagged_expressions() -> Result<(), Box<dyn Error>> {
+    let temp = tempdir()?;
+    let config_path = temp.path().join(FILE_NAME);
+    let text = r#"schema: 1
+tag-definitions:
+  base:
+    properties: {caption: string}
+    computed:
+      base.caption: !template 'hello $name' # keep the template
+  another:
+    tags: [base]
+    computed: {base.caption: !formula node.kind}
+"#;
+    fs::write(&config_path, text)?;
+    let defs = Config::from_yaml(text)?.tag_definitions;
+    let (_, revision) = preview(temp.path(), &defs, "base")?;
+    commit(
+        temp.path(),
+        &defs,
+        "base",
+        Some("renamed"),
+        &revision,
+        &|| true,
+    )?;
+    let updated = fs::read_to_string(&config_path)?;
+    Config::from_yaml(&updated)?;
+    assert!(
+        updated.contains("renamed.caption: !template 'hello $name' # keep the template"),
+        "{updated}"
+    );
+    assert!(
+        updated.contains("renamed.caption: !formula node.kind"),
+        "{updated}"
+    );
+    super::migration::preview_update_config(temp.path(), &updated)?;
+    Ok(())
+}
+
+#[test]
+fn rename_and_delete_project_tags_with_computed_declarations() -> Result<(), Box<dyn Error>> {
+    let dir = tempdir()?;
+    let config_path = dir.path().join(FILE_NAME);
+    let original = r#"schema: 1
+tag-definitions:
+  base: {properties: {priority: integer}}
+  foo:
+    tags: [base]
+    properties: {caption: string}
+    computed: {foo.caption: {formula: node.kind}}
+  derived:
+    tags: [foo]
+    computed:
+      foo.caption: {template: literal foo.caption}
+      base.priority: {formula: '3'}
+      system.node.label: {template: alias}
+  independent:
+    tags: [foo, base]
+    computed: {base.priority: {formula: '4'}}
+"#;
+    fs::write(&config_path, original)?;
+    let defs = Config::from_yaml(original)?.tag_definitions;
+    let (_, rev) = preview(dir.path(), &defs, "foo")?;
+    commit(dir.path(), &defs, "foo", Some("renamed"), &rev, &|| true)?;
+    let saved = fs::read_to_string(&config_path)?;
+    let cfg: Value = yaml::read_project_record(&saved)?;
+    let tags = &cfg["tag-definitions"];
+    assert_eq!(
+        tags["renamed"]["computed"],
+        json!({"renamed.caption": {"formula": "node.kind"}})
+    );
+    assert_eq!(
+        tags["derived"]["computed"]["renamed.caption"],
+        json!({"template": "literal foo.caption"})
+    );
+    let defs = Config::from_yaml(&saved)?.tag_definitions;
+    let (_, rev) = preview(dir.path(), &defs, "renamed")?;
+    commit(dir.path(), &defs, "renamed", None, &rev, &|| true)?;
+    let saved = fs::read_to_string(&config_path)?;
+    Config::from_yaml(&saved)?;
+    let cfg: Value = yaml::read_project_record(&saved)?;
+    let tags = &cfg["tag-definitions"];
+    assert!(tags.get("renamed").is_none());
+    assert_eq!(
+        tags["derived"]["computed"],
+        json!({"system.node.label": {"template": "alias"}})
+    );
+    assert_eq!(
+        tags["independent"]["computed"],
+        json!({"base.priority": {"formula": "4"}})
+    );
+    Ok(())
+}
+
+#[test]
 fn delete_retires_declarations_and_rechecks_the_reviewed_inventory() -> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
     fs::write(dir.path().join(FILE_NAME), CONFIG)?;

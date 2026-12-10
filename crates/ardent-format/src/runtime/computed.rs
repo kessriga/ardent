@@ -2,9 +2,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use super::node_functions::NodeFunctions;
+use ardent_core::tags::ValueType;
 use thiserror::Error;
-use wasmtime::component::InstancePre;
-use wasmtime::{CacheConfig, Store, Trap};
+use wasmtime::component::{InstancePre, Linker};
+use wasmtime::{CacheConfig, Store, StoreContextMut, Trap};
 
 use super::{HostState, RuntimeError, compile_component, diagnostic, limited_store};
 
@@ -13,7 +15,32 @@ wasmtime::component::bindgen!({
     world: "computed",
     additional_derives: [PartialEq, Eq, PartialOrd, Ord],
 });
-pub use ardent::computed::types::{FactInputs, Inputs as FormulaInputs};
+pub use ardent::computed::types::{FactInputs, Inputs as FormulaInputs, Scalar, ScalarType};
+
+fn link_functions(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
+    linker
+        .instance("ardent:computed/functions@0.1.0")?
+        .func_wrap(
+            "invoke",
+            |mut store: StoreContextMut<'_, HostState>, (name, node): (String, u32)| {
+                let functions = store.data().node_functions.clone();
+                let result = functions
+                    .as_ref()
+                    .ok_or_else(|| "no format functions for this document".to_owned())
+                    .and_then(|functions| functions.lookup(&name, node));
+                let size = match &result {
+                    Ok(Scalar::Text(s)) | Err(s) => s.len(),
+                    _ => 8,
+                };
+                let remaining = store
+                    .get_fuel()?
+                    .checked_sub(size as u64 + 100)
+                    .ok_or(Trap::OutOfFuel)?;
+                store.set_fuel(remaining)?;
+                Ok((result.cloned(),))
+            },
+        )
+}
 
 const FUEL: u64 = 40_000_000;
 const EXPRESSION_BYTES: usize = 16 * 1024;
@@ -71,19 +98,29 @@ impl CelEngine {
         Ok(Self(Arc::new(compile_component(
             include_bytes!("computed.wasm"),
             cache,
-            |_| Ok(()),
+            link_functions,
         )?)))
     }
 
     pub fn compile(&self, expression: &str) -> Result<Formula, CelError> {
+        self.compile_with_functions(expression, &[])
+    }
+
+    /// Compile against the functions declared by the document's format plugin.
+    pub fn compile_with_functions(
+        &self,
+        expression: &str,
+        signatures: &[Signature],
+    ) -> Result<Formula, CelError> {
         if expression.len() > EXPRESSION_BYTES {
             return Err(CelError::ExpressionTooLarge);
         }
         let mut remaining = FUEL;
-        let (active, inputs) = self.instantiate(expression, &mut remaining)?;
+        let (active, inputs) = self.instantiate(expression, signatures, &mut remaining)?;
         Ok(Formula {
             engine: self.clone(),
             expression: expression.to_owned(),
+            signatures: signatures.to_vec(),
             inputs,
             active: Some(active),
         })
@@ -92,6 +129,7 @@ impl CelEngine {
     fn instantiate(
         &self,
         expression: &str,
+        signatures: &[Signature],
         remaining: &mut u64,
     ) -> Result<(Active, FormulaInputs), CelError> {
         let pre = &self.0;
@@ -99,7 +137,7 @@ impl CelEngine {
         let (bindings, inputs) = metered(&mut store, remaining, |store| {
             let instance = pre.instantiate(&mut *store)?;
             let bindings = Computed::new(&mut *store, &instance)?;
-            let inputs = bindings.call_compile(store, expression)?;
+            let inputs = bindings.call_compile(store, expression, signatures)?;
             Ok((bindings, inputs))
         })?;
         Ok(((store, bindings), inputs.map_err(CelError::Compile)?))
@@ -126,6 +164,7 @@ fn metered<T>(
 pub struct Formula {
     engine: CelEngine,
     expression: String,
+    signatures: Vec<Signature>,
     inputs: FormulaInputs,
     active: Option<Active>,
 }
@@ -135,7 +174,7 @@ impl Formula {
         &self.inputs
     }
 
-    /// Evaluate with a JSON object containing the input node and its descendants.
+    /// Evaluate with a JSON object containing the node facts requested during compilation.
     pub fn evaluate(&mut self, input: &str) -> Result<String, CelError> {
         let mut remaining = u64::MAX;
         self.evaluate_metered(input, &mut remaining)
@@ -147,6 +186,17 @@ impl Formula {
         input: &str,
         remaining: &mut u64,
     ) -> Result<String, CelError> {
+        self.evaluate_with_functions(input, remaining, None, ValueType::String)
+    }
+
+    /// Evaluate with the node functions for this source revision and charge the caller's budget.
+    pub fn evaluate_with_functions(
+        &mut self,
+        input: &str,
+        remaining: &mut u64,
+        functions: Option<Arc<NodeFunctions>>,
+        kind: ValueType,
+    ) -> Result<String, CelError> {
         if input.len() > INPUT_BYTES {
             return Err(CelError::InputTooLarge);
         }
@@ -155,12 +205,26 @@ impl Formula {
         }
         let (mut store, bindings) = match self.active.take() {
             Some(active) => active,
-            None => self.engine.instantiate(&self.expression, remaining)?.0,
+            None => {
+                self.engine
+                    .instantiate(&self.expression, &self.signatures, remaining)?
+                    .0
+            }
         };
+        store.data_mut().node_functions = functions;
         let result = metered(&mut store, remaining, |store| {
-            bindings.call_evaluate(store, input)
+            bindings.call_evaluate(
+                store,
+                input,
+                if kind == ValueType::Range {
+                    ResultType::Range
+                } else {
+                    ResultType::Scalar
+                },
+            )
         })?;
         // Only a trap invalidates the guest. An ordinary CEL error leaves it ready for another call.
+        store.data_mut().node_functions = None;
         self.active = Some((store, bindings));
         result.map_err(Into::into)
     }

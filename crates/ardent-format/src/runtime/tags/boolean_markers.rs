@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+use ardent_core::tags::{DeclaredType, FormatTag, MemberDefinition, ValueType};
 
 use super::{CALL_FUEL, MAX_SOURCE_BYTES, Runtime, RuntimeError, spend};
 
@@ -52,7 +52,7 @@ fn register(tag: &mut FormatTag, entry: Marker) -> Result<(), RuntimeError> {
         Some(
             MemberDefinition::Type(ValueType::Boolean)
                 | MemberDefinition::Detailed {
-                    kind: ValueType::Boolean,
+                    kind: DeclaredType::Plain(ValueType::Boolean),
                     ..
                 }
         )

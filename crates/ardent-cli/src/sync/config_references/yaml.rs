@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use ardent_core::tags::ValueType;
+use ardent_core::tags::{DeclaredType, ValueType};
 use ardent_core::view::Reference;
 use ardent_core::yaml;
 use serde::Deserialize;
@@ -29,7 +29,7 @@ fn reference_kind(declaration: &Value) -> Option<ValueType> {
         .get("value-type")
         .or_else(|| declaration.get("type"))
         .unwrap_or(declaration);
-    let kind = ValueType::deserialize(kind).ok()?;
+    let kind = DeclaredType::deserialize(kind).ok()?.kind();
     (kind.choice_kind() == ValueType::Reference).then_some(kind)
 }
 
@@ -391,7 +391,7 @@ tag-definitions:
     color: '#334455'
     children: [note]
     properties:
-      peers: {type: 'list<reference>', allowed-values: ['@[old]', '@[keep]']}
+      peers: {type: {list: {reference: {target-tag: review}}}, allowed-values: ['@[old]', '@[keep]']}
       words: 'list<string>'
     fields:
       review.peers: ['@[old]', '@[keep]', '@[old]']

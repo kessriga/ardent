@@ -7,10 +7,11 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::ValueType;
 use super::{
-    ActionVerb, AssignmentError, FormatTag, MemberDefinition, NODE, ROOT, TAG, TagDefinitions,
-    builtins,
+    ActionVerb, AssignmentError, FormatTag, MemberDefinition, NODE, PropertyExpression, ROOT, TAG,
+    TagDefinitions, builtins,
 };
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+use crate::outline::{self, Node};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
 
@@ -62,7 +63,7 @@ impl TagDefinitions {
             .owned_empty_tag_fields(owner)
             .is_some_and(|fields| fields.contains(key))
         {
-            return None;
+            return (key == "system.node.label").then(String::new);
         }
         self.local_tag_field(owner, key)
             .or_else(|| self.prototype_value(owner, &[], key))
@@ -86,7 +87,6 @@ impl TagDefinitions {
                 self.edit_action_from(type_tag, tags)
                     .map(|(_, edit)| match edit.action {
                         PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
-                        PrimaryAction::SetContents => "@set-content".into(),
                     })
             }
             "system.root.show-when-empty" => {
@@ -101,6 +101,36 @@ impl TagDefinitions {
                 }
                 definition.kind()?.display(&value)
             }
+        }
+    }
+
+    /// Initial text for an instance label override and the CEL source or condition to recheck on save.
+    /// Call only when neither the instance nor its defaults supplies a literal label.
+    pub fn computed_label_for_edit(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+    ) -> (String, Option<String>) {
+        let mut expression = None;
+        let roots = Some(type_tag)
+            .filter(|id| self.contains_tag(id))
+            .into_iter()
+            .chain(tags.iter().map(String::as_str));
+        let _ = self.visit_prototypes(roots, |id| {
+            if let Some(label) = self
+                .expressions_on(id)
+                .and_then(|rules| rules.get("system.node.label"))
+            {
+                expression = Some(label);
+            }
+        });
+        match expression {
+            Some(PropertyExpression::Template(text)) => (text.clone(), None),
+            Some(PropertyExpression::Formula(text)) => (String::new(), Some(text.clone())),
+            Some(PropertyExpression::ConditionalTemplate { when, template }) => {
+                (template.clone(), Some(when.clone()))
+            }
+            _ => (String::new(), None),
         }
     }
 
@@ -125,9 +155,19 @@ impl TagDefinitions {
                     if let Some(tag) = self.custom.get(owner) {
                         inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
                     }
-                } else if let Some(tag) = self.tag_fields(owner) {
-                    if tag.owned_empty.contains(key) {
+                } else {
+                    if self
+                        .expressions_on(owner)
+                        .is_some_and(|rules| rules.contains_key(key))
+                    {
                         inherited = None;
+                    }
+                    let Some(tag) = self.tag_fields(owner) else {
+                        return;
+                    };
+                    if tag.owned_empty.contains(key) {
+                        inherited =
+                            (key == "system.node.label").then(|| FieldValue::Text(String::new()));
                     } else if let Some(value) = tag.fields.get(key) {
                         inherited = Some(value.value());
                     }
@@ -303,6 +343,19 @@ impl TagDefinitions {
             },
         );
         effective
+    }
+
+    /// Return the span of written syntax. For a type whose empty form has delimiters or a keyword,
+    /// a zero-width scanner range records where the format can insert the missing syntax.
+    pub fn written_range(&self, node: &Node) -> Option<Range<usize>> {
+        node.source_range().filter(|range| {
+            !range.is_empty()
+                || self
+                    .formats
+                    .get(&node.type_tag)
+                    .is_none_or(|tag| tag.empty_spelling.is_none())
+                || outline::parent_path(&node.path).is_none()
+        })
     }
 
     /// Whether this node's own source range contains more than whitespace and its format's empty spelling.

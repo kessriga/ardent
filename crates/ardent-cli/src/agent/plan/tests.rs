@@ -53,7 +53,7 @@ fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
         {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.fn","factorial"]},
         {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#fn factorial/params"},"arguments":["rust.parameter","n","u64"]},
         {"reason":"Return None when multiplication overflows.","verb":"set-property","target":{"step":1},"arguments":["return-type","Option<u64>"]},
-        {"reason":"User request","verb":"set-content","target":{"node_path":"a.rs#fn factorial/body"},"arguments":[body]}
+        {"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#fn factorial/body"},"arguments":["system.node.content",body]}
     ]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let reviewed = plan.review(&project, &mut revisions, &|| true)?;
@@ -78,7 +78,10 @@ fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
         "Return None when multiplication overflows."
     );
     assert_eq!(steps[1].initialized_type.as_deref(), Some("rust.parameter"));
-    assert_eq!(steps[3].arguments, [("argument".into(), body.into())]);
+    assert_eq!(
+        steps[3].arguments,
+        [("system.node.content".into(), body.into())]
+    );
     assert!(
         steps[1]
             .arguments
@@ -483,7 +486,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let original = "a.rs#fn sample/params/old";
     let rename = json!({"reason":"User request","verb":"set-property","target":{"node_path":original},"arguments":["name","fresh"]});
     let body = "\n    fn nested() {}\n";
-    let edit = json!({"reason":"User request","verb":"set-content","target":{"node_path":"a.rs#fn sample/body"},"arguments":[body]});
+    let edit = json!({"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#fn sample/body"},"arguments":["system.node.content",body]});
     let set_type = json!({"reason":"User request","verb":"set-property","target":{"step":1},"arguments":["declared-type","u32"]});
     let function = json!({"node_path":"a.rs#fn sample"});
     let visibility = json!({"reason":"User request","verb":"set-property","target":function,"arguments":["visibility","pub"]});
@@ -504,7 +507,7 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
     let stale = serde_json::from_value::<Plan>(json!({"steps":[rename,rename]}))?;
     assert!(stale.review(&project, &mut reviews(), &|| true).is_err());
     let refused = serde_json::from_value::<Plan>(
-        json!({"steps":[{"reason":"User request","verb":"set-content","target":{"node_path":original},"arguments":["wrong"]}]}),
+        json!({"steps":[{"reason":"User request","verb":"set-property","target":{"node_path":original},"arguments":["system.node.content","wrong"]}]}),
     )?;
     assert!(refused.review(&project, &mut reviews(), &|| true).is_err());
     let mut revisions = reviews();
@@ -542,8 +545,8 @@ fn reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals() -> io::
             project.agent_action_choices(target, &|| true)?.0.revision,
         )]);
         let request = PreviewRequest {
-            verb: ActionVerb::SetContents,
-            arguments: vec![code.into()],
+            verb: ActionVerb::SetProperty,
+            arguments: vec!["system.node.content".into(), code.into()],
             initialization: vec![],
             scope: None,
         };
@@ -552,8 +555,8 @@ fn reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals() -> io::
             ActionPreview::Complete { .. }
         ));
         let plan: Plan = serde_json::from_value(json!({"steps":[{
-            "reason":"Implement the requested body","verb":"set-content",
-            "target":{"node_path":target},"arguments":[code]
+            "reason":"Implement the requested body","verb":"set-property",
+            "target":{"node_path":target},"arguments":["system.node.content",code]
         }]}))?;
         let reviewed = plan.review(&project, &mut revisions, &|| true)?;
         assert_eq!(reviewed.review_steps()[0].arguments[0].1, expected);
@@ -630,7 +633,7 @@ fn replacing_a_type_invalidates_descendant_targets_and_preserves_siblings() -> i
     }
     assert_eq!(review(json!([change_type, rename(sibling)]))?.len(), 2);
     assert_eq!(review(json!([change_type, rename(outer)]))?.len(), 2);
-    let body = json!({"reason":"User request","verb":"set-content", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":[" 1 "]});
+    let body = json!({"reason":"User request","verb":"set-property", "target":{"node_path":"a.rs#fn outer/body"}, "arguments":["system.node.content"," 1 "]});
     for (field, value) in [("visibility", "pub"), ("return-type", "u8")] {
         let signature = json!({"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#fn outer"},"arguments":[field,value]});
         assert_eq!(review(json!([signature, rename(sibling), body]))?.len(), 3);
@@ -659,6 +662,7 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     let plan = super::ReviewedPlan {
         tag_revisions: Default::default(),
         steps: vec![super::ReviewedStep {
+            replaces_body: false,
             target_path: path.into(),
             action: step,
             path: path.into(),
@@ -956,7 +960,7 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     for step in [
         json!({"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
         json!({"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
-        json!({"reason":"User request","verb":"set-content","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":[" 1 "]}),
+        json!({"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":["system.node.content"," 1 "]}),
         json!({"reason":"User request","verb":"delete-node","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":[]}),
     ] {
         let plan = serde_json::from_value::<Plan>(json!({"steps":[step]}))?;

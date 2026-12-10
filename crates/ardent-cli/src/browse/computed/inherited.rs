@@ -1,0 +1,742 @@
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+
+use ardent_core::config::NameTemplate;
+use ardent_core::outline;
+use ardent_core::properties::Property;
+use ardent_core::tags::{PropertyExpression, SOURCE_RANGE, TagDefinitions, ValueType};
+use ardent_format::{CelEngine, Formula, NodeFunctions};
+use ardent_tui::Document;
+
+use super::inputs::{self, DocumentInputs, Projected};
+use super::{DOCUMENT_FUEL, Inputs, Rules};
+use crate::sync::views::{SourceInputs, StoredInputs};
+
+const LABEL: &str = "system.node.label";
+const ITEM_LABEL: &str = "utils.li.item-label";
+
+struct Field {
+    row: usize,
+    name: String,
+    declaration: String,
+    expression: PropertyExpression,
+    scope: Arc<BTreeMap<String, String>>,
+}
+
+#[derive(Default)]
+struct Plan {
+    fields: BTreeMap<usize, Vec<Field>>,
+    positions: BTreeMap<usize, usize>,
+    expressions: BTreeMap<String, usize>,
+}
+
+impl Plan {
+    fn supplied_scalar(&self, doc: &Document, index: usize, row: usize) -> bool {
+        if self
+            .fields
+            .get(&index)
+            .is_some_and(|fields| fields.binary_search_by_key(&row, |field| field.row).is_ok())
+        {
+            return false;
+        }
+        let position = (index, row);
+        let Some(key) = doc.declarations.get(&position) else {
+            return false;
+        };
+        let key = doc.view_declarations.get(key).unwrap_or(key);
+        let field = &doc.properties[&index][row];
+        (!field.value.is_empty() || doc.empty_strings.contains(&position))
+            && doc
+                .property_definitions
+                .get(key)
+                .and_then(|d| d.kind())
+                .and_then(ValueType::item_type)
+                .is_none()
+    }
+
+    fn evaluate(
+        &self,
+        document: &Document,
+        source: Inputs<'_>,
+        programs: &mut Programs,
+        fuel: &mut Fuel,
+    ) -> BTreeMap<usize, Results> {
+        let supplied_scalar = |index, row| self.supplied_scalar(document, index, row);
+        let mut inputs = source.for_outline(&document.outline);
+        if fuel.formulas > 0 {
+            inputs.projected = Some(Projected {
+                definitions: &document.property_definitions,
+                list_positions: &self.positions,
+                rows: &document.properties,
+                declarations: &document.declarations,
+                view_declarations: &document.view_declarations,
+                supplied_scalar: &supplied_scalar,
+            });
+        }
+        // Descendants precede parents so a child fact can include its own computed properties.
+        self.fields
+            .iter()
+            .rev()
+            .map(|(&index, fields)| {
+                let results = evaluate_node(document, index, fields, &mut inputs, programs, fuel);
+                (index, results)
+            })
+            .collect()
+    }
+
+    fn collect(document: &mut Document, source: &SourceInputs) -> Self {
+        let mut plan = Self::default();
+        let mut prototypes = BTreeMap::new();
+        let mut positions = BTreeMap::new();
+        let mut scopes = BTreeMap::new();
+        for (index, node) in document.outline.nodes.iter().enumerate() {
+            let tags = document.tags.get(&index).map_or(&[][..], Vec::as_slice);
+            let (expressions, list_item) =
+                prototypes.entry((&node.type_tag, tags)).or_insert_with(|| {
+                    let definitions = &document.tag_definitions;
+                    (
+                        definitions.presentation_sources(&node.type_tag, tags),
+                        definitions.matches_tag(&node.type_tag, tags, "utils.li"),
+                    )
+                });
+            let sources = match expressions {
+                Ok(value) => value,
+                Err(error) => {
+                    document.diagnostics.push(format!("{}: {error}", node.path));
+                    continue;
+                }
+            };
+            if *list_item {
+                let position = positions
+                    .entry(outline::parent_path(&node.path))
+                    .or_insert(0);
+                *position += 1;
+                plan.positions.insert(index, *position);
+            }
+            for ((_, row), key) in document
+                .declarations
+                .range((index, 0)..=(index, usize::MAX))
+            {
+                let key = document.view_declarations.get(key).unwrap_or(key);
+                if key != LABEL && !sources.contains(key) {
+                    continue;
+                }
+                let Some(field) = document
+                    .properties
+                    .get(&index)
+                    .and_then(|fields| fields.get(*row))
+                else {
+                    continue;
+                };
+                let supplied =
+                    !field.value.is_empty() || document.empty_strings.contains(&(index, *row));
+                let Some((expression, author)) =
+                    sources.for_field(key, supplied.then_some(field.value.as_str()))
+                else {
+                    continue;
+                };
+                // The source reader already evaluated this intrinsic for every node. Reuse its
+                // exact result so one shared property cannot exhaust the document formula budget.
+                if key == SOURCE_RANGE
+                    && matches!(&expression, PropertyExpression::Formula(text) if text == "sourceRange(node)")
+                {
+                    let span = inputs::source_range(source, index).unwrap_or_default();
+                    if span != field.value
+                        && let Some(field) = Arc::make_mut(&mut document.properties)
+                            .get_mut(&index)
+                            .and_then(|rows| rows.get_mut(*row))
+                    {
+                        span.clone_into(&mut field.value);
+                    }
+                    document.empty_strings.remove(&(index, *row));
+                    document.expressions.insert((index, *row), expression);
+                    continue;
+                }
+                match &expression {
+                    PropertyExpression::Formula(text) => {
+                        *plan.expressions.entry(text.clone()).or_default() += 1;
+                    }
+                    PropertyExpression::ConditionalTemplate { when, .. } => {
+                        *plan.expressions.entry(predicate_program(when)).or_default() += 1;
+                    }
+                    PropertyExpression::Template(_) => {}
+                }
+                let owner = author.unwrap_or(&node.type_tag);
+                let scope = scopes
+                    .entry(owner.to_owned())
+                    .or_insert_with(|| Arc::new(scope_keys(&document.tag_definitions, owner)));
+                plan.fields.entry(index).or_default().push(Field {
+                    scope: Arc::clone(scope),
+                    row: *row,
+                    name: field.name.clone(),
+                    declaration: key.clone(),
+                    expression,
+                });
+            }
+        }
+        plan
+    }
+}
+
+fn scope_keys(definitions: &TagDefinitions, owner: &str) -> BTreeMap<String, String> {
+    let keys = definitions.property_keys(owner, &[]).unwrap_or_default();
+    let mut members: BTreeMap<String, String> = BTreeMap::new();
+    for key in keys {
+        if let Some((_, short)) = key.rsplit_once('.') {
+            members
+                .entry(short.to_owned())
+                .and_modify(|id| id.clear())
+                .or_insert(key);
+        }
+    }
+    for key in definitions.declared_property_keys(owner) {
+        if let Some((_, short)) = key.rsplit_once('.') {
+            members.insert(short.to_owned(), key);
+        }
+    }
+    members
+        .entry("content".into())
+        .or_insert_with(|| "system.node.content".into());
+    members.insert("name".into(), "system.root.name".into());
+    members
+}
+
+fn bound<'a>(scope: &'a BTreeMap<String, String>, name: &'a str) -> &'a str {
+    scope.get(name).map_or(name, String::as_str)
+}
+
+impl Rules {
+    pub(in crate::browse) fn present_tags(
+        &mut self,
+        document: &mut Document,
+        source: &SourceInputs,
+        stored: &StoredInputs,
+        source_error: Option<&str>,
+        functions: Option<Arc<NodeFunctions>>,
+    ) {
+        let plan = Plan::collect(document, source);
+        let signatures = functions
+            .as_ref()
+            .map(|f| f.signatures())
+            .unwrap_or_default();
+        if self.signatures != signatures {
+            self.programs.clear();
+            self.signatures = signatures;
+        }
+        let mut fuel = self.prepare_tag_formulas(&plan);
+        fuel.functions = functions;
+        let inputs = Inputs {
+            properties: source,
+            resolved: None,
+            stored,
+            source_error,
+        };
+        let mut outputs = plan.evaluate(document, inputs, &mut self.programs, &mut fuel);
+        for (index, fields) in plan.fields {
+            if let Some(results) = outputs.remove(&index) {
+                publish(document, index, fields, results);
+            }
+        }
+    }
+
+    fn prepare_tag_formulas(&mut self, plan: &Plan) -> Fuel {
+        self.programs
+            .retain(|text, _| plan.expressions.contains_key(text));
+        let mut fuel = Fuel {
+            functions: None,
+            remaining: DOCUMENT_FUEL,
+            formulas: 0,
+            properties: Some(BTreeSet::new()),
+        };
+        for (text, uses) in &plan.expressions {
+            let program = self.programs.entry(text.clone()).or_insert_with(|| {
+                let engine = self.engine.get_or_insert_with(|| {
+                    CelEngine::new(self.cache_dir.as_deref()).map_err(|e| e.to_string())
+                });
+                engine.as_ref().map_err(Clone::clone).and_then(|engine| {
+                    engine
+                        .compile_with_functions(text, &self.signatures)
+                        .map_err(|e| e.to_string())
+                })
+            });
+            if let Ok(program) = program {
+                fuel.formulas += uses;
+                let inputs = program.inputs();
+                for scope in [&inputs.node, &inputs.children, &inputs.descendants]
+                    .into_iter()
+                    .flatten()
+                {
+                    match &scope.properties {
+                        Some(names) => {
+                            if let Some(properties) = &mut fuel.properties {
+                                properties.extend(names.iter().cloned());
+                            }
+                        }
+                        None => fuel.properties = None,
+                    }
+                }
+            }
+        }
+        fuel
+    }
+}
+
+type Results = BTreeMap<usize, Result<String, String>>;
+type Programs = BTreeMap<String, Result<Formula, String>>;
+
+// The guest returns all scalars as text. CEL's conditional requires a Boolean
+// before the guest converts its result, so the string "true" cannot pass a guard.
+fn predicate_program(when: &str) -> String {
+    format!("({when}\n) ? true : false")
+}
+
+enum Expression<'a> {
+    Template {
+        template: Result<NameTemplate, String>,
+        predicate: Option<String>,
+    },
+    Formula(&'a str),
+}
+
+impl<'a> Expression<'a> {
+    fn new(field: &'a Field) -> Self {
+        match &field.expression {
+            PropertyExpression::Template(text) => Self::Template {
+                template: NameTemplate::parse(text).map_err(|e| e.to_string()),
+                predicate: None,
+            },
+            PropertyExpression::ConditionalTemplate { when, template } => Self::Template {
+                template: NameTemplate::parse(template).map_err(|e| e.to_string()),
+                predicate: Some(predicate_program(when)),
+            },
+            PropertyExpression::Formula(text) => Self::Formula(text),
+        }
+    }
+
+    fn program(&self) -> Option<&str> {
+        match self {
+            Self::Template { predicate, .. } => predicate.as_deref(),
+            Self::Formula(text) => Some(text),
+        }
+    }
+
+    fn reads_dynamic_properties(&self, programs: &Programs) -> bool {
+        self.program()
+            .and_then(|text| programs.get(text)?.as_ref().ok())
+            .and_then(|p| p.inputs().node.as_ref())
+            .is_some_and(|node| node.properties.is_none())
+    }
+
+    fn dependencies(
+        &self,
+        programs: &Programs,
+        names: &BTreeMap<&str, usize>,
+        scope: &BTreeMap<String, String>,
+    ) -> Vec<usize> {
+        if let Some(text) = self.program() {
+            return programs
+                .get(text)
+                .and_then(|p| p.as_ref().ok())
+                .and_then(|p| p.inputs().node.as_ref()?.properties.as_deref())
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|key| names.get(bound(scope, key)).copied())
+                .collect();
+        }
+        if let Self::Template {
+            template: Ok(template),
+            ..
+        } = self
+        {
+            return template
+                .references()
+                .filter_map(|key| names.get(bound(scope, key)).copied())
+                .collect();
+        }
+        Vec::new()
+    }
+}
+
+/// Resolve independent fields even if a separate dependency chain contains a cycle.
+fn dependency_order(prerequisites: &[Vec<usize>], dynamic: &BTreeSet<usize>) -> Vec<usize> {
+    let mut users = vec![Vec::new(); prerequisites.len()];
+    let mut counts = Vec::with_capacity(prerequisites.len());
+    let mut ready = [VecDeque::new(), VecDeque::new()];
+    for (i, dependencies) in prerequisites.iter().enumerate() {
+        counts.push(dependencies.len());
+        if dependencies.is_empty() {
+            ready[usize::from(dynamic.contains(&i))].push_back(i);
+        }
+        for &prerequisite in dependencies {
+            users[prerequisite].push(i);
+        }
+    }
+    let mut ordered = Vec::with_capacity(counts.len());
+    while let Some(i) = ready[0].pop_front().or_else(|| ready[1].pop_front()) {
+        ordered.push(i);
+        for &user in &users[i] {
+            counts[user] -= 1;
+            if counts[user] == 0 {
+                ready[usize::from(dynamic.contains(&user))].push_back(user);
+            }
+        }
+    }
+    ordered
+}
+
+struct NodeValues<'a> {
+    ordinary: &'a str,
+    values: BTreeMap<&'a str, Cow<'a, str>>,
+}
+
+impl<'a> NodeValues<'a> {
+    fn gather(
+        doc: &'a Document,
+        index: usize,
+        by_name: &BTreeMap<&str, usize>,
+        legacy_text: Option<&'a str>,
+    ) -> Self {
+        let node = &doc.outline.nodes[index];
+        let mut values = BTreeMap::new();
+        let rows = &doc.properties[&index];
+        for (row, value) in rows.iter().enumerate() {
+            if by_name.contains_key(value.name.as_str())
+                || (value.value.is_empty() && !doc.empty_strings.contains(&(index, row)))
+            {
+                continue;
+            }
+            if let Some(key) = doc.declarations.get(&(index, row)) {
+                let key = doc.view_declarations.get(key).unwrap_or(key);
+                values.insert(key.as_str(), Cow::Borrowed(value.value.as_str()));
+            }
+            values.insert(value.name.as_str(), Cow::Borrowed(value.value.as_str()));
+        }
+        values
+            .entry("system.root.name")
+            .or_insert(Cow::Borrowed(node.name()));
+        if let Some(text) = legacy_text {
+            values.entry("text").or_insert(Cow::Borrowed(text));
+        }
+        Self {
+            ordinary: &node.label,
+            values,
+        }
+    }
+
+    fn template(
+        &self,
+        parsed: &Result<NameTemplate, String>,
+        scope: &BTreeMap<String, String>,
+    ) -> Result<String, String> {
+        let template = parsed.as_ref().map_err(Clone::clone)?;
+        template
+            .render_with(self.ordinary, |key| {
+                self.values.get(bound(scope, key)).map(Cow::as_ref)
+            })
+            .map_err(|error| error.to_string())
+    }
+}
+
+struct Fuel {
+    functions: Option<Arc<NodeFunctions>>,
+    remaining: u64,
+    formulas: usize,
+    properties: Option<BTreeSet<String>>,
+}
+
+impl Fuel {
+    fn evaluate(
+        &mut self,
+        formula: &mut Result<Formula, String>,
+        inputs: &DocumentInputs<'_>,
+        index: usize,
+        kind: ValueType,
+    ) -> Result<String, String> {
+        let formula = formula.as_mut().map_err(|e| e.clone())?;
+        let allowance = self.remaining / self.formulas.max(1) as u64;
+        self.formulas = self.formulas.saturating_sub(1);
+        let mut remaining = allowance;
+        let encoded = inputs.encode(index, formula.inputs(), inputs::byte_limit(remaining));
+        let result = encoded.read(&mut remaining).and_then(|json| {
+            formula
+                .evaluate_with_functions(json, &mut remaining, self.functions.clone(), kind)
+                .map_err(|e| e.to_string())
+        });
+        self.remaining -= allowance - remaining;
+        result
+    }
+}
+
+fn evaluate_node(
+    doc: &Document,
+    index: usize,
+    fields: &[Field],
+    inputs: &mut DocumentInputs<'_>,
+    programs: &mut Programs,
+    fuel: &mut Fuel,
+) -> Results {
+    let node = &doc.outline.nodes[index];
+    let by_name: BTreeMap<_, _> = fields
+        .iter()
+        .enumerate()
+        .flat_map(|(i, f)| [(f.name.as_str(), i), (f.declaration.as_str(), i)])
+        .collect();
+    let mut values = NodeValues::gather(
+        doc,
+        index,
+        &by_name,
+        inputs.source.properties.legacy_text(index, &node.type_tag),
+    );
+    let mut expressions: Vec<_> = fields.iter().map(Expression::new).collect();
+    let mut dependencies: Vec<_> = expressions
+        .iter()
+        .zip(fields)
+        .map(|(e, f)| e.dependencies(programs, &by_name, &f.scope))
+        .collect();
+    let dynamic: BTreeSet<_> = expressions
+        .iter()
+        .enumerate()
+        .filter_map(|(i, e)| e.reads_dynamic_properties(programs).then_some(i))
+        .collect();
+    let ordered = dependency_order(&dependencies, &dynamic);
+    let mut ready = VecDeque::from(ordered);
+    let mut waiting = vec![Vec::new(); fields.len()];
+    let mut results = Results::new();
+    while let Some(i) = ready.pop_front() {
+        if let Some(&prerequisite) = dependencies[i]
+            .iter()
+            .find(|&&j| !results.contains_key(&fields[j].row))
+        {
+            waiting[prerequisite].push(i);
+            continue;
+        }
+        let field = &fields[i];
+        inputs.scope = Some(Arc::clone(&field.scope));
+        let expression = &mut expressions[i];
+        let kind = doc
+            .property_definitions
+            .get(&field.declaration)
+            .and_then(|d| d.kind());
+        let result_kind = if matches!(expression, Expression::Formula(_)) {
+            kind.unwrap_or(ValueType::String)
+        } else {
+            ValueType::Boolean
+        };
+        let evaluated = expression.program().map(|text| {
+            programs
+                .get_mut(text)
+                .ok_or_else(|| "missing compiled formula".to_owned())
+                .and_then(|formula| fuel.evaluate(formula, inputs, index, result_kind))
+        });
+        // The guest preserves CEL's NoSuchKey diagnostic. Only wait for keys that this
+        // node actually computes, then pay for a fresh evaluation with the updated value.
+        if dynamic.contains(&i)
+            && let Some(Err(error)) = &evaluated
+            && let Some(prerequisite) = error
+                .strip_prefix("No such key: ")
+                .and_then(|key| by_name.get(bound(&field.scope, key)))
+            && !results.contains_key(&fields[*prerequisite].row)
+        {
+            fuel.formulas += 1;
+            waiting[*prerequisite].push(i);
+            continue;
+        }
+        if let Expression::Template { predicate, .. } = expression
+            && matches!(&evaluated, Some(Ok(value)) if value == "true")
+        {
+            // Only an active template depends on its interpolated properties.
+            *predicate = None;
+            dependencies[i] = expression.dependencies(programs, &by_name, &field.scope);
+            ready.push_front(i);
+            continue;
+        }
+        let result = match (expression, evaluated) {
+            (_, Some(Err(error))) => Err(error),
+            (Expression::Formula(_), Some(value)) => value,
+            (Expression::Template { .. }, Some(Ok(value))) if value == "false" => Ok(String::new()),
+            (Expression::Template { template, .. }, None) => {
+                values.template(template, &field.scope)
+            }
+            _ => Err("expected a Boolean template predicate".to_owned()),
+        };
+        let result = result.and_then(|value| validate_result(doc, field, value));
+        if let Ok(value) = &result
+            && !(kind == Some(ValueType::Range) && value.is_empty())
+        {
+            values
+                .values
+                .insert(&field.declaration, Cow::Owned(value.clone()));
+            if field.name != field.declaration {
+                values.values.insert(&field.name, Cow::Owned(value.clone()));
+            }
+            if fuel.formulas > 0
+                && fuel.properties.as_ref().is_none_or(|keys| {
+                    keys.contains(&field.name)
+                        || keys.contains(&field.declaration)
+                        || field
+                            .declaration
+                            .rsplit_once('.')
+                            .is_some_and(|(_, short)| keys.contains(short))
+                })
+            {
+                inputs
+                    .resolved
+                    .to_mut()
+                    .entry(index)
+                    .or_default()
+                    .push(Property {
+                        name: field.declaration.clone(),
+                        value: value.clone(),
+                        inline: false,
+                    });
+            }
+        }
+        results.insert(field.row, result);
+        ready.extend(waiting[i].drain(..));
+    }
+    for field in fields {
+        results
+            .entry(field.row)
+            .or_insert_with(|| Err("cyclic property reference".to_owned()));
+    }
+    results
+}
+
+fn validate_result(doc: &Document, field: &Field, value: String) -> Result<String, String> {
+    let definition = doc
+        .property_definitions
+        .get(&field.declaration)
+        .ok_or_else(|| format!("missing property declaration {}", field.declaration))?;
+    let Some(kind) = definition.kind().filter(|kind| kind.item_type().is_none()) else {
+        return Err(format!(
+            "unsupported computed result type {}",
+            definition.value_type
+        ));
+    };
+    if definition.value_type.target_tag().is_some() {
+        return Err(
+            "computed references with a target-tag constraint require target resolution".to_owned(),
+        );
+    }
+    if definition.parse(&value).is_some()
+        || (kind == ValueType::Range && !definition.required && value.is_empty())
+    {
+        Ok(value)
+    } else if definition.required && value.is_empty() {
+        Err("a value is required".to_owned())
+    } else if definition.allowed_values.is_some() && kind.parse(&value).is_some() {
+        Err("result is outside the declaration's allowed values".to_owned())
+    } else {
+        Err(format!("result does not satisfy {kind}"))
+    }
+}
+
+fn publish(doc: &mut Document, index: usize, fields: Vec<Field>, mut results: Results) {
+    let Some(rows) = Arc::make_mut(&mut doc.properties).get_mut(&index) else {
+        return;
+    };
+    let mut label = None;
+    let mut item_label = None;
+    for field in fields {
+        let Some(result) = results.remove(&field.row) else {
+            continue;
+        };
+        doc.expressions.insert((index, field.row), field.expression);
+        let row = &mut rows[field.row];
+        if field.declaration == LABEL {
+            label = Some(result.as_ref().ok().cloned());
+        } else if field.declaration == ITEM_LABEL {
+            item_label = result.as_ref().ok().cloned();
+        }
+        doc.empty_strings.remove(&(index, field.row));
+        row.value = match result {
+            Ok(value) => {
+                if value.is_empty()
+                    && !doc
+                        .property_definitions
+                        .get(&field.declaration)
+                        .is_some_and(|d| d.kind() == Some(ValueType::Range))
+                {
+                    doc.empty_strings.insert((index, field.row));
+                }
+                value
+            }
+            Err(error) => {
+                doc.diagnostics.push(format!(
+                    "{}: {}: {error}",
+                    doc.outline.nodes[index].path, field.declaration
+                ));
+                format!("<error: {error}>")
+            }
+        };
+    }
+    if let Some(name) = label
+        .and_then(|value| value.or(item_label))
+        .filter(|name| !name.is_empty())
+    {
+        doc.names.insert(index, name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::outline::{Outline, ScannedNode};
+
+    #[test]
+    fn a_costly_tag_formula_leaves_fuel_for_other_nodes_and_the_next_refresh()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let heading = |label| ScannedNode {
+            kind: "heading".into(),
+            declared_name: false,
+            label,
+            range: 0..0,
+            label_ranges: vec![],
+            children: vec![],
+        };
+        let outline = Outline::build(
+            "test",
+            "file",
+            b"",
+            &[heading("x".repeat(40_000)), heading("small".into())],
+        );
+        let source = SourceInputs::default();
+        let stored = StoredInputs::default();
+        let inputs = Inputs {
+            properties: &source,
+            resolved: None,
+            source_error: None,
+            stored: &stored,
+        }
+        .for_outline(&outline);
+        let mut rules = Rules::default();
+        let plan = Plan {
+            expressions: [("node.label".into(), 2)].into(),
+            ..Plan::default()
+        };
+        let mut limited = rules.prepare_tag_formulas(&plan);
+        limited.remaining = 500_000;
+        let formula = rules
+            .programs
+            .get_mut("node.label")
+            .expect("compiled label");
+        assert!(
+            limited
+                .evaluate(formula, &inputs, 1, ValueType::String)
+                .is_err_and(|e| e.contains("limit"))
+        );
+        assert_eq!(
+            limited.evaluate(formula, &inputs, 2, ValueType::String)?,
+            "small"
+        );
+
+        let mut fresh = rules.prepare_tag_formulas(&plan);
+        let formula = rules.programs.get_mut("node.label").expect("cached label");
+        assert_eq!(
+            fresh.evaluate(formula, &inputs, 1, ValueType::String)?,
+            outline.nodes[1].label
+        );
+        Ok(())
+    }
+}
