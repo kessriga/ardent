@@ -1165,7 +1165,7 @@ fn assigned_tag_children_follow_the_node_that_carries_the_tag() -> io::Result<()
 }
 
 #[test]
-fn the_node_owns_its_local_fields_and_computed_overrides() -> io::Result<()> {
+fn the_node_owns_its_local_fields() -> io::Result<()> {
     let mut doc = function_document(false);
     let properties = Arc::make_mut(&mut doc.properties)
         .get_mut(&1)
@@ -1175,7 +1175,7 @@ fn the_node_owns_its_local_fields_and_computed_overrides() -> io::Result<()> {
     properties.push(property("deadline", "Friday".into()));
     doc.declarations.insert(
         (1, index + 1),
-        format!("@node/{}.@computed.deadline", doc.outline.nodes[1].path),
+        format!("@node/{}.deadline", doc.outline.nodes[1].path),
     );
     let mut page = Page::new(doc)?;
     page.tree.navigate(Action::Next);
@@ -1202,7 +1202,7 @@ fn the_node_owns_its_local_fields_and_computed_overrides() -> io::Result<()> {
 }
 
 #[test]
-fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -> io::Result<()> {
+fn a_node_named_like_a_view_section_folds_independently_after_a_rename() -> io::Result<()> {
     let node = |label: &str| -> io::Result<Page> {
         let mut doc = function_document(false);
         doc.outline.nodes[1].label = label.into();
@@ -1210,7 +1210,7 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
             .get_mut(&1)
             .expect("function");
         for (key, name, value) in [
-            ("@computed.deadline", "deadline", "Friday"),
+            ("@view.rust.schedule.deadline", "deadline", "Friday"),
             ("@node/sample.rs#outer.memo", "memo", "a local value"),
         ] {
             doc.declarations.insert((1, fields.len()), key.into());
@@ -1220,7 +1220,7 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
         page.tree.navigate(Action::Next);
         Ok(page)
     };
-    let mut before = node("Computed")?;
+    let mut before = node("View schedule")?;
     before.show_properties();
     focus(&mut before, &["@node/sample.rs#outer.memo"]);
     before.navigate_property(Action::ToggleGroup);
@@ -1240,7 +1240,7 @@ fn a_node_named_computed_folds_independently_and_keeps_its_heading_on_rename() -
         assert!(visible.iter().any(|r| r.property.value == "Friday"));
         assert!(!visible.iter().any(|r| r.property.value == "a local value"));
     };
-    assert_folded(&before, "Computed");
+    assert_folded(&before, "View schedule");
     let mut renamed = node("Renamed")?;
     renamed.restore_cursor(&mut before);
     assert_folded(&renamed, "Renamed");
@@ -1395,7 +1395,7 @@ fn shared_values_follow_the_first_direct_route_and_keep_their_edit_target_across
             ("rust.fn.modifier.visibility", "visibility", "pub"),
             ("issue.priority", "issue.priority", "3"),
             ("review.priority", "review.priority", "1"),
-            ("@computed.deadline", "deadline", "Friday"),
+            ("@view.rust.schedule.deadline", "deadline", "Friday"),
         ] {
             let at = (1, properties.len());
             properties.push(property(name, value.into()));

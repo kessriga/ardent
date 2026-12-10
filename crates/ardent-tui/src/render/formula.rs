@@ -127,6 +127,7 @@ fn visible_lines(draft: &Draft, area: Rect) -> Vec<Line<'static>> {
 
 #[cfg(test)]
 mod tests {
+    use ardent_core::actions::ArgumentEditor;
     use ardent_core::properties::EditKind;
     use std::io;
 
@@ -140,12 +141,15 @@ mod tests {
     use crate::{Browser, Focus};
 
     #[test]
-    fn formula_footer_shows_the_active_vim_mode_before_the_shortcuts() {
+    fn multiline_footer_shows_the_active_vim_mode_before_the_shortcuts() {
         use KeyCode::{Char, Down, Esc};
         let load = |_: &str| {
             let mut doc = editing_document("0")?;
             let target = doc.edits.get_mut(&(1, 2)).expect("writable row");
-            target.kind = EditKind::Formula;
+            target.kind = EditKind::Source {
+                revision: doc.action_revision.clone(),
+                editor: ArgumentEditor::Multiline,
+            };
             target.original = "1 +\r\n  2".into();
             Ok(doc)
         };
@@ -180,7 +184,7 @@ mod tests {
                     browser
                         .property_cursor()
                         .and_then(|c| c.draft.as_ref())
-                        .expect("formula draft")
+                        .expect("multiline draft")
                         .text
                         .contains('?')
                 );
@@ -202,7 +206,7 @@ mod tests {
             let draft = browser
                 .property_cursor()
                 .and_then(|c| c.draft.as_ref())
-                .expect("active formula");
+                .expect("active draft");
             assert_eq!(
                 draft.text,
                 if preset == PropertyEditor::Standard {
@@ -217,14 +221,17 @@ mod tests {
     }
 
     #[test]
-    fn formula_draft_wraps_and_keeps_focus_until_saved_or_cancelled()
+    fn multiline_draft_wraps_and_keeps_focus_until_saved_or_cancelled()
     -> Result<(), Box<dyn std::error::Error>> {
         use KeyCode::{BackTab, Char, Down, End, Enter, Esc, Home, Left};
         let expression = format!("{}last", "x + ".repeat(80));
         let load = |_: &str| {
             let mut doc = editing_document("0")?;
             let target = doc.edits.get_mut(&(1, 2)).expect("writable row");
-            target.kind = EditKind::Formula;
+            target.kind = EditKind::Source {
+                revision: doc.action_revision.clone(),
+                editor: ArgumentEditor::Multiline,
+            };
             target.row_name = "count".into();
             target.original = expression.clone();
             Ok(doc)

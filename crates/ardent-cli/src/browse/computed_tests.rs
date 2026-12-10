@@ -1,3 +1,4 @@
+mod check_counter;
 mod tag_labels;
 mod yaml_example;
 
@@ -8,6 +9,7 @@ use std::path::Path;
 use ardent_core::config::Config;
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Stamp, Structure};
+use ardent_core::tags::ValueType;
 use ardent_format::{FormatPlugin, InstalledPackages};
 use ardent_tui::Document;
 
@@ -33,21 +35,6 @@ const SOURCE: &str = "\
 # Other
 - [x] Outside
 ";
-
-fn readme_rules() -> Result<Config, Box<dyn Error>> {
-    let yaml = include_str!("../../../../README.md")
-        .split("```yaml\n")
-        .skip(1)
-        .filter_map(|block| block.split_once("\n```").map(|(yaml, _)| yaml))
-        .find(|yaml| yaml.lines().any(|line| line == "computed:"))
-        .ok_or("README is missing the computed rules example")?;
-    let config = if yaml.lines().any(|line| line.starts_with("schema:")) {
-        yaml.to_owned()
-    } else {
-        format!("schema: 1\n{yaml}")
-    };
-    Ok(Config::browse_settings(&config)?)
-}
 
 fn install(dir: &Path, name: &str, component: &str) -> TestResult {
     let package = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -91,6 +78,24 @@ fn named_headings(document: &Document) -> Vec<usize> {
         .collect()
 }
 
+const PROGRESS: &str = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  progress:
+    properties:
+      checked-count: integer
+      task-count: integer
+      unfinished-with-deadline: integer
+    computed:
+      progress.checked-count: {formula: 'descendants.filter(n, n.in_section && has(n.properties.checked) && n.properties.checked == "true").size()'}
+      progress.task-count: {formula: 'descendants.filter(n, n.in_section && has(n.properties.checked)).size()'}
+      progress.unfinished-with-deadline:
+        formula: >-
+          descendants.filter(n, n.in_section && has(n.properties.checked) && n.properties.checked == "false" &&
+            "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()
+      system.node.label: {template: '$label [${checked-count}/${task-count}]'}
+"#;
+
 fn check_heading(document: &Document, label: &str, checked: usize, total: usize, deadlines: usize) {
     assert!(
         document.diagnostics.is_empty(),
@@ -102,112 +107,59 @@ fn check_heading(document: &Document, label: &str, checked: usize, total: usize,
         .nodes
         .iter()
         .position(|n| n.kind == "heading" && n.label == label)
-        .expect("heading in test source");
+        .expect("heading");
     assert_eq!(
         document.names[&index],
         format!("{label} [{checked}/{total}]")
     );
-    let properties = &document.properties[&index];
     for (name, value) in [
-        ("root.name", label),
-        ("@computed.name", document.names[&index].as_str()),
+        ("checked-count", checked),
+        ("task-count", total),
+        ("unfinished-with-deadline", deadlines),
     ] {
-        assert!(
-            properties
-                .iter()
-                .any(|p| p.name == name && p.value == value),
-            "{name}"
-        );
-    }
-    for (name, value) in [
-        ("checked_count", checked),
-        ("task_count", total),
-        ("unfinished_with_deadline", deadlines),
-    ] {
-        let position = properties
+        let row = document.properties[&index]
             .iter()
             .position(|p| p.name == name)
-            .expect("documented computed property");
-        assert_eq!(properties[position].value, value.to_string());
-        let (_, definition) = document
-            .property_definition(index, position)
-            .expect("declaration");
-        assert_eq!(definition.value_type, "Dyn");
-        assert!(properties[position].inline);
+            .expect("computed property");
+        assert_eq!(document.properties[&index][row].value, value.to_string());
         assert_eq!(
-            document.edits[&(index, position)].kind,
-            ardent_core::properties::EditKind::Formula
+            document
+                .property_definition(index, row)
+                .expect("declared property")
+                .1
+                .kind(),
+            Some(ValueType::Integer)
         );
+        assert!(!document.edits.contains_key(&(index, row)));
     }
 }
 
 #[test]
-fn reopening_a_definition_reads_the_latest_save_without_a_watcher_update() -> TestResult {
+fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
     let project = tempfile::tempdir()?;
     let root = project.path();
     let dir = root.join(ARDENT_DIR);
     install(&dir, "markdown", "format.wasm")?;
     let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
     scan(root, FILE, &mut markdown, SOURCE)?;
+    fs::write(dir.join("config.yaml"), PROGRESS)?;
+    let outline = markdown.outline(FILE, SOURCE.as_bytes())?;
+    let heading = outline
+        .nodes
+        .iter()
+        .find(|node| node.path == HEADING)
+        .ok_or("heading")?;
+    let assignment = format!(
+        "schema: 1\nentries:\n  - anchor: {{path: '{HEADING}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [progress]}}\n",
+        heading.fingerprint
+    );
+    layout::write_atomic(&dir, "views/notes.md/@tags.yaml", assignment.as_bytes())?;
     let mut plugins = DocumentPlugins::new(vec![markdown]);
-
-    for formula in ["21", "4", "6"] {
-        fs::write(
-            dir.join("config.yaml"),
-            format!(
-                "schema: 1\ncomputed:\n  markdown:\n    '{HEADING}':\n      properties: {{count: '{formula}'}}\n      name: '$label [$count]'\n"
-            ),
-        )?;
-        let reopened = open_document(root, FILE, &mut plugins, |_| {})?;
-        assert_eq!(
-            reopened.names[&1],
-            format!("Installation steps [{formula}]")
-        );
-        let count = reopened
-            .edits
-            .values()
-            .find(|row| row.field == "count")
-            .ok_or("missing count definition")?;
-        assert_eq!(count.original, formula);
-    }
-    Ok(())
-}
-
-#[test]
-fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
-    let project = tempfile::tempdir()?;
-    let root = project.path();
-    let dir = root.join(ARDENT_DIR);
-    install(&dir, "markdown", "format.wasm")?;
-    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
-    scan(root, FILE, &mut markdown, SOURCE)?;
-    let mut plugins = DocumentPlugins::new(vec![markdown]);
-    plugins
-        .computed
-        .configure(readme_rules()?.computed.unwrap_or_default(), None);
-    let open = |plugins: &mut DocumentPlugins| load(root, FILE, plugins, |_| {});
-
+    let open = |plugins: &mut DocumentPlugins| open_document(root, FILE, plugins, |_| {});
     let document = open(&mut plugins)?;
     check_heading(&document, "Installation steps", 2, 3, 0);
     assert_eq!(named_headings(&document), [1]);
 
-    let configured = readme_rules()?.computed.ok_or("missing README rules")?;
-    let mut more = configured.clone();
-    let nodes = more
-        .get_mut("markdown")
-        .ok_or("missing Markdown definitions")?;
-    let rule = nodes
-        .get(HEADING)
-        .ok_or("missing heading definition")?
-        .clone();
-    nodes.insert(format!("{HEADING}/Verify"), rule.clone());
-    nodes.insert("notes.md#Empty".into(), rule);
-    plugins.computed.configure(more, None);
-    let selected = open(&mut plugins)?;
-    check_heading(&selected, "Installation steps", 2, 3, 0);
-    check_heading(&selected, "Verify", 1, 2, 0);
-    check_heading(&selected, "Empty", 0, 0, 0);
-    plugins.computed.configure(configured, None);
     let pending = document
         .outline
         .nodes
@@ -313,25 +265,17 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     layout::write_atomic(&dir, probe_file, b"schema: [broken")?;
     check_heading(&open(&mut plugins)?, "Installation steps", 2, 3, 1);
 
-    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
-    let heading_rule = rules
-        .get_mut("markdown")
-        .and_then(|kinds| kinds.get_mut(HEADING))
-        .ok_or("missing heading rule")?;
-    heading_rule.properties.insert(
-        "all_views".into(),
-        "size(node.views) + descendants.size()".into(),
+    let extended = PROGRESS.replace(
+        "    computed:",
+        "      all-views: integer\n      lookup: boolean\n    computed:\n      progress.all-views: {formula: 'size(node.views) + descendants.size()'}\n      progress.lookup: {formula: 'node.label in node.views'}",
     );
-    heading_rule
-        .properties
-        .insert("lookup".into(), "node.label in node.views".into());
-    plugins.computed.configure(rules, None);
+    fs::write(dir.join("config.yaml"), extended)?;
     let broken = open(&mut plugins)?;
     assert!(
         broken
             .diagnostics
             .iter()
-            .any(|e| e.contains("all_views:") && e.contains("test-view"))
+            .any(|e| e.contains("all-views:") && e.contains("test-view"))
     );
     assert!(
         broken
@@ -347,11 +291,9 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     layout::write_atomic(&dir, probe_file, bad_entry.as_bytes())?;
     let scoped = open(&mut plugins)?;
     assert!(scoped.diagnostics.is_empty(), "{:?}", scoped.diagnostics);
-    assert!(scoped.properties[&1].iter().any(|p| p.name == "all_views"));
+    assert!(scoped.properties[&1].iter().any(|p| p.name == "all-views"));
     layout::write_atomic(&dir, probe_file, b"schema: 1\nentries: []\n")?;
-    plugins
-        .computed
-        .configure(readme_rules()?.computed.unwrap_or_default(), None);
+    fs::write(dir.join("config.yaml"), PROGRESS)?;
 
     layout::write_atomic(
         &dir,
@@ -363,18 +305,18 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
     assert!(
         heading
             .iter()
-            .any(|p| p.name == "checked_count" && p.value == "2")
+            .any(|p| p.name == "checked-count" && p.value == "2")
     );
     assert!(
         heading
             .iter()
-            .any(|p| p.name == "unfinished_with_deadline" && p.value == "<error>")
+            .any(|p| p.name == "unfinished-with-deadline" && p.value.starts_with("<error:"))
     );
     assert!(
         incomplete
             .diagnostics
             .iter()
-            .any(|s| s.contains("unfinished_with_deadline") && s.contains("unavailable"))
+            .any(|s| s.contains("unfinished-with-deadline") && s.contains("unavailable"))
     );
     layout::write_atomic(&dir, "views/notes.md/markdown-task.yaml", stored.as_bytes())?;
 
@@ -390,26 +332,63 @@ fn documented_heading_progress_follows_source_and_stored_edits() -> TestResult {
         checked.bytes[checked.outline.nodes[1].range.clone()]
             .starts_with(b"# Installation steps\n")
     );
-    let mut rules = readme_rules()?.computed.ok_or("missing README rules")?;
-    rules
-        .get_mut("markdown")
-        .and_then(|kinds| kinds.get_mut(HEADING))
-        .ok_or("missing heading rule")?
-        .properties
-        .insert("checked_count".into(), "9".into());
-    plugins.computed.configure(rules, None);
+    let edited = PROGRESS.replace("descendants.filter(n, n.in_section && has(n.properties.checked) && n.properties.checked == \"true\").size()", "9");
+    fs::write(dir.join("config.yaml"), edited)?;
     assert_eq!(open(&mut plugins)?.names[&1], "Installation steps [9/3]");
-    plugins.computed.configure(Default::default(), None);
-    let removed = open(&mut plugins)?;
-    assert!(named_headings(&removed).is_empty());
-    assert!(
-        removed
-            .properties
-            .values()
-            .flatten()
-            .all(|p| p.name != "checked_count")
-    );
+    layout::write_atomic(
+        &dir,
+        "views/notes.md/@tags.yaml",
+        b"schema: 1\nentries: []\n",
+    )?;
+    assert!(named_headings(&open(&mut plugins)?).is_empty());
     assert_eq!(fs::read_to_string(root.join(FILE))?, updated);
+    Ok(())
+}
+
+#[test]
+fn paragraph_tag_formulas_and_templates_read_source_content() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let mut format = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    scan(root, FILE, &mut format, "Hello\n")?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  echo:
+    properties: {same: boolean}
+    computed:
+      echo.same: {formula: 'node.properties.text == node.properties.content'}
+      system.node.label: {template: '$text | $content | $same'}
+tag-extensions:
+  markdown.paragraph: {tags: [echo]}
+"#;
+    let explicit = config.replace(
+        "properties: {same: boolean}",
+        "properties: {same: boolean, text: string}\n    fields: {echo.text: own}",
+    );
+    let mut plugins = DocumentPlugins::new(vec![format]);
+    for (settings, name, text_count) in [
+        (config, "Hello | Hello | true", 0),
+        (explicit.as_str(), "own | Hello | false", 1),
+    ] {
+        fs::write(dir.join("config.yaml"), settings)?;
+        let document = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(
+            document.diagnostics.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
+        assert_eq!(document.names[&1], name);
+        assert_eq!(
+            document.properties[&1]
+                .iter()
+                .filter(|row| row.name == "text")
+                .count(),
+            text_count,
+        );
+    }
     Ok(())
 }
 
@@ -483,16 +462,14 @@ fn annotated(/*keep*/) { /*keep*/ }
 formats: {rust: {}}
 tag-definitions:
   review: {color: "#0000ff"}
-computed:
-  rust:
-    'sample.rs#fn unit':
-      properties: {parts: 'descendants.size()'}
+  part-count:
+    properties: {parts: integer}
+    computed: {part-count.parts: {formula: 'descendants.size()'}}
+tag-extensions:
+  rust.fn: {tags: [part-count]}
 "##,
     )?;
     plugins.tag_definitions = config.tag_definitions;
-    plugins
-        .computed
-        .configure(config.computed.unwrap_or_default(), None);
 
     let document = load(root, path, &mut plugins, |_| {})?;
     let index = |suffix: &str| {

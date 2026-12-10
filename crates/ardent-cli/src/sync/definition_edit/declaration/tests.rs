@@ -878,3 +878,31 @@ fn target_tag_checks_explicit_tag_fields_and_named_child_defaults()
     }
     Ok(())
 }
+
+#[test]
+fn cancellation_and_external_edits_preserve_the_configuration() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join(ardent_core::config::FILE_NAME);
+    let source = "schema: 1\ntag-definitions: {review: {properties: {score: integer}}}\n";
+    fs::write(&path, source)?;
+    let target = open_target(
+        source,
+        &TagDefinitions::default(),
+        "review.score",
+        DeclarationField::PropertyInline,
+    )?;
+    let commit = |active: &dyn Fn() -> bool| {
+        definition_edit::commit(dir.path(), &target, "true", active, &Report::default())
+    };
+    let err = commit(&|| false).expect_err("cancelled save");
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(fs::read_to_string(&path)?, source);
+    let external = format!("{source}# from another editor\n");
+    let result = commit(&|| {
+        fs::write(&path, &external).expect("simulate an external edit");
+        true
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(&path)?, external);
+    Ok(())
+}

@@ -310,14 +310,12 @@ fn a_markdown_singleton_keeps_its_name_and_ordinary_label_in_templates() -> Test
     assert_eq!(displayed(&default, item), "item.1");
     fs::write(
         dir.join("config.yaml"),
-        format!(
-            "schema: 1\nformats: {{markdown: {{}}}}\ncomputed:\n  markdown:\n    '{singleton}': {{name: '$label | exact'}}\n"
-        ),
+        "schema: 1\nformats: {markdown: {}}\ntag-extensions:\n  markdown.item:\n    fields: {system.node.label: '$label | custom'}\n",
     )?;
     let configured = open_document(root, "notes.md", &mut plugins, |_| {})?;
     assert_eq!(
         displayed(&configured, index(&configured, singleton)),
-        "item | exact"
+        "item | custom"
     );
     Ok(())
 }

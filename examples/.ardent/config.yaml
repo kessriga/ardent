@@ -31,13 +31,3 @@ tag-definitions:
     fields:
       utils.labeled.key-name: name
       system.node.label: '${item-label}: ${key-value}'
-computed:
-  markdown:
-    'markdown/shift-log.md#North Pier shift log/Evening shift/East ladder':
-      properties:
-        checked_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" &&
-            has(n.properties.checked) && n.properties.checked == "true").size()
-        task_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" && has(n.properties.checked)).size()
-      name: '$label [$checked_count/$task_count]'

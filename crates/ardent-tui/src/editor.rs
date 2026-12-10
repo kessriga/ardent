@@ -195,7 +195,6 @@ impl Draft {
             target: target.clone(),
             editor: match target.kind {
                 EditKind::Source { editor, .. } => editor,
-                EditKind::Formula => ArgumentEditor::Multiline,
                 _ => ArgumentEditor::SingleLine,
             },
             lifetime: Arc::new(()),
@@ -702,7 +701,6 @@ impl Page {
         }
         let mut operation = target.clone();
         let value = match &target.kind {
-            EditKind::String => "",
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 match field {
                     DeclarationField::PropertyShowWhenEmpty
@@ -822,10 +820,7 @@ impl Page {
                 };
                 (key, Some(*declaration))
             }
-            EditKind::Source { .. }
-            | EditKind::Stored
-            | EditKind::UnsetStored { .. }
-            | EditKind::String => {
+            EditKind::Source { .. } | EditKind::Stored | EditKind::UnsetStored { .. } => {
                 let selected = self.tree.selected;
                 let node = if doc.outline.nodes[selected].path == target.node {
                     selected
@@ -1175,8 +1170,6 @@ impl Page {
                     | EditKind::Source { .. }
                     | EditKind::Tag { .. }
                     | EditKind::UnsetTag { .. }
-                    | EditKind::String
-                    | EditKind::Formula
             )
             && !self
                 .row_target(cursor)

@@ -166,17 +166,13 @@ pub(super) fn resolve(
             .is_some_and(|(ns, _)| views.namespaces.contains(ns))
     });
     let mut schemas = BTreeMap::new();
-    if packages
-        .formats
-        .iter()
-        .any(FormatPlugin::declares_list_items)
-    {
+    if packages.formats.iter().any(FormatPlugin::uses_list_tags) {
         TagDefinitions::load_list_tags(&mut schemas)?;
         for id in schemas.keys() {
             views.check(id, "utils")?;
         }
     }
-    deferred.retain(|id| !matches!(*id, "utils.li" | "utils.labeled"));
+    deferred.retain(|id| !TagDefinitions::is_list_tag(id));
     for (index, plugin) in packages.formats.iter_mut().enumerate() {
         let mut missing: BTreeSet<_> = required
             .iter()

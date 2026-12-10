@@ -197,8 +197,6 @@ pub enum EditKind {
         declaration: ValueType,
         original: FieldValue,
     },
-    String,
-    Formula,
 }
 
 impl EditKind {

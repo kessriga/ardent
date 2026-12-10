@@ -32,7 +32,7 @@
 - [x] 3.2 Evaluate inherited formulas and string templates on the receiving node. Test changing the configured key,
       moving it beneath another mapping, missing and duplicate matches, collections and cycles. Check the fallback and
       diagnostic as well as an independent successful formula.
-- [x] 3.3 Render resolved labels and preserve exact-path name precedence. Test a legacy `$label` template, clearing the
+- [x] 3.3 Render resolved labels and preserve the ordinary label in templates. Test a `$label` template, clearing the
       effective presentation and removing the tag. Verify that selection, references, source ranges and fingerprints
       remain intact after presentation-only changes.
 
@@ -70,6 +70,14 @@
       validation.
 - [x] 6.4 Resolve each node’s `edit-action` against its enabled source edits. Use the same value in the outline and
       property viewer. Cover YAML scalars and containers, Rust primary edits, Markdown headings and checkbox properties.
+
+## 7. Tag-based checklist progress
+
+- [x] 7.1 Declare direct checkbox counts on `#utils.check-counter`, use them in the Markdown list label and verify
+      nested and mixed lists, ordinary labels for plain lists and refresh after toggling a task.
+- [x] 7.2 Remove the top-level `computed` configuration, exact-path evaluator and writer. Preserve tag formula inputs,
+      work limits, diagnostics and the independent source and stored property editors.
+- [x] 7.3 Update the example and reader documentation and verify the fast gate and strict spec validation.
 
 ## Workflow follow-up
 

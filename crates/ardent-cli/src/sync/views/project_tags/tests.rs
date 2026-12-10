@@ -55,7 +55,7 @@ fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
     fs::write(
         dir.join(config::FILE_NAME),
         format!(
-            "{CONFIG}computed:\n  markdown:\n    'other.md#Item':\n      properties: {{points: '2'}}\n"
+            "{CONFIG}tag-definitions: {{progress: {{properties: {{points: integer}}, computed: {{progress.points: !formula '2'}}}}}}\n"
         ),
     )?;
     let entries = dir.join(view_path("other.md", TAG_VIEW));
@@ -69,7 +69,7 @@ fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
         "⁘system.root.description",
         "⁘rust.fn.return-type",
         "⁘markdown.checkbox.checked",
-        "⁘markdown/other.md#Item.@computed.points",
+        "⁘progress.points",
     ] {
         assert!(choices.contains_key(key), "{key}");
     }

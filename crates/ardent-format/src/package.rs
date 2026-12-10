@@ -22,7 +22,7 @@ use ardent_core::layout;
 use ardent_core::outline::{Outline, ScannedNode};
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::structure;
-use ardent_core::tags::FormatTag;
+use ardent_core::tags::{FormatTag, TagDefinitions, TagExpressions, TagReference};
 use ardent_core::view::{FieldValue, Fields};
 use ardent_core::yaml::{self, ReadError};
 use serde::Deserialize;
@@ -76,6 +76,15 @@ enum EditType {
     Date,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormatTagSettings {
+    #[serde(default)]
+    tags: Vec<TagReference>,
+    #[serde(default)]
+    computed: TagExpressions,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FormatManifest {
@@ -89,6 +98,8 @@ struct FormatManifest {
     files: Vec<String>,
     #[serde(default, rename = "list-items")]
     list_items: Vec<String>,
+    #[serde(default)]
+    tags: BTreeMap<String, FormatTagSettings>,
     #[serde(default)]
     prefixes: BTreeMap<String, Vec<String>>,
 }
@@ -480,14 +491,19 @@ pub struct FormatPlugin {
     pub format_hash: String,
     pub default_files: Vec<String>,
     list_items: Vec<String>,
+    tags: BTreeMap<String, FormatTagSettings>,
     pub default_prefixes: BTreeMap<String, Vec<String>>,
     verification_record: String,
     scanner: SharedScanner,
 }
 
 impl FormatPlugin {
-    pub fn declares_list_items(&self) -> bool {
+    pub fn uses_list_tags(&self) -> bool {
         !self.list_items.is_empty()
+            || self
+                .tags
+                .values()
+                .any(|tag| tag.tags.iter().any(|r| TagDefinitions::is_list_tag(r.id())))
     }
 
     fn tag_namespace(&self) -> TagNamespace<'_> {
@@ -534,6 +550,7 @@ impl FormatPlugin {
             version: manifest.version,
             default_files: manifest.files,
             list_items: manifest.list_items,
+            tags: manifest.tags,
             default_prefixes: manifest.prefixes,
             format_hash: verified.component_hash,
             verification_record: verified.record,
@@ -686,6 +703,18 @@ impl FormatPlugin {
                     "list-items must name a declared structural type",
                 ))?;
             item.tags.push("utils.li".into());
+        }
+        for (local, settings) in &self.tags {
+            let tag = tags.get_mut(&format!("{}.{local}", self.namespace)).ok_or(
+                RuntimeError::Invalid("manifest tag settings must name a declared format type"),
+            )?;
+            tag.tags.extend(settings.tags.iter().cloned());
+            tag.computed.extend(settings.computed.clone());
+        }
+        if !self.tags.is_empty() {
+            TagDefinitions::default()
+                .resolve_formats(tags.clone(), Default::default())
+                .map_err(RuntimeError::Failure)?;
         }
         Ok(tags)
     }
@@ -1201,6 +1230,20 @@ mod tests {
         assert_eq!(outline.nodes[0].type_tag, "demo.file");
         assert_eq!(outline.nodes[1].type_tag, "demo.text");
         assert!(current.source_properties(b"text", &outline).is_ok());
+
+        for (setting, message) in [
+            ("absent: {}", "must name a declared format type"),
+            ("file: {tags: [utils.absent]}", "unresolved tag"),
+            ("file: {tags: [demo.file]}", "cyclic tag hierarchy"),
+        ] {
+            fs::write(
+                &path,
+                format!("{base}namespace: demo\ntags: {{{setting}}}\n"),
+            )?;
+            let mut plugin = packages.load_standalone_format("probe")?.expect("format");
+            let error = plugin.tag_definitions().expect_err("invalid tag settings");
+            assert!(error.to_string().contains(message), "{error}");
+        }
         Ok(())
     }
 
@@ -1217,6 +1260,22 @@ mod tests {
         let mut format =
             FormatPlugin::load(project.path(), "markdown")?.ok_or("missing Markdown plugin")?;
         let definitions = format.tag_definitions()?;
+        assert!(
+            definitions["notes.list"]
+                .tags
+                .iter()
+                .any(|tag| tag.id() == "utils.check-counter")
+        );
+        assert!(
+            definitions["notes.list"]
+                .computed
+                .contains_key("system.node.label")
+        );
+        assert!(
+            definitions["notes.checkbox"]
+                .computed
+                .contains_key("utils.checkbox.is-checked")
+        );
         assert!(
             definitions["notes.list"]
                 .actions

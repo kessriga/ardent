@@ -24,6 +24,8 @@ use vt100::{Parser, Screen};
 
 // Keep cold component compilation outside the deadlines for terminal interaction.
 static BROWSER_CACHE: LazyLock<io::Result<()>> = LazyLock::new(|| {
+    let cache = common::test_home().join("cache/ardent/compiled/shared");
+    ardent_format::CelEngine::new(Some(&cache)).map_err(io::Error::other)?;
     let project = common::temp_dir()?;
     let release = release::stage_release()?;
     common::create_project(project.path(), &["markdown", "rust"])?;
@@ -2309,6 +2311,32 @@ fn edits_a_yaml_scalar_from_the_outline_and_property_inspector() -> io::Result<(
 }
 
 #[test]
+fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    let source = include_str!("../../../examples/markdown/shift-log.md");
+    let path = root.join("shift-log.md");
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(32)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("shift-log.md")?;
+    session.open_selected_file()?;
+    // Open the title, skip the folded morning shift, then open the evening's east ladder.
+    session.keys(b"\x1b[C\x1b[C\x1b[Cj\x1b[C\x1b[C\x1b[C\x1b[C")?;
+    session.wait_screen(&["Evening shift", "East ladder", "list [2/3]"], &[])?;
+    fs::write(path, source.replace("- [ ] Copy", "- [x] Copy"))?;
+    session.wait_screen(
+        &["Evening shift", "East ladder", "list [3/3]"],
+        &["list [2/3]"],
+    )?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -2546,9 +2574,6 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
 
 #[test]
 fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
-    // This example also loads computed properties. Keep their cold compilation outside the input deadline.
-    let cache = common::test_home().join("cache/ardent/compiled/shared");
-    ardent_format::CelEngine::new(Some(&cache)).map_err(io::Error::other)?;
     let project = common::temp_dir()?;
     let root = project.path();
     common::create_project(root, &["markdown", "rust", "yaml", "markdown-task"])?;
@@ -2562,8 +2587,8 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     fs::write(
         root.join(".ardent/config.yaml"),
         include_str!("../../../examples/.ardent/config.yaml").replace(
-            "computed:\n  markdown:\n",
-            "computed:\n  markdown:\n    'notes.md#list.1/item.2': {strings: {deadline: Friday}}\n",
+            "    children: [review]\n    properties:",
+            "    children: [review]\n    fields: {review.deadline: Friday}\n    properties:\n      deadline: {value-type: string, inline: true}",
         ),
     )?;
     let mut example = ardent_core::view::ViewFile::from_yaml(include_str!(
@@ -2579,7 +2604,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
     fs::write(&deadline, original_deadline)?;
     fs::write(root.join("notes.md"), notes)?;
     let open = || -> io::Result<Session> {
-        let (master, slave) = pty::open_terminal(30)?;
+        let (master, slave) = pty::open_terminal(48)?;
         let mut session = Session::open(root, &slave, master)?;
         session.wait_for("notes.md")?;
         session.open_selected_file()?;
@@ -2593,7 +2618,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             &[
                 "checked: false",
                 "task.deadline: 2026-12-01",
-                "@computed.deadline: Friday",
+                "review.deadline: Friday",
                 "issue.priority: 3",
                 "review.priority:",
             ],

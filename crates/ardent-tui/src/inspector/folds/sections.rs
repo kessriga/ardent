@@ -218,8 +218,6 @@ fn external_source(key: &str, name: &str, entity: &str) -> String {
         format!("View {provider}")
     } else if key.starts_with("@node/") || key.starts_with("@self:") {
         entity.into()
-    } else if key.starts_with("@computed.") {
-        "Computed".into()
     } else {
         key.rsplit_once('.')
             .map_or_else(|| entity.into(), |(owner, _)| format!("#{owner}"))

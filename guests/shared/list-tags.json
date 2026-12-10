@@ -29,5 +29,27 @@
         "formula": "children.filter(c, c.name == node.properties['key-name']).only().properties.content"
       }
     }
+  },
+  "utils.checkbox": {
+    "description": "Exposes a checkbox state to list counters.",
+    "properties": {
+      "is-checked": "boolean"
+    },
+    "computed": {}
+  },
+  "utils.check-counter": {
+    "description": "Counts checked and unchecked checkboxes among the direct children.",
+    "properties": {
+      "checkbox-count": "integer",
+      "checked-count": "integer"
+    },
+    "computed": {
+      "utils.check-counter.checkbox-count": {
+        "formula": "children.filter(c, 'utils.checkbox.is-checked' in c.properties).size()"
+      },
+      "utils.check-counter.checked-count": {
+        "formula": "children.filter(c, 'utils.checkbox.is-checked' in c.properties && c.properties['utils.checkbox.is-checked'] == 'true').size()"
+      }
+    }
   }
 }

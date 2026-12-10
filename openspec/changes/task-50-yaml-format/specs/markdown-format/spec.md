@@ -15,3 +15,18 @@ inside each nested list.
   presentation
 - **AND** the checkbox retains its `checked` value and its stored view entry at the same node path
 - **AND** changing the checkbox state preserves its index
+
+### Requirement: Show progress on Markdown checklists
+
+Every `#markdown.list` SHALL inherit `#utils.check-counter`. Its label SHALL append `[checked/total]` when it has
+checkboxes among its direct children and use the ordinary label otherwise. The inspector SHALL expose both counts as
+read-only integers. Each `#markdown.checkbox` SHALL supply the Boolean `utils.checkbox.is-checked` from its own source
+marker. A project property with the same short name as the source property SHALL leave both counts unchanged.
+
+#### Scenario: Mixed, nested and empty checklists
+
+- **WHEN** a list contains a checked task, two unchecked tasks and a plain bullet containing its own checked task
+- **THEN** the outer list displays `[1/3]` and the inner list displays `[1/1]`
+- **WHEN** the reader unchecks the outer task
+- **THEN** the outer list displays `[0/3]` at the same node path
+- **AND** a list containing only plain bullets keeps its ordinary label

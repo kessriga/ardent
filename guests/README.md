@@ -21,6 +21,13 @@ A format package can list local type names under `list-items` in its `package.js
 declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to those structural types and counts them
 together under each parent. The package declares its own node types through its component as usual.
 
+Use the format package's `tags` map to add prototypes and computed properties to a type the component declares. Key the
+map by the type's local name. Under that name, list qualified prototypes in `tags` and give each computed property's
+qualified name and expression in `computed`. The Markdown package uses `list` to attach `utils.check-counter` and
+calculate `system.node.label` from its two counts. Its `checkbox` type inherits `utils.checkbox` and supplies the
+Boolean `utils.checkbox.is-checked` from its own source property. Another format can supply the same property to use the
+counter. A list with two checked boxes out of three displays `[2/3]` after its ordinary label.
+
 ```sh
 python guests/package.py target/guests/wasm32-wasip2/release plugins
 ```

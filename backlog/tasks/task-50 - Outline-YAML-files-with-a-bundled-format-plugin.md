@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 01:35'
+updated_date: '2026-12-10 02:22'
 labels: []
 dependencies:
   - TASK-51
@@ -78,6 +78,9 @@ and individual plugin names so readers can configure each provider.
 - [x] #17 The outline, inspector, CLI and agent use the same property action to edit written Rust bodies and YAML scalar
       entries or items. Collections and aliases offer no scalar edit. Removed verbs cannot execute, and previously
       disabled edits stay disabled.
+
+- [x] #18 Show direct checkbox progress with utils.check-counter. Plain lists keep their ordinary labels. Tag formulas
+      replace top-level computed rules without migration.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -118,6 +121,10 @@ for p, edit-action and scope-specific save validation. Settings nodes do not sto
 
 Keep the project explorer visible and navigable beside both settings scopes. Verify switching scopes, live file-list
 refresh, opening a project file, and returning to the original selection in the terminal.
+
+Move checkbox progress to a utils.check-counter mixin on Markdown lists. Remove top-level computed configuration,
+exact-path evaluation and saves. Verify direct checked and total counts, nested isolation, refresh after editing, and
+standalone browsing.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -161,4 +168,9 @@ user configuration shows its path.
 
 Both settings scopes keep the project explorer available. A terminal regression opens settings, observes a newly tracked
 file in Explorer, then opens that file in the project outline.
+
+Markdown list progress now comes from the read-only counts on #utils.check-counter. The shift-log terminal regression
+changed list [2/3] to list [3/3] after saving a checkbox. Project and standalone tests cover refresh, nested and plain
+lists, and unrelated checked declarations. Both settings scopes reject the former top-level computed key. The fast gate,
+guest packaging tests and strict OpenSpec validation passed.
 <!-- SECTION:NOTES:END -->

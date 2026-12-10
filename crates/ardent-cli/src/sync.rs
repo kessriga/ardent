@@ -559,17 +559,6 @@ fn run_with_lock(
                 owner: PropertyOwner::Tag(_),
                 ..
             } => definition_edit::commit(&ardent_dir, target, value, active, &report),
-            EditKind::String | EditKind::Formula => {
-                let valid = format.is_some_and(|format| format.name == target.plugin)
-                    && report
-                        .files
-                        .iter()
-                        .any(|(path, err)| path == &target.file && err.is_none());
-                validate_definition_node(root, &ardent_dir, target, valid, &report.tag_definitions)
-                    .and_then(|()| {
-                        definition_edit::commit(&ardent_dir, target, value, active, &report)
-                    })
-            }
         }
         .map_err(|source| SyncError::Io {
             path: ardent_dir,
@@ -596,43 +585,6 @@ fn run_with_lock(
         report.compilation_dir = cache_dir;
     }
     Ok(report)
-}
-
-fn validate_definition_node(
-    root: &Path,
-    dir: &Path,
-    target: &EditTarget,
-    tracked: bool,
-    definitions: &TagDefinitions,
-) -> io::Result<()> {
-    let stale = || io::Error::other("The selected node is no longer available.");
-    if !tracked {
-        return Err(stale());
-    }
-    let cached = source::open_regular(&dir.join(layout::structure_path(&target.file)))?;
-    let mut structure =
-        Structure::from_yaml(&io::read_to_string(cached)?).map_err(io::Error::other)?;
-    views::children::document(
-        dir,
-        &target.file,
-        &mut structure.outline,
-        definitions,
-        &Default::default(),
-    )?;
-    let file = source::open_regular(&root.join(&target.file))?;
-    let size = file.metadata()?.len();
-    let bytes = source::read(file, size, MAX_SOURCE_BYTES)?;
-    if !structure.outline.matches_source_path(&target.file)
-        || !structure
-            .outline
-            .nodes
-            .iter()
-            .any(|node| node.path == target.node)
-        || structure.stamp.hash != structure::content_hash(&bytes)
-    {
-        return Err(stale());
-    }
-    Ok(())
 }
 
 pub(crate) fn find_root(working_dir: &Path) -> Result<PathBuf, SyncError> {

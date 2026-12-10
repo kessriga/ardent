@@ -7,9 +7,9 @@ to the outline. Decisions 2 and 7 govern sync and retention of the last good str
 supplies the bounded CEL evaluator. The YAML guest can use these contracts without changing how the host persists
 anchors or references.
 
-Today the CLI selects computed rules by format and exact node path. The evaluator receives `node` and a flat
-`descendants` list. The TUI already renders a computed name separately from the source label, but groups tags by
-supplying package. Existing Markdown singleton items have a dotted node path and an undotted ordinary display label.
+The CEL evaluator receives `node` and a flat `descendants` list. The TUI already renders a computed name separately from
+the source label, but groups tags by supplying package. Existing Markdown singleton items have a dotted node path and an
+undotted ordinary display label.
 
 ## Goals / Non-Goals
 
@@ -43,12 +43,12 @@ positional path rules. A root scalar remains selectable at the file root. Count 
 empty ones, rather than counting marker lines. An empty stream has only its file root.
 
 `ardent-core` continues to derive node paths from the structural labels. Inserting a second document intentionally
-introduces an extra path segment. Apply normal sync and anchor reconciliation. A pasted path or an exact-path rule may
-need updating. Direct selection of an alias never traverses its target, so a recursive document has a finite outline.
+introduces an extra path segment. Apply normal sync and anchor reconciliation. A pasted path may need updating. Direct
+selection of an alias never traverses its target, so a recursive document has a finite outline.
 
 ### Resolve list positions and templates from declarations
 
-Declare optional string `system.node.label` on `#system.node`. Ship the two `utils` mixins as one shared, declarative
+Declare optional string `system.node.label` on `#system.node`. Ship the `utils` mixins as one shared, declarative
 resource used by the release formats. Load that resource once into the resolved catalog so Markdown and YAML can use it
 together or independently. Keep package provenance for diagnostics and retain duplicate-ID checks for unrelated
 providers. The namespaced mixins carry their templates and formula definitions. The core built-in table owns only the
@@ -63,17 +63,25 @@ item types and the YAML sequence item type.
 
 Resolve fields through the node's type and all assigned tags in `ardent-core`. Keep property identities qualified.
 Expand a presentation template in the receiving node's context so `$name` reads its intrinsic name, `${key-value}` reads
-the computed property, and `$label` remains the existing ordinary label. Preserve existing exact-path computed-name
-semantics and precedence. If the service summary fails, use the separately resolved `item-label`. The inspector can show
-the failed declaration and reason without a second lookup or a trailing colon in the outline.
+the computed property, and `$label` remains the existing ordinary label. If the service summary fails, use the
+separately resolved `item-label`. The inspector can show the failed declaration and reason without a second lookup or a
+trailing colon in the outline.
+
+### Count checkboxes on their list
+
+The Markdown package makes its `list` type inherit `utils.check-counter`. The mixin declares two integer properties
+whose CEL formulas count direct children that supply `utils.checkbox.is-checked` and the checked subset. Each
+`markdown.checkbox` inherits `utils.checkbox` and supplies its Boolean state from its own `checked` source property. The
+list type uses the counts in its label and returns an empty label when the total is zero. Both counts and presentation
+follow normal tag resolution in project and single-file browsing.
 
 ### Evaluate inherited formulas over direct children
 
 Extend the computed component input analysis, its WIT contract and the CLI serializer together. `guests/computed`
 identifies reads of `children`. The CLI provides the ordered immediate children only when a formula reads them. Expose
 each child's intrinsic name along with its source properties. Expose the receiving node's resolved scalar inputs,
-including `key-name`. Keep `descendants` and existing formula bindings compatible. Evaluate tag formulas under the same
-fuel and byte limits as exact-path rules, and detect cycles among formulas and templates before publishing values.
+including `key-name`. Keep `descendants` and existing formula bindings compatible. Evaluate tag formulas under
+per-document fuel and input byte limits, and detect cycles among formulas and templates before publishing values.
 
 Use standard CEL list access for `children[1]`. For `key-value`, match direct children by intrinsic name, for example
 `children.filter(c, c.name == node.properties['key-name'])`. Require exactly one match with scalar content before
@@ -107,7 +115,6 @@ reader switches scopes.
 ## Migration Plan
 
 Ship the YAML component through the normal release installer and update flow. Keep project enablement explicit. Load
-utility declarations with the relevant formats, without asking a project to copy their definitions. Existing projects
-can keep their exact-path rules, stored views and tag assignments. The visible singleton Markdown label changes on
-upgrade. Leave the node path and saved anchor untouched. Users can remove the example's tag assignment to return to the
-default list presentation.
+utility declarations with the relevant formats, without asking a project to copy their definitions. The configuration
+reader rejects a top-level `computed` key. The visible singleton Markdown label changes on upgrade. Leave the node path
+and saved anchor untouched. Users can remove the example's tag assignment to return to the default list presentation.

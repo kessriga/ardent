@@ -951,67 +951,30 @@ pressing `e` there leaves the outline in place. Disabling the selected action al
 Inspect the type tag to see its default. Individual properties such as a Markdown checkbox’s `checked` keep their own
 editors in the property viewer.
 
-### Show progress beside a heading
+### See progress on a Markdown checklist
 
-Run `ardent` in `examples/` and open `markdown/shift-log.md`. Expand **North Pier shift log** and **Evening shift**.
-Only the evening **East ladder** has a count. In a text editor, check “Copy the late reading when the spray clears.” and
-save. The outline changes from `East ladder [2/3]` to `East ladder [3/3]`. The source heading still reads
-`### East ladder`.
+Run `ardent` in `examples/`, open `markdown/shift-log.md`, and expand **Evening shift → East ladder**. The list row
+shows `[2/3]`. Check “Copy the late reading when the spray clears.” and the same row shows `[3/3]` after refresh.
 
-Select that heading and press `p` to open its property list. Move to `@computed.name` and press `e` to edit
-`$label [$checked_count/$task_count]` in place. On `checked_count` or `task_count`, the same key opens the formula in a
-centered window. The title shows the property name. With hints on, the footer shows editing shortcuts and, in Vim, the
-current mode. In Vim Normal mode, use `h` and `l` to move within a line and `j` and `k` to move between formula lines.
-In Standard or Vim Insert mode, Alt+Enter inserts a line break in the formula. Enter saves the definition for this node.
-In the standard editing preset, Esc discards the draft. The list shows the results after you save. You can reopen a
-property to repair a formula or template that failed.
+Press `p` on the list to inspect `checked-count` and `checkbox-count`. Every Markdown list inherits these integer
+properties from `#utils.check-counter`. A Markdown checkbox exposes its source marker as `utils.checkbox.is-checked`.
+The counter reads this property on direct children, so a plain bullet adds nothing and a nested list has its own count.
+A list of three unchecked tasks shows `[0/3]`. A list with no checkboxes shows its ordinary label.
 
-To define properties for another node, enter its format and exact node path under `computed` in `.ardent/config.yaml`.
-For example, this rule gives the `Installation steps` heading in `notes.md` a progress name and counts its unfinished
-tasks with a stored deadline. The Markdown format plugin supplies checkbox state. The optional `markdown-task` view
-plugin supplies deadlines.
+To define a calculation for your project, declare a property on a tag and put its formula under that tag's `computed`
+key. Apply the tag to the nodes that need it. In Common Expression Language (CEL), `node` is the receiving node,
+`children` contains its immediate children, and `descendants` includes all levels in source order. The Markdown counter
+includes a child in the total when `'utils.checkbox.is-checked' in c.properties`, and in the checked count when
+`c.properties['utils.checkbox.is-checked'] == 'true'`. A formula can also read source properties such as
+`node.properties.content` and stored fields through the node's `views` map. Use `in_section` to skip descendants of
+nested headings. For example,
+`descendants.filter(n, n.in_section && "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()`
+counts nodes in the current section that have a stored Markdown task deadline.
 
-```yaml
-computed:
-  markdown:
-    'notes.md#Installation steps':
-      properties:
-        checked_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" &&
-            has(n.properties.checked) && n.properties.checked == "true").size()
-        task_count: >-
-          descendants.filter(n, n.in_section && n.kind == "item" && has(n.properties.checked)).size()
-        unfinished_with_deadline: >-
-          descendants.filter(n, n.in_section && n.kind == "item" &&
-            has(n.properties.checked) && n.properties.checked == "false" &&
-            "markdown-task" in n.views &&
-            n.views["markdown-task"].exists(e, has(e.deadline) && e.deadline != "")).size()
-      name: '$label [$checked_count/$task_count]'
-```
-
-Each value in `properties` is a Common Expression Language (CEL) formula that returns text, a number or a boolean.
-`node` is the selected node. `descendants` contains all nodes beneath it in document order. Each has a `kind`, an
-ordinary `label`, source `properties`, and a `views` map from plugin names to lists of stored field maps. Test
-`n.in_section` to skip nested nodes of the selected kind and everything beneath them. On a heading this counts
-checkboxes in its lists and stops at subheadings. Plain list items have no `checked` property.
-
-Read source content with `node.properties.content` in a formula or `$content` in a template. Existing formulas using
-`node.properties.text` and templates using `$text` still read the same value on the bundled Markdown and Rust types that
-previously exposed `text`.
-
-Use `strings` beside `properties` to define other string properties, for example
-`strings: {progress: '$checked_count of $task_count done'}`. String properties, including `name`, support interpolation.
-`$label` gives the ordinary outline label, including the position of a repeated sibling. In a tag template, `$name`
-gives the node’s intrinsic name, such as `item`. Use `$property` for a property of the same node, `${total-checked}` for
-a name with a hyphen, and `$$` for a dollar sign. The browser expands each placeholder once and limits the result to 64
-KiB. Text returned by a CEL formula stays literal, so a result such as `$5` appears as `$5` in the row and in any
-template that references it. If the name cannot expand, the outline shows the ordinary label.
-
-An external edit to a checkbox, stored field or definition refreshes the displayed values. The browser identifies a
-failed formula in its inspector row and continues evaluating independent formulas within the document's work limit. A
-tag formula can supply a scalar value that satisfies the property's declared type, allowed values and bounds. List
-results and references that require a target-tag check produce an error in the property row. If a source edit changes
-the node path itself, update that key in `.ardent/config.yaml` to point to the renamed or moved node.
+A tag can set `system.node.label` to a formula or a string template. In a template, `$label` gives the ordinary outline
+label and `$name` gives the intrinsic name. Use `${checked-count}` for a property name containing a hyphen and `$$` for
+a literal dollar sign. An empty label uses the ordinary outline label. The inspector shows any formula diagnostic on the
+affected property.
 
 ### Label a YAML sequence item
 
@@ -1038,7 +1001,7 @@ tag-definitions:
 
 `#utils.li` supplies a one-based `index` and builds `item-label` with `$name.$index`. A Markdown list with one item has
 the intrinsic name `item`, the ordinary label `item` and the displayed label `item.1`. Its node path ends in
-`list.1/item.1`. An existing exact-path computed name can still use `$label` to show the ordinary label.
+`list.1/item.1`.
 
 `#utils.labeled` reads the scalar content of the direct child named by `key-name`. The project chooses `name`. For
 another file, it could choose `port` to show `item.1: 8080`. The lookup follows the key even if you move it within the
@@ -1117,7 +1080,7 @@ text opens in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w
 word end and previous word start. Use `i` to insert before the cursor, `I` at the first nonblank, `a` after the cursor
 or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its text. Use `x` to delete the
 character under the cursor, or `r` followed by a character to replace it. Esc cancels a pending replacement. Inline
-fields and formula windows use a block cursor in Normal mode and a vertical bar in Insert mode.
+fields and multiline editors use a block cursor in Normal mode and a vertical bar in Insert mode.
 
 For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
 Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value

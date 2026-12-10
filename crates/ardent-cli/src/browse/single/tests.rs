@@ -93,6 +93,29 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<(
 }
 
 #[test]
+fn markdown_list_counts_follow_standalone_file_refresh() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("notes.md");
+    let source = "- [x] Done\n- [ ] Next\n";
+    fs::write(&path, source)?;
+    let (mut session, first) = Session::start(&path, format_fixture("markdown")?)?;
+    let list_label = |doc: &Document| {
+        assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+        let index = doc
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.type_tag == "markdown.list")
+            .expect("Markdown list");
+        doc.names[&index].clone()
+    };
+    assert_eq!(list_label(&first), "list [1/2]");
+    fs::write(&path, source.replace("[ ]", "[x]"))?;
+    assert_eq!(list_label(&session.reload()?), "list [2/2]");
+    Ok(())
+}
+
+#[test]
 fn standalone_content_edits_preserve_rust_and_yaml_source() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     for (file, format, source, node, value, expected) in [

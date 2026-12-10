@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 
-use super::computed::valid_property_name;
+use super::valid_property_name;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Part {

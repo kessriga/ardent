@@ -240,13 +240,9 @@ impl Document {
     ) -> Option<(&str, PropertyDefinition)> {
         let key = self.declaration_for_row(self.declarations.get(&(node, row))?);
         let property = self.properties.get(&node)?.get(row)?;
-        let definition = self.definition(key).unwrap_or_else(|| {
-            let kind = match self.edits.get(&(node, row)).map(|edit| &edit.kind) {
-                Some(EditKind::Formula) => "Dyn",
-                _ => "String",
-            };
-            PropertyDefinition::new(kind, property.inline)
-        });
+        let definition = self
+            .definition(key)
+            .unwrap_or_else(|| PropertyDefinition::new("String", property.inline));
         Some((key, definition))
     }
 }

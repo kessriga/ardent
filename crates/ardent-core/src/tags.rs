@@ -955,7 +955,7 @@ impl TagDefinitions {
         if self
             .referenced_format_tags()
             .iter()
-            .any(|id| matches!(*id, "utils.li" | "utils.labeled"))
+            .any(|id| Self::is_list_tag(id))
         {
             self.package_namespaces.insert("utils".into());
         }

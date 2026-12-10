@@ -90,6 +90,11 @@ static LIST_TAGS: LazyLock<Result<BTreeMap<String, FormatTag>, String>> = LazyLo
 });
 
 impl TagDefinitions {
+    /// Whether a prototype is supplied by the bundled list declarations.
+    pub fn is_list_tag(id: &str) -> bool {
+        LIST_TAGS.as_ref().is_ok_and(|tags| tags.contains_key(id))
+    }
+
     /// Attach the shared mixins once when a format declares list items.
     pub fn load_list_tags(formats: &mut BTreeMap<String, FormatTag>) -> Result<(), String> {
         let declarations = LIST_TAGS.as_ref().map_err(Clone::clone)?;
@@ -110,7 +115,7 @@ impl TagDefinitions {
     pub fn include_list_tags(formats: &mut BTreeMap<String, FormatTag>) -> Result<(), String> {
         if formats
             .values()
-            .any(|t| t.tags.iter().any(|r| r.id() == "utils.li"))
+            .any(|t| t.tags.iter().any(|r| Self::is_list_tag(r.id())))
         {
             Self::load_list_tags(formats)?;
         }

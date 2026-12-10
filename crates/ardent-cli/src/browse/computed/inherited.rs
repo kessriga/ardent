@@ -6,11 +6,11 @@ use ardent_core::config::NameTemplate;
 use ardent_core::outline;
 use ardent_core::properties::Property;
 use ardent_core::tags::{PropertyExpression, TagDefinitions};
-use ardent_format::CelEngine;
+use ardent_format::{CelEngine, Formula};
 use ardent_tui::Document;
 
-use super::inputs::{DocumentInputs, Projected};
-use super::{Inputs, PropertyFormula, Rules, strings};
+use super::inputs::{self, DocumentInputs, Projected};
+use super::{DOCUMENT_FUEL, Inputs, Rules};
 use crate::sync::views::{SourceInputs, StoredInputs};
 
 const LABEL: &str = "system.node.label";
@@ -47,7 +47,6 @@ impl Plan {
         let key = doc.view_declarations.get(key).unwrap_or(key);
         let field = &doc.properties[&index][row];
         (!field.value.is_empty() || doc.empty_strings.contains(&position))
-            && !key.contains(".@computed.")
             && !doc
                 .property_definitions
                 .get(key)
@@ -59,7 +58,7 @@ impl Plan {
         &self,
         document: &Document,
         source: Inputs<'_>,
-        programs: &mut BTreeMap<String, PropertyFormula>,
+        programs: &mut BTreeMap<String, Result<Formula, String>>,
         fuel: &mut Fuel,
     ) -> BTreeMap<usize, Results> {
         let supplied_scalar = |index, row| self.supplied_scalar(document, index, row);
@@ -195,7 +194,6 @@ impl Rules {
     pub(in crate::browse) fn present_tags(
         &mut self,
         document: &mut Document,
-        format: &str,
         source: &SourceInputs,
         stored: &StoredInputs,
         source_error: Option<&str>,
@@ -208,40 +206,33 @@ impl Rules {
             stored,
             source_error,
         };
-        let mut outputs = plan.evaluate(document, inputs, &mut self.tag_programs, &mut fuel);
+        let mut outputs = plan.evaluate(document, inputs, &mut self.programs, &mut fuel);
         for (index, fields) in plan.fields {
-            let exact = self
-                .settings
-                .get(format)
-                .and_then(|rules| rules.get(&document.outline.nodes[index].path))
-                .is_some_and(|rule| rule.name.is_some());
             if let Some(results) = outputs.remove(&index) {
-                publish(document, index, fields, results, exact);
+                publish(document, index, fields, results);
             }
         }
     }
 
     fn prepare_tag_formulas(&mut self, plan: &Plan) -> Fuel {
-        self.tag_programs
+        self.programs
             .retain(|text, _| plan.expressions.contains_key(text));
         let mut fuel = Fuel {
-            remaining: self.tag_budget,
+            remaining: DOCUMENT_FUEL,
             formulas: 0,
             properties: Some(BTreeSet::new()),
         };
         for (text, uses) in &plan.expressions {
-            let program = self.tag_programs.entry(text.clone()).or_insert_with(|| {
+            let program = self.programs.entry(text.clone()).or_insert_with(|| {
                 let engine = self.engine.get_or_insert_with(|| {
                     CelEngine::new(self.cache_dir.as_deref()).map_err(|e| e.to_string())
                 });
-                PropertyFormula {
-                    program: engine
-                        .as_ref()
-                        .map_err(Clone::clone)
-                        .and_then(|engine| engine.compile(text).map_err(|e| e.to_string())),
-                }
+                engine
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .and_then(|engine| engine.compile(text).map_err(|e| e.to_string()))
             });
-            if let Ok(program) = &program.program {
+            if let Ok(program) = program {
                 fuel.formulas += uses;
                 let inputs = program.inputs();
                 for scope in [&inputs.node, &inputs.children, &inputs.descendants]
@@ -282,19 +273,22 @@ impl<'a> Expression<'a> {
         }
     }
 
-    fn reads_dynamic_properties(&self, programs: &BTreeMap<String, PropertyFormula>) -> bool {
+    fn reads_dynamic_properties(
+        &self,
+        programs: &BTreeMap<String, Result<Formula, String>>,
+    ) -> bool {
         let Self::Formula(text) = self else {
             return false;
         };
         programs
             .get(*text)
-            .and_then(|p| p.program.as_ref().ok())
+            .and_then(|p| p.as_ref().ok())
             .and_then(|p| p.inputs().node.as_ref())
             .is_some_and(|node| node.properties.is_none())
     }
     fn dependencies(
         &self,
-        programs: &BTreeMap<String, PropertyFormula>,
+        programs: &BTreeMap<String, Result<Formula, String>>,
         names: &BTreeMap<&str, usize>,
         scope: &BTreeMap<String, String>,
     ) -> Vec<usize> {
@@ -305,7 +299,7 @@ impl<'a> Expression<'a> {
                 .collect(),
             Self::Formula(text) => programs
                 .get(*text)
-                .and_then(|p| p.program.as_ref().ok())
+                .and_then(|p| p.as_ref().ok())
                 .and_then(|p| p.inputs().node.as_ref()?.properties.as_deref())
                 .unwrap_or_default()
                 .iter()
@@ -314,6 +308,33 @@ impl<'a> Expression<'a> {
             _ => Vec::new(),
         }
     }
+}
+
+/// Resolve independent fields even if a separate dependency chain contains a cycle.
+fn dependency_order(prerequisites: &[Vec<usize>], dynamic: &BTreeSet<usize>) -> Vec<usize> {
+    let mut users = vec![Vec::new(); prerequisites.len()];
+    let mut counts = Vec::with_capacity(prerequisites.len());
+    let mut ready = [VecDeque::new(), VecDeque::new()];
+    for (i, dependencies) in prerequisites.iter().enumerate() {
+        counts.push(dependencies.len());
+        if dependencies.is_empty() {
+            ready[usize::from(dynamic.contains(&i))].push_back(i);
+        }
+        for &prerequisite in dependencies {
+            users[prerequisite].push(i);
+        }
+    }
+    let mut ordered = Vec::with_capacity(counts.len());
+    while let Some(i) = ready[0].pop_front().or_else(|| ready[1].pop_front()) {
+        ordered.push(i);
+        for &user in &users[i] {
+            counts[user] -= 1;
+            if counts[user] == 0 {
+                ready[usize::from(dynamic.contains(&user))].push_back(user);
+            }
+        }
+    }
+    ordered
 }
 
 struct NodeValues<'a> {
@@ -339,9 +360,6 @@ impl<'a> NodeValues<'a> {
             }
             if let Some(key) = doc.declarations.get(&(index, row)) {
                 let key = doc.view_declarations.get(key).unwrap_or(key);
-                if key.contains(".@computed.") {
-                    continue;
-                }
                 values.insert(key.as_str(), Cow::Borrowed(value.value.as_str()));
             }
             values.insert(value.name.as_str(), Cow::Borrowed(value.value.as_str()));
@@ -381,15 +399,20 @@ struct Fuel {
 impl Fuel {
     fn evaluate(
         &mut self,
-        formula: &mut PropertyFormula,
+        formula: &mut Result<Formula, String>,
         inputs: &DocumentInputs<'_>,
         index: usize,
     ) -> Result<String, String> {
-        formula.program.as_ref().map_err(Clone::clone)?;
+        let formula = formula.as_mut().map_err(|e| e.clone())?;
         let allowance = self.remaining / self.formulas.max(1) as u64;
         self.formulas = self.formulas.saturating_sub(1);
         let mut remaining = allowance;
-        let result = formula.evaluate(&mut remaining, inputs, index, &mut BTreeMap::new());
+        let encoded = inputs.encode(index, formula.inputs(), inputs::byte_limit(remaining));
+        let result = encoded.read(&mut remaining).and_then(|json| {
+            formula
+                .evaluate_metered(json, &mut remaining)
+                .map_err(|e| e.to_string())
+        });
         self.remaining -= allowance - remaining;
         result
     }
@@ -401,7 +424,7 @@ fn evaluate_node(
     fields: &[Field],
     position: Option<usize>,
     inputs: &mut DocumentInputs<'_>,
-    programs: &mut BTreeMap<String, PropertyFormula>,
+    programs: &mut BTreeMap<String, Result<Formula, String>>,
     fuel: &mut Fuel,
 ) -> Results {
     let node = &doc.outline.nodes[index];
@@ -427,7 +450,7 @@ fn evaluate_node(
         .enumerate()
         .filter_map(|(i, e)| e.reads_dynamic_properties(programs).then_some(i))
         .collect();
-    let (ordered, _) = strings::dependency_order(&dependencies, &dynamic);
+    let ordered = dependency_order(&dependencies, &dynamic);
     let mut ready = VecDeque::from(ordered);
     let mut waiting = vec![Vec::new(); fields.len()];
     let mut results = Results::new();
@@ -532,13 +555,7 @@ fn validate_result(doc: &Document, field: &Field, value: String) -> Result<Strin
     }
 }
 
-fn publish(
-    doc: &mut Document,
-    index: usize,
-    fields: Vec<Field>,
-    mut results: Results,
-    exact: bool,
-) {
+fn publish(doc: &mut Document, index: usize, fields: Vec<Field>, mut results: Results) {
     let Some(rows) = Arc::make_mut(&mut doc.properties).get_mut(&index) else {
         return;
     };
@@ -571,13 +588,66 @@ fn publish(
             }
         };
     }
-    if exact {
-        return;
-    }
     if let Some(name) = label
         .and_then(|value| value.or(item_label))
         .filter(|name| !name.is_empty())
     {
         doc.names.insert(index, name);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ardent_core::outline::{Outline, ScannedNode};
+
+    #[test]
+    fn a_costly_tag_formula_leaves_fuel_for_other_nodes_and_the_next_refresh()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let heading = |label| ScannedNode {
+            kind: "heading".into(),
+            declared_name: false,
+            label,
+            range: 0..0,
+            label_ranges: vec![],
+            children: vec![],
+        };
+        let outline = Outline::build(
+            "test",
+            "file",
+            b"",
+            &[heading("x".repeat(40_000)), heading("small".into())],
+        );
+        let source = SourceInputs::default();
+        let stored = StoredInputs::default();
+        let inputs = Inputs {
+            properties: &source,
+            resolved: None,
+            source_error: None,
+            stored: &stored,
+        }
+        .for_outline(&outline);
+        let mut rules = Rules::default();
+        let plan = Plan {
+            expressions: [("node.label".into(), 2)].into(),
+            ..Plan::default()
+        };
+        let mut limited = rules.prepare_tag_formulas(&plan);
+        limited.remaining = 500_000;
+        let formula = rules
+            .programs
+            .get_mut("node.label")
+            .expect("compiled label");
+        assert!(
+            limited
+                .evaluate(formula, &inputs, 1)
+                .is_err_and(|e| e.contains("limit"))
+        );
+        assert_eq!(limited.evaluate(formula, &inputs, 2)?, "small");
+
+        let mut fresh = rules.prepare_tag_formulas(&plan);
+        let formula = rules.programs.get_mut("node.label").expect("cached label");
+        assert_eq!(fresh.evaluate(formula, &inputs, 1)?, outline.nodes[1].label);
+        Ok(())
     }
 }

@@ -2,11 +2,115 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Format the outline row with a name template
+
+The browser SHALL expand tag-supplied string templates once. Each placeholder SHALL refer to the ordinary label or a
+property of the same node. It SHALL accept `$identifier`, braced names such as `${total-checked}`, and `$$` for a
+literal dollar sign. A malformed placeholder or a missing value SHALL produce a diagnostic. When a presentation is
+empty, the browser SHALL display the ordinary label.
+
+#### Scenario: Follow progress without renaming a heading
+
+- **WHEN** a project assigns a heading a tag with a label template `$label [${checked-count}/${task-count}]` and the
+  counts are 3 and 5
+- **THEN** the outline displays the heading followed by `[3/5]`
+- **AND** checking another item updates the label at the same node path and keeps the source heading intact
+
+#### Scenario: Read an empty section
+
+- **WHEN** the same heading tag supplies counts of zero in an empty section
+- **THEN** its template displays `[0/0]`
+
+#### Scenario: Expand data once
+
+- **WHEN** a node's ordinary label is `Install $HOME.2`, its `total-checked` is 3 and its template is
+  `$label $$${total-checked}`
+- **THEN** the outline displays `Install $HOME.2 $3`
+
+#### Scenario: Limit the rendered name
+
+- **WHEN** substitutions would expand the name beyond 64 KiB
+- **THEN** the browser displays the ordinary label and reports the name length limit
+
+#### Scenario: Recover from a misspelled property
+
+- **WHEN** the template reads `$cheked_count` and that name has no value
+- **THEN** the browser identifies the missing name and shows the ordinary label
+- **AND** valid computed properties remain available under the node
+
+### Requirement: Navigate and edit properties in the modal
+
+The modal SHALL use the configured property list actions for previous, next and edit. Movement SHALL stop at the list
+boundaries and keep the selected row visible. The modal SHALL distinguish writable and read-only rows as the inline list
+does. Editing SHALL use the existing editor and validation for the selected property. Saving or discarding a draft SHALL
+return to its row in the modal when the target still exists.
+
+#### Scenario: Navigate a long list
+
+- **WHEN** the reader uses Down or `j` to pass the last row that fits in the window
+- **THEN** the next property is selected and visible, and Up or `k` returns to the previous row
+- **AND** the outline selection and source reading position stay in place
+
+#### Scenario: Keep a read-only property selected on refresh
+
+- **WHEN** the reader selects a read-only property and a refresh inserts another row above it
+- **THEN** the same property stays selected if it can still be identified
+- **AND** an unchanged value keeps its page, while an updated value is shown from the start
+
+#### Scenario: Read a long property
+
+- **WHEN** the reader selects a scalar property whose name and value are wider than the modal
+- **THEN** the selected row stays on one line and ends with `...`. Inline, unselected and nested properties use the same
+  truncation
+- **AND** Page Down and Page Up reveal consecutive portions of the value on that row without moving the selection
+
+#### Scenario: Use remapped property actions
+
+- **WHEN** the reader uses a custom next-property binding and then a custom edit binding
+- **THEN** the modal selects the next row and opens its editor if it is writable
+
+#### Scenario: Respect the selected property's editor
+
+- **WHEN** the reader presses the default edit key `e` on a calculated property
+- **THEN** that row stays selected and no editor opens
+- **AND** source-backed scalar properties with an edit grant open their declared editor
+
+#### Scenario: Correct a rejected value
+
+- **WHEN** a writable stored row's editor rejects a draft
+- **THEN** the reader can see the reason and correct the draft even in a four-row terminal
+- **AND** saving a valid replacement returns to the same modal row with its updated value
+
+#### Scenario: Refresh the available actions after a property edit
+
+- **WHEN** saving a property refreshes the selected node and the browser has already loaded its actions
+- **THEN** the viewer keeps displaying those actions until discovery returns the current list
+- **AND** saving or unsetting through a cached action waits for current availability
+
+#### Scenario: Show a formula error once
+
+- **WHEN** the selected node inherits a formula that reads a missing property
+- **THEN** the inspector identifies the failed property and reports the error once
+- **AND** the reader can still inspect an independent successful calculation
+
+#### Scenario: Select a list summary
+
+- **WHEN** the selected property contains a list wider than the modal
+- **THEN** its summary occupies one row and unfolding it reveals the individual entries
+
+#### Scenario: Discover the property window controls
+
+- **WHEN** a reader opens the property list or a nested inspection with hints enabled
+- **THEN** the footer shows the configured bindings for navigating, folding values, inspecting properties and tags,
+  toggling one group or all groups, and closing the viewer
+- **AND** during value entry it shows the active editor’s controls
+- **AND** short windows give priority to property values and diagnostics
+
 ### Requirement: Display sibling positions
 
 The ordinary outline label SHALL include the one-based dotted position for every sibling in a repeated label group
 across all formats. A singleton's ordinary label SHALL be its original label. The browser SHALL display the ordinary
-label when no presentation rule applies and supply that same text as `$label` in a configured name.
+label when no presentation rule applies and supply that same text as `$label` in a tag template.
 
 #### Scenario: Read a nested list
 
@@ -73,26 +177,129 @@ inspection SHALL work on the corresponding rows. The reader SHALL be able to ret
 - **WHEN** the reader presses `e` on a project tag with the Vim editor enabled
 - **THEN** the edit shows a vertical cursor at the insertion position
 
+### Requirement: Inspect properties by contributor
+
+Root values SHALL stay unfolded without a separator. Other inherited properties SHALL appear once under the first direct
+contributor that supplies them, starting with the subject’s type and continuing through its listed tags in order. Tag
+formulas SHALL appear with their contributor. Local and view rows SHALL retain their groups. Only top-level groups SHALL
+have selectable separators. The viewer SHALL provide configurable bindings to toggle one group (Tab) or all groups with
+separators (Shift+Tab).
+
+#### Scenario: Inspect an action choice
+
+- **WHEN** the reader views an action in the expanded actions property or the action menu
+- **THEN** the row shows the action name followed by its description
+- **AND** each choice, including disabled choices, shows its target, arguments and declaring tags
+- **AND** the arguments row lists names in order and unfolds to show their available details
+
+#### Scenario: Fold the selected property's group
+
+- **WHEN** a reader selects `final` in the `#system.tag` group of the `#system.action` definition and presses Tab
+- **THEN** the group’s properties disappear and `>` selects its separator, which reads `#system.tag...`
+- **AND** pressing Tab on the folded separator reopens the group and keeps `>` on that separator
+- **AND** pressing Tab on the open separator folds the group again and keeps the separator selected
+
+#### Scenario: Navigate between groups
+
+- **WHEN** the reader presses `j` or Down at the last property before a top-level separator
+- **THEN** the cursor selects that separator and pressing `k` or Up returns to the preceding property
+
+#### Scenario: Fold and unfold all groups
+
+- **WHEN** the reader presses Shift+Tab with some groups unfolded and others folded
+- **THEN** only the root values and folded separators remain at that level
+- **AND** if folding hides the selection, `>` moves to the separator of the group that contained it
+- **AND** pressing Shift+Tab again unfolds every group with a separator
+- **AND** the root values stay visible through both keypresses
+
+#### Scenario: Inspect a reviewed Rust function
+
+- **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
+- **THEN** both `issue.priority` and `review.priority` appear under the function's `#review` separator
+- **AND** pressing `t` on the `#review` reference opens its definition with a separator for `#issue`
+- **AND** unfolding that reference in place shows the same property values and order without separators
+
+#### Scenario: Unfold an action in place
+
+- **WHEN** a reader unfolds `actions` and then `@set-property`
+- **THEN** the action row reads `@set-property: Sets a source property on a node.`
+- **AND** the expanded rows include `system.tag.final` in the same order as opening the action with `p`
+- **AND** the expansion and any further inline expansions show no separators
+
+#### Scenario: Read a long description
+
+- **WHEN** an action, argument or property declaration has a description that exceeds the width of its list row
+- **THEN** the property viewer shows a single row ending in `...`, including after selection or expansion
+- **AND** in the action menu, the preview ends at a word boundary with `…` and unfolding the entry reveals the full
+  description with word wrapping
+- **AND** in the action menu, Enter on `@delete-node` opens deletion confirmation from either fold state
+
+#### Scenario: Inspect the method’s available actions
+
+- **WHEN** the reader expands the trait method’s actions
+- **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
+- **AND** expanding `type: #rust.fn → actions` shows the action declarations of the tag
+- **AND** each argument row shows its name and available description. Inspecting that argument shows its required flag,
+  value type and applicable constraint
+- **AND** expanding the method's own children reveals its fixed parameter list and body
+
+### Requirement: Use a fixed Vim preset for property values
+
+For text input, the Vim property editors SHALL open a blank field in Insert and a nonempty field in Normal. The editor
+SHALL indicate the mode with a block cursor in Normal and a vertical bar in Insert. Normal SHALL support `w`, `e`, `b`,
+`i`, `I`, `a`, `A`, `c`, `d`, `x` and `r` as described below. Enter SHALL submit in either mode and keep rejected values
+editable. Esc SHALL leave Insert, cancel a pending command, or discard the draft from idle Normal.
+
+#### Scenario: Append an integer or enter a name
+
+- **WHEN** the reader presses `a` on an unrestricted integer list and types `42` followed by Enter
+- **THEN** the browser appends the integer 42
+- **AND** opening the saved item for editing starts in Normal mode
+- **WHEN** the reader opens a new property declaration
+- **THEN** its blank name field accepts typing immediately in Insert mode
+- **AND** Esc returns to Normal with the typed name intact, and each new blank text field starts in Insert
+
+#### Scenario: Insert at the intended position
+
+- **WHEN** the reader chooses `i`, `I`, `a` or `A` in Normal mode
+- **THEN** Insert starts before the cursor, at the first nonblank, after the cursor or at the end, respectively
+- **AND** typing `m z` inserts those literal characters without resizing or folding
+
+#### Scenario: Move across words
+
+- **WHEN** a reader places the cursor on the first character of `pay bill`
+- **THEN** `w` moves to the start of `bill`, `e` there moves to its end, and `b` returns to its start
+
+#### Scenario: Change or delete a word
+
+- **WHEN** the cursor is on the first character of `pay bill` and the reader types `dw`
+- **THEN** the draft contains `bill` and the editor stays in Normal mode
+- **AND** starting at the same position, `cw` enters Insert and leaves the space before `bill` intact
+
+#### Scenario: Cancel an unfinished operator
+
+- **WHEN** the reader types `d` or `c` in Normal mode and presses Esc before a motion
+- **THEN** the pending operation clears and the draft stays open in Normal mode
+
+#### Scenario: Correct one character
+
+- **WHEN** a reader opens the text value `21` in Vim Normal mode and types `xr4`
+- **THEN** the draft contains `4` and the block cursor rests on it
+- **AND** pressing `i` shows a vertical bar before `4` and Esc restores the block cursor
+- **AND** `x` and `r` operate on one grapheme and preserve line breaks
+- **AND** pressing Esc after `r` leaves the text intact and the draft open in Normal mode
+
 ## ADDED Requirements
 
 ### Requirement: Select the effective presentation label
 
-The browser SHALL honor existing exact-path name templates and otherwise use the resolved nonempty `system.node.label`.
-An empty presentation SHALL show the ordinary outline label. Templates SHALL continue to expand the reserved `$label` as
-the ordinary label. A failed child summary on a list item SHALL fall back to its item label and identify the failed
-property in the inspector.
-
-#### Scenario: Maintain an existing exact-path heading rule
-
-- **WHEN** a heading inherits a presentation label and also has an explicit computed name of `$label [$count]` at its
-  node path
-- **THEN** the row uses its exact-path name and renders the ordinary heading label once
-- **WHEN** the user removes that rule
-- **THEN** the row uses its inherited presentation
+The browser SHALL use the resolved nonempty `system.node.label`. An empty presentation SHALL show the ordinary outline
+label. Templates SHALL continue to expand the reserved `$label` as the ordinary label. A failed child summary on a list
+item SHALL fall back to its item label and identify the failed property in the inspector.
 
 #### Scenario: Clear the presentation
 
-- **WHEN** the effective presentation is empty and the user has no exact-path name
+- **WHEN** the effective presentation is empty
 - **THEN** the row shows the ordinary outline label and selecting it opens the same source
 
 ### Requirement: Identify settings by provider
@@ -134,3 +341,10 @@ preview its original bytes and expose its properties and effective edit-action.
 
 - **WHEN** the optional user settings file is missing
 - **THEN** User Settings shows the expected path and the reader can return without creating a file
+
+## REMOVED Requirements
+
+### Requirement: Edit property definitions on the selected node
+
+**Reason**: The selected node displays its inherited calculated values. Their definitions belong to the supplying tag.
+**Migration**: None.

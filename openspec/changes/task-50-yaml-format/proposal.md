@@ -18,6 +18,9 @@ to identify collapsed items such as services by a meaningful field while keeping
 - Show namespaces as written in the tag browser and individual providers in settings. Markdown list items adopt the same
   list presentation, including `item.1` for a singleton.
 
+- **Breaking:** Replace project rules keyed by exact node path with tag-declared formulas and labels. Remove the
+  top-level `computed` setting and its per-node formula writer. Show checkbox progress on each Markdown checklist.
+
 ## Capabilities
 
 ### New Capabilities
@@ -30,9 +33,11 @@ to identify collapsed items such as services by a meaningful field while keeping
 - `source-actions` unifies source content editing with other property edits.
 - `ardent-schemas` preserves existing per-node restrictions on content edits.
 - `node-tags` defines the shared presentation property and the utility tag declarations.
+- `ardent-layout` retires the top-level `computed` setting.
+- `format-components` supplies prototype tags and expressions on existing format types.
 - `computed-node-properties` defines direct-child inputs and tag-supplied computations.
 - `outline-browser` defines label precedence, fallback, namespace groups and provider settings.
-- `markdown-format` applies the list-item mixin to plain items and checkboxes.
+- `markdown-format` applies the list-item mixin to items and the check-counter mixin to lists.
 - `hosted-agent` updates the catalog group named in the existing project-tag creation scenario.
 
 ## Impact

@@ -1,5 +1,25 @@
 {
   "kind": "format",
   "namespace": "markdown",
-  "list-items": ["item", "checkbox"]
+  "list-items": ["item", "checkbox"],
+  "tags": {
+    "checkbox": {
+      "tags": ["utils.checkbox"],
+      "computed": {
+        "utils.checkbox.is-checked": {
+          "formula": "node.properties.checked"
+        }
+      }
+    },
+    "list": {
+      "tags": [
+        "utils.check-counter"
+      ],
+      "computed": {
+        "system.node.label": {
+          "formula": "node.properties['utils.check-counter.checkbox-count'] == '0' ? '' : node.label + ' [' + node.properties['utils.check-counter.checked-count'] + '/' + node.properties['utils.check-counter.checkbox-count'] + ']'"
+        }
+      }
+    }
+  }
 }

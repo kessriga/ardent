@@ -1,5 +1,46 @@
 # Computed node properties
 
+## MODIFIED Requirements
+
+### Requirement: Evaluate properties for the configured node
+
+For each node that inherits a formula from its type or tags, Ardent SHALL expose `node` and its `descendants` in
+document order to each named formula. Each input node SHALL expose its kind, ordinary label, source properties by name,
+and resolved stored entries grouped by enabled view plugin. A successful expression yielding text, an integer, a finite
+floating-point number or a boolean SHALL supply the value displayed in its inline row. Formulas SHALL evaluate
+independently.
+
+#### Scenario: Count checkbox items in a section
+
+- **WHEN** a heading with a section-counting tag contains two checked items, one unchecked item and a plain item, and
+  its subheading contains one checked and one unchecked item
+- **THEN** a count on the heading filtered by `in_section` shows 2/3, with the Markdown format plugin alone
+- **AND** the subheading contributes to a formula using all `descendants`, which can count 3/5 across both sections
+
+#### Scenario: Find deadlines from a particular view
+
+- **WHEN** one unfinished item has two resolved markdown-task entries with a deadline and another has a deadline only
+  from a different view plugin
+- **THEN** a formula counting items with any markdown-task deadline counts one item
+- **AND** orphaned entries contribute to neither item
+
+### Requirement: Refresh values with their inputs
+
+The browser SHALL update affected values and names on the next document refresh after a checkbox, stored view field,
+formula, tag assignment, template or contributing plugin changes. An edit through the browser SHALL refresh dependent
+rows after the save. Removing a tag assignment SHALL remove the values supplied only through that assignment.
+
+#### Scenario: Edit only a stored deadline
+
+- **WHEN** a reader adds a stored deadline to an unfinished checkbox with no deadline and the document refreshes
+- **THEN** the unfinished-with-deadline count increases by one while the checked and total counts keep their values
+- **AND** checking that item increases the checked count and decreases the unfinished-with-deadline count
+
+#### Scenario: Change a formula with the same source bytes
+
+- **WHEN** a reader changes the checked-count formula to count unchecked items
+- **THEN** the next refresh shows the revised result in both the property row and the label that uses the count
+
 ## ADDED Requirements
 
 ### Requirement: Read ordered direct children in CEL

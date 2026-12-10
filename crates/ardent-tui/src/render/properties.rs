@@ -385,6 +385,7 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use crate::value_choices::ValueChoices;
+    use ardent_core::actions::ArgumentEditor;
     use ardent_core::config::BrowserPreferences;
     use ardent_core::properties::{EditKind, Property};
     use ardent_core::tags::ValueType;
@@ -514,7 +515,7 @@ mod tests {
             let target = doc.edits.get_mut(&(1, 2)).expect("deadline target");
             target.row_name = declaration.into();
             target.kind = EditKind::Source {
-                editor: ardent_core::actions::ArgumentEditor::SingleLine,
+                editor: ArgumentEditor::SingleLine,
                 revision: doc.action_revision.clone(),
             };
             crate::tests::add_edit_action(&mut doc, 1, &format!("@set-property {declaration}"));
@@ -1066,7 +1067,11 @@ mod tests {
         let prefs = BrowserPreferences::from_yaml(
             "schema: 1\nbrowser: {keymap: {outline: {show_properties: v}, properties: {next: n, edit: x, unset_value: z}}}",
         ).expect("test bindings");
-        for kind in [EditKind::Stored, EditKind::String, EditKind::Formula] {
+        let multiline = EditKind::Source {
+            revision: editing_document("123")?.action_revision,
+            editor: ArgumentEditor::Multiline,
+        };
+        for kind in [EditKind::Stored, multiline.clone()] {
             let value = RefCell::new(String::from("123"));
             let load = |_: &str| {
                 let mut doc = editing_document(&value.borrow())?;
@@ -1117,8 +1122,8 @@ mod tests {
             );
             let screen = snapshot(&browser, 74, 18).0.join("\n");
             assert!(screen.contains("123"));
-            assert_eq!(screen.contains("┌─ deadline "), kind == EditKind::Formula);
-            if kind != EditKind::Formula {
+            assert_eq!(screen.contains("┌─ deadline "), kind == multiline);
+            if kind != multiline {
                 assert!(screen.contains("Enter save | Esc cancel"), "{screen}");
                 assert!(!screen.contains("q/Esc close"), "{screen}");
                 assert!(screen.contains("> ⚬ deadline: 123"), "{screen}");
