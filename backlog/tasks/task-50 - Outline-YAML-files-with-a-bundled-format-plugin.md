@@ -1,11 +1,11 @@
 ---
 id: TASK-50
 title: Outline YAML files with a bundled format plugin
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 14:06'
+updated_date: '2026-12-10 16:36'
 labels: []
 dependencies:
   - TASK-51
@@ -18,7 +18,7 @@ references:
   - openspec/specs/node-tags/spec.md
   - openspec/specs/computed-node-properties/spec.md
   - openspec/specs/outline-browser/spec.md
-  - openspec/changes/task-50-yaml-format
+  - openspec/changes/archive/2026-12-10-task-50-yaml-format
 type: feature
 ordinal: 50000
 ---
@@ -85,12 +85,12 @@ and individual plugin names so readers can configure each provider.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -154,6 +154,9 @@ access, read-only offsets and both keyboard paths.
 
 Address the four Range review findings. Verify unwritten Rust slots, constrained field choices, editor key hints and
 declaration navigation with regression tests and the review gate.
+
+Time the full gate and isolate repeated WebAssembly compilation. Keep every test and gate stage enabled, verify a full
+run under 20 minutes, then archive the OpenSpec change.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -243,3 +246,19 @@ Range review fixes preserve the insertion point for unwritten Rust syntax while 
 endpoint offers declared whole-range choices. The editor shows the active Vim and preview controls, and p on a field’s
 value-type opens system.property.value-type.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Implemented the bundled YAML plugin, explicit tag-based labels, editable YAML scalars, settings browsing, inspectable
+CEL formulas and Range fields. Archived the OpenSpec change and reconciled the overlapping source-action requirement.
+
+The delegated final just check passed in 6m 13s with existing build artifacts and in 17m 23s with an empty Cargo target
+directory and Ardent cache on the same machine. Both runs passed 1,104 workspace tests and all 11 recipe tests,
+formatting, Clippy and the build. The separate guest workspace passed 178 tests. All 16 OpenSpec validation items
+passed.
+
+Profiling traced the long runs to Wasmtime compiling real components with an unoptimized Cranelift. Optimizing
+third-party dependencies in the test profile reduced a measured cold CEL load from 251s to 11.3s. Two terminal tests now
+wait for the intended dialog or saved source to appear before sending the next key.
+<!-- SECTION:FINAL_SUMMARY:END -->

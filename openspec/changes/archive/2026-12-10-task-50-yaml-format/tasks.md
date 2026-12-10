@@ -56,7 +56,7 @@
       preview and saved assignment after reopening.
 - [x] 5.2 Document and test the sequence paths before and after insertion or reorder and the single-to-multiple-document
       transition. Verify that the documented source file, paths and rendered labels match the fixtures.
-- [ ] 5.3 Use `just check-fast` during implementation and review. Format changed documentation with `just fmt-md`, read
+- [x] 5.3 Use `just check-fast` during implementation and review. Format changed documentation with `just fmt-md`, read
       the Backlog task through the CLI and validate the specs with `openspec validate --all --strict`. Record the
       maintainer's final `just check` result once review is complete and the gate passes.
 
@@ -93,7 +93,3 @@
       persistence and read-only source fields.
 - [x] 8.4 Verify unwritten Rust slots and empty files, whole-range choices, editor hints and navigation from a field to
       its value-type declaration.
-
-## Workflow follow-up
-
-- Archive the change with the implementation and update TASK-50 in the same PR after final verification.

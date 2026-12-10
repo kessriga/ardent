@@ -317,7 +317,7 @@ step SHALL authorize the host to save it in the open project.
 - **WHEN** an agent previews creation of `#bug` with type `#issue`
 - **THEN** the host requests the missing severity and the reader can review the completed values before any write
 - **WHEN** the reader approves
-- **THEN** the new tag appears in the Project group after reopening, ready for assignment, and the originating node
+- **THEN** the new tag appears in the `project` group after reopening, ready for assignment, and the originating node
   keeps its current tags
 
 #### Scenario: Reject a stale or cancelled creation
