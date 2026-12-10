@@ -70,6 +70,63 @@ fn scan(root: &Path, path: &str, plugin: &mut FormatPlugin, text: &str) -> TestR
 }
 
 #[test]
+fn format_functions_read_the_selected_descendants_after_source_edits() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  summary:
+    properties: {depth: integer, file-depth: integer}
+    computed:
+      summary.file-depth: {formula: markdown.headingLevel(node)}
+      summary.depth:
+        formula: descendants.filter(n, n.kind == 'heading').map(n, markdown.headingLevel(n))[1] + 10
+tag-extensions:
+  markdown.file: {tags: [summary]}
+",
+    )?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    let mut plugins = DocumentPlugins::new(vec![markdown.clone()]);
+    for (source, depth) in [
+        ("# First\n\nSecond\n------\n", 2),
+        ("# First\n\n#### Second\n", 4),
+    ] {
+        scan(root, FILE, &mut markdown, source)?;
+        let document = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(
+            matches!(document.diagnostics.as_slice(), [error]
+            if error.contains("summary.file-depth") && error.contains("markdown.headingLevel is unavailable on this node")),
+            "{:?}",
+            document.diagnostics
+        );
+        let heading = document
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.name() == "Second")
+            .ok_or("missing Second")?;
+        for (index, key, expected) in [
+            (0, "summary.depth", depth + 10),
+            (heading, "markdown.heading.level", depth),
+        ] {
+            let (&(_, row), _) = document
+                .declarations
+                .range((index, 0)..=(index, usize::MAX))
+                .find(|(_, id)| id.as_str() == key)
+                .ok_or("missing property")?;
+            assert_eq!(document.properties[&index][row].value, expected.to_string());
+            assert!(!document.edits.contains_key(&(index, row)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn range_formulas_use_the_selected_nodes_and_preserve_endpoint_types() -> TestResult {
     let project = tempfile::tempdir()?;
     let root = project.path();

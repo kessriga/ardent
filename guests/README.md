@@ -34,6 +34,17 @@ three displays `[2/3]` after its ordinary label.
 python guests/package.py target/guests/wasm32-wasip2/release plugins
 ```
 
+A format can export the optional `source-node-functions` world. In `describe`, give each function a local CEL
+identifier, a description and its return type (`integer`, `boolean` or `text`). A function takes one outline node.
+Formulas use the package name as the function namespace, with hyphens written as underscores. A tag namespace override
+preserves the function name.
+
+On the first call to a function for an opened document, Ardent calls `evaluate(name, source)` with that document's
+bytes. Return each applicable scanner node index once with its typed result. Omit nodes outside the function's domain.
+Ardent reuses the results for the current evaluation and reports an error on a call for an omitted node. Markdown
+exposes `markdown.headingLevel(node)` this way. Its manifest declares the call as the formula for
+`markdown.heading.level`.
+
 The browser embeds the CEL evaluator for computed properties. After changing its source or WIT interface, rebuild the
 guests with `python3 guests/build.py` and copy the evaluator into the host crate.
 

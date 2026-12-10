@@ -2322,6 +2322,11 @@ fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Resul
     let mut session = Session::open(root, &slave, master)?;
     session.wait_for("shift-log.md")?;
     session.open_selected_file()?;
+    session.keys(b"jp")?;
+    session.select_lower_property_row("▸ type:", "⚬ level: 1")?;
+    session.keys(b"p")?;
+    session.wait_for("formula: markdown.headingLevel(node)")?;
+    session.keys(b"qk")?;
     // Open the title, skip the folded morning shift, then open the evening's east ladder.
     session.keys(b"\x1b[C\x1b[C\x1b[Cj\x1b[C\x1b[C\x1b[C\x1b[C")?;
     session.wait_screen(&["Evening shift", "East ladder", "list [2/3]"], &[])?;

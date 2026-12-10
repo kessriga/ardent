@@ -980,6 +980,11 @@ nested headings. For example,
 `descendants.filter(n, n.in_section && "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()`
 counts nodes in the current section that have a stored Markdown task deadline.
 
+In a Markdown document, `markdown.headingLevel(node)` returns a heading's depth from 1 to 6. The Markdown plugin reads
+the heading marker, including the underline on a setext heading. Select a heading, press `p`, select `level`, and press
+`p` again to see this formula. To count second-level headings in a section, use
+`descendants.filter(n, n.kind == 'heading' && markdown.headingLevel(n) == 2).size()`.
+
 A tag can set `system.node.label` to a formula or a string template. In a template, `$label` gives the ordinary outline
 label and `$name` gives the intrinsic name. Use `${checked-count}` for a property name containing a hyphen and `$$` for
 a literal dollar sign. An empty label uses the ordinary outline label. The inspector shows any formula diagnostic on the

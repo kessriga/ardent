@@ -709,7 +709,14 @@ impl FormatPlugin {
                 RuntimeError::Invalid("manifest tag settings must name a declared format type"),
             )?;
             tag.tags.extend(settings.tags.iter().cloned());
-            tag.computed.extend(settings.computed.clone());
+            for (key, expression) in &settings.computed {
+                let key = if key.starts_with(&format!("{}.", self.name)) {
+                    self.tag_namespace().property(key)?
+                } else {
+                    key.clone()
+                };
+                tag.computed.insert(key, expression.clone());
+            }
         }
         if !self.tags.is_empty() {
             TagDefinitions::default()
@@ -1261,6 +1268,14 @@ mod tests {
         let mut format =
             FormatPlugin::load(project.path(), "markdown")?.ok_or("missing Markdown plugin")?;
         let definitions = format.tag_definitions()?;
+        assert_eq!(
+            definitions["notes.heading"]
+                .computed
+                .get("notes.heading.level"),
+            Some(&PropertyExpression::Formula(
+                "markdown.headingLevel(node)".into()
+            ))
+        );
         assert!(
             definitions["notes.list"]
                 .tags

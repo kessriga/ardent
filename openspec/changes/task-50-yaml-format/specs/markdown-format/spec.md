@@ -36,3 +36,15 @@ Every `#markdown.list` SHALL inherit the read-only CEL integers `checked-count` 
 - **WHEN** a reader adds the first direct checkbox or removes the last one
 - **THEN** the list retains its type, node path and list actions
 - **AND** a project tag that also supplies a property named `checked` has no effect on the count
+
+### Requirement: Explain heading depth with a format function
+
+The Markdown heading's read-only integer `level` SHALL declare the CEL formula `markdown.headingLevel(node)`. The plugin
+SHALL use the same heading syntax that determines outline nesting.
+
+#### Scenario: Inspect and refresh a heading
+
+- **WHEN** a reader inspects `level` on a heading with a dash underline
+- **THEN** the value is 2 and its formula is `markdown.headingLevel(node)`
+- **WHEN** the heading changes to a fourth-level ATX heading
+- **THEN** the refreshed property and calls from project formulas both return 4

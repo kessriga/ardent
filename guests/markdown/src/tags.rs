@@ -1,6 +1,6 @@
 use ardent_format_guest::tags::{self, Declaration, Group, Guest, Value, ValueType};
 
-use super::{Component, ENGINE, properties};
+use super::{Component, ENGINE, node_functions, properties};
 
 impl Guest for Component {
     fn declarations() -> Vec<Declaration> {
@@ -28,8 +28,8 @@ impl Guest for Component {
                     if let Some(checked) = checked {
                         fields.push(tags::field(tag, "checked", Value::Boolean(checked)));
                     }
-                    if let Some(level) = level {
-                        fields.push(tags::field(tag, "level", Value::Integer(level.into())));
+                    if let Some(level) = node_functions::heading_level(kind, level) {
+                        fields.push(tags::field(tag, "level", Value::Integer(level)));
                     }
                     if let Some((key, text)) = properties::written(tag, syntax, &source) {
                         let owner = if key == "content" { "system.node" } else { tag };
@@ -64,7 +64,11 @@ impl ardent_format_guest::tag_descriptions::Guest for Component {
         [
             ("file", None, "A Markdown source file."),
             ("heading", None, "A heading and the section below it."),
-            ("heading", Some("level"), "The heading depth, from 1 to 6."),
+            (
+                "heading",
+                Some("level"),
+                "The depth set by the heading marker or underline, from 1 to 6.",
+            ),
             ("checkbox", None, "A list item with a task marker."),
             (
                 "checkbox",

@@ -6,6 +6,10 @@ component: format.wasm
 namespace: "markdown"
 list-items: ["item", "checkbox"]
 tags:
+  "heading":
+    "computed":
+      "markdown.heading.level":
+        "formula": "markdown.headingLevel(node)"
   "checkbox":
     "tags": ["utils.checkbox"]
     "computed":
