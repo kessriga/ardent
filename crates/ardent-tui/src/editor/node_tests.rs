@@ -13,7 +13,7 @@ use crate::render::{Paging, snapshot};
 use crate::tests::{add_edit_action, files, scanned_document};
 use crate::{Browser, Document, Screen};
 
-fn body_target(doc: &mut Document, node: usize, original: &str) {
+fn body_target(doc: &mut Document, node: usize, plugin: &str, original: &str) {
     let key = "system.node.content";
     let rows = Arc::make_mut(&mut doc.properties).entry(node).or_default();
     let row = rows.len();
@@ -32,12 +32,7 @@ fn body_target(doc: &mut Document, node: usize, original: &str) {
             },
             file: doc.outline.nodes[0].label.clone(),
             node: doc.outline.nodes[node].path.clone(),
-            plugin: doc.outline.nodes[node]
-                .type_tag
-                .split('.')
-                .next()
-                .expect("namespace")
-                .into(),
+            plugin: plugin.into(),
             entry: String::new(),
             field: key.into(),
             row_name: key.into(),
@@ -94,7 +89,7 @@ fn document(name: &str) -> Document {
         ]
         .into(),
     );
-    body_target(&mut doc, 2, "");
+    body_target(&mut doc, 2, "example-package", "");
     doc.hidden_empty_nodes.insert(2);
     for (node, type_tag) in [(0, "sample.file"), (1, "sample.param")] {
         Arc::make_mut(&mut doc.properties).insert(
@@ -534,14 +529,14 @@ fn rust_body_draft_uses_relative_text_and_submits_the_reviewed_source_layout() {
                     format_plugin: Some("rust".into()),
                     edit_action: Some(NodeEditDeclaration {
                         action: PrimaryAction::SetProperty("system.node.content".into()),
-                        editor: ArgumentEditor::Multiline,
+                        editor: ArgumentEditor::SingleLine,
                     }),
                     ..Default::default()
                 },
             )]
             .into(),
         );
-        body_target(&mut doc, 1, &source[edit.clone()]);
+        body_target(&mut doc, 1, "rust", &source[edit.clone()]);
         doc.resolve_edit_actions();
         Ok(doc)
     };

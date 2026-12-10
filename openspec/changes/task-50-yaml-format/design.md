@@ -88,6 +88,11 @@ project tags under `project`. Preserve full IDs and supplying package metadata f
 keyed by provider, with `system` for host settings and each plugin listed by its package name. A shared namespace cannot
 identify which of two packages a user wants to configure.
 
+Open the project and user configuration files in TASK-51's embedded single-file browser. Group the YAML nodes for
+display and retain their original source paths, ranges and edit grants. Validate the complete candidate against the
+selected scope before the single-file writer replaces the file. The calling browser retains its selection while the
+reader switches scopes.
+
 ## Risks / Trade-offs
 
 - A second document changes the paths for the first. Show the transition explicitly in the examples and test both

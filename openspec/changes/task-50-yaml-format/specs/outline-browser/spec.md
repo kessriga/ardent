@@ -97,10 +97,9 @@ property in the inspector.
 
 ### Requirement: Identify settings by provider
 
-The provider list in settings SHALL include `system` and identify each configurable plugin by its package name,
-including when multiple packages declare tags in one namespace. The first visible rows SHALL be the providers. Each
-provider SHALL expose its configured settings as a read-only YAML outline with mapping keys and ordered list items.
-Selecting a row SHALL preview its YAML. Opening settings SHALL work even if the project does not track YAML files.
+Settings SHALL list `system` and configured plugin packages as the top-level rows. Each scope SHALL show its authored
+YAML in source order within each provider, even in projects that do not track YAML. Selecting a source node SHALL
+preview its original bytes and expose its properties and effective edit-action.
 
 #### Scenario: Configure packages that share a namespace
 
@@ -114,3 +113,22 @@ Selecting a row SHALL preview its YAML. Opening settings SHALL work even if the 
 - **THEN** the reader can unfold `markdown`, unfold `files` and select each pattern to preview its value
 - **AND** folding all returns selection to `system` at the top level
 - **AND** a package configured as an empty mapping has no child settings
+
+#### Scenario: Cycle between settings scopes
+
+- **WHEN** a reader presses `S` three times from the explorer or a source outline
+- **THEN** the browser opens Project Settings, opens User Settings, then restores the original selection
+- **AND** each scope lists only settings authored in that file
+- **AND** Esc from either settings outline restores the original selection directly
+
+#### Scenario: Edit settings through their YAML nodes
+
+- **WHEN** a reader inspects a scalar with `p` and saves a permitted source edit
+- **THEN** the single-file session validates the complete candidate configuration for the selected scope
+- **AND** a valid edit updates that source file and refreshes the selected node without storing annotations
+- **AND** a rejected edit preserves the original bytes and reports the validation error
+
+#### Scenario: Open settings without a user configuration
+
+- **WHEN** the optional user settings file is missing
+- **THEN** User Settings shows the expected path and the reader can return without creating a file

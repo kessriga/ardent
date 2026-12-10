@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-09 20:51'
+updated_date: '2026-12-10 01:12'
 labels: []
 dependencies:
   - TASK-51
@@ -151,4 +151,8 @@ signatures, and a Markdown checkbox with an independent deadline editor.
 Settings opens with system selected and the plugins alongside it. The bundled YAML component outlines each provider’s
 configured keys and list items, including in projects that track other formats. The example now shows the YAML plugin’s
 file patterns. Verified navigation and return in the terminal using the example configuration.
+
+Integrated TASK-51's single-file browser for Project Settings and User Settings. Provider groups retain the underlying
+YAML nodes and source ranges. Saves validate the selected configuration before replacing its file. Opening a missing
+user configuration shows its path.
 <!-- SECTION:NOTES:END -->

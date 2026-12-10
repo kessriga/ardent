@@ -2160,6 +2160,81 @@ fn help_lists_commands_outside_a_project() -> io::Result<()> {
 }
 
 #[test]
+fn cycles_and_edits_settings() -> io::Result<()> {
+    let workspace = common::temp_dir()?;
+    let personal = common::temp_dir()?;
+    let root = workspace.path();
+    common::create_project(root, &["markdown"])?;
+    let project_path = root.join(".ardent/config.yaml");
+    let project_yaml = concat!(
+        "schema: 1\nformats:\n  markdown:\n    files: ['unused', '*.md'] # keep\n",
+        "tag-definitions:\n  base:\n    properties: {caption: string}\n",
+        "    computed: {base.caption: !template hello}\n",
+    );
+    fs::write(&project_path, project_yaml)?;
+    fs::write(root.join("caller.md"), "# Caller\n")?;
+    let user_dir = personal.path().join("ardent");
+    let user_path = user_dir.join("config.yaml");
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.env("XDG_CONFIG_HOME", personal.path());
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open_command(command, root, &slave, master)?;
+    session.wait_for("caller.md")?;
+    session.open_selected_file()?;
+    session.keys(b"jS")?;
+    session.wait_screen(&["Project Settings", "system", "markdown"], &["Explorer"])?;
+    session.keys(b"jljljp")?;
+    session.wait_screen(
+        &[
+            "properties",
+            "content: unused",
+            "edit-action: @set-property",
+        ],
+        &[],
+    )?;
+    session.keys(b"qe")?;
+    session.wait_for("Editing")?;
+    session.keys(b"x\r")?;
+    session.wait_until("save the real project pattern", |_| {
+        fs::read_to_string(&project_path)
+            .is_ok_and(|s| s == project_yaml.replace("unused", "unusedx"))
+    })?;
+    session.wait_screen(&["unusedx"], &["Saving", "Editing"])?;
+    session.keys(b"S")?;
+    session.wait_screen(&["User Settings", "config.yaml"], &["markdown"])?;
+    assert!(!user_path.exists());
+    session.keys(b"S")?;
+    session.wait_for("Outline  caller.md")?;
+    session.keys(b"p")?;
+    session.wait_for("Caller properties")?;
+    session.keys(b"q")?;
+
+    fs::create_dir_all(&user_dir)?;
+    let user_yaml = "schema: 1\nbrowser: {dropdown_visible_rows: 3} # personal\n";
+    fs::write(&user_path, user_yaml)?;
+    session.keys(b"SS")?;
+    session.wait_screen(&["User Settings", "system"], &["markdown"])?;
+    session.keys(b"ljjlje")?;
+    session.wait_for("Editing")?;
+    session.keys(b"\x7f0\r")?;
+    session.wait_for("Editing")?;
+    session.wait_for("invalid")?;
+    assert_eq!(fs::read_to_string(&user_path)?, user_yaml);
+    session.keys(b"\x7f4\r")?;
+    session.wait_until("save a valid user preference", |_| {
+        fs::read_to_string(&user_path).is_ok_and(|s| s == user_yaml.replace(": 3", ": 4"))
+    })?;
+    session.wait_screen(&["dropdown_visible_rows"], &["Editing", "Saving"])?;
+    session.keys(b"\x1b")?;
+    session.wait_for("Outline  caller.md")?;
+    assert!(!user_dir.join(".ardent").exists());
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn edits_a_yaml_scalar_from_the_outline_and_property_inspector() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();

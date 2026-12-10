@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 
 use ardent_core::config::{self, BrowserPreferences};
@@ -21,8 +22,8 @@ mod computed_tests;
 mod details;
 mod properties;
 mod refresh;
-pub(crate) mod single;
 mod settings;
+pub(crate) mod single;
 mod source_edits;
 mod tag_catalog;
 mod theme;
@@ -41,7 +42,11 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     let mut refresh = Refresh::start(project.clone())?;
     let mut invalid_selector = false;
     let mut failed = false;
-    let plugins = RefCell::new(DocumentPlugins::with_positions(project.positions.clone()));
+    let plugins = Rc::new(RefCell::new(DocumentPlugins::with_positions(
+        project.positions.clone(),
+    )));
+    let settings_plugins = Rc::clone(&plugins);
+    let settings_root = root.clone();
     let settings_yaml = RefCell::new(None);
     let observed = Cell::new(None);
     let save_project = project.clone();
@@ -57,19 +62,6 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
         palette,
         user_preferences(crate::xdg::config_dir().as_deref()),
         |path| {
-            if path == ardent_tui::SETTINGS {
-                let project_dir = root.join(ARDENT_DIR);
-                let config = fs::read_to_string(project_dir.join(config::FILE_NAME))?;
-                let mut yaml = settings_yaml.borrow_mut();
-                let yaml = match &mut *yaml {
-                    Some(yaml) => yaml,
-                    slot => slot.insert(crate::release::settings_format(
-                        &project_dir,
-                        plugins.borrow().compilation_dir.as_deref(),
-                    )?),
-                };
-                return settings::document(&config, yaml);
-            }
             let mut plugins = plugins.borrow_mut();
             if let Some(definitions) = after_save.try_iter().last() {
                 plugins.tag_definitions = definitions;
@@ -108,9 +100,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             }
             Ok(refresh
                 .ready(
-                    open_path.filter(|path| {
-                        !matches!(*path, ardent_tui::TAG_CATALOG | ardent_tui::SETTINGS)
-                    }),
+                    open_path.filter(|path| *path != ardent_tui::TAG_CATALOG),
                     observed.take(),
                 )?
                 .map(|event| {
@@ -158,7 +148,17 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                 },
             )
         },
-        (actions, project),
+        (actions, project, move |scope| {
+            let mut yaml = settings_yaml.borrow_mut();
+            let yaml = match &mut *yaml {
+                Some(format) => format,
+                slot => slot.insert(crate::release::settings_format(
+                    &settings_root.join(ARDENT_DIR),
+                    settings_plugins.borrow().compilation_dir.as_deref(),
+                )?),
+            };
+            settings::open(&settings_root, scope, yaml)
+        }),
     )?;
     Ok(if failed || invalid_selector {
         ExitCode::FAILURE
@@ -338,8 +338,9 @@ fn assemble(
             path,
             &structure,
             &source_inputs,
-            (plugins.computed.matches(&structure.stamp.format) || tag_definitions.has_property_formulas())
-                .then_some(&mut stored),
+            (plugins.computed.matches(&structure.stamp.format)
+                || tag_definitions.has_property_formulas())
+            .then_some(&mut stored),
         ),
         None => sync::views::ViewProperties {
             rows: source_inputs.rows.clone(),
@@ -447,7 +448,7 @@ fn assemble(
             &document.tag_definitions,
             &plugins.conflicting_tag_nodes,
         ),
-        None => Ok(BTreeMap::new()),
+        None => Ok(Default::default()),
     };
     if let Err(error) = disabled.and_then(|disabled| {
         plugins.source_edit_targets(

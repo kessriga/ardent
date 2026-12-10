@@ -124,12 +124,16 @@ pub(super) struct Cache {
 
 impl Page {
     pub(crate) fn instance_actions(&self, node: usize) -> InstanceActions<'_> {
-        self.inspected_actions
-            .get(&self.document.outline.nodes[node].path)
+        let path = &self.document.outline.nodes[node].path;
+        if crate::settings::is_group(path) {
+            return InstanceActions::Ready(&[]);
+        }
+        self.inspected_actions.get(path)
     }
 
     pub(crate) fn action_restriction_ready(&self, path: &str) -> bool {
-        matches!(self.inspected_actions.get(path), InstanceActions::Ready(_))
+        crate::settings::is_group(path)
+            || matches!(self.inspected_actions.get(path), InstanceActions::Ready(_))
     }
 
     fn next_action_subject(&self) -> Option<usize> {
@@ -151,10 +155,12 @@ impl Page {
                     .chain(entry.folds.opened_action_children())
             }))
             .find_map(|path| {
-                if matches!(
-                    self.inspected_actions.get(path),
-                    InstanceActions::Loading(_)
-                ) {
+                if !crate::settings::is_group(path)
+                    && matches!(
+                        self.inspected_actions.get(path),
+                        InstanceActions::Loading(_)
+                    )
+                {
                     self.document
                         .outline
                         .nodes
@@ -390,12 +396,10 @@ impl Discovery {
                 if page.source_only {
                     actions.retain_mut(|action| {
                         action.can_change_enabled = false;
-                        action.declaration.as_ref().is_some_and(|grant| {
-                            matches!(
-                                grant.verb,
-                                ActionVerb::SetProperty | ActionVerb::SetContents
-                            )
-                        })
+                        action
+                            .declaration
+                            .as_ref()
+                            .is_some_and(|grant| grant.verb == ActionVerb::SetProperty)
                     });
                 }
                 page.inspected_actions.entries.insert(path, actions);

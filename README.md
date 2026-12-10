@@ -575,10 +575,13 @@ at the bottom of that group. Press `e` on a project tag to rename it. Press `T` 
 the source selection. In a tag’s property viewer, select `tags` and press `a` to choose another prototype. Enter saves
 the choice in the project configuration.
 
-Press `S` in the explorer or outline to browse `.ardent/config.yaml`. The first rows are `system` and the configured
-plugins. Press `l` to unfold a provider and `j` to select a setting. In the example project, unfold `yaml`, then
-`files`, to see the file patterns. The source pane shows the YAML for the selected row. A plugin configured as `{}` has
-no child settings. Press `S` or Esc to return.
+Press `S` in the explorer or outline to open **Project Settings** (`.ardent/config.yaml`). Press `S` again to open
+**User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`), then once more to return to your original selection. Esc
+closes either settings outline directly. Opening User Settings shows the expected path if the optional file is missing.
+
+Each scope shows its own settings under `system` and the configured plugin names. In the example project, unfold `yaml`,
+then `files`, to see its patterns. Press `p` to inspect a YAML node or `e` to edit a scalar with an `edit-action`.
+Ardent validates the edited configuration before saving it to that file.
 
 On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
 `Create #review` first and `#reviewer` below it. Enter on the first choice starts creation. Select an existing tag and

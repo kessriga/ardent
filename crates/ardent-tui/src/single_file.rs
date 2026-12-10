@@ -1,6 +1,7 @@
 //! Open a source document with the reload and save operations for that file.
 
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ardent_core::actions::AvailableActions;
@@ -16,10 +17,32 @@ pub(super) type Inspect = dyn Fn(&str, &str) -> io::Result<AvailableActions> + S
 pub(super) type Save =
     dyn Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>> + Send + Sync;
 
+pub use ardent_core::config::ConfigScope as SettingsScope;
+
+/// A settings file with its own source operations, or the expected path of an absent file.
+pub enum SettingsFile {
+    File(Box<SingleFile>),
+    Missing(PathBuf),
+}
+
+pub(super) type OpenSettings = dyn Fn(SettingsScope) -> io::Result<SettingsFile>;
+type Reload = dyn Fn() -> io::Result<Document> + Send + Sync;
+
+pub(super) enum EmbeddedFile {
+    Source(Box<SingleFile>),
+    Settings(SettingsScope, SettingsFile),
+}
+
+pub(super) struct EmbeddedSession {
+    pub browser: Browser,
+    pub reload: Box<Reload>,
+    pub save: Arc<Save>,
+}
+
 /// A file snapshot and the host operations that act on its source.
 pub struct SingleFile {
     pub(super) document: Document,
-    pub(super) reload: Box<dyn Fn() -> io::Result<Document> + Send + Sync>,
+    pub(super) reload: Box<Reload>,
     pub(super) inspect: Arc<Inspect>,
     pub(super) save: Arc<Save>,
 }
@@ -47,15 +70,19 @@ impl SingleFile {
 
 impl Browser {
     pub(super) fn is_single_file(&self) -> bool {
-        self.inspect_source.is_some()
+        self.inspect_source.is_some() || self.settings_scope.is_some()
     }
 
-    fn open_single_document(
+    pub(super) fn open_single_document(
         &mut self,
         document: Document,
         inspect: Arc<Inspect>,
     ) -> io::Result<()> {
-        let mut page = Page::new(document)?;
+        let mut page = if self.settings_scope.is_some() {
+            Page::settings(document)?
+        } else {
+            Page::new(document)?
+        };
         page.restrict_to_source();
         self.opened = Some(OpenFile {
             path: page.document.outline.nodes[0].label.clone(),
@@ -66,11 +93,28 @@ impl Browser {
         Ok(())
     }
 
-    pub(super) fn file_browser(
-        &self,
-        document: Document,
-        inspect: Arc<Inspect>,
-    ) -> io::Result<Self> {
+    pub(super) fn cycle_settings(&mut self) -> bool {
+        let Some(open) = &self.open_settings else {
+            return false;
+        };
+        let scope = match self.settings_scope {
+            None => SettingsScope::Project,
+            Some(SettingsScope::Project) => SettingsScope::User,
+            Some(SettingsScope::User) => return true,
+        };
+        match open(scope) {
+            Ok(file) => {
+                self.pending_file = Some(EmbeddedFile::Settings(scope, file));
+                self.settings_scope.is_some()
+            }
+            Err(error) => {
+                self.closed_draft_message = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    pub(super) fn embedded_session(&self, file: EmbeddedFile) -> io::Result<EmbeddedSession> {
         let mut browser = Self::new(FileList::default());
         browser.theme = self.theme.clone();
         browser.keymap = self.keymap.clone();
@@ -79,8 +123,40 @@ impl Browser {
         browser.message_hold = self.message_hold;
         browser.dropdown_visible_rows = self.dropdown_visible_rows;
         browser.show_key_hints = self.show_key_hints;
-        browser.open_single_document(document, inspect)?;
-        Ok(browser)
+        let file = match file {
+            EmbeddedFile::Source(file) => file,
+            EmbeddedFile::Settings(scope, file) => {
+                browser.settings_scope = Some(scope);
+                browser.open_settings.clone_from(&self.open_settings);
+                match file {
+                    SettingsFile::File(file) => file,
+                    SettingsFile::Missing(path) => {
+                        browser.focus = Focus::Outline;
+                        browser.opened = Some(OpenFile {
+                            path: path.display().to_string(),
+                            screen: Screen::Unavailable {
+                                message: format!("No settings file at {}", path.display()),
+                                scroll: 0,
+                                previous: None,
+                            },
+                        });
+                        return Ok(EmbeddedSession {
+                            browser,
+                            reload: Box::new(|| Err(io::Error::other("No settings file to load"))),
+                            save: Arc::new(|_, _, _| {
+                                Err(io::Error::other("No settings file to edit"))
+                            }),
+                        });
+                    }
+                }
+            }
+        };
+        browser.open_single_document(file.document, file.inspect)?;
+        Ok(EmbeddedSession {
+            browser,
+            reload: file.reload,
+            save: file.save,
+        })
     }
 }
 
@@ -118,9 +194,9 @@ pub fn run_single_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ardent_core::actions::ArgumentEditor;
     use crate::render::{Paging, snapshot};
     use crate::tests::{editing_document, files};
+    use ardent_core::actions::ArgumentEditor;
     use crossterm::event::KeyCode;
 
     fn file_document(value: &str) -> io::Result<Document> {
@@ -157,6 +233,54 @@ mod tests {
     }
 
     #[test]
+    fn settings_cycle_through_both_scopes_and_keep_the_parent_selection() -> io::Result<()> {
+        use crossterm::event::KeyCode::{Char, Down, Esc};
+        use std::rc::Rc;
+
+        let load = |_: &str| editing_document("parent");
+        let press = |browser: &mut Browser, key: KeyCode| {
+            browser.handle_key(key.into(), &Paging::default(), &load, |_, _, _| {
+                Err(io::Error::other("unexpected save"))
+            })
+        };
+        let mut parent = Browser::new(files(None));
+        parent.enter(&load);
+        press(&mut parent, Down);
+        parent.open_settings = Some(Rc::new(|scope| match scope {
+            SettingsScope::Project => Ok(SettingsFile::File(Box::new(SingleFile::new(
+                file_document("project")?,
+                || file_document("project"),
+                |_, _| Ok(AvailableActions::default()),
+                |_, _, _| Err(io::Error::other("unexpected save")),
+            )))),
+            SettingsScope::User => Ok(SettingsFile::Missing("user/config.yaml".into())),
+        }));
+        assert!(!press(&mut parent, Char('S')));
+        let file = parent.pending_file.take().expect("project request");
+        let mut project = parent.embedded_session(file)?.browser;
+        let frame = snapshot(&project, 110, 30).0.join("\n");
+        assert!(
+            frame.contains("Project Settings") && frame.contains("system"),
+            "{frame}"
+        );
+        assert!(press(&mut project, Esc));
+        assert!(press(&mut project, Char('S')));
+        let file = project.pending_file.take().expect("user request");
+        let mut user = parent.embedded_session(file)?.browser;
+        let frame = snapshot(&user, 110, 30).0.join("\n");
+        assert!(
+            frame.contains("User Settings") && frame.contains("user/config.yaml"),
+            "{frame}"
+        );
+        assert!(!press(&mut user, Char('e')));
+        assert!(press(&mut user, Esc));
+        assert!(press(&mut user, Char('S')));
+        assert!(user.pending_file.is_none());
+        assert!(matches!(parent.screen(), Some(Screen::Outline(page)) if page.tree.selected == 1));
+        Ok(())
+    }
+
+    #[test]
     fn embedded_file_edits_source_and_inspects_format_declarations_read_only() -> io::Result<()> {
         use KeyCode::{Char, Down, Enter, Esc};
         use std::sync::{Mutex, mpsc};
@@ -183,10 +307,11 @@ mod tests {
             &project_load,
         );
         let file = parent.pending_file.take().expect("file open request");
-        let mut child = parent.file_browser(file.document, file.inspect)?;
+        let session = parent.embedded_session(file)?;
+        let mut child = session.browser;
         child.set_focus(Focus::Explorer);
         assert_eq!(child.focus, Focus::Outline);
-        let load = |_: &str| (file.reload)();
+        let load = |_: &str| (session.reload)();
         child.key(Down, 8, false, &load);
         child.key(Char('p'), 8, false, &load);
         child.show_key_hints = true;
@@ -208,7 +333,7 @@ mod tests {
             &load,
             |target, text, active| {
                 let (send, receive) = mpsc::channel();
-                send.send((file.save)(target, text, &|| active.strong_count() > 0))
+                send.send((session.save)(target, text, &|| active.strong_count() > 0))
                     .expect("save");
                 Ok(receive)
             },

@@ -116,6 +116,9 @@ impl Browser {
             return false;
         }
         let action = self.keymap.resolve(context, key);
+        if action == Some(Action::BrowseSettings) {
+            return self.cycle_settings();
+        }
         if self.is_single_file()
             && matches!(
                 action,

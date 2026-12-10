@@ -161,7 +161,8 @@ fn standalone_inspection_shows_per_node_support_without_project_controls() -> io
         .into(),
     );
     let return_type = format!("{tag}.return-type");
-    let mut browser = Browser::new(files(None)).file_browser(
+    let mut browser = Browser::new(files(None));
+    browser.open_single_document(
         doc,
         Arc::new(move |node, _| {
             Ok(AvailableActions {

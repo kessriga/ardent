@@ -46,6 +46,8 @@
       walkthrough to match both lists.
 - [x] 4.3 Show providers as top-level rows and unfold their settings with the bundled YAML plugin. Check nested
       mappings, lists, tagged values, empty packages and navigation across refresh.
+- [x] 4.4 Cycle from the original selection through Project Settings and User Settings. Use the embedded single-file
+      browser for inspection and editing, validate each save in its own scope, and cover a missing user configuration.
 
 ## 5. Example and integration
 

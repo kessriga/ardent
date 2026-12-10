@@ -26,7 +26,7 @@ use ardent_core::properties::{
     ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, NodeSourceSyncFailure,
     Property, SourceSyncFailure,
 };
-use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, TagSource, ValueType};
+use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -588,13 +588,16 @@ impl Document {
 impl Page {
     fn primary_draft(&self, target: &EditTarget, preset: PropertyEditor) -> io::Result<Draft> {
         let mut draft = self.property_draft(target, preset)?;
+        // A per-instance source offer can request multiline input for this value.
+        if draft.editor == ArgumentEditor::Multiline {
+            return Ok(draft);
+        }
         let node = self.tree.selected;
         let doc = &self.document;
         if let Some((_, declaration)) = doc.tag_definitions.edit_action_from(
             &doc.outline.nodes[node].type_tag,
             doc.tags.get(&node).map(Vec::as_slice).unwrap_or_default(),
-        )
-            && matches!(declaration.action, PrimaryAction::SetProperty(ref key) if key == &target.row_name)
+        ) && matches!(declaration.action, PrimaryAction::SetProperty(ref key) if key == &target.row_name)
         {
             draft.editor = declaration.editor;
         }

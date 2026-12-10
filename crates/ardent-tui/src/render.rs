@@ -22,7 +22,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph,
+    Block, Borders, Clear, HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -377,20 +377,25 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         );
         return Paging::default();
     }
-    let title = browser.open_path().map_or_else(
-        || "Outline".to_owned(),
-        |path| {
-            if path == crate::SETTINGS {
-                "Settings".to_owned()
-            } else {
-                format!("Outline  {}", printable(path))
-            }
-        },
-    );
+    let title = match browser.settings_scope {
+        Some(crate::SettingsScope::Project) => "Project Settings".to_owned(),
+        Some(crate::SettingsScope::User) => "User Settings".to_owned(),
+        None => browser.open_path().map_or_else(
+            || "Outline".into(),
+            |path| format!("Outline  {}", printable(path)),
+        ),
+    };
     let Some(Screen::Outline(open)) = browser.screen() else {
         let body = pane(frame, area, title.as_str(), browser.focus == Focus::Outline);
-        if matches!(browser.screen(), Some(Screen::Unavailable { .. })) {
-            frame.render_widget("Outline unavailable", body);
+        if let Some(Screen::Unavailable { message, .. }) = browser.screen() {
+            if browser.settings_scope.is_some() {
+                frame.render_widget(
+                    Paragraph::new(message.as_str()).wrap(Wrap { trim: false }),
+                    body,
+                );
+            } else {
+                frame.render_widget("Outline unavailable", body);
+            }
             return Paging::default();
         }
         if !browser.list.files.is_empty() {

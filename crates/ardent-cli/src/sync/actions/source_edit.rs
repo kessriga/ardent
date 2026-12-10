@@ -73,7 +73,8 @@ fn with_single_source<T>(
         .ok_or_else(|| io::Error::other("The edited node no longer exists."))?;
     let mut definitions = TagDefinitions::default();
     let formats = plugin.tag_definitions().map_err(io::Error::other)?;
-    tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline);
+    tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline)
+        .map_err(io::Error::other)?;
     inspect(&mut EditSource {
         file,
         bytes,

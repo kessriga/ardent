@@ -8,6 +8,7 @@ use ardent_core::actions::MoveDirection;
 use ardent_core::outline::{self, Outline};
 
 struct Row {
+    node: usize,
     depth: usize,
     parent: Option<usize>,
     /// Exclusive end of the subtree in document order. A closed branch skips straight to this index.
@@ -30,7 +31,8 @@ impl OpenRows {
     }
 
     pub(crate) fn apply(&self, tree: &mut Tree, outline: &Outline) {
-        for (row, node) in tree.rows.iter_mut().zip(&outline.nodes) {
+        for row in &mut tree.rows {
+            let node = &outline.nodes[row.node];
             (row.expanded, row.properties_open) =
                 self.0.get(&node.path).copied().unwrap_or_default();
         }
@@ -40,25 +42,64 @@ impl OpenRows {
 pub(crate) struct Tree {
     rows: Vec<Row>,
     first_row: usize,
+    projection: Option<Projection>,
     pub(crate) selected: usize,
     revealed_parent: Option<usize>,
+}
+
+struct Projection {
+    row_by_node: HashMap<usize, usize>,
+    source_ends: Vec<usize>,
 }
 
 impl Tree {
     /// Index the parent links in node paths. A parent and child can cover the same source range.
     pub(crate) fn new(outline: &Outline, hidden_empty_nodes: &BTreeSet<usize>) -> io::Result<Self> {
-        let nodes = &outline.nodes;
+        let order = outline
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| (index, outline::parent_path(&node.path)));
+        Self::from_order(outline, hidden_empty_nodes, order, 0)
+    }
+
+    /// Build a navigation tree in provider order, retaining the file's own child relationships for inspection.
+    pub(super) fn grouped<'a>(
+        &self,
+        outline: &'a Outline,
+        hidden: &BTreeSet<usize>,
+        order: impl ExactSizeIterator<Item = (usize, Option<&'a str>)>,
+    ) -> io::Result<Self> {
+        let mut tree = Self::from_order(outline, hidden, order, 1)?;
+        tree.projection = Some(Projection {
+            row_by_node: tree
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(index, row)| (row.node, index))
+                .collect(),
+            source_ends: self.rows.iter().map(|row| row.end).collect(),
+        });
+        Ok(tree)
+    }
+
+    fn from_order<'a>(
+        outline: &Outline,
+        hidden: &BTreeSet<usize>,
+        order: impl ExactSizeIterator<Item = (usize, Option<&'a str>)>,
+        first_row: usize,
+    ) -> io::Result<Self> {
         let invalid =
             || io::Error::new(io::ErrorKind::InvalidData, "invalid node path in structure");
-        if nodes.is_empty() {
+        let count = order.len();
+        if first_row >= count {
             return Err(invalid());
         }
-        let mut rows: Vec<Row> = Vec::with_capacity(nodes.len());
+        let mut rows: Vec<Row> = Vec::with_capacity(count);
         let mut ancestors: Vec<usize> = Vec::new();
-        for (index, node) in nodes.iter().enumerate() {
-            let parent_path = outline::parent_path(&node.path);
+        for (index, (node, parent_path)) in order.enumerate() {
             while let Some(&ancestor) = ancestors.last() {
-                if Some(nodes[ancestor].path.as_str()) == parent_path {
+                if Some(outline.nodes[rows[ancestor].node].path.as_str()) == parent_path {
                     break;
                 }
                 rows[ancestor].end = index;
@@ -69,10 +110,11 @@ impl Tree {
                 return Err(invalid());
             }
             rows.push(Row {
+                node,
                 parent,
                 depth: ancestors.len(),
-                end: nodes.len(),
-                shown: index == 0 || !hidden_empty_nodes.contains(&index),
+                end: count,
+                shown: index == 0 || !hidden.contains(&node),
                 expanded: index == 0,
                 properties_open: false,
             });
@@ -86,13 +128,28 @@ impl Tree {
                 rows[parent].shown = true;
             }
         }
-        let first_row = usize::from(nodes[0].path == crate::SETTINGS && nodes.len() > 1);
         Ok(Self {
+            selected: rows[first_row].node,
             rows,
             first_row,
-            selected: first_row,
+            projection: None,
             revealed_parent: None,
         })
+    }
+
+    fn row_for(&self, node: usize) -> Option<usize> {
+        match &self.projection {
+            Some(projection) => projection.row_by_node.get(&node).copied(),
+            None => (node < self.rows.len()).then_some(node),
+        }
+    }
+
+    fn row_for_path(&self, outline: &Outline, path: &str) -> Option<usize> {
+        outline
+            .nodes
+            .iter()
+            .position(|node| node.path == path)
+            .and_then(|node| self.row_for(node))
     }
 
     fn shown(&self, index: usize) -> bool {
@@ -115,23 +172,24 @@ impl Tree {
 
     /// All direct children in outline order, including ones hidden in the tree.
     pub(crate) fn direct_children(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
-        let end = self.rows[index].end;
+        let end = self.subtree_end(index);
         std::iter::successors((index + 1 < end).then_some(index + 1), move |&child| {
-            let next = self.rows[child].end;
+            let next = self.subtree_end(child);
             (next < end).then_some(next)
         })
     }
 
     pub(crate) fn adjacent_sibling(&self, direction: MoveDirection) -> Option<usize> {
-        let row = &self.rows[self.selected];
+        let current = self.row_for(self.selected)?;
+        let row = &self.rows[current];
         let parent = row.parent?;
-        match direction {
-            MoveDirection::Before => self
-                .direct_children(parent)
-                .take_while(|i| *i < self.selected)
-                .last(),
+        let sibling = match direction {
+            MoveDirection::Before => (parent + 1..current)
+                .rev()
+                .find(|&index| self.rows[index].parent == Some(parent)),
             MoveDirection::After => (row.end < self.rows[parent].end).then_some(row.end),
-        }
+        }?;
+        Some(self.rows[sibling].node)
     }
 
     fn first_child(&self, index: usize) -> Option<usize> {
@@ -139,6 +197,10 @@ impl Tree {
     }
 
     pub(crate) fn visible(&self) -> impl Iterator<Item = usize> + '_ {
+        self.visible_rows().map(|index| self.rows[index].node)
+    }
+
+    fn visible_rows(&self) -> impl Iterator<Item = usize> + '_ {
         std::iter::successors(Some(self.first_row), |&i| {
             let row = &self.rows[i];
             let next = if row.expanded { i + 1 } else { row.end };
@@ -147,19 +209,33 @@ impl Tree {
     }
 
     pub(crate) fn properties_open(&self, index: usize) -> bool {
-        self.rows[index].properties_open
+        self.row_for(index)
+            .is_some_and(|row| self.rows[row].properties_open)
     }
 
     pub(crate) fn subtree_end(&self, index: usize) -> usize {
-        self.rows[index].end
+        match &self.projection {
+            Some(projection) => projection
+                .source_ends
+                .get(index)
+                .copied()
+                .unwrap_or(index + 1),
+            None => self.rows[index].end,
+        }
     }
 
     pub(crate) fn has_visible_child(&self, index: usize) -> bool {
+        let Some(index) = self.row_for(index) else {
+            return false;
+        };
         let row = &self.rows[index];
         row.expanded && self.first_child(index).is_some()
     }
 
     pub(crate) fn row_prefix(&self, index: usize) -> (usize, char) {
+        let Some(index) = self.row_for(index) else {
+            return (0, ' ');
+        };
         let row = &self.rows[index];
         let marker = if self.first_child(index).is_none() {
             ' '
@@ -172,7 +248,9 @@ impl Tree {
     }
 
     pub(crate) fn navigate(&mut self, action: Action) {
-        let i = self.selected;
+        let Some(i) = self.row_for(self.selected) else {
+            return;
+        };
         let row = &self.rows[i];
         let child = self.first_child(i);
         let branch = child.is_some();
@@ -205,8 +283,8 @@ impl Tree {
                 }
                 Some(self.first_row)
             }
-            Action::Next => self.visible().find(|&j| j > i),
-            Action::Previous => self.visible().take_while(|&j| j < i).last(),
+            Action::Next => self.visible_rows().find(|&j| j > i),
+            Action::Previous => self.visible_rows().take_while(|&j| j < i).last(),
             Action::NextSibling => row
                 .parent
                 .and_then(|parent| self.shown_from(row.end, self.rows[parent].end)),
@@ -222,42 +300,52 @@ impl Tree {
 
     /// Keep a concrete action target selectable without changing its saved visibility preference.
     pub(crate) fn show_hidden_target(&mut self, outline: &Outline, path: &str) {
-        let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
+        let Some(index) = self.row_for_path(outline, path) else {
             return;
         };
         self.revealed_parent = (!self.rows[index].shown).then_some(index);
     }
 
     pub(crate) fn reveal(&mut self, outline: &Outline, path: &str) -> bool {
-        let Some(index) = outline.nodes.iter().position(|node| node.path == path) else {
+        let Some(index) = self.row_for_path(outline, path) else {
             return false;
         };
-        self.select(index);
-        let mut parent = self.rows[self.selected].parent;
+        let selected = self.select(index);
+        self.expand_ancestors(selected);
+        true
+    }
+
+    fn expand_ancestors(&mut self, row: usize) {
+        let mut parent = self.rows[row].parent;
         while let Some(index) = parent {
             self.rows[index].expanded = true;
             parent = self.rows[index].parent;
         }
-        true
     }
 
-    fn select(&mut self, mut index: usize) {
+    fn select(&mut self, mut index: usize) -> usize {
         if self.revealed_parent != Some(index) {
             self.revealed_parent = None;
             while !self.rows[index].shown {
                 index = self.rows[index].parent.unwrap_or(0);
             }
         }
-        self.selected = index.max(self.first_row);
+        let row = index.max(self.first_row);
+        self.selected = self.rows[row].node;
+        row
     }
 
     pub(crate) fn open_rows(&self, outline: &Outline) -> OpenRows {
         OpenRows(
             self.rows
                 .iter()
-                .zip(&outline.nodes)
-                .filter(|(row, _)| row.expanded || row.properties_open)
-                .map(|(row, node)| (node.path.clone(), (row.expanded, row.properties_open)))
+                .filter(|row| row.expanded || row.properties_open)
+                .map(|row| {
+                    (
+                        outline.nodes[row.node].path.clone(),
+                        (row.expanded, row.properties_open),
+                    )
+                })
                 .collect(),
         )
     }
@@ -266,13 +354,16 @@ impl Tree {
     pub(crate) fn restore(&mut self, outline: &Outline, old: &Tree, previous: &Outline) {
         old.open_rows(previous).apply(self, outline);
         let selected = &previous.nodes[old.selected].path;
-        if let Some(index) = outline.nodes.iter().position(|node| &node.path == selected) {
-            self.selected = index;
-        }
-        if old.revealed_parent == Some(old.selected) {
+        let row = self
+            .row_for_path(outline, selected)
+            .unwrap_or(self.first_row);
+        if old.revealed_parent.is_some() && old.revealed_parent == old.row_for(old.selected) {
             self.show_hidden_target(outline, selected);
         }
-        self.select(self.selected);
+        let selected = self.select(row);
+        if self.projection.is_some() {
+            self.expand_ancestors(selected);
+        }
     }
 }
 

@@ -655,15 +655,14 @@ pub(super) fn validate_config(root: &Path) -> Result<(), SyncError> {
             result => result,
         },
     )?;
-    validate_patterns(root, &config)
+    validate_patterns(root, &config).map_err(|source| SyncError::Pattern {
+        path: dir.join(config::FILE_NAME),
+        source,
+    })
 }
 
-pub(crate) fn validate_patterns(root: &Path, config: &Config) -> Result<(), SyncError> {
-    project_patterns(root, config).map_err(|source| SyncError::Pattern {
-        path: root.join(ARDENT_DIR).join(config::FILE_NAME),
-        source,
-    })?;
-    Ok(())
+pub(crate) fn validate_patterns(root: &Path, config: &Config) -> Result<(), PatternError> {
+    project_patterns(root, config).map(|_| ())
 }
 
 fn project_patterns<'a>(

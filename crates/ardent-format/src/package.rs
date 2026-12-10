@@ -303,13 +303,7 @@ impl<'a> InstalledPackages<'a> {
         name: &str,
     ) -> Result<FormatPlugin, PluginError> {
         config::check_plugin_name(name)?;
-        FormatPlugin::load_directory(
-            None,
-            &release.join(name),
-            name,
-            self.cache.clone(),
-            || {},
-        )
+        FormatPlugin::load_directory(None, &release.join(name), name, self.cache.clone(), || {})
     }
 
     /// Notify the caller before a verification cache miss starts component compilation.

@@ -11,9 +11,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::editor::SavedDeclaration;
 use crate::keymap::{Action, Context};
 use crate::value_choices::navigation_key;
-use crate::{
-    Browser, Document, Focus, OpenFile, Page, PropertyUses, ReferenceChoices, SETTINGS, Screen,
-};
+use crate::{Browser, Document, Focus, OpenFile, Page, PropertyUses, ReferenceChoices, Screen};
 
 mod draft;
 pub(crate) use draft::TagInput;
@@ -263,7 +261,7 @@ impl Browser {
                 }
                 Err(err) => return Err(err),
             };
-            if !matches!(self.open_path(), Some(TAG_CATALOG | SETTINGS)) {
+            if self.open_path() != Some(TAG_CATALOG) {
                 self.before_catalog = self.opened.take();
             }
             self.opened = Some(OpenFile {
@@ -308,42 +306,14 @@ impl Browser {
         }
         let editing =
             matches!(self.screen(),Some(Screen::Outline(page)) if page.tag_input.is_some());
-        let settings = self.open_path() == Some(SETTINGS);
-        if !editing {
-            let target = match action {
-                Some(Action::BrowseTags) => Some(TAG_CATALOG),
-                Some(Action::BrowseSettings) => Some(SETTINGS),
-                _ if (catalog || settings)
-                    && matches!(event.code, KeyCode::Esc | KeyCode::Char('q')) =>
-                {
-                    Some(if settings { SETTINGS } else { TAG_CATALOG })
-                }
-                _ => None,
-            };
-            if let Some(path) = target {
-                if let Err(error) = self.toggle_catalog(path, load) {
-                    self.closed_draft_message = Some(error.to_string());
-                }
-                return true;
+        if !editing
+            && (action == Some(Action::BrowseTags)
+                || catalog && matches!(event.code, KeyCode::Esc | KeyCode::Char('q')))
+        {
+            if let Err(error) = self.toggle_catalog(TAG_CATALOG, load) {
+                self.closed_draft_message = Some(error.to_string());
             }
-        }
-        if settings {
-            return matches!(
-                action,
-                Some(
-                    Action::Edit
-                        | Action::CreateChild
-                        | Action::Delete
-                        | Action::MoveSiblingUp
-                        | Action::MoveSiblingDown
-                        | Action::AssignTag
-                        | Action::ShowActions
-                        | Action::ComposeAgent
-                        | Action::AskAgent
-                        | Action::ShowProperties
-                        | Action::ToggleProperties
-                )
-            );
+            return true;
         }
         if self.focus != Focus::Outline || (context != Context::Outline && !editing) {
             return false;

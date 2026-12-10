@@ -172,8 +172,7 @@ impl<'a> Projection<'a, '_> {
             let is_type = tag == &item.type_tag;
             let declared = schema.action_declarations(tag, &[]).is_ok_and(|actions| {
                 actions.iter().any(|a| {
-                    (!self.page.source_only
-                        || matches!(a.verb, ActionVerb::SetProperty | ActionVerb::SetContents))
+                    (!self.page.source_only || a.verb == ActionVerb::SetProperty)
                         && (is_type
                             || a.granted_by.iter().any(|owner| {
                                 !matches!(
