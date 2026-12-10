@@ -190,15 +190,22 @@ pub(super) fn draw(
                             || row.action_enabled_node().is_some())
                 });
                 let read_only = draft.is_none() && !writable(index);
-                let mut display = display_property(&row.property, row.declaration.as_deref());
+                let template = if index == selected && draft.is_none() {
+                    row.label_template(&open.document)
+                } else {
+                    None
+                };
+                let mut display =
+                    display_property(&row.property, row.declaration.as_deref(), template);
                 let source_content = row.declaration.as_deref() == Some("system.node.content");
                 if draft.is_none()
+                    && template.is_none()
                     && (source_content || read_only)
-                    && row.property.value.contains('\n')
+                    && display.value.contains('\n')
                 {
-                    let count = row.property.value.lines().count();
+                    let count = display.value.lines().count();
                     display.to_mut().value = if source_content && count == 1 {
-                        row.property.value.lines().next().unwrap_or_default().into()
+                        display.value.lines().next().unwrap_or_default().into()
                     } else {
                         format!("({count} {})", if count == 1 { "line" } else { "lines" })
                     };
@@ -312,8 +319,9 @@ impl PropertyValue {
         prefix: &str,
         property: &Property,
         declaration: Option<&str>,
+        template: Option<&str>,
     ) {
-        let property = display_property(property, declaration);
+        let property = display_property(property, declaration, template);
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
             && rendered.text != property_text(prefix, &property.name, &property.value)
@@ -664,10 +672,10 @@ mod tests {
         let prefix = "⚬ ";
         let _ = value.page(prefix, &property, &PropertyStyle::default(), 25);
         value.scroll = 40;
-        value.refresh_text(prefix, &property, None);
+        value.refresh_text(prefix, &property, None, None);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
-        value.refresh_text(prefix, &property, None);
+        value.refresh_text(prefix, &property, None, None);
         assert_eq!(value.scroll, 0);
         let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
@@ -684,16 +692,16 @@ mod tests {
         let key = Some("system.root.type");
         let (_, page) = value.page(
             "▸ ",
-            &display_property(&property, key),
+            &display_property(&property, key, None),
             &PropertyStyle::default(),
             12,
         );
         assert!(page.more);
         value.scroll = 3;
-        value.refresh_text("▸ ", &property, key);
+        value.refresh_text("▸ ", &property, key, None);
         assert_eq!(value.scroll, 3);
         property.value.push('x');
-        value.refresh_text("▸ ", &property, key);
+        value.refresh_text("▸ ", &property, key, None);
         assert_eq!(value.scroll, 0);
     }
 

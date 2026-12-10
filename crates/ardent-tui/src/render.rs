@@ -700,7 +700,12 @@ fn outline_line(
             .declarations
             .get(&(index, row))
             .map(|id| open.document.declaration_for_row(id));
-        let mut display = property_style::display_property(property, declaration);
+        let template = if focused && draft.is_none() {
+            open.document.label_template((index, row))
+        } else {
+            None
+        };
+        let mut display = property_style::display_property(property, declaration, template);
         if draft.is_none() {
             property_style::display_empty_value(
                 &mut display,

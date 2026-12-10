@@ -30,6 +30,8 @@ fn inspecting_a_node_label_shows_the_full_unexpanded_instance_template() -> io::
     browser.key(Down, 5, false, &load);
     browser.key(Char('p'), 5, false, &load);
     browser.select_inspector_path(&["system.node.label"], &load);
+    let selected = snapshot(&browser, 60, 12).0.join("\n");
+    assert!(selected.contains("label: $name"), "{selected}");
     browser.key(Char('p'), 5, false, &load);
     browser.select_inspector_path(&["system.property.template"], &load);
     browser.key(Char('e'), 5, false, &load);

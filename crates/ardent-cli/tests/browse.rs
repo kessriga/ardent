@@ -2331,7 +2331,13 @@ fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Resul
         &["list [2/3]"],
     )?;
     session.keys(b"p")?;
-    session.select_lower_property_row("▸ type:", "⚬ label: list [3/3]")?;
+    let template_row = "⚬ label: $label [${checked-count}/${item-count}]";
+    session.wait_for("⚬ label: list [3/3]")?;
+    session.select_lower_property_row("▸ type:", template_row)?;
+    session.keys(b"k")?;
+    session.wait_for("⚬ label: list [3/3]")?;
+    session.keys(b"j")?;
+    session.wait_selected_property(template_row)?;
     session.keys(b"p")?;
     session.wait_for("template: $label [${checked-count}/${item-count}]")?;
     session.keys(b"\x03")?;

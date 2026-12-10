@@ -352,6 +352,10 @@ impl Row<'_> {
         self.owned_property_key(doc)
     }
 
+    pub(crate) fn label_template<'d>(&self, doc: &'d Document) -> Option<&'d str> {
+        doc.label_template(self.node_property?)
+    }
+
     pub(super) fn expression(&self, doc: &Document) -> Option<PropertyExpression> {
         if let Some(position) = self.node_property {
             return doc.expressions.get(&position).cloned();

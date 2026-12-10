@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 09:06'
+updated_date: '2026-12-10 09:38'
 labels: []
 dependencies:
   - TASK-51
@@ -131,6 +131,9 @@ Show the effective authored template or formula when inspecting a property in th
 
 Remove the when property from #system.property and use normal inherited property rows for formula and template,
 including empty values.
+
+Show the unexpanded label template on the selected property row in the modal and inline inspector. Keep the resolved
+label on the outline and when the property cursor moves away.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -191,4 +194,8 @@ standalone label and the project tag-catalog formula with p.
 Removed the inspector filter that suppressed declared fields without a supplied value. A terminal check on
 utils.labeled.key-name showed empty formula, template and target-tag rows. Unrestricted arguments now show an empty
 allowed-values row. Removed system.property.when from the built-in declarations.
+
+Selecting label in the inspector shows its effective template. In both the shift-log terminal regression and a
+standalone Markdown browser session, moving away restored the resolved value and pressing p still opened the template
+details.
 <!-- SECTION:NOTES:END -->

@@ -313,8 +313,11 @@ item SHALL fall back to its item label and identify the failed property in the i
 
 #### Scenario: Inspect how a property gets its value
 
-- **WHEN** the reader presses `p` on `label: list [2/3]` in a Markdown checklist's properties
-- **THEN** the inspector shows the literal template `$label [${checked-count}/${item-count}]`
+- **WHEN** the reader moves the property cursor onto `label` in a Markdown checklist's properties
+- **THEN** the row shows the literal template `$label [${checked-count}/${item-count}]`
+- **AND** pressing `p` on that row shows the same template in the property details
+- **WHEN** the cursor moves to another property
+- **THEN** the label row shows its resolved value, such as `list [2/3]`
 - **WHEN** the reader inspects `item-count` or `checked-count` under `#utils.check-counter` in the tag catalog
 - **THEN** the inspector shows the CEL formula for the selected property
 - **AND** inspecting a node whose tag or instance supplies a different expression shows the effective source for that

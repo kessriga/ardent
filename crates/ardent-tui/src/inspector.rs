@@ -455,6 +455,7 @@ impl Page {
                         &selected.prefix(&inspection.folds),
                         &selected.property,
                         selected.declaration.as_deref(),
+                        selected.label_template(&self.document),
                     );
                 }
                 inspection.folds.selected.clone_from(&selected.path);

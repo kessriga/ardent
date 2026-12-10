@@ -956,8 +956,8 @@ editors in the property viewer.
 Run `ardent` in `examples/`, open `markdown/shift-log.md`, and expand **Evening shift → East ladder**. The list row
 shows `[2/3]`. Check “Copy the late reading when the spray clears.” and the same row shows `[3/3]` after refresh.
 
-Press `p` on the list and select `label`. Its value is `list [2/3]`. Press `p` again to see the template exactly as
-written on `#markdown.list`:
+Press `p` on the list. The `label` row shows the same text as the outline. Move the cursor onto `label` to see the
+template supplied by `#markdown.list`.
 
 ```text
 $label [${checked-count}/${item-count}]
