@@ -1225,7 +1225,9 @@ tests, and exercises Markdown, Rust and YAML sync through the CLI.
 
 After the last fix, the maintainer runs `just check` manually. It checks formatting, runs Clippy and all workspace
 tests, builds the binary, and tests the install and format recipes. Record the passing result in the task's final
-summary. Run `just` to list all development commands.
+summary. Cargo optimizes third-party dependencies in test builds because several tests use Wasmtime to compile the
+bundled plugins from scratch. Ardent's own crates keep their debug settings. Run `just` to list all development
+commands.
 
 Run `just install` to install the release binary and bundled plugins. Cargo chooses the install root using its normal
 configuration, including `CARGO_INSTALL_ROOT` and `install.root`. To override it, run `just install /path/to/root`. Add
