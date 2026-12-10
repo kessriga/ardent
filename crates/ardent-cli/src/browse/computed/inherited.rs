@@ -47,11 +47,12 @@ impl Plan {
         let key = doc.view_declarations.get(key).unwrap_or(key);
         let field = &doc.properties[&index][row];
         (!field.value.is_empty() || doc.empty_strings.contains(&position))
-            && !doc
+            && doc
                 .property_definitions
                 .get(key)
                 .and_then(|d| d.kind())
-                .is_some_and(|kind| kind.item_type().is_some())
+                .and_then(ValueType::item_type)
+                .is_none()
     }
 
     fn evaluate(
