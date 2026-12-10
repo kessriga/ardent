@@ -1,0 +1,38 @@
+## ADDED Requirements
+
+### Requirement: Browse LSP commands by plugin
+
+From the explorer or outline, the default `C` binding SHALL open a read-only Commands outline grouped by plugin package.
+Readers SHALL be able to expand a plugin, select a command and use `p` to inspect its resolved properties, inherited
+tags and declaring owners. Declared commands SHALL remain visible with a reason when the server is unavailable. Browsing
+and selecting commands SHALL never execute them.
+
+#### Scenario: Inspect Rust rename offline
+
+- **WHEN** a reader presses `C` from the explorer, expands Rust, selects Rename and presses `p` while the server is
+  offline
+- **THEN** the reader sees the plugin command, its inherited LSP contract and the reason it is unavailable
+- **AND** closing the inspector and pressing Esc in Commands restores the original explorer selection without starting a
+  rename
+
+#### Scenario: Return to a source selection
+
+- **WHEN** a reader opens Commands from a selected method, browses a plugin and presses Esc in Commands
+- **THEN** Ardent restores the original source outline selection
+
+### Requirement: Preview a semantic rename from the source outline
+
+The default `r` binding on an eligible source outline node SHALL ask for the new name and submit the granted semantic
+rename for review. Approval SHALL apply the reviewed edits through the shared action host. Canceling the prompt or
+preview SHALL leave all files untouched.
+
+#### Scenario: Request and cancel a rename
+
+- **WHEN** a reader selects a granted method, presses `r` and enters a valid new name
+- **THEN** the reader sees the proposed declaration and caller edits before any source write
+- **AND** canceling the preview preserves every file
+
+#### Scenario: Rename is unavailable
+
+- **WHEN** the server lacks rename support or the selected method has no effective rename grant
+- **THEN** pressing `r` reports why semantic rename is unavailable and leaves source unchanged
