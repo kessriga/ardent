@@ -2245,7 +2245,10 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     session.wait_until("save a valid user preference", |_| {
         fs::read_to_string(&user_path).is_ok_and(|s| s == user_yaml.replace(": 3", ": 4"))
     })?;
-    session.wait_screen(&["dropdown_visible_rows"], &["Editing", "Saving"])?;
+    session.wait_screen(
+        &["dropdown_visible_rows: 4"],
+        &["Editing", "Saving", "properties"],
+    )?;
     session.keys(b"\x1b")?;
     session.wait_for("Outline  caller.md")?;
     assert!(!user_dir.join(".ardent").exists());
