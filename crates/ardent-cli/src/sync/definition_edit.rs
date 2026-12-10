@@ -372,7 +372,8 @@ pub(in crate::sync) fn inheritance_config(
     let text = file.to_string();
     let mut parsed = parse(&text).map_err(io::Error::other)?;
     parsed.tag_definitions.use_format_metadata(defs);
-    if parsed != expected {
+    // Detaching a utility tag can introduce the first explicit reference to its namespace.
+    if !expected.matches_plugin_selection(parsed) {
         return Err(io::Error::other(
             "Changing inheritance would modify other settings.",
         ));
