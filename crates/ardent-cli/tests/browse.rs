@@ -932,6 +932,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
                 && selected_property_row(&text).is_some_and(|row| row.starts_with(&saved))
         })?;
         session.keys(b"qA")?;
+        session.wait_for("Actions: lib.rs#fn first")?;
         session.select_lower_property_row("> ▸", "▸ @set-property")?;
         session.keys(b"l")?;
         if after == "false" {
@@ -939,6 +940,7 @@ fn switches_one_instances_visibility_action_off_and_on() -> io::Result<()> {
             session.keys(b"\r")?;
             session.wait_screen(&["Actions:", "▸ visibility (disabled)"], &["Editing"])?;
             session.keys(b"qjA")?;
+            session.wait_for("Actions: lib.rs#fn second")?;
             session.select_lower_property_row("> ▸", "▸ @set-property")?;
             session.keys(b"l")?;
         }
