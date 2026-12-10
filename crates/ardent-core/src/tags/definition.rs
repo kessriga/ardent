@@ -111,6 +111,7 @@ fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
                 | ValueType::NodePath
                 | ValueType::Property
                 | ValueType::Color
+                | ValueType::Range
                 | ValueType::TypeReference
         )
         || (kind == ValueType::String && has_fixed_options)

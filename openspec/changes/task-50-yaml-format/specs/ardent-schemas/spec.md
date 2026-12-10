@@ -34,3 +34,14 @@ references. An unrestricted reference or list MAY use its existing type name.
 - **THEN** the property stores `value-type: {reference: {target-tag: review}}`
 - **AND** a list stores `value-type: {list: {reference: {target-tag: review}}}`
 - **AND** previously saved declarations with `target-tag` alongside `value-type` retain the same restriction when read
+
+### Requirement: Store typed ranges
+
+A Range declaration SHALL accept two signed 64-bit integers in the scalar spelling `start..end`, with start less than or
+equal to end. Both fields SHALL be available to CEL. A String declaration SHALL preserve the same scalar as text.
+
+#### Scenario: Read a saved range
+
+- **GIVEN** a Range field saved as `foo: 12..27`
+- **WHEN** Ardent reopens the project
+- **THEN** the field shows `12..27` and CEL can read its integer fields `start` and `end`

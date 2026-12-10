@@ -30,6 +30,8 @@ pub use presentation::{PresentationSources, PropertyExpression, TagExpressions};
 mod project_properties;
 mod property_type;
 pub use property_type::{DeclaredType, PropertyType, ReferenceType};
+mod range;
+pub use range::RangeValue;
 mod references;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
@@ -344,6 +346,7 @@ pub enum ValueType {
     Integer,
     BoundedInteger(IntegerBounds),
     Number,
+    Range,
     StringList,
     BooleanList,
     IntegerList,
@@ -374,6 +377,7 @@ impl ValueType {
         "Boolean",
         "Integer",
         "Number",
+        "Range",
         "ValueType",
         "Tag",
         "Reference",
@@ -425,6 +429,9 @@ impl ValueType {
                 serde_json::to_string(value).ok()
             }
             (Self::String, FieldValue::Text(v)) => Some(v.clone()),
+            (Self::Range, FieldValue::Text(v)) => {
+                v.parse::<RangeValue>().ok().map(|r| r.to_string())
+            }
             (Self::Boolean, FieldValue::Flag(v)) => Some(v.to_string()),
             (Self::BoundedInteger(bounds), value) if bounds.contains(value) => {
                 Self::Integer.display(value)
@@ -504,6 +511,10 @@ impl ValueType {
             Self::Color => Rgb::try_from(draft.to_owned())
                 .ok()
                 .map(|_| FieldValue::Text(draft.to_owned())),
+            Self::Range => draft
+                .parse::<RangeValue>()
+                .ok()
+                .map(|range| FieldValue::Text(range.to_string())),
             Self::Argument => {
                 valid_property_name(draft).then(|| FieldValue::Text(draft.to_owned()))
             }

@@ -28,6 +28,7 @@ const PLAIN_TYPES: &[(&str, ValueType)] = &[
     ("boolean", ValueType::Boolean),
     ("integer", ValueType::Integer),
     ("number", ValueType::Number),
+    ("range", ValueType::Range),
     ("tag", ValueType::Tag),
     ("reference", ValueType::Reference),
     ("list<string>", ValueType::StringList),

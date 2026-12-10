@@ -32,6 +32,7 @@ impl ValueType {
             Self::Boolean => "Boolean",
             Self::Integer | Self::BoundedInteger(_) => "Integer",
             Self::Number => "Number",
+            Self::Range => "Range",
             Self::TypeReference => "ValueType",
             Self::Action => "Action",
             Self::Argument => "Argument",

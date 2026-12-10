@@ -7,6 +7,50 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn tag_and_node_local_range_choices_compare_endpoints() -> Result<(), Box<dyn Error>> {
+    let source = "schema: 1
+tag-definitions:
+  region:
+    properties: {span: {value-type: range, allowed-values: [+012..027]}}
+    fields: {region.span: 12..27}";
+    let mut defs = Config::from_yaml(source)?.tag_definitions;
+    defs.set_tag_field("region", "region.span", "12..27")?;
+    assert_eq!(
+        defs.tag_property_value("region", "region.span").as_deref(),
+        Some("12..27")
+    );
+    assert!(
+        defs.set_tag_field("region", "region.span", "12..28")
+            .is_err()
+    );
+    assert!(
+        Config::from_yaml(&source.replace("region.span: 12..27", "region.span: 27..12")).is_err()
+    );
+
+    let view = ViewFile::from_yaml(
+        "schema: 1
+entries:
+  - anchor: {path: x, fingerprint: '0000000000000000', status: confirmed}
+    properties: {span: {value-type: range, allowed-values: [12..27]}}
+    fields: {'@self.span': +012..027}",
+    )?;
+    let mut reopened = ViewFile::from_yaml(&yaml::to_string(&view)?)?;
+    let entry = &mut reopened.entries[0];
+    let assignment = defs.assignment_for_entry(None, entry)?;
+    assert!(
+        assignment
+            .properties
+            .iter()
+            .any(|p| p.key == "@self.span" && p.value == "12..27")
+    );
+    entry
+        .fields
+        .insert("@self.span".into(), FieldValue::Text("12..28".into()));
+    assert!(defs.assignment_for_entry(None, entry).is_err());
+    Ok(())
+}
+
+#[test]
 fn derived_computations_make_their_inherited_fields_read_only() -> Result<(), Box<dyn Error>> {
     let text = "schema: 1
 tag-definitions:

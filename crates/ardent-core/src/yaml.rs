@@ -90,9 +90,16 @@ pub fn to_string<T: Serialize>(value: &T) -> io::Result<String> {
 /// A byte range or line range as the string `start..end`, half-open as in Rust.
 pub(crate) mod range {
     use std::ops::Range;
+    use std::str::FromStr;
 
     use serde::de::Error;
     use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(crate) fn parse<T: FromStr + Ord>(text: &str) -> Option<Range<T>> {
+        let (start, end) = text.split_once("..")?;
+        let range = start.parse().ok()?..end.parse().ok()?;
+        (range.start <= range.end).then_some(range)
+    }
 
     pub fn serialize<S: Serializer>(
         range: &Range<usize>,
@@ -105,10 +112,7 @@ pub(crate) mod range {
         deserializer: D,
     ) -> Result<Range<usize>, D::Error> {
         let text = String::deserialize(deserializer)?;
-        text.split_once("..")
-            .and_then(|(start, end)| Some(start.parse().ok()?..end.parse().ok()?))
-            .filter(|range| range.start <= range.end)
-            .ok_or_else(|| D::Error::custom(format!("{text:?} is not a range start..end")))
+        parse(&text).ok_or_else(|| D::Error::custom(format!("{text:?} is not a range start..end")))
     }
 }
 
