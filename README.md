@@ -577,7 +577,9 @@ the choice in the project configuration.
 
 Press `S` in the explorer or outline to open **Project Settings** (`.ardent/config.yaml`). Press `S` again to open
 **User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`), then once more to return to your original selection. Esc
-closes either settings outline directly. Opening User Settings shows the expected path if the optional file is missing.
+closes either settings outline directly. The project explorer stays available in both views. Opening a file from the
+explorer leaves settings and opens that file. Opening User Settings shows the expected path if the optional file is
+missing.
 
 Each scope shows its own settings under `system` and the configured plugin names. In the example project, unfold `yaml`,
 then `files`, to see its patterns. Press `p` to inspect a YAML node or `e` to edit a scalar with an `edit-action`.

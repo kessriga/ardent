@@ -315,7 +315,17 @@ impl Browser {
                 };
                 self.edit_key(key, submit);
             }
-            Some(Action::Open) if self.focus == Focus::Explorer => self.enter(load),
+            Some(Action::Open) if self.focus == Focus::Explorer => {
+                if self.settings_scope.is_some()
+                    && self
+                        .explorer
+                        .selected_entry()
+                        .is_some_and(|entry| !entry.directory)
+                {
+                    return true;
+                }
+                self.enter(load);
+            }
             Some(action) => self.navigate(action, frame),
             None => {}
         }
@@ -324,7 +334,7 @@ impl Browser {
 
     pub(super) fn set_focus(&mut self, target: Focus) {
         if self.focus == target
-            || (self.is_single_file() && target == Focus::Explorer)
+            || (!self.shows_project_explorer() && target == Focus::Explorer)
             || self.opened.is_none()
             || (target == Focus::Source && !matches!(self.screen(), Some(Screen::Outline(_))))
         {

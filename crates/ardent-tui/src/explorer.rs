@@ -13,7 +13,7 @@ pub(super) struct Entry {
 }
 
 /// The explorer cursor and expanded directories belong to the sidebar, independently of the open file.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Explorer {
     children: HashMap<String, Vec<Entry>>,
     expanded: HashSet<String>,

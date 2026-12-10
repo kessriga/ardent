@@ -56,7 +56,7 @@ pub type LoadPropertyCatalog = dyn Fn(&dyn Fn() -> bool) -> io::Result<BTreeMap<
 pub type TagChoices = dyn Fn() -> io::Result<Vec<String>> + Send + Sync;
 
 /// Tracked source files and project diagnostics from one sync.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FileList {
     /// Project-relative source paths in ascending string order, each paired with its scan error, if any.
     /// The browser uses this order to find the selected file again after a refresh.
@@ -621,6 +621,9 @@ impl Browser {
             self.explorer.refresh(&list.files);
         }
         self.list = list;
+        if self.settings_scope.is_some() {
+            return;
+        }
         if let Some(file) = self.opened.take() {
             if file.path == TAG_CATALOG {
                 self.reload(file, None, load);

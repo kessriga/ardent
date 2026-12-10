@@ -69,6 +69,10 @@ impl SingleFile {
 }
 
 impl Browser {
+    pub(super) fn shows_project_explorer(&self) -> bool {
+        self.settings_scope.is_some() || !self.is_single_file()
+    }
+
     pub(super) fn is_single_file(&self) -> bool {
         self.inspect_source.is_some() || self.settings_scope.is_some()
     }
@@ -127,6 +131,8 @@ impl Browser {
             EmbeddedFile::Source(file) => file,
             EmbeddedFile::Settings(scope, file) => {
                 browser.settings_scope = Some(scope);
+                browser.explorer = self.explorer.clone();
+                browser.list = self.list.clone();
                 browser.open_settings.clone_from(&self.open_settings);
                 match file {
                     SettingsFile::File(file) => file,

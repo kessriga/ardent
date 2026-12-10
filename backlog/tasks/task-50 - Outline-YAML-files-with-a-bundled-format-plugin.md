@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 01:12'
+updated_date: '2026-12-10 01:35'
 labels: []
 dependencies:
   - TASK-51
@@ -115,6 +115,9 @@ refresh and return.
 After TASK-51 merges, reuse single-file browsing for both configuration files. Cycle S from the original selection to
 Project Settings, User Settings and back. Esc returns directly. Keep each scope’s provider groups and use the real file
 for p, edit-action and scope-specific save validation. Settings nodes do not store annotations.
+
+Keep the project explorer visible and navigable beside both settings scopes. Verify switching scopes, live file-list
+refresh, opening a project file, and returning to the original selection in the terminal.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -155,4 +158,7 @@ file patterns. Verified navigation and return in the terminal using the example 
 Integrated TASK-51's single-file browser for Project Settings and User Settings. Provider groups retain the underlying
 YAML nodes and source ranges. Saves validate the selected configuration before replacing its file. Opening a missing
 user configuration shows its path.
+
+Both settings scopes keep the project explorer available. A terminal regression opens settings, observes a newly tracked
+file in Explorer, then opens that file in the project outline.
 <!-- SECTION:NOTES:END -->

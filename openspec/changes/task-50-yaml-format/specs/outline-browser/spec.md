@@ -119,6 +119,8 @@ preview its original bytes and expose its properties and effective edit-action.
 - **WHEN** a reader presses `S` three times from the explorer or a source outline
 - **THEN** the browser opens Project Settings, opens User Settings, then restores the original selection
 - **AND** each scope lists only settings authored in that file
+- **AND** both scopes keep the project explorer available with its usual layout, navigation and file updates
+- **AND** opening a tracked file from the explorer leaves settings and opens its project outline
 - **AND** Esc from either settings outline restores the original selection directly
 
 #### Scenario: Edit settings through their YAML nodes

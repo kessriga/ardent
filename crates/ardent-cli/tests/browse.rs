@@ -2182,7 +2182,18 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     session.wait_for("caller.md")?;
     session.open_selected_file()?;
     session.keys(b"jS")?;
-    session.wait_screen(&["Project Settings", "system", "markdown"], &["Explorer"])?;
+    session.wait_screen(
+        &[
+            "Project Settings",
+            "system",
+            "markdown",
+            "Explorer",
+            "caller.md",
+        ],
+        &[],
+    )?;
+    fs::write(root.join("next.md"), "# Switched file\n")?;
+    session.wait_screen(&["Project Settings", "Explorer", "next.md"], &[])?;
     session.keys(b"jljljp")?;
     session.wait_screen(
         &[
@@ -2201,7 +2212,10 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     })?;
     session.wait_screen(&["unusedx"], &["Saving", "Editing"])?;
     session.keys(b"S")?;
-    session.wait_screen(&["User Settings", "config.yaml"], &["markdown"])?;
+    session.wait_screen(
+        &["User Settings", "config.yaml", "Explorer", "next.md"],
+        &["markdown"],
+    )?;
     assert!(!user_path.exists());
     session.keys(b"S")?;
     session.wait_for("Outline  caller.md")?;
@@ -2213,7 +2227,10 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     let user_yaml = "schema: 1\nbrowser: {dropdown_visible_rows: 3} # personal\n";
     fs::write(&user_path, user_yaml)?;
     session.keys(b"SS")?;
-    session.wait_screen(&["User Settings", "system"], &["markdown"])?;
+    session.wait_screen(
+        &["User Settings", "system", "Explorer", "caller.md"],
+        &["markdown"],
+    )?;
     session.keys(b"ljjlje")?;
     session.wait_for("Editing")?;
     session.keys(b"\x7f0\r")?;
@@ -2228,6 +2245,15 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     session.keys(b"\x1b")?;
     session.wait_for("Outline  caller.md")?;
     assert!(!user_dir.join(".ardent").exists());
+    session.keys(b"S")?;
+    session.wait_for("Project Settings")?;
+    session.keys(b"\x1b[Z")?;
+    session.wait_focused_pane("Explorer")?;
+    session.keys(b"j\r")?;
+    session.wait_screen(
+        &["Outline  next.md", "Switched file", "Explorer"],
+        &["Project Settings"],
+    )?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());

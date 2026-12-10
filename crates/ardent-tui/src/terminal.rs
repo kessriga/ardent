@@ -104,6 +104,7 @@ pub(super) fn run(
 enum Exit {
     Quit,
     CloseFile,
+    OpenProjectFile,
     #[cfg(unix)]
     Signal(i32),
 }
@@ -118,13 +119,22 @@ fn event_loop(
     interrupted: &mut dyn FnMut() -> Option<Exit>,
 ) -> io::Result<Exit> {
     let dispatch = |browser: &mut Browser, key: crossterm::event::KeyEvent, frame: &Paging| {
-        let close_file = browser.is_single_file()
+        let action = browser
+            .keymap
+            .resolve(browser.context(), crate::keymap::normalize_event(key));
+        let exit = if browser.settings_scope.is_some()
+            && browser.focus == crate::Focus::Explorer
+            && action == Some(Action::Open)
+        {
+            Exit::OpenProjectFile
+        } else if browser.is_single_file()
             && (key.code == KeyCode::Esc
-                || browser.settings_scope.is_some()
-                    && browser
-                        .keymap
-                        .resolve(browser.context(), crate::keymap::normalize_event(key))
-                        == Some(Action::BrowseSettings));
+                || browser.settings_scope.is_some() && action == Some(Action::BrowseSettings))
+        {
+            Exit::CloseFile
+        } else {
+            Exit::Quit
+        };
         let done = browser.handle_key(key, frame, &load, |target, draft, lifetime| {
             let (tx, rx) = mpsc::channel();
             let save = Arc::clone(&save);
@@ -137,11 +147,7 @@ fn event_loop(
                 })?;
             Ok(rx)
         });
-        done.then_some(if close_file {
-            Exit::CloseFile
-        } else {
-            Exit::Quit
-        })
+        done.then_some(exit)
     };
     let mut frame = paint(terminal, bar, browser)?;
     loop {
@@ -158,17 +164,22 @@ fn event_loop(
         while let Some(file) = next {
             let session = browser.embedded_session(file)?;
             let mut child = session.browser;
-            // Project updates belong to the parent. Both views use the active palette.
+            let settings = child.settings_scope.is_some();
             let mut refresh_child = |_: Option<&str>| {
                 let Some(update) = refresh(browser.watched_path())? else {
                     return Ok(None);
                 };
-                let palette = match &update {
+                let child_update = match &update {
                     BrowserUpdate::Theme(theme) => Some(BrowserUpdate::Theme(theme.clone())),
+                    BrowserUpdate::Startup { files, .. } | BrowserUpdate::Files(files)
+                        if settings =>
+                    {
+                        Some(BrowserUpdate::Files(files.clone()))
+                    }
                     _ => None,
                 };
                 queued.extend(browser.apply(update, &load));
-                Ok(palette)
+                Ok(child_update)
             };
             let exit = event_loop(
                 terminal,
@@ -179,10 +190,18 @@ fn event_loop(
                 session.save,
                 interrupted,
             )?;
-            if !matches!(exit, Exit::CloseFile) {
-                return Ok(exit);
+            if settings {
+                browser.explorer = child.explorer;
             }
             browser.show_key_hints = child.show_key_hints;
+            match exit {
+                Exit::OpenProjectFile => {
+                    browser.set_focus(crate::Focus::Explorer);
+                    browser.enter(&load);
+                }
+                Exit::CloseFile => {}
+                _ => return Ok(exit),
+            }
             next = child
                 .pending_file
                 .take()

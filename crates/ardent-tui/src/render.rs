@@ -236,7 +236,7 @@ pub(super) fn confirmation(
 }
 
 fn draw_panes(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
-    if browser.is_single_file() {
+    if !browser.shows_project_explorer() {
         return document(frame, area, browser);
     }
     if area.width < 60 {
@@ -332,7 +332,7 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
                     let marker = if failed { "! " } else { "" };
                     format!("{indent}{marker}{name}")
                 };
-                if browser.open_path() == Some(&entry.path) {
+                if browser.settings_scope.is_none() && browser.open_path() == Some(&entry.path) {
                     Line::styled(label, Color::Cyan)
                 } else if index == selected {
                     Line::styled(label, Color::Yellow)
