@@ -154,6 +154,7 @@ fn check_manifest_name(path: &Path, declared: &str, directory: &str) -> Result<(
 pub struct Package {
     pub kind: String,
     pub version: String,
+    pub files: Vec<String>,
 }
 
 /// Directory entries as spelled on disk, including on case-insensitive filesystems.
@@ -221,9 +222,13 @@ impl<'a> InstalledPackages<'a> {
             if name.to_str().is_some_and(&skip) {
                 continue;
             }
-            let (name, kind, version) = match self.check_other_manifest(name) {
-                Ok(Some(Manifest::Format(format))) => (format.name, "format", format.version),
-                Ok(Some(Manifest::View { name, version, .. })) => (name, "view", version),
+            let (name, kind, version, files) = match self.check_other_manifest(name) {
+                Ok(Some(Manifest::Format(format))) => {
+                    (format.name, "format", format.version, format.files)
+                }
+                Ok(Some(Manifest::View { name, version, .. })) => {
+                    (name, "view", version, Vec::new())
+                }
                 Ok(None) => continue,
                 Err(err) => {
                     warn(err);
@@ -235,6 +240,7 @@ impl<'a> InstalledPackages<'a> {
                 Package {
                     kind: kind.to_owned(),
                     version,
+                    files,
                 },
             );
         }
@@ -281,6 +287,13 @@ impl<'a> InstalledPackages<'a> {
         self.load_format_with_verification(name, || {})
     }
 
+    /// Verify a format in memory when the caller has no project verification records.
+    pub fn load_standalone_format(&self, name: &str) -> Result<Option<FormatPlugin>, PluginError> {
+        self.directory(name)?
+            .map(|dir| FormatPlugin::load_directory(None, &dir, name, self.cache.clone(), || {}))
+            .transpose()
+    }
+
     /// Notify the caller before a verification cache miss starts component compilation.
     pub fn load_format_with_verification(
         &self,
@@ -290,7 +303,7 @@ impl<'a> InstalledPackages<'a> {
         self.selected_directory(name)?
             .map(|dir| {
                 FormatPlugin::load_directory(
-                    self.ardent_dir,
+                    Some(self.ardent_dir),
                     &dir,
                     name,
                     self.cache.clone(),
@@ -329,7 +342,7 @@ impl<'a> InstalledPackages<'a> {
         };
         let component_path = package_file(&dir, Path::new(&component))?;
         let verified = verified_package(
-            self.ardent_dir,
+            Some(self.ardent_dir),
             name,
             view::INTERFACES,
             &manifest_bytes,
@@ -473,7 +486,7 @@ impl FormatPlugin {
     }
 
     fn load_directory(
-        ardent_dir: &Path,
+        ardent_dir: Option<&Path>,
         dir: &Path,
         name: &str,
         cache: Option<CacheConfig>,
@@ -849,7 +862,7 @@ struct VerifiedPackage<R> {
 }
 
 fn verified_package<R>(
-    ardent_dir: &Path,
+    ardent_dir: Option<&Path>,
     name: &str,
     interface: &str,
     manifest: &[u8],
@@ -863,6 +876,13 @@ fn verified_package<R>(
     let record = format!(
         "schema: 1\ninterface: {interface}\nmanifest_hash: {manifest_hash}\ncomponent_hash: {component_hash}\n"
     );
+    let Some(ardent_dir) = ardent_dir else {
+        return Ok(VerifiedPackage {
+            component_hash,
+            record,
+            loaded: Loaded::Active(Box::new(verify(&bytes, cache)?)),
+        });
+    };
     let cache_dir = layout::create_dir(ardent_dir, VERIFIED_DIR)
         .map_err(|source| io_error(ardent_dir.join(VERIFIED_DIR), source))?;
     let filename = format!("{name}.yaml");

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ardent_core::config::{self, ConfigError, ConfigScope};
 use ardent_core::layout::ARDENT_DIR;
+use ardent_core::yaml::ReadError;
 
 use crate::sync::SyncError;
 
@@ -18,20 +19,25 @@ pub(super) enum Selection {
 }
 
 pub(super) struct Selectors {
-    project: SelectorFile,
+    project: Option<SelectorFile>,
     user: Option<SelectorFile>,
 }
 
 impl Selectors {
-    pub(super) fn new(root: &Path, user_dir: Option<&Path>) -> Self {
+    pub(super) fn new(root: Option<&Path>, user_dir: Option<&Path>) -> Self {
         Self {
-            project: SelectorFile::new(&root.join(ARDENT_DIR)),
+            project: root.map(|root| SelectorFile::new(&root.join(ARDENT_DIR))),
             user: user_dir.map(SelectorFile::new),
         }
     }
 
     pub(super) fn read(&mut self) -> Result<Selection, SyncError> {
-        let project = self.project.read(ConfigScope::Project)?;
+        let project = self
+            .project
+            .as_mut()
+            .map(|file| file.read(ConfigScope::Project))
+            .transpose()?
+            .unwrap_or_default();
         let user = match self
             .user
             .as_mut()
@@ -74,9 +80,10 @@ impl SelectorFile {
         if self.text.as_ref() != Some(&text) {
             self.selection = match scope.parse(&text) {
                 Ok(config) => config.theme.map(Selection::Named).unwrap_or_default(),
-                Err(err @ ConfigError::InvalidThemeSelector) => {
-                    Selection::Invalid(format!("{}: {err}", self.path.display()))
-                }
+                Err(
+                    err @ (ConfigError::InvalidThemeSelector
+                    | ConfigError::Read(ReadError::Syntax(_))),
+                ) => Selection::Invalid(format!("{}: {err}", self.path.display())),
                 Err(source) => {
                     return Err(SyncError::Config {
                         path: self.path.clone(),

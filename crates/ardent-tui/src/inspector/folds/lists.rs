@@ -68,6 +68,9 @@ impl Row<'_> {
     }
 
     fn list_target(&self, page: &Page) -> Option<EditTarget> {
+        if page.source_only {
+            return None;
+        }
         if let Contents::List(super::Items::DeclaredTags(owner, _), ids) = &self.contents {
             let doc = &page.document;
             return Some(EditTarget {

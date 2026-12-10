@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{ActionVerb, TagDefinitions};
 
 use super::{Contents, Field, Projection, Row, actions, property};
 use crate::Document;
@@ -172,13 +172,25 @@ impl<'a> Projection<'a, '_> {
             let is_type = tag == &item.type_tag;
             let declared = schema.action_declarations(tag, &[]).is_ok_and(|actions| {
                 actions.iter().any(|a| {
-                    is_type
-                        || a.granted_by.iter().any(|owner| {
-                            !matches!(owner.as_str(), "system.root" | "system.node" | "system.tag")
-                        })
+                    (!self.page.source_only
+                        || matches!(a.verb, ActionVerb::SetProperty | ActionVerb::SetContents))
+                        && (is_type
+                            || a.granted_by.iter().any(|owner| {
+                                !matches!(
+                                    owner.as_str(),
+                                    "system.root" | "system.node" | "system.tag"
+                                )
+                            }))
                 })
             });
-            if let Some(field) = action_list(&item.path, tag, is_type, declared, &offers, schema) {
+            if let Some(field) = action_list(
+                &item.path,
+                tag,
+                is_type && !self.page.source_only,
+                declared,
+                &offers,
+                schema,
+            ) {
                 self.field(outer_root.unwrap_or(index), path, field, &mut Vec::new());
                 index += 1;
             }
@@ -233,18 +245,18 @@ fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
 pub(super) fn action_list(
     node: &str,
     tag: &str,
-    is_type: bool,
+    include_declared_groups: bool,
     declared: bool,
     offers: &InstanceActions<'_>,
     definitions: &TagDefinitions,
 ) -> Option<Field> {
     let (summary, contents) = match offers {
         InstanceActions::Loading(None) if declared => ("Loading…".into(), Contents::LiteralText),
-        InstanceActions::Failed if is_type || declared => {
+        InstanceActions::Failed if include_declared_groups || declared => {
             ("Unavailable".to_owned(), Contents::LiteralText)
         }
         InstanceActions::Ready(actions) | InstanceActions::Loading(Some(actions)) => {
-            let verbs = if is_type {
+            let verbs = if include_declared_groups {
                 definitions.action_verbs(tag, &[]).unwrap_or_default()
             } else {
                 Vec::new()

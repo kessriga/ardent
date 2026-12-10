@@ -65,7 +65,10 @@ pub(super) fn draw(
             .messages()
             .chain(browser.list.update_notice.as_deref())
     };
-    let include_diagnostics = explorer || composing || text.is_none();
+    let include_diagnostics = explorer
+        || composing
+        || text.is_none()
+        || (editor.is_some() && browser.theme.diagnostic.is_some());
     let mode = editor
         .and_then(|draft| draft.mode_label())
         .filter(|mode| problem.is_some() && usize::from(screen.width) > mode.len() + 1);

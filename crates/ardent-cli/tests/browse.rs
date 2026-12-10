@@ -5,10 +5,12 @@ mod common;
 mod pty;
 #[path = "common/release.rs"]
 mod release;
+#[path = "common/terminal_screen.rs"]
+mod terminal_screen;
 
 use rustix::process::{self, Pid, Signal};
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::num::NonZeroU16;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -187,30 +189,8 @@ impl Session {
         Ok(())
     }
 
-    // Ratatui updates only the cells that changed. Assertions need the assembled screen.
     fn wait_until(&mut self, goal: &str, ready: impl Fn(&Screen) -> bool) -> io::Result<String> {
-        let start = Instant::now();
-        let mut bytes = Vec::new();
-        loop {
-            bytes.clear();
-            match self.master.read_to_end(&mut bytes) {
-                Ok(_) => {}
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-                Err(err) => return Err(err),
-            }
-            self.terminal.process(&bytes);
-            let screen = self.terminal.screen();
-            if ready(screen) {
-                return Ok(screen.contents());
-            }
-            if start.elapsed() > Duration::from_secs(15) {
-                return Err(io::Error::other(format!(
-                    "waiting to {goal}, saw:\n{}",
-                    screen.contents()
-                )));
-            }
-            thread::sleep(Duration::from_millis(15));
-        }
+        terminal_screen::wait_until(&mut self.master, &mut self.terminal, goal, ready)
     }
 }
 
@@ -241,6 +221,166 @@ impl Drop for Session {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn single_file_opens_and_edits_outside_and_inside_a_project() -> io::Result<()> {
+    let workspace = common::temp_dir()?;
+    let user = common::temp_dir()?;
+    let user_package = user.path().join("ardent/plugins/rust");
+    fs::create_dir_all(&user_package)?;
+    let rust = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/rust");
+    for file in ["plugin.yaml", "format.wasm"] {
+        fs::copy(rust.join(file), user_package.join(file))?;
+    }
+    let root = workspace.path();
+    let path = root.join("ignored.rs");
+    for project in [false, true] {
+        fs::write(&path, "fn count() {}\n")?;
+        if project {
+            common::create_project(root, &["rust"])?;
+            fs::write(root.join(".gitignore"), "ignored.rs\n")?;
+            fs::write(
+                root.join(".ardent/plugins/rust/format.wasm"),
+                b"broken project pin",
+            )?;
+        }
+        let project_files = project
+            .then(|| common::snapshot(&root.join(".ardent")))
+            .transpose()?;
+        let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+        command
+            .env("XDG_CONFIG_HOME", user.path())
+            .arg("browse")
+            .arg(if project {
+                path.as_path()
+            } else {
+                Path::new("ignored.rs")
+            });
+        let (master, slave) = pty::open_terminal(32)?;
+        let mut session = Session::open_command(command, root, &slave, master)?;
+        session.wait_screen(&["Outline", "fn count"], &["Explorer"])?;
+        session.keys(b"jp")?;
+        session.wait_for("fn count properties")?;
+        session.keys(b"qe")?;
+        session.wait_for("Editing")?;
+        session.keys(&[0x7f; 5])?;
+        session.keys(b"total")?;
+        if !project {
+            let config = user.path().join("ardent/config.yaml");
+            fs::write(&config, "schema: 1\ntheme: [\n")?;
+            session.wait_screen(&["unclosed bracket", "Editing", "total"], &[])?;
+            fs::write(&config, "schema: 1\n")?;
+            session.wait_screen(&["Editing", "total"], &["unclosed bracket"])?;
+        }
+        session.keys(b"\r")?;
+        session.wait_screen(&["fn total"], &["Saving", "Editing"])?;
+        assert_eq!(fs::read_to_string(&path)?, "fn total() {}\n");
+        session.keys(b"q")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+        match project_files {
+            Some(before) => assert_eq!(common::snapshot(&root.join(".ardent"))?, before),
+            None => assert!(!root.join(".ardent").exists()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn single_file_uses_the_user_theme_and_refreshes_it_while_reading() -> io::Result<()> {
+    use vt100::Color::Rgb;
+
+    let workspace = common::temp_dir()?;
+    let user = common::temp_dir()?;
+    let config = user.path().join("ardent");
+    let package = config.join("plugins/markdown");
+    fs::create_dir_all(&package)?;
+    let markdown = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown");
+    for file in ["plugin.yaml", "format.wasm"] {
+        fs::copy(markdown.join(file), package.join(file))?;
+    }
+    let themes = config.join("themes");
+    fs::create_dir(&themes)?;
+    let palette = themes.join("daylight.yaml");
+    fs::write(config.join("config.yaml"), "schema: 1\ntheme: daylight\n")?;
+    fs::write(&palette, "schema: 1\nsource: {heading: '#123456'}\n")?;
+    fs::write(workspace.path().join("notes.md"), "# One\n\n# Two\n")?;
+
+    let (master, slave) = pty::open_terminal(24)?;
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command
+        .env("XDG_CONFIG_HOME", user.path())
+        .args(["browse", "notes.md"]);
+    let mut session = Session::open_command(command, workspace.path(), &slave, master)?;
+    session.wait_for("Outline")?;
+    session.keys(b"jj")?;
+    session.wait_source_color("# Two", 0, Rgb(0x12, 0x34, 0x56))?;
+    fs::write(&palette, "schema: 1\nsource: {heading: '#654321'}\n")?;
+    session.wait_source_color("# Two", 0, Rgb(0x65, 0x43, 0x21))?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn single_file_argument_can_be_omitted_to_browse_the_project() -> io::Result<()> {
+    let root = common::temp_dir()?;
+    common::create_project(root.path(), &["markdown"])?;
+    fs::write(root.path().join("tracked.md"), "# Tracked\n")?;
+    for args in [&[][..], &["browse"][..]] {
+        let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+        command.args(args);
+        let (master, slave) = pty::open_terminal(24)?;
+        let mut session = Session::open_command(command, root.path(), &slave, master)?;
+        session.wait_screen(&["Explorer", "tracked.md"], &[])?;
+        session.keys(b"q")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+    }
+    Ok(())
+}
+
+#[test]
+fn single_file_reports_missing_and_ambiguous_format_matches() -> io::Result<()> {
+    let root = common::temp_dir()?;
+    let user = common::temp_dir()?;
+    let user_plugins = user.path().join("ardent/plugins");
+    let path = root.path().join("example.unknown");
+    fs::write(&path, "sample")?;
+    for ambiguous in [false, true] {
+        if ambiguous {
+            for name in ["alpha", "beta"] {
+                let dir = user_plugins.join(name);
+                fs::create_dir_all(&dir)?;
+                fs::write(
+                    dir.join("plugin.yaml"),
+                    format!(
+                        "schema: 1\nkind: format\nname: {name}\nversion: '1'\ncomponent: format.wasm\nfiles: ['*.unknown']\n"
+                    ),
+                )?;
+            }
+        }
+        let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+        command
+            .env("XDG_CONFIG_HOME", user.path())
+            .args(["browse", "example.unknown"]);
+        let (master, slave) = pty::open_terminal(20)?;
+        let mut session = Session::open_command(command, root.path(), &slave, master)?;
+        let expected = if ambiguous {
+            "multipleuser-installedformatsmatch:alpha,beta"
+        } else {
+            "nouser-installedformatmatchesthisfile"
+        };
+        session.wait_until("report the format selection error", |screen| {
+            let message: String = screen.contents().split_whitespace().collect();
+            message.contains("example.unknown") && message.contains(expected)
+        })?;
+        assert!(!session.child.wait()?.success());
+        assert_eq!(fs::read_to_string(&path)?, "sample");
+    }
+    Ok(())
 }
 
 #[test]

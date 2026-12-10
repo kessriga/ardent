@@ -26,7 +26,9 @@ mod node_edits;
 mod placement;
 mod preview;
 mod properties;
+mod source_edit;
 pub(crate) use properties::{owner_grants, unambiguous};
+pub(crate) use source_edit::{inspect_single, prepare_single_edit};
 
 use super::creation_store::StoredInitialization;
 use super::{Project, Report, Run, source, source_insertion, views};
@@ -630,6 +632,13 @@ impl Selection {
             None => Ok(()),
         };
         if let Err(error) = publish {
+            // Sync needs the receipts if the candidate is still at the destination.
+            if error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<source_insertion::RecoveryRequired>())
+            {
+                return Err(error);
+            }
             if let Some(receipt) = &pending {
                 receipt.discard(&project.root)?;
             }

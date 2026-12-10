@@ -10,6 +10,7 @@ use ardent_core::outline::{self, Node, Outline};
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_format::MAX_SOURCE_BYTES;
 
+use super::source_edit::EditSource;
 use super::{PreparedEdit, Project, Selection};
 
 impl Selection {
@@ -21,7 +22,9 @@ impl Selection {
             *value = formatted;
         }
     }
+}
 
+impl EditSource<'_> {
     fn node_edit(&mut self) -> io::Result<Option<(usize, NodeEditDeclaration, NodeEditRange)>> {
         let Some(index) = self.index else {
             return Ok(None);
@@ -29,7 +32,7 @@ impl Selection {
         let node = &self.outline.nodes[index];
         let Some(edit) = self
             .plugin
-            .node_edits(&self.bytes)
+            .node_edits(self.bytes)
             .map_err(io::Error::other)?
             .remove(&index)
         else {
@@ -107,14 +110,16 @@ impl Project {
     ) -> io::Result<(Created, String)> {
         selection
             .commit(self, |selected| {
-                selected.prepare_contents(action, value, draft)
+                selected
+                    .edit_source()
+                    .prepare_contents(action, value, draft)
             })
             .map(|(created, revision, _)| (created, revision))
     }
 }
 
-impl Selection {
-    pub(crate) fn prepare_contents(
+impl EditSource<'_> {
+    pub(super) fn prepare_contents(
         &mut self,
         action: NodeAction,
         value: &str,
@@ -146,7 +151,7 @@ impl Selection {
         }
         let (range, replacement) = self
             .plugin
-            .prepare_node_edit(&self.bytes, index, action, value)
+            .prepare_node_edit(self.bytes, index, action, value)
             .map_err(io::Error::other)?;
         if range != edit.range
             || replacement != value.as_bytes()
@@ -158,14 +163,14 @@ impl Selection {
             ));
         }
         let added = range.start..range.start + replacement.len();
-        let mut candidate = self.bytes.clone();
+        let mut candidate = self.bytes.to_vec();
         candidate.splice(range.clone(), replacement);
         let after = self
             .plugin
-            .outline(&self.file, &candidate)
+            .outline(self.file, &candidate)
             .map_err(io::Error::other)?;
         let target = verify_structure(
-            &self.outline,
+            self.outline,
             index,
             range,
             &after,

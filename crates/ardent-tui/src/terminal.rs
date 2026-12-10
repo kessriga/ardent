@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 
 use ardent_core::properties::EditTarget;
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
 use crossterm::{execute, queue};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::render::{self, Paging};
+use crate::single_file::Save;
 use crate::{Browser, BrowserUpdate, Document};
 
 /// Check that the browser can take input and draw on an interactive terminal.
@@ -32,9 +33,9 @@ pub fn require_terminal() -> io::Result<()> {
 }
 
 pub(super) fn run(
-    browser: Browser,
+    mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
-    refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
     + Send
     + Sync
@@ -49,21 +50,21 @@ pub(super) fn run(
     let mut output = io::stdout().lock();
     let mut bar = false;
     terminal::enable_raw_mode()?;
-    let result: io::Result<Option<i32>> = (|| {
+    let result: io::Result<Exit> = (|| {
         execute!(output, EnterAlternateScreen, Clear(ClearType::All), Hide)?;
         let mut sink = io::sink();
         let mut terminal = Terminal::new(CrosstermBackend::new(&mut output as &mut dyn Write))?;
         let result = event_loop(
             &mut terminal,
             &mut bar,
-            browser,
-            load,
-            refresh,
-            save,
-            || {
+            &mut browser,
+            &load,
+            &mut refresh,
+            Arc::new(save),
+            &mut || {
                 #[cfg(unix)]
                 {
-                    signals.pending().next()
+                    signals.pending().next().map(Exit::Signal)
                 }
                 #[cfg(not(unix))]
                 {
@@ -91,7 +92,7 @@ pub(super) fn run(
     screen?;
     input?;
     #[cfg(unix)]
-    if let Some(signal) = result? {
+    if let Exit::Signal(signal) = result? {
         return signal_hook::low_level::emulate_default_handler(signal);
     }
     #[cfg(not(unix))]
@@ -99,41 +100,25 @@ pub(super) fn run(
     Ok(())
 }
 
+enum Exit {
+    Quit,
+    CloseFile,
+    #[cfg(unix)]
+    Signal(i32),
+}
+
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<impl Write>>,
     bar: &mut bool,
-    mut browser: Browser,
-    load: impl Fn(&str) -> io::Result<Document>,
-    mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
-    + Send
-    + Sync
-    + 'static,
-    mut interrupted: impl FnMut() -> Option<i32>,
-) -> io::Result<Option<i32>> {
-    let save = Arc::new(save);
-    let mut paint = |browser: &Browser| -> io::Result<Paging> {
-        let insert = browser.agent_draft_input().is_some()
-            || browser.renaming_tag()
-            || browser
-                .property_cursor()
-                .and_then(|cursor| cursor.draft.as_ref())
-                .is_some_and(|draft| draft.vim_insert());
-        if insert != *bar {
-            let style = if insert {
-                SetCursorStyle::SteadyBar
-            } else {
-                SetCursorStyle::DefaultUserShape
-            };
-            queue!(terminal.backend_mut(), style)?;
-            *bar = insert;
-        }
-        let mut paging = Paging::default();
-        terminal.draw(|frame| paging = render::draw(frame, browser))?;
-        Ok(paging)
-    };
-    let dispatch = |browser: &mut Browser, key, frame: &Paging| {
-        browser.handle_key(key, frame, &load, |target, draft, lifetime| {
+    browser: &mut Browser,
+    load: &dyn Fn(&str) -> io::Result<Document>,
+    refresh: &mut dyn FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
+    save: Arc<Save>,
+    interrupted: &mut dyn FnMut() -> Option<Exit>,
+) -> io::Result<Exit> {
+    let dispatch = |browser: &mut Browser, key: crossterm::event::KeyEvent, frame: &Paging| {
+        let close_file = browser.is_single_file() && key.code == KeyCode::Esc;
+        let done = browser.handle_key(key, frame, &load, |target, draft, lifetime| {
             let (tx, rx) = mpsc::channel();
             let save = Arc::clone(&save);
             let target = target.clone();
@@ -144,22 +129,50 @@ fn event_loop(
                     let _ = tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
                 })?;
             Ok(rx)
+        });
+        done.then_some(if close_file {
+            Exit::CloseFile
+        } else {
+            Exit::Quit
         })
     };
-    let mut frame = paint(&browser)?;
+    let mut frame = paint(terminal, bar, browser)?;
     loop {
-        if let Some(signal) = interrupted() {
-            return Ok(Some(signal));
+        if let Some(exit) = interrupted() {
+            return Ok(exit);
         }
-        let watched_path = if browser.reading_tag_choices() {
-            Some(crate::TAG_CATALOG)
-        } else {
-            browser.open_path()
-        };
         let mut queued = Vec::new();
-        if let Some(update) = refresh(watched_path)? {
+        if let Some(update) = refresh(browser.watched_path())? {
             queued = browser.apply(update, &load);
-            frame = paint(&browser)?;
+            while let Some(file) = browser.pending_file.take() {
+                let mut child = browser.file_browser(file.document, file.inspect)?;
+                // Project updates belong to the parent. Both views use the active palette.
+                let mut refresh_child = |_: Option<&str>| {
+                    let Some(update) = refresh(browser.watched_path())? else {
+                        return Ok(None);
+                    };
+                    let palette = match &update {
+                        BrowserUpdate::Theme(theme) => Some(BrowserUpdate::Theme(theme.clone())),
+                        _ => None,
+                    };
+                    queued.extend(browser.apply(update, &load));
+                    Ok(palette)
+                };
+                let exit = event_loop(
+                    terminal,
+                    bar,
+                    &mut child,
+                    &|_| (file.reload)(),
+                    &mut refresh_child,
+                    file.save,
+                    interrupted,
+                )?;
+                if !matches!(exit, Exit::CloseFile) {
+                    return Ok(exit);
+                }
+                browser.show_key_hints = child.show_key_hints;
+            }
+            frame = paint(terminal, bar, browser)?;
         }
         let expired = browser.expire_confirmation(Instant::now());
         let saved = browser.poll_save(&load);
@@ -168,7 +181,7 @@ fn event_loop(
         let properties = browser.poll_property_catalog();
         let completed = browser.poll_actions(&load);
         if !queued.is_empty() || completed.is_some() || properties.is_some() {
-            frame = paint(&browser)?;
+            frame = paint(terminal, bar, browser)?;
             for key in queued
                 .into_iter()
                 .chain(properties.into_iter().flatten())
@@ -182,13 +195,13 @@ fn event_loop(
                 {
                     break;
                 }
-                if dispatch(&mut browser, key, &frame) {
-                    return Ok(None);
+                if let Some(exit) = dispatch(browser, key, &frame) {
+                    return Ok(exit);
                 }
-                frame = paint(&browser)?;
+                frame = paint(terminal, bar, browser)?;
             }
         } else if saved || expired || dialog_updated || actions_updated {
-            frame = paint(&browser)?;
+            frame = paint(terminal, bar, browser)?;
         }
         // A completed action can repaint only after the terminal input wait returns.
         let wait_ms = if browser.pending_action.is_some() || browser.startup.is_some() {
@@ -198,7 +211,7 @@ fn event_loop(
         };
         #[cfg(unix)]
         if terminal_disconnected()? {
-            return Ok(None);
+            return Ok(Exit::Quit);
         }
         let mut wait = Duration::from_millis(wait_ms);
         if let Some((_, since)) = &browser.confirmation {
@@ -211,18 +224,43 @@ fn event_loop(
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 #[cfg(windows)]
                 let key = crate::keymap::windows_text_event(key);
-                if dispatch(&mut browser, key, &frame) {
-                    return Ok(None);
+                if let Some(exit) = dispatch(browser, key, &frame) {
+                    return Ok(exit);
                 }
-                frame = paint(&browser)?;
+                frame = paint(terminal, bar, browser)?;
             }
             Event::Resize(_, _) => {
                 browser.resized();
-                frame = paint(&browser)?;
+                frame = paint(terminal, bar, browser)?;
             }
             _ => {}
         }
     }
+}
+
+fn paint(
+    terminal: &mut Terminal<CrosstermBackend<impl Write>>,
+    bar: &mut bool,
+    browser: &Browser,
+) -> io::Result<Paging> {
+    let insert = browser.agent_draft_input().is_some()
+        || browser.renaming_tag()
+        || browser
+            .property_cursor()
+            .and_then(|cursor| cursor.draft.as_ref())
+            .is_some_and(|draft| draft.vim_insert());
+    if insert != *bar {
+        let style = if insert {
+            SetCursorStyle::SteadyBar
+        } else {
+            SetCursorStyle::DefaultUserShape
+        };
+        queue!(terminal.backend_mut(), style)?;
+        *bar = insert;
+    }
+    let mut paging = Paging::default();
+    terminal.draw(|frame| paging = render::draw(frame, browser))?;
+    Ok(paging)
 }
 
 #[cfg(unix)]

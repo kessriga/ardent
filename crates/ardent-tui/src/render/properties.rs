@@ -114,14 +114,7 @@ pub(super) fn draw(
         }
         pane_with_border(frame, area, title, border.into())
     };
-    let writable = |index: usize| {
-        let row = &rows[index];
-        row.edit_target(&open.document).is_some()
-            || row.declaration_edit_target(&open.document, node).is_some()
-            || (row
-                .action_enabled_node()
-                .is_some_and(|path| open.action_restriction_ready(path)))
-    };
+    let writable = |index: usize| rows[index].writable_target(open).is_some();
     let body = if browser.show_key_hints {
         controls::draw(
             frame,
@@ -131,15 +124,20 @@ pub(super) fn draw(
             controls::RowActions {
                 list: open.list_controls(&rows, selected),
                 can_add_property: open.can_add_property(cursor),
-                can_delete_property: rows.get(selected).is_some_and(|row| {
-                    row.deletable_property(&open.document, inspection).is_some()
-                }),
+                can_delete_property: !open.source_only
+                    && rows.get(selected).is_some_and(|row| {
+                        row.deletable_property(&open.document, inspection).is_some()
+                    }),
                 can_view_text: rows
                     .get(selected)
                     .is_some_and(|r| open.can_view_property(r.node_property, &r.property)),
-                can_edit_action: rows
-                    .get(selected)
-                    .is_some_and(|row| row.action_enabled_node().is_some()),
+                can_edit: rows.get(selected).is_some_and(|row| {
+                    if open.source_only {
+                        row.edit_target(&open.document).is_some()
+                    } else {
+                        row.action_enabled_node().is_some()
+                    }
+                }),
             },
         )
     } else {
@@ -495,8 +493,7 @@ mod tests {
 
     #[test]
     fn constrained_property_editors_show_the_current_value_and_follow_selection() {
-        use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
-        use ardent_core::tags::{FormatTag, PropertyDefinition};
+        use ardent_core::tags::PropertyDefinition;
         use ardent_core::view::FieldValue;
 
         let declaration = "demo.deadline";
@@ -519,19 +516,7 @@ mod tests {
             target.kind = EditKind::Source {
                 revision: doc.action_revision.clone(),
             };
-            doc.tag_definitions.extend_format_metadata(
-                [(
-                    doc.outline.nodes[1].type_tag.clone(),
-                    FormatTag {
-                        edit_action: Some(NodeEditDeclaration {
-                            action: PrimaryAction::SetProperty(declaration.into()),
-                            editor: ArgumentEditor::SingleLine,
-                        }),
-                        ..Default::default()
-                    },
-                )]
-                .into(),
-            );
+            crate::tests::add_edit_action(&mut doc, 1, &format!("@set-property {declaration}"));
             Ok(doc)
         };
         for keys in [

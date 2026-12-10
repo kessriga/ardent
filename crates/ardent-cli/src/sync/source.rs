@@ -2,6 +2,48 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
+use super::actions::PreparedEdit;
+use super::source_insertion::{FileIdentity, Target};
+use ardent_core::properties::NodeSourceSyncFailure;
+
+pub(crate) fn file_revision(file: &File, digest: &str) -> io::Result<String> {
+    Ok(FileIdentity::read(file)?.revision(digest))
+}
+
+/// Recheck the file object and the original bytes before replacing an explicitly opened source.
+pub(crate) fn replace_opened(
+    path: &Path,
+    file: &File,
+    original: &[u8],
+    edit: &PreparedEdit,
+    before_write: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let root = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing source directory"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("missing source name"))?;
+    let target = Target::open(root, Path::new(name), original)?;
+    if target.identity()? != FileIdentity::read(file)? {
+        return Err(io::Error::other(
+            "The source file was replaced. Reopen the file.",
+        ));
+    }
+    if original == edit.bytes {
+        before_write()?;
+        return target.verify(original);
+    }
+    let staged = target.stage(&edit.bytes)?;
+    staged.publish_checked(&target, original, before_write)?;
+    target.sync_parent().map_err(|error| {
+        io::Error::other(NodeSourceSyncFailure {
+            node_path: edit.path.clone(),
+            error: error.to_string(),
+        })
+    })
+}
+
 /// A tracked path can change type after discovery. Open it without waiting for a pipe writer,
 /// then check the handle that the caller will actually read.
 pub(crate) fn open_regular(path: &Path) -> io::Result<File> {

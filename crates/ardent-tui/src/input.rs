@@ -116,6 +116,23 @@ impl Browser {
             return false;
         }
         let action = self.keymap.resolve(context, key);
+        if self.is_single_file()
+            && matches!(
+                action,
+                Some(
+                    Action::CreateChild
+                        | Action::MoveSiblingDown
+                        | Action::MoveSiblingUp
+                        | Action::AskAgent
+                        | Action::ComposeAgent
+                        | Action::ShowActions
+                        | Action::Delete
+                        | Action::AddProperty
+                )
+            )
+        {
+            return false;
+        }
         if action == Some(Action::ViewText)
             && matches!(context, Context::Properties | Context::Inspector)
         {
@@ -265,6 +282,9 @@ impl Browser {
             _ if context == Context::Editor => self.cancel_pending_operator(),
             _ if key.modifiers.is_empty() && key.code == KeyCode::Esc => {
                 if !self.edit_key(KeyCode::Esc, submit) {
+                    if self.is_single_file() {
+                        return true;
+                    }
                     self.close();
                 }
             }
@@ -301,6 +321,7 @@ impl Browser {
 
     pub(super) fn set_focus(&mut self, target: Focus) {
         if self.focus == target
+            || (self.is_single_file() && target == Focus::Explorer)
             || self.opened.is_none()
             || (target == Focus::Source && !matches!(self.screen(), Some(Screen::Outline(_))))
         {

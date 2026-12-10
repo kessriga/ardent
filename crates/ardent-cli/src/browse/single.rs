@@ -1,0 +1,254 @@
+//! Open a real source file for the terminal or an embedded browser view.
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure};
+use ardent_core::structure::{self, Stamp, Structure};
+use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, patterns};
+use ardent_tui::{Document, SingleFile};
+
+use crate::sync::{actions, source};
+use crate::{plugin, xdg};
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) fn run(path: &Path) -> io::Result<()> {
+    ardent_tui::require_terminal()?;
+    let result = (|| {
+        let format = select_format(path)?;
+        let file = open(path, format, |_| Ok(()))?;
+        let (themes, palette) = super::ThemeWatcher::start(None)?;
+        let mut invalid_selector = false;
+        ardent_tui::run_single_file(
+            file,
+            palette,
+            super::user_preferences(xdg::config_dir().as_deref()),
+            || {
+                Ok(themes.ready()?.map(|update| {
+                    invalid_selector = update.invalid_selector;
+                    update.palette
+                }))
+            },
+        )?;
+        if invalid_selector {
+            return Err(io::Error::other("invalid user theme selector"));
+        }
+        Ok(())
+    })();
+    result.map_err(|error: io::Error| {
+        io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    })
+}
+
+fn select_format(path: &Path) -> io::Result<FormatPlugin> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| io::Error::other("expected a file path"))?;
+    let user = xdg::config_dir()
+        .ok_or_else(|| io::Error::other("cannot locate user-installed formats"))?;
+    let inventory = plugin::available_for_init(None).map_err(io::Error::other)?;
+    let mut matching = Vec::new();
+    for (name, package) in inventory {
+        if package.kind == "format"
+            && patterns::compile(directory, &package.files)
+                .map_err(io::Error::other)?
+                .matched(path, false)
+                .is_ignore()
+        {
+            matching.push(name);
+        }
+    }
+    let name = match matching.as_slice() {
+        [name] => name,
+        [] => {
+            return Err(io::Error::other(
+                "no user-installed format matches this file",
+            ));
+        }
+        _ => {
+            return Err(io::Error::other(format!(
+                "multiple user-installed formats match: {}",
+                matching.join(", ")
+            )));
+        }
+    };
+    plugin::read_user(&user, name, || {
+        let cache = crate::sync::settings::compilation_dir(
+            directory,
+            ardent_core::config::CompilationCache::User,
+        );
+        let format = InstalledPackages::for_sync(&user, None, cache.as_deref())
+            .and_then(|packages| packages.load_standalone_format(name))
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("format {name} disappeared"))?;
+        if !patterns::compile(directory, &format.default_files)
+            .map_err(|error| error.to_string())?
+            .matched(path, false)
+            .is_ignore()
+        {
+            return Err(format!("format {name} changed during selection"));
+        }
+        Ok(format)
+    })
+    .map_err(io::Error::other)
+}
+
+/// Open an embedded document and validate its complete proposed bytes before each source write.
+pub(crate) fn open(
+    path: &Path,
+    plugin: FormatPlugin,
+    validate: impl Fn(&[u8]) -> io::Result<()> + Send + Sync + 'static,
+) -> io::Result<SingleFile> {
+    let (session, document) = Session::start(path, plugin)?;
+    let inspected_path = session.path.clone();
+    let inspected_plugin = session.plugin.clone();
+    let session = Arc::new(Mutex::new(session));
+    let loader = Arc::clone(&session);
+    Ok(SingleFile::new(
+        document,
+        move || {
+            let mut session = loader
+                .lock()
+                .map_err(|_| io::Error::other("File session stopped"))?;
+            match session.refreshed.take() {
+                Some(document) => Ok(document),
+                None => session.reload(),
+            }
+        },
+        move |node, revision| {
+            let bytes = read_revision(&inspected_path, &inspected_plugin, revision)?;
+            actions::inspect_single(
+                inspected_plugin.clone(),
+                name(&inspected_path)?,
+                &bytes,
+                node,
+                revision,
+            )
+        },
+        move |target, value, active| {
+            session
+                .lock()
+                .map_err(|_| io::Error::other("File session stopped"))?
+                .save(target, value, active, &validate)
+        },
+    ))
+}
+
+struct Session {
+    path: PathBuf,
+    plugin: FormatPlugin,
+    handle: File,
+    refreshed: Option<Document>,
+}
+
+fn name(path: &Path) -> io::Result<&str> {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| io::Error::other("expected a UTF-8 file name"))
+}
+
+fn read_document(path: &Path, plugin: &FormatPlugin) -> io::Result<(Document, File)> {
+    let name = name(path)?;
+    let handle = source::open_regular(path)?;
+    let metadata = handle.metadata()?;
+    let bytes = source::read(&handle, metadata.len(), MAX_SOURCE_BYTES)?;
+    let mut plugin = plugin.clone();
+    let outline = plugin.outline(name, &bytes).map_err(io::Error::other)?;
+    let stamp = Stamp {
+        size: bytes.len() as u64,
+        mtime: metadata.modified()?,
+        hash: structure::content_hash(&bytes),
+        format: plugin.name.clone(),
+        format_version: plugin.version.clone(),
+        format_hash: plugin.format_hash.clone(),
+    };
+    let structure = Structure::new(stamp, outline);
+    let revision = source::file_revision(&handle, &structure.action_revision())?;
+    let document = super::single_document(name, bytes, structure, plugin, revision)?;
+    Ok((document, handle))
+}
+
+fn read_revision(path: &Path, plugin: &FormatPlugin, revision: &str) -> io::Result<Vec<u8>> {
+    let current = source::open_regular(path)?;
+    let bytes = source::read(&current, current.metadata()?.len(), MAX_SOURCE_BYTES)?;
+    let digest = structure::namespaced_action_revision(
+        &structure::content_hash(&bytes),
+        &plugin.name,
+        &plugin.format_hash,
+        &plugin.namespace,
+    );
+    if source::file_revision(&current, &digest)? != revision {
+        return Err(io::Error::other("The source changed. Reopen the file."));
+    }
+    Ok(bytes)
+}
+
+impl Session {
+    fn start(path: &Path, plugin: FormatPlugin) -> io::Result<(Self, Document)> {
+        let path = std::path::absolute(path)?;
+        let (document, handle) = read_document(&path, &plugin)?;
+        Ok((
+            Self {
+                path,
+                plugin,
+                handle,
+                refreshed: None,
+            },
+            document,
+        ))
+    }
+
+    fn reload(&mut self) -> io::Result<Document> {
+        let (document, handle) = read_document(&self.path, &self.plugin)?;
+        self.handle = handle;
+        Ok(document)
+    }
+
+    fn save(
+        &mut self,
+        target: &EditTarget,
+        value: &str,
+        active: &dyn Fn() -> bool,
+        validate: &dyn Fn(&[u8]) -> io::Result<()>,
+    ) -> io::Result<Option<String>> {
+        let node = match target.kind.writer() {
+            EditKind::Source { revision } | EditKind::NodeSource { revision, .. } => {
+                let bytes = read_revision(&self.path, &self.plugin, revision)?;
+                let edit = actions::prepare_single_edit(
+                    self.plugin.clone(),
+                    name(&self.path)?,
+                    &bytes,
+                    target,
+                    value,
+                    active,
+                )?;
+                validate(&edit.bytes)?;
+                source::replace_opened(&self.path, &self.handle, &bytes, &edit, || {
+                    if active() {
+                        Ok(())
+                    } else {
+                        Err(io::Error::other("Source edit cancelled"))
+                    }
+                })?;
+                edit.path
+            }
+            EditKind::RefreshSource => {
+                if let Some(directory) = self.path.parent() {
+                    ardent_core::layout::sync_dir(directory)?;
+                }
+                target.node.clone()
+            }
+            _ => return Err(io::Error::other("This edit requires a project.")),
+        };
+        self.refreshed = Some(self.reload().map_err(|error| {
+            io::Error::other(NodeSourceSyncFailure {
+                node_path: node.clone(),
+                error: error.to_string(),
+            })
+        })?);
+        Ok(Some(node))
+    }
+}

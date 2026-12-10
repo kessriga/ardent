@@ -222,7 +222,8 @@ impl TagDefinitions {
         self.edit_action_from(type_tag, &[])
     }
 
-    fn edit_action_from(
+    /// The primary action and editor inherited from a node's type and assigned tags, in prototype order.
+    pub fn edit_action_from(
         &self,
         type_tag: &str,
         tags: &[String],

@@ -48,6 +48,10 @@ impl Stage {
         &self.path
     }
 
+    pub(crate) fn keep(self) {
+        let _ = self.outer.keep();
+    }
+
     pub(crate) fn close(self) -> io::Result<()> {
         #[cfg(windows)]
         drop(self.pins);

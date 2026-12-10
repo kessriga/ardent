@@ -1,5 +1,5 @@
 //! Copy source metadata through the open files, verifying what the filesystem actually retained.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
@@ -59,6 +59,47 @@ fn root_in_group(group: &str) -> io::Result<bool> {
     }
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct Stamp {
+    attributes: BTreeMap<OsString, blake3::Hash>,
+    #[cfg(target_os = "macos")]
+    flags: u32,
+    #[cfg(target_os = "macos")]
+    acl: Vec<exacl::AclEntry>,
+    #[cfg(target_os = "macos")]
+    created: std::time::SystemTime,
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    flags: Option<fs::IFlags>,
+}
+
+impl Stamp {
+    pub(super) fn read(file: &File) -> io::Result<Self> {
+        let mut attributes = BTreeMap::new();
+        for name in names(file)? {
+            let hash = blake3::hash(&attribute(file, &name)?);
+            attributes.insert(name, hash);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::macos::fs::MetadataExt;
+            let metadata = file.metadata()?;
+            Ok(Self {
+                attributes,
+                flags: metadata.st_flags(),
+                acl: exacl::getfacl(inode_path(&metadata), None)?,
+                created: metadata.created()?,
+            })
+        }
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            Ok(Self {
+                attributes,
+                flags: inode_flags(file)?,
+            })
+        }
+    }
+}
+
 pub(super) fn preserve(original: &File, staged: &File) -> io::Result<()> {
     let source_names = names(original)?;
     let staged_names = names(staged)?;
@@ -115,15 +156,19 @@ fn verify_flags(original: &File, staged: &File) -> io::Result<()> {
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn verify_flags(original: &File, staged: &File) -> io::Result<()> {
-    let flags = |file: &File| match fs::ioctl_getflags(file) {
-        Ok(flags) => Ok(Some(flags)),
-        Err(Errno::NOTTY | Errno::NOTSUP) => Ok(None),
-        Err(err) => Err(io::Error::from(err)),
-    };
-    if flags(original)? != flags(staged)? {
+    if inode_flags(original)? != inode_flags(staged)? {
         return Err(io::Error::other("cannot preserve the source inode flags"));
     }
     Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn inode_flags(file: &File) -> io::Result<Option<fs::IFlags>> {
+    match fs::ioctl_getflags(file) {
+        Ok(flags) => Ok(Some(flags)),
+        Err(Errno::NOTTY | Errno::NOTSUP) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn names(file: &File) -> io::Result<BTreeSet<OsString>> {

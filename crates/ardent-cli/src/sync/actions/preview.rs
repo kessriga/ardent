@@ -140,15 +140,19 @@ impl Selection {
             }
             (ActionVerb::SetProperty, [key, value]) => {
                 let reviewed = key.contains('.').then_some((key.as_str(), active));
-                Preview::Complete(self.prepare_property(path, key, value, reviewed)?)
+                Preview::Complete(
+                    self.edit_source()
+                        .prepare_property(path, key, value, reviewed)?,
+                )
             }
             (ActionVerb::MoveNode, args) => Preview::Complete(
                 self.prepare_move(&ardent_core::actions::SiblingPlacement::parse(args)?)?,
             ),
             (ActionVerb::DeleteNode, []) => Preview::Complete(self.prepare_delete()?),
-            (ActionVerb::SetContents, [value]) => {
-                Preview::Complete(self.prepare_contents(NodeAction::SetContents, value, None)?)
-            }
+            (ActionVerb::SetContents, [value]) => Preview::Complete(
+                self.edit_source()
+                    .prepare_contents(NodeAction::SetContents, value, None)?,
+            ),
             _ => return Err(io::Error::other("Invalid action arguments")),
         };
         if !active() {
