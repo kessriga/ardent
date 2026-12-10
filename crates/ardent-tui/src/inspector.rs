@@ -612,7 +612,8 @@ mod tests {
         press(&mut browser, Char('g'));
         let root = screen(&browser);
         assert!(root.contains("#system.root properties"), "{root}");
-        assert!(!root.contains("type: "), "{root}");
+        assert!(root.contains("> ⚬ type: "), "{root}");
+        assert!(!root.contains("┄ # ┄"), "{root}");
         press(&mut browser, Char('g'));
         assert!(screen(&browser).contains("#system.property properties"));
         press(&mut browser, Esc);

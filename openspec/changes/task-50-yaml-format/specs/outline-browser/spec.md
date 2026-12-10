@@ -179,11 +179,10 @@ inspection SHALL work on the corresponding rows. The reader SHALL be able to ret
 
 ### Requirement: Inspect properties by contributor
 
-Root values SHALL stay unfolded without a separator. Other inherited properties SHALL appear once under the first direct
-contributor that supplies them, starting with the subject’s type and continuing through its listed tags in order. Tag
-formulas SHALL appear with their contributor. Local and view rows SHALL retain their groups. Only top-level groups SHALL
-have selectable separators. The viewer SHALL provide configurable bindings to toggle one group (Tab) or all groups with
-separators (Shift+Tab).
+The inspector SHALL show every declared property, including empty ones. Root values SHALL stay unfolded without a
+separator. Other inherited properties and formulas SHALL appear once under the first direct contributor, starting with
+the type and then its tags in order. Local and view rows SHALL retain their groups. Only top-level groups SHALL have
+selectable separators. Configurable bindings SHALL toggle one group (Tab) or all groups with separators (Shift+Tab).
 
 #### Scenario: Inspect an action choice
 
@@ -301,6 +300,16 @@ item SHALL fall back to its item label and identify the failed property in the i
 
 - **WHEN** the effective presentation is empty
 - **THEN** the row shows the ordinary outline label and selecting it opens the same source
+
+#### Scenario: Inspect an unrestricted argument
+
+- **WHEN** a reader inspects an action argument whose type allows any value
+- **THEN** its declared `allowed-values` row appears empty
+
+#### Scenario: Inspect a property with a stored value
+
+- **WHEN** a reader inspects a property that has neither a formula nor a template
+- **THEN** all declared rows appear, including empty `formula`, `template` and unset constraint rows
 
 #### Scenario: Inspect how a property gets its value
 

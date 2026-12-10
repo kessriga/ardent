@@ -90,4 +90,4 @@ failed predicate SHALL identify the affected property in the inspector.
 
 - **WHEN** a Markdown list's item count goes from one to zero
 - **THEN** the same list changes from its interpolated label to its ordinary label
-- **AND** inspecting the label still shows the literal template and the separate condition
+- **AND** inspecting the label still shows the literal template

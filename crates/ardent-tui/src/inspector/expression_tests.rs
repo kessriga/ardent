@@ -139,8 +139,7 @@ fn the_counter_tag_and_its_catalog_properties_show_their_declared_cel() -> io::R
 }
 
 #[test]
-fn guarded_templates_keep_their_source_and_condition_on_tag_and_node_inspection() -> io::Result<()>
-{
+fn inspect_a_guarded_template_on_its_tag_and_node() -> io::Result<()> {
     let source = "$label [${checked-count}/${item-count}]";
     let condition = "node.properties['item-count'] != '0'";
     let rule = PropertyExpression::ConditionalTemplate {
@@ -202,16 +201,9 @@ fn guarded_templates_keep_their_source_and_condition_on_tag_and_node_inspection(
         browser.key(Char('p'), 5, false, &load);
         let cursor = browser.property_cursor().expect("viewer");
         let fields = &cursor.inspections.last().expect("label").fields;
-        let first = fields
-            .iter()
-            .filter(|field| field.0.starts_with("system.property."))
-            .take(2)
-            .map(|field| field.0.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(first, ["system.property.template", "system.property.when"]);
         for (key, text) in [
             ("system.property.template", source),
-            ("system.property.when", condition),
+            ("system.property.formula", ""),
         ] {
             assert!(
                 fields
@@ -220,11 +212,7 @@ fn guarded_templates_keep_their_source_and_condition_on_tag_and_node_inspection(
                 "{key}"
             );
         }
-        assert!(
-            !fields
-                .iter()
-                .any(|field| field.0 == "system.property.formula")
-        );
+        assert!(!fields.iter().any(|field| field.0 == "system.property.when"));
         browser.key(crossterm::event::KeyCode::Esc, 5, false, &load);
     }
     Ok(())

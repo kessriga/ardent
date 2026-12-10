@@ -146,11 +146,6 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "The CEL formula supplying this property's value.",
             ),
             (
-                "system.property.when",
-                "String",
-                "The CEL condition that determines whether the template applies.",
-            ),
-            (
                 "system.property.required",
                 "Boolean",
                 "Whether this property must have a value on a complete node.",

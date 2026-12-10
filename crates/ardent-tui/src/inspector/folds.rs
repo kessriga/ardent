@@ -1096,6 +1096,7 @@ fn field_type(fields: &[Field]) -> Option<&str> {
         .iter()
         .find(|field| field.2.as_deref() == Some("system.root.type"))
         .map(|field| field.1.value.as_str())
+        .filter(|id| !id.is_empty())
 }
 
 fn property(name: &str, value: String) -> Property {
@@ -1135,13 +1136,6 @@ pub(super) fn property_fields(
         .or_else(|| editable.then(String::new));
     let bindings = [
         ("system.root.description", description),
-        (
-            "system.property.when",
-            match expression {
-                Some(PropertyExpression::ConditionalTemplate { when, .. }) => Some(when.clone()),
-                _ => None,
-            },
-        ),
         (
             "system.property.value-type",
             Some(definition.value_type.to_string()),
@@ -1325,21 +1319,8 @@ fn entity_fields(
             fields.push(field);
             continue;
         }
-        // An absent allowed-values constraint permits any value of the argument's type.
-        if matches!(
-            key.as_str(),
-            "system.argument.allowed-values"
-                | "system.property.allowed-values"
-                | "system.property.target-tag"
-                | "system.property.formula"
-                | "system.property.template"
-                | "system.property.when"
-        ) {
-            continue;
-        }
         let (value, contents) = match key.as_str() {
-            "system.root.type" => {
-                let Some(id) = type_tag else { continue };
+            "system.root.type" if let Some(id) = type_tag => {
                 (id.to_owned(), Contents::Tag(id.to_owned()))
             }
             "system.root.tags" => (

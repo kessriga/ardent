@@ -205,14 +205,27 @@ tag-extensions:
             .iter()
             .any(|f| f.2.as_deref() == Some("system.root.tags") && f.1.value == "#reviewed")
     );
-    assert_fields(&property_fields(
+    let fields = property_fields(
         schema
             .property_definition("system.action.enabled")
             .expect("enabled"),
         "system.action.enabled",
         &schema,
         None,
-    ));
+    );
+    assert_fields(&fields);
+    for key in [
+        "system.property.formula",
+        "system.property.template",
+        "system.property.target-tag",
+    ] {
+        assert!(
+            fields
+                .iter()
+                .any(|field| field.0 == key && field.1.value.is_empty()),
+            "{key}"
+        );
+    }
 }
 
 #[test]
@@ -270,9 +283,9 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
             .any(|f| f.0 == "system.argument.required" && f.1.value == "true")
     );
     assert!(
-        !sibling
+        sibling
             .iter()
-            .any(|f| f.0 == "system.argument.allowed-values")
+            .any(|f| f.0 == "system.argument.allowed-values" && f.1.value.is_empty())
     );
 }
 

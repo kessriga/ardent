@@ -963,11 +963,11 @@ written on `#markdown.list`:
 $label [${checked-count}/${item-count}]
 ```
 
-The separate `when` row controls when the template applies. All Markdown lists inherit two integer properties from
-`#utils.check-counter`. `item-count` counts direct children with a checkbox marker. `checked-count` counts the checked
-ones. Open either property with `p` to see its CEL formula. You can also open the property under
-`utils → #utils.check-counter` in the tag catalog. Plain bullets leave both counts alone. A nested checklist has its own
-counts, and a list with no direct checkboxes keeps its ordinary label.
+Every property inherits `formula` and `template`. Either row is empty when the property has no expression of that kind.
+All Markdown lists inherit two integer properties from `#utils.check-counter`. `item-count` counts direct children with
+a checkbox marker. `checked-count` counts the checked ones. Open either property with `p` to see its CEL formula. You
+can also open the property under `utils → #utils.check-counter` in the tag catalog. Plain bullets leave both counts
+alone. A nested checklist has its own counts, and a list with no direct checkboxes keeps its ordinary label.
 
 To define a calculation for your project, declare a property on a tag and put its formula under that tag's `computed`
 key. Apply the tag to the nodes that need it. In Common Expression Language (CEL), `node` is the receiving node,

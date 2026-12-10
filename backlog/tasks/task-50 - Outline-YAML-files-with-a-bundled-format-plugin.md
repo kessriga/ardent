@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 08:48'
+updated_date: '2026-12-10 09:06'
 labels: []
 dependencies:
   - TASK-51
@@ -128,6 +128,9 @@ standalone browsing.
 
 Keep checklist counts as CEL fields, rename the total to item-count, and apply a string template on Markdown checklists.
 Show the effective authored template or formula when inspecting a property in the outline or in the tag catalog.
+
+Remove the when property from #system.property and use normal inherited property rows for formula and template,
+including empty values.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -184,4 +187,8 @@ tag catalog.
 
 The final just check-fast run and strict OpenSpec validation passed. Terminal smoke tests also followed both the
 standalone label and the project tag-catalog formula with p.
+
+Removed the inspector filter that suppressed declared fields without a supplied value. A terminal check on
+utils.labeled.key-name showed empty formula, template and target-tag rows. Unrestricted arguments now show an empty
+allowed-values row. Removed system.property.when from the built-in declarations.
 <!-- SECTION:NOTES:END -->
