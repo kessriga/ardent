@@ -16,6 +16,7 @@ mod highlight;
 mod namespace;
 pub(crate) use namespace::TagNamespace;
 mod content_edits;
+pub(crate) mod node_functions;
 mod nodes;
 mod placement;
 mod placement_discovery;
@@ -76,6 +77,7 @@ pub(crate) struct Metadata {
 }
 
 struct HostState {
+    node_functions: Option<Arc<node_functions::NodeFunctions>>,
     limits: StoreLimits,
     view: Arc<view::ViewHost>,
 }
@@ -134,6 +136,7 @@ fn limited_store(engine: &Engine) -> wasmtime::Result<Store<HostState>> {
         HostState {
             limits,
             view: Arc::default(),
+            node_functions: None,
         },
     );
     store.limiter(|state| &mut state.limits);

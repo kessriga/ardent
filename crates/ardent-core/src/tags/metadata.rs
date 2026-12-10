@@ -11,6 +11,7 @@ use super::{
     TagDefinitions, builtins,
 };
 use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+use crate::outline::{self, Node};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
 
@@ -342,6 +343,19 @@ impl TagDefinitions {
             },
         );
         effective
+    }
+
+    /// Return the span of written syntax. For a type whose empty form has delimiters or a keyword,
+    /// a zero-width scanner range records where the format can insert the missing syntax.
+    pub fn written_range(&self, node: &Node) -> Option<Range<usize>> {
+        node.source_range().filter(|range| {
+            !range.is_empty()
+                || self
+                    .formats
+                    .get(&node.type_tag)
+                    .is_none_or(|tag| tag.empty_spelling.is_none())
+                || outline::parent_path(&node.path).is_none()
+        })
     }
 
     /// Whether this node's own source range contains more than whitespace and its format's empty spelling.

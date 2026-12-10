@@ -1008,8 +1008,9 @@ tag-definitions:
       system.node.label: '${item-label}: ${key-value}'
 ```
 
-`#utils.li` supplies a one-based `index` and builds `item-label` with `$name.$index`. A Markdown list with one item has
-the intrinsic name `item`, the ordinary label `item` and the displayed label `item.1`. Its node path ends in
+`#utils.li` defines `index` with the CEL formula `listPosition(node)`. It counts list items under the same parent from
+one. Inspect `index` to see its formula. The tag builds `item-label` with `$name.$index`. A Markdown list with one item
+has the intrinsic name `item`, the ordinary label `item` and the displayed label `item.1`. Its node path ends in
 `list.1/item.1`.
 
 `#utils.labeled` reads the scalar content of the direct child named by `key-name`. The project chooses `name`. For

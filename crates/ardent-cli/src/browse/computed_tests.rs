@@ -69,6 +69,126 @@ fn scan(root: &Path, path: &str, plugin: &mut FormatPlugin, text: &str) -> TestR
     Ok(())
 }
 
+#[test]
+fn range_formulas_use_the_selected_nodes_and_preserve_endpoint_types() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  summary:
+    properties: {span: range, length: integer, text: string, missing: range, present: boolean}
+    computed:
+      summary.span: {formula: "sourceRange(children[1])"}
+      summary.length: {formula: "node.properties.span.end - node.properties.span.start"}
+      summary.text: {formula: "'12..27'"}
+      summary.missing: {formula: "null"}
+      summary.present: {formula: "has(node.properties.missing)"}
+tag-extensions:
+  markdown.file: {tags: [summary]}
+"#,
+    )?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    let mut plugins = DocumentPlugins::new(vec![markdown.clone()]);
+    for source in ["# First\n\n# π", "# Previous\n\n# Longer heading"] {
+        let start = source.rfind('#').ok_or("missing heading marker")?;
+        scan(root, FILE, &mut markdown, source)?;
+        let document = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(
+            document.diagnostics.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
+        for (key, expected) in [
+            ("system.node.source-range", format!("0..{}", source.len())),
+            ("summary.span", format!("{start}..{}", source.len())),
+            ("summary.length", (source.len() - start).to_string()),
+            ("summary.text", "12..27".into()),
+            ("summary.missing", String::new()),
+            ("summary.present", "false".into()),
+        ] {
+            let (&(_, row), _) = document
+                .declarations
+                .range((0, 0)..=(0, usize::MAX))
+                .find(|(_, id)| id.as_str() == key)
+                .ok_or_else(|| format!("missing {key}"))?;
+            assert_eq!(document.properties[&0][row].value, expected, "{key}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_ranges_distinguish_omitted_slots_from_written_syntax() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  signature:
+    properties: {constraint: range}
+    computed:
+      signature.constraint: {formula: "sourceRange(children.filter(c, c.name == 'where').only())"}
+tag-extensions:
+  rust.fn: {tags: [signature]}
+"#,
+    )?;
+    let path = "lib.rs";
+    let mut rust = FormatPlugin::load(&dir, "rust")?.ok_or("missing Rust format")?;
+    let mut plugins = DocumentPlugins::new(vec![rust.clone()]);
+    for (source, where_span) in [
+        ("", ""),
+        ("fn f() {}", ""),
+        ("fn f<T>() where T: Copy {}", "10..23"),
+    ] {
+        scan(root, path, &mut rust, source)?;
+        let document = open_document(root, path, &mut plugins, |_| {})?;
+        assert!(
+            document.diagnostics.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
+        let property = |path: &str, key: &str| {
+            let node = document.outline.nodes.iter().position(|n| n.path == path)?;
+            let (&(_, row), _) = document
+                .declarations
+                .range((node, 0)..=(node, usize::MAX))
+                .find(|(_, id)| id.as_str() == key)?;
+            Some(document.properties.get(&node)?.get(row)?.value.as_str())
+        };
+        let file_span = format!("0..{}", source.len());
+        assert_eq!(
+            property(path, "system.node.source-range"),
+            Some(file_span.as_str())
+        );
+        if !source.is_empty() {
+            assert_eq!(
+                property("lib.rs#fn f/where", "system.node.source-range"),
+                Some(where_span)
+            );
+            assert_eq!(
+                property("lib.rs#fn f", "signature.constraint"),
+                Some(where_span)
+            );
+            let start = source.find('{').ok_or("missing body")?;
+            let body_span = format!("{start}..{}", source.len());
+            assert_eq!(
+                property("lib.rs#fn f/body", "system.node.source-range"),
+                Some(body_span.as_str())
+            );
+        }
+    }
+    Ok(())
+}
+
 fn named_headings(document: &Document) -> Vec<usize> {
     document
         .names

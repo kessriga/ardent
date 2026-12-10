@@ -762,7 +762,7 @@ impl FormatPlugin {
             .map(|rows| rows.properties)
     }
 
-    fn with_runtime<T>(
+    pub(crate) fn with_runtime<T>(
         &self,
         call: impl FnOnce(&mut Runtime) -> Result<T, RuntimeError>,
     ) -> Result<T, RuntimeError> {

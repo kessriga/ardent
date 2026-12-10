@@ -1,6 +1,8 @@
+use std::sync::LazyLock;
+
 use super::{
-    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, ROOT, SOURCE_RANGE,
-    TAG, ValueType,
+    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, PropertyExpression,
+    ROOT, SOURCE_RANGE, TAG, TagExpressions, ValueType,
 };
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
@@ -113,7 +115,7 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
             ),
             (
                 SOURCE_RANGE,
-                "String",
+                "Range",
                 "The node’s zero-based byte offsets in the source file, with an exclusive end.",
             ),
         ],
@@ -185,6 +187,16 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         ],
         _ => &[],
     }
+}
+
+pub(super) fn expressions(owner: &str) -> Option<&'static TagExpressions> {
+    static NODE_FORMULAS: LazyLock<TagExpressions> = LazyLock::new(|| {
+        TagExpressions::from([(
+            SOURCE_RANGE.to_owned(),
+            PropertyExpression::Formula("sourceRange(node)".to_owned()),
+        )])
+    });
+    (owner == NODE).then(|| &*NODE_FORMULAS)
 }
 
 pub(super) fn default_value(key: &str) -> Option<&'static str> {

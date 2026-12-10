@@ -1488,7 +1488,7 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
                 .for_field(key, value.as_deref())
                 .map(|(expression, _)| expression)
         });
-        let shown = value.or_else(|| expression.as_ref()?.source().map(str::to_owned));
+        let shown = value.or_else(|| expression.as_ref().map(|rule| rule.source().to_owned()));
         let contents = match (definitions.tag_field_kind(owner, key), expression) {
             (Some(kind), _) => Contents::TagField(owner.into(), kind),
             (None, Some(expression)) => Contents::TagExpression(expression),

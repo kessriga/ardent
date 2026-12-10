@@ -69,6 +69,13 @@ pub mod boolean_markers {
     pub use exports::ardent::format::boolean_property_markers::{Guest, Marker};
 }
 
+pub mod node_functions {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-node-functions", pub_export_macro: true });
+    pub use exports::ardent::format::node_functions::{
+        Declaration, Entry, Guest, Scalar, ScalarType,
+    };
+}
+
 pub mod property_unsets {
     wit_bindgen::generate!({ path: "../../wit", world: "source-property-unsets", pub_export_macro: true });
     pub use exports::ardent::format::property_unsets::{Delimiters, Guest, Removal};

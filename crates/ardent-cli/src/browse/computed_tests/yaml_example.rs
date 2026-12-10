@@ -54,6 +54,9 @@ fn check_position(document: &Document, node: usize, expected: i64) {
         .iter()
         .find(|((owner, _), key)| *owner == node && key.as_str() == "utils.li.index")
         .expect("index property");
+    let key = (node, position);
+    assert!(!document.edits.contains_key(&key));
+    assert_eq!(document.expressions[&key].source(), "listPosition(node)");
     assert_eq!(
         document.properties[&node][position].value,
         expected.to_string()

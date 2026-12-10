@@ -2380,6 +2380,11 @@ fn numbers_list_items_within_each_list_and_previews_the_selection() -> io::Resul
                 })
         },
     )?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("▸ type:", "⚬ index: 1")?;
+    session.keys(b"p")?;
+    session.wait_for("formula: listPosition(node)")?;
+    session.keys(b"q")?;
     session.keys(b"\x1b[D\x1b[D")?;
     session.wait_until("fold the singleton list", |screen| {
         let text = screen.contents();

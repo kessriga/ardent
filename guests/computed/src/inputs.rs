@@ -1,12 +1,20 @@
 //! Which node facts a CEL expression may inspect, before comprehension macros expand.
 
-use ardent_computed_bindings::computed::ardent::computed::types::{FactInputs, Inputs};
+use ardent_computed_bindings::computed::ardent::computed::types::{FactInputs, Inputs, Signature};
 use cel::Env;
 use cel::common::ast::{
     CallExpr, EntryExpr, Expr, IdedEntryExpr, IdedExpr, LiteralValue, SelectExpr, operators,
 };
 
-pub(super) fn analyze(expression: &str) -> Result<Inputs, String> {
+#[cfg(test)]
+fn analyze(expression: &str) -> Result<Inputs, String> {
+    analyze_with_functions(expression, &[])
+}
+
+pub(super) fn analyze_with_functions(
+    expression: &str,
+    functions: &[Signature],
+) -> Result<Inputs, String> {
     // The unexpanded tree distinguishes filter's predicate from its implicit copy of each matching item.
     let expr = Env::default()
         .parser()
@@ -19,6 +27,7 @@ pub(super) fn analyze(expression: &str) -> Result<Inputs, String> {
             descendants: None,
         },
         variables: Vec::new(),
+        functions,
     };
     reads.consume(&expr);
     Ok(reads.inputs)
@@ -39,12 +48,13 @@ enum Shape {
     List(Box<Shape>),
 }
 
-struct Reads {
+struct Reads<'a> {
+    functions: &'a [Signature],
     inputs: Inputs,
     variables: Vec<(String, Vec<Shape>)>,
 }
 
-impl Reads {
+impl Reads<'_> {
     fn facts(&mut self, scope: Scope) -> &mut FactInputs {
         let slot = match scope {
             Scope::Node => &mut self.inputs.node,
@@ -53,6 +63,9 @@ impl Reads {
         };
         slot.get_or_insert_with(|| FactInputs {
             name: false,
+            list_position: false,
+            source_range: false,
+            node_id: false,
             properties: Some(Vec::new()),
             views: Some(Vec::new()),
         })
@@ -69,6 +82,9 @@ impl Reads {
             Shape::Node(scope) => {
                 let facts = self.facts(scope);
                 facts.name = true;
+                facts.list_position = true;
+                facts.source_range = true;
+                facts.node_id = true;
                 facts.properties = None;
                 facts.views = None;
             }
@@ -149,6 +165,8 @@ impl Reads {
     fn index_one(&mut self, base: Shape, key: Option<&str>) -> Option<Shape> {
         match base {
             Shape::Node(scope) => match key {
+                Some("source_range") => self.facts(scope).source_range = true,
+                Some("list_position") => self.facts(scope).list_position = true,
                 Some("name") => self.facts(scope).name = true,
                 Some("properties") => return Some(Shape::Properties(scope)),
                 Some("views") => return Some(Shape::Views(scope)),
@@ -166,10 +184,12 @@ impl Reads {
         for base in bases {
             match base {
                 // A node has fixed keys. Membership inside its maps depends on a provider.
-                Shape::Node(scope) if key.is_none_or(|key| key == "name") => {
-                    self.facts(scope).name = true
+                Shape::Node(scope) => {
+                    let facts = self.facts(scope);
+                    facts.name |= key.is_none_or(|k| k == "name");
+                    facts.source_range |= key.is_none_or(|k| k == "source_range");
+                    facts.list_position |= key.is_none_or(|k| k == "list_position");
                 }
-                Shape::Node(_) => {}
                 Shape::List(_) => self.whole(base),
                 _ => {
                     self.index_one(base, key);
@@ -196,6 +216,34 @@ impl Reads {
                 self.consume(key);
                 let base = self.visit(base);
                 return self.index(base, literal_key(key));
+            }
+            (
+                name,
+                Some(IdedExpr {
+                    expr: Expr::Ident(namespace),
+                    ..
+                }),
+                [node],
+            ) if self.functions.iter().any(|f| {
+                f.name
+                    .strip_prefix(namespace.trim_start_matches('.'))
+                    .and_then(|suffix| suffix.strip_prefix('.'))
+                    == Some(name)
+            }) =>
+            {
+                for shape in self.visit(node) {
+                    if let Shape::Node(scope) = shape {
+                        self.facts(scope).node_id = true;
+                    }
+                }
+            }
+            ("sourceRange", None, [node]) => {
+                let base = self.visit(node);
+                self.index(base, Some("source_range"));
+            }
+            ("listPosition", None, [node]) => {
+                let base = self.visit(node);
+                self.index(base, Some("list_position"));
             }
             ("only", Some(list), []) => {
                 let base = self.visit(list);

@@ -18,7 +18,8 @@ diagnostic.
 ### Requirement: Supply reusable list item properties
 
 `#utils.li` SHALL supply the read-only integer `index` and the string `item-label` with template `$name.$index`. The
-index SHALL count list items under the same parent in source order from one. The tag SHALL supply `${item-label}` as its
+`formula` for `index` SHALL be `listPosition(node)` and SHALL be visible when inspecting the property. The function
+SHALL count list items under the same parent in source order from one. The tag SHALL supply `${item-label}` as its
 default presentation label.
 
 #### Scenario: Inspect and reorder list items
@@ -47,3 +48,53 @@ declarations with `#utils.li` and override the presentation template. Assignment
 - **WHEN** the chosen child is missing, several direct children have that name, or its value is a collection
 - **THEN** the item uses its list label and the inspector identifies the reason the summary is unavailable
 - **AND** moving a uniquely matching scalar child within its mapping preserves the summary
+
+## MODIFIED Requirements
+
+### Requirement: Inspect structural node properties
+
+The `#system.node` prototype SHALL declare an optional String property `content` and an optional Range property
+`source-range`. Ardent SHALL use the format’s content value when supplied and the unwrapped Source passage otherwise.
+For a source-backed node, `source-range` SHALL show zero-based byte offsets with an exclusive end. The primary
+`system.node.edit-action` SHALL default to the single-line `@set-property system.root.name` action. A format MAY choose
+another primary edit.
+
+#### Scenario: Inspect a structural type and a mixin
+
+- **WHEN** a reader inspects `#rust.fn` and then its contributing mixin `#rust.vis-item`
+- **THEN** their types are `#system.node` and `#system.tag`, respectively
+- **AND** both expose `system.tag.actions` and identify the mixin as the grantor of its visibility edit
+
+#### Scenario: Keep a type's existing content visibility setting
+
+- **WHEN** a project overrides `show-when-empty` on `markdown.paragraph.text` and installs the bundled component that
+  supplies `system.node.content`
+- **THEN** the paragraph keeps that visibility setting and other types use the shared default
+- **AND** inspecting `system.node.content` opens its shared declaration and edits the `content` override on
+  `#system.node`
+
+#### Scenario: Read a source text value through an existing formula or template
+
+- **WHEN** a formula, template or view plugin reads the former short name `text` on a bundled type that now supplies
+  `system.node.content`
+- **THEN** `text` and `content` both resolve to the format’s value
+- **AND** an earlier component that still declares its own local `text` property keeps that declaration
+
+#### Scenario: Inspect content on a leaf and a container
+
+- **WHEN** a reader inspects a Markdown paragraph followed by a list
+- **THEN** the paragraph shows its extracted text in `system.node.content` and the list shows the entire list
+- **AND** an action instance with type `#system.action` inherits `system.tag.actions` without inheriting the structural
+  content or primary edit properties
+
+#### Scenario: Inspect a child without source syntax
+
+- **WHEN** the reader inspects a project-only child
+- **THEN** the child has no source range or source passage to supply as content
+
+#### Scenario: Inspect the source range formula
+
+- **WHEN** a reader inspects the declaration of `source-range`
+- **THEN** the formula is `sourceRange(node)`
+- **AND** it yields a Range with integer fields `start` and `end` for a source-backed node and no value for a
+  project-only node

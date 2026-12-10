@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::properties::NodeProperties;
+use ardent_core::tags::{PropertyDefinition, RangeValue, SOURCE_RANGE, ValueType};
 use ardent_core::view::Fields;
 use ardent_format::{CEL_INPUT_BYTES, FactInputs, FormulaInputs};
 use serde::Serialize;
@@ -42,6 +43,8 @@ impl Encoded {
 
 #[derive(Clone, Copy)]
 pub(super) struct Projected<'a> {
+    pub(super) definitions: &'a BTreeMap<String, PropertyDefinition>,
+    pub(super) list_positions: &'a BTreeMap<usize, usize>,
     pub(super) rows: &'a NodeProperties,
     pub(super) supplied_scalar: &'a dyn Fn(usize, usize) -> bool,
     pub(super) declarations: &'a BTreeMap<(usize, usize), String>,
@@ -185,6 +188,15 @@ impl Inputs<'_> {
     }
 }
 
+/// The canonical row is supplied only after the outline range passes the source buffer bounds check.
+pub(super) fn source_range(source: &SourceInputs, index: usize) -> Option<&str> {
+    let (&(_, row), _) = source
+        .declarations
+        .range((index, 0)..=(index, usize::MAX))
+        .find(|(_, id)| id.as_str() == SOURCE_RANGE)?;
+    Some(&source.rows.get(&index)?.get(row)?.value)
+}
+
 struct Fact<'a> {
     inputs: &'a Facts<'a>,
     node: &'a Node,
@@ -197,6 +209,23 @@ impl Serialize for Fact<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("kind", &self.node.kind)?;
+        if self.needs.source_range
+            && let Some(span) = source_range(self.inputs.source.properties, self.index)
+        {
+            let range: RangeValue = span.parse().map_err(serde::ser::Error::custom)?;
+            map.serialize_entry("source_range", &(range.start..range.end))?;
+        }
+        if self.needs.node_id {
+            map.serialize_entry("node_id", &self.index)?;
+        }
+        if self.needs.list_position
+            && let Some(position) = self
+                .inputs
+                .projected
+                .and_then(|p| p.list_positions.get(&self.index))
+        {
+            map.serialize_entry("list_position", position)?;
+        }
         if self.needs.name {
             let source = self.inputs.source.properties;
             let name = source
@@ -257,6 +286,7 @@ struct SourceFields<'a> {
 }
 
 struct FieldMap<'a, M> {
+    definitions: Option<&'a BTreeMap<String, PropertyDefinition>>,
     map: M,
     names: Option<&'a [String]>,
     scope: Option<&'a BTreeMap<String, String>>,
@@ -294,8 +324,24 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
         };
         let second = names.next().filter(|key| *key != first);
         if let Some(value) = value() {
+            let range = if id == SOURCE_RANGE
+                || self
+                    .definitions
+                    .and_then(|defs| defs.get(id))
+                    .and_then(PropertyDefinition::kind)
+                    == Some(ValueType::Range)
+            {
+                let range: RangeValue = value.parse().map_err(serde::ser::Error::custom)?;
+                Some(range.start..range.end)
+            } else {
+                None
+            };
             for name in Some(first).into_iter().chain(second) {
-                self.map.serialize_entry(name, value)?;
+                if let Some(range) = &range {
+                    self.map.serialize_entry(name, range)?;
+                } else {
+                    self.map.serialize_entry(name, value)?;
+                }
                 if let Some(written) = &mut self.written {
                     written.insert(name);
                 }
@@ -309,6 +355,7 @@ impl Serialize for SourceFields<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let resolved = self.resolved.get(&self.node);
         let mut output = FieldMap {
+            definitions: self.projected.map(|p| p.definitions),
             map: serializer.serialize_map(None)?,
             names: self.names,
             scope: self.scope,
@@ -379,14 +426,11 @@ impl Serialize for SourceFields<'_> {
             if !candidate(&field.name) {
                 continue;
             }
-            let id = if self.scope.is_some() || fallback_content {
-                self.properties
-                    .declarations
-                    .get(&(self.node, row))
-                    .map_or(field.name.as_str(), String::as_str)
-            } else {
-                &field.name
-            };
+            let id = self
+                .properties
+                .declarations
+                .get(&(self.node, row))
+                .map_or(field.name.as_str(), String::as_str);
             if fallback_content && id == "system.node.content" {
                 if let Some(written) = &mut output.written {
                     written.insert(&field.name);
@@ -601,7 +645,11 @@ mod tests {
             ("key-name".into(), "utils.labeled.key-name".into()),
             ("answer".into(), "yaml.source.answer".into()),
         ])));
+        let positions = BTreeMap::new();
+        let definitions = BTreeMap::new();
         inputs.projected = Some(Projected {
+            definitions: &definitions,
+            list_positions: &positions,
             rows: &rows,
             supplied_scalar: &supplied_scalar,
             declarations: &declarations,
@@ -613,6 +661,9 @@ mod tests {
             node: Some(FactInputs {
                 views: Some(vec![]),
                 name: false,
+                source_range: false,
+                list_position: false,
+                node_id: false,
                 properties: Some(vec!["answer".into(), "key-name".into()]),
             }),
         };

@@ -9,7 +9,9 @@
       "item-label": "string"
     },
     "computed": {
-      "utils.li.index": "list-position",
+      "utils.li.index": {
+        "formula": "listPosition(node)"
+      },
       "utils.li.item-label": {
         "template": "$name.$index"
       },

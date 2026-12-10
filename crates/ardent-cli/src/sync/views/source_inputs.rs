@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::Node;
 use ardent_core::properties::{NodeProperties, Property};
-use ardent_core::tags;
+use ardent_core::tags::{self, TagDefinitions};
 use ardent_format::SourceRows;
 
 /// Source values shared with computed rules and stored views. Only the canonical rows are displayed.
@@ -28,9 +28,15 @@ impl From<SourceRows> for SourceInputs {
 }
 
 impl SourceInputs {
-    pub(crate) fn include_source(&mut self, index: usize, node: &Node, bytes: &[u8]) {
-        let Some(range) = node
-            .source_range()
+    pub(crate) fn include_source(
+        &mut self,
+        index: usize,
+        node: &Node,
+        bytes: &[u8],
+        schema: &TagDefinitions,
+    ) {
+        let Some(range) = schema
+            .written_range(node)
             .filter(|r| bytes.get(r.clone()).is_some())
         else {
             return;
@@ -127,7 +133,7 @@ mod tests {
             if let Some(value) = supplied {
                 inputs.add_field(0, node, "system.node.content", value.into());
             }
-            inputs.include_source(0, node, bytes);
+            inputs.include_source(0, node, bytes, &TagDefinitions::default());
             let rows = inputs.for_view(0, &node.type_tag);
             let value = |name| {
                 rows.iter()
@@ -140,7 +146,7 @@ mod tests {
         }
         node.type_tag = tags::NODE.into();
         let mut inputs = SourceInputs::default();
-        inputs.include_source(0, node, bytes);
+        inputs.include_source(0, node, bytes, &TagDefinitions::default());
         assert!(inputs.rows.is_empty());
     }
 

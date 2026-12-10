@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ardent_format::{CelEngine, Formula};
+use ardent_format::{CelEngine, Formula, FunctionSignature};
 
 mod inherited;
 mod inputs;
@@ -15,6 +15,7 @@ const DOCUMENT_FUEL: u64 = 240_000_000;
 #[derive(Default)]
 pub(super) struct Rules {
     programs: BTreeMap<String, Result<Formula, String>>,
+    signatures: Vec<FunctionSignature>,
     engine: Option<Result<CelEngine, String>>,
     cache_dir: Option<PathBuf>,
 }
@@ -97,7 +98,7 @@ mod tests {
                     Arc::make_mut(&mut source.declarations)
                         .insert((index, 0), "system.node.content".into());
                 }
-                source.include_source(index, node, b"x");
+                source.include_source(index, node, b"x", &Default::default());
             }
             let inputs = Inputs {
                 properties: &source,
@@ -168,7 +169,7 @@ mod tests {
         let bytes = vec![b'x'; ardent_format::CEL_INPUT_BYTES];
         let outline = Outline::build("markdown", "notes.md", &bytes, &[]);
         let mut source = SourceInputs::default();
-        source.include_source(0, &outline.nodes[0], &bytes);
+        source.include_source(0, &outline.nodes[0], &bytes, &Default::default());
         let inputs = Inputs {
             properties: &source,
             resolved: None,
@@ -186,8 +187,8 @@ mod tests {
                 .map_err(|e| e.to_string())
         };
         assert_eq!(
-            evaluate("node.properties['source-range']")?,
-            format!("0..{}", bytes.len())
+            evaluate("node.properties['source-range'].end")?,
+            bytes.len().to_string()
         );
         for expression in [
             "node.properties.content",

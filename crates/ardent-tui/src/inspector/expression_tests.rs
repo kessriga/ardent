@@ -51,7 +51,7 @@ fn selecting_an_interpolated_string_shows_its_full_instance_template() -> io::Re
 }
 
 #[test]
-fn the_counter_tag_and_its_catalog_properties_show_their_declared_cel() -> io::Result<()> {
+fn list_and_counter_properties_show_their_declared_cel() -> io::Result<()> {
     let mut tags = Default::default();
     TagDefinitions::load_list_tags(&mut tags).map_err(io::Error::other)?;
     let mut definitions = TagDefinitions::default();
@@ -67,19 +67,27 @@ fn the_counter_tag_and_its_catalog_properties_show_their_declared_cel() -> io::R
         Default::default(),
     );
     let mut page = Page::new(catalog)?;
-    let tag = "utils.check-counter";
-    let tag_path = format!("Tags#utils/{tag}");
-    for key in [
-        "utils.check-counter.item-count",
-        "utils.check-counter.checked-count",
+    for (tag, key, expected) in [
+        ("utils.li", "utils.li.index", "listPosition(node)"),
+        (
+            "utils.check-counter",
+            "utils.check-counter.item-count",
+            "children.filter(",
+        ),
+        (
+            "utils.check-counter",
+            "utils.check-counter.checked-count",
+            "children.filter(",
+        ),
     ] {
+        let tag_path = format!("Tags#utils/{tag}");
         let rule = page
             .document
             .tag_definitions
             .tag_expression(tag, key)
             .expect("declared calculation");
-        let text = rule.source().expect("formula");
-        assert!(text.contains("children.filter("));
+        let text = rule.source();
+        assert!(text.contains(expected));
         assert!(page.tree.reveal(&page.document.outline, &tag_path));
         page.show_properties();
         let cursor = page.cursor.as_ref().expect("tag properties");

@@ -7,8 +7,23 @@
 For each node that inherits a formula from its type or tags, Ardent SHALL expose `node` and its `descendants` in
 document order to each named formula. Each input node SHALL expose its kind, ordinary label, source properties by name,
 and resolved stored entries grouped by enabled view plugin. A successful expression yielding text, an integer, a finite
-floating-point number or a boolean SHALL supply the value displayed in its inline row. Formulas SHALL evaluate
-independently.
+floating-point number, boolean or Range SHALL supply the value of the declared property. Range-valued inputs and results
+SHALL expose integer fields `start` and `end`. The built-in `sourceRange(node)` SHALL return the scanned span, or `null`
+for a node without source syntax. An optional Range result of `null` SHALL leave the property unset. Formulas SHALL
+evaluate independently.
+
+#### Scenario: Calculate the byte length of a child
+
+- **GIVEN** a source-backed child whose span is `12..27`
+- **WHEN** a formula evaluates `sourceRange(children[0]).end - sourceRange(children[0]).start` for that child
+- **THEN** the result is 15
+
+#### Scenario: Distinguish an unwritten Rust clause from an empty file
+
+- **GIVEN** a Rust function without a `where` clause
+- **WHEN** a formula evaluates `sourceRange(node)` on its `where` child
+- **THEN** the result is `null`
+- **AND** evaluating the same formula on an empty source file yields `0..0`
 
 #### Scenario: Count checkbox items in a section
 

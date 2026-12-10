@@ -7,9 +7,21 @@ interface types {
     failure(string),
   }
 
+  enum scalar-type { integer, boolean, text }
+  variant scalar { integer(s64), boolean(bool), text(string) }
+  record signature { name: string, returns: scalar-type }
+
+  enum result-type { scalar, range }
+
   record fact-inputs {
+    /// Whether the node's half-open source byte range is needed.
+    source-range: bool,
+    /// Whether a plugin function needs the identity of this node.
+    node-id: bool,
     /// Whether the expression reads the intrinsic name.
     name: bool,
+    /// Whether a list item's one-based position is needed.
+    list-position: bool,
     /// Named source properties, or none for a dynamic lookup across all properties.
     properties: option<list<string>>,
     /// Named view providers, or none for a dynamic lookup across all providers.
@@ -22,8 +34,14 @@ interface types {
   }
 }
 
+interface functions {
+  use types.{scalar};
+  invoke: func(name: string, node: u32) -> result<scalar, string>;
+}
+
 world computed {
-  use types.{inputs, evaluation-error};
-  export compile: func(expression: string) -> result<inputs, string>;
-  export evaluate: func(input: string) -> result<string, evaluation-error>;
+  import functions;
+  use types.{inputs, evaluation-error, signature, result-type};
+  export compile: func(expression: string, functions: list<signature>) -> result<inputs, string>;
+  export evaluate: func(input: string, expected: result-type) -> result<string, evaluation-error>;
 }

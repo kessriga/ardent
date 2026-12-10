@@ -204,7 +204,7 @@ pub(in crate::sync) fn commit(
             SourceInputs::default()
         };
         if let Some(i) = source_index {
-            source.include_source(i, &outline.nodes[node], &bytes);
+            source.include_source(i, &outline.nodes[node], &bytes, &report.tag_definitions);
         }
         let properties = source_index
             .map(|i| source.for_view(i, &outline.nodes[node].type_tag))

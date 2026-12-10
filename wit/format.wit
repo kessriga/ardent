@@ -304,3 +304,15 @@ interface creation-drafts {
     required-properties: func() -> list<string>;
 }
 world source-creation-drafts { export creation-drafts; }
+
+/// Pure, scalar-valued CEL functions over nodes of the current source revision.
+interface node-functions {
+    enum scalar-type { integer, boolean, text }
+    variant scalar { integer(s64), boolean(bool), text(string) }
+    record declaration { name: string, returns: scalar-type, description: string }
+    record entry { node: u32, value: scalar }
+    describe: func() -> list<declaration>;
+    /// Evaluate the named function in source order. Omit nodes outside its domain.
+    evaluate: func(name: string, source: list<u8>) -> result<list<entry>, string>;
+}
+world source-node-functions { export node-functions; }

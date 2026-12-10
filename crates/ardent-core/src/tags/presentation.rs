@@ -9,7 +9,6 @@ use super::{AssignmentError, FormatTag, Members, TagDefinitions, TagReference, V
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum PropertyExpression {
-    ListPosition,
     Formula(String),
     Template(String),
     ConditionalTemplate { when: String, template: String },
@@ -17,12 +16,11 @@ pub enum PropertyExpression {
 
 impl PropertyExpression {
     /// The authored expression as shown on its declaring tag.
-    pub fn source(&self) -> Option<&str> {
+    pub fn source(&self) -> &str {
         match self {
             Self::Template(text)
             | Self::ConditionalTemplate { template: text, .. }
-            | Self::Formula(text) => Some(text),
-            Self::ListPosition => None,
+            | Self::Formula(text) => text,
         }
     }
 }
@@ -176,7 +174,6 @@ impl TagDefinitions {
                         | PropertyExpression::ConditionalTemplate { .. },
                         Some(ValueType::String),
                     )
-                    | (PropertyExpression::ListPosition, Some(ValueType::Integer))
                     | (PropertyExpression::Formula(_), Some(_)) => {}
                     _ => return Err(format!("{id}: invalid computed property {key}")),
                 }
@@ -203,9 +200,8 @@ impl TagDefinitions {
     }
 
     pub(super) fn expressions_on(&self, owner: &str) -> Option<&TagExpressions> {
-        self.formats
-            .get(owner)
-            .map(|tag| &tag.computed)
+        super::builtins::expressions(owner)
+            .or_else(|| self.formats.get(owner).map(|tag| &tag.computed))
             .or_else(|| self.custom.get(owner).map(|tag| &tag.computed))
     }
 
@@ -324,7 +320,7 @@ mod tests {
                 let rules = definitions.property_expressions(&item, &assigned)?;
                 assert_eq!(
                     rules.get("utils.li.index"),
-                    Some(&PropertyExpression::ListPosition)
+                    Some(&PropertyExpression::Formula("listPosition(node)".into()))
                 );
                 assert!(matches!(
                     rules.get("utils.labeled.key-value"),

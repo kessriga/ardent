@@ -11,7 +11,9 @@ pub use package::{
 };
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
+    Signature as FunctionSignature,
 };
+pub use runtime::node_functions::NodeFunctions;
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
 

@@ -11,7 +11,7 @@ use std::sync::{Arc, mpsc};
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
-use ardent_format::MAX_SOURCE_BYTES;
+use ardent_format::{MAX_SOURCE_BYTES, NodeFunctions};
 use ardent_tui::{BrowserUpdate, Document};
 
 use crate::sync;
@@ -311,7 +311,7 @@ fn assemble(
         ..Default::default()
     };
     for (i, node) in structure.outline.nodes.iter().enumerate() {
-        source_inputs.include_source(i, node, &bytes);
+        source_inputs.include_source(i, node, &bytes, &tag_definitions);
     }
     details.properties = source_inputs.rows.clone();
     details.declarations = source_inputs.declarations.clone();
@@ -433,11 +433,27 @@ fn assemble(
     plugins
         .computed
         .set_cache_dir(plugins.compilation_dir.as_deref());
+    let functions = plugins
+        .formats
+        .iter()
+        .find(|p| p.name == structure.stamp.format && p.format_hash == structure.stamp.format_hash)
+        .and_then(|plugin| {
+            match NodeFunctions::for_document(plugin, &document.bytes, &document.outline) {
+                Ok(functions) => functions.map(Arc::new),
+                Err(error) => {
+                    document
+                        .diagnostics
+                        .push(format!("Format functions unavailable: {error}"));
+                    None
+                }
+            }
+        });
     plugins.computed.present_tags(
         &mut document,
         &source_inputs,
         &stored,
         details.property_error.as_deref(),
+        functions,
     );
     Ok(document)
 }

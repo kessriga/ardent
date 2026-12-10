@@ -5,8 +5,8 @@ use std::sync::Arc;
 use ardent_core::config::NameTemplate;
 use ardent_core::outline;
 use ardent_core::properties::Property;
-use ardent_core::tags::{PropertyExpression, TagDefinitions};
-use ardent_format::{CelEngine, Formula};
+use ardent_core::tags::{PropertyExpression, SOURCE_RANGE, TagDefinitions, ValueType};
+use ardent_format::{CelEngine, Formula, NodeFunctions};
 use ardent_tui::Document;
 
 use super::inputs::{self, DocumentInputs, Projected};
@@ -65,6 +65,8 @@ impl Plan {
         let mut inputs = source.for_outline(&document.outline);
         if fuel.formulas > 0 {
             inputs.projected = Some(Projected {
+                definitions: &document.property_definitions,
+                list_positions: &self.positions,
                 rows: &document.properties,
                 declarations: &document.declarations,
                 view_declarations: &document.view_declarations,
@@ -76,32 +78,27 @@ impl Plan {
             .iter()
             .rev()
             .map(|(&index, fields)| {
-                let results = evaluate_node(
-                    document,
-                    index,
-                    fields,
-                    self.positions.get(&index).copied(),
-                    &mut inputs,
-                    programs,
-                    fuel,
-                );
+                let results = evaluate_node(document, index, fields, &mut inputs, programs, fuel);
                 (index, results)
             })
             .collect()
     }
 
-    fn collect(document: &mut Document) -> Self {
+    fn collect(document: &mut Document, source: &SourceInputs) -> Self {
         let mut plan = Self::default();
         let mut prototypes = BTreeMap::new();
         let mut positions = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         for (index, node) in document.outline.nodes.iter().enumerate() {
             let tags = document.tags.get(&index).map_or(&[][..], Vec::as_slice);
-            let expressions = prototypes.entry((&node.type_tag, tags)).or_insert_with(|| {
-                document
-                    .tag_definitions
-                    .presentation_sources(&node.type_tag, tags)
-            });
+            let (expressions, list_item) =
+                prototypes.entry((&node.type_tag, tags)).or_insert_with(|| {
+                    let definitions = &document.tag_definitions;
+                    (
+                        definitions.presentation_sources(&node.type_tag, tags),
+                        definitions.matches_tag(&node.type_tag, tags, "utils.li"),
+                    )
+                });
             let sources = match expressions {
                 Ok(value) => value,
                 Err(error) => {
@@ -109,6 +106,13 @@ impl Plan {
                     continue;
                 }
             };
+            if *list_item {
+                let position = positions
+                    .entry(outline::parent_path(&node.path))
+                    .or_insert(0);
+                *position += 1;
+                plan.positions.insert(index, *position);
+            }
             for ((_, row), key) in document
                 .declarations
                 .range((index, 0)..=(index, usize::MAX))
@@ -131,21 +135,29 @@ impl Plan {
                 else {
                     continue;
                 };
+                // The source reader already evaluated this intrinsic for every node. Reuse its
+                // exact result so one shared property cannot exhaust the document formula budget.
+                if key == SOURCE_RANGE
+                    && matches!(&expression, PropertyExpression::Formula(text) if text == "sourceRange(node)")
+                {
+                    let span = inputs::source_range(source, index).unwrap_or_default();
+                    if span != field.value
+                        && let Some(field) = Arc::make_mut(&mut document.properties)
+                            .get_mut(&index)
+                            .and_then(|rows| rows.get_mut(*row))
+                    {
+                        span.clone_into(&mut field.value);
+                    }
+                    document.empty_strings.remove(&(index, *row));
+                    document.expressions.insert((index, *row), expression);
+                    continue;
+                }
                 match &expression {
                     PropertyExpression::Formula(text) => {
                         *plan.expressions.entry(text.clone()).or_default() += 1;
                     }
                     PropertyExpression::ConditionalTemplate { when, .. } => {
                         *plan.expressions.entry(predicate_program(when)).or_default() += 1;
-                    }
-                    PropertyExpression::ListPosition => {
-                        plan.positions.entry(index).or_insert_with(|| {
-                            let count = positions
-                                .entry(outline::parent_path(&node.path))
-                                .or_insert(0);
-                            *count += 1;
-                            *count
-                        });
                     }
                     PropertyExpression::Template(_) => {}
                 }
@@ -200,9 +212,19 @@ impl Rules {
         source: &SourceInputs,
         stored: &StoredInputs,
         source_error: Option<&str>,
+        functions: Option<Arc<NodeFunctions>>,
     ) {
-        let plan = Plan::collect(document);
+        let plan = Plan::collect(document, source);
+        let signatures = functions
+            .as_ref()
+            .map(|f| f.signatures())
+            .unwrap_or_default();
+        if self.signatures != signatures {
+            self.programs.clear();
+            self.signatures = signatures;
+        }
         let mut fuel = self.prepare_tag_formulas(&plan);
+        fuel.functions = functions;
         let inputs = Inputs {
             properties: source,
             resolved: None,
@@ -221,6 +243,7 @@ impl Rules {
         self.programs
             .retain(|text, _| plan.expressions.contains_key(text));
         let mut fuel = Fuel {
+            functions: None,
             remaining: DOCUMENT_FUEL,
             formulas: 0,
             properties: Some(BTreeSet::new()),
@@ -230,10 +253,11 @@ impl Rules {
                 let engine = self.engine.get_or_insert_with(|| {
                     CelEngine::new(self.cache_dir.as_deref()).map_err(|e| e.to_string())
                 });
-                engine
-                    .as_ref()
-                    .map_err(Clone::clone)
-                    .and_then(|engine| engine.compile(text).map_err(|e| e.to_string()))
+                engine.as_ref().map_err(Clone::clone).and_then(|engine| {
+                    engine
+                        .compile_with_functions(text, &self.signatures)
+                        .map_err(|e| e.to_string())
+                })
             });
             if let Ok(program) = program {
                 fuel.formulas += uses;
@@ -267,7 +291,6 @@ fn predicate_program(when: &str) -> String {
 }
 
 enum Expression<'a> {
-    Position,
     Template {
         template: Result<NameTemplate, String>,
         predicate: Option<String>,
@@ -286,7 +309,6 @@ impl<'a> Expression<'a> {
                 template: NameTemplate::parse(template).map_err(|e| e.to_string()),
                 predicate: Some(predicate_program(when)),
             },
-            PropertyExpression::ListPosition => Self::Position,
             PropertyExpression::Formula(text) => Self::Formula(text),
         }
     }
@@ -295,7 +317,6 @@ impl<'a> Expression<'a> {
         match self {
             Self::Template { predicate, .. } => predicate.as_deref(),
             Self::Formula(text) => Some(text),
-            Self::Position => None,
         }
     }
 
@@ -417,6 +438,7 @@ impl<'a> NodeValues<'a> {
 }
 
 struct Fuel {
+    functions: Option<Arc<NodeFunctions>>,
     remaining: u64,
     formulas: usize,
     properties: Option<BTreeSet<String>>,
@@ -428,6 +450,7 @@ impl Fuel {
         formula: &mut Result<Formula, String>,
         inputs: &DocumentInputs<'_>,
         index: usize,
+        kind: ValueType,
     ) -> Result<String, String> {
         let formula = formula.as_mut().map_err(|e| e.clone())?;
         let allowance = self.remaining / self.formulas.max(1) as u64;
@@ -436,7 +459,7 @@ impl Fuel {
         let encoded = inputs.encode(index, formula.inputs(), inputs::byte_limit(remaining));
         let result = encoded.read(&mut remaining).and_then(|json| {
             formula
-                .evaluate_metered(json, &mut remaining)
+                .evaluate_with_functions(json, &mut remaining, self.functions.clone(), kind)
                 .map_err(|e| e.to_string())
         });
         self.remaining -= allowance - remaining;
@@ -448,7 +471,6 @@ fn evaluate_node(
     doc: &Document,
     index: usize,
     fields: &[Field],
-    position: Option<usize>,
     inputs: &mut DocumentInputs<'_>,
     programs: &mut Programs,
     fuel: &mut Fuel,
@@ -491,11 +513,20 @@ fn evaluate_node(
         let field = &fields[i];
         inputs.scope = Some(Arc::clone(&field.scope));
         let expression = &mut expressions[i];
+        let kind = doc
+            .property_definitions
+            .get(&field.declaration)
+            .and_then(|d| d.kind());
+        let result_kind = if matches!(expression, Expression::Formula(_)) {
+            kind.unwrap_or(ValueType::String)
+        } else {
+            ValueType::Boolean
+        };
         let evaluated = expression.program().map(|text| {
             programs
                 .get_mut(text)
                 .ok_or_else(|| "missing compiled formula".to_owned())
-                .and_then(|formula| fuel.evaluate(formula, inputs, index))
+                .and_then(|formula| fuel.evaluate(formula, inputs, index, result_kind))
         });
         // The guest preserves CEL's NoSuchKey diagnostic. Only wait for keys that this
         // node actually computes, then pay for a fresh evaluation with the updated value.
@@ -520,9 +551,6 @@ fn evaluate_node(
             continue;
         }
         let result = match (expression, evaluated) {
-            (Expression::Position, _) => position
-                .map(|n| n.to_string())
-                .ok_or_else(|| "missing list position".to_owned()),
             (_, Some(Err(error))) => Err(error),
             (Expression::Formula(_), Some(value)) => value,
             (Expression::Template { .. }, Some(Ok(value))) if value == "false" => Ok(String::new()),
@@ -532,7 +560,9 @@ fn evaluate_node(
             _ => Err("expected a Boolean template predicate".to_owned()),
         };
         let result = result.and_then(|value| validate_result(doc, field, value));
-        if let Ok(value) = &result {
+        if let Ok(value) = &result
+            && !(kind == Some(ValueType::Range) && value.is_empty())
+        {
             values
                 .values
                 .insert(&field.declaration, Cow::Owned(value.clone()));
@@ -588,7 +618,9 @@ fn validate_result(doc: &Document, field: &Field, value: String) -> Result<Strin
             "computed references with a target-tag constraint require target resolution".to_owned(),
         );
     }
-    if definition.parse(&value).is_some() {
+    if definition.parse(&value).is_some()
+        || (kind == ValueType::Range && !definition.required && value.is_empty())
+    {
         Ok(value)
     } else if definition.required && value.is_empty() {
         Err("a value is required".to_owned())
@@ -609,9 +641,7 @@ fn publish(doc: &mut Document, index: usize, fields: Vec<Field>, mut results: Re
         let Some(result) = results.remove(&field.row) else {
             continue;
         };
-        if !matches!(field.expression, PropertyExpression::ListPosition) {
-            doc.expressions.insert((index, field.row), field.expression);
-        }
+        doc.expressions.insert((index, field.row), field.expression);
         let row = &mut rows[field.row];
         if field.declaration == LABEL {
             label = Some(result.as_ref().ok().cloned());
@@ -621,7 +651,12 @@ fn publish(doc: &mut Document, index: usize, fields: Vec<Field>, mut results: Re
         doc.empty_strings.remove(&(index, field.row));
         row.value = match result {
             Ok(value) => {
-                if value.is_empty() {
+                if value.is_empty()
+                    && !doc
+                        .property_definitions
+                        .get(&field.declaration)
+                        .is_some_and(|d| d.kind() == Some(ValueType::Range))
+                {
                     doc.empty_strings.insert((index, field.row));
                 }
                 value
@@ -687,14 +722,20 @@ mod tests {
             .expect("compiled label");
         assert!(
             limited
-                .evaluate(formula, &inputs, 1)
+                .evaluate(formula, &inputs, 1, ValueType::String)
                 .is_err_and(|e| e.contains("limit"))
         );
-        assert_eq!(limited.evaluate(formula, &inputs, 2)?, "small");
+        assert_eq!(
+            limited.evaluate(formula, &inputs, 2, ValueType::String)?,
+            "small"
+        );
 
         let mut fresh = rules.prepare_tag_formulas(&plan);
         let formula = rules.programs.get_mut("node.label").expect("cached label");
-        assert_eq!(fresh.evaluate(formula, &inputs, 1)?, outline.nodes[1].label);
+        assert_eq!(
+            fresh.evaluate(formula, &inputs, 1, ValueType::String)?,
+            outline.nodes[1].label
+        );
         Ok(())
     }
 }
