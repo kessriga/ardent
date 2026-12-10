@@ -56,10 +56,10 @@ shared system declaration. A separate executable plugin or a new package kind wo
 static declarations.
 
 For nodes whose format type includes the list-item mixin, derive a one-based position from the complete structural
-outline before filtering or folding. Count only list items under the same parent. Use the structural value as the input
-to the mixin's read-only integer property. Computing it while visiting siblings avoids parsing an escaped or
-disambiguated node path. The mixin supplies `item-label` and the list's default presentation. Assign it to both Markdown
-item types and the YAML sequence item type.
+outline before filtering or folding. Count only list items under the same parent. Pass that position to the Rust-backed
+CEL function `listPosition(node)`. The mixin declares this call as the formula for its read-only integer `index`.
+Computing it while visiting siblings avoids parsing an escaped or disambiguated node path. The mixin supplies
+`item-label` and the list's default presentation. Assign it to both Markdown item types and the YAML sequence item type.
 
 Resolve fields through the node's type and all assigned tags in `ardent-core`. Keep property identities qualified.
 Expand a presentation template in the receiving node's context so `$name` reads its intrinsic name, `${key-value}` reads

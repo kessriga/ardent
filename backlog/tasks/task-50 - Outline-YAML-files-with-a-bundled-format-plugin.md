@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-09 14:40'
-updated_date: '2026-12-10 11:27'
+updated_date: '2026-12-10 14:06'
 labels: []
 dependencies:
   - TASK-51
@@ -140,6 +140,20 @@ declarations, and verify editing, target selection and validation.
 
 Remove the template metadata field. Show the effective unexpanded text on every selected interpolated string property
 and the resolved text off the cursor. Verify node and tag inspection and preserve CEL formula metadata.
+
+Expose the one-based list position through the Rust-backed CEL function listPosition(node). Use it in the index
+declaration, rebuild the embedded evaluator, and verify numbering and formula inspection.
+
+Expose optional format-plugin functions on CEL nodes. Bind heading level to the Markdown export, preserve source readers
+and heading creation, and test the formula in the inspector and in project calculations after refresh.
+
+Declare Range with integer start and end fields. Store the validated half-open range as a YAML scalar. Give
+system.node.source-range a sourceRange(node) formula. Unfold composite values in both property views, keep the parent
+edit key inert, and save validated field edits together through the existing writer. Verify range round-trips, CEL field
+access, read-only offsets and both keyboard paths.
+
+Address the four Range review findings. Verify unwritten Rust slots, constrained field choices, editor key hints and
+declaration navigation with regression tests and the review gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -212,4 +226,20 @@ preserved a detached entry and its comment, and a second run changed zero files.
 Removed system.property.template. A terminal check on a project-defined caption showed Ready $name on focus and Ready
 sample.md off focus in both the modal and inline views. Property details retain formula. The checklist terminal
 regression also verifies the literal label and the absence of the template field.
+
+The index property now uses listPosition(node). The terminal test inspects the formula on a nested Markdown item. The
+YAML and Markdown tests verify read-only indexes and refresh after source edits.
+
+Markdown now exports markdown.headingLevel(node). The heading level declaration shows that CEL formula in the property
+inspector. Terminal and project integration tests cover inspecting the formula, calling it on descendants, refreshing
+after a heading edit, and reporting calls on the file root.
+
+Range properties persist in YAML as start..end. Unfold to inspect start and end. The composite row has no edit action. A
+writable field edits both endpoints in one draft through the owning writer. The source-range declaration exposes
+sourceRange(node) and supplies read-only byte offsets. Verified the modal and inline inspector, a real terminal save
+from 12..27 to 40..50, typed CEL reads after a source edit, and guest tests.
+
+Range review fixes preserve the insertion point for unwritten Rust syntax while leaving its source-range unset. Either
+endpoint offers declared whole-range choices. The editor shows the active Vim and preview controls, and p on a field’s
+value-type opens system.property.value-type.
 <!-- SECTION:NOTES:END -->

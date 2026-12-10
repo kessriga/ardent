@@ -82,6 +82,18 @@
 - [x] 7.4 Expose the `item-count` and `checked-count` CEL formulas in property inspection and show the unexpanded label
       template on a Markdown checklist. Verify access from the list and the tag catalog.
 
+- [x] 7.5 Expose Markdown heading level through an optional format function, display the CEL call in the inspector and
+      verify project formulas against refreshed Markdown source.
+
+## 8. Range fields
+
+- [x] 8.1 Declare the Range type, validate and round-trip its scalar spelling, and expose its integer fields in CEL.
+- [x] 8.2 Supply the source range through the host formula and distinguish absent ranges from empty spans.
+- [x] 8.3 Unfold composite values and edit writable fields in the inspector. Verify inert parents, draft validation,
+      persistence and read-only source fields.
+- [x] 8.4 Verify unwritten Rust slots and empty files, whole-range choices, editor hints and navigation from a field to
+      its value-type declaration.
+
 ## Workflow follow-up
 
 - Archive the change with the implementation and update TASK-50 in the same PR after final verification.
