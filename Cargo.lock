@@ -150,6 +150,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardent-examples"
+version = "0.0.0"
+
+[[package]]
 name = "ardent-format"
 version = "0.0.0"
 dependencies = [

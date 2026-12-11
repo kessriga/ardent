@@ -1,0 +1,13 @@
+[package]
+name = "ardent-examples"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[test]]
+name = "gauge"
+path = "rust/gauge.rs"
+
+[[test]]
+name = "shift_log"
+path = "rust/shift_log.rs"
