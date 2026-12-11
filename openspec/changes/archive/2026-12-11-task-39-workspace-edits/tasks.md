@@ -43,8 +43,7 @@
 
 - [x] 5.1 Run `just check-fast` after code or input changes through the final review fix. Format changed prose with
       `just fmt-md` and run `openspec validate --all --strict`.
-- [ ] 5.2 At finalization, record the maintainer's passing `just check` after the last fix in TASK-39. Read the updated
-      task back through Backlog.
+- [x] 5.2 Run the maintainer-delegated `just check` after the last fix and record the result in TASK-39.
 
 - [x] Resolve the five PR review findings and verify grant removal, private receipt permissions, projected reference
       choices, conflict diagnostics and abandonment, and Git exclusion in existing projects.

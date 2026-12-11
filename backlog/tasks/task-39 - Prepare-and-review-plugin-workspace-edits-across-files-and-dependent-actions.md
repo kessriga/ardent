@@ -1,18 +1,18 @@
 ---
 id: TASK-39
 title: Prepare and review plugin workspace edits across files and dependent actions
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-02 22:45'
-updated_date: '2026-12-11 02:45'
+updated_date: '2026-12-11 03:24'
 labels: []
 milestone: m-4
 dependencies:
   - TASK-36
 references:
   - TASK-33
-  - openspec/changes/task-39-workspace-edits
+  - openspec/changes/archive/2026-12-11-task-39-workspace-edits
 type: feature
 ordinal: 39000
 ---
@@ -38,19 +38,20 @@ changes against a project snapshot. Use a Rust language-server rename as the mul
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-Follow openspec/changes/task-39-workspace-edits/tasks.md. Adapt the shared action contract and structural previews, bind
-workspace edits to project and resolution revisions, integrate both review paths, and verify publication and recovery.
+Follow openspec/changes/archive/2026-12-11-task-39-workspace-edits/tasks.md. Adapt the shared action contract and
+structural previews, bind workspace edits to project and resolution revisions, integrate both review paths, and verify
+publication and recovery.
 
 Resolve all five PR review findings. Enforce action membership through owner declarations, write recovery records
 through private staging, use projected sources for reference choices, allow the approving user to abandon pending writes
@@ -87,3 +88,15 @@ tests cover an undo, a competing save, interruptions before and after exchange, 
 migrations stage under the project cache. The final just check-fast run passed on macOS, including all hosted-plan
 tests, and all 17 OpenSpec items passed strict validation. The maintainer full gate remains open.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The outline and hosted agent show the same replacements before approval. Dependent actions use the projected workspace.
+Interrupted edits resume after checking the original approval and preserve intervening changes.
+
+The maintainer delegated the final macOS run. After updating the browser test for the replacement preview,
+`just check-fast` and `just check` passed on commit 53c57da. The full gate passed formatting, Clippy, 1,164 Rust tests,
+the workspace build and all 11 recipe tests. Two helper tests run through parent tests. The four main specs include the
+archived change.
+<!-- SECTION:FINAL_SUMMARY:END -->
