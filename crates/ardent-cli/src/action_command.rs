@@ -1,8 +1,8 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use ardent_core::actions::ActionId;
 use ardent_core::actions::{PreviewRequest, PropertyBinding};
-use ardent_core::tags::ActionVerb;
 use clap::Subcommand;
 
 use crate::sync::{self, Project};
@@ -100,15 +100,11 @@ impl Action {
                     }
                     return selection.positional_create(target, &child_type, &arguments);
                 }
-                (ActionVerb::CreateNode, vec![child_type])
+                (ActionId::CreateNode, vec![child_type])
             }
-            Self::MoveNode { direction, sibling } => {
-                (ActionVerb::MoveNode, vec![direction, sibling])
-            }
-            Self::DeleteNode => (ActionVerb::DeleteNode, vec![]),
-            Self::SetProperty { property, value } => {
-                (ActionVerb::SetProperty, vec![property, value])
-            }
+            Self::MoveNode { direction, sibling } => (ActionId::MoveNode, vec![direction, sibling]),
+            Self::DeleteNode => (ActionId::DeleteNode, vec![]),
+            Self::SetProperty { property, value } => (ActionId::SetProperty, vec![property, value]),
         };
         Ok(PreviewRequest {
             verb,
@@ -219,9 +215,9 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 )
                 .map_err(|e| e.to_string())?;
             let operation = match request.verb {
-                ActionVerb::MoveNode => "Moved subtree:",
-                ActionVerb::DeleteNode => "Deleted subtree. Surviving parent:",
-                ActionVerb::CreateNode => "Created",
+                ActionId::MoveNode => "Moved subtree:",
+                ActionId::DeleteNode => "Deleted subtree. Surviving parent:",
+                ActionId::CreateNode => "Created",
                 _ => "Updated",
             };
             let (changed, revision, _) = selection
@@ -235,7 +231,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 })
                 .map_err(|e| e.to_string())?;
             if let Some(error) = changed.refresh_error {
-                let retry = if request.verb == ActionVerb::MoveNode {
+                let retry = if request.verb == ActionId::MoveNode {
                     ". Run ardent sync to finish this move."
                 } else {
                     ""
@@ -246,7 +242,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 ));
             }
             writeln!(output, "{}", changed.node_path).map_err(|e| e.to_string())?;
-            if request.verb == ActionVerb::MoveNode {
+            if request.verb == ActionId::MoveNode {
                 writeln!(output, "revision {revision}").map_err(|e| e.to_string())?;
             }
         }

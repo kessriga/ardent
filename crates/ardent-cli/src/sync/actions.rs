@@ -27,14 +27,24 @@ mod placement;
 mod preview;
 mod properties;
 mod source_edit;
+pub(crate) mod workspace;
+mod workspace_host;
+pub(crate) mod workspace_publish;
+mod workspace_receipt;
 pub(crate) use properties::{owner_grants, unambiguous};
 pub(crate) use source_edit::{inspect_single, prepare_single_edit};
+pub(crate) use workspace_host::WorkspaceActions;
+pub(crate) use workspace_host::WorkspaceRequest;
+pub(crate) use workspace_host::WorkspaceReview;
+pub(crate) use workspace_host::recover_workspace;
+pub(crate) use workspace_receipt::require_settled as require_workspace_settled;
 
 use super::creation_store::StoredInitialization;
 use super::{Project, Report, Run, source, source_insertion, views};
 use discovery::ReferenceSources;
 
 pub(crate) struct Selection {
+    workspace: WorkspaceActions,
     action_revision: String,
     tags: views::ActionTags,
     lock: File,
@@ -51,8 +61,17 @@ pub(crate) struct Selection {
 }
 
 pub(crate) struct StagedSource {
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
     tags: Option<(Option<String>, ViewFile)>,
+}
+
+impl StagedSource {
+    pub(crate) fn project(staged: &mut BTreeMap<String, Self>, file: &str, bytes: Vec<u8>) {
+        staged
+            .entry(file.to_owned())
+            .and_modify(|stage| stage.bytes.clone_from(&bytes))
+            .or_insert(Self { bytes, tags: None });
+    }
 }
 
 pub(crate) struct PreparedEdit {
@@ -222,13 +241,16 @@ pub(super) fn try_project_lock(dir: &Path) -> io::Result<File> {
         ),
         std::fs::TryLockError::Error(error) => error,
     })?;
-    Ok(file)
+    super::settled_edit_lock(dir, file)
 }
 
 fn project_lock(dir: &Path, revision: Option<&str>) -> io::Result<File> {
     match revision {
         Some(_) => try_project_lock(dir),
-        None => super::lock(dir).map_err(|error| io::Error::other(error.to_string())),
+        None => {
+            let lock = super::lock(dir).map_err(|error| io::Error::other(error.to_string()))?;
+            super::settled_edit_lock(dir, lock)
+        }
     }
 }
 
@@ -356,11 +378,22 @@ impl Project {
         self.select_locked(parent, revision, hosted, lock)
     }
 
-    fn select_browser_action(&self, node: &str, revision: &str) -> io::Result<Selection> {
+    fn select_browser_action(
+        &self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Selection> {
         let dir = self.root.join(ARDENT_DIR);
         // A preceding action can wake the watcher just before the next key reaches the worker.
         let start = Instant::now();
         let lock = loop {
+            if !active() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Preview cancelled",
+                ));
+            }
             match try_project_lock(&dir) {
                 Err(error)
                     if error.kind() == io::ErrorKind::WouldBlock
@@ -500,6 +533,7 @@ impl Project {
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         Ok((
             Selection {
+                workspace: self.workspace.clone(),
                 action_revision: disk_revision.clone(),
                 tags,
                 disabled_actions,
@@ -696,9 +730,13 @@ impl SourceActions for Project {
         node: &str,
         revision: &str,
         request: &PreviewRequest,
+        active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
-        self.select_browser_action(node, revision)?
-            .public_preview(node, request, &|| true)
+        if let Some(id) = request.workspace_id()? {
+            return self.review_workspace_action(node, revision, id, &request.arguments, active);
+        }
+        self.select_browser_action(node, revision, active)?
+            .public_preview(node, request, active)
     }
 
     fn execute_preview(
@@ -708,6 +746,9 @@ impl SourceActions for Project {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
+        if let Some(id) = request.workspace_id()? {
+            return self.apply_workspace_action(node, revision, id, &request.arguments, digest);
+        }
         self.submit_preview(node, revision, request, digest)
     }
 

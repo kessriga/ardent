@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use ardent_core::actions::ActionId;
 use ardent_core::actions::{
     ActionPreview, CreateSignature, Created, PreviewRequest, SiblingPlacement, SourceActions,
 };
-use ardent_core::tags::ActionVerb;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
@@ -92,12 +92,14 @@ impl Pending {
                 active
                     .compare_exchange(QUEUED, STARTED, Ordering::AcqRel, Ordering::Acquire)
                     .map_err(|_| io::Error::other("source action cancelled"))?;
+                let still_active = || active.load(Ordering::Acquire) != CANCELLED;
                 match operation {
                     Operation::List => {
                         let types = service.list(&target, &hash)?;
                         let preview = if let [only] = types.as_slice() {
                             let request = super::create_request(&only.child_type);
-                            let result = service.preview(&target, &hash, &request)?;
+                            let result =
+                                service.preview(&target, &hash, &request, &still_active)?;
                             Some((request, result))
                         } else {
                             None
@@ -115,13 +117,11 @@ impl Pending {
                                 ))
                             })?;
                         let request = super::create_request(&child_type);
-                        let preview = service.preview(&target, &hash, &request)?;
+                        let preview = service.preview(&target, &hash, &request, &still_active)?;
                         Ok(Response::Types(vec![signature], Some((request, preview))))
                     }
                     Operation::Pick(Pick::Property(declaration)) => {
-                        let available = service.available(&target, &hash, &|| {
-                            active.load(Ordering::Acquire) != CANCELLED
-                        })?;
+                        let available = service.available(&target, &hash, &still_active)?;
                         if available.revision != hash
                             || !available.set_property.iter().any(|offer| {
                                 offer.node_path == target && offer.declaration == declaration
@@ -135,13 +135,13 @@ impl Pending {
                     }
                     Operation::Move(placement, open) => {
                         let request = PreviewRequest {
-                            verb: ActionVerb::MoveNode,
+                            verb: ActionId::MoveNode,
                             arguments: vec![placement.direction.as_str().into(), placement.sibling],
                             initialization: Vec::new(),
                             scope: None,
                         };
                         let ActionPreview::Complete { digest, .. } =
-                            service.preview(&target, &hash, &request)?
+                            service.preview(&target, &hash, &request, &still_active)?
                         else {
                             return Err(io::Error::other("Incomplete sibling move"));
                         };
@@ -156,7 +156,7 @@ impl Pending {
                         .refresh(&target)
                         .map(|()| Response::Refreshed { selected }),
                     Operation::Preview(request) => {
-                        let result = service.preview(&target, &hash, &request)?;
+                        let result = service.preview(&target, &hash, &request, &still_active)?;
                         Ok(Response::Preview(request, result))
                     }
                     Operation::Create { request, digest } => service

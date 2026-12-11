@@ -1,7 +1,9 @@
 //! Inspect action groups and start a specific choice at the reviewed revision.
 
 use crate::keymap::Action;
-use ardent_core::actions::{ActionChoice, ActionParameter, AvailableActions, SiblingPlacement};
+use ardent_core::actions::{
+    ActionChoice, ActionParameter, AvailableActions, SiblingPlacement, WorkspaceActionOffer,
+};
 use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -23,6 +25,7 @@ pub(super) enum Invocation {
     SetProperty { node: String, property: String },
     Delete,
     Move(SiblingPlacement),
+    Workspace(WorkspaceActionOffer),
     Close,
 }
 
@@ -163,6 +166,33 @@ impl ActionList {
                 {
                     rejections.insert(branch, reason.clone());
                 }
+            }
+        }
+        for offer in actions.workspace {
+            let enabled = offer.enabled && !offer.granted_by.is_empty();
+            let mut label = format!("@{}", offer.id);
+            if offer.node_path != target {
+                label.push_str(&format!(" on {}", offer.node_path));
+            }
+            if !enabled {
+                label.push_str(" (disabled)");
+            }
+            entries.push(Entry::branch(
+                0,
+                label,
+                enabled.then(|| Invocation::Workspace(offer.clone())),
+            ));
+            entries.push(Entry::detail(1, format!("target: {}", offer.node_path)));
+            entries.push(Entry::detail(1, format!("result: {}", offer.result)));
+            entries.push(Entry::detail(
+                1,
+                format!(
+                    "granted-by: {}",
+                    render::list_label(offer.granted_by.iter())
+                ),
+            ));
+            for parameter in &offer.arguments {
+                entries.extend(Entry::parameter(1, parameter, parameter.name.clone()));
             }
         }
         if !actions.moves.is_empty() {
@@ -528,6 +558,7 @@ mod tests {
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
+            workspace: Vec::new(),
             moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
@@ -609,6 +640,7 @@ mod tests {
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
+            workspace: Vec::new(),
             moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,

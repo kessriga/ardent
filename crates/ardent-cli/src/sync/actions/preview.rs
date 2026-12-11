@@ -1,11 +1,11 @@
 //! Resolve an action on a locked source snapshot without publishing its candidate.
 use std::{collections::BTreeMap, io};
 
+use ardent_core::actions::ActionId;
 use ardent_core::actions::{
     ActionPreview, CreateSignature, Created, DraftProperty, Initialization, PreviewRequest,
     PropertyBinding,
 };
-use ardent_core::tags::ActionVerb;
 use ardent_core::{outline::Outline, structure};
 
 use crate::sync::{creation_store, views::Defaults};
@@ -81,7 +81,7 @@ impl Selection {
             .count();
         let (native, authored) = values.split_at(values.len().min(source_count));
         let mut request = PreviewRequest {
-            verb: ActionVerb::CreateNode,
+            verb: ActionId::CreateNode,
             arguments: vec![child.to_owned()],
             scope: Some(self.scope(path, &signature)?),
             initialization: signature
@@ -127,28 +127,28 @@ impl Selection {
         if !active() {
             return Err(io::Error::other("Action preview cancelled"));
         }
-        if request.verb != ActionVerb::CreateNode
+        if request.verb != ActionId::CreateNode
             && (!request.initialization.is_empty() || request.scope.is_some())
         {
             return Err(io::Error::other(
                 "This action has no initialization properties",
             ));
         }
-        let preview = match (request.verb, request.arguments.as_slice()) {
-            (ActionVerb::CreateNode, [child]) => {
+        let preview = match (&request.verb, request.arguments.as_slice()) {
+            (ActionId::CreateNode, [child]) => {
                 self.preview_creation(path, child, request, active)?
             }
-            (ActionVerb::SetProperty, [key, value]) => {
+            (ActionId::SetProperty, [key, value]) => {
                 let reviewed = key.contains('.').then_some((key.as_str(), active));
                 Preview::Complete(
                     self.edit_source()
                         .prepare_property(path, key, value, reviewed)?,
                 )
             }
-            (ActionVerb::MoveNode, args) => Preview::Complete(
+            (ActionId::MoveNode, args) => Preview::Complete(
                 self.prepare_move(&ardent_core::actions::SiblingPlacement::parse(args)?)?,
             ),
-            (ActionVerb::DeleteNode, []) => Preview::Complete(self.prepare_delete()?),
+            (ActionId::DeleteNode, []) => Preview::Complete(self.prepare_delete()?),
             _ => return Err(io::Error::other("Invalid action arguments")),
         };
         if !active() {
@@ -322,16 +322,7 @@ impl Selection {
         let encoded = serde_json::to_vec(&(
             path,
             revision,
-            match request.verb {
-                ActionVerb::CreateNode => "create-node",
-                ActionVerb::SetProperty => "set-property",
-                ActionVerb::DeleteNode => "delete-node",
-                ActionVerb::MoveNode => "move-node",
-                ActionVerb::UnsetValue => "unset-value",
-                ActionVerb::DeleteProperty => "delete-property",
-                ActionVerb::AppendListItem => "append-list-item",
-                ActionVerb::AddProperty => "add-property",
-            },
+            request.verb.as_str(),
             &request.arguments,
             &request.initialization,
             &request.scope,
@@ -381,6 +372,7 @@ impl Selection {
                 Ok(ActionPreview::Outstanding { scope, properties })
             }
             Preview::Complete(edit) => Ok(ActionPreview::Complete {
+                replacements: self.review_replacements(&edit)?,
                 digest: self.digest(&self.action_revision, path, request, &edit)?,
                 node_path: edit.path,
             }),
@@ -396,9 +388,18 @@ impl Project {
         mut request: PreviewRequest,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
+        if let Some(id) = request.workspace_id()? {
+            return self.preview_workspace_for_agent(
+                path,
+                revision,
+                id,
+                &request.arguments,
+                active,
+            );
+        }
         let mut selected = self.select(path, Some(revision), Some(active))?;
-        if let (ActionVerb::SetProperty, [property, value]) =
-            (request.verb, request.arguments.as_mut_slice())
+        if let (ActionId::SetProperty, [property, value]) =
+            (&request.verb, request.arguments.as_mut_slice())
             && matches!(property.as_str(), "system.node.content" | "content")
         {
             selected.format_agent_contents(value);
@@ -413,7 +414,7 @@ impl Project {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
-        self.select_browser_action(path, revision)?
+        self.select_browser_action(path, revision, &|| true)?
             .commit(self, |selected| {
                 selected.confirmed_action(path, request, digest, &|| true)
             })

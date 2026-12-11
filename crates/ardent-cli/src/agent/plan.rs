@@ -3,9 +3,11 @@ mod review;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
-use ardent_core::actions::{PreviewRequest, PropertyAction, PropertyBinding, SiblingPlacement};
+use ardent_core::actions::{
+    ActionId, PreviewRequest, PropertyAction, PropertyBinding, ReviewedReplacement,
+    SiblingPlacement,
+};
 use ardent_core::outline;
-use ardent_core::tags::ActionVerb;
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
@@ -26,6 +28,8 @@ pub(super) struct ReviewedPlan {
 
 #[derive(Debug)]
 struct ReviewedStep {
+    replacements: Vec<ReviewedReplacement>,
+    workspace: Option<actions::WorkspaceReview>,
     target_path: String,
     action: Step,
     replaces_body: bool,
@@ -42,31 +46,9 @@ struct Step {
     #[serde(default)]
     initialization: Vec<PropertyBinding>,
     scope: Option<String>,
-    verb: Verb,
+    verb: ActionId,
     target: Target,
     arguments: Vec<String>,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(super) enum Verb {
-    #[serde(alias = "create")]
-    CreateNode,
-    SetProperty,
-    #[serde(alias = "delete")]
-    DeleteNode,
-    MoveNode,
-}
-
-impl From<Verb> for ActionVerb {
-    fn from(verb: Verb) -> Self {
-        match verb {
-            Verb::CreateNode => Self::CreateNode,
-            Verb::SetProperty => Self::SetProperty,
-            Verb::DeleteNode => Self::DeleteNode,
-            Verb::MoveNode => Self::MoveNode,
-        }
-    }
 }
 
 enum Displaced {
@@ -128,7 +110,7 @@ impl Step {
             Target::Result { step } => *step,
         };
         let path = self.target.resolve(results)?;
-        if matches!(self.verb, Verb::MoveNode) {
+        if matches!(self.verb, ActionId::MoveNode) {
             let placement = SiblingPlacement::parse(&self.arguments)?;
             if changed.includes(0, &placement.sibling) {
                 return Err(io::Error::other(
@@ -151,7 +133,7 @@ impl Step {
         active: &dyn Fn() -> bool,
     ) -> io::Result<(actions::PreparedEdit, String)> {
         let request = PreviewRequest {
-            verb: self.verb.into(),
+            verb: self.verb.clone(),
             arguments: self.arguments.clone(),
             initialization: self.initialization.clone(),
             scope: self.scope.clone(),
@@ -160,7 +142,7 @@ impl Step {
             .preview_action(path, &request, active)?
             .require_complete()?;
         let hash = match self.verb {
-            Verb::MoveNode => selected.reviewed_digest(path, &request, &edit)?,
+            ActionId::MoveNode => selected.reviewed_digest(path, &request, &edit)?,
             _ => edit.candidate_digest(),
         };
         Ok((edit, hash))
@@ -187,20 +169,15 @@ impl Step {
     }
 
     fn sets_content(&self) -> bool {
-        matches!(self.verb, Verb::SetProperty)
+        matches!(self.verb, ActionId::SetProperty)
             && self
                 .arguments
                 .first()
                 .is_some_and(|p| p == "system.node.content")
     }
 
-    fn verb(&self) -> &'static str {
-        match self.verb {
-            Verb::CreateNode => "create-node",
-            Verb::SetProperty => "set-property",
-            Verb::DeleteNode => "delete-node",
-            Verb::MoveNode => "move-node",
-        }
+    fn verb(&self) -> &str {
+        self.verb.as_str()
     }
 }
 
@@ -226,12 +203,56 @@ impl Plan {
             let (mut selected, disk_revision) =
                 project.select_preview(&path, active, staged.remove(&file))?;
             super::observe(revisions, &file, &disk_revision)?;
+            if let ActionId::Workspace(id) = &action.verb {
+                if !action.initialization.is_empty() || action.scope.is_some() {
+                    return Err(io::Error::other(
+                        "Workspace action does not accept creation properties",
+                    ));
+                }
+                let review = selected
+                    .prepare_workspace(project, &path, id, &action.arguments, &staged, active)
+                    .map_err(|error| {
+                        io::Error::new(
+                            error.kind(),
+                            format!("Step {} ({id} on {path}): {error}", index + 1),
+                        )
+                    })?;
+                let request = &review.request;
+                let target_bytes = request
+                    .edit
+                    .files
+                    .get(&file)
+                    .ok_or_else(|| io::Error::other("Missing declaration edit"))?
+                    .after
+                    .clone();
+                staged.insert(
+                    file.clone(),
+                    selected.stage(target_bytes, None, &BTreeMap::new(), None),
+                );
+                for (file, change) in &request.edit.files {
+                    actions::StagedSource::project(&mut staged, file, change.after.clone());
+                }
+                let result = request.edit.result_path.clone();
+                rewritten.record(index, false, &path, BTreeSet::from([path.clone()]));
+                results.push(result.clone());
+                reviewed.push(ReviewedStep {
+                    replacements: request.edit.replacements.clone(),
+                    workspace: Some(review),
+                    target_path: path,
+                    action,
+                    replaces_body: false,
+                    path: result,
+                    hash: String::new(),
+                    deletion_id: None,
+                });
+                continue;
+            }
             // Other verbs validate their exact arguments and grants in prepare().
-            if matches!(action.verb, Verb::SetProperty) {
+            if matches!(action.verb, ActionId::SetProperty) {
                 action.bind_property(&selected.available_properties()?, &path)?;
             }
-            if let (Verb::CreateNode, [child, values @ ..]) =
-                (action.verb, action.arguments.as_slice())
+            if let (ActionId::CreateNode, [child, values @ ..]) =
+                (&action.verb, action.arguments.as_slice())
                 && !values.is_empty()
             {
                 if !action.initialization.is_empty() || action.scope.is_some() {
@@ -261,6 +282,7 @@ impl Plan {
                     return Err(io::Error::other("The tag view changed during review."));
                 }
             }
+            let replacements = selected.review_replacements(&edit)?;
             let stage = selected.stage(
                 edit.bytes,
                 edit.stored,
@@ -270,6 +292,8 @@ impl Plan {
             rewritten.record(index, replaces_body, &path, edit.displaced);
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
+                replacements,
+                workspace: None,
                 replaces_body,
                 target_path: path,
                 action,
@@ -297,12 +321,25 @@ impl ReviewedPlan {
         let mut results = Vec::<String>::new();
         let mut rewritten = ChangedTargets::default();
         let mut tag_revisions = self.tag_revisions;
+        for reviewed in &self.steps {
+            if let Some(request) = &reviewed.workspace {
+                request.verify_base(project, active)?;
+            }
+        }
+        let count = self.steps.len();
         for (index, reviewed) in self.steps.into_iter().enumerate() {
             let action = reviewed.action;
             let number = index + 1;
             let rejected = |e: io::Error| {
+                if actions::workspace_publish::may_have_written(&e) {
+                    return io::Error::other(format!(
+                        "Step {number} stopped during publication after {index} completed. {} later steps skipped.\n{e}",
+                        count - number
+                    ));
+                }
                 io::Error::other(format!(
-                    "Step {number} rejected after {index} completed: {e}"
+                    "Step {number} rejected after {index} completed: {e}. {} later steps skipped.",
+                    count - number
                 ))
             };
             if !active() {
@@ -312,13 +349,24 @@ impl ReviewedPlan {
             let revision = expected(&revisions, &target).map_err(rejected)?;
             let mut result = || {
                 let selected = project.select(&target, Some(revision), Some(active))?;
+                if let Some(review) = &reviewed.workspace {
+                    return selected.commit_workspace(
+                        project,
+                        &review.request,
+                        &mut tag_revisions,
+                        active,
+                    );
+                }
                 selected.commit_reviewed(project, &mut tag_revisions, |selected| {
                     let (mut edit, hash) = action.prepare(selected, &target, active)?;
                     // Subsequent reviewed steps have already staged this deleted address in their tag views.
                     if let (Some(deleted), Some(id)) = (&mut edit.deleted, &reviewed.deletion_id) {
                         deleted.id.clone_from(id);
                     }
-                    if edit.path != reviewed.path || hash != reviewed.hash {
+                    if edit.path != reviewed.path
+                        || hash != reviewed.hash
+                        || selected.review_replacements(&edit)? != reviewed.replacements
+                    {
                         return Err(io::Error::other(
                             "The proposed edit changed. Review the plan again.",
                         ));
@@ -338,12 +386,44 @@ impl ReviewedPlan {
                 }));
             }
             let mut message = format!("Step {number} completed: {}", changed.node_path);
-            if matches!(action.verb, Verb::MoveNode) {
+            if let Some(review) = &reviewed.workspace {
+                let request = &review.request;
+                message.push_str(&format!(
+                    "\n{}",
+                    actions::workspace_publish::applied_summary(&request.edit)
+                ));
+                for (path, file) in &request.edit.files {
+                    if path != &actions::source_file(&target)
+                        && let Some(previous) = revisions.get_mut(path)
+                    {
+                        *previous = if previous.contains(':') {
+                            project
+                                .agent_outline(path, &file.after, active)
+                                .map_err(|error| {
+                                    io::Error::other(CommittedAgentEdit {
+                                        step: number,
+                                        node_path: changed.node_path.clone(),
+                                        error: format!(
+                                            "Could not refresh {path}: {error}\n{}",
+                                            actions::workspace_publish::applied_summary(
+                                                &request.edit
+                                            )
+                                        ),
+                                    })
+                                })?
+                                .1
+                        } else {
+                            ardent_core::structure::content_hash(&file.after)
+                        };
+                    }
+                }
+            }
+            if matches!(action.verb, ActionId::MoveNode) {
                 message.push_str(&format!(" (revision {new_revision})"));
             }
             report(
                 message,
-                matches!(action.verb, Verb::DeleteNode | Verb::MoveNode)
+                matches!(action.verb, ActionId::DeleteNode | ActionId::MoveNode)
                     .then_some(changed.node_path.as_str()),
             );
             revisions.insert(actions::source_file(&target), new_revision);

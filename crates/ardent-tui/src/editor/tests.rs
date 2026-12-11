@@ -34,7 +34,10 @@ fn picker_footer_follows_the_preview() {
     assert!(draft.edit_status(80).contains("Enter preview"));
     draft.picker = Some(PickerPreview::Pending(mpsc::channel().1));
     assert!(!draft.edit_status(80).contains("Enter"));
-    draft.picker = Some(PickerPreview::Ready("digest".into()));
+    draft.picker = Some(PickerPreview::Ready {
+        digest: "digest".into(),
+        review: String::new(),
+    });
     assert!(draft.edit_status(80).contains("Enter apply"));
 }
 

@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::io;
 
 use ardent_core::actions::{
-    ActionChoice, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION, PreviewRequest,
-    PropertyBinding, SiblingPlacement,
+    ActionChoice, ActionId, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION,
+    PreviewRequest, PropertyBinding, SiblingPlacement,
 };
 use ardent_core::project_tags::TagHost;
 use ardent_core::tags::ActionVerb;
@@ -207,6 +207,13 @@ fn action_signatures(
     choices: Vec<ActionChoice>,
 ) -> Vec<Value> {
     let mut actions = Vec::new();
+    for offer in &available.workspace {
+        let parameters: Vec<_> = offer.arguments.iter().map(parameter).collect();
+        actions.push(
+            json!({"verb":offer.id,"node_path":offer.node_path,"enabled":offer.enabled,
+            "granted-by":offer.granted_by,"parameters":parameters,"result":offer.result}),
+        );
+    }
     if !available.moves.is_empty() {
         actions.push(json!({"verb":"move-node","node_path":node,
             "description":ActionVerb::MoveNode.description(),
@@ -257,10 +264,15 @@ fn action_signatures(
 
 fn choice_signature(choice: &ActionChoice) -> Value {
     let parameters: Vec<_> = choice.arguments.iter().skip(1).map(parameter).collect();
-    json!({
+    let mut signature = json!({
         "declaration":choice.declaration.target,"node_path":choice.node_path,"enabled":choice.enabled,
         "granted-by":choice.declaration.granted_by,"parameters":parameters
-    })
+    });
+    if let Some(offer) = choice.offer() {
+        signature["verb"] = json!(offer.id);
+        signature["result"] = json!(offer.result);
+    }
+    signature
 }
 
 fn parameter(argument: &ActionParameter) -> Value {
@@ -285,7 +297,7 @@ fn parameter(argument: &ActionParameter) -> Value {
 struct PreviewCall {
     node_path: String,
     revision: String,
-    verb: plan::Verb,
+    verb: ActionId,
     arguments: Vec<String>,
     #[serde(default)]
     initialization: Vec<PropertyBinding>,
@@ -352,7 +364,7 @@ impl codex::Tools for ProjectTools<'_> {
                 let call: PreviewCall = serde_json::from_value(args)?;
                 let file = actions::source_file(&call.node_path);
                 let request = PreviewRequest {
-                    verb: call.verb.into(),
+                    verb: call.verb,
                     arguments: call.arguments,
                     initialization: call.initialization,
                     scope: call.scope,

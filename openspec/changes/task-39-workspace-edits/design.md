@@ -66,12 +66,13 @@ grants or nodes that only exist in the projection. At each step verify its input
 of completed steps. An external change between steps can stop the rest of the plan. Recheck the whole action before
 publishing its first file.
 
-Under the project lock, record enough of the approved action to recognize each file's before and after contents and
-complete interrupted writes. Reuse the recovery pattern in `ardent-cli/src/sync/views/creation_store/receipt.rs`.
-Replace each file as a unit and classify all its replacements together. Before each replacement check for intervening
-edits. On recovery, account for already-published files when checking resolution inputs. Finish remaining reviewed
-writes only if the expected state and permissions still hold. Preserve conflicting files and report them for
-reconciliation. Retry a failed sync independently of publication.
+Under the project lock, save the approved edit in `.ardent/.pending-workspace-edit.yaml` before writing any source file.
+Keep the approved replacements, the original and expected file contents, and the inputs needed to recheck permission and
+reference resolution. Bind the record to the approval and project using private per-user verification data. A later sync
+must verify the record before it can finish pending writes. Replace each file as a unit and classify all its
+replacements together. Before each replacement check for intervening edits. On recovery, account for already-published
+files when checking resolution inputs. Finish remaining reviewed writes only if the expected state and permissions still
+hold. Preserve conflicting files and report them for reconciliation. Retry a failed sync independently of publication.
 
 ## Risks / Trade-offs
 
@@ -83,5 +84,5 @@ reconciliation. Retry a failed sync independently of publication.
 ## Migration Plan
 
 Adapt create and set behind their current entry points first. Use a deterministic provider to test the workspace
-contract before TASK-41 integrates it. Retain recovery support for existing interrupted structural actions. Confirm any
-proposed change to the specified `.ardent/` format with the maintainer before implementing it.
+contract before TASK-41 integrates it. Retain recovery support for existing interrupted structural actions. Fresh
+projects acquire the workspace recovery record only when they publish an approved workspace edit.

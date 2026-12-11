@@ -250,7 +250,7 @@ pub(super) fn transcript_lines(turns: &[ConversationTurn]) -> Vec<String> {
 }
 
 pub(crate) fn input_line(input: &Arguments, prefix: &str, width: u16) -> Line<'static> {
-    let value = &input.values[0];
+    let value = &input.values[input.focus];
     let caret = review_text(&value[..input.caret]).len();
     render::editable_line(
         prefix.to_owned(),

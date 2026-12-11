@@ -15,7 +15,8 @@ caller while the preview is open, even when the displayed lines still match.
 - Let a declaration's rename grant cover its resolved callers inside the project's configured source scope, including
   files without an outline. Reject the entire rename if any replacement falls outside that scope.
 - Require fresh review if any input that could change the set of resolved callers changes. Report which edits reached
-  disk if publication or sync fails.
+  disk if publication or sync fails. Save the approved workspace edit before the first write so sync can finish it after
+  a restart.
 
 ## Capabilities
 
@@ -23,6 +24,7 @@ caller while the preview is open, even when the displayed lines still match.
 
 ### Modified Capabilities
 
+- `ardent-layout` defines the private record used to recover an approved workspace edit.
 - `source-actions` defines preparation, write permissions, freshness checks and recovery for workspace edits.
 - `hosted-agent` defines how readers review dependent workspace edits and inspect their outcomes.
 

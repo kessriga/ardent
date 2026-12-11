@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 22:45'
-updated_date: '2026-12-11 01:09'
+updated_date: '2026-12-11 01:55'
 labels: []
 milestone: m-4
 dependencies:
@@ -27,13 +27,13 @@ changes against a project snapshot. Use a Rust language-server rename as the mul
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Create, set and semantic rename share action IDs, typed arguments, addressable results and preparation.
-- [ ] #2 Preparation returns revision-bound workspace edits without changing source.
-- [ ] #3 Show every replacement by file and enclosing node. Use line locations for files without an outline.
-- [ ] #4 Preview dependent actions on the projected workspace using the actual results of earlier steps.
-- [ ] #5 Apply only approved edits within each action’s write permissions. A stale revision requires a new preview.
+- [x] #1 Create, set and semantic rename share action IDs, typed arguments, addressable results and preparation.
+- [x] #2 Preparation returns revision-bound workspace edits without changing source.
+- [x] #3 Show every replacement by file and enclosing node. Use line locations for files without an outline.
+- [x] #4 Preview dependent actions on the projected workspace using the actual results of earlier steps.
+- [x] #5 Apply only approved edits within each action’s write permissions. A stale revision requires a new preview.
 
-- [ ] #6 Report applied, skipped and failed edits. Test recovery from a partial write and preserve unrelated changes.
+- [x] #6 Report applied, skipped and failed edits. Test recovery from a partial write and preserve unrelated changes.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -41,7 +41,27 @@ changes against a project snapshot. Use a Rust language-server rename as the mul
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Follow openspec/changes/task-39-workspace-edits/tasks.md. Adapt the shared action contract and structural previews, bind
+workspace edits to project and resolution revisions, integrate both review paths, and verify publication and recovery.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The outline and hosted agent review the same prepared replacements. The deterministic Rust provider exercises
+declaration and caller edits, projected plans, and stale approvals. The maintainer approved the private
+`.ardent/.pending-workspace-edit.yaml` record. Recovery checks the project and user approval before resuming the exact
+remaining writes.
+
+Verification passed with just check-fast and openspec validate --all --strict (17 items). Restart tests cover every
+publication boundary, a preserved conflicting caller, rejection of a modified or copied approval, and a second sync that
+leaves published timestamps intact. The maintainer will run just check before the OpenSpec archive and task closure.
+<!-- SECTION:NOTES:END -->

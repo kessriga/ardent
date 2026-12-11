@@ -1,0 +1,691 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::{fmt, io};
+
+use ardent_core::{layout, structure};
+
+use super::workspace::{PreparedWorkspaceEdit, WorkspaceRevisions, WorkspaceSnapshot};
+use crate::sync::source_insertion::{Directory, RecoveryRequired, Target};
+use crate::sync::{Project, source, source_insertion};
+
+pub(crate) struct PublicationInputs {
+    expected: WorkspaceRevisions,
+}
+
+#[derive(Debug)]
+struct ChangedInputs {
+    changed_files: BTreeSet<String>,
+}
+
+impl fmt::Display for ChangedInputs {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Workspace changed before publication. Preview the action again.")
+    }
+}
+
+impl std::error::Error for ChangedInputs {}
+
+impl PublicationInputs {
+    fn from_applied(edit: &PreparedWorkspaceEdit, applied: &BTreeSet<&str>) -> Self {
+        let mut expected = edit.revisions.clone();
+        for &file in applied {
+            expected.files.insert(
+                file.to_owned(),
+                structure::content_hash(&edit.files[file].after),
+            );
+        }
+        Self { expected }
+    }
+
+    pub(crate) fn verify(
+        &self,
+        project: &Project,
+        resolver_revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let snapshot = WorkspaceSnapshot::capture(project, resolver_revision, active)?;
+        let current = snapshot.revisions();
+        if current != self.expected {
+            let changed_files = self
+                .expected
+                .files
+                .iter()
+                .filter(|(path, expected)| current.files.get(*path) != Some(*expected))
+                .map(|(path, _)| path.clone())
+                .collect();
+            return Err(io::Error::other(ChangedInputs { changed_files }));
+        }
+        Ok(())
+    }
+}
+
+/// Publish under the caller's project lock after it verifies grants and resolution inputs.
+pub(crate) fn publish(
+    root: &Path,
+    edit: &PreparedWorkspaceEdit,
+    active: &dyn Fn() -> bool,
+    verify_before_write: impl FnMut(&PublicationInputs) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut publication = ApprovedPublication::inspect(root, edit, active)?;
+    publication.require_originals();
+    publication.finish(active, verify_before_write)
+}
+
+/// The caller must authenticate the retained approval and hold the project lock through finish.
+pub(crate) struct ApprovedPublication<'a> {
+    root: &'a Path,
+    edit: &'a PreparedWorkspaceEdit,
+    applied: BTreeSet<&'a str>,
+    conflicts: BTreeMap<&'a str, io::Error>,
+}
+
+impl<'a> ApprovedPublication<'a> {
+    pub(crate) fn inspect(
+        root: &'a Path,
+        edit: &'a PreparedWorkspaceEdit,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Self> {
+        let mut applied = BTreeSet::new();
+        let mut conflicts = BTreeMap::new();
+        for (path, change) in &edit.files {
+            check_active(edit, &applied, active)?;
+            let read =
+                source_insertion::open_project_file(root, Path::new(path)).and_then(|file| {
+                    let size = file.metadata()?.len();
+                    source::read(file, size, ardent_format::MAX_SOURCE_BYTES)
+                });
+            match read {
+                Ok(bytes) if bytes == change.after => {
+                    applied.insert(path.as_str());
+                }
+                Ok(bytes) if bytes == change.before => {}
+                Ok(_) => {
+                    conflicts.insert(
+                        path.as_str(),
+                        io::Error::other("source differs from both reviewed versions"),
+                    );
+                }
+                Err(error) => {
+                    conflicts.insert(path.as_str(), error);
+                }
+            }
+        }
+        Ok(Self {
+            root,
+            edit,
+            applied,
+            conflicts,
+        })
+    }
+
+    fn require_originals(&mut self) {
+        self.applied.retain(|&file| {
+            let change = &self.edit.files[file];
+            if change.before == change.after {
+                return true;
+            }
+            self.conflicts.insert(
+                file,
+                io::Error::other("source already contains the proposed bytes before publication"),
+            );
+            false
+        });
+    }
+
+    pub(crate) fn finish(
+        self,
+        active: &dyn Fn() -> bool,
+        mut verify_before_write: impl FnMut(&PublicationInputs) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let Self {
+            root,
+            edit,
+            mut applied,
+            conflicts,
+        } = self;
+        reject_conflicts(edit, &applied, &conflicts)?;
+        let mut inputs = PublicationInputs::from_applied(edit, &applied);
+        if !applied.is_empty() {
+            if applied.len() != edit.files.len() {
+                verify_before_write(&inputs)
+                    .map_err(|error| failure(edit, &applied, None, error))?;
+            }
+            sync_applied(root, edit, &applied, active)?;
+        }
+        if applied.len() == edit.files.len() {
+            return Ok(());
+        }
+        let metadata = Directory::open(root, Path::new(layout::ARDENT_DIR))?;
+        layout::create_dir(&metadata.pinned_path()?, "cache/tmp")?;
+        let cache = Directory::open(root, Path::new(".ardent/cache/tmp"))?;
+        let staging_parent = cache.pinned_path()?;
+        let mut staged = Vec::with_capacity(edit.files.len() - applied.len());
+        for (file, change) in &edit.files {
+            if applied.contains(file.as_str()) {
+                continue;
+            }
+            check_active(edit, &applied, active)?;
+            let failed = |error| failure(edit, &applied, Some(file), error);
+            let target = Target::open(root, Path::new(file), &change.before).map_err(failed)?;
+            let replacement = target
+                .stage_in(&change.after, &staging_parent)
+                .map_err(failed)?;
+            staged.push((file.as_str(), change, target, replacement));
+        }
+        for (file, change, target, ..) in &staged {
+            target
+                .verify(&change.before)
+                .map_err(|error| failure(edit, &applied, Some(file), error))?;
+        }
+        for (file, change, target, replacement) in staged {
+            check_active(edit, &applied, active)?;
+            verify_before_write(&inputs).map_err(|error| failure(edit, &applied, None, error))?;
+            replacement
+                .publish(&target, &change.before)
+                .map_err(|error| failure(edit, &applied, Some(file), error))?;
+            applied.insert(file);
+            inputs
+                .expected
+                .files
+                .insert(file.to_owned(), structure::content_hash(&change.after));
+            target.sync_parent().map_err(|error| {
+                failure(
+                    edit,
+                    &applied,
+                    None,
+                    io::Error::other(format!(
+                        "Published {file}, but flushing its directory failed: {error}"
+                    )),
+                )
+            })?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct PublicationFailure {
+    report: String,
+    may_have_written: bool,
+}
+
+impl fmt::Display for PublicationFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.report)?;
+        if self.may_have_written {
+            formatter.write_str("\nRun ardent sync to recover the workspace edit.")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for PublicationFailure {}
+
+pub(crate) fn may_have_written(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<PublicationFailure>())
+        .is_some_and(|e| e.may_have_written)
+}
+
+fn reject_conflicts(
+    edit: &PreparedWorkspaceEdit,
+    applied: &BTreeSet<&str>,
+    conflicts: &BTreeMap<&str, io::Error>,
+) -> io::Result<()> {
+    if conflicts.is_empty() {
+        return Ok(());
+    }
+    let reasons = conflicts
+        .iter()
+        .map(|(file, error)| format!("{file}: {error}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let report = describe(edit, |file| {
+        if conflicts.contains_key(file) {
+            "failed"
+        } else if applied.contains(file) {
+            "applied"
+        } else {
+            "skipped"
+        }
+    });
+    Err(io::Error::other(PublicationFailure {
+        report: format!("{reasons}\n{report}"),
+        may_have_written: !applied.is_empty(),
+    }))
+}
+
+fn sync_applied(
+    root: &Path,
+    edit: &PreparedWorkspaceEdit,
+    applied: &BTreeSet<&str>,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    // Recovery may follow a replacement that completed immediately before the directory flush.
+    for &file in applied {
+        check_active(edit, applied, active)?;
+        let path = Path::new(file);
+        let flush = || {
+            let current = source_insertion::open_project_file(root, path)?;
+            let bytes = source::read(
+                &current,
+                current.metadata()?.len(),
+                ardent_format::MAX_SOURCE_BYTES,
+            )?;
+            if bytes != edit.files[file].after {
+                return Err(io::Error::other(ChangedInputs {
+                    changed_files: BTreeSet::from([file.to_owned()]),
+                }));
+            }
+            let parent = path
+                .parent()
+                .ok_or_else(|| io::Error::other("missing source directory"))?;
+            let dir = Directory::open(root, parent)?;
+            layout::sync_dir(&dir.pinned_path()?)
+        };
+        flush().map_err(|error| failure(edit, applied, None, error))?;
+    }
+    Ok(())
+}
+
+fn check_active(
+    edit: &PreparedWorkspaceEdit,
+    applied: &BTreeSet<&str>,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    if active() {
+        Ok(())
+    } else {
+        Err(failure(
+            edit,
+            applied,
+            None,
+            io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Workspace publication cancelled",
+            ),
+        ))
+    }
+}
+
+fn failure(
+    edit: &PreparedWorkspaceEdit,
+    applied: &BTreeSet<&str>,
+    failed: Option<&str>,
+    error: io::Error,
+) -> io::Error {
+    let uncertain = error.get_ref().is_some_and(|e| e.is::<RecoveryRequired>());
+    let changed = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<ChangedInputs>());
+    let report = describe(edit, |file| {
+        if changed.is_some_and(|inputs| inputs.changed_files.contains(file)) {
+            "failed"
+        } else if applied.contains(file) {
+            "applied"
+        } else if Some(file) == failed {
+            if uncertain {
+                "failed (inspect recovery files)"
+            } else {
+                "failed"
+            }
+        } else {
+            "skipped"
+        }
+    });
+    io::Error::new(
+        error.kind(),
+        PublicationFailure {
+            report: format!("{error}\n{report}"),
+            may_have_written: uncertain || !applied.is_empty(),
+        },
+    )
+}
+
+pub(crate) fn applied_summary(edit: &PreparedWorkspaceEdit) -> String {
+    describe(edit, |_| "applied")
+}
+
+fn describe(edit: &PreparedWorkspaceEdit, status: impl Fn(&str) -> &'static str) -> String {
+    edit.replacements
+        .iter()
+        .map(|r| format!("{} {}:{}:{}", status(&r.file), r.file, r.line, r.column))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    use ardent_core::actions::ReviewedReplacement;
+
+    use super::*;
+    use crate::sync::actions::workspace::{WorkspaceFile, WorkspaceRevisions};
+    use crate::sync::source_insertion::FileIdentity;
+
+    fn fixture() -> io::Result<(tempfile::TempDir, PreparedWorkspaceEdit)> {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join(".ardent"))?;
+        let mut files = BTreeMap::new();
+        let mut replacements = Vec::new();
+        for file in ["a.rs", "b.rs", "c.rs"] {
+            let before = b"old".to_vec();
+            let after = b"new".to_vec();
+            fs::write(dir.path().join(file), &before)?;
+            replacements.push(ReviewedReplacement::from_range(
+                file,
+                None,
+                &before,
+                0..3,
+                "new",
+            )?);
+            files.insert(file.to_owned(), WorkspaceFile { before, after });
+        }
+        Ok((
+            dir,
+            PreparedWorkspaceEdit {
+                result_path: "a.rs#new".into(),
+                files,
+                replacements,
+                revisions: WorkspaceRevisions {
+                    files: BTreeMap::new(),
+                    resolver: String::new(),
+                    project_settings: String::new(),
+                    user_settings: None,
+                },
+            },
+        ))
+    }
+
+    #[test]
+    fn stale_last_target_rejects_all_writes() -> io::Result<()> {
+        let (dir, edit) = fixture()?;
+        fs::write(dir.path().join("c.rs"), b"external")?;
+        let error = publish(dir.path(), &edit, &|| true, |_| Ok(())).expect_err("stale target");
+        assert!(!may_have_written(&error));
+        assert!(error.to_string().contains("failed c.rs:1:1"));
+        assert!(error.to_string().contains("skipped a.rs:1:1"));
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, b"old");
+        assert_eq!(fs::read(dir.path().join("c.rs"))?, b"external");
+        Ok(())
+    }
+
+    #[test]
+    fn intervening_edit_reports_each_location_and_preserves_external_bytes() -> io::Result<()> {
+        let (dir, edit) = fixture()?;
+        let first = dir.path().join("a.rs");
+        let second = dir.path().join("b.rs");
+        let active = || {
+            if fs::read(&first).is_ok_and(|bytes| bytes == b"new") {
+                fs::write(&second, b"external").expect("write fixture");
+            }
+            true
+        };
+        let error =
+            publish(dir.path(), &edit, &active, |_| Ok(())).expect_err("partial publication");
+        assert!(
+            error
+                .to_string()
+                .contains("applied a.rs:1:1\nfailed b.rs:1:1\nskipped c.rs:1:1")
+        );
+        assert_eq!(fs::read(&first)?, b"new");
+        assert_eq!(fs::read(&second)?, b"external");
+        assert_eq!(fs::read(dir.path().join("c.rs"))?, b"old");
+        Ok(())
+    }
+
+    fn project_fixture() -> io::Result<(tempfile::TempDir, PreparedWorkspaceEdit, Project)> {
+        let (dir, mut edit) = fixture()?;
+        fs::write(dir.path().join(".ardent/config.yaml"), "schema: 1\n")?;
+        let project = Project::new(dir.path());
+        edit.revisions = WorkspaceSnapshot::capture(&project, "resolver", &|| true)?.revisions();
+        Ok((dir, edit, project))
+    }
+
+    #[test]
+    fn recovers_twice_at_every_file_boundary_without_replacing_completed_files() -> io::Result<()> {
+        for boundary in 0..=3 {
+            let (dir, edit, project) = project_fixture()?;
+            let mut count = 0;
+            let result = publish(dir.path(), &edit, &|| true, |inputs| {
+                inputs.verify(&project, "resolver", &|| true)?;
+                if count == boundary {
+                    return Err(io::Error::other("interrupted at a file boundary"));
+                }
+                count += 1;
+                Ok(())
+            });
+            assert_eq!(result.is_ok(), boundary == edit.files.len());
+            assert_eq!(count, boundary);
+            for (index, path) in edit.files.keys().enumerate() {
+                let expected = if index < boundary { b"new" } else { b"old" };
+                assert_eq!(fs::read(dir.path().join(path))?, expected);
+            }
+            for completed in [boundary, edit.files.len()] {
+                let mut unchanged = Vec::new();
+                for path in edit.files.keys().take(completed) {
+                    let file = fs::File::open(dir.path().join(path))?;
+                    unchanged.push((path, file));
+                }
+                ApprovedPublication::inspect(dir.path(), &edit, &|| true)?
+                    .finish(&|| true, |inputs| {
+                        inputs.verify(&project, "resolver", &|| true)
+                    })?;
+                for (path, file) in unchanged {
+                    let current = fs::File::open(dir.path().join(path))?;
+                    assert!(FileIdentity::read(&file)? == FileIdentity::read(&current)?);
+                }
+                for path in edit.files.keys() {
+                    assert_eq!(fs::read(dir.path().join(path))?, b"new");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_finishes_with_orphaned_cache_stages_and_settles_without_a_new_grant()
+    -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        let root = dir.path();
+        let cache = layout::create_dir(&root.join(layout::ARDENT_DIR), "cache/tmp")?;
+        let abandoned = crate::staging::Stage::new(&cache)?;
+        fs::write(abandoned.path().join("candidate"), "displaced original")?;
+        abandoned.keep();
+        fs::write(root.join("a.rs"), "new")?;
+        ApprovedPublication::inspect(root, &edit, &|| true)?.finish(&|| true, |inputs| {
+            inputs.verify(&project, "resolver", &|| true)
+        })?;
+        ApprovedPublication::inspect(root, &edit, &|| true)?.finish(&|| true, |_| {
+            Err(io::Error::other("grant no longer exists"))
+        })?;
+        for file in edit.files.keys() {
+            assert_eq!(fs::read(root.join(file))?, b"new");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_preserves_intervening_edits_and_reports_each_location() -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        fs::write(dir.path().join("a.rs"), "my edit")?;
+        fs::write(dir.path().join("b.rs"), "new")?;
+        for _ in 0..2 {
+            let error = ApprovedPublication::inspect(dir.path(), &edit, &|| true)?
+                .finish(&|| true, |inputs| {
+                    inputs.verify(&project, "resolver", &|| true)
+                })
+                .expect_err("conflicting source");
+            assert!(
+                error
+                    .to_string()
+                    .contains("failed a.rs:1:1\napplied b.rs:1:1\nskipped c.rs:1:1")
+            );
+            assert_eq!(fs::read(dir.path().join("a.rs"))?, b"my edit");
+            assert_eq!(fs::read(dir.path().join("b.rs"))?, b"new");
+            assert_eq!(fs::read(dir.path().join("c.rs"))?, b"old");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_reports_an_output_changed_after_inspection() -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        fs::write(dir.path().join("a.rs"), "new")?;
+        let publication = ApprovedPublication::inspect(dir.path(), &edit, &|| true)?;
+        fs::write(dir.path().join("a.rs"), "subsequent edit")?;
+        let error = publication
+            .finish(&|| true, |inputs| {
+                inputs.verify(&project, "resolver", &|| true)
+            })
+            .expect_err("previously published file was edited");
+        assert!(
+            error
+                .to_string()
+                .contains("failed a.rs:1:1\nskipped b.rs:1:1\nskipped c.rs:1:1")
+        );
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, b"subsequent edit");
+        assert_eq!(fs::read(dir.path().join("b.rs"))?, b"old");
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_rechecks_new_callers_and_revoked_permission() -> io::Result<()> {
+        for permission_revoked in [false, true] {
+            let (dir, edit, project) = project_fixture()?;
+            fs::write(dir.path().join("a.rs"), "new")?;
+            if !permission_revoked {
+                fs::write(dir.path().join("caller.rs"), "new caller")?;
+            }
+            let error = ApprovedPublication::inspect(dir.path(), &edit, &|| true)?
+                .finish(&|| true, |inputs| {
+                    inputs.verify(&project, "resolver", &|| true)?;
+                    if permission_revoked {
+                        return Err(io::Error::other("permission revoked"));
+                    }
+                    Ok(())
+                })
+                .expect_err("changed resolution inputs or permissions");
+            let message = error.to_string();
+            assert!(message.contains(if permission_revoked {
+                "permission revoked"
+            } else {
+                "Workspace changed"
+            }));
+            assert!(message.contains("applied a.rs:1:1\nskipped b.rs:1:1\nskipped c.rs:1:1"));
+            assert_eq!(fs::read(dir.path().join("a.rs"))?, b"new");
+            assert_eq!(fs::read(dir.path().join("b.rs"))?, b"old");
+            assert_eq!(fs::read(dir.path().join("c.rs"))?, b"old");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_publication_rejects_an_external_after_image() -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        fs::write(dir.path().join("b.rs"), "new")?;
+        let error = publish(dir.path(), &edit, &|| true, |inputs| {
+            inputs.verify(&project, "resolver", &|| true)
+        })
+        .expect_err("fresh approval requires original bytes");
+        assert!(
+            error
+                .to_string()
+                .contains("skipped a.rs:1:1\nfailed b.rs:1:1\nskipped c.rs:1:1")
+        );
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, b"old");
+        assert_eq!(fs::read(dir.path().join("b.rs"))?, b"new");
+        assert_eq!(fs::read(dir.path().join("c.rs"))?, b"old");
+        Ok(())
+    }
+
+    #[test]
+    fn recomputes_resolution_inputs_after_staging_before_the_first_write() -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        let error = publish(dir.path(), &edit, &|| true, |inputs| {
+            assert_eq!(
+                fs::read_dir(dir.path().join(".ardent/cache/tmp"))?.count(),
+                3
+            );
+            fs::create_dir(dir.path().join(".ardent-independent"))?;
+            fs::write(
+                dir.path().join(".ardent-independent/candidate"),
+                "a new caller",
+            )?;
+            inputs.verify(&project, "resolver", &|| true)
+        })
+        .expect_err("added resolution input");
+        assert!(error.to_string().contains("Workspace changed"));
+        for path in edit.files.keys() {
+            assert_eq!(fs::read(dir.path().join(path))?, b"old");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rechecks_write_scope_after_staging() -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        let error = publish(dir.path(), &edit, &|| true, |inputs| {
+            fs::write(
+                dir.path().join(".ardent/config.yaml"),
+                "schema: 1\nexclude: [c.rs]\n",
+            )?;
+            inputs.verify(&project, "resolver", &|| true)
+        })
+        .expect_err("revoked write scope");
+        assert!(error.to_string().contains("Workspace changed"));
+        for path in edit.files.keys() {
+            assert_eq!(fs::read(dir.path().join(path))?, b"old");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn manifest_conflict_reports_the_changed_pending_target() -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        let mut writes = 0;
+        let error = publish(dir.path(), &edit, &|| true, |inputs| {
+            if writes == 1 {
+                fs::write(dir.path().join("b.rs"), "intervening edit")?;
+            }
+            inputs.verify(&project, "resolver", &|| true)?;
+            writes += 1;
+            Ok(())
+        })
+        .expect_err("pending target changed during publication");
+        assert!(may_have_written(&error));
+        assert!(
+            error
+                .to_string()
+                .contains("applied a.rs:1:1\nfailed b.rs:1:1\nskipped c.rs:1:1")
+        );
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, b"new");
+        assert_eq!(fs::read(dir.path().join("b.rs"))?, b"intervening edit");
+        assert_eq!(fs::read(dir.path().join("c.rs"))?, b"old");
+        Ok(())
+    }
+
+    #[test]
+    fn accepts_its_own_writes_and_stops_when_a_caller_appears_between_files() -> io::Result<()> {
+        let (dir, edit, project) = project_fixture()?;
+        let mut writes = 0;
+        let error = publish(dir.path(), &edit, &|| true, |inputs| {
+            if writes == 2 {
+                fs::write(dir.path().join("further.rs"), "a new caller")?;
+            }
+            inputs.verify(&project, "resolver", &|| true)?;
+            writes += 1;
+            Ok(())
+        })
+        .expect_err("new caller during publication");
+        let error = error.to_string();
+        assert!(error.contains("applied a.rs:1:1"));
+        assert!(error.contains("applied b.rs:1:1"));
+        assert!(error.contains("skipped c.rs:1:1"));
+        assert_eq!(fs::read(dir.path().join("c.rs"))?, b"old");
+        Ok(())
+    }
+}

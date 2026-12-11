@@ -5,8 +5,8 @@ use std::io;
 use std::time::Instant;
 
 use ardent_core::actions::{
-    ActionPreview, CreateSignature, DraftProperty, MoveDirection, PreviewRequest, PropertyBinding,
-    SiblingPlacement,
+    ActionId, ActionPreview, CreateSignature, DraftProperty, MoveDirection, PreviewRequest,
+    PropertyBinding, SiblingPlacement,
 };
 use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
@@ -49,13 +49,14 @@ enum Step {
     Ready {
         node_path: String,
         digest: String,
+        review: String,
         row: usize,
     },
 }
 
 fn create_request(child_type: &str) -> PreviewRequest {
     PreviewRequest {
-        verb: ActionVerb::CreateNode,
+        verb: ActionId::CreateNode,
         arguments: vec![child_type.to_owned()],
         initialization: Vec::new(),
         scope: None,
@@ -112,8 +113,13 @@ impl Draft {
                 fields.resolve_choices(&properties, tags);
                 Step::Fields(properties, fields)
             }
-            ActionPreview::Complete { node_path, digest } => Step::Ready {
+            ActionPreview::Complete {
                 node_path,
+                digest,
+                replacements,
+            } => Step::Ready {
+                node_path,
+                review: crate::replacement_review::lines(&replacements).join("\n"),
                 digest,
                 row: 0,
             },
@@ -169,6 +175,13 @@ impl Draft {
             Step::Type(_) => 0,
             Step::Fields(_, fields) => 1 + fields.focused_row(),
             Step::Ready { row, .. } => *row,
+        }
+    }
+
+    pub(super) fn replacement_review(&self) -> Option<&str> {
+        match &self.step {
+            Step::Ready { review, .. } if !review.is_empty() => Some(review),
+            _ => None,
         }
     }
 

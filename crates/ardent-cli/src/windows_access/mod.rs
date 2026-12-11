@@ -54,6 +54,10 @@ fn permissions(action: &str, path: &Path, previous: Option<&Path>) -> io::Result
 
 pub(super) fn private_directory(path: &Path) -> io::Result<File> {
     permissions("create", path, None)?;
+    verify_private_directory(path)
+}
+
+pub(crate) fn verify_private_directory(path: &Path) -> io::Result<File> {
     let pin = pin_directory(path)?;
     permissions("verify", path, None)?;
     Ok(pin)

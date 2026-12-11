@@ -2,9 +2,10 @@ use std::collections::BTreeSet;
 use std::io;
 use std::ops::Range;
 
+use ardent_core::actions::ActionId;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
-use ardent_core::tags::{ActionVerb, PropertyDefinition, TagDefinitions};
+use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_format::{ContentEdit, SourceRows};
 
 use ardent_core::actions::{
@@ -336,6 +337,7 @@ impl Selection {
         let creations = self.create_offers(None, active)?;
         Ok(AvailableActions {
             revision,
+            workspace: self.workspace_offers()?,
             set_property,
             moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
@@ -500,7 +502,7 @@ impl Project {
                     ));
                 }
                 let request = PreviewRequest {
-                    verb: ActionVerb::SetProperty,
+                    verb: ActionId::SetProperty,
                     arguments: vec![target.row_name.clone(), value.to_owned()],
                     initialization: vec![],
                     scope: None,

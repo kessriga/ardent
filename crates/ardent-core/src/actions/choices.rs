@@ -1,4 +1,4 @@
-use super::{ActionParameter, AvailableActions, InspectedActions};
+use super::{ActionId, ActionParameter, AvailableActions, InspectedActions, WorkspaceActionOffer};
 use crate::tags::{ActionDeclaration, ActionVerb, TagDefinitions, ValueType};
 
 /// One property or child type on a concrete target at the discovery revision.
@@ -8,6 +8,25 @@ pub struct ActionChoice {
     pub declaration: ActionDeclaration,
     pub enabled: bool,
     pub arguments: Vec<ActionParameter>,
+}
+
+impl ActionChoice {
+    /// The same invocable signature used by project-level providers.
+    pub fn offer(&self) -> Option<WorkspaceActionOffer> {
+        let (id, result) = match self.declaration.verb {
+            ActionVerb::CreateNode => (ActionId::CreateNode, "Created child"),
+            ActionVerb::SetProperty => (ActionId::SetProperty, "Edited node"),
+            _ => return None,
+        };
+        Some(WorkspaceActionOffer {
+            id,
+            result: result.into(),
+            node_path: self.node_path.clone(),
+            granted_by: self.declaration.granted_by.clone(),
+            enabled: self.enabled,
+            arguments: self.arguments.clone(),
+        })
+    }
 }
 
 impl ActionParameter {
@@ -126,6 +145,9 @@ impl InspectedActions {
         available
             .set_property
             .retain(|p| enabled(&p.node_path, &format!("set-property {}", p.declaration)));
+        for offer in &mut available.workspace {
+            offer.enabled &= enabled(&offer.node_path, offer.id.as_str());
+        }
         if !enabled(node, "move-node") {
             available.moves.clear();
         }

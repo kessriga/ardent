@@ -26,6 +26,7 @@ mod instance_actions;
 mod keymap;
 mod project_dialog;
 mod render;
+mod replacement_review;
 mod single_file;
 pub use single_file::{SettingsFile, SettingsScope, SingleFile, run_single_file};
 mod settings;

@@ -80,11 +80,16 @@ impl Dialog {
         let compact_approval;
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
+            Stage::WorkspaceInputs(_) => "Tab next argument · Enter preview · Esc cancel",
             Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Ctrl+G cancel request · Esc hide",
             Stage::Review(plan) => {
                 if let Some(choices) = DecisionKeys::new(&browser.keymap).choices() {
-                    approval = format!("Accept whole plan? {choices}");
+                    approval = if agent {
+                        format!("Accept whole plan? {choices}")
+                    } else {
+                        format!("Apply reviewed edit? {choices}")
+                    };
                     compact_approval = format!("Accept? {choices}");
                 } else {
                     approval = "No free approval key · Esc close".to_owned();
@@ -131,6 +136,7 @@ impl Dialog {
             Stage::Available(list) => {
                 let mut hints = browser.keymap.list_hints(&[]);
                 let enter = match list.selected_invocation() {
+                    Some(Invocation::Workspace(_)) => Some("Enter choose action"),
                     Some(Invocation::Move(_)) => Some("Enter @move-node"),
                     Some(Invocation::Delete) => Some("Enter @delete-node"),
                     Some(Invocation::Create { .. }) => Some("Enter @create-node"),
@@ -147,14 +153,18 @@ impl Dialog {
         let footer: Vec<_> = render::wrapped(footer, usize::from(inner.width))
             .map(Line::from)
             .collect();
-        let max_footer =
-            if actions && !browser.show_key_hints && !matches!(self.stage, Stage::Refresh(..)) {
-                0
-            } else if actions {
-                inner.height.saturating_sub(1)
-            } else {
-                inner.height
-            };
+        let max_footer = if actions
+            && !browser.show_key_hints
+            && !matches!(
+                self.stage,
+                Stage::Refresh(..) | Stage::Review(_) | Stage::WorkspaceInputs(_)
+            ) {
+            0
+        } else if actions {
+            inner.height.saturating_sub(1)
+        } else {
+            inner.height
+        };
         let footer_height = footer.len().min(usize::from(max_footer)) as u16;
         let [content, choice] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(footer_height)]).areas(inner);
@@ -176,14 +186,32 @@ impl Dialog {
                 }
             }
             Stage::Available(list) => return list.draw(frame, content, scroll),
+            Stage::WorkspaceInputs(offer) => {
+                lines.push(format!("@{} on {}", offer.id, offer.node_path));
+                for (parameter, value) in offer.arguments.iter().zip(&self.input.values) {
+                    lines.push(format!(
+                        "{} ({}): {:?}",
+                        parameter.name, parameter.value_type, value
+                    ));
+                }
+            }
             Stage::Prompt | Stage::Answer(_) | Stage::Clarify { .. } | Stage::ConfirmDelete => {}
         }
-        let editing = matches!(self.stage, Stage::Prompt | Stage::Clarify { .. });
+        let editing = matches!(
+            self.stage,
+            Stage::Prompt | Stage::Clarify { .. } | Stage::WorkspaceInputs(_)
+        );
         let [history, input] =
             Layout::vertical([Constraint::Min(0), Constraint::Length(u16::from(editing))])
                 .areas(content);
         if editing {
-            frame.render_widget(super::input_line(&self.input, "> ", input.width), input);
+            let prefix = match &self.stage {
+                Stage::WorkspaceInputs(offer) => {
+                    format!("{}: ", review_text(&offer.arguments[self.input.focus].name))
+                }
+                _ => "> ".to_owned(),
+            };
+            frame.render_widget(super::input_line(&self.input, &prefix, input.width), input);
             render::show_bar_cursor(frame, input);
         }
         let width = usize::from(history.width);
