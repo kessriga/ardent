@@ -203,9 +203,7 @@ impl Selection {
         }
         let provider = self.provider(&request.id)?;
         let current = WorkspaceSnapshot::capture(project, &provider.resolver_revision()?, active)?;
-        if current.revisions() != request.edit.revisions {
-            return Err(stale());
-        }
+        workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;
         let changed = request.edit.files.get(&self.file).ok_or_else(stale)?;
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
         workspace_receipt::store(&project.root, request)?;
@@ -369,12 +367,8 @@ impl WorkspaceReview {
                 request.id, request.target
             )));
         }
-        if WorkspaceSnapshot::capture(project, &provider.resolver_revision()?, active)?.revisions()
-            != self.base
-        {
-            return Err(stale());
-        }
-        Ok(())
+        let current = WorkspaceSnapshot::capture(project, &provider.resolver_revision()?, active)?;
+        workspace_publish::verify_revisions(&self.base, &current.revisions())
     }
 }
 
@@ -390,7 +384,10 @@ pub(crate) fn recover_workspace(
     workspace_publish::ApprovedPublication::inspect(&project.root, &request.edit, active)?
         .finish(active, |inputs| {
             request.verify_publication(project, lock, inputs, active)
-        })?;
+        })
+        .map_err(|error| io::Error::new(error.kind(), format!(
+            "{error}\nTo keep the current files and withdraw the remaining writes, run ardent action abandon-workspace-edit."
+        )))?;
     workspace_receipt::clear(&project.root)
 }
 

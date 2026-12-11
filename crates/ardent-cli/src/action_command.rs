@@ -9,6 +9,8 @@ use crate::sync::{self, Project};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Withdraw this user's pending workspace edit and keep the current source files.
+    AbandonWorkspaceEdit,
     /// List permitted actions and their ordered arguments for a node path.
     List {
         node_path: String,
@@ -119,6 +121,10 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
     let project = Project::new(sync::find_root(dir).map_err(|error| error.to_string())?);
     let mut output = io::stdout().lock();
     match command {
+        Command::AbandonWorkspaceEdit => {
+            sync::actions::abandon_workspace_edit(&project.root).map_err(|e| e.to_string())?;
+            writeln!(output, "Abandoned the pending workspace edit.").map_err(|e| e.to_string())?;
+        }
         Command::List {
             node_path,
             with_revision,

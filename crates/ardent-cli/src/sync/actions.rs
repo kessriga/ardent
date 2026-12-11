@@ -38,6 +38,7 @@ pub(crate) use workspace_host::WorkspaceActions;
 pub(crate) use workspace_host::WorkspaceRequest;
 pub(crate) use workspace_host::WorkspaceReview;
 pub(crate) use workspace_host::recover_workspace;
+pub(crate) use workspace_receipt::abandon as abandon_workspace_edit;
 pub(crate) use workspace_receipt::require_settled as require_workspace_settled;
 
 use super::creation_store::StoredInitialization;

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 22:45'
-updated_date: '2026-12-11 01:55'
+updated_date: '2026-12-11 02:14'
 labels: []
 milestone: m-4
 dependencies:
@@ -51,6 +51,11 @@ changes against a project snapshot. Use a Rust language-server rename as the mul
 <!-- SECTION:PLAN:BEGIN -->
 Follow openspec/changes/task-39-workspace-edits/tasks.md. Adapt the shared action contract and structural previews, bind
 workspace edits to project and resolution revisions, integrate both review paths, and verify publication and recovery.
+
+Resolve all five PR review findings. Enforce action membership through owner declarations, write recovery records
+through private staging, use projected sources for reference choices, allow the approving user to abandon pending writes
+with source preserved, report changed inputs, and keep recovery records out of Git in new and existing projects.
+Exercise each path before requesting the maintainer gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -64,4 +69,9 @@ remaining writes.
 Verification passed with just check-fast and openspec validate --all --strict (17 items). Restart tests cover every
 publication boundary, a preserved conflicting caller, rejection of a modified or copied approval, and a second sync that
 leaves published timestamps intact. The maintainer will run just check before the OpenSpec archive and task closure.
+
+All five PR review fixes passed just check-fast on macOS. Tests cover revoked workspace grants, reference choices for
+renamed nodes and their tag-defined children, private recovery records, Git staging in new and existing projects, and
+owner-only abandonment that preserves source changes. Strict OpenSpec validation passed all 17 items. The Windows
+permissions regression awaits a Windows run. The maintainer will run just check after these fixes.
 <!-- SECTION:NOTES:END -->

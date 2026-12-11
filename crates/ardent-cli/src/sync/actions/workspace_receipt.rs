@@ -212,18 +212,32 @@ pub(crate) fn clear(root: &Path) -> io::Result<()> {
     {
         return Err(unverified());
     }
+    consume(root, &private, witness)
+}
+
+/// Revoke this user's approval without interpreting the project copy or touching source files.
+pub(crate) fn abandon(root: &Path) -> io::Result<()> {
+    let _lock = crate::sync::lock(&root.join(layout::ARDENT_DIR))
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let private = PrivateApproval::existing(root)?.ok_or_else(unverified)?;
+    let witness = private.read()?.ok_or_else(unverified)?;
+    consume(root, &private, witness)
+}
+
+fn consume(root: &Path, private: &PrivateApproval, witness: Witness) -> io::Result<()> {
     // Consume approval before unlinking the project copy so a restored copy cannot replay.
     private.write(Phase::Settled, witness.digest)?;
-    if bytes.is_some() {
-        remove_project_record(root)?;
-    }
+    remove_project_record(root)?;
     private.remove()
 }
 
 fn remove_project_record(root: &Path) -> io::Result<()> {
     let dir = Directory::open(root, Path::new(layout::ARDENT_DIR))?;
     let pinned = dir.pinned_path()?;
-    fs::remove_file(pinned.join(RECORD))?;
+    match fs::remove_file(pinned.join(RECORD)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        result => result?,
+    }
     layout::sync_dir(&pinned)
 }
 

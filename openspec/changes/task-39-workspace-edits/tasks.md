@@ -46,6 +46,9 @@
 - [ ] 5.2 At finalization, record the maintainer's passing `just check` after the last fix in TASK-39. Read the updated
       task back through Backlog.
 
+- [x] Resolve the five PR review findings and verify grant removal, private receipt permissions, projected reference
+      choices, conflict diagnostics and abandonment, and Git exclusion in existing projects.
+
 ## Workflow follow-up
 
 - Archive the change and update its Backlog reference in the implementation PR.

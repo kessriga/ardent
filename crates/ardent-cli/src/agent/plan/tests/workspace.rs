@@ -206,6 +206,59 @@ fn sync_rejects_an_edited_recovery_record_before_writing() -> io::Result<()> {
 }
 
 #[test]
+fn owner_can_abandon_an_interrupted_edit_and_keep_external_changes() -> io::Result<()> {
+    let (dir, project, provider) = interrupted_project("a.rs")?;
+    let root = dir.path();
+    let receipt = fs::read(root.join(RECEIPT))?;
+    fs::write(root.join("new.txt"), "another Engine::reset();")?;
+    let error = run_sync(&project)
+        .expect_err("new resolver input")
+        .to_string();
+    assert!(
+        error.contains("new.txt") && error.contains("abandon-workspace-edit"),
+        "{error}"
+    );
+    fs::write(root.join("caller.txt"), "keep this edit")?;
+
+    crate::action_command::run(root, crate::action_command::Command::AbandonWorkspaceEdit)
+        .map_err(io::Error::other)?;
+    assert!(!root.join(RECEIPT).try_exists()?);
+    run_sync(&project)?;
+    assert_eq!(
+        fs::read_to_string(root.join("a.rs"))?,
+        "impl Engine { fn restart(&self) {} }\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("caller.txt"))?,
+        "keep this edit"
+    );
+    assert_eq!(fs::read_to_string(root.join("z.txt"))?, CALLER);
+    assert_eq!(
+        fs::read_to_string(root.join("new.txt"))?,
+        "another Engine::reset();"
+    );
+    assert_eq!(provider.calls(), 0);
+
+    fs::write(root.join(RECEIPT), &receipt)?;
+    assert!(sync::actions::abandon_workspace_edit(root).is_err());
+    assert!(run_sync(&project).is_err());
+    assert_eq!(fs::read(root.join(RECEIPT))?, receipt);
+    Ok(())
+}
+
+#[test]
+fn owner_can_revoke_approval_after_the_local_record_is_lost() -> io::Result<()> {
+    let (dir, project, provider) = interrupted_project("a.rs")?;
+    fs::remove_file(dir.path().join(RECEIPT))?;
+    assert!(run_sync(&project).is_err());
+    sync::actions::abandon_workspace_edit(dir.path())?;
+    run_sync(&project)?;
+    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
+    assert_eq!(provider.calls(), 0);
+    Ok(())
+}
+
+#[test]
 fn closing_the_outline_review_interrupts_its_project_lock_wait() -> io::Result<()> {
     use std::cell::Cell;
     use std::sync::mpsc;

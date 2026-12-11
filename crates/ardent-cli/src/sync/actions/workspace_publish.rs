@@ -15,11 +15,19 @@ pub(crate) struct PublicationInputs {
 #[derive(Debug)]
 struct ChangedInputs {
     changed_files: BTreeSet<String>,
+    settings: Vec<&'static str>,
 }
 
 impl fmt::Display for ChangedInputs {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("Workspace changed before publication. Preview the action again.")
+        formatter.write_str("Workspace changed before publication. Preview the action again.")?;
+        for path in &self.changed_files {
+            write!(formatter, "\nChanged source: {path:?}")?;
+        }
+        for input in &self.settings {
+            write!(formatter, "\nChanged input: {input}")?;
+        }
+        Ok(())
     }
 }
 
@@ -45,18 +53,42 @@ impl PublicationInputs {
     ) -> io::Result<()> {
         let snapshot = WorkspaceSnapshot::capture(project, resolver_revision, active)?;
         let current = snapshot.revisions();
-        if current != self.expected {
-            let changed_files = self
-                .expected
-                .files
-                .iter()
-                .filter(|(path, expected)| current.files.get(*path) != Some(*expected))
-                .map(|(path, _)| path.clone())
-                .collect();
-            return Err(io::Error::other(ChangedInputs { changed_files }));
-        }
-        Ok(())
+        verify_revisions(&self.expected, &current)
     }
+}
+
+pub(super) fn verify_revisions(
+    expected: &WorkspaceRevisions,
+    current: &WorkspaceRevisions,
+) -> io::Result<()> {
+    if expected == current {
+        return Ok(());
+    }
+    let changed_files = expected
+        .files
+        .keys()
+        .chain(current.files.keys())
+        .filter(|path| expected.files.get(*path) != current.files.get(*path))
+        .cloned()
+        .collect();
+    let settings = [
+        ("resolver settings", expected.resolver != current.resolver),
+        (
+            "project configuration",
+            expected.project_settings != current.project_settings,
+        ),
+        (
+            "user configuration",
+            expected.user_settings != current.user_settings,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(label, changed)| changed.then_some(label))
+    .collect();
+    Err(io::Error::other(ChangedInputs {
+        changed_files,
+        settings,
+    }))
 }
 
 /// Publish under the caller's project lock after it verifies grants and resolution inputs.
@@ -276,6 +308,7 @@ fn sync_applied(
             if bytes != edit.files[file].after {
                 return Err(io::Error::other(ChangedInputs {
                     changed_files: BTreeSet::from([file.to_owned()]),
+                    settings: Vec::new(),
                 }));
             }
             let parent = path

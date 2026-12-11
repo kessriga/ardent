@@ -23,3 +23,30 @@ the approval. Preview and cancellation SHALL preserve any existing record.
 
 - **WHEN** sync cannot verify a recovery record for this project and approving user
 - **THEN** it reports the verification failure and preserves the source files and the record
+
+#### Scenario: The approving user abandons a conflicting edit
+
+- **WHEN** the approving user runs `ardent action abandon-workspace-edit` in the project
+- **THEN** Ardent consumes that approval under the project lock and removes its pending record, even if the project copy
+  was lost
+- **AND** completed writes, pending source files and intervening edits keep their current contents
+- **AND** a later sync can refresh the outline and a restored copy of the old record cannot authorize writes
+
+## MODIFIED Requirements
+
+### Requirement: User data and cache
+
+`.ardent/` SHALL hold user data in `config.yaml`, `plugins/`, and `views/`, and derived data only in `cache/`. Ardent
+SHALL initialize `.ardent/.gitignore` with `/cache/` and `/.pending-workspace-edit.yaml`. Before recording approval in
+an existing project it SHALL protect the record from ordinary Git staging and preserve the user's ignore rules. Only the
+approving user SHALL have access to the staged and published recovery record.
+
+#### Scenario: Git status after a sync
+
+- **WHEN** a sync has written structure files and the backlink index in a git repository
+- **THEN** `git status` lists no file under `.ardent/cache/`
+
+#### Scenario: A workspace write stops in an existing project
+
+- **WHEN** an approved edit leaves a recovery record in a project initialized with only `/cache/` ignored
+- **THEN** ordinary Git staging omits the private record and preserves existing ignore rules

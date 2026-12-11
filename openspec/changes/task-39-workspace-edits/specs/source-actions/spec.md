@@ -99,6 +99,11 @@ record.
 - **THEN** Ardent reports the applied declaration and the conflicting caller, identifies remaining edits as skipped and
   preserves the external edit and recovery record
 
+#### Scenario: An editor adds a source file during recovery
+
+- **WHEN** a new in-scope source file changes the resolution inputs between publication and recovery
+- **THEN** sync names the new file, reports the completed and skipped replacements, and retains the approval
+
 #### Scenario: Sync fails after the final replacement
 
 - **WHEN** all replacements reach disk and sync fails

@@ -822,10 +822,15 @@ approved it. Sync checks `.ardent/.pending-workspace-edit.yaml` against private 
 recognizes files that already contain the approved changes. Before it writes a pending file, it checks that the original
 source, project scope, action grant and resolver inputs still match the approved edit.
 
-If another editor changed a pending file, sync preserves that file and the recovery record. Use the reported file and
-location to inspect each applied, failed or skipped replacement. Sync also stops if it cannot verify the approval. If
-every replacement reached disk and only sync failed, fix the reported sync error and run `ardent sync` again. The retry
-leaves the published source intact.
+If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
+replacements reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the approving
+account. This withdraws permission for the remaining writes and preserves both the published replacements and your
+edits. Run `ardent sync` to refresh the outline, then preview any further changes. The same command can withdraw your
+approval if the project copy of the record was lost.
+
+Ardent keeps the recovery record private and adds `/.pending-workspace-edit.yaml` to the project's `.ardent/.gitignore`
+when needed. Inside a Git working tree, approval uses Git to verify that the record is ignored and absent from the
+index. If every replacement reached disk and only sync failed, fix the reported sync error and run `ardent sync` again.
 
 ### Create a field or a checkbox
 
