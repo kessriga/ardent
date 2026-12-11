@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use ardent_core::yaml::StringQuoting;
 use ardent_core::{layout, yaml};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -124,7 +125,8 @@ pub(super) fn store(root: &Path, request: &WorkspaceRequest) -> io::Result<Appro
     if raw_bytes.is_none_or(|bytes| bytes > MAX_RECEIPT_BYTES) {
         return Err(too_large());
     }
-    let record = yaml::to_string(&Record { schema: 1, request })?;
+    let record =
+        yaml::to_string_with_quoting(&Record { schema: 1, request }, StringQuoting::Always)?;
     if record.len() > MAX_RECEIPT_BYTES {
         return Err(too_large());
     }

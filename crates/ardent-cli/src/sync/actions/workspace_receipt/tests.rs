@@ -56,6 +56,60 @@ fn round_trips_authenticates_and_consumes_one_approval() -> io::Result<()> {
 }
 
 #[test]
+fn yaml_like_text_round_trips_in_old_and_new_replacement_spans() -> io::Result<()> {
+    use ardent_core::actions::ReviewedReplacement;
+    let (dir, mut request) = fixture()?;
+    let spellings = [
+        "value",
+        "n",
+        "Y",
+        "yes",
+        "No",
+        "ON",
+        "off",
+        "true",
+        "null",
+        "0xFF",
+        "12:34",
+        "2026-01-02",
+        "a\r\nb",
+    ];
+    let mut before = String::new();
+    let mut after = String::new();
+    request.edit.replacements.clear();
+    for (&old, &new) in spellings.iter().zip(spellings.iter().cycle().skip(1)) {
+        let start = before.len();
+        before.push_str(old);
+        request
+            .edit
+            .replacements
+            .push(ReviewedReplacement::from_range(
+                "a.rs",
+                None,
+                before.as_bytes(),
+                start..before.len(),
+                new,
+            )?);
+        after.push_str(new);
+        before.push('\n');
+        after.push('\n');
+    }
+    request
+        .edit
+        .revisions
+        .files
+        .insert("a.rs".into(), structure::content_hash(before.as_bytes()));
+    let file = request.edit.files.get_mut("a.rs").expect("fixture file");
+    file.before = before.into_bytes();
+    file.after = after.into_bytes();
+
+    store(dir.path(), &request)?;
+    let (saved, _) = load(dir.path())?.expect("pending approval");
+    assert_eq!(serde_json::to_value(saved)?, serde_json::to_value(request)?);
+    clear(dir.path())
+}
+
+#[test]
 fn interruptions_during_mint_and_clear_converge_without_replay() -> io::Result<()> {
     let (dir, request) = fixture()?;
     let root = dir.path();

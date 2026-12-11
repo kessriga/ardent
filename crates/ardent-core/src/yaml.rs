@@ -74,14 +74,31 @@ pub fn read_project_record<T: DeserializeOwned>(text: &str) -> Result<T, ReadErr
     }
 }
 
+/// How to preserve string scalar types when sharing a document with a YAML reader.
+pub enum StringQuoting {
+    /// Use the ordinary YAML 1.2 spelling of project files.
+    WhenNeeded,
+    /// Quote all strings, including words such as `n` that YAML 1.1 treats as booleans.
+    Always,
+}
+
 /// Writes `value` in the block style of the spec examples: lists indented under their key, and quotes only where YAML
 /// needs them. A value that YAML cannot hold, such as a time outside years 0 to 9999, fails with `InvalidData`.
 pub fn to_string<T: Serialize>(value: &T) -> io::Result<String> {
+    to_string_with_quoting(value, StringQuoting::WhenNeeded)
+}
+
+/// Writes a block-style document using the selected string quoting rules.
+pub fn to_string_with_quoting<T: Serialize>(
+    value: &T,
+    quoting: StringQuoting,
+) -> io::Result<String> {
     let options = serde_saphyr::ser_options! {
         compact_list_indent: false,
         yaml_12: true,
         no_lang_directive: true,
         prefer_block_scalars: false,
+        quote_all: matches!(quoting, StringQuoting::Always),
     };
     serde_saphyr::to_string_with_options(value, options)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err.to_string()))
