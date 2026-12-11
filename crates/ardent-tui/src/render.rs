@@ -354,8 +354,12 @@ fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
-    if browser.open_path() == Some(crate::TAG_CATALOG) {
-        let body = pane(frame, area, "Tags", browser.focus == Focus::Outline);
+    if let Some(title) = match browser.open_path() {
+        Some(crate::TAG_CATALOG) => Some("Tags"),
+        Some(crate::COMMAND_CATALOG) => Some("Commands"),
+        _ => None,
+    } {
+        let body = pane(frame, area, title, browser.focus == Focus::Outline);
         let Some(Screen::Outline(open)) = browser.screen() else {
             if let Some(Screen::Unavailable { message, .. }) = browser.screen() {
                 frame.render_widget(message.as_str(), body);

@@ -21,6 +21,29 @@ A format package can list local type names under `list-items` in its `package.js
 declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to those structural types and counts them
 together under each parent. The package declares its own node types through its component as usual.
 
+To offer a language-server command, declare its local name, shared prototype and granting types in the format's
+`package.json`. For example, the Rust package declares:
+
+```json
+"language-server": {
+  "language": "rust",
+  "executable": "rust-analyzer",
+  "commands": {
+    "rename": {
+      "prototype": "lsp.rename",
+      "granted-by": ["fn"],
+      "parent-types": ["impl", "inherent-impl", "trait-impl", "trait"]
+    }
+  }
+}
+```
+
+The package namespace qualifies the action ID and each granting type. For Rust, these become `rust.rename` and
+`rust.fn`. The optional `parent-types` list restricts the grant to functions directly inside an implementation or trait.
+The prototype supplies the identifier target, title and required new-name argument. See
+[`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
+executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
+
 Use the format package's `tags` map to add prototypes and computed properties to a type the component declares. Key the
 map by the type's local name. Under that name, list qualified prototypes in `tags` and give each computed property's
 qualified name and expression in `computed`. The Markdown package attaches `utils.check-counter` to `list`. Its

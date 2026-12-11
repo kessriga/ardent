@@ -156,6 +156,10 @@ impl TagDefinitions {
                         inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
                     }
                 } else {
+                    if let Some(value) = self.formats.get(owner).and_then(|tag| tag.fields.get(key))
+                    {
+                        inherited = Some(value.value());
+                    }
                     if self
                         .expressions_on(owner)
                         .is_some_and(|rules| rules.contains_key(key))

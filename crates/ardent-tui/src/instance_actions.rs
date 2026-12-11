@@ -147,7 +147,7 @@ impl Page {
     }
 
     fn next_action_subject(&self) -> Option<usize> {
-        if self.document.is_tag_catalog() {
+        if self.document.is_declaration_catalog() {
             return None;
         }
         let selected = self.tree.selected;

@@ -194,6 +194,19 @@ impl Dialog {
         let revision = self.request.revision.clone();
         self.work(false, "Loading available actions…", move |feedback| {
             let mut host = read_actions(&actions, feedback)?;
+            if command == Action::SemanticRename {
+                let offer = host.semantic_rename(&target, &revision, &|| feedback.active())?;
+                if !offer.enabled
+                    || offer.granted_by.is_empty()
+                    || offer.node_path != target
+                    || offer.arguments.is_empty()
+                {
+                    return Err(io::Error::other(
+                        "Semantic rename is unavailable on this node.",
+                    ));
+                }
+                return Ok(Stage::WorkspaceInputs(offer));
+            }
             if command == Action::Delete {
                 let available = host.available(&target, &revision, &|| feedback.active())?;
                 return if available.delete.as_deref() == Some(&target) {
@@ -204,9 +217,12 @@ impl Dialog {
             }
             let (available, choices) =
                 host.action_choices(&target, &revision, &|| feedback.active())?;
-            Ok(Stage::Available(ActionList::new(
-                &target, available, choices,
-            )))
+            let mut list = ActionList::new(&target, available, choices);
+            match host.refactorings(&target, &revision, &|| feedback.active()) {
+                Ok(refactorings) => list.add_refactorings(refactorings),
+                Err(error) => list.add_refactorings(vec![format!("Unavailable: {error}")]),
+            }
+            Ok(Stage::Available(list))
         });
         if self.worker.is_some() {
             self.stage = Stage::LoadingActions;
@@ -299,6 +315,13 @@ impl Dialog {
         let reading_position = self.scroll;
         self.reset_scroll();
         self.stage = match result {
+            Ok(Stage::WorkspaceInputs(offer)) => {
+                self.input = Arguments::text_field();
+                self.input
+                    .values
+                    .resize(offer.arguments.len(), String::new());
+                Stage::WorkspaceInputs(offer)
+            }
             Ok(next) => next,
             Err(error) => {
                 match error
@@ -412,11 +435,13 @@ impl Browser {
             Action::AskAgent if self.agent.is_some() => {
                 Some(Dialog::new(DialogKind::Agent, request))
             }
-            Action::ShowActions | Action::Delete => self.actions.clone().map(|actions| {
-                let mut dialog = Dialog::new(DialogKind::Actions, request);
-                dialog.load_actions(actions, command);
-                dialog
-            }),
+            Action::ShowActions | Action::Delete | Action::SemanticRename => {
+                self.actions.clone().map(|actions| {
+                    let mut dialog = Dialog::new(DialogKind::Actions, request);
+                    dialog.load_actions(actions, command);
+                    dialog
+                })
+            }
             _ => None,
         }
     }

@@ -8,8 +8,10 @@ use std::path::{Component, Path, PathBuf};
 use std::str;
 use std::sync::{Arc, Mutex};
 
+mod language_server;
 mod session;
 mod view_tags;
+pub use language_server::{LanguageCommand, LanguageServer, bundled_rust_server};
 pub use session::FormatSession;
 use view_tags::ViewTag;
 pub use view_tags::ViewTags;
@@ -94,6 +96,8 @@ struct FormatManifest {
     namespace: Option<String>,
     version: String,
     component: String,
+    #[serde(rename = "language-server")]
+    language_server: Option<language_server::Declaration>,
     #[serde(default)]
     files: Vec<String>,
     #[serde(default, rename = "list-items")]
@@ -490,6 +494,7 @@ pub struct FormatPlugin {
     pub version: String,
     pub format_hash: String,
     pub default_files: Vec<String>,
+    pub language_server: Option<LanguageServer>,
     list_items: Vec<String>,
     tags: BTreeMap<String, FormatTagSettings>,
     pub default_prefixes: BTreeMap<String, Vec<String>>,
@@ -543,8 +548,15 @@ impl FormatPlugin {
                 verify_component(bytes, &manifest, &component_path, &path, cache)
             },
         )?;
+        let namespace = manifest.namespace.unwrap_or_else(|| manifest.name.clone());
+        let language_server = manifest
+            .language_server
+            .map(|server| server.resolve(&namespace))
+            .transpose()
+            .map_err(|error| invalid(&path, error))?;
         Ok(Self {
-            namespace: manifest.namespace.unwrap_or_else(|| manifest.name.clone()),
+            namespace,
+            language_server,
             name: manifest.name,
             revision_hash: structure::content_hash(verified.record.as_bytes()),
             version: manifest.version,
@@ -718,7 +730,11 @@ impl FormatPlugin {
                 tag.computed.insert(key, expression.clone());
             }
         }
-        if !self.tags.is_empty() {
+        if let Some(server) = &self.language_server {
+            server.apply_grants(&mut tags)?;
+        }
+        if !self.tags.is_empty() || self.language_server.is_some() {
+            LanguageServer::include_shared_tags(&mut tags).map_err(RuntimeError::Failure)?;
             TagDefinitions::default()
                 .resolve_formats(tags.clone(), Default::default())
                 .map_err(RuntimeError::Failure)?;

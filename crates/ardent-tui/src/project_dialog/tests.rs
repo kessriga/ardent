@@ -71,6 +71,27 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             })
         }
 
+        fn semantic_rename(
+            &mut self,
+            node: &str,
+            revision: &str,
+            active: &dyn Fn() -> bool,
+        ) -> io::Result<WorkspaceActionOffer> {
+            self.available(node, revision, active)?
+                .workspace
+                .pop()
+                .ok_or_else(|| io::Error::other("Missing rename offer"))
+        }
+
+        fn refactorings(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &dyn Fn() -> bool,
+        ) -> io::Result<Vec<String>> {
+            Ok(vec!["Extract function".into()])
+        }
+
         fn preview(
             &mut self,
             node: &str,
@@ -141,9 +162,39 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
     browser.actions = Some(host.clone());
     browser.enter(&load);
     for decision in [None, Some('n'), Some('y')] {
-        press(&mut browser, Char('A'));
-        finish(&mut browser);
-        press(&mut browser, Enter);
+        if decision.is_none() {
+            press(&mut browser, Char('A'));
+            finish(&mut browser);
+            // The server's contextual titles can be inspected without invoking them.
+            press(&mut browser, Down);
+            press(&mut browser, Char('l'));
+            press(&mut browser, Down);
+            press(&mut browser, Enter);
+            let Some(Stage::Available(list)) = browser.dialog.as_ref().map(|dialog| &dialog.stage)
+            else {
+                return Err(io::Error::other("inspecting a refactoring ran an action"));
+            };
+            assert!(list.selected_invocation().is_none());
+            assert!(
+                snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains("Extract function")
+            );
+            press(&mut browser, Esc);
+            press(&mut browser, Char('A'));
+            finish(&mut browser);
+            press(&mut browser, Enter);
+        } else {
+            press(&mut browser, Char('r'));
+            finish(&mut browser);
+            assert!(
+                snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains("new-name")
+            );
+        }
         for ch in "query".chars() {
             press(&mut browser, Char(ch));
         }

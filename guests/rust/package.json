@@ -1,4 +1,15 @@
 {
   "kind": "format",
-  "namespace": "rust"
+  "namespace": "rust",
+  "language-server": {
+    "language": "rust",
+    "executable": "rust-analyzer",
+    "commands": {
+      "rename": {
+        "prototype": "lsp.rename",
+        "granted-by": ["fn"],
+        "parent-types": ["impl", "inherent-impl", "trait-impl", "trait"]
+      }
+    }
+  }
 }

@@ -258,7 +258,7 @@ impl Page {
         root: usize,
         folds: &Folds,
     ) -> Option<Inspection> {
-        if source.is_none() && self.document.is_tag_catalog() {
+        if source.is_none() && self.document.is_declaration_catalog() {
             let definitions = &self.document.tag_definitions;
             let (id, subject, fields) = match self.catalog_entry()? {
                 CatalogEntry::Tag(id) => (id, InspectionSubject::Tag(id.into()), Vec::new()),
@@ -373,7 +373,7 @@ impl Page {
 
     pub(super) fn show_properties(&mut self) {
         if self.cursor.is_none() {
-            if self.document.is_tag_catalog() && self.catalog_entry().is_none() {
+            if self.document.is_declaration_catalog() && self.catalog_entry().is_none() {
                 return;
             }
             self.inspected_actions.retry_failures();
@@ -381,7 +381,7 @@ impl Page {
                 list: PropertyList::Modal,
                 ..PropertyCursor::default()
             });
-            if self.document.is_tag_catalog() {
+            if self.document.is_declaration_catalog() {
                 self.open_inspection(InspectionKind::Tag);
             }
             return;

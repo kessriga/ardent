@@ -12,6 +12,7 @@ browser:
     explorer:
       show_tags: T
       show_settings: S
+      show_commands: C
       previous: k
       next: j
       left: []
@@ -26,6 +27,7 @@ browser:
     outline:
       show_tags: T
       show_settings: S
+      show_commands: C
       assign_tag: t
       previous: [k, Up]
       next: [j, Down]
@@ -47,6 +49,7 @@ browser:
       create_child: o
       delete: d
       show_actions: A
+      semantic_rename: r
       ask_agent: G
       compose_agent: ":"
       minimize_neighbor: m

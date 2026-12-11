@@ -5,6 +5,8 @@ mod common;
 mod pty;
 #[path = "common/release.rs"]
 mod release;
+#[path = "browse/rust_lsp.rs"]
+mod rust_lsp;
 #[path = "common/terminal_screen.rs"]
 mod terminal_screen;
 

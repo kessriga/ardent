@@ -228,6 +228,16 @@ impl ActionList {
         }
     }
 
+    pub(super) fn add_refactorings(&mut self, titles: Vec<String>) {
+        if titles.is_empty() {
+            return;
+        }
+        self.entries
+            .push(Entry::branch(0, "Refactorings".into(), None));
+        self.entries
+            .extend(titles.into_iter().map(|title| Entry::detail(1, title)));
+    }
+
     fn push_choice(entries: &mut Vec<Entry>, target: &str, choice: &ActionChoice, label: &str) {
         let declaration = &choice.declaration;
         let key = &declaration.target;

@@ -21,6 +21,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
     let groups: &[(&[_], &str)] = match (context, browser.screen()) {
         (Context::Outline, Some(Screen::Unavailable { .. })) => &[(&[PageUp, PageDown], "page")],
         (Context::Outline, Some(Screen::Outline(open))) if open.tag_input.is_some() => return body,
+        (Context::Outline, _) if browser.open_path() == Some(crate::COMMAND_CATALOG) => &[
+            (&[Next, Previous], "move"),
+            (&[Fold, Unfold], "fold"),
+            (&[ShowProperties], "properties"),
+            (&[BrowseCommands], "return"),
+        ],
         (Context::Outline, Some(Screen::Outline(open))) if open.document.is_tag_catalog() => &[
             (&[Next, Previous], "move"),
             (&[Fold, Unfold], "fold"),
@@ -46,6 +52,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
             (&[CreateChild], "child"),
             (&[Delete], "delete"),
             (&[MoveSiblingDown, MoveSiblingUp], "reorder"),
+            (&[BrowseCommands], "commands"),
+            (&[SemanticRename], "rename"),
         ],
         (Context::Source, _) => &[
             (&[Left, Next, Previous, Right], "move"),
@@ -79,6 +87,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
         [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
+        [BrowseCommands | SemanticRename] if browser.actions.is_none() => None,
         [BrowseSettings] if browser.open_settings.is_none() => None,
         [BrowseTags | AssignTag] if browser.tag_host.is_none() => None,
         [Edit | Delete] if matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() && open.catalog_tag().and_then(|id| open.document.tag_definitions.tag_source(id)) != Some(TagSource::Project)) => None,
@@ -87,14 +96,17 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [AskAgent | ComposeAgent] if browser.agent.is_none() => None,
         _ => browser.keymap.hint(context, actions, label),
     });
-    let close: &[&str] =
-        if context == Context::Properties || browser.open_path() == Some(crate::TAG_CATALOG) {
-            &["q/Esc close"]
-        } else if browser.is_single_file() {
-            &["Esc close file", "q quit"]
-        } else {
-            &["q quit"]
-        };
+    let close: &[&str] = if context == Context::Properties
+        || matches!(
+            browser.open_path(),
+            Some(crate::TAG_CATALOG | crate::COMMAND_CATALOG)
+        ) {
+        &["q/Esc close"]
+    } else if browser.is_single_file() {
+        &["Esc close file", "q quit"]
+    } else {
+        &["q quit"]
+    };
     footer(
         frame,
         body,

@@ -37,6 +37,9 @@ pub struct Config<Selector = String> {
     /// The enabled view plugins by name.
     #[serde(default)]
     pub views: BTreeMap<String, ViewConfig>,
+    /// An entry in User Settings opts a format into language server support.
+    #[serde(default, rename = "language-servers")]
+    pub language_servers: BTreeMap<String, LanguageServerSettings>,
     /// Project declarations for custom tags attached to nodes.
     #[serde(default, rename = "tag-definitions")]
     pub tag_definitions: TagDefinitions,
@@ -99,6 +102,13 @@ pub struct FormatConfig {
 #[serde(deny_unknown_fields)]
 pub struct ViewConfig {}
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageServerSettings {
+    /// Omit this to use the default from the trusted package.
+    pub executable: Option<String>,
+}
+
 /// The user configuration can also contain personal browser controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfigScope {
@@ -157,6 +167,7 @@ impl Config {
 
     /// Fill absent project settings for the formats the project enables.
     pub fn inherit(&mut self, user: Self) {
+        self.language_servers = user.language_servers;
         self.exclude = self.exclude.take().or(user.exclude);
         self.compilation_cache = self.compilation_cache.or(user.compilation_cache);
         self.theme = self.theme.take().or(user.theme);
@@ -220,6 +231,7 @@ impl ConfigScope {
             tag_definitions,
             exclude,
             compilation_cache,
+            language_servers,
             ..
         } = Config::<IgnoredAny>::read(text, self, namespace)?;
         Ok(Config {
@@ -230,6 +242,7 @@ impl ConfigScope {
             tag_definitions,
             exclude,
             compilation_cache,
+            language_servers,
             theme: None,
             has_browser_preferences: false,
             tag_extensions: BTreeMap::new(),
@@ -248,6 +261,9 @@ impl<Selector: DeserializeOwned> Config<Selector> {
             ConfigScope::Project => yaml::read_project_record(text),
         }
         .map_err(ConfigError::Read)?;
+        if scope == ConfigScope::Project {
+            config.language_servers.clear();
+        }
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
         }
@@ -308,6 +324,28 @@ pub fn check_plugin_name(name: &str) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_user_can_select_a_language_server() -> Result<(), ConfigError> {
+        let text = "schema: 1\nlanguage-servers: {rust: {executable: /personal/server}}";
+        assert!(
+            ConfigScope::Project
+                .parse(text)?
+                .language_servers
+                .is_empty()
+        );
+        let mut project = ConfigScope::Project.browse_settings(text)?;
+        project.inherit(ConfigScope::User.browse_settings("schema: 1")?);
+        assert!(project.language_servers.is_empty());
+        project.inherit(ConfigScope::User.browse_settings(text)?);
+        assert_eq!(
+            project.language_servers["rust"].executable.as_deref(),
+            Some("/personal/server")
+        );
+        let default = ConfigScope::User.parse("schema: 1\nlanguage-servers: {rust: {}}")?;
+        assert!(default.language_servers["rust"].executable.is_none());
+        Ok(())
+    }
 
     #[test]
     fn rejects_the_removed_top_level_computed_key_in_both_scopes() {

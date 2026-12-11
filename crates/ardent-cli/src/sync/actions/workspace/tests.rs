@@ -10,7 +10,7 @@ struct RenameResolver;
 
 pub(crate) fn rename_registration(provider: Arc<RenameProvider>) -> WorkspaceRegistration {
     WorkspaceRegistration {
-        id: "rust.rename".into(),
+        id: "fixture.rename".into(),
         resolver: Arc::new(RenameResolver),
         provider,
     }
@@ -74,7 +74,7 @@ impl WorkspaceProvider for RenameProvider {
         "Renamed declaration"
     }
 
-    fn supports(&self, node: &Node) -> bool {
+    fn supports(&self, node: &Node, _active: &dyn Fn() -> bool) -> bool {
         !self.withdrawn.load(Ordering::Relaxed)
             && node.type_tag == "rust.fn"
             && node.path.ends_with("#impl Engine/fn reset")

@@ -126,6 +126,7 @@ pub(crate) enum TagEditLock {
 /// The project and the format instances shared by its sync, preview and action workers.
 #[derive(Clone)]
 pub(crate) struct Project {
+    pub(crate) language_servers: actions::lsp::Connections,
     pub(crate) workspace: actions::WorkspaceActions,
     pub(crate) root: PathBuf,
     formats: Arc<FormatSession>,
@@ -139,6 +140,7 @@ impl Project {
     pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            language_servers: Default::default(),
             workspace: Default::default(),
             formats: Arc::default(),
             browse_conflicts: Arc::default(),

@@ -58,7 +58,10 @@ impl Selection {
         Ok(vec![replacement])
     }
 
-    pub(super) fn workspace_offers(&self) -> io::Result<Vec<WorkspaceActionOffer>> {
+    pub(super) fn workspace_offers(
+        &self,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<WorkspaceActionOffer>> {
         let Some(node) = self.index.map(|index| &self.outline.nodes[index]) else {
             return Ok(Vec::new());
         };
@@ -77,11 +80,12 @@ impl Selection {
             else {
                 continue;
             };
-            let enabled = action.provider.supports(node)
+            let enabled = action.provider.supports(node, active)
                 && self
                     .disabled_actions
                     .get(&node.path)
                     .is_none_or(|keys| !keys.contains(&action.id));
+            workspace::check_active(active)?;
             let id = ActionId::try_from(action.id.clone()).map_err(io::Error::other)?;
             if !matches!(id, ActionId::Workspace(_)) {
                 return Err(io::Error::other(format!("Reserved plugin action ID {id}")));
@@ -119,7 +123,7 @@ impl Selection {
         staged: &BTreeMap<String, StagedSource>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<WorkspaceReview> {
-        let offers = self.workspace_offers()?;
+        let offers = self.workspace_offers(active)?;
         let values = WorkspaceActionOffer::authorize(&offers, id, path, arguments)?;
         let offer = offers
             .into_iter()
@@ -189,7 +193,7 @@ impl Selection {
         tag_revisions: &mut TagRevisions,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let offers = self.workspace_offers()?;
+        let offers = self.workspace_offers(active)?;
         WorkspaceActionOffer::authorize(&offers, &request.id, &request.target, &request.arguments)?;
         if !offers.contains(&request.offer) {
             return Err(stale());
@@ -311,7 +315,7 @@ impl WorkspaceRequest {
             None,
         )?;
         if action_revision(&current.plugin, "") != self.format_revision
-            || !current.workspace_offers()?.contains(&self.offer)
+            || !current.workspace_offers(active)?.contains(&self.offer)
         {
             return Err(io::Error::other(format!(
                 "The reviewed {} grant on {} changed.",
@@ -357,7 +361,7 @@ impl WorkspaceReview {
             return Err(stale());
         }
         let action = selection.registration(&request.id)?;
-        if !selection.workspace_offers()?.contains(&request.offer) {
+        if !selection.workspace_offers(active)?.contains(&request.offer) {
             return Err(io::Error::other(format!(
                 "The reviewed {} grant on {} changed. Preview the action again.",
                 request.id, request.target

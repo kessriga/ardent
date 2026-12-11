@@ -54,7 +54,7 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
         }
         for id in tags.keys() {
             let tag = definitions.inspect_tag(id).ok_or("missing tag")?;
-            let is_node = id != "rust.vis-item";
+            let is_node = !matches!(id.as_str(), "rust.vis-item" | "rust.rename" | "lsp.rename");
             assert_eq!(
                 tag.type_tag.as_deref(),
                 Some(if is_node { "system.node" } else { "system.tag" }),
@@ -94,6 +94,11 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
                             .iter()
                             .map(|p| ("set-property", p.as_str(), owner.as_str())),
                     );
+                    expected.extend(
+                        tag.workspace_actions
+                            .iter()
+                            .map(|action| ("workspace", action.as_str(), owner.as_str())),
+                    );
                 }
             }
             let mut actual = BTreeSet::new();
@@ -103,6 +108,7 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
                     ActionVerb::MoveNode => "move-node",
                     ActionVerb::DeleteNode => "delete-node",
                     ActionVerb::SetProperty => "set-property",
+                    ActionVerb::Workspace => "workspace",
                     _ => continue,
                 };
                 for owner in &action.granted_by {

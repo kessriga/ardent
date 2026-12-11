@@ -130,6 +130,36 @@ The project chooses which formats run. For each enabled format, project settings
 project list replaces the whole user list. Prefixes merge by prefix name. To inherit user excludes, omit `exclude` from
 the project file. The `exclude: []` written by init explicitly clears the list.
 
+### Rename a Rust method and its callers
+
+Install `rust-analyzer` on your executable search path, enable the Rust format in the project, and add this entry to
+**User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`):
+
+```yaml
+schema: 1
+language-servers:
+  rust: {}
+```
+
+To select another compatible server, set `executable` under `rust` to its absolute path. Remove the `rust` entry to
+disable the connection. Project packages can declare commands. User Settings controls which executable Ardent starts.
+
+Press `C` in the explorer or outline, expand `rust`, select Rename and press `p` to inspect its inherited `lsp.rename`
+declaration. The Commands outline works offline. Esc closes the inspector, and Esc in Commands returns to your previous
+selection.
+
+In a Cargo project, select a method such as `Engine::reset` in its source outline and press `r`. Enter `restart` and
+review the replacements by file before approving. The preview includes calls resolved to that method, even in a
+different file. A call to `Timer::reset` keeps its name. Cancel to leave the files untouched. A change to a reviewed
+file requires a fresh preview. Editing the name property still changes only the declaration. Press `A` to inspect other
+refactorings offered for the current range.
+
+The `rust_lsp_rename_across_files` browser test exercises this flow with an installed `rust-analyzer`. Run
+`cargo test -p ardent-cli --test browse rust_lsp_rename_across_files -- --nocapture` to see whether it ran or skipped
+for a missing executable. The protocol tests use a local test server and work without `rust-analyzer`.
+
+### Compilation caches
+
 Compilation uses a shared per-user cache by default. Set `compilation_cache: project` in either config for a separate
 cache per project, or `compilation_cache: user` to share it. Both live under `$XDG_CACHE_HOME/ardent/compiled/` (default
 `~/.cache/ardent/compiled/`). Clear `shared/` to discard the shared compiled code or `projects/<project-id>/` to discard
@@ -703,6 +733,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `A` | Browse the source actions available on this node. |
+| Explorer or outline | `C` | Inspect LSP commands grouped by plugin. |
+| Source outline | `r` | Preview a semantic rename on a granted identifier. |
 | Outline node | `:` | Type a question about this node in the bottom message bar. |
 | Outline node | `G` | Open or resume the Ask agent modal. |
 | Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |

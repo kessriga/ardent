@@ -17,6 +17,8 @@ use ardent_core::theme::Theme;
 use crossterm::event::KeyCode;
 
 mod body;
+mod commands;
+pub use commands::{COMMAND_CATALOG, CommandEntry};
 mod create;
 mod editor;
 mod explorer;
@@ -457,7 +459,7 @@ struct Browser {
     explorer: Explorer,
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
-    before_catalog: Option<OpenFile>,
+    before_catalog: Option<(Focus, Option<OpenFile>)>,
     pending_catalog: Option<tag_outline::PendingCatalog>,
     focus: Focus,
     last_right: Focus,
@@ -637,7 +639,7 @@ impl Browser {
             return;
         }
         if let Some(file) = self.opened.take() {
-            if file.path == TAG_CATALOG {
+            if matches!(file.path.as_str(), TAG_CATALOG | COMMAND_CATALOG) {
                 self.reload(file, None, load);
                 return;
             }

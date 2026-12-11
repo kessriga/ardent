@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-10 18:25'
+updated_date: '2026-12-11 04:01'
 labels: []
 milestone: m-4
 dependencies:
@@ -45,33 +45,33 @@ outline. Like Settings, it groups entries by plugin and lets the reader inspect 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The Rust package declares rust-analyzer as its default and accepts a compatible server override.
-- [ ] #2 Rust outlines and structural actions work when LSP is disabled or the server is unavailable.
-- [ ] #3 The host negotiates server capabilities. The scanner keeps its sandbox. Core has no Rust refactoring catalog.
-- [ ] #4 The outline and agent can request rename on the selected identifier with the same grant and typed arguments.
-- [ ] #5 A two-file rename updates resolved calls and preserves calls to another method with the same name.
+- [x] #1 The Rust package declares rust-analyzer as its default and accepts a compatible server override.
+- [x] #2 Rust outlines and structural actions work when LSP is disabled or the server is unavailable.
+- [x] #3 The host negotiates server capabilities. The scanner keeps its sandbox. Core has no Rust refactoring catalog.
+- [x] #4 The outline and agent can request rename on the selected identifier with the same grant and typed arguments.
+- [x] #5 A two-file rename updates resolved calls and preserves calls to another method with the same name.
 
-- [ ] #6 A stale or unauthorized edit rejects the whole rename. The host applies the approved preview and syncs.
-- [ ] #7 Interactive discovery lists the refactorings the server offers for the selected range.
-- [ ] #8 Grants and saved commands use stable action IDs and argument contracts. Display titles confer no permission.
-- [ ] #9 One grant on the declaration covers reviewed edits to resolved callers in writable project files.
-- [ ] #10 Plugin LSP commands inherit their properties and tags from command declarations in the `lsp` namespace.
-- [ ] #11 Rust rename has a stable ID and inherits its identifier target and required new-name argument.
-- [ ] #12 From the explorer or outline, `C` opens Commands grouped by plugin. Esc restores the original selection.
-- [ ] #13 On Rust → Rename, `p` shows resolved properties, inherited tags and their declaring owners.
-- [ ] #14 The Commands outline lists declared LSP commands offline and explains why they are unavailable.
-- [ ] #15 Only User Settings can override the default server executable. A project cannot enable a server on its own.
-- [ ] #16 If the project write policy excludes any proposed edit, Ardent names the path and rejects the whole rename.
-- [ ] #17 The `C` catalog supports inspection only. Browsing or selecting a command never runs it.
-- [ ] #18 On an eligible source outline node, `r` asks for the new name and opens the rename preview for approval.
+- [x] #6 A stale or unauthorized edit rejects the whole rename. The host applies the approved preview and syncs.
+- [x] #7 Interactive discovery lists the refactorings the server offers for the selected range.
+- [x] #8 Grants and saved commands use stable action IDs and argument contracts. Display titles confer no permission.
+- [x] #9 One grant on the declaration covers reviewed edits to resolved callers in writable project files.
+- [x] #10 Plugin LSP commands inherit their properties and tags from command declarations in the `lsp` namespace.
+- [x] #11 Rust rename has a stable ID and inherits its identifier target and required new-name argument.
+- [x] #12 From the explorer or outline, `C` opens Commands grouped by plugin. Esc restores the original selection.
+- [x] #13 On Rust → Rename, `p` shows resolved properties, inherited tags and their declaring owners.
+- [x] #14 The Commands outline lists declared LSP commands offline and explains why they are unavailable.
+- [x] #15 Only User Settings can override the default server executable. A project cannot enable a server on its own.
+- [x] #16 If the project write policy excludes any proposed edit, Ardent names the path and rejects the whole rename.
+- [x] #17 The `C` catalog supports inspection only. Browsing or selecting a command never runs it.
+- [x] #18 On an eligible source outline node, `r` asks for the new name and opens the rename preview for approval.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 README and specs match the new behavior
+- [x] #1 README and specs match the new behavior
 - [ ] #2 OpenSpec change archived in the same PR when the task has one
 - [ ] #3 Record the maintainer’s passing just check after the last code fix. For planning alone, run the docs checks.
-- [ ] #4 Changed Markdown is formatted with rumdl.
+- [x] #4 Changed Markdown is formatted with rumdl.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -81,3 +81,19 @@ Use the OpenSpec change for the implementation sequence. After TASK-39 supplies 
 declarations and user opt-in, connect the language server, route rename through shared review, then add the browser
 controls and verify the two-file rename.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Rebased on the merged TASK-39. The terminal test with rust-analyzer 1.96.0 canceled a preview, changed the caller file
+externally and approved a fresh two-file rename. Only Engine::reset and its resolved call changed. Separate browser
+tests inspected inherited plugin properties offline and verified that only the User Settings executable starts.
+
+The real-server test also excluded calls.rs, then changed it between preview and approval. Ardent identified the
+affected path and preserved both files on each rejection. Protocol tests cover range-specific read-only discovery,
+negotiated character encoding, document versions and unsupported file operations. Native guest tests and both Wasmtime
+packaging tests passed.
+
+The final just check-fast passed after the cancellation and Tags navigation fixes. Strict OpenSpec validation passed all
+17 items. The full just check and OpenSpec archive are pending finalization.
+<!-- SECTION:NOTES:END -->

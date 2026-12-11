@@ -157,6 +157,27 @@ pub struct Created {
 
 /// Actions available for the source revision displayed by an interactive caller.
 pub trait SourceActions {
+    fn semantic_rename(
+        &mut self,
+        _node: &str,
+        _revision: &str,
+        _active: &dyn Fn() -> bool,
+    ) -> io::Result<WorkspaceActionOffer> {
+        Err(io::Error::other(
+            "Semantic rename is unavailable on this node",
+        ))
+    }
+
+    /// Server refactorings for this selection, for display in the picker.
+    fn refactorings(
+        &mut self,
+        _node: &str,
+        _revision: &str,
+        _active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     fn project_tags(&self) -> Option<Box<dyn TagHost + Send>> {
         None
     }

@@ -12,6 +12,84 @@ use ardent_core::tags::TagReference;
 use ardent_core::yaml;
 
 #[test]
+fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
+-> Result<(), Box<dyn Error>> {
+    use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
+    use ardent_format::bundled_rust_server;
+
+    let mut rust = common::plugin("rust")?;
+    let server = rust
+        .language_server
+        .as_ref()
+        .ok_or("missing language server")?;
+    assert_eq!(bundled_rust_server().as_deref(), Some("rust-analyzer"));
+    assert_eq!(server.executable, "rust-analyzer");
+    let [rename] = server.commands.as_slice() else {
+        return Err("expected one Rust command".into());
+    };
+    assert_eq!(rename.id, "rust.rename");
+    assert_eq!(rename.prototype, "lsp.rename");
+    assert_eq!(rename.target, "identifier");
+    assert_eq!(rename.owner_types, ["rust.fn"]);
+    assert_eq!(
+        rename.parent_types,
+        [
+            "rust.impl",
+            "rust.inherent-impl",
+            "rust.trait",
+            "rust.trait-impl"
+        ]
+    );
+    let [argument] = rename.parameters.as_slice() else {
+        return Err("expected one argument".into());
+    };
+    assert_eq!(argument.name, "new-name");
+    assert!(argument.required);
+    assert_eq!(argument.value_type, ValueType::String);
+    let mut catalog = TagDefinitions::default();
+    catalog.resolve_formats(rust.tag_definitions()?, Default::default())?;
+    let tag = catalog
+        .inspect_tag("rust.rename")
+        .ok_or("missing Rust command tag")?;
+    assert!(tag.properties.contains(&"lsp.rename.new-name".into()));
+    assert_eq!(tag.tags, ["lsp.rename"]);
+    assert_eq!(
+        catalog
+            .tag_property_value("rust.rename", "lsp.rename.target")
+            .as_deref(),
+        Some("identifier")
+    );
+    assert!(
+        catalog
+            .tag_property_value("rust.rename", "lsp.rename.parent-types")
+            .is_some_and(|parents| parents.contains("rust.trait-impl"))
+    );
+    assert!(
+        catalog
+            .action_declarations("rust.fn", &[])?
+            .iter()
+            .any(|grant| grant.verb == ActionVerb::Workspace
+                && grant.target == "rust.rename"
+                && grant.granted_by == ["rust.fn"])
+    );
+
+    let source = b"impl A {\n/// reset here\n#[doc(alias = \"reset\")]\npub fn reset(&self) {}\n}";
+    let outline = rust.outline("a.rs", source)?;
+    let index = outline
+        .nodes
+        .iter()
+        .position(|node| node.path == "a.rs#impl A/fn reset")
+        .ok_or("missing method")?;
+    let edit = rust
+        .property_edits(source, index)?
+        .into_iter()
+        .find(|edit| edit.key() == "system.root.name")
+        .ok_or("missing name range")?;
+    assert_eq!(&source[edit.range.start..], b"reset(&self) {}\n}");
+    Ok(())
+}
+
+#[test]
 fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
     let mut rust = common::plugin("rust")?;
     let source = b"impl A {}\nimpl A {}\nimpl Default for A {}\n";

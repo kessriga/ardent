@@ -45,7 +45,7 @@ pub(crate) trait WorkspaceResolver: Send + Sync {
 pub(crate) trait WorkspaceProvider: Send + Sync {
     fn parameters(&self) -> Vec<ActionParameter>;
     fn result(&self) -> &str;
-    fn supports(&self, node: &Node) -> bool;
+    fn supports(&self, node: &Node, active: &dyn Fn() -> bool) -> bool;
     fn supports_projection(&self) -> bool {
         false
     }

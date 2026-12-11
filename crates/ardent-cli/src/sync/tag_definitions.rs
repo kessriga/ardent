@@ -8,7 +8,7 @@ use ardent_core::{
     structure::Structure,
     tags::{FormatTag, TagDefinitions, TagReference},
 };
-use ardent_format::{FormatPlugin, ViewPlugin};
+use ardent_format::{FormatPlugin, LanguageServer, ViewPlugin};
 
 mod cache;
 
@@ -110,7 +110,7 @@ impl ViewDeclarations {
     ) -> Result<(), String> {
         for (id, tag) in formats.iter_mut() {
             self.check(id, package)?;
-            tag.format_plugin = Some(package.to_owned());
+            tag.format_plugin.get_or_insert_with(|| package.to_owned());
         }
         self.apply(formats)?;
         formats.extend(self.tags);
@@ -172,7 +172,7 @@ pub(super) fn resolve(
             views.check(id, "utils")?;
         }
     }
-    deferred.retain(|id| !TagDefinitions::is_list_tag(id));
+    deferred.retain(|id| !TagDefinitions::is_list_tag(id) && !LanguageServer::is_shared_tag(id));
     for (index, plugin) in packages.formats.iter_mut().enumerate() {
         let mut missing: BTreeSet<_> = required
             .iter()
@@ -184,7 +184,9 @@ pub(super) fn resolve(
             })
             .collect();
         let shared = views.namespaces.contains(&plugin.namespace);
-        if missing.is_empty() && !catalog && !shared {
+        let needs_lsp =
+            plugin.language_server.is_some() && required.iter().any(|id| id.starts_with("lsp."));
+        if missing.is_empty() && !catalog && !shared && !needs_lsp {
             continue;
         }
         let declarations = match sources {
@@ -198,6 +200,10 @@ pub(super) fn resolve(
                 continue;
             }
         };
+        // All semantic packages refer to the same bundled protocol declarations.
+        if plugin.language_server.is_some() {
+            declarations.retain(|id, _| !LanguageServer::is_shared_tag(id));
+        }
         deferred.retain(|id| !missing.contains(id));
         // Scanner-only packages declare their implicit kinds through their outlines.
         let collect_kinds = (catalog || shared) && declarations.len() == 1;
@@ -270,6 +276,7 @@ pub(super) fn resolve(
     }
     views.apply(&mut schemas)?;
     schemas.extend(views.tags);
+    LanguageServer::include_shared_tags(&mut schemas)?;
     definitions.resolve_formats(schemas, deferred.into_iter().map(str::to_owned).collect())
 }
 
@@ -285,7 +292,7 @@ pub(crate) fn extend_document(
     // Resolved types already include mixins from enabled views.
     formats.retain(|id, _| !definitions.contains_tag(id));
     for tag in formats.values_mut() {
-        tag.format_plugin = Some(package.to_owned());
+        tag.format_plugin.get_or_insert_with(|| package.to_owned());
     }
     TagDefinitions::include_list_tags(&mut formats)?;
     definitions.extend_format_metadata(formats);

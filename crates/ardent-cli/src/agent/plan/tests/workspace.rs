@@ -17,7 +17,7 @@ fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
     let (dir, mut project) = rust_project(SOURCE)?;
     fs::write(
         dir.path().join(".ardent/config.yaml"),
-        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, rust.rename]]}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, fixture.rename]]}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n",
     )?;
     let provider = Arc::new(RenameProvider::default());
     project
@@ -30,7 +30,7 @@ fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
 
 fn rename_request(args: &[String]) -> PreviewRequest {
     PreviewRequest {
-        verb: ActionId::Workspace("rust.rename".into()),
+        verb: ActionId::Workspace("fixture.rename".into()),
         arguments: args.to_vec(),
         initialization: Vec::new(),
         scope: None,
@@ -38,7 +38,7 @@ fn rename_request(args: &[String]) -> PreviewRequest {
 }
 
 fn rename() -> Value {
-    json!({"reason":"Rename the method and its callers","verb":"rust.rename",
+    json!({"reason":"Rename the method and its callers","verb":"fixture.rename",
         "target":{"node_path":TARGET},"arguments":["restart"]})
 }
 
@@ -188,7 +188,7 @@ fn sync_rejects_an_edited_recovery_record_before_writing() -> io::Result<()> {
     let (dir, project, provider) = interrupted_project("a.rs")?;
     let receipt = dir.path().join(RECEIPT);
     let approved = fs::read_to_string(&receipt)?;
-    let changed = approved.replacen("rust.rename", "rust.other", 1);
+    let changed = approved.replacen("fixture.rename", "rust.other", 1);
     assert_ne!(changed, approved);
     fs::write(&receipt, &changed)?;
     let error = run_sync(&project)
@@ -262,7 +262,7 @@ fn owner_can_revoke_approval_after_the_local_record_is_lost() -> io::Result<()> 
 fn stale_tag_assignment_preserves_independent_actions() -> io::Result<()> {
     let (dir, project, _) = project()?;
     let root = dir.path().join(".ardent");
-    let config = "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, rust.rename]]}\n";
+    let config = "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, fixture.rename]]}\n";
     fs::write(root.join("config.yaml"), config)?;
     let baseline = project.agent_action_choices(TARGET, &|| true)?.0;
     assert!(!baseline.set_property.is_empty());
@@ -381,7 +381,7 @@ fn outline_and_agent_review_the_same_concrete_replacements() -> io::Result<()> {
     let offer = available
         .workspace
         .iter()
-        .find(|o| o.id.as_str() == "rust.rename")
+        .find(|o| o.id.as_str() == "fixture.rename")
         .expect("outline offer");
     let (agent_available, choices) = project.agent_action_choices(TARGET, &|| true)?;
     assert!(agent_available.workspace.contains(offer));
@@ -474,7 +474,7 @@ fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -
         node: TARGET.into(),
         plugin: String::new(),
         entry: String::new(),
-        field: "rust.rename".into(),
+        field: "fixture.rename".into(),
         row_name: "enabled".into(),
         original: "true".into(),
     };
@@ -636,7 +636,7 @@ fn withdrawing_a_later_rename_rejects_the_plan_before_its_first_write() -> io::R
     let error = plan
         .execute(&project, revisions, &|| true, &|_, _| {})
         .expect_err("the reviewed offer was withdrawn");
-    assert!(error.to_string().contains("rust.rename"), "{error}");
+    assert!(error.to_string().contains("fixture.rename"), "{error}");
     assert_eq!(fs::read_to_string(caller)?, "fn caller() {}\n");
     assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
     assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
@@ -709,7 +709,7 @@ fn check_projected_reference(suffix: &str) -> io::Result<()> {
     let (dir, project, _) = project()?;
     fs::write(
         dir.path().join(".ardent/config.yaml"),
-        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, rust.rename]]}\n  eligible: {}\n  annotated: {children: [note]}\n  review:\n    properties:\n      source: {value-type: reference, required: true, target-tag: eligible}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n  rust.field: {tags: [review]}\n",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, fixture.rename]]}\n  eligible: {}\n  annotated: {children: [note]}\n  review:\n    properties:\n      source: {value-type: reference, required: true, target-tag: eligible}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n  rust.field: {tags: [review]}\n",
     )?;
     let fields = b"struct State {}\n";
     fs::write(dir.path().join("b.rs"), fields)?;

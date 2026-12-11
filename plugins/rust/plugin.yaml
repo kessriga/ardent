@@ -4,5 +4,13 @@ version: "0.1.0"
 kind: format
 component: format.wasm
 namespace: "rust"
+language-server:
+  "language": "rust"
+  "executable": "rust-analyzer"
+  "commands":
+    "rename":
+      "prototype": "lsp.rename"
+      "granted-by": ["fn"]
+      "parent-types": ["impl", "inherent-impl", "trait-impl", "trait"]
 files:
   - "*.rs"

@@ -583,6 +583,49 @@ fn pending_catalog_can_close_and_inline_assignment_replays_typed_input() {
 }
 
 #[test]
+fn commands_can_replace_loading_tags_and_navigate_immediately() {
+    let (mut browser, _) = browser();
+    let delayed_tags = |path: &str| match path {
+        TAG_CATALOG => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        crate::COMMAND_CATALOG => Ok(Document::command_catalog(
+            catalog().definitions,
+            vec![crate::CommandEntry {
+                plugin: "test".into(),
+                id: "issue".into(),
+                title: "Test command".into(),
+                unavailable: None,
+            }],
+        )),
+        _ => load(path),
+    };
+    for c in "TjCjljp".chars() {
+        browser.key(Char(c), 25, false, &delayed_tags);
+    }
+    assert_eq!(browser.open_path(), Some(crate::COMMAND_CATALOG));
+    assert!(view(&browser).contains("#issue properties"));
+    assert!(
+        browser
+            .apply(crate::BrowserUpdate::TagCatalogReady, &load)
+            .is_empty()
+    );
+    assert!(view(&browser).contains("#issue properties"));
+    key(&mut browser, Esc);
+    key(&mut browser, Esc);
+    assert_eq!(browser.open_path(), Some("notes.md"));
+
+    // The same C is text while waiting for an inline tag assignment.
+    for c in "tC".chars() {
+        browser.key(Char(c), 25, false, &delayed_tags);
+    }
+    assert!(browser.reading_tag_choices());
+    let buffered = browser.apply(crate::BrowserUpdate::TagCatalogReady, &load);
+    assert_eq!(buffered.len(), 1);
+    assert_eq!(buffered[0].code, Char('C'));
+    key(&mut browser, buffered[0].code);
+    assert_eq!(browser.open_path(), Some("notes.md"));
+}
+
+#[test]
 fn buffered_assignment_cannot_retarget_a_replaced_node() {
     let (mut browser, writes) = browser();
     let pending = |_: &str| Err(io::Error::from(io::ErrorKind::WouldBlock));

@@ -141,6 +141,9 @@ pub struct FormatTag {
     pub edit_action: Option<NodeEditDeclaration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<CreateGrant>,
+    /// Stable workspace actions the format grants to nodes of this type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_actions: Vec<String>,
     pub show_when_empty: Option<bool>,
     pub empty_spelling: Option<String>,
     pub children: Vec<String>,
@@ -160,6 +163,9 @@ pub struct FormatTag {
     )]
     pub tags: Vec<TagReference>,
     pub properties: Members,
+    /// Inheritable values supplied by the format declaration.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, DeclarationValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub computed: TagExpressions,
     pub description: Option<String>,
@@ -208,12 +214,14 @@ impl Default for FormatTag {
             boolean_markers: BTreeMap::new(),
             edit_action: None,
             actions: Vec::new(),
+            workspace_actions: Vec::new(),
             show_when_empty: None,
             empty_spelling: None,
             children: Vec::new(),
             child_types: BTreeMap::new(),
             tags: Vec::new(),
             properties: Members::default(),
+            fields: BTreeMap::new(),
             computed: BTreeMap::new(),
             description: None,
         }
@@ -978,6 +986,14 @@ impl TagDefinitions {
         if self.package_namespaces.contains("system") {
             return Err("system is reserved for built-in tags".into());
         }
+        // A format can contribute commands that inherit from the shared protocol namespace.
+        if self
+            .referenced_format_tags()
+            .iter()
+            .any(|id| id.starts_with("lsp."))
+        {
+            self.package_namespaces.insert("lsp".into());
+        }
         if self.is_empty() {
             return Ok(());
         }
@@ -1118,6 +1134,9 @@ impl TagDefinitions {
         } else if let Some(tag) = self.formats.get(owner) {
             for grant in &tag.actions {
                 visit(ActionVerb::CreateNode, grant.child_type());
+            }
+            for id in &tag.workspace_actions {
+                visit(ActionVerb::Workspace, id);
             }
             for property in &tag.set_properties {
                 visit(ActionVerb::SetProperty, property);
