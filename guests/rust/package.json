@@ -15,7 +15,7 @@
     ],
     "commands": {
       "rename": {
-        "prototype": "lsp.rename",
+        "type": "lsp.rename",
         "granted-by": ["const", "enum", "field", "fn", "generic", "macro", "mod", "parameter", "static", "struct", "trait", "type", "union", "variant"]
       }
     }
