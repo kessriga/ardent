@@ -140,6 +140,14 @@ impl PublicationInputs {
         Self { expected }
     }
 
+    pub(super) fn has_original_sources(&self, edit: &PreparedWorkspaceEdit) -> bool {
+        self.expected.files == edit.revisions.files
+    }
+
+    pub(super) fn verify_snapshot(&self, snapshot: &WorkspaceSnapshot) -> io::Result<()> {
+        verify_revisions(&self.expected, &snapshot.revisions())
+    }
+
     pub(crate) fn verify(
         &self,
         project: &Project,
@@ -147,8 +155,7 @@ impl PublicationInputs {
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let snapshot = WorkspaceSnapshot::capture(project, resolver_revision, active)?;
-        let current = snapshot.revisions();
-        verify_revisions(&self.expected, &current)
+        self.verify_snapshot(&snapshot)
     }
 }
 

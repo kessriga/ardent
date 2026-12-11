@@ -215,7 +215,13 @@ fn run_with_lock(
         Run::Once => settings::Read::Full,
         Run::Browse { .. } | Run::Edit { .. } => settings::Read::Browse,
     };
-    let settings = || settings::load_snapshot(root, user_dir.as_deref(), parse);
+    let settings = || {
+        let result = settings::load_snapshot(root, user_dir.as_deref(), parse);
+        project
+            .language_servers
+            .reconcile(root, result.as_ref().ok().map(|(config, _)| config));
+        result
+    };
     let pattern_error = |source| SyncError::Pattern {
         path: ardent_dir.join(config::FILE_NAME),
         source,

@@ -1,20 +1,25 @@
 //! Adapt one plugin command to the host's independently resolved write scope and reviewed edit.
 mod executable;
+mod inputs;
 mod replies;
+mod scope;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::{thread, time::Duration};
 
-use ardent_core::actions::ActionParameter;
+use ardent_core::actions::{ActionParameter, WorkspaceActionOffer};
 use ardent_core::config::{self, ConfigScope};
 use ardent_core::outline::{self, Node};
 use ardent_core::structure;
+use ardent_core::tags::{ActionDeclaration, ActionVerb, TagDefinitions};
 use ardent_core::view::FieldValue;
-use ardent_format::FormatPlugin;
+use ardent_format::{FormatPlugin, LanguageCommand};
+use inputs::Inputs;
 use serde_json::{Value, json};
 
 use super::lsp_session::{self, Encoding, Session};
@@ -32,11 +37,82 @@ fn error(message: impl Into<String>) -> io::Error {
 #[derive(Clone, Default)]
 pub(crate) struct Connections(Arc<Mutex<BTreeMap<String, Documents>>>);
 
+impl Connections {
+    /// Retire sessions disabled by a settings reload, even while the browser is idle.
+    pub(crate) fn reconcile(&self, root: &Path, config: Option<&config::Config>) {
+        if let Ok(mut servers) = self.0.lock() {
+            servers.retain(|name, docs| {
+                config.is_some_and(|settings| {
+                    selected_executable(settings, name, root)
+                        .is_ok_and(|path| path == docs.executable)
+                })
+            });
+        }
+    }
+
+    fn lock(
+        &self,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<MutexGuard<'_, BTreeMap<String, Documents>>> {
+        loop {
+            if !active() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Language server request canceled",
+                ));
+            }
+            match self.0.try_lock() {
+                Ok(servers) => return Ok(servers),
+                Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(25)),
+                Err(TryLockError::Poisoned(_)) => {
+                    return Err(error("Language server session unavailable"));
+                }
+            }
+        }
+    }
+}
+
+fn selected_executable(
+    settings: &config::Config,
+    package: &str,
+    root: &Path,
+) -> io::Result<PathBuf> {
+    let preferences = settings
+        .language_servers
+        .get(package)
+        .ok_or_else(|| error("Language server disabled in User Settings"))?;
+    let name = preferences
+        .executable
+        .clone()
+        .or_else(|| {
+            (package == "rust")
+                .then(ardent_format::bundled_rust_server)
+                .flatten()
+        })
+        .ok_or_else(|| error("Choose a language server executable in User Settings"))?;
+    executable::resolve(&name, root)
+}
+
+fn user_executable(path: &Path, package: &str, root: &Path) -> io::Result<PathBuf> {
+    let text = fs::read_to_string(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            error("Language server disabled in User Settings")
+        } else {
+            e
+        }
+    })?;
+    let settings = ConfigScope::User
+        .browse_settings(&text)
+        .map_err(io::Error::other)?;
+    selected_executable(&settings, package, root)
+}
+
 struct Documents {
     executable: PathBuf,
     session: Session,
     open: BTreeMap<String, OpenDocument>,
-    snapshot: Option<String>,
+    input_revision: String,
+    used_index: bool,
 }
 
 struct OpenDocument {
@@ -46,7 +122,13 @@ struct OpenDocument {
 }
 
 impl Documents {
-    fn sync(&mut self, uri: &str, language: &str, text: &str) -> io::Result<i64> {
+    fn sync(
+        &mut self,
+        uri: &str,
+        language: &str,
+        text: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<i64> {
         let hash = structure::content_hash(text.as_bytes());
         let version = match self.open.get(uri) {
             Some(open) if open.hash == hash => return Ok(open.version),
@@ -61,6 +143,7 @@ impl Documents {
                     json!({
                         "textDocument":{"uri":uri,"version":next},"contentChanges":[change]
                     }),
+                    active,
                 )?;
                 next
             }
@@ -70,6 +153,7 @@ impl Documents {
                     json!({
                         "textDocument":{"uri":uri,"version":1,"languageId":language,"text":text}
                     }),
+                    active,
                 )?;
                 1
             }
@@ -89,7 +173,7 @@ impl Documents {
         Ok(version)
     }
 
-    fn close_other_documents(&mut self, keep: &str) -> io::Result<()> {
+    fn close_other_documents(&mut self, keep: &str, active: &dyn Fn() -> bool) -> io::Result<()> {
         let others: Vec<_> = self
             .open
             .keys()
@@ -97,8 +181,11 @@ impl Documents {
             .cloned()
             .collect();
         for uri in others {
-            self.session
-                .notify("textDocument/didClose", json!({"textDocument":{"uri":uri}}))?;
+            self.session.notify(
+                "textDocument/didClose",
+                json!({"textDocument":{"uri":uri}}),
+                active,
+            )?;
             self.open.remove(&uri);
         }
         Ok(())
@@ -108,10 +195,20 @@ impl Documents {
 #[derive(Clone)]
 pub(crate) struct Server {
     package: String,
+    settings_file: PathBuf,
+    input_files: Vec<String>,
     connections: Connections,
     root: PathBuf,
     executable: PathBuf,
     language: String,
+}
+
+#[derive(Clone, Copy)]
+enum Query {
+    Discover,
+    References,
+    Rename,
+    Verify,
 }
 
 impl Server {
@@ -123,36 +220,26 @@ impl Server {
         let path = xdg::config_dir()
             .ok_or_else(|| error("Language server disabled in User Settings"))?
             .join(config::FILE_NAME);
-        let text = fs::read_to_string(path).map_err(|e| {
-            if e.kind() == io::ErrorKind::NotFound {
-                error("Language server disabled in User Settings")
-            } else {
-                e
-            }
-        })?;
-        let settings = ConfigScope::User
-            .browse_settings(&text)
-            .map_err(io::Error::other)?;
-        let preferences = settings
-            .language_servers
-            .get(&plugin.name)
-            .ok_or_else(|| error("Language server disabled in User Settings"))?;
-        let executable = preferences
-            .executable
-            .clone()
-            .or_else(|| {
-                (plugin.name == "rust")
-                    .then(ardent_format::bundled_rust_server)
-                    .flatten()
-            })
-            .ok_or_else(|| error("Choose a language server executable in User Settings"))?;
         let root = project.root.canonicalize()?;
-        let executable = executable::resolve(&executable, &root)?;
+        let configured = user_executable(&path, &plugin.name, &root);
+        if let Ok(mut servers) = project.language_servers.0.try_lock()
+            && servers
+                .get(&plugin.name)
+                .is_some_and(|docs| configured.as_ref().ok() != Some(&docs.executable))
+        {
+            servers.remove(&plugin.name);
+        }
         Ok(Self {
             package: plugin.name.clone(),
+            settings_file: path,
+            input_files: [
+                plugin.default_files.as_slice(),
+                declaration.workspace_files.as_slice(),
+            ]
+            .concat(),
             connections: project.language_servers.clone(),
             root,
-            executable,
+            executable: configured?,
             language: declaration.language.clone(),
         })
     }
@@ -162,30 +249,62 @@ impl Server {
         active: &dyn Fn() -> bool,
         call: impl FnOnce(&mut Documents) -> io::Result<T>,
     ) -> io::Result<T> {
-        let mut servers = self
-            .connections
-            .0
-            .lock()
-            .map_err(|_| error("Language server session unavailable"))?;
-        if servers
-            .get_mut(&self.package)
-            .is_some_and(|d| d.executable != self.executable || !d.session.is_running())
-        {
+        self.connected_at(Query::Discover, None, active, call)
+    }
+
+    fn connected_at<T>(
+        &self,
+        query: Query,
+        revision: Option<&str>,
+        active: &dyn Fn() -> bool,
+        call: impl FnOnce(&mut Documents) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let mut servers = self.connections.lock(active)?;
+        // A selection may outlive the User Settings under which the command was discovered.
+        let current = user_executable(&self.settings_file, &self.package, &self.root);
+        if current.as_ref().ok() != Some(&self.executable) {
+            servers.remove(&self.package);
+            current?;
+            return Err(error(
+                "Language server changed in User Settings. Refresh the selection.",
+            ));
+        }
+        if servers.get_mut(&self.package).is_some_and(|docs| {
+            docs.executable != self.executable
+                || !docs.session.is_running()
+                || revision.is_some_and(|expected| expected != docs.input_revision)
+                || matches!(query, Query::Verify)
+                || (matches!(query, Query::References) && docs.used_index)
+        }) {
             servers.remove(&self.package);
         }
         let docs = match servers.entry(self.package.clone()) {
             std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::btree_map::Entry::Vacant(e) => e.insert(self.start(active)?),
+            std::collections::btree_map::Entry::Vacant(e) => {
+                e.insert(self.start(revision, active)?)
+            }
         };
+        // Each independent preview and the final authority check must see references outside this project too.
+        // Keep the process that negotiated capabilities for the first preview on unchanged inputs.
+        if matches!(query, Query::References | Query::Verify) {
+            docs.used_index = true;
+        }
         call(docs)
     }
 
-    fn start(&self, active: &dyn Fn() -> bool) -> io::Result<Documents> {
+    fn start(&self, revision: Option<&str>, active: &dyn Fn() -> bool) -> io::Result<Documents> {
+        let input_revision = match revision {
+            Some(revision) => revision.to_owned(),
+            None => {
+                Inputs::new(&self.root, &self.input_files)?.revision(&BTreeMap::new(), active)?
+            }
+        };
         Ok(Documents {
             executable: self.executable.clone(),
             session: Session::start(&self.executable, &self.root, active)?,
             open: BTreeMap::new(),
-            snapshot: None,
+            input_revision,
+            used_index: false,
         })
     }
 
@@ -214,83 +333,97 @@ pub(super) struct Target {
     server: Result<Server, String>,
     file: String,
     selection: Range<usize>,
-    rename: Option<Arc<Rename>>,
+    renames: Vec<Arc<Rename>>,
 }
 
 impl Target {
-    pub(super) fn for_selection(
-        project: &Project,
-        plugin: &mut FormatPlugin,
-        outline: &outline::Outline,
-        index: usize,
-        file: &str,
-        bytes: &[u8],
-    ) -> Option<Self> {
-        let node = outline.nodes.get(index)?;
-        let metadata = plugin.language_server.as_ref()?;
-        let command = metadata
+    pub(super) fn for_selection(project: &Project, selected: &mut Selection) -> Option<Self> {
+        let index = selected.index?;
+        let node = selected.outline.nodes.get(index)?;
+        let metadata = selected.plugin.language_server.as_ref()?;
+        let server = Server::configured(project, &selected.plugin).map_err(|e| e.to_string());
+        let lookup = selected.tags.lookup(&selected.file, selected.tag_outline());
+        let grants = lookup
+            .action_declarations(node, &selected.bytes, &selected.definitions)
+            .unwrap_or_default();
+        let parent = outline::parent_path(&node.path)
+            .and_then(|path| selected.outline.nodes.iter().find(|p| p.path == path));
+        let parent_tags = parent
+            .and_then(|p| {
+                lookup
+                    .assigned(p, &selected.bytes, &selected.definitions)
+                    .ok()
+            })
+            .unwrap_or_default();
+        let commands = metadata
             .commands
             .iter()
-            .find(|c| c.prototype == "lsp.rename" && c.owner_types.contains(&node.type_tag))
-            .cloned();
-        let server = Server::configured(project, plugin).map_err(|e| e.to_string());
-        let rename = (|| {
-            let server = server.as_ref().ok()?.clone();
-            let command = command?;
-            let parent = outline::parent_path(&node.path)?;
-            if !command.parent_types.is_empty()
-                && !outline
-                    .nodes
-                    .iter()
-                    .any(|p| p.path == parent && command.parent_types.contains(&p.type_tag))
-            {
-                return None;
+            .filter(|command| {
+                granted_rename(
+                    command,
+                    &grants,
+                    parent,
+                    &parent_tags,
+                    &selected.definitions,
+                )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut renames = Vec::new();
+        if let Ok(server) = &server
+            && !commands.is_empty()
+            && let Some(identifier) = selected
+                .plugin
+                .property_edits(&selected.bytes, index)
+                .into_iter()
+                .flatten()
+                .find(|edit| {
+                    edit.key() == "system.root.name"
+                        && node.range.start <= edit.range.start
+                        && edit.range.end <= node.range.end
+                })
+        {
+            for command in commands {
+                renames.push(Arc::new(Rename {
+                    server: server.clone(),
+                    file: selected.file.clone(),
+                    identifier: identifier.range.clone(),
+                    command_id: command.id,
+                    parameters: command.parameters,
+                    plugin: selected.plugin.clone(),
+                    index,
+                }));
             }
-            let identifier =
-                plugin
-                    .property_edits(bytes, index)
-                    .ok()?
-                    .into_iter()
-                    .find(|edit| {
-                        edit.key() == "system.root.name"
-                            && node.range.start <= edit.range.start
-                            && edit.range.end <= node.range.end
-                    })?;
-            Some(Arc::new(Rename {
-                server,
-                file: file.to_owned(),
-                identifier: identifier.range,
-                command_id: command.id,
-                parameters: command.parameters,
-                plugin: plugin.clone(),
-                index,
-            }))
-        })();
+        }
         Some(Self {
             server,
-            file: file.to_owned(),
+            file: selected.file.clone(),
             selection: node.range.clone(),
-            rename,
+            renames,
         })
     }
 
-    pub(super) fn registration(&self) -> Option<WorkspaceRegistration> {
-        let r = self.rename.as_ref()?;
-        Some(WorkspaceRegistration {
+    pub(super) fn registrations(&self) -> impl Iterator<Item = WorkspaceRegistration> + '_ {
+        self.renames.iter().map(|r| WorkspaceRegistration {
             id: r.command_id.clone(),
             resolver: r.clone(),
             provider: r.clone(),
         })
     }
 
-    pub(super) fn rename_id(&self, active: &dyn Fn() -> bool) -> io::Result<&str> {
+    pub(super) fn check_rename(&self, active: &dyn Fn() -> bool) -> io::Result<()> {
         let server = self.server.as_ref().map_err(|e| error(e.clone()))?;
-        let rename = self
-            .rename
-            .as_ref()
-            .ok_or_else(|| error("This node has no semantic rename target"))?;
-        server.capability(active)?;
-        Ok(&rename.command_id)
+        if self.renames.is_empty() {
+            return Err(error("This node has no granted semantic rename target"));
+        }
+        server.capability(active)
+    }
+
+    pub(super) fn rename_offer(
+        &self,
+        offers: Vec<WorkspaceActionOffer>,
+    ) -> io::Result<WorkspaceActionOffer> {
+        unique_rename(offers, |id| self.renames.iter().any(|r| r.command_id == id))
     }
 
     pub(super) fn refactorings(
@@ -307,9 +440,9 @@ impl Target {
             if !advertised(&docs.session.capabilities["codeActionProvider"]) {
                 return Ok(Vec::new());
             }
-            docs.snapshot = None;
-            docs.close_other_documents(&uri)?;
-            docs.sync(&uri, &server.language, text)?;
+            docs.used_index = true;
+            docs.close_other_documents(&uri, active)?;
+            docs.sync(&uri, &server.language, text, active)?;
             let encoding = docs.session.encoding;
             let range = json!({
                 "start": encoding.position(text, self.selection.start)?,
@@ -325,6 +458,42 @@ impl Target {
                 .request("textDocument/codeAction", params, active)?;
             replies::refactoring_titles(&actions)
         })
+    }
+}
+
+fn granted_rename(
+    command: &LanguageCommand,
+    grants: &[ActionDeclaration],
+    parent: Option<&Node>,
+    assigned: &[String],
+    definitions: &TagDefinitions,
+) -> bool {
+    command.prototype == "lsp.rename"
+        && grants
+            .iter()
+            .any(|grant| grant.verb == ActionVerb::Workspace && grant.target == command.id)
+        && (command.parent_types.is_empty()
+            || parent.is_some_and(|p| {
+                command
+                    .parent_types
+                    .iter()
+                    .any(|required| definitions.matches_tag(&p.type_tag, assigned, required))
+            }))
+}
+
+fn unique_rename(
+    offers: Vec<WorkspaceActionOffer>,
+    eligible: impl Fn(&str) -> bool,
+) -> io::Result<WorkspaceActionOffer> {
+    let mut enabled = offers.into_iter().filter(|offer| {
+        offer.enabled && !offer.granted_by.is_empty() && eligible(offer.id.as_str())
+    });
+    match (enabled.next(), enabled.next()) {
+        (Some(offer), None) => Ok(offer),
+        (None, _) => Err(error("No enabled semantic rename grant on this node")),
+        _ => Err(error(
+            "More than one semantic rename is enabled. Choose its ID in the action picker.",
+        )),
     }
 }
 
@@ -369,6 +538,7 @@ struct Rename {
 impl Rename {
     fn with_target<T>(
         &self,
+        query: Query,
         snapshot: &WorkspaceSnapshot,
         active: &dyn Fn() -> bool,
         call: impl FnOnce(&mut Documents, Value) -> io::Result<T>,
@@ -376,41 +546,18 @@ impl Rename {
         let uri = self.server.uri(&self.file)?;
         let bytes = snapshot.source(&self.file)?;
         let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-        self.server.connected(active, |docs| {
-            // Closed callers and Cargo metadata can change while the server is idle.
-            // Tie its semantic index to the same full project revision TASK-39 will approve.
-            let revision = structure::content_hash(&serde_json::to_vec(&(
-                &self.plugin.revision_hash,
-                snapshot.files(),
-            ))?);
-            if docs.snapshot.as_ref() != Some(&revision) {
-                *docs = self.server.start(active)?;
-                let patterns =
-                    ardent_format::patterns::compile(&self.server.root, &self.plugin.default_files)
-                        .map_err(io::Error::other)?;
-                for path in snapshot
-                    .files()
-                    .keys()
-                    .filter(|path| patterns.matched(path, false).is_ignore() || *path == &self.file)
-                {
-                    if !active() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::Interrupted,
-                            "Rename cancelled",
-                        ));
-                    }
-                    let source = snapshot.source(path)?;
-                    let text = std::str::from_utf8(&source).map_err(io::Error::other)?;
-                    docs.sync(&self.server.uri(path)?, &self.server.language, text)?;
-                }
-                docs.snapshot = Some(revision);
-            }
-            let pos = docs
-                .session
-                .encoding
-                .position(text, self.identifier.start)?;
-            call(docs, json!({"textDocument":{"uri":uri},"position":pos}))
-        })
+        let revision = Inputs::new(&self.server.root, &self.server.input_files)?
+            .revision(snapshot.files(), active)?;
+        self.server
+            .connected_at(query, Some(&revision), active, |docs| {
+                docs.close_other_documents(&uri, active)?;
+                docs.sync(&uri, &self.server.language, text, active)?;
+                let pos = docs
+                    .session
+                    .encoding
+                    .position(text, self.identifier.start)?;
+                call(docs, json!({"textDocument":{"uri":uri},"position":pos}))
+            })
     }
 
     fn replacement(
@@ -463,15 +610,36 @@ fn new_name(arguments: &[FieldValue]) -> io::Result<&str> {
 }
 
 impl WorkspaceResolver for Rename {
-    fn revision(&self) -> io::Result<String> {
+    fn revision(
+        &self,
+        writable: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<String> {
+        let outside =
+            Inputs::new(&self.server.root, &self.server.input_files)?.outside(writable, active)?;
         let metadata = fs::metadata(&self.server.executable)?;
         Ok(format!(
-            "{}:{:?}:{}",
+            "{}:{:?}:{}:{}",
             self.server.executable.display(),
             metadata.modified()?,
-            metadata.len()
+            metadata.len(),
+            inputs::digest(&outside)?
         ))
     }
+    fn fresh_reference_scope(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        _node: &Node,
+        args: &[FieldValue],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Option<Vec<SourceReplacement>>> {
+        let name = new_name(args)?;
+        self.with_target(Query::Verify, snapshot, active, |docs, target| {
+            self.reference_scope(snapshot, docs, target, name, active)
+        })
+        .map(Some)
+    }
+
     fn resolve_write_scope(
         &self,
         snapshot: &WorkspaceSnapshot,
@@ -480,7 +648,7 @@ impl WorkspaceResolver for Rename {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Vec<SourceReplacement>> {
         let name = new_name(args)?;
-        self.with_target(snapshot, active, |docs, mut target| {
+        self.with_target(Query::References, snapshot, active, |docs, target| {
             if docs
                 .session
                 .capabilities
@@ -494,45 +662,7 @@ impl WorkspaceResolver for Rename {
                     return Err(error("Server declined to rename this identifier"));
                 }
             }
-            target["context"] = json!({"includeDeclaration":true});
-            let references = docs
-                .session
-                .request("textDocument/references", target, active)?;
-            let mut locations = references
-                .as_array()
-                .ok_or_else(|| error("No resolved references for rename"))?
-                .iter()
-                .map(|r| {
-                    self.replacement(
-                        snapshot,
-                        r["uri"]
-                            .as_str()
-                            .ok_or_else(|| error("Invalid reference URI"))?,
-                        &r["range"],
-                        name,
-                        &docs.session.encoding,
-                    )
-                })
-                .collect::<io::Result<Vec<_>>>()?;
-            if !locations
-                .iter()
-                .any(|r| r.file == self.file && r.range == self.identifier)
-            {
-                let bytes = snapshot.source(&self.file)?;
-                let old = std::str::from_utf8(
-                    bytes
-                        .get(self.identifier.clone())
-                        .ok_or_else(|| error("Invalid declaration span"))?,
-                )
-                .map_err(io::Error::other)?;
-                locations.push(SourceReplacement {
-                    file: self.file.clone(),
-                    range: self.identifier.clone(),
-                    old: old.to_owned(),
-                    new: name.to_owned(),
-                });
-            }
-            Ok(locations)
+            self.reference_scope(snapshot, docs, target, name, active)
         })
     }
 }
@@ -575,24 +705,25 @@ impl WorkspaceProvider for Rename {
             .ok_or_else(|| error("Renamed declaration no longer has a node path"))?
             .path
             .clone();
-        let replacements = self.with_target(snapshot, active, |docs, mut target| {
-            target["newName"] = json!(name);
-            let edit = docs
-                .session
-                .request("textDocument/rename", target, active)?;
-            replies::text_edits(&edit, |uri| docs.open.get(uri).map(|d| d.version))?
-                .into_iter()
-                .map(|edit| {
-                    self.replacement(
-                        snapshot,
-                        edit.uri,
-                        edit.range,
-                        edit.new_text,
-                        &docs.session.encoding,
-                    )
-                })
-                .collect::<io::Result<Vec<_>>>()
-        })?;
+        let replacements =
+            self.with_target(Query::Rename, snapshot, active, |docs, mut target| {
+                target["newName"] = json!(name);
+                let edit = docs
+                    .session
+                    .request("textDocument/rename", target, active)?;
+                replies::text_edits(&edit, |uri| docs.open.get(uri).map(|d| d.version))?
+                    .into_iter()
+                    .map(|edit| {
+                        self.replacement(
+                            snapshot,
+                            edit.uri,
+                            edit.range,
+                            edit.new_text,
+                            &docs.session.encoding,
+                        )
+                    })
+                    .collect::<io::Result<Vec<_>>>()
+            })?;
         Ok(ProviderEdit {
             result_path,
             replacements,

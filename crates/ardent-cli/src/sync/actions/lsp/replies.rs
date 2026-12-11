@@ -164,6 +164,92 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn shortcut_selects_the_only_enabled_granted_rename_and_rejects_ambiguity() -> io::Result<()> {
+        use super::super::unique_rename;
+        use ardent_core::actions::{ActionId, WorkspaceActionOffer};
+
+        let offer = |id: &str, enabled| WorkspaceActionOffer {
+            id: ActionId::Workspace(id.into()),
+            node_path: "file.rs#method".into(),
+            granted_by: vec!["shared.method".into()],
+            arguments: vec![],
+            result: String::new(),
+            enabled,
+        };
+        let eligible = |id: &str| ["plugin.first", "plugin.second"].contains(&id);
+        let first = offer("plugin.first", false);
+        let second = offer("plugin.second", true);
+        let other = offer("unrelated.rename", true);
+        assert_eq!(
+            unique_rename(vec![first.clone(), other.clone(), second.clone()], eligible)?,
+            second
+        );
+        assert!(unique_rename(vec![first, other], eligible).is_err());
+        assert!(
+            unique_rename(vec![offer("plugin.first", true), second], eligible)
+                .expect_err("ambiguous shortcut")
+                .to_string()
+                .contains("More than one")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rename_registration_matches_inherited_grants_and_parent_tags()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::granted_rename;
+        use ardent_core::config::Config;
+        use ardent_core::outline::Outline;
+        use ardent_format::LanguageCommand;
+        let definitions = Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  owner: {actions: [[workspace, plugin.rename]]}\n  method: {tags: [owner]}\n  container: {}\n  implementation: {tags: [container]}\n",
+        )?.tag_definitions;
+        let command = LanguageCommand {
+            id: "plugin.rename".into(),
+            prototype: "lsp.rename".into(),
+            title: "Rename".into(),
+            target: "identifier".into(),
+            parameters: Vec::new(),
+            owner_types: vec!["owner".into()],
+            parent_types: vec!["container".into()],
+        };
+        let grants = definitions.action_declarations("method", &[])?;
+        let mut outline = Outline::build("demo", "a.rs", &[], &[]);
+        let parent = &mut outline.nodes[0];
+        parent.type_tag = "implementation".into();
+        assert!(granted_rename(
+            &command,
+            &grants,
+            Some(parent),
+            &[],
+            &definitions
+        ));
+        parent.type_tag = "system.node".into();
+        assert!(!granted_rename(
+            &command,
+            &grants,
+            Some(parent),
+            &[],
+            &definitions
+        ));
+        assert!(granted_rename(
+            &command,
+            &grants,
+            Some(parent),
+            &["implementation".into()],
+            &definitions
+        ));
+        assert!(!granted_rename(
+            &command,
+            &[],
+            Some(parent),
+            &["implementation".into()],
+            &definitions
+        ));
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn discovery_uses_the_selected_range_and_never_executes_a_returned_command() -> io::Result<()> {
@@ -209,16 +295,28 @@ reply(request,[{"kind":"refactor.inline","title":"Inline"}])
 "#;
         fs::write(&executable, script)?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
+        let root = dir.path().join("project");
+        fs::create_dir(&root)?;
+        let settings_file = dir.path().join("config.yaml");
+        fs::write(
+            &settings_file,
+            format!(
+                "schema: 1\nlanguage-servers:\n  rust:\n    executable: {}\n",
+                executable.display()
+            ),
+        )?;
         let mut target = Target {
             file: "lib.rs".into(),
             server: Ok(Server {
                 package: "rust".into(),
+                settings_file,
+                input_files: vec!["*.rs".into()],
                 connections: Connections::default(),
-                root: dir.path().into(),
+                root,
                 executable,
                 language: "rust".into(),
             }),
-            rename: None,
+            renames: vec![],
             selection: 4..5,
         };
         let text = "🌳x y\né🌳".as_bytes();

@@ -108,7 +108,7 @@ impl WorkspaceProvider for RenameProvider {
 }
 
 impl WorkspaceResolver for RenameResolver {
-    fn revision(&self) -> io::Result<String> {
+    fn revision(&self, _: &BTreeMap<String, String>, _: &dyn Fn() -> bool) -> io::Result<String> {
         Ok("fixture-1".into())
     }
 
@@ -203,7 +203,7 @@ fn rename_projects_only_resolved_calls_without_touching_disk() -> io::Result<()>
     let provider = Arc::new(RenameProvider::default());
     let action = rename_registration(provider.clone());
     let mut snapshot =
-        WorkspaceSnapshot::capture(&project, &action.resolver.revision()?, &|| true)?;
+        WorkspaceSnapshot::for_resolver(&project, action.resolver.as_ref(), &|| true)?;
     let args = [FieldValue::Text("restart".into())];
     let prepared = snapshot.prepare(&action, &declaration(), &args, &|| true)?;
     assert_eq!(prepared.files.len(), 2);
@@ -230,7 +230,7 @@ fn a_rename_must_match_every_independently_resolved_write() -> io::Result<()> {
     let (_dir, project) = fixture()?;
     let provider = Arc::new(RenameProvider::default());
     let action = rename_registration(provider.clone());
-    let snapshot = WorkspaceSnapshot::capture(&project, &action.resolver.revision()?, &|| true)?;
+    let snapshot = WorkspaceSnapshot::for_resolver(&project, action.resolver.as_ref(), &|| true)?;
     let arguments = [FieldValue::Text("restart".into())];
     let node = declaration();
     let scope = action
@@ -270,7 +270,7 @@ fn large_binary_inputs_are_hashed_without_loading_them_as_source_text() -> io::R
     drop(binary);
     let provider = Arc::new(RenameProvider::default());
     let action = rename_registration(provider.clone());
-    let snapshot = WorkspaceSnapshot::capture(&project, &action.resolver.revision()?, &|| true)?;
+    let snapshot = WorkspaceSnapshot::for_resolver(&project, action.resolver.as_ref(), &|| true)?;
     assert!(snapshot.files().contains_key("grammar.wasm"));
     let edit = snapshot.prepare(
         &action,

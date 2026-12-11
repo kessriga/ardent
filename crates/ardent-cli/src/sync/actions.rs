@@ -552,33 +552,31 @@ impl Project {
             None => CreationOffers::default(),
         };
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
-        let language_target = index.and_then(|index| {
-            lsp::Target::for_selection(self, &mut plugin, &outline, index, &file, &bytes)
-        });
-        let mut workspace = self.workspace.clone();
-        if let Some(registration) = language_target.as_ref().and_then(lsp::Target::registration) {
-            workspace.registrations.push(registration);
+        let mut selection = Selection {
+            language_target: None,
+            workspace: self.workspace.clone(),
+            action_revision: disk_revision.clone(),
+            tags,
+            disabled_actions,
+            lock,
+            file,
+            bytes,
+            outline,
+            tag_outline,
+            index,
+            plugin,
+            creations,
+            reference_sources,
+            definitions,
+        };
+        if let Some(target) = lsp::Target::for_selection(self, &mut selection) {
+            selection
+                .workspace
+                .registrations
+                .extend(target.registrations());
+            selection.language_target = Some(target);
         }
-        Ok((
-            Selection {
-                language_target,
-                workspace,
-                action_revision: disk_revision.clone(),
-                tags,
-                disabled_actions,
-                lock,
-                file,
-                bytes,
-                outline,
-                tag_outline,
-                index,
-                plugin,
-                creations,
-                reference_sources,
-                definitions,
-            },
-            disk_revision,
-        ))
+        Ok((selection, disk_revision))
     }
 
     pub(crate) fn set_action_enabled(
@@ -758,12 +756,9 @@ impl SourceActions for Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<WorkspaceActionOffer> {
         self.inspect_browser(node, revision, active, |selection| {
-            let id = selection.lsp_target()?.rename_id(active)?;
-            selection
-                .workspace_offers(active)?
-                .into_iter()
-                .find(|offer| offer.id.as_str() == id && offer.enabled)
-                .ok_or_else(|| io::Error::other(format!("No enabled {id} grant on {node}")))
+            let target = selection.lsp_target()?;
+            target.check_rename(active)?;
+            target.rename_offer(selection.workspace_offers(active)?)
         })
     }
 

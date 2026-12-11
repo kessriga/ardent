@@ -29,7 +29,11 @@ pub(crate) trait WorkspaceResolver: Send + Sync {
         false
     }
     /// Identify resolution inputs outside the project source snapshot.
-    fn revision(&self) -> io::Result<String>;
+    fn revision(
+        &self,
+        writable: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<String>;
     /// Resolve the selected declaration's permitted writes independently of the proposed edit.
     /// A rename adapter obtains declaration and reference locations from its resolver and binds
     /// their new text to the requested name before asking for the rename edit.
@@ -40,6 +44,17 @@ pub(crate) trait WorkspaceResolver: Send + Sync {
         arguments: &[FieldValue],
         active: &dyn Fn() -> bool,
     ) -> io::Result<Vec<SourceReplacement>>;
+    /// Recheck authority before the reviewed edit's first write, including live semantic inputs.
+    fn fresh_reference_scope(
+        &self,
+        _snapshot: &WorkspaceSnapshot,
+        _node: &Node,
+        _arguments: &[FieldValue],
+        _active: &dyn Fn() -> bool,
+    ) -> io::Result<Option<Vec<SourceReplacement>>> {
+        // A resolver with exhaustive revision inputs needs only the host's revision check.
+        Ok(None)
+    }
 }
 
 pub(crate) trait WorkspaceProvider: Send + Sync {
@@ -88,6 +103,16 @@ pub(crate) struct WorkspaceSnapshot {
 }
 
 impl WorkspaceSnapshot {
+    pub(crate) fn for_resolver(
+        project: &Project,
+        resolver: &dyn WorkspaceResolver,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Self> {
+        let mut snapshot = Self::capture(project, "", active)?;
+        snapshot.revisions.resolver = resolver.revision(snapshot.files(), active)?;
+        Ok(snapshot)
+    }
+
     pub(crate) fn capture(
         project: &Project,
         resolver_revision: &str,
@@ -178,7 +203,7 @@ impl WorkspaceSnapshot {
         let answer = registration
             .provider
             .prepare(self, node, arguments, &scope, active)?;
-        if registration.resolver.revision()? != self.revisions.resolver {
+        if registration.resolver.revision(self.files(), active)? != self.revisions.resolver {
             return Err(io::Error::other(
                 "Resolution changed. Preview the action again.",
             ));
@@ -198,37 +223,6 @@ impl WorkspaceSnapshot {
         let result_file = super::source_file(&edit.result_path);
         if !self.files().contains_key(&result_file) {
             return Err(outside_scope(&result_file));
-        }
-        let mut permitted = BTreeMap::new();
-        for r in scope {
-            let location = (r.file.as_str(), r.range.start, r.range.end);
-            let replacement = (&r.old, &r.new);
-            if permitted
-                .insert(location, replacement)
-                .is_some_and(|prior| prior != replacement)
-            {
-                return Err(io::Error::other(format!(
-                    "Conflicting action grants in {} at {:?}",
-                    r.file, r.range
-                )));
-            }
-        }
-        for replacement in &edit.replacements {
-            check_active(active)?;
-            let range = &replacement.range;
-            if permitted.remove(&(replacement.file.as_str(), range.start, range.end))
-                != Some((&replacement.old, &replacement.new))
-            {
-                return Err(io::Error::other(format!(
-                    "Replacement in {} at {range:?} is outside the action grant",
-                    replacement.file
-                )));
-            }
-        }
-        if let Some(((file, start, end), _)) = permitted.first_key_value() {
-            return Err(io::Error::other(format!(
-                "The proposed edit omits a resolved replacement in {file} at {start}..{end}"
-            )));
         }
         let mut grouped = BTreeMap::<String, Vec<SourceReplacement>>::new();
         for replacement in edit.replacements {
@@ -280,6 +274,7 @@ impl WorkspaceSnapshot {
                 },
             );
         }
+        verify_scope(&replacements, scope, active)?;
         Ok(PreparedWorkspaceEdit {
             result_path: edit.result_path,
             files,
@@ -287,6 +282,46 @@ impl WorkspaceSnapshot {
             revisions: self.revisions(),
         })
     }
+}
+
+/// Require the exact paths, ranges and byte substitutions authorized by the resolver.
+pub(super) fn verify_scope(
+    replacements: &[ReviewedReplacement],
+    scope: &[SourceReplacement],
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    let mut permitted = BTreeMap::new();
+    for r in scope {
+        let location = (r.file.as_str(), r.range.start, r.range.end);
+        let replacement = (r.old.as_bytes(), r.new.as_bytes());
+        if permitted
+            .insert(location, replacement)
+            .is_some_and(|prior| prior != replacement)
+        {
+            return Err(io::Error::other(format!(
+                "Conflicting action grants in {} at {:?}",
+                r.file, r.range
+            )));
+        }
+    }
+    for replacement in replacements {
+        check_active(active)?;
+        let range = replacement.start..replacement.end;
+        if permitted.remove(&(replacement.file.as_str(), range.start, range.end))
+            != Some((replacement.old.as_bytes(), replacement.new.as_bytes()))
+        {
+            return Err(io::Error::other(format!(
+                "Replacement in {} at {range:?} is outside the action grant",
+                replacement.file
+            )));
+        }
+    }
+    if let Some(((file, start, end), _)) = permitted.first_key_value() {
+        return Err(io::Error::other(format!(
+            "The proposed edit omits a resolved replacement in {file} at {start}..{end}"
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn check_active(active: &dyn Fn() -> bool) -> io::Result<()> {

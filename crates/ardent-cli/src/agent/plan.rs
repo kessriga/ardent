@@ -361,7 +361,7 @@ impl ReviewedStep {
             self.action
                 .select_projected(project, path, Some(revision), staged, active)?;
         if let Some(review) = &self.workspace {
-            review.verify_base(project, &selected, active)?;
+            review.verify_base(project, &selected, staged, active)?;
             review.stage(&mut selected, Arc::make_mut(staged));
         } else {
             let (view, revision) = selected.tag_revision();

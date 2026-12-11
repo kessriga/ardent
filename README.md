@@ -154,6 +154,10 @@ different file. A call to `Timer::reset` keeps its name. Cancel to leave the fil
 file requires a fresh preview. Editing the name property still changes only the declaration. Press `A` to inspect other
 refactorings offered for the current range.
 
+When you start on a trait implementation, the preview includes the trait method, its implementations and their resolved
+callers. Ardent checks those references again before the first write. If a caller is in an excluded file or outside the
+project, Ardent reports its path and leaves the files untouched.
+
 The `rust_lsp_rename_across_files` browser test exercises this flow with an installed `rust-analyzer`. Run
 `cargo test -p ardent-cli --test browse rust_lsp_rename_across_files -- --nocapture` to see whether it ran or skipped
 for a missing executable. The protocol tests use a local test server and work without `rust-analyzer`.

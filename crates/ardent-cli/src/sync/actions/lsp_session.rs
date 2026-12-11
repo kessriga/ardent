@@ -285,17 +285,17 @@ impl Session {
             _ => return Err(invalid("Unsupported language server position encoding")),
         };
         self.capabilities = capabilities.clone();
-        self.notify("initialized", json!({}))?;
+        self.notify("initialized", json!({}), active)?;
         if result.pointer("/serverInfo/name").and_then(Value::as_str) == Some("rust-analyzer") {
             self.await_rust_workspace(active)?;
         }
         Ok(())
     }
 
-    fn await_rust_workspace(&self, active: &dyn Fn() -> bool) -> io::Result<()> {
+    fn await_rust_workspace(&mut self, active: &dyn Fn() -> bool) -> io::Result<()> {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
-            let message = wait(&self.output, active, deadline)?;
+            let message = self.receive(active, deadline)?;
             if message["method"] == "experimental/serverStatus"
                 && message["params"]["quiescent"] == true
             {
@@ -312,18 +312,36 @@ impl Session {
         }
     }
 
-    fn send(&self, message: Value, active: &dyn Fn() -> bool, deadline: Instant) -> io::Result<()> {
+    fn receive(&mut self, active: &dyn Fn() -> bool, deadline: Instant) -> io::Result<Value> {
+        wait(&self.output, active, deadline).inspect_err(|_| self.stop())
+    }
+
+    fn send(
+        &mut self,
+        message: Value,
+        active: &dyn Fn() -> bool,
+        deadline: Instant,
+    ) -> io::Result<()> {
+        if !active() {
+            return Err(interrupted());
+        }
         let (ack, result) = mpsc::channel();
         self.input
             .send((message, ack))
-            .map_err(|_| invalid("Language server input closed"))?;
-        wait(&result, active, deadline)
+            .map_err(|_| invalid("Language server input closed"))
+            .and_then(|()| wait(&result, active, deadline))
+            .inspect_err(|_| self.stop())
     }
 
-    pub(crate) fn notify(&self, method: &str, params: Value) -> io::Result<()> {
+    pub(crate) fn notify(
+        &mut self,
+        method: &str,
+        params: Value,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
         self.send(
             json!({"jsonrpc":"2.0","method":method,"params":params}),
-            &|| true,
+            active,
             Instant::now() + TIMEOUT,
         )
     }
@@ -343,9 +361,10 @@ impl Session {
             deadline,
         )?;
         loop {
-            let message = wait(&self.output, active, deadline)?;
+            let message = self.receive(active, deadline)?;
             if message.get("method").is_some() {
-                self.callback(&message, active, deadline)?;
+                self.callback(&message, active, deadline)
+                    .inspect_err(|_| self.stop())?;
                 continue;
             }
             if message["id"].as_u64() == Some(id) {
@@ -362,7 +381,7 @@ impl Session {
     }
 
     fn callback(
-        &self,
+        &mut self,
         message: &Value,
         active: &dyn Fn() -> bool,
         deadline: Instant,
@@ -391,13 +410,24 @@ impl Session {
             deadline,
         )
     }
+
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
     }
+}
+
+fn interrupted() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Interrupted,
+        "Language server request canceled",
+    )
 }
 
 fn invalid(message: impl std::fmt::Display) -> io::Error {
@@ -411,10 +441,7 @@ fn wait<T>(
 ) -> io::Result<T> {
     loop {
         if !active() {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "Language server request canceled",
-            ));
+            return Err(interrupted());
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -586,6 +613,33 @@ send({"id":request["id"], "result":[]})
         });
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Interrupted));
         assert!(start.elapsed() < Duration::from_secs(5));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancellation_of_a_stalled_did_open_retires_the_transport() -> io::Result<()> {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir()?;
+        let executable = dir.path().join("stalled-server");
+        fs::write(
+            &executable,
+            include_bytes!("../../../tests/common/stalled_language_server.py"),
+        )?;
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
+        let mut session = Session::start(&executable, dir.path(), &|| true)?;
+        let document = json!({"textDocument": {"uri": "file:///a.rs", "languageId": "rust", "version": 1, "text": "a".repeat(4 * 1024 * 1024)}});
+        let start = Instant::now();
+        let checks = std::cell::Cell::new(0);
+        let result = session.notify("textDocument/didOpen", document, &|| {
+            checks.set(checks.get() + 1);
+            checks.get() <= 2
+        });
+        assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Interrupted));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(!session.is_running());
         Ok(())
     }
 

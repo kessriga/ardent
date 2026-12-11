@@ -130,8 +130,8 @@ impl Selection {
             .find(|o| o.id.as_str() == id && o.enabled)
             .ok_or_else(|| io::Error::other("Workspace action unavailable"))?;
         let action = self.registration(id)?;
-        let resolver = action.resolver.revision()?;
-        let mut snapshot = WorkspaceSnapshot::capture(project, &resolver, active)?;
+        let mut snapshot =
+            WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         let base = snapshot.revisions();
         // Selection may already contain an earlier step's projected target.
         for (file, stage) in staged {
@@ -199,7 +199,7 @@ impl Selection {
             return Err(stale());
         }
         let action = self.registration(&request.id)?;
-        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
+        let current = WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;
         let changed = request.edit.files.get(&self.file).ok_or_else(stale)?;
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
@@ -295,6 +295,58 @@ impl WorkspaceRequest {
         inputs: &workspace_publish::PublicationInputs,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
+        let current = self.authorized_selection(project, lock, active)?;
+        let resolver = &current.registration(&self.id)?.resolver;
+        let snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
+        inputs.verify_snapshot(&snapshot)?;
+        if inputs.has_original_sources(&self.edit)
+            && self.verify_fresh_scope(&current, &snapshot, active)?
+        {
+            // Resolution may have taken time. Recheck revisions and grants at exchange.
+            let current = self.authorized_selection(project, lock, active)?;
+            inputs.verify(
+                project,
+                &current
+                    .registration(&self.id)?
+                    .resolver
+                    .revision(snapshot.files(), active)?,
+                active,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn verify_fresh_scope(
+        &self,
+        current: &Selection,
+        snapshot: &WorkspaceSnapshot,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<bool> {
+        let arguments = WorkspaceActionOffer::authorize(
+            std::slice::from_ref(&self.offer),
+            &self.id,
+            &self.target,
+            &self.arguments,
+        )?;
+        let node = current
+            .index
+            .and_then(|i| current.outline.nodes.get(i))
+            .ok_or_else(stale)?;
+        let resolver = &current.registration(&self.id)?.resolver;
+        let Some(scope) = resolver.fresh_reference_scope(snapshot, node, &arguments, active)?
+        else {
+            return Ok(false);
+        };
+        workspace::verify_scope(&self.edit.replacements, &scope, active)?;
+        Ok(true)
+    }
+
+    fn authorized_selection(
+        &self,
+        project: &Project,
+        lock: &File,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Selection> {
         // A previous write may already have renamed this declaration. Resolve its old identity
         // against the approved source and today's authored grants before writing another file.
         let before = &self
@@ -322,11 +374,7 @@ impl WorkspaceRequest {
                 self.id, self.target
             )));
         }
-        inputs.verify(
-            project,
-            &current.registration(&self.id)?.resolver.revision()?,
-            active,
-        )
+        Ok(current)
     }
 }
 
@@ -352,6 +400,7 @@ impl WorkspaceReview {
         &self,
         project: &Project,
         selection: &Selection,
+        staged: &BTreeMap<String, StagedSource>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let request = &self.request;
@@ -367,8 +416,15 @@ impl WorkspaceReview {
                 request.id, request.target
             )));
         }
-        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
-        workspace_publish::verify_revisions(&self.base, &current.revisions())
+        let mut current =
+            WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
+        workspace_publish::verify_revisions(&self.base, &current.revisions())?;
+        for (file, stage) in staged {
+            current.project(file, stage.bytes.clone())?;
+        }
+        current.project(&selection.file, selection.bytes.clone())?;
+        request.verify_fresh_scope(selection, &current, active)?;
+        Ok(())
     }
 }
 

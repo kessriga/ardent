@@ -27,7 +27,11 @@ pub fn start(engine: Engine, ticker: Timer) {
 
 fn project() -> io::Result<tempfile::TempDir> {
     let dir = common::temp_dir()?;
-    let root = dir.path();
+    create_rust_project(dir.path())?;
+    Ok(dir)
+}
+
+fn create_rust_project(root: &Path) -> io::Result<()> {
     common::create_project(root, &["rust"])?;
     fs::write(
         root.join("Cargo.toml"),
@@ -35,8 +39,7 @@ fn project() -> io::Result<tempfile::TempDir> {
     )?;
     fs::write(root.join(".gitignore"), "/target/\n")?;
     fs::write(root.join("a.rs"), DECLARATIONS)?;
-    fs::write(root.join("calls.rs"), CALLERS)?;
-    Ok(dir)
+    fs::write(root.join("calls.rs"), CALLERS)
 }
 
 fn session(root: &Path, config_home: &Path) -> io::Result<Session> {
@@ -156,24 +159,80 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
 }
 
 #[test]
-fn rust_lsp_rename_across_files() -> io::Result<()> {
-    if !Command::new("rust-analyzer")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-    {
-        eprintln!("Skipping real-server smoke test: rust-analyzer is unavailable.");
-        return Ok(());
-    }
+fn rust_lsp_removing_user_opt_in_stops_an_idle_server_while_browsing_commands() -> io::Result<()> {
+    use rustix::io::Errno;
+    use rustix::process::{self, Pid};
 
     let dir = project()?;
-    let root = dir.path();
+    let user = personal_rust_settings()?;
+    let server = user.path().join("stalled-server");
+    fs::write(
+        &server,
+        include_bytes!("../common/stalled_language_server.py"),
+    )?;
+    fs::set_permissions(&server, fs::Permissions::from_mode(0o700))?;
+    let settings = user.path().join("ardent/config.yaml");
+    fs::write(
+        &settings,
+        format!(
+            "schema: 1\nlanguage-servers:\n  rust:\n    executable: {}\n",
+            server.display()
+        ),
+    )?;
+
+    let mut session = session(dir.path(), user.path())?;
+    session.open_selected_file()?;
+    session.keys(b"jljr")?;
+    session.wait_for("new-name:")?;
+    let raw = fs::read_to_string(server.with_extension("pid"))?;
+    let pid = Pid::from_raw(raw.parse().map_err(io::Error::other)?)
+        .ok_or_else(|| io::Error::other("invalid server PID"))?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
+    session.keys(b"C")?;
+    session.wait_focused_pane("Commands")?;
+    process::test_kill_process(pid)?;
+    fs::write(settings, "schema: 1\n")?;
+    session.wait_until("stop the disabled server without a new command", |_| {
+        process::test_kill_process(pid) == Err(Errno::SRCH)
+    })?;
+    session.keys(b"\x1b")?;
+    session.wait_focused_pane("Outline")?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+fn rust_analyzer_available() -> bool {
+    let available = Command::new("rust-analyzer")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !available {
+        eprintln!("Skipping real-server smoke test: rust-analyzer is unavailable.");
+    }
+    available
+}
+
+fn personal_rust_settings() -> io::Result<tempfile::TempDir> {
     let user = common::temp_dir()?;
     fs::create_dir(user.path().join("ardent"))?;
     fs::write(
         user.path().join("ardent/config.yaml"),
         "schema: 1\nlanguage-servers: {rust: {}}\n",
     )?;
+    Ok(user)
+}
+
+#[test]
+fn rust_lsp_rename_across_files() -> io::Result<()> {
+    if !rust_analyzer_available() {
+        return Ok(());
+    }
+    let dir = project()?;
+    let root = dir.path();
+    let user = personal_rust_settings()?;
     let config_file = root.join(".ardent/config.yaml");
     let config = fs::read_to_string(&config_file)?;
     fs::write(
@@ -235,6 +294,174 @@ fn rust_lsp_rename_across_files() -> io::Result<()> {
     })?;
     session.keys(b"q")?;
     session.wait_screen(&["fn restart"], &["Actions:"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn rust_lsp_rename_from_trait_implementation() -> io::Result<()> {
+    if !rust_analyzer_available() {
+        return Ok(());
+    }
+    let dir = project()?;
+    let root = dir.path();
+    let user = personal_rust_settings()?;
+    let declarations = "\
+impl Switch for Engine {
+    fn reset(&self) {}
+}
+pub struct Engine;
+pub trait Switch { fn reset(&self); }
+pub struct Fan;
+impl Switch for Fan { fn reset(&self) {} }
+pub struct Timer;
+impl Timer { pub fn reset(&self) {} }
+mod calls;
+";
+    let calls = "\
+use crate::{Engine, Fan, Switch, Timer};
+pub fn start(engine: Engine, fan: Fan, switch: &dyn Switch, timer: Timer) {
+    engine.reset();
+    fan.reset();
+    switch.reset();
+    timer.reset();
+}
+";
+    fs::write(root.join("a.rs"), declarations)?;
+    fs::write(root.join("calls.rs"), calls)?;
+    let mut session = session(root, user.path())?;
+    session.open_selected_file()?;
+    session.keys(b"jljp")?;
+    session.wait_for("fn reset properties")?;
+    session.keys(b"q")?;
+    preview_rename(&mut session, "3:12")?;
+    assert_eq!(fs::read_to_string(root.join("a.rs"))?, declarations);
+    assert_eq!(fs::read_to_string(root.join("calls.rs"))?, calls);
+    session.keys(b"y")?;
+    let renamed = declarations.replacen("fn reset", "fn restart", 3);
+    let callers = calls.replacen(".reset()", ".restart()", 3);
+    session.wait_until(
+        "sync the trait, its implementations and callers",
+        |screen| {
+            screen.contents().contains("fn restart")
+                && fs::read_to_string(root.join("a.rs")).ok().as_ref() == Some(&renamed)
+                && fs::read_to_string(root.join("calls.rs")).ok().as_ref() == Some(&callers)
+        },
+    )?;
+    session.keys(b"q")?;
+    session.wait_screen(&["fn restart"], &["Actions:"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn rust_lsp_rechecks_excluded_callers_and_opens_only_the_selected_source() -> io::Result<()> {
+    if !rust_analyzer_available() {
+        return Ok(());
+    }
+    let dir = project()?;
+    let root = dir.path();
+    let user = personal_rust_settings()?;
+    let config_file = root.join(".ardent/config.yaml");
+    fs::write(
+        &config_file,
+        fs::read_to_string(&config_file)?.replace("exclude: []", "exclude: [out.rs]"),
+    )?;
+    let declarations = format!("{DECLARATIONS}mod out;\n");
+    fs::write(root.join("a.rs"), &declarations)?;
+    fs::write(root.join("out.rs"), "")?;
+    fs::write(root.join("unused.rs"), [0xff, 0x00])?;
+
+    // Count actual server starts across discovery and preparation on an unchanged workspace.
+    let wrapper = user.path().join("record-start");
+    fs::write(
+        &wrapper,
+        "#!/bin/sh\necho started >> \"$0.log\"\nexec rust-analyzer \"$@\"\n",
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700))?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        format!(
+            "schema: 1\nlanguage-servers:\n  rust: {{executable: '{}'}}\n",
+            wrapper.display()
+        ),
+    )?;
+    let mut session = session(root, user.path())?;
+    session.open_selected_file()?;
+    session.keys(b"jljp")?;
+    session.wait_for("fn reset properties")?;
+    session.keys(b"q")?;
+    preview_rename(&mut session, "3:12")?;
+    assert_eq!(
+        fs::read_to_string(wrapper.with_extension("log"))?
+            .lines()
+            .count(),
+        1
+    );
+    let excluded = "pub fn outside(e: crate::Engine) { e.reset(); }\n";
+    fs::write(root.join("out.rs"), excluded)?;
+    session.keys(b"y")?;
+    session.wait_for("Preview the action again")?;
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
+    session.keys(b"r")?;
+    session.wait_for("new-name:")?;
+    session.keys(b"restart\r")?;
+    session.wait_for("out.rs is outside the project's source scope")?;
+    assert_eq!(fs::read_to_string(root.join("a.rs"))?, declarations);
+    assert_eq!(fs::read_to_string(root.join("calls.rs"))?, CALLERS);
+    assert_eq!(fs::read_to_string(root.join("out.rs"))?, excluded);
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    // The browser reports the malformed, unrelated input on exit.
+    assert_eq!(session.child.wait()?.code(), Some(1));
+    Ok(())
+}
+
+#[test]
+fn rust_lsp_rechecks_a_sibling_workspace_member_before_the_first_write() -> io::Result<()> {
+    if !rust_analyzer_available() {
+        return Ok(());
+    }
+    let workspace = common::temp_dir()?;
+    let root = workspace.path();
+    let library = root.join("library");
+    let consumer = root.join("consumer");
+    fs::create_dir(&library)?;
+    fs::create_dir(&consumer)?;
+    create_rust_project(&library)?;
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = '2'\nmembers = ['library', 'consumer']\n",
+    )?;
+    fs::write(
+        consumer.join("Cargo.toml"),
+        "[package]\nname = 'consumer'\nversion = '0.1.0'\nedition = '2021'\n[lib]\npath = 'lib.rs'\n[dependencies]\nardent-rename-test = {path = '../library'}\n",
+    )?;
+    let outside = consumer.join("lib.rs");
+    fs::write(&outside, "")?;
+    let user = personal_rust_settings()?;
+    let mut session = session(&library, user.path())?;
+    session.open_selected_file()?;
+    session.keys(b"jljp")?;
+    session.wait_for("fn reset properties")?;
+    session.keys(b"q")?;
+    preview_rename(&mut session, "3:12")?;
+    let caller = "pub fn call(engine: ardent_rename_test::Engine) { engine.reset(); }\n";
+    fs::write(&outside, caller)?;
+    session.keys(b"y")?;
+    session.wait_for("outside the project write policy")?;
+    assert_eq!(fs::read_to_string(library.join("a.rs"))?, DECLARATIONS);
+    assert_eq!(fs::read_to_string(library.join("calls.rs"))?, CALLERS);
+    assert_eq!(fs::read_to_string(outside)?, caller);
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());

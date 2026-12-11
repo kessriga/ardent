@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 04:01'
+updated_date: '2026-12-11 05:01'
 labels: []
 milestone: m-4
 dependencies:
@@ -80,6 +80,11 @@ outline. Like Settings, it groups entries by plugin and lets the reader inspect 
 Use the OpenSpec change for the implementation sequence. After TASK-39 supplies reviewed workspace edits, add command
 declarations and user opt-in, connect the language server, route rename through shared review, then add the browser
 controls and verify the two-file rename.
+
+Address the eight review findings. Track semantic inputs independently of writable files and check them at approval,
+resolve trait declarations before granting edits across implementations, use package-owned command identities and
+transitive eligibility, and test session startup, cancellation and user opt-out. Re-run the fast gate with the live Rust
+browser fixtures.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -96,4 +101,13 @@ packaging tests passed.
 
 The final just check-fast passed after the cancellation and Tags navigation fixes. Strict OpenSpec validation passed all
 17 items. The full just check and OpenSpec archive are pending finalization.
+
+Review fixes verified in the terminal with rust-analyzer 1.96.0. Renaming a trait implementation covered the trait, both
+implementations, and concrete and dynamic callers. A caller added in an excluded file or a sibling Cargo package
+invalidated approval before the first write. The first preview started one server and succeeded with an unrelated
+malformed Rust file. Removing user opt-in stopped the idle server.
+
+The final just check-fast passed, including all 19 browser tests. Tests covered distinct command IDs for plugins sharing
+a scanner namespace, inherited grants, and cancellation of a blocked didOpen write. Native guest tests and both package
+tests also passed.
 <!-- SECTION:NOTES:END -->
