@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 05:51'
+updated_date: '2026-12-11 09:44'
 labels: []
 milestone: m-4
 dependencies:
@@ -29,8 +29,8 @@ ordinal: 41000
 A reader who renames a Rust method from the outline expects calls to that method to follow, even in another file. Two
 types can define methods with the same spelling. Let the existing Rust format plugin package declare optional Language
 Server Protocol (LSP) support so the language server can resolve the selected symbol. Ardent manages the connection and
-source writes. The package supplies the Rust-specific settings. Users can enable the default server or choose a
-compatible executable in User Settings. Project Settings cannot select an executable.
+source writes. The package supplies the Rust-specific settings. Rust uses rust-analyzer by default. Users can disable it
+or choose a compatible executable in User Settings. Project Settings cannot select an executable.
 
 A command may invoke one semantic action or compose it with other actions. Use semantic rename as the first action with
 a stable identifier and typed arguments. The selected declaration’s rename grant covers the approved edits to its
@@ -89,6 +89,10 @@ browser fixtures.
 Recheck the original semantic scope when resuming an interrupted rename. Test shared scanner namespaces through package
 loading and expose the offline reason in the inspector. Honor server sync capabilities and user opt-out during requests,
 cache range conversion per document, and verify all seven review fixes with the fast gate.
+
+Enable the bundled Rust language server on demand with no User Settings entry. Keep an explicit off switch and
+executable override, update the specification and README, and exercise the default and opt-out through the terminal
+browser.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -121,4 +125,10 @@ after the new caller was removed. Opt-out interrupted both startup and an active
 document synchronization capabilities, disabled code actions, and one source read per referenced file per reply. Rust
 and Markdown shared a scanner namespace with separate command catalogs and file-root grants. The full just check remains
 pending finalization.
+
+Rust now uses the bundled rust-analyzer default on demand. The live browser tests renamed methods across files with no
+User Settings file and with a settings file that omits Rust. They also verified executable overrides and stopping an
+idle or busy server with enabled: false. The final just check-fast passed. An earlier run reported a transient project
+lock in a workspace reference test. The complete rerun passed without changes. Strict OpenSpec validation passed all 17
+items.
 <!-- SECTION:NOTES:END -->

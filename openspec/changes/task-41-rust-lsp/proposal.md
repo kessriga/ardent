@@ -9,8 +9,8 @@ it.
 ## What Changes
 
 - Let the Rust format plugin declare optional Language Server Protocol (LSP) support with `rust-analyzer` as its
-  default. The user enables it and can select a compatible executable in User Settings. Structural actions work
-  independently.
+  default. Rust semantic actions use it on demand. Users can disable it or select another compatible executable in User
+  Settings. Structural actions work independently.
 - Define shared LSP commands, properties and tags in the `lsp` namespace. A plugin command inherits its contract and
   supplies its own stable ID. A reader can inspect those declarations even when the server is offline.
 - Open a read-only Commands outline with `C`. Group entries by plugin. Discover the server's refactorings for the

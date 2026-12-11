@@ -1,24 +1,34 @@
 ## Purpose
 
-Let format plugins describe semantic commands that Ardent can inspect offline and prepare through a user-enabled
-language server.
+Let format plugins describe semantic commands that Ardent can inspect offline and prepare on demand through a language
+server.
 
 ## ADDED Requirements
 
-### Requirement: Opt in to a server in User Settings
+### Requirement: Resolve language servers from trusted defaults and User Settings
 
-Ardent SHALL use an external language server only when the user has enabled it. Only User Settings may override the
-trusted package default with a compatible executable. Project configuration and project-supplied packages SHALL NOT
-select the executable. The host SHALL own the connection, negotiate capabilities and preserve the scanner sandbox.
+Ardent SHALL use the bundled Rust server on demand by default. Only User Settings may disable the server or select a
+different executable. The host SHALL own the connection, negotiate capabilities and preserve the scanner sandbox.
 
-#### Scenario: Open a project without user opt-in
+#### Scenario: Use a plugin without a bundled default
 
-- **WHEN** a project enables Rust or includes a plugin advertising an executable, and the user has not enabled a server
-- **THEN** opening the project starts no language server and ordinary Rust browsing and structural actions work
+- **WHEN** a project package advertises an executable and the host has no bundled default for that package
+- **THEN** Ardent requires a user-selected executable before it can connect
+
+#### Scenario: Rename with default settings
+
+- **WHEN** a reader requests semantic rename in a Rust project with no User Settings file or no Rust server entry
+- **THEN** Ardent uses the bundled executable name `rust-analyzer` to find the server
+
+#### Scenario: Disable the Rust server
+
+- **WHEN** the user sets `language-servers.rust.enabled` to `false` in User Settings
+- **THEN** Ardent stops any active Rust server, keeps semantic rename unavailable and allows structural actions
+- **AND** an executable override or a project setting cannot re-enable it
 
 #### Scenario: Choose a compatible server
 
-- **WHEN** the user enables Rust LSP and selects a compatible executable in User Settings
+- **WHEN** the user selects a compatible executable in User Settings
 - **THEN** Ardent connects to that executable even if the project nominates a different one
 - **AND** if the executable is missing, exits, or lacks rename support, the reader sees why rename is unavailable and
   can continue using structural actions

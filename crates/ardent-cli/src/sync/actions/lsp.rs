@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::{thread, time::Duration};
 
 use ardent_core::actions::{ActionParameter, WorkspaceActionOffer};
-use ardent_core::config::{self, ConfigScope};
+use ardent_core::config::{self, ConfigScope, LanguageServerSettings};
 use ardent_core::outline::{self, Node};
 use ardent_core::structure;
 use ardent_core::tags::{ActionDeclaration, ActionVerb, TagDefinitions};
@@ -52,7 +52,7 @@ impl Connections {
             connections
                 .extract_if(.., |name, connection| {
                     let enabled = config.is_some_and(|settings| {
-                        selected_executable(settings, name, root)
+                        selected_executable(settings.language_servers.get(name), name, root)
                             .is_ok_and(|path| path == connection.executable)
                     });
                     if !enabled {
@@ -85,17 +85,15 @@ impl Connection {
 }
 
 fn selected_executable(
-    settings: &config::Config,
+    preferences: Option<&LanguageServerSettings>,
     package: &str,
     root: &Path,
 ) -> io::Result<PathBuf> {
-    let preferences = settings
-        .language_servers
-        .get(package)
-        .ok_or_else(|| error("Language server disabled in User Settings"))?;
+    if !preferences.map_or(package == "rust", |settings| settings.enabled) {
+        return Err(error("Language server disabled in User Settings"));
+    }
     let name = preferences
-        .executable
-        .clone()
+        .and_then(|settings| settings.executable.clone())
         .or_else(|| {
             (package == "rust")
                 .then(ardent_format::bundled_rust_server)
@@ -105,18 +103,20 @@ fn selected_executable(
     executable::resolve(&name, root)
 }
 
-fn user_executable(path: &Path, package: &str, root: &Path) -> io::Result<PathBuf> {
-    let text = fs::read_to_string(path).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            error("Language server disabled in User Settings")
-        } else {
-            e
+fn user_executable(path: Option<&Path>, package: &str, root: &Path) -> io::Result<PathBuf> {
+    if let Some(path) = path {
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let settings = ConfigScope::User
+                    .browse_settings(&text)
+                    .map_err(io::Error::other)?;
+                return selected_executable(settings.language_servers.get(package), package, root);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
         }
-    })?;
-    let settings = ConfigScope::User
-        .browse_settings(&text)
-        .map_err(io::Error::other)?;
-    selected_executable(&settings, package, root)
+    }
+    selected_executable(None, package, root)
 }
 
 struct Documents {
@@ -253,7 +253,7 @@ impl Documents {
 #[derive(Clone)]
 pub(crate) struct Server {
     package: String,
-    settings_file: PathBuf,
+    settings_file: Option<PathBuf>,
     input_files: Vec<String>,
     connections: Connections,
     root: PathBuf,
@@ -275,11 +275,9 @@ impl Server {
             .language_server
             .as_ref()
             .ok_or_else(|| error("No language server declared"))?;
-        let path = xdg::config_dir()
-            .ok_or_else(|| error("Language server disabled in User Settings"))?
-            .join(config::FILE_NAME);
+        let path = xdg::config_dir().map(|dir| dir.join(config::FILE_NAME));
         let root = project.root.canonicalize()?;
-        let configured = user_executable(&path, &plugin.name, &root);
+        let configured = user_executable(path.as_deref(), &plugin.name, &root);
         Ok(Self {
             package: plugin.name.clone(),
             settings_file: path,
@@ -344,7 +342,7 @@ impl Server {
             .lock()
             .map_err(|_| error("Language server registry unavailable"))?;
         // A selection may outlive the User Settings under which the command was discovered.
-        let current = user_executable(&self.settings_file, &self.package, &self.root);
+        let current = user_executable(self.settings_file.as_deref(), &self.package, &self.root);
         if connections
             .get(&self.package)
             .is_some_and(|connection| current.as_ref().ok() != Some(&connection.executable))

@@ -3,6 +3,8 @@ mod rust_recovery;
 use std::cell::RefCell;
 use std::sync::Arc;
 
+use ardent_core::actions::WorkspaceActionOffer;
+
 use super::*;
 use crate::agent::action_signatures;
 use crate::sync::actions::workspace::SourceReplacement;
@@ -28,6 +30,13 @@ fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
         .push(rename_registration(provider.clone()));
     fs::write(dir.path().join("caller.txt"), CALLER)?;
     Ok((dir, project, provider))
+}
+
+fn fixture_rename_enabled(offers: &[WorkspaceActionOffer]) -> Option<bool> {
+    offers
+        .iter()
+        .find(|offer| offer.id.as_str() == "fixture.rename")
+        .map(|offer| offer.enabled)
 }
 
 fn rename_request(args: &[String]) -> PreviewRequest {
@@ -268,7 +277,7 @@ fn stale_tag_assignment_preserves_independent_actions() -> io::Result<()> {
     fs::write(root.join("config.yaml"), config)?;
     let baseline = project.agent_action_choices(TARGET, &|| true)?.0;
     assert!(!baseline.set_property.is_empty());
-    assert!(baseline.workspace.is_empty());
+    assert_eq!(fixture_rename_enabled(&baseline.workspace), None);
 
     let (outline, _) = project.agent_outline("a.rs", SOURCE, &|| true)?;
     let method = outline
@@ -287,7 +296,10 @@ fn stale_tag_assignment_preserves_independent_actions() -> io::Result<()> {
         )
     };
     write_assignment(&method.fingerprint)?;
-    assert!(project.agent_action_choices(TARGET, &|| true)?.0.workspace[0].enabled);
+    assert_eq!(
+        fixture_rename_enabled(&project.agent_action_choices(TARGET, &|| true)?.0.workspace),
+        Some(true)
+    );
 
     write_assignment("0000000000000000")?;
     let available = project.agent_action_choices(TARGET, &|| true)?.0;
@@ -295,13 +307,16 @@ fn stale_tag_assignment_preserves_independent_actions() -> io::Result<()> {
         serde_json::to_value(available.set_property)?,
         serde_json::to_value(baseline.set_property)?
     );
-    assert!(available.workspace.is_empty());
+    assert_eq!(available.workspace, baseline.workspace);
 
     fs::write(
         root.join("config.yaml"),
         format!("{config}tag-extensions:\n  rust.fn: {{tags: [renamable]}}\n"),
     )?;
-    assert!(project.agent_action_choices(TARGET, &|| true)?.0.workspace[0].enabled);
+    assert_eq!(
+        fixture_rename_enabled(&project.agent_action_choices(TARGET, &|| true)?.0.workspace),
+        Some(true)
+    );
     Ok(())
 }
 
@@ -481,7 +496,10 @@ fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -
         original: "true".into(),
     };
     project.set_action_enabled(&toggle, &revision, "false", &|| true)?;
-    assert!(!project.agent_action_choices(TARGET, &|| true)?.0.workspace[0].enabled);
+    assert_eq!(
+        fixture_rename_enabled(&project.agent_action_choices(TARGET, &|| true)?.0.workspace),
+        Some(false)
+    );
     assert!(
         project
             .execute_preview(TARGET, &revision, &request, &digest)
@@ -499,12 +517,9 @@ fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -
         dir.path().join(".ardent/config.yaml"),
         "schema: 1\nformats: {rust: {}}\n",
     )?;
-    assert!(
-        project
-            .agent_action_choices(TARGET, &|| true)?
-            .0
-            .workspace
-            .is_empty()
+    assert_eq!(
+        fixture_rename_enabled(&project.agent_action_choices(TARGET, &|| true)?.0.workspace),
+        None
     );
     assert!(
         project

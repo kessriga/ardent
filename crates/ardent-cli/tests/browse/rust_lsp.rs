@@ -6,6 +6,8 @@ use std::process::Command;
 
 use super::{Session, common, pty};
 
+const DISABLED: &str = "schema: 1\nlanguage-servers: {rust: {enabled: false}}\n";
+
 const DECLARATIONS: &str = "\
 impl Engine {
     pub fn reset(&self) {}
@@ -60,6 +62,8 @@ fn rust_lsp_inspect_offline_commands() -> io::Result<()> {
     let dir = project()?;
     let root = dir.path();
     let user = common::temp_dir()?;
+    fs::create_dir(user.path().join("ardent"))?;
+    fs::write(user.path().join("ardent/config.yaml"), DISABLED)?;
     let mut session = session(root, user.path())?;
     session.keys(b"C")?;
     session.wait_focused_pane("Commands")?;
@@ -159,7 +163,7 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
 }
 
 #[test]
-fn rust_lsp_removing_user_opt_in_stops_an_idle_server_while_browsing_commands() -> io::Result<()> {
+fn rust_lsp_disabling_stops_an_idle_server_while_browsing_commands() -> io::Result<()> {
     use rustix::io::Errno;
     use rustix::process::{self, Pid};
 
@@ -192,7 +196,7 @@ fn rust_lsp_removing_user_opt_in_stops_an_idle_server_while_browsing_commands() 
     session.keys(b"C")?;
     session.wait_focused_pane("Commands")?;
     process::test_kill_process(pid)?;
-    fs::write(settings, "schema: 1\n")?;
+    fs::write(settings, DISABLED)?;
     session.wait_until("stop the disabled server without a new command", |_| {
         process::test_kill_process(pid) == Err(Errno::SRCH)
     })?;
@@ -205,7 +209,7 @@ fn rust_lsp_removing_user_opt_in_stops_an_idle_server_while_browsing_commands() 
 }
 
 #[test]
-fn rust_lsp_removing_user_opt_in_interrupts_startup_and_running_requests() -> io::Result<()> {
+fn rust_lsp_disabling_interrupts_startup_and_running_requests() -> io::Result<()> {
     use rustix::io::Errno;
     use rustix::process::{self, Pid};
 
@@ -241,7 +245,7 @@ fn rust_lsp_removing_user_opt_in_interrupts_startup_and_running_requests() -> io
         let raw = fs::read_to_string(pid_file)?;
         let pid = Pid::from_raw(raw.parse().map_err(io::Error::other)?)
             .ok_or_else(|| io::Error::other("invalid server PID"))?;
-        fs::write(settings, "schema: 1\n")?;
+        fs::write(settings, DISABLED)?;
         session.wait_until("stop the busy server after opt-out", |_| {
             process::test_kill_process(pid) == Err(Errno::SRCH)
         })?;
@@ -284,9 +288,10 @@ fn rust_lsp_rename_across_files() -> io::Result<()> {
     }
     let dir = project()?;
     let root = dir.path();
-    let user = personal_rust_settings()?;
+    let user = common::temp_dir()?;
     let config_file = root.join(".ardent/config.yaml");
-    let config = fs::read_to_string(&config_file)?;
+    let config = fs::read_to_string(&config_file)?
+        + "language-servers: {rust: {executable: /ignored/project/server}}\n";
     fs::write(
         &config_file,
         config.replace("exclude: []", "exclude: [calls.rs]"),
@@ -359,7 +364,9 @@ fn rust_lsp_rename_from_trait_implementation() -> io::Result<()> {
     }
     let dir = project()?;
     let root = dir.path();
-    let user = personal_rust_settings()?;
+    let user = common::temp_dir()?;
+    fs::create_dir(user.path().join("ardent"))?;
+    fs::write(user.path().join("ardent/config.yaml"), "schema: 1\n")?;
     let declarations = "\
 impl Switch for Engine {
     fn reset(&self) {}

@@ -33,11 +33,12 @@ identifier byte range from the guest. Keep the extension optional for packages w
 
 ### Keep the server process in the CLI
 
-Add a project-scoped LSP client in `ardent-cli`. Read opt-in and executable selection through the User Settings parser,
-before ordinary project overrides are merged. Resolve the default from the trusted installation or bundled package
-metadata. A project pin can describe the scanner and its commands but cannot redirect process launch. Resolve the
-executable independently of the project directory and launch it directly. Keep the server outside the scanner’s Wasmtime
-instance and leave scanning independent of startup, handshake failure and disconnects.
+Add a project-scoped LSP client in `ardent-cli`. Enable the bundled Rust server on demand when the User Settings file or
+its Rust entry is absent. An explicit `enabled: false` disables the server even when an executable override exists. Read
+both settings from the user configuration before merging ordinary project overrides. Resolve the Rust default from
+bundled package metadata. A project pin can describe the scanner and its commands but cannot redirect process launch.
+Resolve the executable independently of the project directory and launch it directly. Keep the server outside the
+scanner’s Wasmtime instance and leave scanning independent of startup, handshake failure and disconnects.
 
 On initialization, negotiate rename, optional prepare-rename, code actions and document position encoding. Track
 document versions against the source bytes used for each request. Convert the guest’s identifier byte range to a

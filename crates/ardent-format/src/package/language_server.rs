@@ -19,7 +19,7 @@ pub fn bundled_rust_server() -> Option<String> {
     Some(manifest.language_server?.executable)
 }
 
-/// Optional capabilities of an installed format. Only trusted user settings choose a process.
+/// Optional capabilities of an installed format. The host chooses the executable from its bundled default or User Settings.
 #[derive(Clone, Debug)]
 pub struct LanguageServer {
     pub language: String,

@@ -3,16 +3,17 @@
 TASK-39 is the implementation dependency. Use its stable action IDs, typed arguments, snapshot, review and recovery
 contracts when they land. Run `just check-fast` after code or input changes during implementation and review.
 
-## 1. Package declarations and user opt-in
+## 1. Package declarations and user settings
 
 - [x] 1.1 Load shared LSP declarations through the tag system. Declare `rust.rename` with its inherited contract and
   grant. Test offline resolution of the stable ID, argument, declaring owner and local restrictions.
 - [x] 1.2 Add optional language-server metadata to the verified Rust package and expose the method identifier span from
       the guest. Test a method preceded by attributes and a comment containing its name. Verify older packages still
       scan. Follow `guests/README.md` for guest checks and rebuilding affected release packages.
-- [x] 1.3 Add User Settings for opt-in and executable override. Test the default, user override, missing opt-in and a
-  conflicting project config or project-pinned package. Verify the project cannot launch its chosen executable.
-  Document the working User Settings example and the package default in the README.
+- [x] 1.3 Enable Rust LSP by default and add User Settings for disabling it or changing its executable. Test missing
+      settings, explicit opt-out, an executable override and a conflicting project config or project-pinned package.
+      Verify the project cannot launch its chosen executable. Document the working User Settings example and the package
+      default in the README.
 
 ## 2. Host negotiation and read-only discovery
 

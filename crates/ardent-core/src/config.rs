@@ -37,7 +37,7 @@ pub struct Config<Selector = String> {
     /// The enabled view plugins by name.
     #[serde(default)]
     pub views: BTreeMap<String, ViewConfig>,
-    /// An entry in User Settings opts a format into language server support.
+    /// Personal preferences for each format package’s language server.
     #[serde(default, rename = "language-servers")]
     pub language_servers: BTreeMap<String, LanguageServerSettings>,
     /// Project declarations for custom tags attached to nodes.
@@ -102,11 +102,21 @@ pub struct FormatConfig {
 #[serde(deny_unknown_fields)]
 pub struct ViewConfig {}
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct LanguageServerSettings {
+    pub enabled: bool,
     /// Omit this to use the default from the trusted package.
     pub executable: Option<String>,
+}
+
+impl Default for LanguageServerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            executable: None,
+        }
+    }
 }
 
 /// The user configuration can also contain personal browser controls.
@@ -349,7 +359,13 @@ mod tests {
             Some("/personal/server")
         );
         let default = ConfigScope::User.parse("schema: 1\nlanguage-servers: {rust: {}}")?;
+        assert!(default.language_servers["rust"].enabled);
         assert!(default.language_servers["rust"].executable.is_none());
+        let disabled =
+            "schema: 1\nlanguage-servers: {rust: {enabled: false, executable: /personal/server}}";
+        let mut project = ConfigScope::Project.browse_settings(text)?;
+        project.inherit(ConfigScope::User.browse_settings(disabled)?);
+        assert!(!project.language_servers["rust"].enabled);
         Ok(())
     }
 

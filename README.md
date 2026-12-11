@@ -132,17 +132,19 @@ the project file. The `exclude: []` written by init explicitly clears the list.
 
 ### Rename a Rust method and its callers
 
-Install `rust-analyzer` on your executable search path, enable the Rust format in the project, and add this entry to
-**User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`):
+With the Rust format enabled in your project and `rust-analyzer` on your `PATH`, semantic rename works without a User
+Settings entry. Ardent starts the server when a semantic action needs it.
+
+To turn it off, set `enabled: false` in **User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`):
 
 ```yaml
 schema: 1
 language-servers:
-  rust: {}
+  rust: {enabled: false}
 ```
 
-To select another compatible server, set `executable` under `rust` to its absolute path. Remove the `rust` entry to
-disable the connection. Project packages can declare commands. User Settings controls which executable Ardent starts.
+To use another compatible server, set `language-servers.rust.executable` to its absolute path in User Settings. Omit
+`enabled` or set it to `true` to use that server. Removing the whole `rust` entry restores the `rust-analyzer` default.
 
 Press `C` in the explorer or outline, expand `rust`, select Rename and press `p` to inspect its inherited `lsp.rename`
 declaration. The Commands outline works offline. Esc closes the inspector, and Esc in Commands returns to your previous
