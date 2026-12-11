@@ -677,6 +677,19 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.deletion_extent(source, index, node))
     }
 
+    /// Check binding conflicts in source syntax that a language server may not resolve.
+    pub fn check_rename_binding(
+        &mut self,
+        source: &[u8],
+        identifier_start: usize,
+        new_name: &str,
+        references: &[u32],
+    ) -> Result<(), RuntimeError> {
+        self.with_runtime(|runtime| {
+            runtime.check_rename_binding(source, identifier_start, new_name, references)
+        })
+    }
+
     /// Map reference byte ranges to syntax adjustments for the selected declaration and its new name.
     /// A format without shorthand syntax returns an empty map.
     pub fn rename_shorthands(

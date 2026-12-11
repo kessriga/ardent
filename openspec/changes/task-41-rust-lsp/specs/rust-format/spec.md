@@ -27,6 +27,17 @@ Existing structural name edits SHALL keep their local behavior.
 - **THEN** renaming the field to `reading` previews `Gauge { reading: value }`
 - **AND** renaming the binding to `reading` instead previews `Gauge { value: reading }`
 
+#### Scenario: Preserve the parameter binding after a rename
+
+- **WHEN** a proposed name would bind an edited use to another local, or a local macro may capture a parameter that the
+  server omitted
+- **THEN** Ardent rejects the rename before approval and preserves the original binding
+
+#### Scenario: Equivalent spellings in a trait and its implementation
+
+- **WHEN** a trait declares `r#tick` and an implementation declares `tick`
+- **THEN** the reader can rename the method and review its resolved callers from either declaration
+
 #### Scenario: Browse Rust without a server
 
 - **WHEN** the server is disabled or unavailable

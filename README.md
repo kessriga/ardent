@@ -170,8 +170,10 @@ approval. After an interruption, `ardent sync` uses the recorded approval to fin
 the name property still changes only the declaration. Press `A` to inspect other refactorings for the current range.
 
 When you start on a trait implementation, the preview includes the trait method, its implementations and their resolved
-callers. Ardent checks those references again before the first write. If a caller is in an excluded file or outside the
-project, Ardent reports its path and leaves the files untouched.
+callers. When you rename a function parameter, Ardent checks that its uses still refer to that parameter after the edit.
+If it cannot verify a use inside a local macro, it reports the location before approval. Ardent checks the references
+again before the first write. If a caller is in an excluded file or outside the project, Ardent reports its path and
+leaves the files untouched.
 
 The `rust_lsp_rename_across_files` browser test exercises this flow with an installed `rust-analyzer`. Run
 `cargo test -p ardent-cli --test browse rust_lsp_rename_across_files -- --nocapture` to see whether it ran or skipped

@@ -1,0 +1,10 @@
+package ardent:format@0.1.0;
+
+interface rename-bindings {
+    /// Check syntax that may hide binding conflicts from the language server.
+    check: func(source: list<u8>, identifier-start: u32, new-name: string, references: list<u32>) -> result<_, string>;
+}
+
+world source-rename-bindings {
+    export rename-bindings;
+}

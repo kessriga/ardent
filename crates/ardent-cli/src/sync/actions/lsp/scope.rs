@@ -1,6 +1,7 @@
-use std::{io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
 
 use ardent_core::actions::ReviewedMove;
+use ardent_core::highlight::Category;
 use ardent_format::RenameAdjustment;
 
 use serde_json::{Value, json};
@@ -49,7 +50,11 @@ impl Rename {
                     },
                     active,
                 )?;
-                if declaration.old.as_bytes() != identifier {
+                let actual = declaration.old.as_bytes();
+                let same = actual == identifier
+                    || (self.server.language == "rust"
+                        && rust_spelling(actual) == rust_spelling(identifier));
+                if !same {
                     return Err(error("Declaration does not identify the selected name"));
                 }
                 target = json!({"textDocument":{"uri":uri}, "position":range["start"]});
@@ -79,6 +84,25 @@ impl Rename {
             |file| snapshot.source(file),
             active,
             |text, edits| {
+                if self.server.language == "rust"
+                    && let Some(bare) = name.strip_prefix("r#")
+                {
+                    // Rust format strings spell implicit captures without the raw identifier prefix.
+                    let spans = plugin
+                        .highlight(text.as_bytes())
+                        .map_err(io::Error::other)?;
+                    for edit in edits.iter_mut() {
+                        let index =
+                            spans.partition_point(|span| span.range.end <= edit.range.start);
+                        if spans.get(index).is_some_and(|span| {
+                            span.category == Category::StringLiteral
+                                && span.range.start <= edit.range.start
+                                && edit.range.end <= span.range.end
+                        }) {
+                            edit.new = bare.to_owned();
+                        }
+                    }
+                }
                 let adjustments = plugin
                     .rename_shorthands(text.as_bytes(), &self.declaration_type, name)
                     .map_err(io::Error::other)?;
@@ -120,6 +144,11 @@ impl Rename {
             return Err(error(
                 "The declaration does not reference the selected identifier",
             ));
+        }
+        if self.server.language == "rust"
+            && self.declaration_type.strip_prefix(&self.plugin.namespace) == Some(".parameter")
+        {
+            self.check_parameter(docs, snapshot, name, &scope, active)?;
         }
         Ok(WorkspaceScope {
             replacements: scope,
@@ -193,6 +222,42 @@ impl Rename {
         }
         Ok(moves)
     }
+}
+
+/// Rust servers may omit an optional raw prefix. Keep the requested spelling only at an
+/// independently authorized identifier or shorthand insertion, before constructing the preview.
+pub(super) fn preserve_raw_spelling(
+    edits: &mut [SourceReplacement],
+    scope: &[SourceReplacement],
+    raw: &str,
+    bare: &str,
+) {
+    let allowed: BTreeMap<_, _> = scope
+        .iter()
+        .map(|edit| ((edit.file.as_str(), edit.range.start, edit.range.end), edit))
+        .collect();
+    let forms = [
+        (raw.to_owned(), bare.to_owned()),
+        (format!("{raw}: "), format!("{bare}: ")),
+        (format!(": {raw}"), format!(": {bare}")),
+    ];
+    for edit in edits {
+        let Some(expected) = allowed.get(&(edit.file.as_str(), edit.range.start, edit.range.end))
+        else {
+            continue;
+        };
+        if edit.old == expected.old
+            && forms
+                .iter()
+                .any(|(requested, canonical)| &expected.new == requested && &edit.new == canonical)
+        {
+            edit.new.clone_from(&expected.new);
+        }
+    }
+}
+
+fn rust_spelling(name: &[u8]) -> &[u8] {
+    name.strip_prefix(b"r#").unwrap_or(name)
 }
 
 fn reviewed_move(from: &Path, to: &Path) -> io::Result<ReviewedMove> {

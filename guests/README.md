@@ -45,7 +45,9 @@ executable from User Settings or the bundled Rust default. A project copy of the
 
 The Rust component also exports `source-rename-shorthands`. It identifies the source ranges that expand or contract a
 record field when the new field name and the local binding would otherwise change meaning. The host checks these edits
-against independently resolved symbol references before review.
+against independently resolved symbol references before review. The Rust component also exports `source-rename-bindings`
+to check for local macro uses that the server may omit when renaming a parameter. Parameter rename requires this export.
+For a project with an older bundled Rust package, run `ardent update` to install the current component.
 
 Two format packages can share a scanner namespace when their node types have distinct IDs. Each source file uses its own
 scanner's file-root layout and action grants. The Commands outline lists each package's commands under its name.

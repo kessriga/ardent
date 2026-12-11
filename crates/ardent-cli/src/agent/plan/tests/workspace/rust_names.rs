@@ -254,3 +254,81 @@ fn resume_between_module_moves() -> io::Result<()> {
     assert_eq!(fs::metadata(declaration)?.modified()?, written);
     Ok(())
 }
+
+#[test]
+fn live_rust_checks_parameter_bindings_and_raw_identifier_spellings() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "rename_rust_bindings")
+}
+
+#[test]
+#[ignore = "runs in a child process with isolated user settings"]
+fn rename_rust_bindings() -> io::Result<()> {
+    let source = r#"pub struct P;
+pub trait Tick { fn r#tick(&self); }
+impl Tick for P { fn tick(&self) {} }
+pub fn invoke() { P.tick(); }
+pub fn sum(x: i32) -> i32 { let n = 1; x + n }
+pub fn captured(n: i32) -> i32 { macro_rules! read_n { () => { n } } read_n!() }
+pub fn bulletin(n: usize) -> String { macro_rules! msg { () => { std::format!("{:>n$}", 2) } } msg!() }
+pub fn clean(n: i32) -> i32 { macro_rules! add { ($n:expr) => { $n + 1 } } add!(n) }
+pub fn consume(x: i32) -> i32 { let _ = { let n = 0; n }; x }
+pub fn display(x: usize) -> String { format!("{x}") }
+"#;
+    let (dir, project) = library(source)?;
+    let path = dir.path().join("a.rs");
+    let (_, revision) = project.agent_outline("a.rs", source.as_bytes(), &|| true)?;
+    for (node, name, reason) in [
+        ("fn sum/params/x", "n", "which binding"),
+        ("fn captured/params/n", "v", "local macro"),
+        ("fn bulletin/params/n", "v", "local macro"),
+    ] {
+        let target = format!("a.rs#{node}");
+        let mut step = rename_step(&target);
+        step["arguments"] = json!([name]);
+        let plan: Plan = serde_json::from_value(json!({"steps":[step]}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
+        let error = plan
+            .review(&project, &mut revisions, &|| true)
+            .expect_err("unsafe parameter rename");
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(fs::read_to_string(&path)?, source);
+    }
+    let mut before = source.to_owned();
+    for (node, name, expected) in [
+        (
+            "fn clean/params/n",
+            "number",
+            vec![("clean(n:", "clean(number:"), ("add!(n)", "add!(number)")],
+        ),
+        (
+            "fn consume/params/x",
+            "n",
+            vec![("consume(x:", "consume(n:"), ("n }; x", "n }; n")],
+        ),
+        (
+            "fn display/params/x",
+            "r#fresh",
+            vec![("display(x:", "display(r#fresh:"), ("{x}", "{fresh}")],
+        ),
+        (
+            "impl Tick for P/fn tick",
+            "r#fresh",
+            vec![("r#tick(", "tick("), ("tick(", "r#fresh(")],
+        ),
+    ] {
+        let (_, revision) = project.agent_outline("a.rs", before.as_bytes(), &|| true)?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
+        let mut step = rename_step(&format!("a.rs#{node}"));
+        step["arguments"] = json!([name]);
+        let plan: Plan = serde_json::from_value(json!({"steps":[step]}))?;
+        let reviewed = plan
+            .review(&project, &mut revisions, &|| true)
+            .map_err(|error| io::Error::other(format!("{node}: {error}")))?;
+        reviewed.execute(&project, revisions, &|| true, &|_, _| {})?;
+        for (old, new) in expected {
+            before = before.replace(old, new);
+        }
+        assert_eq!(fs::read_to_string(&path)?, before, "{node}");
+    }
+    Ok(())
+}

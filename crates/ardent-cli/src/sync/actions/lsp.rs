@@ -1,4 +1,5 @@
 //! Adapt one plugin command to the host's independently resolved write scope and reviewed edit.
+mod bindings;
 mod browser;
 mod executable;
 mod inputs;
@@ -819,7 +820,7 @@ impl WorkspaceProvider for Rename {
         snapshot: &WorkspaceSnapshot,
         _node: &Node,
         args: &[FieldValue],
-        _scope: &[SourceReplacement],
+        scope: &[SourceReplacement],
         active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit> {
         let name = new_name(args)?;
@@ -833,15 +834,6 @@ impl WorkspaceProvider for Rename {
                 "The new name does not replace exactly the selected identifier",
             ));
         }
-        candidate.splice(range, new);
-        let result_path = plugin
-            .outline(&self.file, &candidate)
-            .map_err(io::Error::other)?
-            .nodes
-            .get(self.index)
-            .ok_or_else(|| error("Renamed declaration no longer has a node path"))?
-            .path
-            .clone();
         let (replacements, moves) =
             self.with_target(Query::Rename, snapshot, active, |docs, mut target| {
                 target["newName"] = json!(name);
@@ -857,9 +849,30 @@ impl WorkspaceProvider for Rename {
                 )?;
                 let mut replacements =
                     ranges.resolve(changes.edits(), |file| snapshot.source(file), active)?;
+                if self.server.language == "rust"
+                    && let Some(bare) = name.strip_prefix("r#")
+                {
+                    scope::preserve_raw_spelling(&mut replacements, scope, name, bare);
+                }
                 replacements.retain(|edit| edit.old != edit.new);
                 Ok((replacements, changes.moves))
             })?;
+        let declaration = replacements
+            .iter()
+            .find(|edit| edit.file == self.file && edit.range == range)
+            .ok_or_else(|| error("The language server did not rename the selected identifier"))?;
+        if declaration.new != name {
+            return Err(error("The server changed the requested declaration name"));
+        }
+        candidate.splice(range, declaration.new.bytes());
+        let result_path = plugin
+            .outline(&self.file, &candidate)
+            .map_err(io::Error::other)?
+            .nodes
+            .get(self.index)
+            .ok_or_else(|| error("Renamed declaration no longer has a node path"))?
+            .path
+            .clone();
         Ok(ProviderEdit {
             moves,
             result_path,

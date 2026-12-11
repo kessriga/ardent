@@ -22,6 +22,7 @@ mod placement;
 mod placement_discovery;
 mod properties;
 mod property_edits;
+mod rename_bindings;
 mod rename_shorthands;
 mod tags;
 pub(crate) use tags::segment as tag_segment;

@@ -8,12 +8,45 @@ pub(super) fn check(
     child: &str,
     name: &str,
 ) -> Result<(), String> {
+    check_members(
+        container.named_children(&mut container.walk()),
+        source,
+        child,
+        name,
+    )
+}
+
+pub(crate) fn check_parameter_rename(
+    parameter: Node<'_>,
+    source: &[u8],
+    name: &str,
+) -> Result<(), String> {
+    let parameters = parameter
+        .parent()
+        .filter(|owner| owner.kind() == "parameters")
+        .ok_or("Cannot locate the parameter list")?;
+    check_members(
+        parameters
+            .named_children(&mut parameters.walk())
+            .filter(|member| *member != parameter),
+        source,
+        "parameter",
+        name,
+    )
+}
+
+fn check_members<'tree>(
+    members: impl Iterator<Item = Node<'tree>>,
+    source: &[u8],
+    child: &str,
+    name: &str,
+) -> Result<(), String> {
     let item = match child {
         "fn" | "const" | "static" => Some(Namespace::Value),
         "mod" | "struct" | "enum" | "union" | "type" | "trait" => Some(Namespace::Type),
         _ => None,
     };
-    for member in container.named_children(&mut container.walk()) {
+    for member in members {
         let taken = if let Some(namespace) = item {
             if member.kind() == "use_declaration" {
                 import_conflicts(member, source, namespace, name)?
@@ -69,7 +102,7 @@ impl Namespace {
     }
 }
 
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.strip_prefix("r#")
         .unwrap_or(a)
         .nfc()
