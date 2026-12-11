@@ -103,6 +103,7 @@ impl Reviewed {
                 format!("type: #{}", self.draft.type_tag),
             ],
             initialized_type: None,
+            moves: Vec::new(),
             replacements: Vec::new(),
             replaces_contents: false,
             arguments: self.draft.fields.clone().into_iter().collect(),

@@ -192,7 +192,7 @@ fn linked_worktree(entry: &DirEntry) -> bool {
 }
 
 mod project_files;
-pub(crate) use project_files::project_files;
+pub(crate) use project_files::{check_move_destination, project_files};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathKind {

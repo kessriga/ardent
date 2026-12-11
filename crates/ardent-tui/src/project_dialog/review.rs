@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use ardent_core::actions::ReviewedReplacement;
+use ardent_core::actions::{ReviewedMove, ReviewedReplacement};
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -20,6 +20,7 @@ pub struct PlanStep {
     pub initialized_type: Option<String>,
     pub replaces_contents: bool,
     pub replacements: Vec<ReviewedReplacement>,
+    pub moves: Vec<ReviewedMove>,
     /// Field labels paired with the original values in execution order.
     pub arguments: Vec<(String, String)>,
 }
@@ -155,7 +156,10 @@ impl PlanOutline {
                     .iter()
                     .map(|(label, value)| format!("{label}: {value}")),
             );
-            lines.extend(crate::replacement_review::lines(&step.replacements));
+            lines.extend(crate::replacement_review::lines(
+                &step.replacements,
+                &step.moves,
+            ));
         }
         lines.join("\n")
     }
@@ -216,7 +220,7 @@ impl PlanOutline {
                     self.argument_rows(&mut rows, (index, Part::Value(i)), label, value, width);
                 }
             }
-            for (i, line) in crate::replacement_review::lines(&step.replacements)
+            for (i, line) in crate::replacement_review::lines(&step.replacements, &step.moves)
                 .into_iter()
                 .enumerate()
             {
@@ -224,7 +228,10 @@ impl PlanOutline {
                     .push(((index, Part::Replacement(i)), rows.lines.len()));
                 rows.text("  ", &line, width);
             }
-            if step.arguments.is_empty() && step.details.is_empty() && step.replacements.is_empty()
+            if step.arguments.is_empty()
+                && step.details.is_empty()
+                && step.replacements.is_empty()
+                && step.moves.is_empty()
             {
                 rows.text("    ", &step.summary, width);
             }
@@ -393,6 +400,7 @@ mod tests {
             summary: "Create item".into(),
             reason: "User request".into(),
             initialized_type: Some("example.item".into()),
+            moves: Vec::new(),
             replacements: Vec::new(),
             replaces_contents: false,
             arguments: vec![

@@ -201,11 +201,16 @@ fn older_project_preserves_ignore_rules_and_git_add_skips_the_receipt() -> io::R
 
     store(root, &request)?;
     let mut expected = original.to_vec();
-    expected.extend_from_slice(b"\r\n/.pending-workspace-edit.yaml\r\n");
+    expected.extend_from_slice(b"\r\n/.pending-workspace-edit.yaml\r\n/.workspace-moves/\r\n");
     assert_eq!(fs::read(&ignore)?, expected);
     let relative = ".ardent/.pending-workspace-edit.yaml";
     git(root, &["check-ignore", "-q", "--", relative])?;
+    let capture = ".ardent/.workspace-moves/private/resource";
+    fs::create_dir_all(root.join(".ardent/.workspace-moves/private"))?;
+    fs::write(root.join(capture), "retained original")?;
+    git(root, &["check-ignore", "-q", "--", capture])?;
     git(root, &["add", "-A"])?;
+    assert!(git(root, &["ls-files", "--", capture])?.is_empty());
     assert!(git(root, &["ls-files", "--", relative])?.is_empty());
     assert_eq!(
         git(root, &["ls-files", "--", ".ardent/visible.yaml"])?,
@@ -315,4 +320,51 @@ fn published_receipt_has_a_protected_owner_only_windows_acl() -> io::Result<()> 
     store(root, &request)?;
     crate::windows_access::verify_private_file(&record(root))?;
     clear(root)
+}
+
+#[test]
+fn withdrawal_restores_a_captured_source_after_cache_and_project_receipt_loss() -> io::Result<()> {
+    use crate::sync::actions::workspace_publish;
+    use ardent_core::actions::ReviewedMove;
+    let (dir, mut request) = fixture()?;
+    let root = dir.path();
+    fs::write(root.join("a.rs"), b"old")?;
+    request.edit.moves = vec![ReviewedMove {
+        from: "a.rs".into(),
+        to: "b.rs".into(),
+    }];
+    (request.edit.move_directories, request.edit.move_sources) = workspace_publish::review_moves(
+        root,
+        &request.edit.moves,
+        &request.edit.revisions.files,
+        &|| true,
+    )?;
+    let approval = store(root, &request)?;
+    let error = workspace_publish::publish(
+        root,
+        &request.edit,
+        &|| true,
+        |p| {
+            approval.checkpoint(p)?;
+            if !root.join("a.rs").exists() && !root.join("b.rs").exists() {
+                return Err(io::Error::other("interrupted during capture"));
+            }
+            Ok(())
+        },
+        |_| Ok(()),
+    )
+    .expect_err("interrupted");
+    assert!(
+        error.to_string().contains("interrupted during capture"),
+        "{error}"
+    );
+    drop(approval);
+    fs::remove_dir_all(root.join(".ardent/cache"))?;
+    fs::write(record(root), b"changed")?;
+    assert!(load(root).is_err());
+    abandon(root)?;
+    assert_eq!(fs::read(root.join("a.rs"))?, b"new");
+    assert!(!root.join("b.rs").exists());
+    assert!(load(root)?.is_none());
+    Ok(())
 }

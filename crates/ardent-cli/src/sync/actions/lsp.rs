@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use super::lsp_session::{self, Encoding, Session};
 use super::workspace::{
     ProviderEdit, SourceReplacement, WorkspaceProvider, WorkspaceRegistration, WorkspaceResolver,
-    WorkspaceSnapshot,
+    WorkspaceScope, WorkspaceSnapshot,
 };
 use super::{Project, Selection};
 use crate::xdg;
@@ -467,6 +467,7 @@ impl Target {
                     server: server.clone(),
                     file: selected.file.clone(),
                     identifier: identifier.range.clone(),
+                    declaration_type: node.type_tag.clone(),
                     command_id: command.id,
                     parameters: command.parameters,
                     plugin: selected.plugin.clone(),
@@ -612,6 +613,7 @@ pub(crate) fn unavailable(project: &Project, plugin: &FormatPlugin) -> Option<St
 }
 
 struct Rename {
+    declaration_type: String,
     plugin: FormatPlugin,
     index: usize,
     server: Server,
@@ -637,6 +639,25 @@ impl Rename {
         self.server
             .connected_at(query, Some(&revision), active, |docs| {
                 docs.close_other_documents(&uri, active)?;
+                if snapshot.relocated().next().is_some() {
+                    let sources = ardent_format::patterns::compile(
+                        &self.server.root,
+                        &self.plugin.default_files,
+                    )
+                    .map_err(io::Error::other)?;
+                    for old in snapshot.relocated().filter(|p| {
+                        !snapshot.overlays().contains_key(*p)
+                            && sources.matched(p, false).is_ignore()
+                    }) {
+                        let bytes = snapshot.source(old)?;
+                        docs.sync_overlay(
+                            &self.server.uri(old)?,
+                            &self.server.language,
+                            std::str::from_utf8(&bytes).map_err(io::Error::other)?,
+                            active,
+                        )?;
+                    }
+                }
                 for (file, original) in snapshot.overlays() {
                     let original = std::str::from_utf8(original).map_err(io::Error::other)?;
                     docs.sync_overlay(
@@ -688,7 +709,7 @@ impl WorkspaceResolver for Rename {
         _node: &Node,
         args: &[FieldValue],
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Option<Vec<SourceReplacement>>> {
+    ) -> io::Result<Option<WorkspaceScope>> {
         let name = new_name(args)?;
         self.with_target(Query::Verify, snapshot, active, |docs, target| {
             self.reference_scope(snapshot, docs, target, name, active)
@@ -702,7 +723,7 @@ impl WorkspaceResolver for Rename {
         _node: &Node,
         args: &[FieldValue],
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Vec<SourceReplacement>> {
+    ) -> io::Result<WorkspaceScope> {
         let name = new_name(args)?;
         self.with_target(Query::References, snapshot, active, |docs, target| {
             if docs
@@ -711,9 +732,19 @@ impl WorkspaceResolver for Rename {
                 .pointer("/renameProvider/prepareProvider")
                 == Some(&Value::Bool(true))
             {
-                let prepare =
-                    docs.session
-                        .request("textDocument/prepareRename", target.clone(), active)?;
+                let prepare = docs.session.request("textDocument/prepareRename", target.clone(), active)
+                    .map_err(|err| {
+                        if self.server.language == "rust"
+                            && err.to_string().contains("No references found at position")
+                        {
+                            error(format!(
+                                "The language server could not resolve the identifier in {}. Check that the file belongs to a Cargo target or a rust-project.json crate. ({err})",
+                                self.file
+                            ))
+                        } else {
+                            err
+                        }
+                    })?;
                 if prepare.is_null() {
                     return Err(error("Server declined to rename this identifier"));
                 }
@@ -761,25 +792,26 @@ impl WorkspaceProvider for Rename {
             .ok_or_else(|| error("Renamed declaration no longer has a node path"))?
             .path
             .clone();
-        let replacements =
+        let (replacements, moves) =
             self.with_target(Query::Rename, snapshot, active, |docs, mut target| {
                 target["newName"] = json!(name);
                 let edit = docs
                     .session
                     .request("textDocument/rename", target, active)?;
-                let edits = replies::text_edits(
+                let ranges = ranges::ReplyRanges::new(&self.server.root, docs.session.encoding)?;
+                let changes = replies::document_changes(
                     &edit,
+                    &ranges,
                     |uri| docs.open.get(uri).map(|d| d.version),
                     active,
                 )?;
-                let ranges = ranges::ReplyRanges::new(&self.server.root, docs.session.encoding)?;
-                ranges.resolve(
-                    edits.into_iter().map(Ok),
-                    |file| snapshot.source(file),
-                    active,
-                )
+                let mut replacements =
+                    ranges.resolve(changes.edits(), |file| snapshot.source(file), active)?;
+                replacements.retain(|edit| edit.old != edit.new);
+                Ok((replacements, changes.moves))
             })?;
         Ok(ProviderEdit {
+            moves,
             result_path,
             replacements,
         })

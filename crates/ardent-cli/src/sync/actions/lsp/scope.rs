@@ -1,10 +1,15 @@
-use std::io;
+use std::{io, path::Path};
+
+use ardent_core::actions::ReviewedMove;
+use ardent_format::RenameAdjustment;
 
 use serde_json::{Value, json};
 
 use super::ranges::ReplyRanges;
 use super::replies::TextEdit;
-use super::{Documents, Rename, SourceReplacement, WorkspaceSnapshot, advertised, error};
+use super::{
+    Documents, Rename, SourceReplacement, WorkspaceScope, WorkspaceSnapshot, advertised, error,
+};
 
 impl Rename {
     pub(super) fn reference_scope(
@@ -14,7 +19,7 @@ impl Rename {
         mut target: Value,
         name: &str,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Vec<SourceReplacement>> {
+    ) -> io::Result<WorkspaceScope> {
         let bytes = snapshot.source(&self.file)?;
         let identifier = bytes
             .get(self.identifier.clone())
@@ -28,6 +33,7 @@ impl Rename {
             new: name.into(),
         };
         let ranges = ReplyRanges::new(&self.server.root, docs.session.encoding)?;
+        let moves = self.module_moves(snapshot, docs, &target, &ranges, &declaration, active)?;
         // An implementation's references can omit its trait declaration and sibling implementations.
         if advertised(&docs.session.capabilities["declarationProvider"]) {
             let reply = docs
@@ -67,7 +73,39 @@ impl Rename {
                     new_text: name,
                 })
             });
-        let mut scope = ranges.resolve(locations, |file| snapshot.source(file), active)?;
+        let mut plugin = self.plugin.clone();
+        let mut scope = ranges.resolve_with(
+            locations,
+            |file| snapshot.source(file),
+            active,
+            |text, edits| {
+                let adjustments = plugin
+                    .rename_shorthands(text.as_bytes(), &self.declaration_type, name)
+                    .map_err(io::Error::other)?;
+                for edit in edits {
+                    let Some(adjustment) = adjustments.get(&(edit.range.start, edit.range.end))
+                    else {
+                        continue;
+                    };
+                    let (range, new) = match adjustment {
+                        RenameAdjustment::InsertField(offset) => {
+                            (*offset..*offset, format!("{name}: "))
+                        }
+                        RenameAdjustment::InsertValue(offset) => {
+                            (*offset..*offset, format!(": {name}"))
+                        }
+                        RenameAdjustment::Remove(range) => (range.clone(), String::new()),
+                    };
+                    edit.old = text
+                        .get(range.clone())
+                        .ok_or_else(|| error("Invalid shorthand range"))?
+                        .to_owned();
+                    edit.range = range;
+                    edit.new = new;
+                }
+                Ok(())
+            },
+        )?;
         if !scope
             .iter()
             .any(|r| r.file == declaration.file && r.range == declaration.range)
@@ -83,8 +121,87 @@ impl Rename {
                 "The declaration does not reference the selected identifier",
             ));
         }
-        Ok(scope)
+        Ok(WorkspaceScope {
+            replacements: scope,
+            moves,
+        })
     }
+    /// A module's definition locates its source independently of the server's proposed workspace edit.
+    fn module_moves(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        docs: &mut Documents,
+        target: &Value,
+        ranges: &ReplyRanges,
+        declaration: &SourceReplacement,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<ReviewedMove>> {
+        if self.server.language != "rust"
+            || self.declaration_type.strip_prefix(&self.plugin.namespace) != Some(".mod")
+            || !advertised(&docs.session.capabilities["definitionProvider"])
+        {
+            return Ok(Vec::new());
+        }
+        let locations = docs
+            .session
+            .request("textDocument/definition", target.clone(), active)?;
+        let Some((uri, _)) = declaration_location(&locations)? else {
+            return Ok(Vec::new());
+        };
+        let definition = ranges.file(uri)?;
+        if definition == self.file {
+            return Ok(Vec::new());
+        }
+        let old = declaration.old.as_str();
+        let new = declaration.new.as_str();
+        let old = old.strip_prefix("r#").unwrap_or(old);
+        let new = new.strip_prefix("r#").unwrap_or(new);
+        if !Path::new(new).file_name().is_some_and(|part| part == new) {
+            return Err(error("Invalid module name"));
+        }
+        if !snapshot.files().contains_key(&definition) {
+            return Err(error(format!(
+                "{definition} is outside the project's source scope"
+            )));
+        }
+        let def = Path::new(&definition);
+        let stem = def.with_extension("");
+        let mut moves = Vec::new();
+        let directory = if def.file_name().is_some_and(|p| p == "mod.rs") {
+            def.parent()
+                .ok_or_else(|| error("Invalid module definition"))?
+        } else if def.extension().is_some_and(|p| p == "rs")
+            && stem.file_name().is_some_and(|p| p == old)
+        {
+            moves.push(reviewed_move(
+                def,
+                &def.with_file_name(format!("{new}.rs")),
+            )?);
+            &stem
+        } else {
+            // A custom #[path] does not authorize moving an unrelated name.
+            return Ok(moves);
+        };
+        if directory.file_name().is_some_and(|p| p == old)
+            && (snapshot
+                .files()
+                .keys()
+                .any(|file| Path::new(file).starts_with(directory))
+                || self.server.root.join(directory).is_dir())
+        {
+            moves.push(reviewed_move(directory, &directory.with_file_name(new))?);
+        }
+        Ok(moves)
+    }
+}
+
+fn reviewed_move(from: &Path, to: &Path) -> io::Result<ReviewedMove> {
+    let relative =
+        |p: &Path| crate::tracked::source_path(p).ok_or_else(|| error("Invalid module path"));
+    Ok(ReviewedMove {
+        from: relative(from)?,
+        to: relative(to)?,
+    })
 }
 
 fn declaration_location(reply: &Value) -> io::Result<Option<(&str, &Value)>> {

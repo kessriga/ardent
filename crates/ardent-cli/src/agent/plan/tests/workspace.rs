@@ -1,6 +1,8 @@
+mod rust_names;
 mod rust_recovery;
 
 use std::cell::RefCell;
+use std::process::Command;
 use std::sync::Arc;
 
 use ardent_core::actions::WorkspaceActionOffer;
@@ -16,6 +18,39 @@ const TARGET: &str = "a.rs#impl Engine/fn reset";
 const RESULT: &str = "a.rs#impl Engine/fn restart";
 const RECEIPT: &str = ".ardent/.pending-workspace-edit.yaml";
 const RENAMED_CALLER: &str = "Engine::restart(); Timer::reset();\n";
+
+fn run_live_rust_case(module: &str, case: &str) -> io::Result<()> {
+    if !Command::new("rust-analyzer")
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+    {
+        eprintln!("Skipping the live Rust rename test: rust-analyzer is unavailable.");
+        return Ok(());
+    }
+    let user = tempfile::tempdir()?;
+    fs::create_dir(user.path().join("ardent"))?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        "schema: 1\nlanguage-servers: {rust: {}}\n",
+    )?;
+    let test = format!(
+        "{}::{case}",
+        module.split_once("::").expect("test module").1
+    );
+    let output = Command::new(std::env::current_exe()?)
+        .args(["--ignored", "--exact", &test, "--nocapture"])
+        .env("XDG_CONFIG_HOME", user.path())
+        .env("XDG_DATA_HOME", user.path().join("data"))
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
 
 fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
     let (dir, mut project) = rust_project(SOURCE)?;
@@ -421,6 +456,7 @@ fn outline_and_agent_review_the_same_concrete_replacements() -> io::Result<()> {
         node_path,
         digest,
         replacements,
+        moves,
     } = project.preview(TARGET, &revision, &rename_request(&args), &|| true)?
     else {
         return Err(io::Error::other("expected rename preview"));
@@ -447,6 +483,7 @@ fn outline_and_agent_review_the_same_concrete_replacements() -> io::Result<()> {
     let plan: Plan = serde_json::from_value(json!({"steps":[rename()]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), revision.clone())]);
     let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert!(moves.is_empty());
     assert_eq!(review.review_steps()[0].replacements, replacements);
     assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
     assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);

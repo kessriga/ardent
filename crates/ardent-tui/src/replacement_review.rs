@@ -1,11 +1,14 @@
-use ardent_core::actions::{ReplacementContent, ReviewedReplacement};
+use ardent_core::actions::{ReplacementContent, ReviewedMove, ReviewedReplacement};
 
 use crate::project_dialog::review_text;
 
-pub(super) fn lines(replacements: &[ReviewedReplacement]) -> Vec<String> {
+pub(super) fn lines(replacements: &[ReviewedReplacement], moves: &[ReviewedMove]) -> Vec<String> {
     let mut sorted: Vec<_> = replacements.iter().collect();
     sorted.sort_by_key(|r| (&r.file, &r.node, r.start));
-    let mut lines = Vec::new();
+    let mut lines: Vec<_> = moves
+        .iter()
+        .map(|m| format!("Move {:?} → {:?}", m.from, m.to))
+        .collect();
     let mut previous_file = None;
     let mut previous_node = None;
     for edit in sorted {
@@ -42,7 +45,7 @@ mod tests {
     fn invalid_bytes_are_distinct_from_literal_text_in_the_review() -> std::io::Result<()> {
         let edit = ReviewedReplacement::between("f", None, b"\xff\x80", b"bytes [ff, 80]")?
             .expect("changed bytes");
-        let rows = lines(&[edit]);
+        let rows = lines(&[edit], &[]);
         assert_eq!(
             &rows[2..],
             ["    old: bytes [ff, 80]", r#"    new: "bytes [ff, 80]""#]
@@ -63,7 +66,7 @@ mod tests {
             )?,
             ReviewedReplacement::from_range("calls", None, b"a(); a();", 0..1, "b")?,
         ];
-        let rows = lines(&edits);
+        let rows = lines(&edits, &[]);
         assert_eq!(rows.iter().filter(|row| *row == "calls").count(), 1);
         assert_eq!(
             &rows[..7],

@@ -117,9 +117,10 @@ impl Draft {
                 node_path,
                 digest,
                 replacements,
+                moves,
             } => Step::Ready {
                 node_path,
-                review: crate::replacement_review::lines(&replacements).join("\n"),
+                review: crate::replacement_review::lines(&replacements, &moves).join("\n"),
                 digest,
                 row: 0,
             },

@@ -195,7 +195,7 @@ pub(super) fn load(root: &Path) -> io::Result<Option<(WorkspaceRequest, Approval
             Ok(None)
         };
     };
-    let Some(witness) = private.read()? else {
+    let Some(mut witness) = private.read()? else {
         return if bytes.is_some() {
             Err(unverified())
         } else {
@@ -225,6 +225,9 @@ pub(super) fn load(root: &Path) -> io::Result<Option<(WorkspaceRequest, Approval
     if witness.phase == Phase::Preparing {
         private.write(Phase::Active, witness.digest, &witness.progress)?;
     }
+    witness.progress.settle_capture(root, false, |p| {
+        private.write(Phase::Active, witness.digest, p)
+    })?;
     Ok(Some((
         record.request,
         Approval {
@@ -254,12 +257,15 @@ pub(crate) fn clear(root: &Path) -> io::Result<()> {
     consume(root, &private, witness)
 }
 
-/// Revoke this user's approval without interpreting the project copy or touching source files.
+/// Restore any privately captured source and revoke approval using only the owner's witness.
 pub(crate) fn abandon(root: &Path) -> io::Result<()> {
     let _lock = crate::sync::lock(&root.join(layout::ARDENT_DIR))
         .map_err(|error| io::Error::other(error.to_string()))?;
     let private = PrivateApproval::existing(root)?.ok_or_else(unverified)?;
-    let witness = private.read()?.ok_or_else(unverified)?;
+    let mut witness = private.read()?.ok_or_else(unverified)?;
+    witness.progress.settle_capture(root, true, |p| {
+        private.write(witness.phase, witness.digest, p)
+    })?;
     consume(root, &private, witness)
 }
 
@@ -374,24 +380,29 @@ impl PrivateApproval {
     }
 
     fn read(&self) -> io::Result<Option<Witness>> {
-        optional_read(&self.directory.pinned_path()?, Path::new(&self.name), 4096)?
-            .as_deref()
-            .map(Witness::decode)
-            .transpose()
+        optional_read(
+            &self.directory.pinned_path()?,
+            Path::new(&self.name),
+            MAX_RECEIPT_BYTES,
+        )?
+        .as_deref()
+        .map(Witness::decode)
+        .transpose()
     }
 
     fn write(&self, phase: Phase, digest: blake3::Hash, progress: &Progress) -> io::Result<()> {
         let path = self.directory.pinned_path()?;
         let mut file = NamedTempFile::new_in(&path)?;
-        file.write_all(
-            Witness {
-                phase,
-                digest,
-                progress: progress.clone(),
-            }
-            .encode()?
-            .as_bytes(),
-        )?;
+        let witness = Witness {
+            phase,
+            digest,
+            progress: progress.clone(),
+        }
+        .encode()?;
+        if witness.len() > MAX_RECEIPT_BYTES {
+            return Err(too_large());
+        }
+        file.write_all(witness.as_bytes())?;
         file.as_file().sync_all()?;
         file.persist(path.join(&self.name))
             .map_err(|err| err.error)?;

@@ -38,12 +38,13 @@ struct Agent(Arc<AtomicUsize>);
 #[test]
 fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Result<()> {
     use ardent_core::actions::{
-        ActionId, ActionParameter, ActionPreview, AvailableActions, PreviewRequest,
-        ReviewedReplacement,
+        ActionId, ActionParameter, ActionPreview, AvailableActions, PreviewRequest, ReviewedMove,
+        ReviewedReplacement, WorkspaceActionOffer,
     };
 
     #[derive(Default)]
     struct Provider {
+        rename_lookups: usize,
         previews: usize,
         writes: usize,
         cancelled: bool,
@@ -77,6 +78,7 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             revision: &str,
             active: &dyn Fn() -> bool,
         ) -> io::Result<WorkspaceActionOffer> {
+            self.rename_lookups += 1;
             self.available(node, revision, active)?
                 .workspace
                 .pop()
@@ -113,6 +115,10 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             Ok(ActionPreview::Complete {
                 node_path: node.into(),
                 digest: "reviewed".into(),
+                moves: vec![ReviewedMove {
+                    from: "before.rs".into(),
+                    to: "after.rs".into(),
+                }],
                 replacements: vec![ReviewedReplacement::from_range(
                     "calls",
                     None,
@@ -161,6 +167,30 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
     let mut browser = Browser::new(files(None));
     browser.actions = Some(host.clone());
     browser.enter(&load);
+    {
+        let busy = host.lock().expect("host");
+        press(&mut browser, Char('r'));
+        assert!(
+            browser
+                .dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.worker.is_none())
+        );
+        assert!(
+            snapshot(&browser, 110, 30)
+                .0
+                .join("\n")
+                .contains("new-name:")
+        );
+        press(&mut browser, Char('q'));
+        assert_eq!(
+            browser.dialog.as_ref().expect("rename input").input.values,
+            ["q"]
+        );
+        press(&mut browser, Esc);
+        assert!(browser.dialog.is_none());
+        assert_eq!(busy.rename_lookups, 0);
+    }
     for decision in [None, Some('n'), Some('y')] {
         if decision.is_none() {
             press(&mut browser, Char('A'));
@@ -187,7 +217,6 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             press(&mut browser, Enter);
         } else {
             press(&mut browser, Char('r'));
-            finish(&mut browser);
             assert!(
                 snapshot(&browser, 110, 30)
                     .0
@@ -217,6 +246,7 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             "1:1",
             "old: \"old\"",
             "new: \"query\"",
+            "Move \"before.rs\" → \"after.rs\"",
             "Apply reviewed edit?",
         ] {
             assert!(text.contains(expected), "{text}");
@@ -224,9 +254,19 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         assert_eq!(host.lock().expect("host").writes, 0);
         browser.dialog_key(Char(decision).into(), &paging, &load);
         finish(&mut browser);
+        if decision == 'y' {
+            let (rows, _) = snapshot(&browser, 110, 30);
+            assert!(
+                rows.join("\n")
+                    .contains("Moved \"before.rs\" → \"after.rs\"")
+            );
+        }
     }
     let provider = host.lock().expect("host");
-    assert_eq!((provider.previews, provider.writes), (2, 1));
+    assert_eq!(
+        (provider.rename_lookups, provider.previews, provider.writes),
+        (2, 2, 1)
+    );
     Ok(())
 }
 
@@ -245,6 +285,7 @@ impl HostedAgent for Agent {
                     summary: "Create function reset".into(),
                     details: vec!["create-node rust.fn reset on notes.md".into()],
                     initialized_type: None,
+                    moves: Vec::new(),
                     replacements: Vec::new(),
                     replaces_contents: false,
                     arguments: Vec::new(),
@@ -254,6 +295,7 @@ impl HostedAgent for Agent {
                     summary: "Set return type to u32".into(),
                     details: vec!["set-property return-type u32 on step 1".into()],
                     initialized_type: None,
+                    moves: Vec::new(),
                     replacements: Vec::new(),
                     replaces_contents: false,
                     arguments: Vec::new(),
@@ -325,6 +367,7 @@ fn remapped_navigation_on_a_wrapped_target_cannot_approve_the_plan() -> io::Resu
         reason: "User request".into(),
         arguments: vec![],
         initialized_type: None,
+        moves: Vec::new(),
         replacements: Vec::new(),
         replaces_contents: false,
     };
@@ -443,6 +486,7 @@ fn both_review_windows_page_multiline_replacements_before_dismissal() -> io::Res
                 initialized_type: None,
                 replaces_contents: false,
                 arguments: vec![],
+                moves: Vec::new(),
                 replacements: edits.to_vec(),
             }],
             |_| unreachable!("inspection and dismissal cannot publish"),
@@ -998,6 +1042,7 @@ impl SourceActions for Properties {
     ) -> io::Result<ardent_core::actions::ActionPreview> {
         assert_eq!(request.arguments, ["demo.deadline", "tomorrow"]);
         Ok(ardent_core::actions::ActionPreview::Complete {
+            moves: Vec::new(),
             replacements: vec![ardent_core::actions::ReviewedReplacement::from_range(
                 "notes.md",
                 Some(node),
@@ -1684,6 +1729,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
             "using: step 1, step 2".into(),
         ],
         initialized_type: None,
+        moves: Vec::new(),
         replacements: Vec::new(),
         replaces_contents: true,
         arguments: vec![("argument".into(), body.into())],

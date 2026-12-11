@@ -4,7 +4,9 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
-use super::{ConversationTurn, DecisionKeys, Dialog, DialogKind, Invocation, Stage};
+use super::{
+    ConversationTurn, DecisionKeys, Dialog, DialogKind, Invocation, Stage, WorkspaceCommand,
+};
 use crate::keymap::Context;
 use crate::render::{self, Paging};
 use crate::{Action, Browser};
@@ -80,6 +82,7 @@ impl Dialog {
         let compact_approval;
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
+            Stage::WorkspaceInputs(WorkspaceCommand::Rename) => "Enter preview · Esc cancel",
             Stage::WorkspaceInputs(_) => "Tab next argument · Enter preview · Esc cancel",
             Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Ctrl+G cancel request · Esc hide",
@@ -186,7 +189,7 @@ impl Dialog {
                 }
             }
             Stage::Available(list) => return list.draw(frame, content, scroll),
-            Stage::WorkspaceInputs(offer) => {
+            Stage::WorkspaceInputs(WorkspaceCommand::Offered(offer)) => {
                 lines.push(format!("@{} on {}", offer.id, offer.node_path));
                 for (parameter, value) in offer.arguments.iter().zip(&self.input.values) {
                     lines.push(format!(
@@ -195,7 +198,11 @@ impl Dialog {
                     ));
                 }
             }
-            Stage::Prompt | Stage::Answer(_) | Stage::Clarify { .. } | Stage::ConfirmDelete => {}
+            Stage::Prompt
+            | Stage::Answer(_)
+            | Stage::Clarify { .. }
+            | Stage::ConfirmDelete
+            | Stage::WorkspaceInputs(WorkspaceCommand::Rename) => {}
         }
         let editing = matches!(
             self.stage,
@@ -206,9 +213,10 @@ impl Dialog {
                 .areas(content);
         if editing {
             let prefix = match &self.stage {
-                Stage::WorkspaceInputs(offer) => {
+                Stage::WorkspaceInputs(WorkspaceCommand::Offered(offer)) => {
                     format!("{}: ", review_text(&offer.arguments[self.input.focus].name))
                 }
+                Stage::WorkspaceInputs(WorkspaceCommand::Rename) => "new-name: ".into(),
                 _ => "> ".to_owned(),
             };
             frame.render_widget(super::input_line(&self.input, &prefix, input.width), input);

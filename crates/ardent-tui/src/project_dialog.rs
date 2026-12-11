@@ -23,7 +23,7 @@ pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
     HostedAgent, Speaker,
 };
-use ardent_core::actions::{SourceActions, WorkspaceActionOffer};
+use ardent_core::actions::SourceActions;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -31,6 +31,7 @@ use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 use review::DecisionKeys;
+use workspace::WorkspaceCommand;
 
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
 
@@ -67,7 +68,7 @@ enum Stage {
     Review(AgentPlan),
     LoadingActions,
     Available(ActionList),
-    WorkspaceInputs(WorkspaceActionOffer),
+    WorkspaceInputs(WorkspaceCommand),
     ConfirmDelete,
     Refresh(String, String),
     Failed(String),
@@ -194,19 +195,6 @@ impl Dialog {
         let revision = self.request.revision.clone();
         self.work(false, "Loading available actions…", move |feedback| {
             let mut host = read_actions(&actions, feedback)?;
-            if command == Action::SemanticRename {
-                let offer = host.semantic_rename(&target, &revision, &|| feedback.active())?;
-                if !offer.enabled
-                    || offer.granted_by.is_empty()
-                    || offer.node_path != target
-                    || offer.arguments.is_empty()
-                {
-                    return Err(io::Error::other(
-                        "Semantic rename is unavailable on this node.",
-                    ));
-                }
-                return Ok(Stage::WorkspaceInputs(offer));
-            }
             if command == Action::Delete {
                 let available = host.available(&target, &revision, &|| feedback.active())?;
                 return if available.delete.as_deref() == Some(&target) {
@@ -315,13 +303,6 @@ impl Dialog {
         let reading_position = self.scroll;
         self.reset_scroll();
         self.stage = match result {
-            Ok(Stage::WorkspaceInputs(offer)) => {
-                self.input = Arguments::text_field();
-                self.input
-                    .values
-                    .resize(offer.arguments.len(), String::new());
-                Stage::WorkspaceInputs(offer)
-            }
             Ok(next) => next,
             Err(error) => {
                 match error
@@ -435,13 +416,16 @@ impl Browser {
             Action::AskAgent if self.agent.is_some() => {
                 Some(Dialog::new(DialogKind::Agent, request))
             }
-            Action::ShowActions | Action::Delete | Action::SemanticRename => {
-                self.actions.clone().map(|actions| {
-                    let mut dialog = Dialog::new(DialogKind::Actions, request);
-                    dialog.load_actions(actions, command);
-                    dialog
-                })
+            Action::SemanticRename if self.actions.is_some() => {
+                let mut dialog = Dialog::new(DialogKind::Actions, request);
+                dialog.stage = Stage::WorkspaceInputs(WorkspaceCommand::Rename);
+                Some(dialog)
             }
+            Action::ShowActions | Action::Delete => self.actions.clone().map(|actions| {
+                let mut dialog = Dialog::new(DialogKind::Actions, request);
+                dialog.load_actions(actions, command);
+                dialog
+            }),
             _ => None,
         }
     }
@@ -678,10 +662,10 @@ impl Browser {
                     dialog.unavailable_action();
                 }
             }
-            (Stage::WorkspaceInputs(offer), KeyCode::Enter) => {
+            (Stage::WorkspaceInputs(command), KeyCode::Enter) => {
                 if let Some(actions) = self.actions.clone() {
-                    let offer = offer.clone();
-                    dialog.preview_workspace(offer, actions);
+                    let command = command.clone();
+                    dialog.preview_workspace(command, actions);
                 }
             }
             (Stage::WorkspaceInputs(_), key) => {

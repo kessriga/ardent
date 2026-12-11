@@ -345,7 +345,7 @@ fn mount_id(file: &File) -> io::Result<u64> {
 }
 
 /// Identifies the file object across an atomic rename and process restart.
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct FileIdentity {
     volume: u64,
@@ -415,37 +415,8 @@ pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File
         .file_name()
         .ok_or_else(|| io::Error::other("missing source file name"))?;
     let directory = Directory::open(root, relative.parent().ok_or_else(stale)?)?;
-    #[cfg(unix)]
-    let file = {
-        use rustix::fs::{self as posix, Mode, OFlags};
-        File::from(posix::openat(
-            &directory.file,
-            name,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-            Mode::empty(),
-        )?)
-    };
-    #[cfg(windows)]
-    let file = {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        // Windows can defer the last-write timestamp until a writer closes its handle.
-        const FILE_SHARE_READ_DELETE: u32 = 0x5;
-        let file = File::options()
-            .read(true)
-            .share_mode(FILE_SHARE_READ_DELETE)
-            .custom_flags(0x00200000)
-            .open(directory.path.join(name))?;
-        if file.metadata()?.file_attributes() & 0x400 != 0 {
-            return Err(io::Error::other("source is a reparse point"));
-        }
-        file
-    };
-    let metadata = file.metadata()?;
-    #[cfg(unix)]
-    let links = std::os::unix::fs::MetadataExt::nlink(&metadata);
-    #[cfg(windows)]
-    let links = winapi_util::file::information(&file)?.number_of_links();
-    if !metadata.is_file() || links != 1 {
+    let file = directory.open_entry(name)?;
+    if !file.metadata()?.is_file() {
         return Err(io::Error::other(
             "expected a regular source file with one link",
         ));
@@ -454,6 +425,110 @@ pub(super) fn open_project_file(root: &Path, relative: &Path) -> io::Result<File
 }
 
 impl Directory {
+    /// Pin a regular single-link file or a directory without following a symlink.
+    pub(in crate::sync) fn open_entry(&self, name: &OsStr) -> io::Result<File> {
+        #[cfg(unix)]
+        let file = {
+            use rustix::fs::{self as posix, Mode, OFlags};
+            File::from(posix::openat(
+                &self.file,
+                name,
+                OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                Mode::empty(),
+            )?)
+        };
+        #[cfg(windows)]
+        let file = {
+            use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+            // Windows can defer the last-write timestamp until a writer closes its handle.
+            const FILE_SHARE_READ_DELETE: u32 = 0x5;
+            let file = File::options()
+                .read(true)
+                .share_mode(FILE_SHARE_READ_DELETE)
+                .custom_flags(0x00200000 | 0x02000000)
+                .open(self.path.join(name))?;
+            if file.metadata()?.file_attributes() & 0x400 != 0 {
+                return Err(io::Error::other("source is a reparse point"));
+            }
+            file
+        };
+        let metadata = file.metadata()?;
+        #[cfg(unix)]
+        let links = std::os::unix::fs::MetadataExt::nlink(&metadata);
+        #[cfg(windows)]
+        let links = winapi_util::file::information(&file)?.number_of_links();
+        if !metadata.is_dir() && (!metadata.is_file() || links != 1) {
+            return Err(io::Error::other(
+                "expected a regular source file with one link",
+            ));
+        }
+        Ok(file)
+    }
+
+    pub(in crate::sync) fn require_same_mount(&self, other: &Self) -> io::Result<()> {
+        if self.file_id()?.volume != other.file_id()?.volume {
+            return Err(io::Error::other(
+                "workspace move and staging directory must share a volume",
+            ));
+        }
+        #[cfg(target_os = "linux")]
+        if mount_id(&self.file)? != mount_id(&other.file)? {
+            return Err(io::Error::other(
+                "workspace move and staging directory must share a filesystem mount",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(in crate::sync) fn move_noreplace(
+        &self,
+        from: &OsStr,
+        dest: &Directory,
+        to: &OsStr,
+        _entry: &File,
+    ) -> io::Result<()> {
+        #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android"))]
+        {
+            use rustix::fs::{self as posix, RenameFlags};
+            Ok(posix::renameat_with(
+                &self.file,
+                from,
+                &dest.file,
+                to,
+                RenameFlags::NOREPLACE,
+            )?)
+        }
+        #[cfg(windows)]
+        {
+            let script = if _entry.metadata()?.is_dir() {
+                "$ErrorActionPreference = 'Stop'; [IO.Directory]::Move($env:ARDENT_FROM, $env:ARDENT_TO)"
+            } else {
+                "$ErrorActionPreference = 'Stop'; [IO.File]::Move($env:ARDENT_FROM, $env:ARDENT_TO)"
+            };
+            let output = crate::windows_access::powershell(script)?
+                .env("ARDENT_FROM", self.path.join(from))
+                .env("ARDENT_TO", dest.path.join(to))
+                .output()?;
+            if !output.status.success() {
+                return Err(io::Error::other(
+                    String::from_utf8_lossy(&output.stderr).trim(),
+                ));
+            }
+            Ok(())
+        }
+        #[cfg(all(
+            unix,
+            not(any(target_vendor = "apple", target_os = "linux", target_os = "android"))
+        ))]
+        {
+            let _ = (from, dest, to);
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "atomic no-replace rename unavailable",
+            ))
+        }
+    }
+
     #[cfg(unix)]
     pub(in crate::sync) fn open(root: &Path, relative: &Path) -> io::Result<Self> {
         use rustix::fs::{self as posix, Mode, OFlags};

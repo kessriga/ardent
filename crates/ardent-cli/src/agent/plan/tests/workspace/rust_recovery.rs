@@ -1,39 +1,8 @@
-use std::process::Command;
-
 use super::*;
 
 #[test]
 fn live_rust_recovery_rechecks_sibling_callers() -> io::Result<()> {
-    if !Command::new("rust-analyzer")
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success())
-    {
-        eprintln!("Skipping the recovery smoke test: rust-analyzer is unavailable.");
-        return Ok(());
-    }
-    let user = tempfile::tempdir()?;
-    fs::create_dir(user.path().join("ardent"))?;
-    fs::write(
-        user.path().join("ardent/config.yaml"),
-        "schema: 1\nlanguage-servers: {rust: {}}\n",
-    )?;
-    let test = format!(
-        "{}::recover_partial_rust_rename",
-        module_path!().split_once("::").expect("test module").1
-    );
-    let output = Command::new(std::env::current_exe()?)
-        .args(["--ignored", "--exact", &test, "--nocapture"])
-        .env("XDG_CONFIG_HOME", user.path())
-        .env("XDG_DATA_HOME", user.path().join("data"))
-        .output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok(())
+    run_live_rust_case(module_path!(), "recover_partial_rust_rename")
 }
 
 #[test]

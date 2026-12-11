@@ -299,10 +299,16 @@ impl WorkspaceRequest {
         let resolver = &current.registration(&self.id)?.resolver;
         let mut snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
         inputs.verify_snapshot(&snapshot)?;
+        snapshot.verify_move_policy(
+            &self.edit.moves[inputs.moved..],
+            &self.edit.move_directories,
+            active,
+        )?;
         if !inputs.recheck_scope {
             return Ok(());
         }
         // Recovery resolves the original symbol, even when some reviewed files have reached disk.
+        snapshot.restore_move_paths(&self.edit.moves[..inputs.moved])?;
         for (file, change) in &self.edit.files {
             if snapshot.files().get(file) != self.edit.revisions.files.get(file) {
                 snapshot.project(file, change.before.clone())?;
@@ -342,7 +348,8 @@ impl WorkspaceRequest {
         else {
             return Ok(false);
         };
-        workspace::verify_scope(&self.edit.replacements, &scope, active)?;
+        workspace::verify_scope(&self.edit.replacements, &scope.replacements, active)?;
+        workspace::verify_moves(&self.edit.moves, &scope.moves)?;
         Ok(true)
     }
 
@@ -465,11 +472,15 @@ impl Project {
         let request = selected
             .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
             .request;
-        let digest = structure::content_hash(&serde_json::to_vec(&request.edit.replacements)?);
+        let digest = structure::content_hash(&serde_json::to_vec(&(
+            &request.edit.replacements,
+            &request.edit.moves,
+        ))?);
         Ok(ActionPreview::Complete {
             node_path: request.edit.result_path,
             digest,
             replacements: request.edit.replacements,
+            moves: request.edit.moves,
         })
     }
 
@@ -494,6 +505,7 @@ impl Project {
             node_path: request.edit.result_path.clone(),
             digest: digest.clone(),
             replacements: request.edit.replacements.clone(),
+            moves: request.edit.moves.clone(),
         };
         *self
             .workspace

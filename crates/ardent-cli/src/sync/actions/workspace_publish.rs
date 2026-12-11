@@ -1,7 +1,14 @@
+#[cfg(test)]
+mod move_tests;
+mod moves;
+pub(crate) use moves::Identity as MoveIdentity;
+pub(super) use moves::review_moves;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
+use ardent_core::actions::ReviewedMove;
 use ardent_core::{layout, structure};
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +26,12 @@ use crate::sync::{source, source_insertion};
 pub(super) struct Progress {
     completed: usize,
     exchanging: Option<Exchange>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    move_identities: Vec<moves::Identity>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    exchanged_move_sources: BTreeMap<String, FileIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    capture: Option<moves::Capture>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -38,6 +51,9 @@ impl Progress {
         Self {
             completed,
             exchanging: None,
+            move_identities: Vec::new(),
+            exchanged_move_sources: BTreeMap::new(),
+            capture: None,
         }
     }
 
@@ -108,6 +124,7 @@ impl Progress {
 pub(crate) struct PublicationInputs {
     expected: WorkspaceRevisions,
     pub(super) recheck_scope: bool,
+    pub(super) moved: usize,
 }
 
 #[derive(Debug)]
@@ -143,7 +160,21 @@ impl PublicationInputs {
         Self {
             expected,
             recheck_scope: false,
+            moved: 0,
         }
+    }
+
+    fn apply_move(&mut self, movement: &ReviewedMove) {
+        self.expected.files = std::mem::take(&mut self.expected.files)
+            .into_iter()
+            .map(|(path, revision)| {
+                (
+                    moves::published_path(&path, std::slice::from_ref(movement)),
+                    revision,
+                )
+            })
+            .collect();
+        self.moved += 1;
     }
 
     pub(super) fn verify_snapshot(&self, snapshot: &WorkspaceSnapshot) -> io::Result<()> {
@@ -214,6 +245,7 @@ pub(super) struct ApprovedPublication<'a> {
     edit: &'a PreparedWorkspaceEdit,
     applied: BTreeSet<&'a str>,
     conflicts: BTreeMap<&'a str, io::Error>,
+    moves: moves::State,
 }
 
 impl<'a> ApprovedPublication<'a> {
@@ -223,12 +255,14 @@ impl<'a> ApprovedPublication<'a> {
         progress: &Progress,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Self> {
+        let moves = moves::State::inspect(root, edit, progress)?;
         let mut applied = BTreeSet::new();
         let mut conflicts = BTreeMap::new();
         for (index, (path, change)) in edit.files.iter().enumerate() {
             check_active(edit, &applied, active)?;
-            let read =
-                source_insertion::open_project_file(root, Path::new(path)).and_then(|file| {
+            let actual_path = moves::published_path(path, &edit.moves[..moves.moved]);
+            let read = source_insertion::open_project_file(root, Path::new(&actual_path)).and_then(
+                |file| {
                     let size = file.metadata()?.len();
                     let bytes = source::read(&file, size, ardent_format::MAX_SOURCE_BYTES)?;
                     if change.before != change.after {
@@ -239,7 +273,8 @@ impl<'a> ApprovedPublication<'a> {
                         }
                     }
                     Ok(bytes)
-                });
+                },
+            );
             match read {
                 Ok(bytes) if bytes == change.after => {
                     applied.insert(path.as_str());
@@ -261,6 +296,7 @@ impl<'a> ApprovedPublication<'a> {
             edit,
             applied,
             conflicts,
+            moves,
         })
     }
 
@@ -275,19 +311,34 @@ impl<'a> ApprovedPublication<'a> {
             edit,
             mut applied,
             conflicts,
+            mut moves,
         } = self;
         reject_conflicts(edit, &applied, &conflicts)?;
         let mut inputs = PublicationInputs::from_applied(edit, &applied);
-        let resuming = !applied.is_empty();
+        for movement in &edit.moves[..moves.moved] {
+            inputs.apply_move(movement);
+        }
+        moves
+            .verify(root, edit, &inputs, active)
+            .map_err(|error| failure(edit, &applied, None, error))?;
+        let resuming = !applied.is_empty() || moves.moved != 0;
         if resuming {
             if applied.len() != edit.files.len() {
                 verify_before_write(&inputs)
                     .map_err(|error| failure(edit, &applied, None, error))?;
             }
-            sync_applied(root, edit, &applied, active)?;
+            sync_applied(root, edit, &applied, moves.moved, active)?;
         }
         if applied.len() == edit.files.len() {
-            return Ok(());
+            inputs.recheck_scope = true;
+            return moves.finish(
+                root,
+                edit,
+                &mut inputs,
+                active,
+                checkpoint,
+                verify_before_write,
+            );
         }
         let metadata = Directory::open(root, Path::new(layout::ARDENT_DIR))?;
         layout::create_dir(&metadata.pinned_path()?, "cache/tmp")?;
@@ -301,6 +352,11 @@ impl<'a> ApprovedPublication<'a> {
             check_active(edit, &applied, active)?;
             let failed = |error| failure(edit, &applied, Some(file), error);
             let target = Target::open(root, Path::new(file), &change.before).map_err(failed)?;
+            if let Some(reviewed) = edit.move_sources.get(file)
+                && target.identity().map_err(failed)? != reviewed.entry
+            {
+                return Err(failed(io::Error::other("move source was replaced")));
+            }
             let replacement = target
                 .stage_in(&change.after, &staging_parent)
                 .map_err(failed)?;
@@ -316,7 +372,11 @@ impl<'a> ApprovedPublication<'a> {
             check_active(edit, &applied, active)?;
             inputs.recheck_scope = resuming || pending == 0;
             verify_before_write(&inputs).map_err(|error| failure(edit, &applied, None, error))?;
+            moves
+                .verify(root, edit, &inputs, active)
+                .map_err(|error| failure(edit, &applied, None, error))?;
             let failed = |error| failure(edit, &applied, Some(file), error);
+            let candidate = replacement.identity;
             let exchange = Exchange {
                 original: target.identity().map_err(failed)?,
                 candidate: replacement.identity,
@@ -327,6 +387,9 @@ impl<'a> ApprovedPublication<'a> {
             let intent = Progress {
                 completed: index,
                 exchanging: Some(exchange),
+                move_identities: Vec::new(),
+                exchanged_move_sources: moves.exchanges.clone(),
+                capture: None,
             };
             let displaced =
                 match replacement
@@ -335,12 +398,19 @@ impl<'a> ApprovedPublication<'a> {
                     Ok(displaced) => displaced,
                     Err(error) => {
                         if !error.get_ref().is_some_and(|e| e.is::<RecoveryRequired>()) {
-                            checkpoint(&Progress::completed(index)).map_err(failed)?;
+                            checkpoint(&Progress {
+                                exchanged_move_sources: moves.exchanges.clone(),
+                                ..Progress::completed(index)
+                            })
+                            .map_err(failed)?;
                         }
                         return Err(failed(error));
                     }
                 };
             applied.insert(file);
+            if edit.move_sources.contains_key(file) {
+                moves.exchanges.insert(file.to_owned(), candidate);
+            }
             inputs
                 .expected
                 .files
@@ -348,13 +418,26 @@ impl<'a> ApprovedPublication<'a> {
             let complete = target
                 .sync_parent()
                 .and_then(|()| layout::sync_dir(displaced.path()))
-                .and_then(|()| checkpoint(&Progress::completed(index + 1)));
+                .and_then(|()| {
+                    checkpoint(&Progress {
+                        exchanged_move_sources: moves.exchanges.clone(),
+                        ..Progress::completed(index + 1)
+                    })
+                });
             if let Err(error) = complete {
                 displaced.keep();
                 return Err(failure(edit, &applied, None, error));
             }
         }
-        Ok(())
+        inputs.recheck_scope = resuming;
+        moves.finish(
+            root,
+            edit,
+            &mut inputs,
+            active,
+            checkpoint,
+            verify_before_write,
+        )
     }
 }
 
@@ -396,15 +479,19 @@ fn reject_conflicts(
         .map(|(file, error)| format!("{file}: {error}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let report = describe(edit, |file| {
-        if conflicts.contains_key(file) {
-            "failed"
-        } else if applied.contains(file) {
-            "applied"
-        } else {
-            "skipped"
-        }
-    });
+    let report = describe(
+        edit,
+        |_| "skipped",
+        |file| {
+            if conflicts.contains_key(file) {
+                "failed"
+            } else if applied.contains(file) {
+                "applied"
+            } else {
+                "skipped"
+            }
+        },
+    );
     Err(io::Error::other(PublicationFailure {
         report: format!("{reasons}\n{report}"),
         may_have_written: !applied.is_empty(),
@@ -415,12 +502,14 @@ fn sync_applied(
     root: &Path,
     edit: &PreparedWorkspaceEdit,
     applied: &BTreeSet<&str>,
+    moved: usize,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     // Recovery may follow a replacement that completed immediately before the directory flush.
     for &file in applied {
         check_active(edit, applied, active)?;
-        let path = Path::new(file);
+        let actual_path = moves::published_path(file, &edit.moves[..moved]);
+        let path = Path::new(&actual_path);
         let flush = || {
             let current = source_insertion::open_project_file(root, path)?;
             let bytes = source::read(
@@ -475,21 +564,25 @@ fn failure(
     let changed = error
         .get_ref()
         .and_then(|e| e.downcast_ref::<ChangedInputs>());
-    let report = describe(edit, |file| {
-        if changed.is_some_and(|inputs| inputs.changed_files.contains(file)) {
-            "failed"
-        } else if applied.contains(file) {
-            "applied"
-        } else if Some(file) == failed {
-            if uncertain {
-                "failed (inspect recovery files)"
-            } else {
+    let report = describe(
+        edit,
+        |_| "skipped",
+        |file| {
+            if changed.is_some_and(|inputs| inputs.changed_files.contains(file)) {
                 "failed"
+            } else if applied.contains(file) {
+                "applied"
+            } else if Some(file) == failed {
+                if uncertain {
+                    "failed (inspect recovery files)"
+                } else {
+                    "failed"
+                }
+            } else {
+                "skipped"
             }
-        } else {
-            "skipped"
-        }
-    });
+        },
+    );
     io::Error::new(
         error.kind(),
         PublicationFailure {
@@ -500,13 +593,25 @@ fn failure(
 }
 
 pub(crate) fn applied_summary(edit: &PreparedWorkspaceEdit) -> String {
-    describe(edit, |_| "applied")
+    describe(edit, |_| "applied", |_| "applied")
 }
 
-fn describe(edit: &PreparedWorkspaceEdit, status: impl Fn(&str) -> &'static str) -> String {
+fn describe(
+    edit: &PreparedWorkspaceEdit,
+    move_status: impl Fn(usize) -> &'static str,
+    status: impl Fn(&str) -> &'static str,
+) -> String {
     edit.replacements
         .iter()
         .map(|r| format!("{} {}:{}:{}", status(&r.file), r.file, r.line, r.column))
+        .chain(edit.moves.iter().enumerate().map(|(index, movement)| {
+            format!(
+                "{} move {} → {}",
+                move_status(index),
+                movement.from,
+                movement.to
+            )
+        }))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -544,6 +649,9 @@ mod tests {
             PreparedWorkspaceEdit {
                 result_path: "a.rs#new".into(),
                 files,
+                moves: Vec::new(),
+                move_directories: Default::default(),
+                move_sources: Default::default(),
                 replacements,
                 revisions: WorkspaceRevisions {
                     files: BTreeMap::new(),
@@ -593,7 +701,8 @@ mod tests {
         Ok(())
     }
 
-    fn project_fixture() -> io::Result<(tempfile::TempDir, PreparedWorkspaceEdit, Project)> {
+    pub(super) fn project_fixture()
+    -> io::Result<(tempfile::TempDir, PreparedWorkspaceEdit, Project)> {
         let (dir, mut edit) = fixture()?;
         fs::write(dir.path().join(".ardent/config.yaml"), "schema: 1\n")?;
         let project = Project::new(dir.path());
@@ -665,6 +774,9 @@ mod tests {
         let target = Target::open(root, Path::new("a.rs"), b"old")?;
         let staged = target.stage_in(b"new", &cache)?;
         let progress = Progress {
+            move_identities: Vec::new(),
+            exchanged_move_sources: BTreeMap::new(),
+            capture: None,
             completed: 0,
             exchanging: Some(Exchange {
                 original: target.identity()?,

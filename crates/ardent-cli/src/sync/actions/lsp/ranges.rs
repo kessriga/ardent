@@ -22,7 +22,7 @@ impl ReplyRanges {
         Ok(Self { root, encoding })
     }
 
-    fn file(&self, uri: &str) -> io::Result<String> {
+    pub(super) fn file(&self, uri: &str) -> io::Result<String> {
         let path = lsp_session::uri_path(uri)?;
         let outside = || {
             error(format!(
@@ -38,6 +38,10 @@ impl ReplyRanges {
             return Err(outside());
         }
         tracked::source_path(relative).ok_or_else(|| error("Invalid file path"))
+    }
+
+    pub(super) fn uri(&self, file: &str) -> io::Result<String> {
+        lsp_session::file_uri(&self.root.join(file))
     }
 
     pub(super) fn one(
@@ -56,8 +60,18 @@ impl ReplyRanges {
     pub(super) fn resolve<'a, 'b>(
         &self,
         edits: impl Iterator<Item = io::Result<TextEdit<'a>>>,
+        read: impl FnMut(&str) -> io::Result<Cow<'b, [u8]>>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<SourceReplacement>> {
+        self.resolve_with(edits, read, active, |_, _| Ok(()))
+    }
+
+    pub(super) fn resolve_with<'a, 'b>(
+        &self,
+        edits: impl Iterator<Item = io::Result<TextEdit<'a>>>,
         mut read: impl FnMut(&str) -> io::Result<Cow<'b, [u8]>>,
         active: &dyn Fn() -> bool,
+        mut adjust: impl FnMut(&str, &mut [SourceReplacement]) -> io::Result<()>,
     ) -> io::Result<Vec<SourceReplacement>> {
         let mut files = BTreeMap::<String, Vec<TextEdit>>::new();
         for edit in edits {
@@ -72,10 +86,12 @@ impl ReplyRanges {
             let bytes = read(&file)?;
             let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
             let indexed = IndexedText::new(text);
+            let start = replacements.len();
             for edit in edits {
                 workspace::check_active(active)?;
                 replacements.push(self.replacement(&file, &indexed, edit)?);
             }
+            adjust(text, &mut replacements[start..])?;
         }
         Ok(replacements)
     }

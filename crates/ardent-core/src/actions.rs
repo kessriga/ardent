@@ -25,7 +25,7 @@ pub use preview::{
     ActionPreview, CreateSignature, DraftNode, DraftProperty, Initialization, PreviewRequest,
     PropertyBinding,
 };
-pub use workspace::{ReplacementContent, ReviewedReplacement, WorkspaceActionOffer};
+pub use workspace::{ReplacementContent, ReviewedMove, ReviewedReplacement, WorkspaceActionOffer};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]

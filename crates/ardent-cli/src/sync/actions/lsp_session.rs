@@ -302,7 +302,7 @@ impl Session {
             "workspaceFolders":[{"uri":uri,"name":root.file_name().and_then(|n|n.to_str()).unwrap_or("project")}],
             "capabilities":{
                 "general":{"positionEncodings":["utf-8","utf-16","utf-32"]},
-                "workspace":{"workspaceEdit":{"documentChanges":true}, "applyEdit":false},
+                "workspace":{"workspaceEdit":{"documentChanges":true,"resourceOperations":["rename"]}, "applyEdit":false},
                 "textDocument":{
                     "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                     "codeAction":{"disabledSupport":true,"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor","refactor.extract","refactor.inline","refactor.rewrite"]}}}

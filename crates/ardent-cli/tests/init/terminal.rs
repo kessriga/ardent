@@ -198,7 +198,7 @@ fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
         assert_eq!(fs::read_dir(&root)?.count(), 2);
         assert_eq!(
             fs::read_to_string(root.join(".gitignore"))?,
-            "/cache/\n/.pending-workspace-edit.yaml\n"
+            "/cache/\n/.pending-workspace-edit.yaml\n/.workspace-moves/\n"
         );
         let config = Config::from_yaml(&fs::read_to_string(root.join("config.yaml"))?)?;
         assert_eq!(snapshot(user.path())?, before);

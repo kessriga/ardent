@@ -1,3 +1,6 @@
+#[path = "rust_lsp_examples.rs"]
+mod examples;
+
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -144,6 +147,9 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
     let mut session = session(root, user.path())?;
     session.open_selected_file()?;
     session.keys(b"jljr")?;
+    session.wait_for("new-name:")?;
+    assert!(!user_server.with_extension("started").exists());
+    session.keys(b"restart\r")?;
     session.wait_for("Language server closed its output")?;
     session.keys(b"q")?;
     session.wait_screen(&["fn reset"], &["Actions:"])?;
@@ -188,6 +194,14 @@ fn rust_lsp_disabling_stops_an_idle_server_while_browsing_commands() -> io::Resu
     session.open_selected_file()?;
     session.keys(b"jljr")?;
     session.wait_for("new-name:")?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
+    assert!(!server.with_extension("pid").exists());
+    session.keys(b"A")?;
+    session.wait_for("rust.rename")?;
+    session.wait_until("initialize the idle server", |_| {
+        fs::read_to_string(server.with_extension("pid")).is_ok_and(|s| !s.is_empty())
+    })?;
     let raw = fs::read_to_string(server.with_extension("pid"))?;
     let pid = Pid::from_raw(raw.parse().map_err(io::Error::other)?)
         .ok_or_else(|| io::Error::other("invalid server PID"))?;
@@ -234,10 +248,9 @@ fn rust_lsp_disabling_interrupts_startup_and_running_requests() -> io::Result<()
         let mut session = session(dir.path(), user.path())?;
         session.open_selected_file()?;
         session.keys(b"jljr")?;
-        if stage != "initialize" {
-            session.wait_for("new-name:")?;
-            session.keys(b"restart\r")?;
-        }
+        session.wait_for("new-name:")?;
+        assert!(!server.with_extension("pid").exists());
+        session.keys(b"restart\r")?;
         let pid_file = server.with_extension("pid");
         session.wait_until("receive the stalled request", |_| {
             fs::read_to_string(&pid_file).is_ok_and(|s| !s.is_empty())

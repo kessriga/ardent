@@ -68,6 +68,11 @@ impl ReviewedPlan {
                     details,
                     initialized_type,
                     replacements: reviewed.replacements.clone(),
+                    moves: reviewed
+                        .workspace
+                        .as_ref()
+                        .map(|review| review.request.edit.moves.clone())
+                        .unwrap_or_default(),
                     replaces_contents: reviewed.replaces_body,
                     arguments,
                 }

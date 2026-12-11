@@ -59,6 +59,7 @@ impl SourceActions for Fixture {
                 return Err(io::Error::other("unavailable sibling placement"));
             }
             return Ok(ActionPreview::Complete {
+                moves: Vec::new(),
                 replacements: Vec::new(),
                 node_path: placement.sibling,
                 digest: "candidate".into(),
@@ -84,6 +85,7 @@ impl SourceActions for Fixture {
                     ));
                 }
                 Ok(ActionPreview::Complete {
+                    moves: Vec::new(),
                     replacements: Vec::new(),
                     node_path: format!("notes.md#{}", values.join(" ")),
                     digest: "candidate".into(),
@@ -648,6 +650,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     draft.receive(
         unchanged,
         ActionPreview::Complete {
+            moves: Vec::new(),
             replacements: Vec::new(),
             node_path: "types.rs#U".into(),
             digest: "candidate".into(),

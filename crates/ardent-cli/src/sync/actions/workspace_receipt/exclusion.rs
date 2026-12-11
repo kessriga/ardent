@@ -15,15 +15,18 @@ pub(super) fn ensure(root: &Path, metadata: &Path, staging: &Path) -> io::Result
     let metadata_root = root.canonicalize()?.join(layout::ARDENT_DIR);
     let in_git = tracked::git_root(&metadata_root).is_some();
     let record = Path::new(RECORD);
-    if in_git {
-        let index = git(&metadata_root, &["ls-files", "--cached", "--"], record)?;
+    for path in [record, Path::new(layout::WORKSPACE_MOVES_DIR)]
+        .into_iter()
+        .filter(|_| in_git)
+    {
+        let index = git(&metadata_root, &["ls-files", "--cached", "--"], path)?;
         if !index.status.success() {
             return Err(git_error(&index));
         }
         if !index.stdout.is_empty() {
             return Err(io::Error::other(format!(
                 "{} is already in the Git index. Remove it from the index before approving a workspace edit.",
-                record.display()
+                path.display()
             )));
         }
     }
@@ -48,7 +51,11 @@ pub(super) fn ensure(root: &Path, metadata: &Path, staging: &Path) -> io::Result
         }
     }
     if in_git {
-        for path in [record, Path::new("cache/tmp/")] {
+        for path in [
+            record,
+            Path::new("cache/tmp/"),
+            Path::new(".workspace-moves/"),
+        ] {
             let ignored = git(&metadata_root, &["check-ignore", "-q", "--"], path)?;
             if !ignored.status.success() {
                 if ignored.status.code() != Some(1) {
@@ -79,7 +86,11 @@ fn with_exclusions(original: &[u8]) -> io::Result<Option<Vec<u8>>> {
     } else {
         b"\n"
     };
-    for (path, directory) in [("cache/tmp", true), (RECORD, false)] {
+    for (path, directory) in [
+        ("cache/tmp", true),
+        (RECORD, false),
+        (layout::WORKSPACE_MOVES_DIR, true),
+    ] {
         if rules
             .matched_path_or_any_parents(path, directory)
             .is_ignore()

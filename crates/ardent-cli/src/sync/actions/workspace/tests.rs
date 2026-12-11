@@ -101,6 +101,7 @@ impl WorkspaceProvider for RenameProvider {
         let mut replacements = scope.to_vec();
         replacements.extend(self.extra.clone());
         Ok(ProviderEdit {
+            moves: vec![],
             result_path: format!("{parent}/fn {name}"),
             replacements,
         })
@@ -122,7 +123,7 @@ impl WorkspaceResolver for RenameResolver {
         node: &Node,
         arguments: &[FieldValue],
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Vec<SourceReplacement>> {
+    ) -> io::Result<WorkspaceScope> {
         let [FieldValue::Text(name)] = arguments else {
             return Err(io::Error::other("expected a string new-name"));
         };
@@ -162,7 +163,10 @@ impl WorkspaceResolver for RenameResolver {
                 }
             }
         }
-        Ok(replacements)
+        Ok(WorkspaceScope {
+            replacements,
+            moves: vec![],
+        })
     }
 }
 
@@ -226,6 +230,56 @@ fn rename_projects_only_resolved_calls_without_touching_disk() -> io::Result<()>
 }
 
 #[test]
+fn a_module_move_checks_both_names_and_every_directory_entry() -> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    let moves = [ReviewedMove {
+        from: "old".into(),
+        to: "new".into(),
+    }];
+    fs::create_dir_all(root.join("old/empty"))?;
+    fs::write(root.join("old/child.rs"), "pub fn example() {}")?;
+    fs::write(root.join(".gitignore"), "/new/child.rs\n")?;
+    let snapshot = WorkspaceSnapshot::capture(&project, "fixture", &|| true)?;
+    let (directories, _) =
+        super::super::workspace_publish::review_moves(root, &moves, snapshot.files(), &|| true)?;
+    let error = snapshot
+        .verify_move_policy(&moves, &directories, &|| true)
+        .expect_err("ignored destination child");
+    assert!(error.to_string().contains("new/child.rs"), "{error}");
+    fs::write(root.join(".gitignore"), "/old/empty/\n")?;
+    let error = snapshot
+        .verify_move_policy(&moves, &directories, &|| true)
+        .expect_err("ignored source directory");
+    assert!(error.to_string().contains("old/empty"), "{error}");
+    fs::write(root.join(".gitignore"), "")?;
+    snapshot.verify_move_policy(&moves, &directories, &|| true)?;
+    let unrelated = [ReviewedMove {
+        from: "other".into(),
+        to: "new".into(),
+    }];
+    assert!(verify_moves(&unrelated, &moves).is_err());
+    let child = ReviewedMove {
+        from: "old/empty".into(),
+        to: "old/renamed".into(),
+    };
+    fs::write(root.join(".gitignore"), "/old/\n")?;
+    let error = snapshot
+        .verify_move_policy(&[child], &directories, &|| true)
+        .expect_err("ignored ancestor of an empty directory");
+    assert!(error.to_string().contains("old"), "{error}");
+
+    let file = ReviewedMove {
+        from: "old.rs".into(),
+        to: "new.rs".into(),
+    };
+    let allowed = [moves[0].clone(), file.clone()];
+    verify_moves(&[file, moves[0].clone()], &allowed)?;
+
+    Ok(())
+}
+
+#[test]
 fn a_rename_must_match_every_independently_resolved_write() -> io::Result<()> {
     let (_dir, project) = fixture()?;
     let provider = Arc::new(RenameProvider::default());
@@ -236,7 +290,7 @@ fn a_rename_must_match_every_independently_resolved_write() -> io::Result<()> {
     let scope = action
         .resolver
         .resolve_write_scope(&snapshot, &node, &arguments, &|| true)?;
-    let proposed = || provider.prepare(&snapshot, &node, &arguments, &scope, &|| true);
+    let proposed = || provider.prepare(&snapshot, &node, &arguments, &scope.replacements, &|| true);
 
     let mut omitted = proposed()?;
     omitted.replacements.retain(|r| r.file != "caller.txt");
@@ -246,9 +300,9 @@ fn a_rename_must_match_every_independently_resolved_write() -> io::Result<()> {
     assert!(rejected.to_string().contains("caller.txt"));
 
     let mut conflicting = scope.clone();
-    let mut duplicate = conflicting[0].clone();
+    let mut duplicate = conflicting.replacements[0].clone();
     duplicate.new = "unrequested".into();
-    conflicting.insert(0, duplicate);
+    conflicting.replacements.insert(0, duplicate);
     let rejected = snapshot
         .validate(proposed()?, &conflicting, &|| true)
         .expect_err("conflicting grant");
@@ -329,10 +383,14 @@ fn rejects_an_entire_edit_for_ineligible_paths_and_invalid_ranges() -> io::Resul
         replace("caller.txt", 7..8, "?"),
     ] {
         let edit = ProviderEdit {
+            moves: vec![],
             result_path: TARGET.into(),
             replacements: vec![replace("caller.txt", 0..6, "Engine"), extra],
         };
-        let scope = edit.replacements.clone();
+        let scope = WorkspaceScope {
+            replacements: edit.replacements.clone(),
+            moves: vec![],
+        };
         assert!(snapshot.validate(edit, &scope, &|| true).is_err());
     }
     Ok(())
