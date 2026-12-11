@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Paragraph};
@@ -41,7 +41,8 @@ pub(super) fn draw_viewer(
         screen,
         &format!("View {}", viewer.title),
         Color::Cyan,
-    );
+    )
+    .inner(Margin::new(1, 0));
     let hints = [
         Some("Esc close".into()),
         keymap.hint(
@@ -55,7 +56,7 @@ pub(super) fn draw_viewer(
             "page",
         ),
     ];
-    let body = super::pane_hints::footer(frame, inner, hints.into_iter().flatten(), 1);
+    let body = super::pane_hints::aligned_footer(frame, inner, hints.into_iter().flatten(), 1);
     let (rows, page) = super::source::indexed_page(
         &viewer.index,
         &viewer.text,
@@ -139,6 +140,22 @@ mod tests {
     use crate::render::{Paging, draw, snapshot};
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus};
+
+    #[test]
+    fn text_viewer_wraps_inside_one_cell_of_padding_on_each_side() {
+        let mut browser = Browser::new(files(None));
+        let text = "x".repeat(90);
+        browser.text_viewer = Some(TextViewer::new("reason", [text.as_str()].into_iter()));
+        for width in [44, 80] {
+            let (screen, page) = snapshot(&browser, width, 32);
+            let line = format!("│ {} │", "x".repeat(page.width));
+            assert!(screen.iter().any(|row| row.contains(&line)), "{screen:?}");
+            assert!(
+                screen.iter().any(|row| row.contains("│ Esc close")),
+                "{screen:?}"
+            );
+        }
+    }
 
     #[test]
     fn multiline_footer_shows_the_active_vim_mode_before_the_shortcuts() {

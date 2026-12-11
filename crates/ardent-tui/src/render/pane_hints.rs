@@ -3,7 +3,7 @@ use ardent_core::tags::TagSource;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Padding, Paragraph};
 
 use crate::editor::PropertyList;
 use crate::keymap::{Action::*, Context};
@@ -121,15 +121,28 @@ pub(super) fn footer(
     hints: impl IntoIterator<Item = String>,
     content_rows: u16,
 ) -> Rect {
-    let width = body.width.saturating_sub(1);
-    if width == 0 {
+    let inset = Block::default().padding(Padding::left(1)).inner(body);
+    let list = aligned_footer(frame, inset, hints, content_rows);
+    Rect {
+        height: list.height,
+        ..body
+    }
+}
+
+pub(super) fn aligned_footer(
+    frame: &mut Frame<'_>,
+    body: Rect,
+    hints: impl IntoIterator<Item = String>,
+    content_rows: u16,
+) -> Rect {
+    if body.width == 0 {
         return body;
     }
     let mut lines: Vec<Line<'_>> = Vec::new();
     for hint in hints {
         let hint = Span::raw(hint);
         if let Some(last) = lines.last_mut()
-            && last.width() + 3 + hint.width() <= usize::from(width)
+            && last.width() + 3 + hint.width() <= usize::from(body.width)
         {
             last.push_span(" · ");
             last.push_span(hint);
@@ -142,9 +155,6 @@ pub(super) fn footer(
         .min(usize::from(body.height.saturating_sub(content_rows))) as u16;
     let [list, footer] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(body);
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect::new(footer.x + 1, footer.y, width, footer.height),
-    );
+    frame.render_widget(Paragraph::new(lines), footer);
     list
 }

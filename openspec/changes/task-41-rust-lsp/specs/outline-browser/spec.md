@@ -47,6 +47,7 @@ reviewed edits through the shared action host. Canceling the prompt or preview S
 - **THEN** the heading and the action row show the action ID with the same `@` prefix as other action IDs in agent plans
 - **AND** a single-line reason that exceeds the available width occupies one row and ends in `…`
 - **AND** the configured view-text key (default `v`) opens the full reason, and Esc returns to the selected reason row
+- **AND** the shared text viewer leaves one cell between its contents and each side border
 
 #### Scenario: Rename is unavailable
 

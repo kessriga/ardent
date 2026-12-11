@@ -1797,9 +1797,9 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
         |_| unreachable!("navigation cannot approve a plan"),
     )?;
     browser.dialog.as_mut().expect("modal").stage = Stage::Review(plan);
-    let screen = |browser: &Browser| snapshot(browser, 74, 22).0.join("\n");
+    let screen = |browser: &Browser| snapshot(browser, 80, 22).0.join("\n");
     let key = |browser: &mut Browser, key: KeyCode| {
-        let paging = snapshot(browser, 74, 22).1;
+        let paging = snapshot(browser, 80, 22).1;
         browser.handle_key(key.into(), &paging, &load, |_, _, _| {
             unreachable!("read-only viewer")
         });

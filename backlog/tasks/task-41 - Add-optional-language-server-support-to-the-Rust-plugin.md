@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 16:35'
+updated_date: '2026-12-11 16:46'
 labels: []
 milestone: m-4
 dependencies:
@@ -230,4 +230,7 @@ and no model call.
 
 Agent plan headings and action rows mark action IDs with @. A long single-line reason now ends in an ellipsis at the row
 boundary. The terminal review test checks that v opens its full text and Esc restores the selected row.
+
+The shared long-text viewer leaves one terminal cell of padding on each side. Text and key hints use the same inset, and
+scrolling uses the padded width.
 <!-- SECTION:NOTES:END -->
