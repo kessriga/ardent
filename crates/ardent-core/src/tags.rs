@@ -147,6 +147,9 @@ pub struct FormatTag {
     /// Stable workspace actions the format grants to nodes of this type.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_actions: Vec<String>,
+    /// Ordered argument definitions when this declaration supplies an action signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<Members>,
     pub show_when_empty: Option<bool>,
     pub empty_spelling: Option<String>,
     pub children: Vec<String>,
@@ -219,6 +222,7 @@ impl Default for FormatTag {
             edit_action: None,
             actions: Vec::new(),
             workspace_actions: Vec::new(),
+            arguments: None,
             show_when_empty: None,
             empty_spelling: None,
             children: Vec::new(),

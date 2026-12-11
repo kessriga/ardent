@@ -12,7 +12,7 @@ their local behavior.
 
 - **WHEN** a reader inspects Rust rename in Commands
 - **THEN** `system.action.granted-by` shows the granting node types and `system.action.arguments` lists `new-name`
-- **AND** `lsp.rename.new-name` declares the required string supplied at invocation
+- **AND** the `new-name` argument declares the required string supplied at invocation and appears once under `arguments`
 
 #### Scenario: Select a method with attributes
 

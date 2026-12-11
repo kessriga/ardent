@@ -1614,6 +1614,11 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("system.root.name"),
         Contents::Scalar,
     );
+    if keys.iter().any(|key| key == "system.action.arguments")
+        && let Some(parameters) = definitions.action_parameters(owner)
+    {
+        fields.push(actions::parameter_list(&parameters, definitions));
+    }
     entity_fields(type_tag.as_deref(), &tag_ids, &keys, fields, |key| {
         let value = definitions.tag_property_value(owner, key);
         let expression = sources.as_ref().and_then(|sources| {

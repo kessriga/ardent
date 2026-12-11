@@ -69,7 +69,7 @@ struct SharedCommand {
     #[serde(rename = "type")]
     type_tag: String,
     properties: Members,
-    arguments: Vec<String>,
+    arguments: Members,
 }
 
 #[derive(Deserialize)]
@@ -103,35 +103,12 @@ impl Declaration {
                 .commands
                 .get(&command.prototype)
                 .ok_or_else(|| format!("unknown LSP command prototype {:?}", command.prototype))?;
-            let parameters = shared
-                .arguments
-                .iter()
-                .map(|name| {
-                    let property = shared
-                        .properties
-                        .get(name)
-                        .ok_or_else(|| {
-                            format!("unknown argument {name:?} on {}", command.prototype)
-                        })?
-                        .property_definition();
-                    Ok(ActionParameter {
-                        name: name.clone(),
-                        required: property.required,
-                        value_type: property
-                            .kind()
-                            .ok_or_else(|| format!("missing value type on {name}"))?,
-                        description: property.description,
-                        allowed_values: property.allowed_values,
-                        constraint: None,
-                    })
-                })
-                .collect::<Result<_, String>>()?;
             commands.push(LanguageCommand {
                 id: format!("{package}.{local}"),
                 prototype: command.prototype,
                 title: shared.title.clone(),
                 target: shared.target.clone(),
-                parameters,
+                parameters: shared.arguments.action_parameters(),
                 owner_types: qualified_types(namespace, command.granted_by)?,
                 parent_types: qualified_types(namespace, command.parent_types)?,
             });
@@ -238,23 +215,11 @@ impl LanguageServer {
                     is_node: false,
                     type_tag: Some(command.type_tag.clone()),
                     properties: command.properties.clone(),
-                    fields: BTreeMap::from([
-                        (
-                            format!("{id}.target"),
-                            DeclarationValue::Text(command.target.clone()),
-                        ),
-                        (
-                            "system.action.arguments".into(),
-                            DeclarationValue::List(
-                                command
-                                    .arguments
-                                    .iter()
-                                    .cloned()
-                                    .map(DeclarationValue::Text)
-                                    .collect(),
-                            ),
-                        ),
-                    ]),
+                    arguments: Some(command.arguments.clone()),
+                    fields: BTreeMap::from([(
+                        format!("{id}.target"),
+                        DeclarationValue::Text(command.target.clone()),
+                    )]),
                     description: Some(command.description.clone()),
                     ..Default::default()
                 };

@@ -93,7 +93,18 @@ mod tests {
                 .tag_definitions
                 .inspect_tag(&id)
                 .ok_or("missing command")?;
-            assert!(command.properties.contains(&"lsp.rename.new-name".into()));
+            assert!(!command.properties.contains(&"lsp.rename.new-name".into()));
+            let parameters = catalog
+                .tag_definitions
+                .action_parameters(&id)
+                .ok_or("missing argument contract")?;
+            assert_eq!(
+                parameters
+                    .iter()
+                    .map(|arg| arg.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["new-name"]
+            );
             let plugin = plugins
                 .formats
                 .iter_mut()
@@ -188,7 +199,7 @@ mod tests {
                 .as_deref(),
             Some(r#"["new-name"]"#)
         );
-        assert!(command.properties.contains(&"lsp.rename.new-name".into()));
+        assert!(!command.properties.contains(&"lsp.rename.new-name".into()));
         assert_eq!(
             definitions
                 .tag_property_value("rust.rename", "lsp.rename.target")
