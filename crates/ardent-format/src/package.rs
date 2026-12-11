@@ -410,14 +410,30 @@ impl<'a> InstalledPackages<'a> {
             .map(|(manifest, _)| manifest.namespace().to_owned()))
     }
 
-    /// Read the namespace reserved by a format or a view that declares at least one mixin.
+    /// The primary namespace reserved by a format or a view that declares at least one mixin.
     pub fn declaration_namespace(&self, name: &str) -> Result<Option<String>, PluginError> {
-        Ok(self.selected_manifest(name)?.and_then(|(manifest, _)| {
-            if matches!(&manifest, Manifest::View { tags, .. } if tags.is_empty()) {
-                return None;
-            }
-            Some(manifest.namespace().to_owned())
-        }))
+        Ok(self.declaration_namespaces(name)?.into_iter().next())
+    }
+
+    /// Namespaces for the package's types and concrete commands, available before loading its component.
+    pub fn declaration_namespaces(&self, name: &str) -> Result<Vec<String>, PluginError> {
+        let Some((manifest, _)) = self.selected_manifest(name)? else {
+            return Ok(Vec::new());
+        };
+        if matches!(&manifest, Manifest::View { tags, .. } if tags.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut namespaces = vec![manifest.namespace().to_owned()];
+        if let Manifest::Format(format) = &manifest
+            && manifest.namespace() != name
+            && format
+                .language_server
+                .as_ref()
+                .is_some_and(|server| server.has_commands())
+        {
+            namespaces.push(name.to_owned());
+        }
+        Ok(namespaces)
     }
 
     /// Read stored-view mixins and their applications without compiling the component.
@@ -551,7 +567,7 @@ impl FormatPlugin {
         let namespace = manifest.namespace.unwrap_or_else(|| manifest.name.clone());
         let language_server = manifest
             .language_server
-            .map(|server| server.resolve(&namespace))
+            .map(|server| server.resolve(&manifest.name, &namespace))
             .transpose()
             .map_err(|error| invalid(&path, error))?;
         Ok(Self {

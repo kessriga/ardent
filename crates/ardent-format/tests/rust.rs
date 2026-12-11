@@ -24,6 +24,17 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
         .ok_or("missing language server")?;
     assert_eq!(bundled_rust_server().as_deref(), Some("rust-analyzer"));
     assert_eq!(server.executable, "rust-analyzer");
+    let inputs = ardent_format::patterns::compile(Path::new("."), &server.workspace_files)?;
+    for file in [
+        "Cargo.toml",
+        "crates/app/Cargo.toml",
+        ".cargo/config.toml",
+        "crates/app/.cargo/config",
+        "crates/app/rust-toolchain.toml",
+    ] {
+        assert!(inputs.matched(file, false).is_ignore(), "{file}");
+    }
+    assert!(inputs.matched("README.md", false).is_none());
     let [rename] = server.commands.as_slice() else {
         return Err("expected one Rust command".into());
     };

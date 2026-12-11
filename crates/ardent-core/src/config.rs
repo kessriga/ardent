@@ -197,10 +197,10 @@ impl ConfigScope {
     }
 
     /// Validate declarations in the namespaces of the enabled packages.
-    pub fn parse_with_namespaces(
+    pub fn parse_with_namespaces<N: IntoIterator<Item = String>>(
         self,
         text: &str,
-        namespace: &dyn Fn(&str) -> Option<String>,
+        namespace: &dyn Fn(&str) -> N,
     ) -> Result<Config, ConfigError> {
         match Config::read(text, self, namespace) {
             Err(ConfigError::Read(ReadError::Invalid(_)))
@@ -218,10 +218,10 @@ impl ConfigScope {
     }
 
     /// Read scan settings against installed package namespaces while ignoring the theme selector.
-    pub fn browse_with_namespaces(
+    pub fn browse_with_namespaces<N: IntoIterator<Item = String>>(
         self,
         text: &str,
-        namespace: &dyn Fn(&str) -> Option<String>,
+        namespace: &dyn Fn(&str) -> N,
     ) -> Result<Config, ConfigError> {
         let Config {
             schema,
@@ -251,10 +251,10 @@ impl ConfigScope {
 }
 
 impl<Selector: DeserializeOwned> Config<Selector> {
-    fn read(
+    fn read<N: IntoIterator<Item = String>>(
         text: &str,
         scope: ConfigScope,
-        namespace: &dyn Fn(&str) -> Option<String>,
+        namespace: &dyn Fn(&str) -> N,
     ) -> Result<Self, ConfigError> {
         let mut config: Self = match scope {
             ConfigScope::User => yaml::read(text, SCHEMA),
@@ -272,8 +272,14 @@ impl<Selector: DeserializeOwned> Config<Selector> {
             let namespaces = config
                 .formats
                 .keys()
-                .map(|name| namespace(name).unwrap_or_else(|| name.clone()))
-                .chain(config.views.keys().filter_map(|name| namespace(name)));
+                .flat_map(|name| {
+                    let mut namespaces: Vec<_> = namespace(name).into_iter().collect();
+                    if namespaces.is_empty() {
+                        namespaces.push(name.clone());
+                    }
+                    namespaces
+                })
+                .chain(config.views.keys().flat_map(|name| namespace(name)));
             config
                 .tag_definitions
                 .validate(namespaces)

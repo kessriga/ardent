@@ -4,6 +4,15 @@
   "language-server": {
     "language": "rust",
     "executable": "rust-analyzer",
+    "workspace-files": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "rust-project.json",
+      "**/.cargo/config",
+      "**/.cargo/config.toml",
+      "rust-toolchain",
+      "rust-toolchain.toml"
+    ],
     "commands": {
       "rename": {
         "prototype": "lsp.rename",

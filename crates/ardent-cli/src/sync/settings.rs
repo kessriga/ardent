@@ -87,10 +87,9 @@ fn project_with_user(
     let namespace = |name: &str| {
         packages
             .get_or_init(|| InstalledPackages::for_sync(dir, user, None).ok())
-            .as_ref()?
-            .declaration_namespace(name)
-            .ok()
-            .flatten()
+            .as_ref()
+            .and_then(|packages| packages.declaration_namespaces(name).ok())
+            .unwrap_or_default()
     };
     match mode {
         Read::Full => ConfigScope::Project.parse_with_namespaces(text, &namespace),

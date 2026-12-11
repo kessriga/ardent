@@ -38,11 +38,15 @@ To offer a language-server command, declare its local name, shared prototype and
 }
 ```
 
-The package namespace qualifies the action ID and each granting type. For Rust, these become `rust.rename` and
-`rust.fn`. The optional `parent-types` list restricts the grant to functions directly inside an implementation or trait.
-The prototype supplies the identifier target, title and required new-name argument. See
+The package name qualifies the action ID. The scanner namespace qualifies each granting and parent type. For Rust, these
+give `rust.rename` and `rust.fn`. The optional `parent-types` list restricts the grant to functions directly inside an
+implementation or trait. The prototype supplies the identifier target, title and required new-name argument. See
 [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
 executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
+
+If the server uses files besides source files to resolve symbols, list their patterns in
+`language-server.workspace-files`. The Rust package includes Cargo manifests, lockfiles, Cargo configuration and
+toolchain files. Patterns follow the same rules as the format's `files` list.
 
 Use the format package's `tags` map to add prototypes and computed properties to a type the component declares. Key the
 map by the type's local name. Under that name, list qualified prototypes in `tags` and give each computed property's

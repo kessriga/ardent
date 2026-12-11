@@ -180,7 +180,7 @@ pub(super) fn resolve(
             .chain(views.applications.keys().map(String::as_str))
             .filter(|id| {
                 id.split_once('.')
-                    .is_some_and(|(ns, _)| ns == plugin.namespace)
+                    .is_some_and(|(ns, _)| ns == plugin.namespace || ns == plugin.name)
             })
             .collect();
         let shared = views.namespaces.contains(&plugin.namespace);

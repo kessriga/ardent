@@ -25,6 +25,7 @@ pub struct LanguageServer {
     pub language: String,
     pub executable: String,
     pub commands: Vec<LanguageCommand>,
+    pub workspace_files: Vec<String>,
 }
 
 /// A concrete package action with its inherited, offline protocol contract.
@@ -40,11 +41,13 @@ pub struct LanguageCommand {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub(super) struct Declaration {
     language: String,
     executable: String,
     commands: BTreeMap<String, CommandDeclaration>,
+    #[serde(default)]
+    workspace_files: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +84,11 @@ static LIBRARY: LazyLock<Result<Library, String>> = LazyLock::new(|| {
 });
 
 impl Declaration {
-    pub(super) fn resolve(self, namespace: &str) -> Result<LanguageServer, String> {
+    pub(super) fn has_commands(&self) -> bool {
+        !self.commands.is_empty()
+    }
+
+    pub(super) fn resolve(self, package: &str, namespace: &str) -> Result<LanguageServer, String> {
         if !runtime::tag_segment(&self.language) || self.executable.trim().is_empty() {
             return Err("invalid language-server language or executable".into());
         }
@@ -121,7 +128,7 @@ impl Declaration {
                 })
                 .collect::<Result<_, String>>()?;
             commands.push(LanguageCommand {
-                id: format!("{namespace}.{local}"),
+                id: format!("{package}.{local}"),
                 prototype: command.prototype,
                 title: shared.title.clone(),
                 target: shared.target.clone(),
@@ -134,6 +141,7 @@ impl Declaration {
             language: self.language,
             executable: self.executable,
             commands,
+            workspace_files: self.workspace_files,
         })
     }
 }
@@ -256,21 +264,22 @@ mod tests {
     #[test]
     fn packages_sharing_a_protocol_command_keep_distinct_grants() -> Result<(), String> {
         let mut tags = BTreeMap::new();
-        for namespace in ["one", "two"] {
+        for package in ["one", "two"] {
             let server = Declaration {
                 language: "rust".into(),
                 executable: "rust-analyzer".into(),
+                workspace_files: Vec::new(),
                 commands: BTreeMap::from([(
                     "rename".into(),
                     CommandDeclaration {
                         prototype: "lsp.rename".into(),
-                        granted_by: vec!["fn".into()],
+                        granted_by: vec![package.into()],
                         parent_types: vec![],
                     },
                 )]),
             }
-            .resolve(namespace)?;
-            tags.insert(format!("{namespace}.fn"), FormatTag::default());
+            .resolve(package, "shared")?;
+            tags.insert(format!("shared.{package}"), FormatTag::default());
             server
                 .apply_grants(&mut tags)
                 .map_err(|error| error.to_string())?;
@@ -278,10 +287,10 @@ mod tests {
         LanguageServer::include_shared_tags(&mut tags)?;
         let mut catalog = TagDefinitions::default();
         catalog.resolve_formats(tags, BTreeSet::new())?;
-        for namespace in ["one", "two"] {
-            let id = format!("{namespace}.rename");
+        for package in ["one", "two"] {
+            let id = format!("{package}.rename");
             let grants = catalog
-                .action_declarations(&format!("{namespace}.fn"), &[])
+                .action_declarations(&format!("shared.{package}"), &[])
                 .map_err(|error| error.to_string())?;
             assert_eq!(
                 grants

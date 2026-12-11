@@ -81,6 +81,28 @@ mod tests {
             Some("identifier")
         );
         assert!(!plugins.formats.iter().any(FormatPlugin::is_prepared));
+
+        let manifest = installed.join("plugin.yaml");
+        fs::write(
+            &manifest,
+            fs::read_to_string(&manifest)?.replace("namespace: \"rust\"", "namespace: syntax"),
+        )?;
+        fs::write(
+            dir.join("config.yaml"),
+            "schema: 1\nformats: {rust: {}}\ntag-definitions: {custom: {tags: [rust.rename]}}\n",
+        )?;
+        let report = crate::sync::initial_browse(&project, &|_| {})
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(
+            report
+                .tag_definitions
+                .matches_tag("custom", &[], "lsp.rename")
+        );
+        let grants = report
+            .tag_definitions
+            .action_declarations("syntax.fn", &[])?;
+        assert!(grants.iter().any(|grant| grant.target == "rust.rename"));
         Ok(())
     }
 }
