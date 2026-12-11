@@ -98,7 +98,7 @@ impl Action {
                             "Use positional values or scoped property bindings, not both",
                         ));
                     }
-                    return selection.positional_create(target, &child_type, &arguments);
+                    return selection.positional_create(target, &child_type, &arguments, &|| true);
                 }
                 (ActionId::CreateNode, vec![child_type])
             }

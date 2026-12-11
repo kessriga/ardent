@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ardent_core::actions::{
@@ -60,6 +61,7 @@ pub(crate) struct Selection {
     definitions: TagDefinitions,
 }
 
+#[derive(Clone)]
 pub(crate) struct StagedSource {
     pub(crate) bytes: Vec<u8>,
     tags: Option<(Option<String>, ViewFile)>,
@@ -132,6 +134,15 @@ impl Selection {
                     );
                     (self.tags.disk_revision.clone(), view)
                 }),
+        }
+    }
+
+    pub(crate) fn project_reference_choices(
+        &mut self,
+        sources: &Arc<BTreeMap<String, StagedSource>>,
+    ) {
+        if let ReferenceSources::Pending { staged, .. } = &mut self.reference_sources {
+            *staged = Some(Arc::clone(sources));
         }
     }
 
@@ -609,7 +620,7 @@ impl Project {
     ) -> io::Result<Created> {
         self.select(parent, revision, None)?
             .commit(self, |selected| {
-                let request = selected.positional_create(parent, child_type, args)?;
+                let request = selected.positional_create(parent, child_type, args, &|| true)?;
                 selected
                     .preview_action(parent, &request, &|| true)?
                     .require_complete()

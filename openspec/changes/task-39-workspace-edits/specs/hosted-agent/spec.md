@@ -32,6 +32,12 @@ a preceding result differs from the one reviewed or an external change invalidat
 - **THEN** the property preview identifies the renamed method by its resulting node path
 - **AND** execution uses that same result after the rename succeeds
 
+#### Scenario: A create step references a renamed node in another file
+
+- **WHEN** a later create step requires a reference to a node renamed by an earlier step
+- **THEN** its allowed reference values include the projected node path and exclude the obsolete path
+- **AND** a child declared by a tag on that node can be referenced under its renamed parent
+
 #### Scenario: A provider can only see the on-disk files
 
 - **WHEN** a dependent action cannot prepare using earlier projected changes

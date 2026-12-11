@@ -72,8 +72,9 @@ impl Selection {
         path: &str,
         child: &str,
         values: &[String],
+        active: &dyn Fn() -> bool,
     ) -> io::Result<PreviewRequest> {
-        let signature = self.offered_creation(path, child, &|| true)?;
+        let signature = self.offered_creation(path, child, active)?;
         let source_count = signature
             .properties
             .iter()
@@ -90,7 +91,7 @@ impl Selection {
         };
         if !authored.is_empty() {
             let Preview::Outstanding { scope, properties } =
-                self.preview_action(path, &request, &|| true)?
+                self.preview_action(path, &request, active)?
             else {
                 return Err(io::Error::other(format!(
                     "too many initialization values for {child}"

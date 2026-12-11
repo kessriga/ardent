@@ -8,8 +8,8 @@ use std::sync::{Arc, OnceLock};
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::outline::{self, Outline};
-use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
-use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry};
+use ardent_core::tags::{PropertyDefinition, TAG_VIEW, TagDefinitions, ValueType};
+use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
 use ardent_tui::ReferenceChoices;
 
 pub(in crate::sync) mod declaration;
@@ -51,23 +51,62 @@ pub(in crate::sync) fn capture_config_references(
     text: &str,
 ) -> io::Result<String> {
     let mut context = Context::read(root, &report.files)?;
-    project_children(root, &mut context, &report.tag_definitions)?;
+    project_children(
+        root,
+        &mut context,
+        &report.tag_definitions,
+        std::iter::empty(),
+    )?;
     config_references::resolve_text(text, &context.index(), false)
 }
 
-fn project_children(
+type ProjectedTags<'a> = (&'a str, Option<&'a (Option<String>, ViewFile)>);
+
+fn project_children<'a>(
     root: &Path,
     context: &mut Context,
     definitions: &TagDefinitions,
+    projected: impl Iterator<Item = ProjectedTags<'a>>,
 ) -> io::Result<(files::Files, HashSet<PathBuf>)> {
-    let (files, mut unreadable) = files::discover_matching(
+    let (mut files, mut unreadable) = files::discover_matching(
         root,
         CacheNames::default(),
         &mut Vec::new(),
         tags::is_tag_file,
     )?;
     unreadable.extend(files::pending_endpoints(root)?);
-    children::project(root, context, &files, &unreadable, definitions, false)?;
+    let mut projected_views = HashSet::new();
+    for (source, staged) in projected {
+        let path = super::view_path(source, TAG_VIEW);
+        if let Some((revision, view)) = staged {
+            if blocked(root, &path, &unreadable)
+                || files.get(&path).and_then(|stored| stored.digest.as_ref()) != revision.as_ref()
+            {
+                return Err(io::Error::other(format!(
+                    "Tag assignments for {source} changed during review."
+                )));
+            }
+            files.entry(path.clone()).or_default().view.clone_from(view);
+        }
+        projected_views.insert(path);
+    }
+    children::project_with_resolution(root, context, &files, &unreadable, definitions, |path| {
+        projected_views.contains(path)
+    })?;
+    if projected_views.is_empty() {
+        return Ok((files, unreadable));
+    }
+    let index = context.index();
+    for path in projected_views {
+        if let Some(stored) = files.get_mut(&path) {
+            for entry in &mut stored.view.entries {
+                let mut link = entry.anchor.link.clone();
+                if index.resolve(&mut link).is_some() {
+                    entry.anchor.link = link;
+                }
+            }
+        }
+    }
     Ok((files, unreadable))
 }
 
@@ -85,7 +124,7 @@ impl Targets {
         context: &mut Context,
         definitions: &TagDefinitions,
     ) -> io::Result<Self> {
-        let (files, unreadable) = project_children(root, context, definitions)?;
+        let (files, unreadable) = project_children(root, context, definitions, std::iter::empty())?;
         Ok(Self::from_files(
             root,
             context,
@@ -202,10 +241,11 @@ impl CreationChoices {
         config_references::resolve_text(text, &index, false)
     }
 
-    pub(in crate::sync) fn from_outlines(
+    pub(in crate::sync) fn from_outlines<'a>(
         root: &Path,
         outlines: BTreeMap<String, Outline>,
         definitions: &TagDefinitions,
+        projected: impl Iterator<Item = ProjectedTags<'a>>,
     ) -> io::Result<Self> {
         let mut context = Context {
             outlines: outlines.into(),
@@ -213,7 +253,7 @@ impl CreationChoices {
             incomplete_children: false,
             moved_parents: Default::default(),
         };
-        let (files, unreadable) = project_children(root, &mut context, definitions)?;
+        let (files, unreadable) = project_children(root, &mut context, definitions, projected)?;
         let assignments: Vec<_> = files
             .into_iter()
             .filter(|(file, _)| !blocked(root, file, &unreadable))

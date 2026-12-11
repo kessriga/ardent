@@ -517,6 +517,66 @@ fn prepare_against_the_earlier_set_then_address_the_rename_result() -> io::Resul
 }
 
 #[test]
+fn create_can_reference_a_tagged_declaration_renamed_by_an_earlier_step() -> io::Result<()> {
+    check_projected_reference("")
+}
+
+#[test]
+fn create_can_reference_a_project_child_of_a_renamed_declaration() -> io::Result<()> {
+    check_projected_reference("/note")
+}
+
+fn check_projected_reference(suffix: &str) -> io::Result<()> {
+    let (dir, project, _) = project()?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, rust.rename]]}\n  eligible: {}\n  annotated: {children: [note]}\n  review:\n    properties:\n      source: {value-type: reference, required: true, target-tag: eligible}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n  rust.field: {tags: [review]}\n",
+    )?;
+    let fields = b"struct State {}\n";
+    fs::write(dir.path().join("b.rs"), fields)?;
+    let (outline, _) = project.agent_outline("a.rs", SOURCE, &|| true)?;
+    let method = outline
+        .nodes
+        .iter()
+        .find(|node| node.path == TARGET)
+        .expect("method");
+    let tags = dir.path().join(".ardent/views/a.rs");
+    fs::create_dir_all(&tags)?;
+    fs::write(
+        tags.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n  - anchor: {{path: '{TARGET}', fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [eligible, annotated]}}\n  - anchor: {{path: '{TARGET}/note', fingerprint: 'af1349b9f5f9a1a6', status: confirmed}}\n    fields: {{tags: [eligible]}}\n",
+            method.fingerprint
+        ),
+    )?;
+    let plan = |reference: &str| -> io::Result<Plan> {
+        Ok(serde_json::from_value(json!({"steps":[rename(), {
+            "reason":"Link the field to its method", "verb":"create-node",
+            "target":{"node_path":"b.rs#struct State"},
+            "arguments":["rust.field", "counter", "u32", format!("@[{reference}]")]
+        }]}))?)
+    };
+    let mut revisions = BTreeMap::from([
+        ("a.rs".into(), structure::content_hash(SOURCE)),
+        ("b.rs".into(), structure::content_hash(fields)),
+    ]);
+    let target = format!("{TARGET}{suffix}");
+    let result = format!("{RESULT}{suffix}");
+    assert!(
+        plan(&target)?
+            .review(&project, &mut revisions, &|| true)
+            .is_err()
+    );
+    let reviewed = plan(&result)?.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+    assert_eq!(fs::read(dir.path().join("b.rs"))?, fields);
+    reviewed.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let saved = fs::read_to_string(dir.path().join(".ardent/views/b.rs/@tags.yaml"))?;
+    assert!(saved.contains(&format!("@[{result}]")), "{saved}");
+    Ok(())
+}
+
+#[test]
 fn an_external_edit_between_steps_preserves_the_completed_set() -> io::Result<()> {
     let (dir, project, provider) = project()?;
     let caller = dir.path().join("b.rs");

@@ -139,6 +139,7 @@ fn initialization_cannot_bind_to_the_new_occupant_of_a_numbered_path() -> io::Re
         project.path(),
         [("a.md".into(), before)].into(),
         &definitions,
+        std::iter::empty(),
     )?;
     let mut entry = draft()?;
     let path = "a.md#item.1";
@@ -216,6 +217,7 @@ fn creation_checks_fixed_paths_and_instance_tags_after_a_numbered_target_moves()
         project.path(),
         [("a.md".into(), before.clone())].into(),
         &definitions,
+        std::iter::empty(),
     )?;
     let moved = [
         ("a.md#item.1".into(), old.into()),
@@ -261,6 +263,7 @@ fn interrupted_creation_preserves_the_identity_of_repeated_reference_items() -> 
         &dir,
         [("before.md".into(), target.clone())].into(),
         &definitions,
+        std::iter::empty(),
     )?;
     let mut view_file = draft()?;
     let markers = FieldValue::Texts(vec!["@[before.md]".into(); 2]);

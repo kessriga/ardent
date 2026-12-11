@@ -2,6 +2,7 @@ mod review;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::sync::Arc;
 
 use ardent_core::actions::{
     ActionId, PreviewRequest, PropertyAction, PropertyBinding, ReviewedReplacement,
@@ -193,15 +194,19 @@ impl Plan {
         }
         let mut rewritten = ChangedTargets::default();
         let mut results = Vec::new();
-        let mut staged = BTreeMap::new();
+        let mut staged = Arc::new(BTreeMap::new());
         let mut tag_revisions = actions::TagRevisions::new();
         let mut reviewed = Vec::with_capacity(self.steps.len());
         for (index, mut action) in self.steps.into_iter().enumerate() {
             let path = action.target_path(&results, &rewritten)?;
             let file = actions::source_file(&path);
             expected(revisions, &path)?;
-            let (mut selected, disk_revision) =
-                project.select_preview(&path, active, staged.remove(&file))?;
+            let preview = if action.verb == ActionId::CreateNode {
+                staged.get(&file).cloned()
+            } else {
+                Arc::make_mut(&mut staged).remove(&file)
+            };
+            let (mut selected, disk_revision) = project.select_preview(&path, active, preview)?;
             super::observe(revisions, &file, &disk_revision)?;
             if let ActionId::Workspace(id) = &action.verb {
                 if !action.initialization.is_empty() || action.scope.is_some() {
@@ -225,12 +230,13 @@ impl Plan {
                     .ok_or_else(|| io::Error::other("Missing declaration edit"))?
                     .after
                     .clone();
+                let staged = Arc::make_mut(&mut staged);
                 staged.insert(
                     file.clone(),
                     selected.stage(target_bytes, None, &BTreeMap::new(), None),
                 );
                 for (file, change) in &request.edit.files {
-                    actions::StagedSource::project(&mut staged, file, change.after.clone());
+                    actions::StagedSource::project(staged, file, change.after.clone());
                 }
                 let result = request.edit.result_path.clone();
                 rewritten.record(index, false, &path, BTreeSet::from([path.clone()]));
@@ -251,6 +257,9 @@ impl Plan {
             if matches!(action.verb, ActionId::SetProperty) {
                 action.bind_property(&selected.available_properties()?, &path)?;
             }
+            if action.verb == ActionId::CreateNode && !staged.is_empty() {
+                selected.project_reference_choices(&staged);
+            }
             if let (ActionId::CreateNode, [child, values @ ..]) =
                 (&action.verb, action.arguments.as_slice())
                 && !values.is_empty()
@@ -260,7 +269,7 @@ impl Plan {
                         "Use either positional initialization values or scoped property bindings",
                     ));
                 }
-                let request = selected.positional_create(&path, child, values)?;
+                let request = selected.positional_create(&path, child, values, active)?;
                 action.arguments = request.arguments;
                 action.initialization = request.initialization;
                 action.scope = request.scope;
@@ -301,7 +310,8 @@ impl Plan {
                 hash,
                 deletion_id: edit.deleted.map(|d| d.id),
             });
-            staged.insert(file, stage);
+            drop(selected);
+            Arc::make_mut(&mut staged).insert(file, stage);
         }
         Ok(ReviewedPlan {
             steps: reviewed,
