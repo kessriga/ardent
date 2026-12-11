@@ -28,3 +28,25 @@ only the approved edit, then sync. A stale or unauthorized edit SHALL reject the
 
 - **WHEN** a caller file changes between preview and approval, or the declaration loses its grant
 - **THEN** Ardent rejects the approved edit before writing, preserves the external change and requires a fresh preview
+
+### Requirement: Review and recover module moves
+
+A module rename SHALL preview each independently authorized file or directory move alongside its text edits. Approval
+SHALL bind the source, destination and reviewed contents. Publication SHALL preserve unrelated files and refuse occupied
+destinations. After interruption, sync SHALL verify progress and complete only the outstanding operations.
+
+#### Scenario: Rename a file-backed module
+
+- **WHEN** a caller renames `mod garden;` to `mod orchard;` and the server proposes moving its module file or directory
+- **THEN** the caller sees each old and new path before approval
+- **AND** canceling the preview leaves all paths and contents intact
+
+#### Scenario: The move destination or its contents change
+
+- **WHEN** a destination appears or a source in the reviewed directory changes before publication
+- **THEN** Ardent reports the conflict and preserves the competing change
+
+#### Scenario: Sync resumes after one module move
+
+- **WHEN** approval has published the text edits and one of two module moves
+- **THEN** sync verifies the completed work before applying the pending move and clearing the approval

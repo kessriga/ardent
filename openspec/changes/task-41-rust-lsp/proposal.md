@@ -15,10 +15,11 @@ it.
   supplies its own stable ID. A reader can inspect those declarations even when the server is offline.
 - Open a read-only Commands outline with `C`. Group entries by plugin. Discover the server's refactorings for the
   selected range through the existing action picker.
-- Bind `r` in the source outline to semantic rename. Both the outline and hosted agent submit the same typed action. The
-  selected declaration’s grant covers the approved edits to resolved references in writable project files.
-- TASK-33 owns general command execution and composition. TASK-39 owns preview, approval, application and recovery for
-  workspace edits. Both are outside the scope of this change.
+- Bind `r` to an immediate new-name prompt for named Rust declarations. Both the outline and hosted agent submit the
+  same typed action. The selected declaration’s grant covers the approved edits to resolved references and the module
+  source moves shown in the preview.
+- TASK-33 owns general command execution and composition. Extend TASK-39’s workspace edit preview, approval and recovery
+  to cover LSP module moves.
 
 ## Capabilities
 
@@ -31,6 +32,7 @@ it.
 - `rust-format` declares the Rust server default, the rename command and its identifier target.
 - `source-actions` defines the semantic rename grant and how both callers submit a rename for review.
 - `outline-browser` defines the Commands outline and the temporary source-outline rename shortcut.
+- `ardent-layout` defines durable, Git-ignored storage for sources captured during a move.
 
 ## Impact
 

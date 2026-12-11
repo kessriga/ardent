@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 09:44'
+updated_date: '2026-12-11 13:00'
 labels: []
 milestone: m-4
 dependencies:
@@ -93,6 +93,11 @@ cache range conversion per document, and verify all seven review fixes with the 
 Enable the bundled Rust language server on demand with no User Settings entry. Keep an explicit off switch and
 executable override, update the specification and README, and exercise the default and opt-out through the terminal
 browser.
+
+Open the rename prompt immediately, grant semantic rename to named Rust declarations, register the live examples as
+Cargo targets, and verify observe2 from both project roots. Extend reviewed workspace edits to include LSP-proposed
+module file and directory moves. Validate the symbol and both paths, present moves alongside edits, and checkpoint their
+publication for recovery.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -131,4 +136,15 @@ User Settings file and with a settings file that omits Rust. They also verified 
 idle or busy server with enabled: false. The final just check-fast passed. An earlier run reported a transient project
 lock in a workspace reference test. The complete rerun passed without changes. Strict OpenSpec validation passed all 17
 items.
+
+The rename shortcut now opens the name prompt locally. The Rust package grants rename on 14 named declaration kinds.
+Registering the example sources as Cargo targets makes rust-analyzer resolve the observe trait method, its
+implementation, and both test calls. Module renames carry each reviewed source and destination with their text edits.
+Approval records the original object and parent, binds the directory inventory, and checks for collisions. Sync can
+resume between module moves. Withdrawal can return a captured source after cache or project receipt loss.
+
+Final just check-fast passed on macOS, including all 21 browser tests and the live rust-analyzer module recovery and
+shorthand tests. A separate overlapping run timed out in three browser previews. The final gate ran alone and passed
+without changing the assertions. Strict OpenSpec validation passed all 17 items. The maintainer’s full just check and
+archive remain pending.
 <!-- SECTION:NOTES:END -->

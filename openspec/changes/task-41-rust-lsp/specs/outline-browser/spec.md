@@ -22,9 +22,9 @@ and selecting commands SHALL never execute them.
 
 ### Requirement: Preview a semantic rename from the source outline
 
-The default `r` binding on an eligible source outline node SHALL ask for the new name and submit the granted semantic
-rename for review. Approval SHALL apply the reviewed edits through the shared action host. Canceling the prompt or
-preview SHALL leave all files untouched.
+The default `r` binding on a source outline node SHALL open the new-name field before contacting the action host or
+server. Submitting a name SHALL resolve the effective grant and prepare the rename for review. Approval SHALL apply the
+reviewed edits through the shared action host. Canceling the prompt or preview SHALL leave all files untouched.
 
 #### Scenario: Request and cancel a rename
 
@@ -35,4 +35,4 @@ preview SHALL leave all files untouched.
 #### Scenario: Rename is unavailable
 
 - **WHEN** the server lacks rename support or the selected method has no effective rename grant
-- **THEN** pressing `r` reports why semantic rename is unavailable and leaves source unchanged
+- **THEN** submitting a name reports why semantic rename is unavailable and leaves source unchanged

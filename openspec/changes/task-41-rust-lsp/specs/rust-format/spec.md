@@ -3,9 +3,9 @@
 ### Requirement: Declare Rust semantic rename
 
 The Rust format package SHALL declare `rust-analyzer` as its default server and `rust.rename` as its semantic rename
-action. The command SHALL inherit its identifier target and required string argument `new-name` from `lsp.rename`. For
-an eligible method, the package SHALL identify the declaration’s name in the selected source revision. Existing
-structural name edits SHALL keep their local behavior.
+action. The command SHALL inherit its identifier target and required string argument `new-name` from `lsp.rename`. The
+package SHALL grant rename on named declarations and provide the identifier range in the selected source revision.
+Existing structural name edits SHALL keep their local behavior.
 
 #### Scenario: Select a method with attributes
 
@@ -13,6 +13,19 @@ structural name edits SHALL keep their local behavior.
   `pub fn`
 - **THEN** semantic rename targets the method identifier in that revision, even if its name also occurs in the comment
 - **AND** the request carries the new name supplied by the caller
+
+#### Scenario: Rename a module or another named declaration
+
+- **WHEN** the selected node is a module, function, trait, struct, union, enum, variant, field, type alias, constant,
+  static, macro, named generic or named parameter
+- **THEN** the Rust plugin grants rename when the node exposes a single editable identifier
+- **AND** an unnamed node or receiver supplies no rename target
+
+#### Scenario: Preserve the other name in record shorthand
+
+- **WHEN** a field and a local binding share a shorthand occurrence such as `Gauge { value }`
+- **THEN** renaming the field to `reading` previews `Gauge { reading: value }`
+- **AND** renaming the binding to `reading` instead previews `Gauge { value: reading }`
 
 #### Scenario: Browse Rust without a server
 

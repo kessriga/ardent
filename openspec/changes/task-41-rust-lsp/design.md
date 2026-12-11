@@ -22,10 +22,11 @@ executes only semantic rename and leaves other server refactorings available for
 ### Resolve declarations through the existing tag model
 
 Ship shared LSP declarations as plugin data. Define `lsp.rename` with an identifier target and one required string
-argument, `new-name`. The Rust package declares `rust.rename` with that prototype and grants it on eligible method
-nodes. Use the existing type and transitive tags resolution for action properties, restrictions and declaring owners.
-Group concrete commands by the supplying package even when several packages share a namespace. A second catalog in Rust
-code would lose the declaration owner and let the offline inspector drift from the action contract.
+argument, `new-name`. The Rust package declares `rust.rename` with that prototype and grants it to named Rust
+declarations with an editable identifier. Use the existing type and transitive tags resolution for action properties,
+restrictions and declaring owners. Group concrete commands by the supplying package even when several packages share a
+namespace. A second catalog in Rust code would lose the declaration owner and let the offline inspector drift from the
+action contract.
 
 Use `ardent-core` for generic declaration resolution, user settings data and action values. Keep the LSP method table
 and Rust refactoring names out of core. In `ardent-format`, extend optional verified package metadata and read the
@@ -61,12 +62,27 @@ approved edits, syncs and reports any interruption. Never repeat the LSP request
 chained action, use the projected source supplied by TASK-39 or report that the request cannot be prepared on that
 snapshot. A server-initiated write request cannot bypass host review.
 
+### Review module moves and Rust record shorthand
+
+When resolving a Rust module, ask the server for its definition. A file-backed module can authorize renaming its source
+file, its companion directory or its directory containing `mod.rs`. Match the proposed source and destination to the
+module definition and the requested name. Check all affected paths against the project write policy and reject an
+occupied destination. Retain the moves with the approved edit and record publication progress so recovery can recognize
+a completed move. Capture each source in an owner-only directory under `.ardent/.workspace-moves/` and verify its
+identity and contents before installing it at the approved destination. Sync can recover a captured source after cache
+cleanup. Resolve original references before resuming the pending changes.
+
+Rust record syntax sometimes requires adding or removing a field name and colon. The Rust component identifies the
+editable bytes at each shorthand reference. The host verifies the server's replacements against those independently
+derived ranges and the requested new name.
+
 ### Give browsing and execution separate entry points
 
 In `ardent-tui`, reuse the settings outline’s provider grouping, selection restoration and property viewer. Commands
 renders declaration rows with server availability, without opening a writable settings document. Wire configurable
 defaults for `C` in the explorer and outline and `r` in the source outline. Keep the editor’s existing replace-character
-binding local to the editor. Route the shortcut and hosted-agent request through the CLI action host.
+binding local to the editor. Open the new-name prompt locally. On submission, route the shortcut and hosted-agent
+request through the CLI action host.
 
 For contextual discovery, send `textDocument/codeAction` with the selected document range when supported. Display
 returned refactorings in the action picker, respecting disabled reasons. A code action can include a server command or a

@@ -130,7 +130,7 @@ The project chooses which formats run. For each enabled format, project settings
 project list replaces the whole user list. Prefixes merge by prefix name. To inherit user excludes, omit `exclude` from
 the project file. The `exclude: []` written by init explicitly clears the list.
 
-### Rename a Rust method and its callers
+### Rename a Rust symbol and its references
 
 With the Rust format enabled in your project and `rust-analyzer` on your `PATH`, semantic rename works without a User
 Settings entry. Ardent starts the server when a semantic action needs it.
@@ -150,11 +150,19 @@ Press `C` in the explorer or outline, expand `rust`, select Rename and press `p`
 declaration. The Commands outline works offline. Esc closes the inspector, and Esc in Commands returns to your previous
 selection.
 
-In a Cargo project, select a method such as `Engine::reset` in its source outline and press `r`. Enter `restart` and
-review the replacements by file before approving. The preview includes calls resolved to that method, even in a
-different file. A call to `Timer::reset` keeps its name. Cancel to leave the files untouched. A change to a reviewed
-file requires a fresh preview. Editing the name property still changes only the declaration. Press `A` to inspect other
-refactorings offered for the current range.
+Select a named declaration and press `r`. The new-name prompt opens immediately. Enter submits the name for review and
+starts the language server if needed. Esc dismisses the prompt. Rename applies to named functions, modules, types,
+traits, fields, variants, constants, statics, macros, and named generic and function parameters.
+
+To try it in the examples project, open `rust/gauge.rs`, select `fn observe` under `impl Observe for Gauge`, press `r`
+and enter `observe2`. Review the changes to the trait, its implementation and both test callers. The bundled examples
+are Cargo targets. In your own project, include the source file in a Cargo target or a crate in `rust-project.json` so
+`rust-analyzer` can resolve its symbols.
+
+For an external module such as `mod gauge;`, the preview also shows any file or directory moves proposed by the server.
+Approval covers the listed moves and text replacements together. An occupied destination or excluded file prevents
+approval. After an interruption, `ardent sync` uses the recorded approval to finish the remaining operations. Editing
+the name property still changes only the declaration. Press `A` to inspect other refactorings for the current range.
 
 When you start on a trait implementation, the preview includes the trait method, its implementations and their resolved
 callers. Ardent checks those references again before the first write. If a caller is in an excluded file or outside the
@@ -852,9 +860,10 @@ order.
 
 ### Recover an interrupted workspace edit
 
-Ardent stages a workspace edit under `.ardent/cache/tmp`. All files the action changes must share a filesystem with that
-directory. Ardent checks each destination before publishing the first file. If the filesystem cannot replace a file
-while preserving a concurrent save, Ardent stops and names the file.
+Ardent stages replacement text under `.ardent/cache/tmp`. During a module move it holds the source in a private
+directory under `.ardent/.workspace-moves/` so it can recover the file or directory after you clear the cache. The files
+and their staging directories must share a filesystem. Ardent checks each destination before publishing the first file.
+If the filesystem cannot replace a file while preserving a concurrent save, Ardent stops and names the file.
 
 If Ardent stops while applying an approved workspace edit, run `ardent sync` in the same project under the account that
 approved it. Sync checks `.ardent/.pending-workspace-edit.yaml` against private verification data for that account. It
@@ -862,15 +871,16 @@ checks which files it published. If you restored the original text of a publishe
 conflict and keeps your text. Before it writes a pending file, sync checks that the original source, project scope,
 action grant and resolver inputs still match the approved edit.
 
-For a Rust rename, sync asks the language server to resolve the original method again before each remaining write. It
-supplies the original text of files already published so that the server can still identify the method and its callers.
-If the server cannot use that text, or a new caller changes the approved scope, sync keeps the pending edit for review.
+For a Rust rename, sync asks the language server to resolve the original declaration and its references again before
+each remaining write. For a module rename, sync also checks which file and directory moves reached disk. It preserves an
+occupied destination and reports the conflicting path. If the server cannot use that text, or a new caller changes the
+approved scope, sync keeps the pending edit for review.
 
 If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
-replacements reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the approving
-account. This withdraws permission for the remaining writes and preserves both the published replacements and your
-edits. Run `ardent sync` to refresh the outline, then preview any further changes. The same command can withdraw your
-approval if the project copy of the record was lost.
+replacements and moves reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the
+approving account. This withdraws permission for the remaining writes and preserves both the published replacements and
+your edits. Run `ardent sync` to refresh the outline, then preview any further changes. The same command can withdraw
+your approval if the project copy of the record was lost.
 
 An older approval may lack per-file progress, or cleanup may have removed the staging data for an interrupted write. If
 sync cannot tell whether a pending file was restored, it preserves the files. Abandon the approval and preview the
@@ -950,9 +960,10 @@ visibility.
 For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
 executes that exact placement. A later step can use the move result to edit the same node at its new path.
 
-When a plugin offers a workspace action, expand the step to inspect each replacement. The review groups the old and new
-text by file and enclosing node. A file without an outline shows line and column locations. Later steps see the source
-that earlier steps would produce. For example, a rename preview includes a caller introduced by an earlier step.
+When a plugin offers a workspace action, expand the step to inspect each replacement and each source and destination
+path. The review groups the old and new text by file and enclosing node. A file without an outline shows line and column
+locations. Later steps see the source that earlier steps would produce. For example, a rename preview includes a caller
+introduced by an earlier step. If a separate step edits a file that a module rename moves, review the steps separately.
 
 A semantic rename grant on a declaration covers its resolved callers in the project's source scope, including files
 without a format plugin. A replacement in an excluded file rejects the entire rename. Adding a caller while the preview
