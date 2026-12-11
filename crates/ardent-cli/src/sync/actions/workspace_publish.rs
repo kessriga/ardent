@@ -1,12 +1,107 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
 use ardent_core::{layout, structure};
+use serde::{Deserialize, Serialize};
 
 use super::workspace::{PreparedWorkspaceEdit, WorkspaceRevisions, WorkspaceSnapshot};
-use crate::sync::source_insertion::{Directory, RecoveryRequired, Target};
+use crate::sync::source_insertion::{
+    Directory, FileIdentity, RecoveryRequired, Replacement, Target,
+};
 use crate::sync::{Project, source, source_insertion};
+
+/// Files are published in the sorted order of the authenticated edit.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Progress {
+    completed: usize,
+    exchanging: Option<Exchange>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Exchange {
+    original: FileIdentity,
+    candidate: FileIdentity,
+    staged_path: PathBuf,
+}
+
+impl Progress {
+    pub(super) fn legacy() -> Self {
+        Self::completed(usize::MAX)
+    }
+
+    fn completed(completed: usize) -> Self {
+        Self {
+            completed,
+            exchanging: None,
+        }
+    }
+
+    fn check_published(
+        &self,
+        index: usize,
+        root: &Path,
+        file: &std::fs::File,
+        before: &[u8],
+    ) -> io::Result<()> {
+        if index < self.completed {
+            return Ok(());
+        }
+        let Some(exchange) = self.exchanging.as_ref().filter(|_| index == self.completed) else {
+            return Err(io::Error::other(
+                "source already contains the proposed bytes before publication",
+            ));
+        };
+        let displaced =
+            Path::new(".ardent/cache/tmp").join(Replacement::displaced_path(&exchange.staged_path));
+        let check = || {
+            let saved = source_insertion::open_project_file(root, &displaced)?;
+            Ok::<_, io::Error>(
+                FileIdentity::read(file)? == exchange.candidate
+                    && FileIdentity::read(&saved)? == exchange.original
+                    && source::read(
+                        &saved,
+                        saved.metadata()?.len(),
+                        ardent_format::MAX_SOURCE_BYTES,
+                    )? == before,
+            )
+        };
+        if !check().unwrap_or(false) {
+            return Err(io::Error::other(format!(
+                "Cannot verify the interrupted exchange. Inspect the displaced file at {} before withdrawing approval.",
+                root.join(displaced).display()
+            )));
+        }
+        Ok(())
+    }
+
+    fn check_original(&self, index: usize, root: &Path, file: &std::fs::File) -> io::Result<()> {
+        if index < self.completed {
+            return Err(io::Error::other(
+                "cannot republish a restored original without fresh approval",
+            ));
+        }
+        if index == self.completed
+            && let Some(exchange) = &self.exchanging
+        {
+            // The original still at its destination and the candidate still in its stage prove
+            // that the exchange never happened, even if a filesystem can recycle an inode.
+            let staged = Path::new(".ardent/cache/tmp").join(&exchange.staged_path);
+            let candidate = source_insertion::open_project_file(root, &staged)
+                .and_then(|file| FileIdentity::read(&file));
+            if FileIdentity::read(file)? != exchange.original
+                || !candidate.is_ok_and(|id| id == exchange.candidate)
+            {
+                return Err(io::Error::other(
+                    "cannot verify that the interrupted exchange left the original untouched",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 pub(crate) struct PublicationInputs {
     expected: WorkspaceRevisions,
@@ -92,19 +187,19 @@ pub(super) fn verify_revisions(
 }
 
 /// Publish under the caller's project lock after it verifies grants and resolution inputs.
-pub(crate) fn publish(
+pub(super) fn publish(
     root: &Path,
     edit: &PreparedWorkspaceEdit,
     active: &dyn Fn() -> bool,
+    checkpoint: impl FnMut(&Progress) -> io::Result<()>,
     verify_before_write: impl FnMut(&PublicationInputs) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut publication = ApprovedPublication::inspect(root, edit, active)?;
-    publication.require_originals();
-    publication.finish(active, verify_before_write)
+    let publication = ApprovedPublication::inspect(root, edit, &Progress::default(), active)?;
+    publication.finish(active, checkpoint, verify_before_write)
 }
 
 /// The caller must authenticate the retained approval and hold the project lock through finish.
-pub(crate) struct ApprovedPublication<'a> {
+pub(super) struct ApprovedPublication<'a> {
     root: &'a Path,
     edit: &'a PreparedWorkspaceEdit,
     applied: BTreeSet<&'a str>,
@@ -112,19 +207,28 @@ pub(crate) struct ApprovedPublication<'a> {
 }
 
 impl<'a> ApprovedPublication<'a> {
-    pub(crate) fn inspect(
+    pub(super) fn inspect(
         root: &'a Path,
         edit: &'a PreparedWorkspaceEdit,
+        progress: &Progress,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Self> {
         let mut applied = BTreeSet::new();
         let mut conflicts = BTreeMap::new();
-        for (path, change) in &edit.files {
+        for (index, (path, change)) in edit.files.iter().enumerate() {
             check_active(edit, &applied, active)?;
             let read =
                 source_insertion::open_project_file(root, Path::new(path)).and_then(|file| {
                     let size = file.metadata()?.len();
-                    source::read(file, size, ardent_format::MAX_SOURCE_BYTES)
+                    let bytes = source::read(&file, size, ardent_format::MAX_SOURCE_BYTES)?;
+                    if change.before != change.after {
+                        if bytes == change.after {
+                            progress.check_published(index, root, &file, &change.before)?;
+                        } else if bytes == change.before {
+                            progress.check_original(index, root, &file)?;
+                        }
+                    }
+                    Ok(bytes)
                 });
             match read {
                 Ok(bytes) if bytes == change.after => {
@@ -150,23 +254,10 @@ impl<'a> ApprovedPublication<'a> {
         })
     }
 
-    fn require_originals(&mut self) {
-        self.applied.retain(|&file| {
-            let change = &self.edit.files[file];
-            if change.before == change.after {
-                return true;
-            }
-            self.conflicts.insert(
-                file,
-                io::Error::other("source already contains the proposed bytes before publication"),
-            );
-            false
-        });
-    }
-
-    pub(crate) fn finish(
+    pub(super) fn finish(
         self,
         active: &dyn Fn() -> bool,
+        mut checkpoint: impl FnMut(&Progress) -> io::Result<()>,
         mut verify_before_write: impl FnMut(&PublicationInputs) -> io::Result<()>,
     ) -> io::Result<()> {
         let Self {
@@ -192,7 +283,7 @@ impl<'a> ApprovedPublication<'a> {
         let cache = Directory::open(root, Path::new(".ardent/cache/tmp"))?;
         let staging_parent = cache.pinned_path()?;
         let mut staged = Vec::with_capacity(edit.files.len() - applied.len());
-        for (file, change) in &edit.files {
+        for (index, (file, change)) in edit.files.iter().enumerate() {
             if applied.contains(file.as_str()) {
                 continue;
             }
@@ -202,34 +293,53 @@ impl<'a> ApprovedPublication<'a> {
             let replacement = target
                 .stage_in(&change.after, &staging_parent)
                 .map_err(failed)?;
-            staged.push((file.as_str(), change, target, replacement));
+            staged.push((index, file.as_str(), change, target, replacement));
         }
-        for (file, change, target, ..) in &staged {
+        for (_, file, change, target, _) in &staged {
             target
                 .verify(&change.before)
                 .map_err(|error| failure(edit, &applied, Some(file), error))?;
         }
-        for (file, change, target, replacement) in staged {
+        for (index, file, change, target, replacement) in staged {
             check_active(edit, &applied, active)?;
             verify_before_write(&inputs).map_err(|error| failure(edit, &applied, None, error))?;
-            replacement
-                .publish(&target, &change.before)
-                .map_err(|error| failure(edit, &applied, Some(file), error))?;
+            let failed = |error| failure(edit, &applied, Some(file), error);
+            let exchange = Exchange {
+                original: target.identity().map_err(failed)?,
+                candidate: replacement.identity,
+                staged_path: replacement
+                    .durable_candidate(&staging_parent)
+                    .map_err(failed)?,
+            };
+            let intent = Progress {
+                completed: index,
+                exchanging: Some(exchange),
+            };
+            let displaced =
+                match replacement
+                    .publish_checked_retained(&target, &change.before, || checkpoint(&intent))
+                {
+                    Ok(displaced) => displaced,
+                    Err(error) => {
+                        if !error.get_ref().is_some_and(|e| e.is::<RecoveryRequired>()) {
+                            checkpoint(&Progress::completed(index)).map_err(failed)?;
+                        }
+                        return Err(failed(error));
+                    }
+                };
             applied.insert(file);
             inputs
                 .expected
                 .files
                 .insert(file.to_owned(), structure::content_hash(&change.after));
-            target.sync_parent().map_err(|error| {
-                failure(
-                    edit,
-                    &applied,
-                    None,
-                    io::Error::other(format!(
-                        "Published {file}, but flushing its directory failed: {error}"
-                    )),
-                )
-            })?;
+            let complete = target
+                .sync_parent()
+                .and_then(|()| layout::sync_dir(displaced.path()))
+                .and_then(|()| checkpoint(&Progress::completed(index + 1)));
+            if let Err(error) = complete {
+                displaced.keep();
+                return Err(failure(edit, &applied, None, error));
+            }
         }
         Ok(())
     }
@@ -397,7 +507,6 @@ mod tests {
 
     use super::*;
     use crate::sync::actions::workspace::{WorkspaceFile, WorkspaceRevisions};
-    use crate::sync::source_insertion::FileIdentity;
 
     fn fixture() -> io::Result<(tempfile::TempDir, PreparedWorkspaceEdit)> {
         let dir = tempfile::tempdir()?;
@@ -437,7 +546,8 @@ mod tests {
     fn stale_last_target_rejects_all_writes() -> io::Result<()> {
         let (dir, edit) = fixture()?;
         fs::write(dir.path().join("c.rs"), b"external")?;
-        let error = publish(dir.path(), &edit, &|| true, |_| Ok(())).expect_err("stale target");
+        let error =
+            publish(dir.path(), &edit, &|| true, |_| Ok(()), |_| Ok(())).expect_err("stale target");
         assert!(!may_have_written(&error));
         assert!(error.to_string().contains("failed c.rs:1:1"));
         assert!(error.to_string().contains("skipped a.rs:1:1"));
@@ -457,8 +567,8 @@ mod tests {
             }
             true
         };
-        let error =
-            publish(dir.path(), &edit, &active, |_| Ok(())).expect_err("partial publication");
+        let error = publish(dir.path(), &edit, &active, |_| Ok(()), |_| Ok(()))
+            .expect_err("partial publication");
         assert!(
             error
                 .to_string()
@@ -483,14 +593,24 @@ mod tests {
         for boundary in 0..=3 {
             let (dir, edit, project) = project_fixture()?;
             let mut count = 0;
-            let result = publish(dir.path(), &edit, &|| true, |inputs| {
-                inputs.verify(&project, "resolver", &|| true)?;
-                if count == boundary {
-                    return Err(io::Error::other("interrupted at a file boundary"));
-                }
-                count += 1;
-                Ok(())
-            });
+            let mut progress = Progress::default();
+            let result = publish(
+                dir.path(),
+                &edit,
+                &|| true,
+                |p| {
+                    progress = p.clone();
+                    Ok(())
+                },
+                |inputs| {
+                    inputs.verify(&project, "resolver", &|| true)?;
+                    if count == boundary {
+                        return Err(io::Error::other("interrupted at a file boundary"));
+                    }
+                    count += 1;
+                    Ok(())
+                },
+            );
             assert_eq!(result.is_ok(), boundary == edit.files.len());
             assert_eq!(count, boundary);
             for (index, path) in edit.files.keys().enumerate() {
@@ -503,10 +623,14 @@ mod tests {
                     let file = fs::File::open(dir.path().join(path))?;
                     unchanged.push((path, file));
                 }
-                ApprovedPublication::inspect(dir.path(), &edit, &|| true)?
-                    .finish(&|| true, |inputs| {
-                        inputs.verify(&project, "resolver", &|| true)
-                    })?;
+                ApprovedPublication::inspect(dir.path(), &edit, &progress, &|| true)?.finish(
+                    &|| true,
+                    |p| {
+                        progress = p.clone();
+                        Ok(())
+                    },
+                    |inputs| inputs.verify(&project, "resolver", &|| true),
+                )?;
                 for (path, file) in unchanged {
                     let current = fs::File::open(dir.path().join(path))?;
                     assert!(FileIdentity::read(&file)? == FileIdentity::read(&current)?);
@@ -515,6 +639,135 @@ mod tests {
                     assert_eq!(fs::read(dir.path().join(path))?, b"new");
                 }
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_crash_before_exchange_resumes_only_while_the_original_and_candidate_are_in_place()
+    -> io::Result<()> {
+        let (dir, edit) = fixture()?;
+        let root = dir.path();
+        let cache = layout::create_dir(&root.join(layout::ARDENT_DIR), "cache/tmp")?;
+        let target = Target::open(root, Path::new("a.rs"), b"old")?;
+        let staged = target.stage_in(b"new", &cache)?;
+        let progress = Progress {
+            completed: 0,
+            exchanging: Some(Exchange {
+                original: target.identity()?,
+                candidate: staged.identity,
+                staged_path: staged.durable_candidate(&cache)?,
+            }),
+        };
+        ApprovedPublication::inspect(root, &edit, &progress, &|| true)?.finish(
+            &|| true,
+            |_| Ok(()),
+            |_| Ok(()),
+        )?;
+        assert_eq!(fs::read(root.join("a.rs"))?, b"new");
+        Ok(())
+    }
+
+    #[test]
+    fn a_crash_after_exchange_preserves_an_undo_even_before_the_completed_checkpoint()
+    -> io::Result<()> {
+        for undo_by_rename in [false, true] {
+            let (dir, edit) = fixture()?;
+            let root = dir.path();
+            let mut intent = None;
+            let error = publish(
+                root,
+                &edit,
+                &|| true,
+                |progress| {
+                    if progress.exchanging.is_some() {
+                        intent = Some(progress.clone());
+                        Ok(())
+                    } else {
+                        Err(io::Error::other(
+                            "simulated failure to persist completed position",
+                        ))
+                    }
+                },
+                |_| Ok(()),
+            )
+            .expect_err("first file published");
+            assert!(may_have_written(&error));
+            let path = root.join("a.rs");
+            assert_eq!(fs::read(&path)?, b"new");
+            if undo_by_rename {
+                let restored = root.join("restored");
+                fs::write(&restored, b"old")?;
+                fs::rename(restored, &path)?;
+            } else {
+                fs::write(&path, b"old")?;
+            }
+            let progress = intent.expect("durable exchange intent");
+            let error = ApprovedPublication::inspect(root, &edit, &progress, &|| true)?
+                .finish(&|| true, |_| Ok(()), |_| Ok(()))
+                .expect_err("undo must survive recovery");
+            assert!(error.to_string().contains("failed a.rs:1:1"));
+            assert_eq!(fs::read(path)?, b"old");
+            assert_eq!(fs::read(root.join("b.rs"))?, b"old");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn recovery_verifies_both_sides_of_an_interrupted_final_exchange() -> io::Result<()> {
+        for displaced_write in [None, Some(b"external".as_slice()), Some(b"old".as_slice())] {
+            let (dir, edit) = fixture()?;
+            let root = dir.path();
+            let mut last_intent = None;
+            let error = publish(
+                root,
+                &edit,
+                &|| true,
+                |progress| {
+                    if progress.completed == edit.files.len() {
+                        return Err(io::Error::other("lost final checkpoint"));
+                    }
+                    last_intent = Some(progress.clone());
+                    Ok(())
+                },
+                |_| Ok(()),
+            )
+            .expect_err("final exchange remains in flight");
+            assert!(may_have_written(&error));
+            let progress = last_intent.expect("final intent");
+            let exchange = progress.exchanging.as_ref().expect("exchange");
+            let backup = root
+                .join(".ardent/cache/tmp")
+                .join(Replacement::displaced_path(&exchange.staged_path));
+            if let Some(bytes) = displaced_write {
+                if bytes == b"old" {
+                    // Identical bytes from an editor's replacement still belong to a different file.
+                    let editor = root.join("editor");
+                    fs::write(&editor, bytes)?;
+                    fs::rename(editor, &backup)?;
+                } else {
+                    fs::write(&backup, bytes)?;
+                }
+            }
+            let published = ApprovedPublication::inspect(root, &edit, &progress, &|| true)?;
+            let result = published.finish(
+                &|| true,
+                |_| Ok(()),
+                |_| Err(io::Error::other("all approved writes reached disk")),
+            );
+            if let Some(bytes) = displaced_write {
+                let error = result
+                    .expect_err("the editor's displaced version must be kept")
+                    .to_string();
+                assert!(
+                    error.contains("failed c.rs:1:1") && error.contains(&*backup.to_string_lossy()),
+                    "{error}"
+                );
+                assert_eq!(fs::read(&backup)?, bytes);
+            } else {
+                result?;
+            }
+            assert_eq!(fs::read(root.join("c.rs"))?, b"new");
         }
         Ok(())
     }
@@ -529,12 +782,19 @@ mod tests {
         fs::write(abandoned.path().join("candidate"), "displaced original")?;
         abandoned.keep();
         fs::write(root.join("a.rs"), "new")?;
-        ApprovedPublication::inspect(root, &edit, &|| true)?.finish(&|| true, |inputs| {
-            inputs.verify(&project, "resolver", &|| true)
-        })?;
-        ApprovedPublication::inspect(root, &edit, &|| true)?.finish(&|| true, |_| {
-            Err(io::Error::other("grant no longer exists"))
-        })?;
+        ApprovedPublication::inspect(root, &edit, &Progress::completed(1), &|| true)?.finish(
+            &|| true,
+            |_| Ok(()),
+            |inputs| inputs.verify(&project, "resolver", &|| true),
+        )?;
+        ApprovedPublication::inspect(root, &edit, &Progress::completed(edit.files.len()), &|| {
+            true
+        })?
+        .finish(
+            &|| true,
+            |_| Ok(()),
+            |_| Err(io::Error::other("grant no longer exists")),
+        )?;
         for file in edit.files.keys() {
             assert_eq!(fs::read(root.join(file))?, b"new");
         }
@@ -547,11 +807,14 @@ mod tests {
         fs::write(dir.path().join("a.rs"), "my edit")?;
         fs::write(dir.path().join("b.rs"), "new")?;
         for _ in 0..2 {
-            let error = ApprovedPublication::inspect(dir.path(), &edit, &|| true)?
-                .finish(&|| true, |inputs| {
-                    inputs.verify(&project, "resolver", &|| true)
-                })
-                .expect_err("conflicting source");
+            let error =
+                ApprovedPublication::inspect(dir.path(), &edit, &Progress::completed(2), &|| true)?
+                    .finish(
+                        &|| true,
+                        |_| Ok(()),
+                        |inputs| inputs.verify(&project, "resolver", &|| true),
+                    )
+                    .expect_err("conflicting source");
             assert!(
                 error
                     .to_string()
@@ -568,12 +831,15 @@ mod tests {
     fn recovery_reports_an_output_changed_after_inspection() -> io::Result<()> {
         let (dir, edit, project) = project_fixture()?;
         fs::write(dir.path().join("a.rs"), "new")?;
-        let publication = ApprovedPublication::inspect(dir.path(), &edit, &|| true)?;
+        let publication =
+            ApprovedPublication::inspect(dir.path(), &edit, &Progress::completed(1), &|| true)?;
         fs::write(dir.path().join("a.rs"), "subsequent edit")?;
         let error = publication
-            .finish(&|| true, |inputs| {
-                inputs.verify(&project, "resolver", &|| true)
-            })
+            .finish(
+                &|| true,
+                |_| Ok(()),
+                |inputs| inputs.verify(&project, "resolver", &|| true),
+            )
             .expect_err("previously published file was edited");
         assert!(
             error
@@ -593,15 +859,20 @@ mod tests {
             if !permission_revoked {
                 fs::write(dir.path().join("caller.rs"), "new caller")?;
             }
-            let error = ApprovedPublication::inspect(dir.path(), &edit, &|| true)?
-                .finish(&|| true, |inputs| {
-                    inputs.verify(&project, "resolver", &|| true)?;
-                    if permission_revoked {
-                        return Err(io::Error::other("permission revoked"));
-                    }
-                    Ok(())
-                })
-                .expect_err("changed resolution inputs or permissions");
+            let error =
+                ApprovedPublication::inspect(dir.path(), &edit, &Progress::completed(1), &|| true)?
+                    .finish(
+                        &|| true,
+                        |_| Ok(()),
+                        |inputs| {
+                            inputs.verify(&project, "resolver", &|| true)?;
+                            if permission_revoked {
+                                return Err(io::Error::other("permission revoked"));
+                            }
+                            Ok(())
+                        },
+                    )
+                    .expect_err("changed resolution inputs or permissions");
             let message = error.to_string();
             assert!(message.contains(if permission_revoked {
                 "permission revoked"
@@ -620,9 +891,13 @@ mod tests {
     fn fresh_publication_rejects_an_external_after_image() -> io::Result<()> {
         let (dir, edit, project) = project_fixture()?;
         fs::write(dir.path().join("b.rs"), "new")?;
-        let error = publish(dir.path(), &edit, &|| true, |inputs| {
-            inputs.verify(&project, "resolver", &|| true)
-        })
+        let error = publish(
+            dir.path(),
+            &edit,
+            &|| true,
+            |_| Ok(()),
+            |inputs| inputs.verify(&project, "resolver", &|| true),
+        )
         .expect_err("fresh approval requires original bytes");
         assert!(
             error
@@ -638,18 +913,24 @@ mod tests {
     #[test]
     fn recomputes_resolution_inputs_after_staging_before_the_first_write() -> io::Result<()> {
         let (dir, edit, project) = project_fixture()?;
-        let error = publish(dir.path(), &edit, &|| true, |inputs| {
-            assert_eq!(
-                fs::read_dir(dir.path().join(".ardent/cache/tmp"))?.count(),
-                3
-            );
-            fs::create_dir(dir.path().join(".ardent-independent"))?;
-            fs::write(
-                dir.path().join(".ardent-independent/candidate"),
-                "a new caller",
-            )?;
-            inputs.verify(&project, "resolver", &|| true)
-        })
+        let error = publish(
+            dir.path(),
+            &edit,
+            &|| true,
+            |_| Ok(()),
+            |inputs| {
+                assert_eq!(
+                    fs::read_dir(dir.path().join(".ardent/cache/tmp"))?.count(),
+                    3
+                );
+                fs::create_dir(dir.path().join(".ardent-independent"))?;
+                fs::write(
+                    dir.path().join(".ardent-independent/candidate"),
+                    "a new caller",
+                )?;
+                inputs.verify(&project, "resolver", &|| true)
+            },
+        )
         .expect_err("added resolution input");
         assert!(error.to_string().contains("Workspace changed"));
         for path in edit.files.keys() {
@@ -661,13 +942,19 @@ mod tests {
     #[test]
     fn rechecks_write_scope_after_staging() -> io::Result<()> {
         let (dir, edit, project) = project_fixture()?;
-        let error = publish(dir.path(), &edit, &|| true, |inputs| {
-            fs::write(
-                dir.path().join(".ardent/config.yaml"),
-                "schema: 1\nexclude: [c.rs]\n",
-            )?;
-            inputs.verify(&project, "resolver", &|| true)
-        })
+        let error = publish(
+            dir.path(),
+            &edit,
+            &|| true,
+            |_| Ok(()),
+            |inputs| {
+                fs::write(
+                    dir.path().join(".ardent/config.yaml"),
+                    "schema: 1\nexclude: [c.rs]\n",
+                )?;
+                inputs.verify(&project, "resolver", &|| true)
+            },
+        )
         .expect_err("revoked write scope");
         assert!(error.to_string().contains("Workspace changed"));
         for path in edit.files.keys() {
@@ -680,14 +967,20 @@ mod tests {
     fn manifest_conflict_reports_the_changed_pending_target() -> io::Result<()> {
         let (dir, edit, project) = project_fixture()?;
         let mut writes = 0;
-        let error = publish(dir.path(), &edit, &|| true, |inputs| {
-            if writes == 1 {
-                fs::write(dir.path().join("b.rs"), "intervening edit")?;
-            }
-            inputs.verify(&project, "resolver", &|| true)?;
-            writes += 1;
-            Ok(())
-        })
+        let error = publish(
+            dir.path(),
+            &edit,
+            &|| true,
+            |_| Ok(()),
+            |inputs| {
+                if writes == 1 {
+                    fs::write(dir.path().join("b.rs"), "intervening edit")?;
+                }
+                inputs.verify(&project, "resolver", &|| true)?;
+                writes += 1;
+                Ok(())
+            },
+        )
         .expect_err("pending target changed during publication");
         assert!(may_have_written(&error));
         assert!(
@@ -705,14 +998,20 @@ mod tests {
     fn accepts_its_own_writes_and_stops_when_a_caller_appears_between_files() -> io::Result<()> {
         let (dir, edit, project) = project_fixture()?;
         let mut writes = 0;
-        let error = publish(dir.path(), &edit, &|| true, |inputs| {
-            if writes == 2 {
-                fs::write(dir.path().join("further.rs"), "a new caller")?;
-            }
-            inputs.verify(&project, "resolver", &|| true)?;
-            writes += 1;
-            Ok(())
-        })
+        let error = publish(
+            dir.path(),
+            &edit,
+            &|| true,
+            |_| Ok(()),
+            |inputs| {
+                if writes == 2 {
+                    fs::write(dir.path().join("further.rs"), "a new caller")?;
+                }
+                inputs.verify(&project, "resolver", &|| true)?;
+                writes += 1;
+                Ok(())
+            },
+        )
         .expect_err("new caller during publication");
         let error = error.to_string();
         assert!(error.contains("applied a.rs:1:1"));

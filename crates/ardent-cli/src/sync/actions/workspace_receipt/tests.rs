@@ -33,7 +33,7 @@ fn round_trips_authenticates_and_consumes_one_approval() -> io::Result<()> {
     let root = dir.path();
     store(root, &request)?;
     let approved = fs::read(record(root))?;
-    let saved = load(root)?.expect("pending approval");
+    let (saved, _) = load(root)?.expect("pending approval");
     assert_eq!(
         serde_json::to_value(saved)?,
         serde_json::to_value(&request)?
@@ -65,9 +65,9 @@ fn interruptions_during_mint_and_clear_converge_without_replay() -> io::Result<(
         request: &request,
     })?;
     let digest = blake3::hash(bytes.as_bytes());
-    private.write(Phase::Preparing, digest)?;
+    private.write(Phase::Preparing, digest, &Progress::default())?;
     assert!(load(root)?.is_none());
-    private.write(Phase::Preparing, digest)?;
+    private.write(Phase::Preparing, digest, &Progress::default())?;
     fs::write(record(root), &bytes)?;
     assert!(load(root)?.is_some());
     assert!(matches!(
@@ -82,13 +82,56 @@ fn interruptions_during_mint_and_clear_converge_without_replay() -> io::Result<(
     assert!(load(root).is_err());
     assert!(store(root, &request).is_err());
     fs::write(record(root), &bytes)?;
-    private.write(Phase::Settled, digest)?;
+    private.write(Phase::Settled, digest, &Progress::default())?;
     assert!(load(root)?.is_none());
     assert!(!record(root).try_exists()?);
     assert!(private.read()?.is_none());
-    private.write(Phase::Settled, digest)?;
+    private.write(Phase::Settled, digest, &Progress::default())?;
     assert!(load(root)?.is_none());
     assert!(private.read()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn restarted_approval_preserves_restored_originals_and_legacy_approvals_require_fresh_review()
+-> io::Result<()> {
+    use crate::sync::actions::workspace_publish::{self, ApprovedPublication};
+
+    for legacy in [false, true] {
+        let (dir, request) = fixture()?;
+        let root = dir.path();
+        let path = root.join("a.rs");
+        fs::write(&path, b"old")?;
+        let approval = store(root, &request)?;
+        workspace_publish::publish(
+            root,
+            &request.edit,
+            &|| true,
+            |p| approval.checkpoint(p),
+            |_| Ok(()),
+        )?;
+        if legacy {
+            // Previous releases saved only the phase and digest.
+            let name = approval
+                .private
+                .directory
+                .pinned_path()?
+                .join(&approval.private.name);
+            fs::write(name, format!("active {}", approval.digest))?;
+        }
+        drop(approval);
+        fs::write(&path, b"old")?;
+        let (request, approval) = load(root)?.expect("pending approval");
+        let error =
+            ApprovedPublication::inspect(root, &request.edit, &approval.progress, &|| true)?
+                .finish(&|| true, |p| approval.checkpoint(p), |_| Ok(()))
+                .expect_err("restored original");
+        assert!(error.to_string().contains("failed a.rs:1:1"));
+        assert_eq!(fs::read(&path)?, b"old");
+        assert!(record(root).is_file());
+        abandon(root)?;
+        assert!(load(root)?.is_none());
+    }
     Ok(())
 }
 
@@ -187,7 +230,7 @@ fn seed_project_index(root: &Path) -> io::Result<()> {
 }
 
 fn assert_index_blocks_receipt(root: &Path, request: &WorkspaceRequest) -> io::Result<()> {
-    let error = store(root, request).expect_err("tracked receipt");
+    let error = store(root, request).map(drop).expect_err("tracked receipt");
     assert!(error.to_string().contains("already in the Git index"));
     assert_eq!(
         fs::read(root.join(layout::ARDENT_DIR).join(".gitignore"))?,

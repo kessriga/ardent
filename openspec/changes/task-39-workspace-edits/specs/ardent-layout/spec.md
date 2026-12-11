@@ -19,6 +19,12 @@ the approval. Preview and cancellation SHALL preserve any existing record.
 - **WHEN** recovery finds that a caller matches neither its original nor its approved contents
 - **THEN** it preserves the caller and the record, identifies the conflict and reports which replacements reached disk
 
+#### Scenario: An interrupted write leaves the original bytes at the destination
+
+- **WHEN** recovery finds the original bytes in a file whose publication started
+- **THEN** it uses private progress and file identity to distinguish an unexchanged candidate from a restored file
+- **AND** if it cannot establish which occurred, it preserves the files and reports the conflict
+
 #### Scenario: A copied or altered record lacks the original approval
 
 - **WHEN** sync cannot verify a recovery record for this project and approving user

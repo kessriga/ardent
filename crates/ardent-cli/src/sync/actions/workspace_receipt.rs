@@ -7,7 +7,7 @@ use ardent_core::{layout, yaml};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::WorkspaceRequest;
+use super::{WorkspaceRequest, workspace_publish::Progress};
 use crate::staging::Stage;
 use crate::sync::{
     source,
@@ -36,16 +36,21 @@ enum Phase {
 struct Witness {
     phase: Phase,
     digest: blake3::Hash,
+    progress: Progress,
 }
 
 impl Witness {
-    fn encode(&self) -> String {
+    fn encode(&self) -> io::Result<String> {
         let phase = match self.phase {
             Phase::Preparing => "preparing",
             Phase::Active => "active",
             Phase::Settled => "settled",
         };
-        format!("{phase} {}", self.digest.to_hex())
+        Ok(format!(
+            "{phase} {} {}",
+            self.digest,
+            serde_json::to_string(&self.progress)?
+        ))
     }
 
     fn decode(bytes: &[u8]) -> io::Result<Self> {
@@ -59,8 +64,17 @@ impl Witness {
             "settled" => Phase::Settled,
             _ => return Err(unverified()),
         };
+        let (digest, progress) = match digest.split_once(' ') {
+            Some((digest, progress)) => (
+                digest,
+                serde_json::from_str(progress).map_err(|_| unverified())?,
+            ),
+            // Earlier approvals retained no evidence that an original had not already been published.
+            None => (digest, Progress::legacy()),
+        };
         Ok(Self {
             phase,
+            progress,
             digest: blake3::Hash::from_hex(digest).map_err(|_| unverified())?,
         })
     }
@@ -83,7 +97,19 @@ pub(crate) fn require_settled(root: &Path) -> io::Result<()> {
     }
 }
 
-pub(crate) fn store(root: &Path, request: &WorkspaceRequest) -> io::Result<()> {
+pub(super) struct Approval {
+    private: PrivateApproval,
+    digest: blake3::Hash,
+    pub(super) progress: Progress,
+}
+
+impl Approval {
+    pub(super) fn checkpoint(&self, progress: &Progress) -> io::Result<()> {
+        self.private.write(Phase::Active, self.digest, progress)
+    }
+}
+
+pub(super) fn store(root: &Path, request: &WorkspaceRequest) -> io::Result<Approval> {
     require_settled(root)?;
     let dir = Directory::open(root, Path::new(layout::ARDENT_DIR))?;
     let private = PrivateApproval::create(root)?;
@@ -117,12 +143,18 @@ pub(crate) fn store(root: &Path, request: &WorkspaceRequest) -> io::Result<()> {
     verify_private_file(pending.as_file(), pending.path())?;
     pending.write_all(record.as_bytes())?;
     pending.as_file().sync_all()?;
-    private.write(Phase::Preparing, digest)?;
+    let progress = Progress::default();
+    private.write(Phase::Preparing, digest, &progress)?;
     let target = project.join(RECORD);
     let file = pending.persist_noclobber(&target).map_err(|e| e.error)?;
     verify_private_file(&file, &target)?;
     layout::sync_dir(&project)?;
-    private.write(Phase::Active, digest)
+    private.write(Phase::Active, digest, &progress)?;
+    Ok(Approval {
+        private,
+        digest,
+        progress,
+    })
 }
 
 #[cfg(unix)]
@@ -148,7 +180,7 @@ fn verify_private_file(_file: &fs::File, path: &Path) -> io::Result<()> {
     crate::windows_access::verify_private_file(path)
 }
 
-pub(crate) fn load(root: &Path) -> io::Result<Option<WorkspaceRequest>> {
+pub(super) fn load(root: &Path) -> io::Result<Option<(WorkspaceRequest, Approval)>> {
     let relative = Path::new(layout::ARDENT_DIR).join(RECORD);
     let bytes = optional_read(root, &relative, MAX_RECEIPT_BYTES)?;
     let private = match PrivateApproval::existing(root) {
@@ -191,9 +223,16 @@ pub(crate) fn load(root: &Path) -> io::Result<Option<WorkspaceRequest>> {
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
     let record: Record<WorkspaceRequest> = yaml::read(text, 1).map_err(io::Error::other)?;
     if witness.phase == Phase::Preparing {
-        private.write(Phase::Active, witness.digest)?;
+        private.write(Phase::Active, witness.digest, &witness.progress)?;
     }
-    Ok(Some(record.request))
+    Ok(Some((
+        record.request,
+        Approval {
+            private,
+            digest: witness.digest,
+            progress: witness.progress,
+        },
+    )))
 }
 
 pub(crate) fn clear(root: &Path) -> io::Result<()> {
@@ -226,7 +265,7 @@ pub(crate) fn abandon(root: &Path) -> io::Result<()> {
 
 fn consume(root: &Path, private: &PrivateApproval, witness: Witness) -> io::Result<()> {
     // Consume approval before unlinking the project copy so a restored copy cannot replay.
-    private.write(Phase::Settled, witness.digest)?;
+    private.write(Phase::Settled, witness.digest, &witness.progress)?;
     remove_project_record(root)?;
     private.remove()
 }
@@ -335,16 +374,24 @@ impl PrivateApproval {
     }
 
     fn read(&self) -> io::Result<Option<Witness>> {
-        optional_read(&self.directory.pinned_path()?, Path::new(&self.name), 96)?
+        optional_read(&self.directory.pinned_path()?, Path::new(&self.name), 4096)?
             .as_deref()
             .map(Witness::decode)
             .transpose()
     }
 
-    fn write(&self, phase: Phase, digest: blake3::Hash) -> io::Result<()> {
+    fn write(&self, phase: Phase, digest: blake3::Hash, progress: &Progress) -> io::Result<()> {
         let path = self.directory.pinned_path()?;
         let mut file = NamedTempFile::new_in(&path)?;
-        file.write_all(Witness { phase, digest }.encode().as_bytes())?;
+        file.write_all(
+            Witness {
+                phase,
+                digest,
+                progress: progress.clone(),
+            }
+            .encode()?
+            .as_bytes(),
+        )?;
         file.as_file().sync_all()?;
         file.persist(path.join(&self.name))
             .map_err(|err| err.error)?;

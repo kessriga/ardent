@@ -815,18 +815,24 @@ order.
 ### Recover an interrupted workspace edit
 
 Ardent stages a workspace edit under `.ardent/cache/tmp`. All files the action changes must share a filesystem with that
-directory. Ardent checks each destination before publishing the first file.
+directory. Ardent checks each destination before publishing the first file. If the filesystem cannot replace a file
+while preserving a concurrent save, Ardent stops and names the file.
 
 If Ardent stops while applying an approved workspace edit, run `ardent sync` in the same project under the account that
 approved it. Sync checks `.ardent/.pending-workspace-edit.yaml` against private verification data for that account. It
-recognizes files that already contain the approved changes. Before it writes a pending file, it checks that the original
-source, project scope, action grant and resolver inputs still match the approved edit.
+checks which files it published. If you restored the original text of a published file, sync reports the undo as a
+conflict and keeps your text. Before it writes a pending file, sync checks that the original source, project scope,
+action grant and resolver inputs still match the approved edit.
 
 If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
 replacements reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the approving
 account. This withdraws permission for the remaining writes and preserves both the published replacements and your
 edits. Run `ardent sync` to refresh the outline, then preview any further changes. The same command can withdraw your
 approval if the project copy of the record was lost.
+
+An older approval may lack per-file progress, or cleanup may have removed the staging data for an interrupted write. If
+sync cannot tell whether a pending file was restored, it preserves the files. Abandon the approval and preview the
+remaining edits again.
 
 Ardent keeps the recovery record private and adds `/.pending-workspace-edit.yaml` to the project's `.ardent/.gitignore`
 when needed. Inside a Git working tree, approval uses Git to verify that the record is ignored and absent from the

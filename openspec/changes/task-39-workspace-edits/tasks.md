@@ -49,6 +49,9 @@
 - [x] Resolve the five PR review findings and verify grant removal, private receipt permissions, projected reference
       choices, conflict diagnostics and abandonment, and Git exclusion in existing projects.
 
+- [x] Verify recovery after an undo, checked publication on unsupported filesystems, ignore-file staging, independently
+      resolved rename ranges, preflight of structural grants, and discovery with a stale tag assignment.
+
 ## Workflow follow-up
 
 - Archive the change and update its Backlog reference in the implementation PR.

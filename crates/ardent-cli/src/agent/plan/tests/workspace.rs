@@ -137,24 +137,17 @@ fn restarted_sync_finishes_each_pending_file_once() -> io::Result<()> {
 }
 
 #[test]
-fn recovery_recognizes_the_last_write_before_receipt_removal() -> io::Result<()> {
-    let (dir, project, provider) = interrupted_project("caller.txt")?;
-    // Reproduce the final file reaching disk while the original approval is still pending.
+fn recovery_preserves_an_external_after_image_ahead_of_the_completed_files() -> io::Result<()> {
+    let (dir, project, provider) = interrupted_project("a.rs")?;
     let last = dir.path().join("z.txt");
     fs::write(&last, RENAMED_CALLER)?;
-    let mark = std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400);
-    for file in ["a.rs", "caller.txt", "z.txt"] {
-        fs::File::options()
-            .write(true)
-            .open(dir.path().join(file))?
-            .set_modified(mark)?;
+    let error = run_sync(&project).expect_err("z.txt was never published");
+    let message = error.to_string();
+    for status in ["applied a.rs:", "skipped caller.txt:", "failed z.txt:"] {
+        assert!(message.contains(status), "{message}");
     }
-    run_sync(&project)?;
-    assert!(!dir.path().join(RECEIPT).try_exists()?);
-    run_sync(&project)?;
-    for file in ["a.rs", "caller.txt", "z.txt"] {
-        assert_eq!(fs::metadata(dir.path().join(file))?.modified()?, mark);
-    }
+    assert!(dir.path().join(RECEIPT).is_file());
+    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
     assert_eq!(fs::read_to_string(last)?, RENAMED_CALLER);
     assert_eq!(provider.calls(), 0);
     Ok(())

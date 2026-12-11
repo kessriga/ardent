@@ -116,6 +116,16 @@ record.
 - **WHEN** a new in-scope source file changes the resolution inputs between publication and recovery
 - **THEN** sync names the new file, reports the completed and skipped replacements, and retains the approval
 
+#### Scenario: The reader undoes a published replacement before recovery
+
+- **WHEN** an edit stops after publishing a file and an editor restores its original text
+- **THEN** sync reports the file as a conflict and preserves the restored text and all pending files
+
+#### Scenario: The filesystem cannot publish while preserving a concurrent save
+
+- **WHEN** the filesystem cannot replace the reviewed file and safely detect and preserve a competing save
+- **THEN** publication stops and reports the affected file
+
 #### Scenario: Sync fails after the final replacement
 
 - **WHEN** all replacements reach disk and sync fails

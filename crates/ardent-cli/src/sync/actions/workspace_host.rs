@@ -199,12 +199,14 @@ impl Selection {
         workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;
         let changed = request.edit.files.get(&self.file).ok_or_else(stale)?;
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
-        workspace_receipt::store(&project.root, request)?;
-        if let Err(error) =
-            workspace_publish::publish(&project.root, &request.edit, active, |inputs| {
-                request.verify_publication(project, &self.lock, inputs, active)
-            })
-        {
+        let approval = workspace_receipt::store(&project.root, request)?;
+        if let Err(error) = workspace_publish::publish(
+            &project.root,
+            &request.edit,
+            active,
+            |progress| approval.checkpoint(progress),
+            |inputs| request.verify_publication(project, &self.lock, inputs, active),
+        ) {
             if !workspace_publish::may_have_written(&error)
                 && let Err(cleanup) = workspace_receipt::clear(&project.root)
             {
@@ -372,11 +374,11 @@ pub(crate) fn recover_workspace(
     lock: &File,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    let Some(request) = workspace_receipt::load(&project.root)? else {
+    let Some((request, approval)) = workspace_receipt::load(&project.root)? else {
         return Ok(());
     };
-    workspace_publish::ApprovedPublication::inspect(&project.root, &request.edit, active)?
-        .finish(active, |inputs| {
+    workspace_publish::ApprovedPublication::inspect(&project.root, &request.edit, &approval.progress, active)?
+        .finish(active, |progress| approval.checkpoint(progress), |inputs| {
             request.verify_publication(project, lock, inputs, active)
         })
         .map_err(|error| io::Error::new(error.kind(), format!(

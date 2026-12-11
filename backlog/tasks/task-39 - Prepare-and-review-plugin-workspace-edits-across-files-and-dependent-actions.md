@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 22:45'
-updated_date: '2026-12-11 02:14'
+updated_date: '2026-12-11 02:45'
 labels: []
 milestone: m-4
 dependencies:
@@ -56,6 +56,11 @@ Resolve all five PR review findings. Enforce action membership through owner dec
 through private staging, use projected sources for reference choices, allow the approving user to abandon pending writes
 with source preserved, report changed inputs, and keep recovery records out of Git in new and existing projects.
 Exercise each path before requesting the maintainer gate.
+
+Resolve the second review findings. Preserve editor undos and concurrent saves during recovery, stage Git metadata under
+the cache, validate rename ranges against a separate resolution of the selected declaration, and check structural grants
+before plan publication. Keep type-granted actions available when unrelated tag assignments are stale. Exercise each
+case and rerun the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -74,4 +79,11 @@ All five PR review fixes passed just check-fast on macOS. Tests cover revoked wo
 renamed nodes and their tag-defined children, private recovery records, Git staging in new and existing projects, and
 owner-only abandonment that preserves source changes. Strict OpenSpec validation passed all 17 items. The Windows
 permissions regression awaits a Windows run. The maintainer will run just check after these fixes.
+
+The second review fixed all six findings. The host now checks proposed rename ranges against a separately registered
+resolver, rechecks structural grants before publishing a plan, and preserves independent grants when a tag assignment is
+stale. Workspace publication uses checked file exchange and records per-file progress in the approving account. Recovery
+tests cover an undo, a competing save, interruptions before and after exchange, and older approvals. Git ignore
+migrations stage under the project cache. The final just check-fast run passed on macOS, including all hosted-plan
+tests, and all 17 OpenSpec items passed strict validation. The maintainer full gate remains open.
 <!-- SECTION:NOTES:END -->
