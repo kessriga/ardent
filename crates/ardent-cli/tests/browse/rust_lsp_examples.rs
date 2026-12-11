@@ -3,21 +3,35 @@ use std::fs;
 use std::io;
 
 #[test]
-fn rust_lsp_renames_the_example_observe_method_and_its_test_callers() -> io::Result<()> {
+fn rust_lsp_renames_the_example_observe_method_across_modules_and_files() -> io::Result<()> {
     if !rust_analyzer_available() {
         return Ok(());
     }
 
-    let gauge = include_str!("../../../../examples/rust/gauge.rs");
-    let renamed = gauge.replace("observe(", "observe2(");
-    assert_eq!(renamed.matches("observe2(").count(), 4);
+    let sources = [
+        (
+            "gauge.rs",
+            include_str!("../../../../examples/rust/gauge.rs"),
+            4,
+        ),
+        (
+            "station_report.rs",
+            include_str!("../../../../examples/rust/station_report.rs"),
+            1,
+        ),
+        (
+            "tide_alert.rs",
+            include_str!("../../../../examples/rust/tide_alert.rs"),
+            1,
+        ),
+    ];
     for project_dir in ["examples", "."] {
         let copy = common::temp_dir()?;
         let root = copy.path();
         let package = root.join("examples");
         let project = root.join(project_dir);
-        let source = package.join("rust/gauge.rs");
-        fs::create_dir_all(package.join("rust"))?;
+        let rust = package.join("rust");
+        fs::create_dir_all(&rust)?;
         fs::write(root.join(".gitignore"), "/target/\n")?;
         fs::write(
             root.join("Cargo.toml"),
@@ -27,7 +41,10 @@ fn rust_lsp_renames_the_example_observe_method_and_its_test_callers() -> io::Res
             package.join("Cargo.toml"),
             include_str!("../../../../examples/Cargo.toml"),
         )?;
-        fs::write(&source, gauge)?;
+        for (file, source, occurrences) in sources {
+            assert_eq!(source.matches("observe(").count(), occurrences, "{file}");
+            fs::write(rust.join(file), source)?;
+        }
         fs::write(
             package.join("rust/shift_log.rs"),
             include_str!("../../../../examples/rust/shift_log.rs"),
@@ -54,12 +71,28 @@ fn rust_lsp_renames_the_example_observe_method_and_its_test_callers() -> io::Res
         session.wait_for("new-name:")?;
         session.keys(b"observe2\r")?;
         session.wait_for("Apply reviewed edit?")?;
-        assert_eq!(fs::read_to_string(&source)?, gauge);
+        session.keys(b"l")?;
+        let prefix = if project_dir == "." {
+            "examples/rust"
+        } else {
+            "rust"
+        };
+        for (file, original, _) in sources {
+            session.wait_screen(
+                &[&format!("▸ file: {prefix}/{file}")],
+                &["▾ target:", "▸ target:"],
+            )?;
+            assert_eq!(fs::read_to_string(rust.join(file))?, original);
+        }
         session.keys(b"y")?;
-        session.wait_until("rename both declarations and both observe callers", |_| {
-            fs::read_to_string(&source).is_ok_and(|text| text == renamed)
-        })?;
         session.wait_for("Plan completed.")?;
+        for (file, original, _) in sources {
+            assert_eq!(
+                fs::read_to_string(rust.join(file))?,
+                original.replace("observe(", "observe2("),
+                "{file}"
+            );
+        }
         session.keys(b"q")?;
         session.wait_screen(&["fn observe2"], &["Actions:"])?;
         session.keys(b"q")?;

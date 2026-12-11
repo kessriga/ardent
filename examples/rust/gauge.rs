@@ -62,3 +62,6 @@ mod tests {
         assert!(matches!(gauge.observe([i16::MAX; 3]), Reading::Gap { .. }));
     }
 }
+
+pub mod station_report;
+pub mod tide_alert;

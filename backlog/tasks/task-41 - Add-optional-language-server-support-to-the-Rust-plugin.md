@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 13:41'
+updated_date: '2026-12-11 13:54'
 labels: []
 milestone: m-4
 dependencies:
@@ -106,6 +106,9 @@ fresh approval checks.
 Time the rust/gauge.rs module rename from Enter to the approval prompt, remove measured redundant preparation while
 preserving fresh reference and write checks, and turn replacement groups into labeled, selectable, foldable review rows.
 Verify selection, folding, stale sibling references, and the same before/after timing scenario.
+
+Extend the gauge example with Rust modules in separate files. Exercise the same method rename from the examples project
+and the enclosing workspace, inspect folded file and target rows, and verify every reviewed source after approval.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -173,4 +176,10 @@ All four candidate runs showed selectable file, target, range, old and new rows.
 tests still showed its replacement at 49:16. Canceling preserved the original source. The final just check-fast passed,
 including 23 browser tests. Strict OpenSpec validation passed all 17 items. The full just check remains pending for the
 maintainer.
+
+Files and targets start folded in both rename review windows. The bundled gauge example now has callers in
+station_report.rs and tide_alert.rs. A live rust-analyzer browser test ran from both the examples project and its
+enclosing workspace, checked the three folded files before approval, and verified all six renamed occurrences afterward.
+The final just check-fast passed with four test threads. An earlier run reported a transient project lock in an
+agent-plan test, which passed in the final run. All 17 OpenSpec items passed strict validation.
 <!-- SECTION:NOTES:END -->

@@ -158,9 +158,11 @@ functions, modules, types, traits, fields, variants, constants, statics, macros,
 parameters.
 
 To try it in the examples project, open `rust/gauge.rs`, select `fn observe` under `impl Observe for Gauge`, press `r`
-and enter `observe2`. Review the changes to the trait, its implementation and both test callers. The bundled examples
-are Cargo targets. In your own project, include the source file in a Cargo target or a crate in `rust-project.json` so
-`rust-analyzer` can resolve its symbols.
+and enter `observe2`. Expand the step to see three folded files. In `rust/gauge.rs`, the rename updates the trait, its
+implementation and two test callers. In `rust/station_report.rs` and `rust/tide_alert.rs`, it updates the calls that
+produce the bulletin and check the high-water mark. Expand a file and then a target to inspect an edit. The bundled
+examples are Cargo targets. In your own project, include the source file in a Cargo target or a crate in
+`rust-project.json` so `rust-analyzer` can resolve its symbols.
 
 For an external module such as `mod gauge;`, the preview also shows any file or directory moves proposed by the server.
 Approval covers the listed moves and text replacements together. An occupied destination or excluded file prevents
@@ -786,9 +788,10 @@ The bottom message bar reports errors, including errors from open dialogs. After
 node’s action list visible while Ardent checks which actions are available.
 
 Press `A` on a node to see its source actions. When a plugin offers a workspace action, select it, enter its arguments
-and press Enter to preview. Press `l` to expand the step. Each file contains a target row for each enclosing node. Under
-each target, the range gives the starting line and column, followed by the old and new text. Use `j` and `k` to select
-rows, `h` to fold a file or target, and `l` to unfold it. Press Esc to dismiss the preview and keep the original files.
+and press Enter to preview. Press `l` to expand the step. Files and targets start folded. Expand a file to see its
+targets. Under each target, the range gives the starting line and column, followed by the old and new text. Use `j` and
+`k` to select rows, `h` to fold a file or target, and `l` to unfold it. Press Esc to dismiss the preview and keep the
+original files.
 
 After a refresh, the browser keeps the selected node if its node path still exists. It also keeps your place in the
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
