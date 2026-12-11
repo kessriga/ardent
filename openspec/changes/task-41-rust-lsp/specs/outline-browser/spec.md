@@ -37,6 +37,7 @@ reviewed edits through the shared action host. Canceling the prompt or preview S
 - **WHEN** a reader expands a rename step in the outline or in an agent plan
 - **THEN** the review groups replacements by file and enclosing node, with selectable rows for the range's starting line
   and column, old text and new text
+- **AND** files and targets start folded. Expanding a file shows its folded targets on first opening
 - **AND** the reader can fold each file or target independently, navigate the visible rows and approve the same edit
 
 #### Scenario: Rename is unavailable

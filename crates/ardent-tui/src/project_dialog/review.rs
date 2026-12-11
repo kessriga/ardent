@@ -146,23 +146,16 @@ fn line_count(lines: usize) -> String {
 
 impl PlanOutline {
     pub(super) fn new(steps: Vec<PlanStep>) -> Self {
-        let mut open = BTreeSet::new();
         let steps = steps
             .into_iter()
-            .enumerate()
-            .map(|(index, plan)| {
+            .map(|plan| {
                 let changes = replacement_review::rows(&plan.replacements, &plan.moves);
-                for (row, change) in changes.iter().enumerate() {
-                    if change.is_group() {
-                        open.insert((index, Part::Change(row)));
-                    }
-                }
                 ReviewedStep { plan, changes }
             })
             .collect();
         Self {
             steps,
-            open,
+            open: BTreeSet::new(),
             selected: (0, Part::Step),
         }
     }
@@ -465,9 +458,16 @@ mod tests {
             outline.navigate(action, &frame, scroll);
         };
         navigate(&mut outline, &mut scroll, Action::Unfold);
-        for _ in 0..5 {
-            navigate(&mut outline, &mut scroll, Action::Next);
-        }
+        navigate(&mut outline, &mut scroll, Action::Next); // reason
+        navigate(&mut outline, &mut scroll, Action::Next); // file
+        navigate(&mut outline, &mut scroll, Action::Unfold);
+        navigate(&mut outline, &mut scroll, Action::Next); // first target
+        navigate(&mut outline, &mut scroll, Action::Next); // second target
+        navigate(&mut outline, &mut scroll, Action::Unfold);
+        navigate(&mut outline, &mut scroll, Action::Previous);
+        navigate(&mut outline, &mut scroll, Action::Unfold);
+        navigate(&mut outline, &mut scroll, Action::Next); // range
+        navigate(&mut outline, &mut scroll, Action::Next); // old
         let rows = outline.rows(20);
         let old = outline.selected;
         assert!(

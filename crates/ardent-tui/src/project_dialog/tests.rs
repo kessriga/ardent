@@ -242,15 +242,13 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         let (rows, _) = snapshot(&browser, 110, 30);
         let text = rows.join("\n");
         for expected in [
-            "calls",
-            "1:1",
-            "old: \"old\"",
-            "new: \"query\"",
+            "▸ file: calls",
             "Move \"before.rs\" → \"after.rs\"",
             "Apply reviewed edit?",
         ] {
             assert!(text.contains(expected), "{text}");
         }
+        assert!(!text.contains("target: (no enclosing node)") && !text.contains("range:"));
         let navigate = |browser: &mut Browser, key: KeyCode| {
             let paging = snapshot(browser, 110, 30).1;
             browser.dialog_key(key.into(), &paging, &load);
@@ -261,17 +259,21 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             "reason:",
             "new-name:",
             "Move ",
-            "file: calls",
-            "target: (no enclosing node)",
+            "▸ file: calls",
+            "▸ target: (no enclosing node)",
             "range: 1:1",
-            "old:",
-            "new:",
+            "old: \"old\"",
+            "new: \"query\"",
         ] {
             let rows = navigate(&mut browser, Down);
             assert!(
                 rows.iter().any(|r| r.contains('>') && r.contains(label)),
                 "cursor on {label}: {rows:?}"
             );
+            if label.starts_with('▸') {
+                assert!(!rows.join("\n").contains("range:"));
+                navigate(&mut browser, Char('l'));
+            }
         }
         let rows = navigate(&mut browser, Char('h'));
         assert!(
@@ -530,6 +532,13 @@ fn both_review_windows_page_multiline_replacements_before_dismissal() -> io::Res
         )?;
         browser.dialog.as_mut().expect("review window").stage = Stage::Review(plan);
         press(&mut browser, Char('l'));
+        // Open both files and their targets before paging through the replacement text.
+        for key in "jjljljjjjljl".chars() {
+            let paging = snapshot(&browser, 110, 30).1;
+            browser.dialog_key(Char(key).into(), &paging, &load);
+        }
+        let paging = snapshot(&browser, 110, 30).1;
+        browser.dialog_key(KeyCode::PageUp.into(), &paging, &load);
         let mut seen = Vec::new();
         for _ in 0..64 {
             let (rows, paging) = snapshot(&browser, 58, 12);

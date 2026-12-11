@@ -100,10 +100,15 @@ fn preview_rename(session: &mut Session, caller_location: &str) -> io::Result<()
     session.keys(b"restart\r")?;
     session.wait_for("Apply reviewed edit?")?;
     session.keys(b"l")?;
+    session.wait_screen(&["▸ file: a.rs", "▸ file: calls.rs"], &["range:"])?;
+    // Pass the result, reason, argument and declaration file to inspect the caller.
+    session.keys(b"jjjjjl")?;
+    session.wait_screen(&["▸ target:"], &["range:"])?;
+    session.keys(b"jl")?;
     session.wait_screen(
         &[
-            "a.rs",
-            "calls.rs",
+            "▸ file: a.rs",
+            "▾ file: calls.rs",
             caller_location,
             "old: \"reset\"",
             "new: \"restart\"",
@@ -171,7 +176,7 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
     fs::write(user_server.with_extension("release"), "")?;
     session.keys(b"\r")?;
     session.wait_for("Apply reviewed edit?")?;
-    session.keys(b"l")?;
+    session.keys(b"ljjjjljl")?;
     session.wait_screen(&["old: \"reset\"", "new: \"restart\""], &[])?;
     session.keys(b"n")?;
     session.wait_screen(&["fn reset"], &["Actions:"])?;
