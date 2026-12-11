@@ -1624,7 +1624,9 @@ fn numbered_and_declared_child_names_remain_uncolored() -> io::Result<()> {
         .find(|row| row.property.name == "children")
         .expect("required child names");
     assert_eq!(
-        children.list_preview().as_deref(),
+        children
+            .list_preview(&page.document.tag_definitions)
+            .as_deref(),
         Some(r#"["🍎, note", helper]"#)
     );
     assert!(

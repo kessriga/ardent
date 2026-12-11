@@ -322,6 +322,7 @@ tag-definitions:
   qa.field: {type: field}
   command: {type: system.action}
   qa.command: {type: command}
+  qa.combined: {type: field, tags: [qa.command]}
   review: {}",
         )
         .map_err(io::Error::other)?
@@ -342,7 +343,7 @@ tag-definitions:
         outline.contains("@command") && outline.contains("⁘field") && outline.contains("#review"),
         "{outline}"
     );
-    for id in ["qa.field", "qa.command"] {
+    for id in ["qa.field", "qa.command", "qa.combined"] {
         let Screen::Outline(page) = &mut browser.opened.as_mut().expect("catalog").screen else {
             unreachable!("expected tag outline")
         };
@@ -353,12 +354,33 @@ tag-definitions:
             page.document.outline.nodes[page.tree.selected].label,
             if id == "qa.field" {
                 "⁘qa.field"
-            } else {
+            } else if id == "qa.command" {
                 "@qa.command"
+            } else {
+                "@qa.combined"
             }
         );
         press(&mut browser, Char('p'));
-        assert!(view(&browser).contains(&format!("{id} properties")));
+        let inspection = view(&browser);
+        if id == "qa.command" {
+            assert!(
+                inspection.contains("@qa.command properties"),
+                "{inspection}"
+            );
+            assert!(inspection.contains("type: @command"), "{inspection}");
+            assert!(inspection.contains("┄ @command"), "{inspection}");
+        } else if id == "qa.combined" {
+            assert!(
+                inspection.contains("@qa.combined properties"),
+                "{inspection}"
+            );
+            assert!(inspection.contains("tags: [@qa.command]"), "{inspection}");
+        } else {
+            assert!(
+                inspection.contains(&format!("{id} properties")),
+                "{inspection}"
+            );
+        }
         press(&mut browser, Esc);
         press(&mut browser, Char('e'));
         assert!(view(&browser).contains(&format!("New tag name: {id}")));
@@ -592,7 +614,6 @@ fn commands_can_replace_loading_tags_and_navigate_immediately() {
             vec![crate::CommandEntry {
                 plugin: "test".into(),
                 id: "issue".into(),
-                title: "Test command".into(),
                 unavailable: None,
             }],
         )),

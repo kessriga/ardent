@@ -7,7 +7,7 @@ mod formula;
 mod pane_hints;
 mod properties;
 mod property_style;
-pub(crate) use property_style::{list_items, list_label, reference_preview_line};
+pub(crate) use property_style::{compact_tag_list, list_items, list_label, reference_preview_line};
 mod status;
 pub(super) use properties::PropertyValue;
 use property_style::PropertyStyle;
@@ -758,7 +758,8 @@ fn outline_line(
         } else {
             None
         };
-        let mut display = property_style::display_property(property, declaration, template);
+        let mut display =
+            property_style::display_property(property, declaration, template, &open.document, None);
         if draft.is_none() {
             property_style::display_empty_value(
                 &mut display,
@@ -815,7 +816,10 @@ fn outline_line(
     ]);
     if let Some(tags) = open.document.tags.get(&index) {
         line.spans.extend(tags.iter().map(|name| {
-            let text = format!(" #{}", printable(name));
+            let text = format!(
+                " {}",
+                printable(&open.document.tag_definitions.declaration_label(name))
+            );
             match open.document.tag_definitions.tag_color(name) {
                 Some(color) => Span::styled(text, rgb(&color)),
                 None => Span::raw(text),

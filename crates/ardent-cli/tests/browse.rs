@@ -811,7 +811,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &[
             "@set-property properties",
             "name: set-property",
-            "type: #system.action ",
+            "type: @system.action ",
             "arguments: [property, value]",
         ],
         &[],

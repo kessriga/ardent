@@ -150,13 +150,9 @@ impl Project {
         Ok(choices)
     }
 
-    pub(crate) fn tag_choices(&self) -> io::Result<Vec<String>> {
+    pub(crate) fn tag_choices(&self) -> io::Result<TagDefinitions> {
         let _lock = actions::try_project_lock(&self.root.join(ARDENT_DIR))?;
-        Ok(discovery::full_catalog(self, &|| true)?
-            .tag_definitions
-            .tag_names()
-            .map(str::to_owned)
-            .collect())
+        Ok(discovery::full_catalog(self, &|| true)?.tag_definitions)
     }
 
     pub(crate) fn preview_tag(

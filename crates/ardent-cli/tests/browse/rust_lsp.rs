@@ -71,9 +71,9 @@ fn rust_lsp_inspect_offline_commands() -> io::Result<()> {
     session.keys(b"C")?;
     session.wait_focused_pane("Commands")?;
     session.keys(b"jl")?;
-    session.wait_screen(&["Rename", "disabled in User Settings"], &[])?;
+    session.wait_screen(&["@rust.rename", "disabled in User Settings"], &[])?;
     session.keys(b"jp")?;
-    session.wait_screen(&["rust.rename properties", "lsp.rename"], &[])?;
+    session.wait_screen(&["@rust.rename properties", "@lsp.rename"], &[])?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["Commands"], &["rust.rename properties"])?;
     session.keys(b"\x1b")?;
@@ -216,7 +216,7 @@ fn rust_lsp_disabling_stops_an_idle_server_while_browsing_commands() -> io::Resu
     session.keys(b"C")?;
     session.wait_focused_pane("Commands")?;
     session.keys(b"jl")?;
-    session.wait_screen(&["Rename", "disabled in User Settings"], &[])?;
+    session.wait_screen(&["@rust.rename", "disabled in User Settings"], &[])?;
     assert!(!server.with_extension("starts").exists());
     fs::write(&settings, enabled)?;
     session.wait_until("start the newly enabled server without a command", |_| {
@@ -620,7 +620,7 @@ fn rust_lsp_rejects_a_caller_added_to_a_git_ignored_module_before_first_preview(
     session.keys(b"C")?;
     session.wait_focused_pane("Commands")?;
     session.keys(b"jl")?;
-    session.wait_screen(&["Rename"], &["Rename ("])?;
+    session.wait_screen(&["@rust.rename"], &["@rust.rename ("])?;
     let caller = "pub fn call(engine: crate::Engine) { engine.reset(); }\n";
     fs::write(&ignored, caller)?;
     session.keys(b"\x1b")?;
@@ -667,7 +667,7 @@ fn rust_lsp_rechecks_a_sibling_workspace_member_before_preview_and_approval() ->
     session.keys(b"C")?;
     session.wait_focused_pane("Commands")?;
     session.keys(b"jl")?;
-    session.wait_screen(&["Rename"], &["Rename ("])?;
+    session.wait_screen(&["@rust.rename"], &["@rust.rename ("])?;
     let caller = "pub fn call(engine: ardent_rename_test::Engine) { engine.reset(); }\n";
     fs::write(&outside, caller)?;
     session.keys(b"\x1b")?;

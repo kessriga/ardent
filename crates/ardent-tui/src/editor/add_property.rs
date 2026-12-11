@@ -347,7 +347,7 @@ impl Draft {
                     && !choices
                         .values()
                         .iter()
-                        .any(|id| id.trim_start_matches(['#', '⁘']) == name)
+                        .any(|id| id.trim_start_matches(['#', '⁘', '@']) == name)
                     && !doc.has_direct_property(&self.target, name),
             );
         }

@@ -2,15 +2,15 @@
 
 ### Requirement: Browse LSP commands by plugin
 
-From the explorer or outline, the default `C` binding SHALL open a read-only Commands outline grouped by plugin package.
-Readers SHALL be able to expand a plugin, select a command and use `p` to inspect its resolved properties, inherited
-tags and declaring owners. Declared commands SHALL remain visible with a reason when the server is unavailable. Browsing
+From the explorer or outline, `C` SHALL open read-only Commands grouped by plugin. Rows SHALL show qualified action IDs
+and any reason a command is unavailable. Pressing `p` SHALL inspect resolved properties, inherited tags and their
+owners. Catalog rows and inspector references SHALL mark declarations that inherit `system.action` with `@`. Browsing
 and selecting commands SHALL never execute them.
 
 #### Scenario: Inspect Rust rename offline
 
-- **WHEN** a reader presses `C` from the explorer, expands Rust, selects Rename and presses `p` while the server is
-  offline
+- **WHEN** a reader presses `C` from the explorer, expands Rust, selects `@rust.rename` and presses `p` while the server
+  is offline
 - **THEN** the Commands row shows the unavailable reason and the standard property inspector shows the inherited LSP
   contract
 - **AND** closing the inspector and pressing Esc in Commands restores the original explorer selection without starting a
@@ -45,3 +45,17 @@ reviewed edits through the shared action host. Canceling the prompt or preview S
 
 - **WHEN** the server lacks rename support or the selected method has no effective rename grant
 - **THEN** submitting a name reports why semantic rename is unavailable and leaves source unchanged
+
+## MODIFIED Requirements
+
+### Requirement: Inspect the type of the selected entity
+
+The `properties.show_tag` action SHALL follow a displayed tag reference. Otherwise it SHALL open the selected entity’s
+type. Esc SHALL restore the selected row.
+
+#### Scenario: Follow a property, action, argument or child to its type
+
+- **WHEN** a reader presses `t` on an ordinary property, an action entry or an argument entry
+- **THEN** the viewer opens `#system.property`, `@system.action` or `#system.argument`, respectively
+- **AND** pressing `t` on a fixed child opens its node type
+- **AND** pressing `t` on `type: #markdown.checkbox` opens `#markdown.checkbox`

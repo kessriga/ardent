@@ -4,8 +4,9 @@ use std::ops::Range;
 
 use ardent_core::outline;
 use ardent_core::properties::Property;
+use ardent_core::tags::{TagDefinitions, ValueType};
 use ardent_core::theme::Rgb;
-use ardent_core::view::{self, Reference};
+use ardent_core::view::{self, FieldValue, Reference};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
@@ -39,7 +40,10 @@ pub(super) fn display_property<'a>(
     property: &'a Property,
     declaration: Option<&str>,
     property_template: Option<&str>,
+    doc: &crate::Document,
+    tag_value: Option<&str>,
 ) -> Cow<'a, Property> {
+    let definitions = &doc.tag_definitions;
     let mut display = Cow::Borrowed(property);
     if let Some(template) = property_template {
         template.clone_into(&mut display.to_mut().value);
@@ -48,12 +52,70 @@ pub(super) fn display_property<'a>(
         && !property.name.is_empty()
         && !property.value.is_empty()
     {
-        display.to_mut().value.insert(0, '#');
-    }
-    if declaration == Some("system.root.tags") && !property.name.is_empty() {
-        display.to_mut().value = list_label(property.value.split_whitespace());
+        display.to_mut().value = definitions.declaration_label(&property.value);
+    } else if declaration == Some("system.root.tags") && !property.name.is_empty() {
+        display.to_mut().value = list_label(
+            property
+                .value
+                .split_whitespace()
+                .map(|name| definitions.declaration_label(name.trim_start_matches(['#', '@']))),
+        );
+    } else if tag_value == Some(property.value.as_str())
+        || definitions.contains_tag(&property.value)
+            && declaration
+                .and_then(|key| doc.definition(key))
+                .and_then(|d| d.kind())
+                == Some(ValueType::Tag)
+    {
+        if definitions.declaration_marker(&property.value) == '@' {
+            display.to_mut().value.insert(0, '@');
+        }
+    } else if property.value.starts_with('[')
+        && declaration
+            .and_then(|key| doc.definition(key))
+            .and_then(|d| d.kind())
+            == Some(ValueType::TagList)
+        && let Some(FieldValue::Texts(ids)) = ValueType::TagList.list_parse(&property.value)
+        && ids
+            .iter()
+            .any(|id| definitions.declaration_marker(id) == '@')
+    {
+        display.to_mut().value = format!(
+            "[{}]",
+            compact_tag_list(ids.iter().map(String::as_str), definitions)
+        );
     }
     display
+}
+
+impl crate::inspector::Row<'_> {
+    pub(crate) fn display_property(
+        &self,
+        doc: &crate::Document,
+        template: Option<&str>,
+    ) -> Cow<'_, Property> {
+        display_property(
+            &self.property,
+            self.declaration.as_deref(),
+            template,
+            doc,
+            self.tag_value(),
+        )
+    }
+}
+
+/// Keep bare tag names where a compact list already implies its item type.
+pub(crate) fn compact_tag_list<'a>(
+    ids: impl Iterator<Item = &'a str>,
+    definitions: &TagDefinitions,
+) -> String {
+    list_items(ids.map(|id| {
+        if definitions.declaration_marker(id) == '@' {
+            Cow::Owned(format!("@{id}"))
+        } else {
+            Cow::Borrowed(id)
+        }
+    }))
 }
 
 /// Show empty lists and distinguish an empty String from the literal text "(empty)".

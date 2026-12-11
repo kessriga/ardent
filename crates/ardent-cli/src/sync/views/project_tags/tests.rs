@@ -271,7 +271,7 @@ fn busy_reader_tag_edits_return_without_writing_and_can_be_retried() -> Result<(
     holder.join().expect("lock holder");
 
     project.create_tag(&draft, &catalog.revision, Some(&target), &|| true)?;
-    assert!(project.tag_choices()?.iter().any(|id| id == "review"));
+    assert!(project.tag_choices()?.contains_tag("review"));
     let saved = ViewFile::from_yaml(&fs::read_to_string(view)?)?;
     assert_eq!(
         saved.entries[0].fields["tags"],

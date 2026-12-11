@@ -285,20 +285,23 @@ impl Draft {
                     origin,
                     format!("Choose a replacement for {label:?} in {count} saved {unit}"),
                 ));
-                self.choices = Some(ValueChoices::from_values(
-                    kind,
-                    plan.choices()
-                        .iter()
-                        .filter(|v| eligible.as_ref().is_none_or(|values| values.contains(v)))
-                        .filter_map(|v| kind.display(v))
-                        .filter(|v| {
-                            !definition.required
-                                || definition.kind().is_some_and(|k| k.item_type().is_some())
-                                || !v.is_empty()
-                        })
-                        .collect(),
-                    "",
-                ));
+                self.choices = Some(
+                    ValueChoices::from_values(
+                        kind,
+                        plan.choices()
+                            .iter()
+                            .filter(|v| eligible.as_ref().is_none_or(|values| values.contains(v)))
+                            .filter_map(|v| kind.display(v))
+                            .filter(|v| {
+                                !definition.required
+                                    || definition.kind().is_some_and(|k| k.item_type().is_some())
+                                    || !v.is_empty()
+                            })
+                            .collect(),
+                        "",
+                    )
+                    .with_declarations(&document.tag_definitions),
+                );
                 return Ok(false);
             }
             if !replacements.is_empty() {
@@ -875,10 +878,13 @@ impl Page {
         let Some((key, fallback)) = self.choice_declaration(target) else {
             return Ok(None);
         };
-        let definition = doc
-            .definition(&key)
-            .map(|d| doc.resolve_edit_definition(d))
-            .transpose()?;
+        let definition = doc.definition(&key).map(|d| {
+            if d.allowed_values.is_some() {
+                doc.tag_definitions.resolve_member_choices(d)
+            } else {
+                d
+            }
+        });
         let Some(kind) = definition.as_ref().and_then(|d| d.kind()).or(fallback) else {
             return Ok(None);
         };
@@ -1142,9 +1148,7 @@ impl Page {
             if let Some(row) = visible.get(cursor.folds.position(&visible, cursor.row)) {
                 cursor.value.refresh_text(
                     &row.prefix(&cursor.folds),
-                    &row.property,
-                    row.declaration.as_deref(),
-                    row.property_template(&self.document),
+                    &row.display_property(&self.document, row.property_template(&self.document)),
                 );
                 cursor.folds.selected.clone_from(&row.path);
                 cursor.row = row.root;
@@ -1305,9 +1309,10 @@ impl Page {
                 cursor.folds.selected.clone_from(&selected.path);
                 cursor.value.refresh_text(
                     &selected.prefix(&cursor.folds),
-                    &selected.property,
-                    selected.declaration.as_deref(),
-                    selected.property_template(&self.document),
+                    &selected.display_property(
+                        &self.document,
+                        selected.property_template(&self.document),
+                    ),
                 );
             }
             if !cursor.inspections.is_empty() {

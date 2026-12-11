@@ -17,7 +17,6 @@ pub const COMMAND_CATALOG: &str = "\0commands";
 pub struct CommandEntry {
     pub plugin: String,
     pub id: String,
-    pub title: String,
     pub unavailable: Option<String>,
 }
 
@@ -38,9 +37,9 @@ impl Document {
             outline
                 .nodes
                 .push(tag_outline::row(group.clone(), plugin, "group"));
-            entries.sort_by(|a, b| (&a.title, &a.id).cmp(&(&b.title, &b.id)));
+            entries.sort_by(|a, b| a.id.cmp(&b.id));
             for entry in entries {
-                let mut label = entry.title;
+                let mut label = definitions.declaration_label(&entry.id);
                 if let Some(reason) = entry.unavailable {
                     label.push_str(&format!(" ({reason})"));
                 }
@@ -132,7 +131,6 @@ mod tests {
                 vec![CommandEntry {
                     plugin: "Rust".into(),
                     id: "rust.rename".into(),
-                    title: "Rename".into(),
                     unavailable: Some("server offline".into()),
                 }],
             ))
@@ -152,7 +150,7 @@ mod tests {
                     .reveal(&page.document.outline, "Commands#Rust/rust.rename")
             );
             let screen = |b: &Browser| render::snapshot(b, 120, 35).0.join("\n");
-            assert!(screen(&browser).contains("Rename (server offline)"));
+            assert!(screen(&browser).contains("@rust.rename (server offline)"));
             for key in ['e', 'o', 'd', 'r', 'A'] {
                 browser.key(KeyCode::Char(key), 25, false, &load);
             }
@@ -160,10 +158,10 @@ mod tests {
             assert!(browser.dialog.is_none());
             browser.key(KeyCode::Char('p'), 25, false, &load);
             let inspected = screen(&browser);
-            assert!(inspected.contains("rust.rename properties"), "{inspected}");
-            assert!(inspected.contains("lsp.rename"), "{inspected}");
+            assert!(inspected.contains("@rust.rename properties"), "{inspected}");
+            assert!(inspected.contains("@lsp.rename"), "{inspected}");
             assert!(
-                !inspected.contains("│Rename (server offline)"),
+                !inspected.contains("│@rust.rename (server offline)"),
                 "{inspected}"
             );
             browser.key(KeyCode::Esc, 25, false, &load);

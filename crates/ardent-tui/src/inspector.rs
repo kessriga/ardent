@@ -97,7 +97,9 @@ impl InspectionSubject {
                 .iter()
                 .position(|node| node.path == *path)
                 .map_or_else(String::new, |index| doc.node_label(index).to_owned()),
-            Self::Reference(key) => format!("#{key} reference"),
+            Self::Reference(key) => {
+                format!("{} reference", doc.tag_definitions.declaration_label(key))
+            }
             Self::Child { owner, child } => format!("{owner} → {child}"),
         }
     }
@@ -459,9 +461,10 @@ impl Page {
                 } else {
                     inspection.value.refresh_text(
                         &selected.prefix(&inspection.folds),
-                        &selected.property,
-                        selected.declaration.as_deref(),
-                        selected.property_template(&self.document),
+                        &selected.display_property(
+                            &self.document,
+                            selected.property_template(&self.document),
+                        ),
                     );
                 }
                 inspection.folds.selected.clone_from(&selected.path);

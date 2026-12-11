@@ -74,7 +74,7 @@ pub(crate) enum Items {
 }
 
 impl Items {
-    fn field(&self, id: &str) -> Field {
+    fn field(&self, id: &str, definitions: &TagDefinitions) -> Field {
         let (label, contents) = match self {
             Self::DeclaredTags(_, requirements) => {
                 let contents = match requirements.get(id) {
@@ -89,9 +89,9 @@ impl Items {
                     ),
                     None => Contents::Tag(id.into()),
                 };
-                (format!("#{id}"), contents)
+                (definitions.declaration_label(id), contents)
             }
-            Self::Tags => (format!("#{id}"), Contents::Tag(id.into())),
+            Self::Tags => (definitions.declaration_label(id), Contents::Tag(id.into())),
             Self::Children(owner) => (id.into(), Contents::DeclaredChild(owner.clone(), id.into())),
         };
         (id.into(), property("", label), None, contents)
@@ -571,7 +571,7 @@ impl Row<'_> {
             || doc.literal_string_value(self.declaration.as_deref())
     }
 
-    pub(crate) fn list_preview(&self) -> Option<String> {
+    pub(crate) fn list_preview(&self, definitions: &TagDefinitions) -> Option<String> {
         if self.property.name.is_empty() || self.declaration.as_deref() == Some("system.root.tags")
         {
             return None;
@@ -582,6 +582,10 @@ impl Row<'_> {
                 .map(|value| format!("{value:?}"))
                 .collect::<Vec<_>>()
                 .join(", "),
+            Contents::FixedChoices(_, tags::ValueType::Tag, values)
+            | Contents::List(Items::Tags | Items::DeclaredTags(..), values) => {
+                crate::render::compact_tag_list(values.iter().map(String::as_str), definitions)
+            }
             Contents::FixedChoices(_, _, values) | Contents::List(_, values) => {
                 crate::render::list_items(values.iter())
             }
@@ -1152,7 +1156,7 @@ impl<'a> Projection<'a, '_> {
         }
         let fields = match &mut row.contents {
             _ if open && let Some(kind) = row.structured_kind => {
-                lists::ordinary_fields(kind, &row.property.value)
+                lists::ordinary_fields(kind, &row.property.value, &doc.tag_definitions)
             }
             Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
             Contents::ValueType(kind, owner) if open => kind
@@ -1189,12 +1193,17 @@ impl<'a> Projection<'a, '_> {
                     )
                 })
                 .collect(),
-            Contents::FixedChoices(_, kind, entries) if open => {
-                lists::item_fields(*kind, entries.iter().map(String::as_str))
-            }
+            Contents::FixedChoices(_, kind, entries) if open => lists::item_fields(
+                *kind,
+                entries.iter().map(String::as_str),
+                &doc.tag_definitions,
+            ),
             Contents::List(kind, entries) if !entries.is_empty() => {
                 if open {
-                    entries.iter().map(|id| kind.field(id)).collect()
+                    entries
+                        .iter()
+                        .map(|id| kind.field(id, &doc.tag_definitions))
+                        .collect()
                 } else {
                     vec![]
                 }

@@ -25,27 +25,19 @@ pub(crate) fn label(value: &str) -> String {
     }
 }
 
-pub(crate) fn value_label(kind: ValueType, value: &str) -> String {
-    if kind == ValueType::Tag && !value.is_empty() {
-        format!("#{}", label(value))
-    } else {
-        label(value)
-    }
-}
-
 pub(crate) fn choice_line(
-    kind: ValueType,
+    choices: &ValueChoices,
     value: &str,
     focused: bool,
     orphans: &BTreeSet<String>,
 ) -> Line<'static> {
-    if kind == ValueType::Reference
+    if choices.kind == ValueType::Reference
         && !focused
         && let Some(line) = super::reference_preview_line(value, orphans)
     {
         return line;
     }
-    Line::raw(value_label(kind, value))
+    Line::raw(choices.value_label(value))
 }
 
 pub(crate) fn values(
@@ -66,7 +58,7 @@ pub(crate) fn values(
         .map(|name| Line::raw(format!("Create #{}", label(name))))
         .chain(values.enumerate().map(|(index, value)| {
             choice_line(
-                choices.kind,
+                choices,
                 value,
                 Some(index + usize::from(create.is_some())) == chosen,
                 orphans,

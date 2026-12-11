@@ -56,7 +56,7 @@ pub type LoadPropertyCatalog = dyn Fn(&dyn Fn() -> bool) -> io::Result<BTreeMap<
     + Send
     + Sync;
 
-pub type TagChoices = dyn Fn() -> io::Result<Vec<String>> + Send + Sync;
+pub type TagChoices = dyn Fn() -> io::Result<TagDefinitions> + Send + Sync;
 
 /// Tracked source files and project diagnostics from one sync.
 #[derive(Clone, Default)]

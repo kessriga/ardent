@@ -148,9 +148,9 @@ language-servers:
 To use another compatible server, set `language-servers.rust.executable` to its absolute path in User Settings. Omit
 `enabled` or set it to `true` to use that server. Removing the whole `rust` entry restores the `rust-analyzer` default.
 
-Press `C` in the explorer or outline, expand `rust`, select Rename and press `p` to inspect its inherited `lsp.rename`
-declaration. The Commands outline works offline. Esc closes the inspector, and Esc in Commands returns to your previous
-selection.
+Press `C` in the explorer or outline, expand `rust`, select `@rust.rename` and press `p` to inspect its type,
+`@lsp.rename`. Expand `arguments` to inspect the required `new-name` string. The Commands outline works offline. Esc
+closes the inspector, and Esc in Commands returns to your previous selection.
 
 Select a named declaration and press `r`. The new-name prompt opens immediately. Enter submits the name for review. If
 the language server is still indexing, the preview waits for it. Esc dismisses the prompt. Rename applies to named
@@ -163,6 +163,10 @@ implementation and two test callers. In `rust/station_report.rs` and `rust/tide_
 produce the bulletin and check the high-water mark. Expand a file and then a target to inspect an edit. The bundled
 examples are Cargo targets. In your own project, include the source file in a Cargo target or a crate in
 `rust-project.json` so `rust-analyzer` can resolve its symbols.
+
+You can also select `mod gauge` in `rust/gauge.rs` and ask the agent to “rename mod gauge to gauge1”. The agent can
+propose `rust.rename` with `gauge1` as its argument. Review the declaration and its references before approving the
+plan.
 
 For an external module such as `mod gauge;`, the preview also shows any file or directory moves proposed by the server.
 Approval covers the listed moves and text replacements together. An occupied destination or excluded file prevents
@@ -308,7 +312,7 @@ outline to see which actions apply to that function. Esc takes you back to the r
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
 `⁘system.root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. On an ordinary
-property, `t` opens `#system.property`. On an action or argument entry, it opens `#system.action` or `#system.argument`.
+property, `t` opens `#system.property`. On an action or argument entry, it opens `@system.action` or `#system.argument`.
 Esc returns to the row you selected. Press `p` on `children` to open the `system.tag.children` declaration. Unfold it,
 select a child and press `p` to open its own properties. On a tag definition, the same key opens the child’s defaults. A
 child supplied solely by a project tag has type `#system.node`. Select any other property directly and press `p` for its
@@ -349,7 +353,7 @@ configured for that child. For example, a saved `review.priority` default appear
 with `review`. Clearing its last configured value removes the row from the list for an ordinary Rust parameter list.
 Node property windows have cyan borders. Tag definitions and their child defaults have light blue borders. Property
 declarations have yellow borders. Actions have magenta borders. Open `@set-property` to see `name: set-property` and
-`type: #system.action`.
+`type: @system.action`.
 
 To hide empty inline `visibility` rows for Rust items in this project, open `⁘rust.vis-item.visibility properties`,
 select `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show
@@ -703,7 +707,7 @@ definition and a property in its member declaration. To describe an individual n
 its anchored entry’s `fields`. Each description belongs to that entity. Every property declaration has type
 `#system.property`, which inherits from `#system.tag` and declares `value-type` and `inline`. Its inherited
 `show-when-empty` setting defaults to true. Ardent also reads the earlier member keys `type` and `visible`. Actions use
-the same lookup. For example, `@set-property` has type `#system.action` and inherits the declaration for `final` from
+the same lookup. For example, `@set-property` has type `@system.action` and inherits the declaration for `final` from
 `#system.tag`.
 
 Plugin tag IDs take the form `namespace.local-name`. Packages can share a namespace. For example, the `markdown` and

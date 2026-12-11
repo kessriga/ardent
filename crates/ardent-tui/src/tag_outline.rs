@@ -57,8 +57,8 @@ impl Document {
             entries.sort_unstable();
             for (kind, id) in entries {
                 let marker = match kind {
-                    CatalogKind::Property => '⁘',
                     CatalogKind::Action => '@',
+                    CatalogKind::Property => '⁘',
                     CatalogKind::Tag => '#',
                 };
                 let tag_path = format!("{path}/{id}");

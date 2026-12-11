@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 14:55'
+updated_date: '2026-12-11 15:19'
 labels: []
 milestone: m-4
 dependencies:
@@ -118,6 +118,10 @@ review case, then run the combined fast gate and strict spec validation.
 Remove the Commands-only inspector heading. Use the existing type hierarchy for concrete commands and their shared LSP
 declarations, show grant owners on the standard action property, and verify inherited arguments, parent restrictions,
 offline browsing and cache refresh.
+
+Show fully qualified command IDs in the Commands outline. Render the action marker through inheritance in declaration
+catalogs and inspectors. Move new-name into the ordered argument contract, verify its metadata and runtime use, and
+check offline browsing.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -206,4 +210,10 @@ ordered arguments. The required new-name argument and optional parent-types rest
 Existing package manifests and declaration caches are covered by a sync regression test. The final just check-fast
 passed, including the offline inspector, cross-file rename and cache transition. All 17 OpenSpec items passed strict
 validation.
+
+Commands now lists @rust.rename by qualified action ID. Action markers follow transitive inheritance in catalog rows,
+type navigation, typed references and tag choices. Rename defines new-name once as a required string in its argument
+list. The inspector and hosted-agent signature use that declaration. The final just check-fast passed, including all 24
+selected browser tests, live module rename through an agent plan, and picker and inspector regressions. All 17 OpenSpec
+items passed strict validation.
 <!-- SECTION:NOTES:END -->

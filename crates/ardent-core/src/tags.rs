@@ -861,17 +861,26 @@ impl TagDefinitions {
         self.tag_names()
     }
 
-    /// Classify a catalog entry by its first contributing property or action prototype.
+    /// The reference marker for a declaration, including inherited action types.
+    pub fn declaration_marker(&self, id: &str) -> char {
+        if self.catalog_kind(id) == CatalogKind::Action {
+            '@'
+        } else {
+            '#'
+        }
+    }
+
+    pub fn declaration_label(&self, id: &str) -> String {
+        format!("{}{id}", self.declaration_marker(id))
+    }
+
+    /// Action membership takes precedence when a declaration also inherits a property.
     pub fn catalog_kind(&self, id: &str) -> CatalogKind {
         let mut kind = CatalogKind::Tag;
-        let _ = self.visit_prototypes(std::iter::once(id), |parent| {
-            if parent != id && kind == CatalogKind::Tag {
-                kind = match parent {
-                    ACTION => CatalogKind::Action,
-                    PROPERTY => CatalogKind::Property,
-                    _ => CatalogKind::Tag,
-                };
-            }
+        let _ = self.visit_prototypes(std::iter::once(id), |parent| match parent {
+            ACTION => kind = CatalogKind::Action,
+            PROPERTY if parent != id && kind == CatalogKind::Tag => kind = CatalogKind::Property,
+            _ => {}
         });
         kind
     }

@@ -24,7 +24,6 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
             commands.push(CommandEntry {
                 plugin: plugin.name.clone(),
                 id: command.id.clone(),
-                title: command.title.clone(),
                 unavailable: unavailable.clone(),
             });
         }
