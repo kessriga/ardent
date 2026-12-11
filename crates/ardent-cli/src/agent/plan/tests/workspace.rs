@@ -14,6 +14,10 @@ const RENAMED_CALLER: &str = "Engine::restart(); Timer::reset();\n";
 
 fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
     let (dir, mut project) = rust_project(SOURCE)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, rust.rename]]}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n",
+    )?;
     let provider = Arc::new(RenameProvider::default());
     project.workspace.providers.push(provider.clone());
     fs::write(dir.path().join("caller.txt"), CALLER)?;
@@ -257,7 +261,7 @@ fn outline_and_agent_review_the_same_concrete_replacements() -> io::Result<()> {
     assert_eq!(signature["node_path"], TARGET);
     assert_eq!(signature["parameters"][0]["name"], "new-name");
     assert_eq!(signature["parameters"][0]["type"], "String");
-    assert_eq!(signature["granted-by"], json!(["rust.fn"]));
+    assert_eq!(signature["granted-by"], json!(["renamable"]));
     assert!(
         project
             .preview(TARGET, &revision, &rename_request(&[]), &|| true)
@@ -315,6 +319,72 @@ fn outline_and_agent_review_the_same_concrete_replacements() -> io::Result<()> {
             .execute_preview(TARGET, &revision, &rename_request(&args), &digest)
             .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -> io::Result<()> {
+    use ardent_core::properties::{EditKind, EditTarget};
+
+    let (dir, mut project, provider) = project()?;
+    let revision = project.agent_outline("a.rs", SOURCE, &|| true)?.1;
+    let request = rename_request(&["restart".into()]);
+    let ActionPreview::Complete { digest, .. } =
+        project.preview(TARGET, &revision, &request, &|| true)?
+    else {
+        return Err(io::Error::other("expected rename preview"));
+    };
+    let mut toggle = EditTarget {
+        kind: EditKind::ActionEnabled {
+            revision: revision.clone(),
+        },
+        file: "a.rs".into(),
+        node: TARGET.into(),
+        plugin: String::new(),
+        entry: String::new(),
+        field: "rust.rename".into(),
+        row_name: "enabled".into(),
+        original: "true".into(),
+    };
+    project.set_action_enabled(&toggle, &revision, "false", &|| true)?;
+    assert!(!project.agent_action_choices(TARGET, &|| true)?.0.workspace[0].enabled);
+    assert!(
+        project
+            .execute_preview(TARGET, &revision, &request, &digest)
+            .is_err()
+    );
+    toggle.original = "false".into();
+    project.set_action_enabled(&toggle, &revision, "true", &|| true)?;
+    let ActionPreview::Complete { digest, .. } =
+        project.preview(TARGET, &revision, &request, &|| true)?
+    else {
+        return Err(io::Error::other("expected restored rename preview"));
+    };
+
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\n",
+    )?;
+    assert!(
+        project
+            .agent_action_choices(TARGET, &|| true)?
+            .0
+            .workspace
+            .is_empty()
+    );
+    assert!(
+        project
+            .execute_preview(TARGET, &revision, &request, &digest)
+            .is_err()
+    );
+    assert!(
+        project
+            .preview(TARGET, &revision, &request, &|| true)
+            .is_err()
+    );
+    assert_eq!(provider.calls(), 2);
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
     Ok(())
 }
 

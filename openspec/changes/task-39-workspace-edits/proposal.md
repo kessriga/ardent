@@ -25,6 +25,7 @@ caller while the preview is open, even when the displayed lines still match.
 ### Modified Capabilities
 
 - `ardent-layout` defines the private record used to recover an approved workspace edit.
+- `ardent-schemas` defines workspace action declarations on project tags and per-node overrides.
 - `source-actions` defines preparation, write permissions, freshness checks and recovery for workspace edits.
 - `hosted-agent` defines how readers review dependent workspace edits and inspect their outcomes.
 

@@ -478,6 +478,11 @@ Project tags can grant source actions with
 declaring type and name. A node inherits grants from its type and assigned tags. The active format plugin determines
 which granted actions it supports on that node.
 
+To grant a plugin workspace action, declare its qualified ID on an owner, for example
+`actions: [[workspace, rust.rename]]`. A node can use it when the node inherits the declaration and a registered
+provider supports it. To disable it on one node, use its action toggle or store `disabled-actions: [rust.rename]` on the
+node’s tag entry.
+
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
 ```yaml

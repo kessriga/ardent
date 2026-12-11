@@ -6,7 +6,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::actions::{CreateGrant, NodeEditDeclaration};
+use crate::actions::{ActionId, CreateGrant, NodeEditDeclaration};
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields, ViewEntry};
@@ -65,11 +65,12 @@ pub fn disabled_actions(fields: &Fields) -> Result<&[String], AssignmentError> {
                     | "delete-node"
                     | "delete"
                     | "move-node"
-            ) || key.split_once(' ').is_some_and(|(verb, name)| {
-                matches!(verb, "set-property" | "set" | "create-node" | "create")
-                    && name.contains('.')
-                    && name.split('.').all(valid_property_name)
-            })
+            ) || ActionId::is_workspace_id(key)
+                || key.split_once(' ').is_some_and(|(verb, name)| {
+                    matches!(verb, "set-property" | "set" | "create-node" | "create")
+                        && name.contains('.')
+                        && name.split('.').all(valid_property_name)
+                })
         })
     {
         return Ok(keys);
@@ -222,6 +223,7 @@ impl Default for FormatTag {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ActionVerb {
+    Workspace,
     #[serde(alias = "create")]
     CreateNode,
     #[serde(alias = "set")]
@@ -243,6 +245,7 @@ pub enum ActionVerb {
 impl ActionVerb {
     pub fn description(self) -> &'static str {
         match self {
+            Self::Workspace => "Prepares a plugin action on the project workspace.",
             Self::UnsetValue => {
                 "Clears the selected optional property and keeps its value empty on this entity."
             }
@@ -1000,6 +1003,9 @@ impl TagDefinitions {
             extensions::validate_children(id, &tag.children)?;
             for (verb, target) in &tag.actions {
                 match verb {
+                    ActionVerb::Workspace if !ActionId::is_workspace_id(target) => {
+                        return Err(format!("{id}: invalid workspace action ID {target:?}"));
+                    }
                     ActionVerb::CreateNode if !is_format_reference(target, &formats) => {
                         return Err(format!("{id}: invalid create child type {target:?}"));
                     }

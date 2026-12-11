@@ -7,7 +7,6 @@ use ardent_core::tags::ValueType;
 use super::*;
 
 pub(crate) struct RenameProvider {
-    owners: Vec<String>,
     calls: AtomicUsize,
     withdrawn: AtomicBool,
     projected: bool,
@@ -16,7 +15,6 @@ pub(crate) struct RenameProvider {
 impl Default for RenameProvider {
     fn default() -> Self {
         Self {
-            owners: vec!["rust.fn".into()],
             calls: AtomicUsize::new(0),
             withdrawn: AtomicBool::new(false),
             projected: true,
@@ -44,10 +42,6 @@ impl RenameProvider {
 impl WorkspaceProvider for RenameProvider {
     fn id(&self) -> &str {
         "rust.rename"
-    }
-
-    fn owners(&self) -> &[String] {
-        &self.owners
     }
 
     fn parameters(&self) -> Vec<ActionParameter> {

@@ -19,22 +19,23 @@ impl TryFrom<String> for ActionId {
             "set-property" => Ok(Self::SetProperty),
             "delete" | "delete-node" => Ok(Self::DeleteNode),
             "move-node" => Ok(Self::MoveNode),
-            _ if id.contains('.')
-                && id.split('.').all(|segment| {
-                    !segment.is_empty()
-                        && segment
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-                }) =>
-            {
-                Ok(Self::Workspace(id))
-            }
+            _ if Self::is_workspace_id(&id) => Ok(Self::Workspace(id)),
             _ => Err(format!("Unknown action {id}")),
         }
     }
 }
 
 impl ActionId {
+    pub fn is_workspace_id(id: &str) -> bool {
+        id.contains('.')
+            && id.split('.').all(|segment| {
+                !segment.is_empty()
+                    && segment
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            })
+    }
+
     pub fn as_str(&self) -> &str {
         match self {
             Self::CreateNode => "create-node",

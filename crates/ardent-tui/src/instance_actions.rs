@@ -50,6 +50,16 @@ impl InspectorAction {
             })
             .collect();
         let actions = snapshot.supported;
+        for offer in actions.workspace {
+            if offer.enabled {
+                entries.push(Self::offer(
+                    target,
+                    &offer.node_path,
+                    offer.id.to_string(),
+                    offer.arguments,
+                ));
+            }
+        }
         if !actions.moves.is_empty() {
             entries.push(Self::offer(target, target, "move-node".into(), Vec::new()));
         }
@@ -338,6 +348,7 @@ fn inherited_grants(doc: &Document, node: usize) -> Vec<(Vec<String>, String, Ac
                     ActionVerb::DeleteProperty => "delete-property".into(),
                     ActionVerb::AppendListItem => "append-list-item".into(),
                     ActionVerb::AddProperty => "add-property".into(),
+                    ActionVerb::Workspace => grant.target.clone(),
                     ActionVerb::MoveNode => "move-node".into(),
                     ActionVerb::DeleteNode => "delete-node".into(),
                     ActionVerb::SetProperty => format!("set-property {}", grant.target),

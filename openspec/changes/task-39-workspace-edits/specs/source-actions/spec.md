@@ -38,6 +38,11 @@ including files without an outline. An unauthorized replacement SHALL reject the
 - **WHEN** the proposed rename also edits an excluded path, or the declaration loses its grant before approval
 - **THEN** Ardent identifies the rejected path or grant and leaves every file as it was
 
+#### Scenario: The provider supports an action without an owner grant
+
+- **WHEN** a provider supports the selected node but its resolved type and tags do not declare the workspace action
+- **THEN** neither caller offers that action, and a request naming its ID cannot prepare or publish it
+
 ### Requirement: Inspect replacements from either caller
 
 The outline and hosted agent SHALL show the same prepared replacements before approval. Each replacement SHALL identify

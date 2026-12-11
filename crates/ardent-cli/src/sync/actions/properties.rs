@@ -368,6 +368,12 @@ impl Selection {
                 .iter()
                 .any(|grant| Some(grant.target) == self.index && grant.edit.key() == declaration));
         }
+        if ActionId::is_workspace_id(key) {
+            return Ok(self
+                .workspace_offers()?
+                .iter()
+                .any(|offer| offer.id.as_str() == key && offer.enabled));
+        }
         Ok(false)
     }
 }

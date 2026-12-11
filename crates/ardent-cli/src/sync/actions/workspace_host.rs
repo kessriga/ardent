@@ -8,6 +8,7 @@ use ardent_core::actions::{
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::structure;
+use ardent_core::tags::ActionVerb;
 use ardent_core::view::ViewFile;
 use serde::{Deserialize, Serialize};
 
@@ -72,20 +73,18 @@ impl Selection {
             &self.bytes,
             &self.definitions,
         )?;
+        let declarations = self
+            .definitions
+            .action_declarations(&node.type_tag, &assigned)
+            .map_err(io::Error::other)?;
         let mut offers = Vec::new();
         for provider in &self.workspace.providers {
-            let owners: Vec<_> = provider
-                .owners()
+            let Some(grant) = declarations
                 .iter()
-                .filter(|owner| {
-                    self.definitions
-                        .matches_tag(&node.type_tag, &assigned, owner)
-                })
-                .cloned()
-                .collect();
-            if owners.is_empty() {
+                .find(|grant| grant.verb == ActionVerb::Workspace && grant.target == provider.id())
+            else {
                 continue;
-            }
+            };
             let enabled = provider.supports(node)
                 && self
                     .disabled_actions
@@ -98,7 +97,7 @@ impl Selection {
             offers.push(WorkspaceActionOffer {
                 id,
                 node_path: node.path.clone(),
-                granted_by: owners,
+                granted_by: grant.granted_by.clone(),
                 arguments: provider.parameters(),
                 result: provider.result().into(),
                 enabled,

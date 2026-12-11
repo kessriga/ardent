@@ -17,7 +17,6 @@ use crate::{tracked, xdg};
 
 pub(crate) trait WorkspaceProvider: Send + Sync {
     fn id(&self) -> &str;
-    fn owners(&self) -> &[String];
     fn parameters(&self) -> Vec<ActionParameter>;
     fn result(&self) -> &str;
     fn supports(&self, node: &Node) -> bool;
