@@ -185,7 +185,7 @@ impl Rename {
         let new = declaration.new.as_str();
         let old = old.strip_prefix("r#").unwrap_or(old);
         let new = new.strip_prefix("r#").unwrap_or(new);
-        if !Path::new(new).file_name().is_some_and(|part| part == new) {
+        if Path::new(new).file_name().is_none_or(|part| part != new) {
             return Err(error("Invalid module name"));
         }
         if !snapshot.files().contains_key(&definition) {

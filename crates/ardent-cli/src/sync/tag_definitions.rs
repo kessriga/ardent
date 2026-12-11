@@ -398,7 +398,7 @@ mod tests {
             is_final: final_type,
             properties: members
                 .iter()
-                .map(|(key, ty)| ((*key).into(), MemberDefinition::Type(ty.clone())))
+                .map(|(key, ty)| ((*key).into(), MemberDefinition::Type(*ty)))
                 .collect(),
             ..Default::default()
         };
