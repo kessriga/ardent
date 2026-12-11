@@ -131,6 +131,18 @@ fn git(root: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
 }
 
 #[test]
+fn ignore_migration_requires_the_cache_staging_directory() -> io::Result<()> {
+    let (dir, _) = fixture()?;
+    let metadata = dir.path().join(layout::ARDENT_DIR);
+    let rules = metadata.join(".gitignore");
+    fs::write(&rules, b"/cache/\n")?;
+    let missing = metadata.join("missing");
+    assert!(exclusion::ensure(dir.path(), &metadata, &missing).is_err());
+    assert_eq!(fs::read(rules)?, b"/cache/\n");
+    Ok(())
+}
+
+#[test]
 fn older_project_preserves_ignore_rules_and_git_add_skips_the_receipt() -> io::Result<()> {
     let (dir, request) = fixture()?;
     let root = dir.path();

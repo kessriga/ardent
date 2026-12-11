@@ -33,7 +33,7 @@ pub(super) fn ensure(root: &Path, metadata: &Path, staging: &Path) -> io::Result
             if let Some(updated) = with_exclusions(&original)? {
                 let target = Target::open(metadata, Path::new(RULES), &original)?;
                 target
-                    .stage(&updated)?
+                    .stage_in(&updated, staging)?
                     .publish_checked(&target, &original, || Ok(()))?;
                 target.sync_parent()?;
             }
