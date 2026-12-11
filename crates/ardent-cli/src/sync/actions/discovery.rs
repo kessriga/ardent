@@ -279,6 +279,7 @@ pub(super) fn format(
         .any(|(_, property)| property.required);
     let schema = &schema;
     let scoped = hosted.is_some()
+        && tag_definitions::shared_scanner_namespaces(&formats).is_empty()
         && view_declarations.is_empty()
         && !schema.needs_tag_catalog()
         && !reference_choices::needs_catalog(&dir, schema)?

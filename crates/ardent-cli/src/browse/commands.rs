@@ -43,6 +43,108 @@ mod tests {
     use std::{fs, path::Path};
 
     #[test]
+    fn two_scanners_in_one_namespace_keep_their_commands_and_file_root_grants()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let dir = root.join(ARDENT_DIR);
+        let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+        for name in ["rust", "markdown"] {
+            let bundled = release.join(name);
+            let installed = dir.join("plugins").join(name);
+            fs::create_dir_all(&installed)?;
+            fs::copy(bundled.join("format.wasm"), installed.join("format.wasm"))?;
+            let mut manifest = fs::read_to_string(bundled.join("plugin.yaml"))?;
+            if name == "rust" {
+                manifest = manifest.replace("namespace: \"rust\"", "namespace: markdown");
+            } else {
+                manifest.push_str("language-server:\n  language: markdown\n  executable: markdown-server\n  commands:\n    rename: {prototype: lsp.rename, granted-by: [heading]}\n");
+            }
+            fs::write(installed.join("plugin.yaml"), manifest)?;
+        }
+        fs::write(
+            dir.join("config.yaml"),
+            "schema: 1\nformats: {rust: {}, markdown: {}}\n",
+        )?;
+        fs::write(
+            root.join("engine.rs"),
+            "struct Engine;\nimpl Engine { fn reset(&self) {} }\n",
+        )?;
+        fs::write(root.join("notes.md"), "# Heading\n")?;
+        let project = Project::new(root);
+        let report = crate::sync::run_at(&project, crate::sync::Run::Once)
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(report.scanned, 2);
+        let report = crate::sync::initial_browse(&project, &|_| {})
+            .map_err(|error| io::Error::other(error.to_string()))?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let mut plugins = DocumentPlugins::new(report.browse_formats);
+        plugins.tag_definitions = report.tag_definitions;
+        let catalog = open(&project, &plugins)?;
+        for (name, file, kind, other_kind) in [
+            ("rust", "engine.rs", "fn", "heading"),
+            ("markdown", "notes.md", "heading", "fn"),
+        ] {
+            let id = format!("{name}.rename");
+            let path = format!("Commands#{name}/{id}");
+            assert!(catalog.outline.nodes.iter().any(|node| node.path == path));
+            let command = catalog
+                .tag_definitions
+                .inspect_tag(&id)
+                .ok_or("missing command")?;
+            assert!(command.properties.contains(&"lsp.rename.new-name".into()));
+            let plugin = plugins
+                .formats
+                .iter_mut()
+                .find(|p| p.name == name)
+                .ok_or("missing format")?;
+            let outline = plugin.outline(file, &fs::read(root.join(file))?)?;
+            let mut definitions = plugins.tag_definitions.clone();
+            crate::sync::tag_definitions::extend_document(
+                &mut definitions,
+                name,
+                plugin.tag_definitions()?,
+                &outline,
+            )?;
+            let kind = format!("markdown.{kind}");
+            let roots = definitions.action_declarations("markdown.file", &[])?;
+            assert!(roots.iter().any(|grant| grant.target == kind), "{roots:?}");
+            assert!(
+                !roots
+                    .iter()
+                    .any(|grant| grant.target == format!("markdown.{other_kind}")),
+                "{roots:?}"
+            );
+            let concrete = definitions.action_declarations(&kind, &[])?;
+            assert_eq!(
+                concrete
+                    .iter()
+                    .filter(|grant| grant.target.ends_with(".rename"))
+                    .map(|grant| &grant.target)
+                    .collect::<Vec<_>>(),
+                [&id]
+            );
+        }
+        let manifest = dir.join("plugins/markdown/plugin.yaml");
+        fs::write(
+            &manifest,
+            fs::read_to_string(&manifest)?
+                .replace("    rename: {prototype:", "    fn: {prototype:"),
+        )?;
+        let result = crate::sync::run_at(&project, crate::sync::Run::Once);
+        let problems = match result {
+            Ok(report) => report.errors.join("\n"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            problems.contains("tag \"markdown.fn\" is declared by both \"markdown\" and \"rust\""),
+            "{problems}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn inspect_unopened_format_command_in_a_project_without_sources()
     -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;

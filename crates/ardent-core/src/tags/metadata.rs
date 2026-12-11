@@ -245,6 +245,26 @@ impl TagDefinitions {
         self.formats.extend(formats);
     }
 
+    /// Bind the file root to the selected scanner's children and grants, keeping applied view mixins.
+    pub fn bind_document_root(&mut self, package: &str, id: &str, root: &FormatTag) {
+        let Some(resolved) = self.formats.get(id) else {
+            return;
+        };
+        let mut local = root.clone();
+        local.format_plugin = Some(package.to_owned());
+        for edge in &resolved.tags {
+            if self
+                .formats
+                .get(edge.id())
+                .is_some_and(|tag| tag.view_plugin.is_some())
+                && !local.tags.contains(edge)
+            {
+                local.tags.push(edge.clone());
+            }
+        }
+        self.formats.insert(id.to_owned(), local);
+    }
+
     /// Reuse the resolved format declarations when comparing project config revisions during a save.
     pub fn use_format_metadata(&mut self, resolved: &Self) {
         self.formats.clone_from(&resolved.formats);

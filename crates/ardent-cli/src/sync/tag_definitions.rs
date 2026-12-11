@@ -128,6 +128,15 @@ pub(super) struct Packages<'a> {
     pub views: ViewDeclarations,
 }
 
+pub(super) fn shared_scanner_namespaces(formats: &[FormatPlugin]) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    formats
+        .iter()
+        .filter(|plugin| !seen.insert(plugin.namespace.as_str()))
+        .map(|plugin| plugin.namespace.clone())
+        .collect()
+}
+
 /// Resolve referenced tags from enabled format components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
@@ -147,17 +156,8 @@ pub(super) fn resolve(
         || super::views::reference_choices::needs_catalog(dir, definitions)
             .map_err(|error| error.to_string())?;
     let views = packages.views;
-    let mut format_namespaces = BTreeMap::new();
-    for plugin in packages.formats.iter() {
-        if let Some(other) = format_namespaces.insert(&plugin.namespace, plugin.name.as_str()) {
-            return Err(conflict(
-                &format!("{}.file", plugin.namespace),
-                other,
-                &plugin.name,
-            ));
-        }
-    }
-    if required.is_empty() && !catalog && views.tags.is_empty() {
+    let shared_namespaces = shared_scanner_namespaces(packages.formats);
+    if required.is_empty() && !catalog && views.tags.is_empty() && shared_namespaces.is_empty() {
         return Ok(());
     }
     let mut deferred = required.clone();
@@ -173,6 +173,8 @@ pub(super) fn resolve(
         }
     }
     deferred.retain(|id| !TagDefinitions::is_list_tag(id) && !LanguageServer::is_shared_tag(id));
+    let mut root_member_owners = BTreeMap::new();
+    let mut unresolved_views = BTreeMap::new();
     for (index, plugin) in packages.formats.iter_mut().enumerate() {
         let mut missing: BTreeSet<_> = required
             .iter()
@@ -183,7 +185,8 @@ pub(super) fn resolve(
                     .is_some_and(|(ns, _)| ns == plugin.namespace || ns == plugin.name)
             })
             .collect();
-        let shared = views.namespaces.contains(&plugin.namespace);
+        let shared_scanner = shared_namespaces.contains(&plugin.namespace);
+        let shared = views.namespaces.contains(&plugin.namespace) || shared_scanner;
         let needs_lsp =
             plugin.language_server.is_some() && required.iter().any(|id| id.starts_with("lsp."));
         if missing.is_empty() && !catalog && !shared && !needs_lsp {
@@ -205,20 +208,21 @@ pub(super) fn resolve(
             declarations.retain(|id, _| !LanguageServer::is_shared_tag(id));
         }
         deferred.retain(|id| !missing.contains(id));
-        // Scanner-only packages declare their implicit kinds through their outlines.
-        let collect_kinds = (catalog || shared) && declarations.len() == 1;
-        for (id, tag) in &mut declarations {
-            views.check(id, &plugin.name)?;
-            if let Some(existing) = schemas.get(id) {
-                return Err(conflict(
-                    id,
-                    existing.format_plugin.as_deref().unwrap_or("utils"),
-                    &plugin.name,
-                ));
+        let root_type = format!("{}.file", plugin.namespace);
+        let mut known_kinds: BTreeSet<_> = declarations
+            .iter()
+            .filter(|(_, tag)| tag.is_node)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let collect_kinds = shared_scanner || ((catalog || shared) && known_kinds.len() == 1);
+        for (id, tag) in declarations {
+            views.check(&id, &plugin.name)?;
+            if id == root_type && shared_scanner {
+                register_file_root(&mut schemas, &mut root_member_owners, id, tag, &plugin.name)?;
+            } else {
+                register_format_tag(&mut schemas, id, tag, &plugin.name)?;
             }
-            tag.format_plugin = Some(plugin.name.clone());
         }
-        schemas.extend(declarations);
         missing.retain(|id| !schemas.contains_key(*id) && !views.tags.contains_key(*id));
         let mut incomplete = !walk.errors.is_empty();
         for (i, file) in walk.files.iter().enumerate() {
@@ -253,24 +257,37 @@ pub(super) fn resolve(
                 }
             };
             for node in nodes {
-                if missing.remove(node.type_tag.as_str()) || collect_kinds {
+                if (missing.remove(node.type_tag.as_str()) || collect_kinds)
+                    && !known_kinds.contains(&node.type_tag)
+                {
                     views.check(&node.type_tag, &plugin.name)?;
-                    schemas.entry(node.type_tag).or_default().format_plugin =
-                        Some(plugin.name.clone());
+                    known_kinds.insert(node.type_tag.clone());
+                    register_format_tag(
+                        &mut schemas,
+                        node.type_tag,
+                        FormatTag::default(),
+                        &plugin.name,
+                    )?;
                 }
             }
         }
         // An undiscovered or unreadable file may be the only source of an implicit kind.
         if incomplete {
             deferred.extend(required.iter().copied().filter(|id| missing.contains(*id)));
-        } else if let Some(target) = missing
-            .iter()
-            .find(|id| views.applications.contains_key(**id))
-        {
-            let mixins = &views.applications[*target];
+        } else {
+            for target in missing
+                .iter()
+                .filter(|id| views.applications.contains_key(**id))
+            {
+                unresolved_views.insert((*target).to_owned(), plugin.name.clone());
+            }
+        }
+    }
+    for (target, package) in unresolved_views {
+        if !schemas.contains_key(&target) && !deferred.contains(target.as_str()) {
+            let mixins = &views.applications[&target];
             return Err(format!(
-                "view mixins {mixins:?} apply to unknown type {target:?} in format {:?}",
-                plugin.name
+                "view mixins {mixins:?} apply to unknown type {target:?} in format {package:?}"
             ));
         }
     }
@@ -278,6 +295,68 @@ pub(super) fn resolve(
     schemas.extend(views.tags);
     LanguageServer::include_shared_tags(&mut schemas)?;
     definitions.resolve_formats(schemas, deferred.into_iter().map(str::to_owned).collect())
+}
+
+fn register_format_tag(
+    schemas: &mut BTreeMap<String, FormatTag>,
+    id: String,
+    mut tag: FormatTag,
+    package: &str,
+) -> Result<(), String> {
+    if let Some(existing) = schemas.get(&id) {
+        return Err(conflict(
+            &id,
+            existing.format_plugin.as_deref().unwrap_or("utils"),
+            package,
+        ));
+    }
+    tag.format_plugin = Some(package.to_owned());
+    schemas.insert(id, tag);
+    Ok(())
+}
+
+/// All scanners have a file root. Only its schema for project extensions is shared across documents.
+fn register_file_root(
+    schemas: &mut BTreeMap<String, FormatTag>,
+    member_owners: &mut BTreeMap<String, String>,
+    id: String,
+    tag: FormatTag,
+    package: &str,
+) -> Result<(), String> {
+    for name in tag.properties.keys() {
+        member_owners
+            .entry(format!("{id}.{name}"))
+            .or_insert_with(|| package.to_owned());
+    }
+    let Some(existing) = schemas.get_mut(&id) else {
+        return register_format_tag(schemas, id, tag, package);
+    };
+    if !existing.is_node {
+        return Err(conflict(
+            &id,
+            existing.format_plugin.as_deref().unwrap_or("utils"),
+            package,
+        ));
+    }
+    for (name, member) in tag.properties.iter() {
+        if let Some(previous) = existing.properties.insert(name.clone(), member.clone())
+            && &previous != member
+        {
+            let key = format!("{id}.{name}");
+            return Err(conflict(&key, &member_owners[&key], package));
+        }
+    }
+    let mut children = std::mem::take(&mut existing.children);
+    children.extend(tag.children);
+    children.sort();
+    children.dedup();
+    *existing = FormatTag {
+        properties: std::mem::take(&mut existing.properties),
+        children,
+        is_final: existing.is_final || tag.is_final,
+        ..Default::default()
+    };
+    Ok(())
 }
 
 pub(crate) fn extend_document(
@@ -288,6 +367,11 @@ pub(crate) fn extend_document(
 ) -> Result<(), String> {
     for node in &outline.nodes {
         formats.entry(node.type_tag.clone()).or_default();
+    }
+    if let Some(root) = outline.nodes.first()
+        && let Some(local) = formats.get(&root.type_tag)
+    {
+        definitions.bind_document_root(package, &root.type_tag, local);
     }
     // Resolved types already include mixins from enabled views.
     formats.retain(|id, _| !definitions.contains_tag(id));
@@ -305,6 +389,77 @@ mod tests {
     use ardent_core::config::Config;
     use ardent_core::tags::{MemberDefinition, TagSource, ValueType};
     use ardent_core::view::{FieldValue, Fields};
+
+    #[test]
+    fn shared_root_validates_extensions_against_every_provider()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = |child: &str, final_type, members: &[(&str, ValueType)]| FormatTag {
+            children: vec![child.into()],
+            is_final: final_type,
+            properties: members
+                .iter()
+                .map(|(key, ty)| ((*key).into(), MemberDefinition::Type(ty.clone())))
+                .collect(),
+            ..Default::default()
+        };
+        let mut schemas = BTreeMap::new();
+        let mut owners = BTreeMap::new();
+        let id = "shared.file";
+        register_file_root(
+            &mut schemas,
+            &mut owners,
+            id.into(),
+            root("first", false, &[]),
+            "alpha",
+        )?;
+        register_file_root(
+            &mut schemas,
+            &mut owners,
+            id.into(),
+            root("second", false, &[("kind", ValueType::String)]),
+            "beta",
+        )?;
+        assert!(schemas[id].format_plugin.is_none());
+        let validate = |schemas: &BTreeMap<String, FormatTag>, child: &str| -> Result<(), String> {
+            let text = format!(
+                "schema: 1\nformats: {{shared: {{}}}}\ntag-extensions: {{shared.file: {{children: [{child}]}}}}"
+            );
+            Config::from_yaml(&text)
+                .map_err(|error| error.to_string())?
+                .tag_definitions
+                .resolve_formats(schemas.clone(), BTreeSet::new())
+        };
+        validate(&schemas, "another")?;
+        for child in ["first", "second"] {
+            assert!(
+                validate(&schemas, child)
+                    .expect_err("duplicate child")
+                    .contains("already declared")
+            );
+        }
+        register_file_root(
+            &mut schemas,
+            &mut owners,
+            id.into(),
+            root("third", true, &[]),
+            "gamma",
+        )?;
+        assert!(
+            validate(&schemas, "another")
+                .expect_err("final root")
+                .contains("final")
+        );
+        let error = register_file_root(
+            &mut schemas,
+            &mut owners,
+            id.into(),
+            root("fourth", false, &[("kind", ValueType::Boolean)]),
+            "delta",
+        )
+        .expect_err("incompatible member");
+        assert_eq!(error, conflict("shared.file.kind", "beta", "delta"));
+        Ok(())
+    }
 
     #[test]
     fn view_mixin_survives_document_extension_and_owns_its_property()

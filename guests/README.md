@@ -44,6 +44,9 @@ implementation or trait. The prototype supplies the identifier target, title and
 [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
 executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
 
+Two format packages can share a scanner namespace when their node types have distinct IDs. Each source file uses its own
+scanner's file-root layout and action grants. The Commands outline lists each package's commands under its name.
+
 If the server uses files besides source files to resolve symbols, list their patterns in
 `language-server.workspace-files`. The Rust package includes Cargo manifests, lockfiles, Cargo configuration and
 toolchain files. Patterns follow the same rules as the format's `files` list.

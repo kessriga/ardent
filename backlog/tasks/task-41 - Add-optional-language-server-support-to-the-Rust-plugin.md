@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 05:01'
+updated_date: '2026-12-11 05:51'
 labels: []
 milestone: m-4
 dependencies:
@@ -85,6 +85,10 @@ Address the eight review findings. Track semantic inputs independently of writab
 resolve trait declarations before granting edits across implementations, use package-owned command identities and
 transitive eligibility, and test session startup, cancellation and user opt-out. Re-run the fast gate with the live Rust
 browser fixtures.
+
+Recheck the original semantic scope when resuming an interrupted rename. Test shared scanner namespaces through package
+loading and expose the offline reason in the inspector. Honor server sync capabilities and user opt-out during requests,
+cache range conversion per document, and verify all seven review fixes with the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -110,4 +114,11 @@ malformed Rust file. Removing user opt-in stopped the idle server.
 The final just check-fast passed, including all 19 browser tests. Tests covered distinct command IDs for plugins sharing
 a scanner namespace, inherited grants, and cancellation of a blocked didOpen write. Native guest tests and both package
 tests also passed.
+
+Second review fixes passed just check-fast, including all 20 browser tests. With two approved files already published, a
+live rust-analyzer session detected a new sibling-package caller and preserved the pending edit. Recovery completed
+after the new caller was removed. Opt-out interrupted both startup and an active request. Protocol tests checked
+document synchronization capabilities, disabled code actions, and one source read per referenced file per reply. Rust
+and Markdown shared a scanner namespace with separate command catalogs and file-root grants. The full just check remains
+pending finalization.
 <!-- SECTION:NOTES:END -->

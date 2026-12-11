@@ -246,6 +246,45 @@ fn format_namespace_governs_catalog_outline_and_source_action_revisions() -> Tes
 }
 
 #[test]
+fn shared_scanner_namespace_checks_implicit_kinds_even_with_package_commands() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    project.install_probe()?;
+    let probe_manifest = ".ardent/plugins/probe/plugin.yaml";
+    let original = fs::read_to_string(project.path(probe_manifest))?;
+    project.write(probe_manifest, &(original +
+        "\nnamespace: markdown\nlanguage-server:\n  language: probe\n  executable: probe-server\n  commands:\n    rename: {prototype: lsp.rename, granted-by: [file]}\n"))?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}, probe: {}}\n",
+    )?;
+    project.write("a.probe", "first")?;
+    project.write("b.probe", "second")?;
+    project.sync()?.assert_success();
+
+    // Model a scanner that declares one structural type and emits a second kind implicitly.
+    let cache_path = project.path(".ardent/cache/verified/tags/probe.yaml");
+    let mut cache: serde_json::Value =
+        ardent_core::yaml::read(&fs::read_to_string(&cache_path)?, 1)?;
+    cache["declarations"]["markdown.declared-only"] =
+        serde_json::to_value(ardent_core::tags::FormatTag::default())?;
+    fs::write(cache_path, ardent_core::yaml::to_string(&cache)?)?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions: {custom: {tags: [markdown.declared-only]}}\n")?;
+    project.sync()?.assert_success();
+
+    let markdown_manifest = ".ardent/plugins/markdown/plugin.yaml";
+    let original = fs::read_to_string(project.path(markdown_manifest))?;
+    project.write(markdown_manifest, &(original +
+        "\nlanguage-server:\n  language: markdown\n  executable: markdown-server\n  commands:\n    text: {prototype: lsp.rename, granted-by: [heading]}\n"))?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    for part in ["markdown.text", "\"markdown\"", "\"probe\""] {
+        assert!(result.stderr().contains(part), "{}", result.stderr());
+    }
+    Ok(())
+}
+
+#[test]
 fn shared_namespace_collision_names_both_packages_and_preserves_view_data() -> TestResult {
     use std::fs;
     use std::path::Path;

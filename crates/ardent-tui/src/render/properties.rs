@@ -4,10 +4,10 @@ use std::cell::RefCell;
 
 use ardent_core::properties::{EditKind, Property};
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
-use ratatui::widgets::Clear;
+use ratatui::widgets::{Clear, Paragraph};
 
 use super::property_style::{PropertyStyle, compact_references, display_property, tag_label};
 use super::source::{self, RowIndex};
@@ -114,6 +114,21 @@ pub(super) fn draw(
         }
         pane_with_border(frame, area, title, border.into())
     };
+    let body =
+        if browser.open_path() == Some(crate::COMMAND_CATALOG) && cursor.inspections.len() == 1 {
+            let label = open.document.node_label(node);
+            let lines: Vec<_> = super::wrapped(label, usize::from(body.width))
+                .take(usize::from(body.height / 2))
+                .map(Line::from)
+                .collect();
+            let [status, rows] =
+                Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(0)])
+                    .areas(body);
+            frame.render_widget(Paragraph::new(lines), status);
+            rows
+        } else {
+            body
+        };
     let writable = |index: usize| rows[index].writable_target(open).is_some();
     let body = if browser.show_key_hints {
         controls::draw(
