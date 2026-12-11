@@ -256,6 +256,16 @@ impl Progress {
         withdrawing: bool,
         checkpoint: impl Fn(&Progress) -> io::Result<()>,
     ) -> io::Result<()> {
+        self.settle_capture_with_sync(root, withdrawing, checkpoint, layout::sync_dir)
+    }
+
+    pub(in crate::sync::actions::workspace_publish) fn settle_capture_with_sync(
+        &mut self,
+        root: &Path,
+        withdrawing: bool,
+        checkpoint: impl Fn(&Progress) -> io::Result<()>,
+        sync_dir: impl Fn(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         let Some(mut capture) = self.capture.clone() else {
             return Ok(());
         };
@@ -281,10 +291,6 @@ impl Progress {
                 if capture.publishing && !withdrawing {
                     // Once the private directory is empty, the user may have undone the final move.
                     endpoints.published(&capture.identity)?;
-                    layout::sync_dir(&endpoints.parent.pinned_path()?)?;
-                    layout::sync_dir(&stage.pinned_path()?)?;
-                    self.completed += 1;
-                    self.move_identities.push(capture.identity.clone());
                 } else if !withdrawing
                     && endpoints.identity(&capture.movement.from)?.as_ref()
                         != Some(&capture.identity)
@@ -293,6 +299,13 @@ impl Progress {
                         root,
                         io::Error::other("original move source is missing or changed"),
                     ));
+                }
+                // The last process may have stopped between the rename and either directory flush.
+                sync_dir(&endpoints.parent.pinned_path()?)?;
+                sync_dir(&stage.pinned_path()?)?;
+                if capture.publishing && !withdrawing {
+                    self.completed += 1;
+                    self.move_identities.push(capture.identity.clone());
                 }
             }
             Err(error) => return Err(capture.retained(root, error)),

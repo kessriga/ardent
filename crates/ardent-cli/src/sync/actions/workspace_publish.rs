@@ -57,6 +57,47 @@ impl Progress {
         }
     }
 
+    fn inspection_failure(
+        &self,
+        edit: &PreparedWorkspaceEdit,
+        error: io::Error,
+        move_status: impl Fn(usize) -> &'static str,
+        observed_file: impl Fn(&str) -> Option<&'static str>,
+    ) -> io::Error {
+        let files = edit
+            .files
+            .keys()
+            .enumerate()
+            .map(|(index, file)| {
+                let status = observed_file(file).unwrap_or_else(|| {
+                    if self.completed == usize::MAX
+                        || (self.exchanging.is_some() && self.completed == index)
+                    {
+                        "unconfirmed"
+                    } else if index < self.completed {
+                        "applied (checkpointed)"
+                    } else {
+                        "skipped"
+                    }
+                });
+                (file.as_str(), status)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let report = describe(edit, move_status, |file| {
+            files.get(file).copied().unwrap_or("unconfirmed")
+        });
+        io::Error::new(
+            error.kind(),
+            PublicationFailure {
+                report: format!("{error}\n{report}"),
+                may_have_written: self.completed != 0
+                    || self.exchanging.is_some()
+                    || self.capture.is_some()
+                    || !self.move_identities.is_empty(),
+            },
+        )
+    }
+
     fn check_published(
         &self,
         index: usize,
@@ -239,11 +280,30 @@ pub(super) fn publish(
     publication.finish(active, checkpoint, verify_before_write)
 }
 
+struct Applied<'a> {
+    files: BTreeSet<&'a str>,
+    moves: usize,
+}
+
+impl Applied<'_> {
+    fn move_status(&self, index: usize) -> &'static str {
+        if index < self.moves {
+            "applied"
+        } else {
+            "skipped"
+        }
+    }
+
+    fn any(&self) -> bool {
+        self.moves != 0 || !self.files.is_empty()
+    }
+}
+
 /// The caller must authenticate the retained approval and hold the project lock through finish.
 pub(super) struct ApprovedPublication<'a> {
     root: &'a Path,
     edit: &'a PreparedWorkspaceEdit,
-    applied: BTreeSet<&'a str>,
+    applied: Applied<'a>,
     conflicts: BTreeMap<&'a str, io::Error>,
     moves: moves::State,
 }
@@ -255,11 +315,59 @@ impl<'a> ApprovedPublication<'a> {
         progress: &Progress,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Self> {
-        let moves = moves::State::inspect(root, edit, progress)?;
-        let mut applied = BTreeSet::new();
+        let moves = moves::State::inspect(root, edit, progress).map_err(|(failed, error)| {
+            progress.inspection_failure(
+                edit,
+                error,
+                |index| {
+                    let Some(failed) = failed else {
+                        return "unconfirmed";
+                    };
+                    if index == failed {
+                        if index < progress.move_identities.len() {
+                            "unconfirmed"
+                        } else {
+                            "failed"
+                        }
+                    } else if index >= progress.move_identities.len() {
+                        "skipped"
+                    } else if index < failed {
+                        "applied"
+                    } else {
+                        "applied (checkpointed)"
+                    }
+                },
+                |_| None,
+            )
+        })?;
+        let mut applied = Applied {
+            files: BTreeSet::new(),
+            moves: moves.moved,
+        };
         let mut conflicts = BTreeMap::new();
         for (index, (path, change)) in edit.files.iter().enumerate() {
-            check_active(edit, &applied, active)?;
+            if !active() {
+                let error = io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Workspace publication cancelled",
+                );
+                return Err(progress.inspection_failure(
+                    edit,
+                    error,
+                    |index| applied.move_status(index),
+                    |file| {
+                        if file >= path.as_str() {
+                            None
+                        } else if conflicts.contains_key(file) {
+                            Some("failed")
+                        } else if applied.files.contains(file) {
+                            Some("applied")
+                        } else {
+                            Some("skipped")
+                        }
+                    },
+                ));
+            }
             let actual_path = moves::published_path(path, &edit.moves[..moves.moved]);
             let read = source_insertion::open_project_file(root, Path::new(&actual_path)).and_then(
                 |file| {
@@ -277,7 +385,7 @@ impl<'a> ApprovedPublication<'a> {
             );
             match read {
                 Ok(bytes) if bytes == change.after => {
-                    applied.insert(path.as_str());
+                    applied.files.insert(path.as_str());
                 }
                 Ok(bytes) if bytes == change.before => {}
                 Ok(_) => {
@@ -314,22 +422,22 @@ impl<'a> ApprovedPublication<'a> {
             mut moves,
         } = self;
         reject_conflicts(edit, &applied, &conflicts)?;
-        let mut inputs = PublicationInputs::from_applied(edit, &applied);
+        let mut inputs = PublicationInputs::from_applied(edit, &applied.files);
         for movement in &edit.moves[..moves.moved] {
             inputs.apply_move(movement);
         }
         moves
             .verify(root, edit, &inputs, active)
             .map_err(|error| failure(edit, &applied, None, error))?;
-        let resuming = !applied.is_empty() || moves.moved != 0;
+        let resuming = applied.any();
         if resuming {
-            if applied.len() != edit.files.len() {
+            if applied.files.len() != edit.files.len() {
                 verify_before_write(&inputs)
                     .map_err(|error| failure(edit, &applied, None, error))?;
             }
-            sync_applied(root, edit, &applied, moves.moved, active)?;
+            sync_applied(root, edit, &applied, active)?;
         }
-        if applied.len() == edit.files.len() {
+        if applied.files.len() == edit.files.len() {
             inputs.recheck_scope = true;
             return moves.finish(
                 root,
@@ -344,9 +452,9 @@ impl<'a> ApprovedPublication<'a> {
         layout::create_dir(&metadata.pinned_path()?, "cache/tmp")?;
         let cache = Directory::open(root, Path::new(".ardent/cache/tmp"))?;
         let staging_parent = cache.pinned_path()?;
-        let mut staged = Vec::with_capacity(edit.files.len() - applied.len());
+        let mut staged = Vec::with_capacity(edit.files.len() - applied.files.len());
         for (index, (file, change)) in edit.files.iter().enumerate() {
-            if applied.contains(file.as_str()) {
+            if applied.files.contains(file.as_str()) {
                 continue;
             }
             check_active(edit, &applied, active)?;
@@ -407,7 +515,7 @@ impl<'a> ApprovedPublication<'a> {
                         return Err(failed(error));
                     }
                 };
-            applied.insert(file);
+            applied.files.insert(file);
             if edit.move_sources.contains_key(file) {
                 moves.exchanges.insert(file.to_owned(), candidate);
             }
@@ -468,7 +576,7 @@ pub(crate) fn may_have_written(error: &io::Error) -> bool {
 
 fn reject_conflicts(
     edit: &PreparedWorkspaceEdit,
-    applied: &BTreeSet<&str>,
+    applied: &Applied<'_>,
     conflicts: &BTreeMap<&str, io::Error>,
 ) -> io::Result<()> {
     if conflicts.is_empty() {
@@ -481,11 +589,11 @@ fn reject_conflicts(
         .join("\n");
     let report = describe(
         edit,
-        |_| "skipped",
+        |index| applied.move_status(index),
         |file| {
             if conflicts.contains_key(file) {
                 "failed"
-            } else if applied.contains(file) {
+            } else if applied.files.contains(file) {
                 "applied"
             } else {
                 "skipped"
@@ -494,21 +602,20 @@ fn reject_conflicts(
     );
     Err(io::Error::other(PublicationFailure {
         report: format!("{reasons}\n{report}"),
-        may_have_written: !applied.is_empty(),
+        may_have_written: applied.any(),
     }))
 }
 
 fn sync_applied(
     root: &Path,
     edit: &PreparedWorkspaceEdit,
-    applied: &BTreeSet<&str>,
-    moved: usize,
+    applied: &Applied<'_>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     // Recovery may follow a replacement that completed immediately before the directory flush.
-    for &file in applied {
+    for &file in &applied.files {
         check_active(edit, applied, active)?;
-        let actual_path = moves::published_path(file, &edit.moves[..moved]);
+        let actual_path = moves::published_path(file, &edit.moves[..applied.moves]);
         let path = Path::new(&actual_path);
         let flush = || {
             let current = source_insertion::open_project_file(root, path)?;
@@ -536,7 +643,7 @@ fn sync_applied(
 
 fn check_active(
     edit: &PreparedWorkspaceEdit,
-    applied: &BTreeSet<&str>,
+    applied: &Applied<'_>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     if active() {
@@ -556,7 +663,7 @@ fn check_active(
 
 fn failure(
     edit: &PreparedWorkspaceEdit,
-    applied: &BTreeSet<&str>,
+    applied: &Applied<'_>,
     failed: Option<&str>,
     error: io::Error,
 ) -> io::Error {
@@ -566,11 +673,11 @@ fn failure(
         .and_then(|e| e.downcast_ref::<ChangedInputs>());
     let report = describe(
         edit,
-        |_| "skipped",
+        |index| applied.move_status(index),
         |file| {
             if changed.is_some_and(|inputs| inputs.changed_files.contains(file)) {
                 "failed"
-            } else if applied.contains(file) {
+            } else if applied.files.contains(file) {
                 "applied"
             } else if Some(file) == failed {
                 if uncertain {
@@ -587,7 +694,7 @@ fn failure(
         error.kind(),
         PublicationFailure {
             report: format!("{error}\n{report}"),
-            may_have_written: uncertain || !applied.is_empty(),
+            may_have_written: uncertain || applied.any(),
         },
     )
 }

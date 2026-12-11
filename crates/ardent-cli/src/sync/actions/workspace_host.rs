@@ -446,16 +446,32 @@ pub(crate) fn recover_workspace(
     lock: &File,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    let Some((request, approval)) = workspace_receipt::load(&project.root)? else {
+    let guidance = |error: io::Error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "{error}\nIf you approved this edit, run ardent action abandon-workspace-edit to keep the current files and withdraw the remaining writes."
+            ),
+        )
+    };
+    let Some((request, approval)) = workspace_receipt::load(&project.root).map_err(guidance)?
+    else {
         return Ok(());
     };
-    workspace_publish::ApprovedPublication::inspect(&project.root, &request.edit, &approval.progress, active)?
-        .finish(active, |progress| approval.checkpoint(progress), |inputs| {
-            request.verify_publication(project, lock, inputs, active)
-        })
-        .map_err(|error| io::Error::new(error.kind(), format!(
-            "{error}\nTo keep the current files and withdraw the remaining writes, run ardent action abandon-workspace-edit."
-        )))?;
+    let publication = workspace_publish::ApprovedPublication::inspect(
+        &project.root,
+        &request.edit,
+        &approval.progress,
+        active,
+    )
+    .map_err(guidance)?;
+    publication
+        .finish(
+            active,
+            |progress| approval.checkpoint(progress),
+            |inputs| request.verify_publication(project, lock, inputs, active),
+        )
+        .map_err(guidance)?;
     workspace_receipt::clear(&project.root)
 }
 

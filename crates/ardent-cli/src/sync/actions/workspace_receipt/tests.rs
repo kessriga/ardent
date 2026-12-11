@@ -377,6 +377,43 @@ fn published_receipt_has_a_protected_owner_only_windows_acl() -> io::Result<()> 
 }
 
 #[test]
+fn sync_explains_how_to_withdraw_when_a_move_destination_appears() -> io::Result<()> {
+    use crate::sync::{self, Project, actions::workspace_publish};
+    use ardent_core::actions::ReviewedMove;
+
+    let (dir, mut request) = fixture()?;
+    let root = dir.path();
+    fs::write(root.join("a.rs"), b"old")?;
+    request.edit.moves.push(ReviewedMove {
+        from: "a.rs".into(),
+        to: "b.rs".into(),
+    });
+    (request.edit.move_directories, request.edit.move_sources) = workspace_publish::review_moves(
+        root,
+        &request.edit.moves,
+        &request.edit.revisions.files,
+        &|| true,
+    )?;
+    store(root, &request)?;
+    fs::write(root.join("b.rs"), b"independent")?;
+    let lock = sync::lock(&root.join(layout::ARDENT_DIR))
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let error = sync::actions::recover_workspace(&Project::new(root), &lock, &|| true)
+        .expect_err("occupied destination");
+    let message = error.to_string();
+    assert!(message.contains("occupied"), "{message}");
+    assert!(
+        message.contains("ardent action abandon-workspace-edit"),
+        "{message}"
+    );
+    drop(lock);
+    abandon(root)?;
+    assert_eq!(fs::read(root.join("a.rs"))?, b"old");
+    assert_eq!(fs::read(root.join("b.rs"))?, b"independent");
+    Ok(())
+}
+
+#[test]
 fn withdrawal_restores_a_captured_source_after_cache_and_project_receipt_loss() -> io::Result<()> {
     use crate::sync::actions::workspace_publish;
     use ardent_core::actions::ReviewedMove;

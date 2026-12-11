@@ -47,6 +47,25 @@ fn recovers_a_file_move_before_its_checkpoint_then_moves_an_entire_directory() -
     assert!(!root.join("a.rs").exists());
     assert!(root.join("old/empty/deeper").is_dir());
     durable.settle_capture(root, false, |_| Ok(()))?;
+    fs::write(root.join("b.rs"), "intervening edit")?;
+    let error = ApprovedPublication::inspect(root, &edit, &durable, &|| true)?
+        .finish(&|| true, |_| Ok(()), |_| Ok(()))
+        .expect_err("conflicting completed text edit");
+    assert!(error.to_string().contains("failed b.rs:1:1"));
+    assert!(
+        error
+            .to_string()
+            .contains("applied move a.rs → module.rs\nskipped move old → new")
+    );
+    fs::write(root.join("b.rs"), &edit.files["b.rs"].after)?;
+    let error = ApprovedPublication::inspect(root, &edit, &durable, &|| true)?
+        .finish(&|| false, |_| Ok(()), |_| Ok(()))
+        .expect_err("cancelled during inventory verification");
+    assert!(
+        error
+            .to_string()
+            .contains("applied move a.rs → module.rs\nskipped move old → new")
+    );
     ApprovedPublication::inspect(root, &edit, &durable, &|| true)?.finish(
         &|| true,
         |p| {
@@ -72,6 +91,81 @@ fn recovers_a_file_move_before_its_checkpoint_then_moves_an_entire_directory() -
     assert!(ApprovedPublication::inspect(root, &edit, &durable, &|| true).is_err());
     assert_eq!(fs::read(root.join("a.rs"))?, b"new");
     assert!(!root.join("module.rs").exists());
+    Ok(())
+}
+
+#[test]
+fn interrupted_inspection_reports_checked_and_checkpointed_edits() -> io::Result<()> {
+    use std::cell::Cell;
+
+    let (dir, edit, project) = module_edit()?;
+    let root = dir.path();
+    let mut progress = Progress::default();
+    publish(
+        root,
+        &edit,
+        &|| true,
+        |p| {
+            progress = p.clone();
+            if p.move_identities.len() == 1 {
+                return Err(io::Error::other("stop after checkpointing first move"));
+            }
+            Ok(())
+        },
+        |inputs| inputs.verify(&project, "resolver", &|| true),
+    )
+    .expect_err("first move completed");
+
+    for allowed in [0, 1] {
+        let checked = Cell::new(0);
+        let error = ApprovedPublication::inspect(root, &edit, &progress, &|| {
+            checked.set(checked.get() + 1);
+            checked.get() <= allowed
+        })
+        .err()
+        .expect("interrupted inspection");
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        let message = error.to_string();
+        let first = if allowed == 0 {
+            "applied (checkpointed)"
+        } else {
+            "applied"
+        };
+        assert!(
+            message.contains(&format!(
+                "{first} a.rs:1:1\napplied (checkpointed) b.rs:1:1\napplied (checkpointed) c.rs:1:1"
+            )),
+            "{message}"
+        );
+        assert!(
+            message.contains("applied move a.rs → module.rs\nskipped move old → new"),
+            "{message}"
+        );
+    }
+
+    fs::write(root.join("new"), b"occupied")?;
+    let error = ApprovedPublication::inspect(root, &edit, &progress, &|| true)
+        .err()
+        .expect("blocked second move");
+    let message = error.to_string();
+    assert!(
+        message.contains("applied (checkpointed) a.rs:1:1"),
+        "{message}"
+    );
+    assert!(
+        message.contains("applied move a.rs → module.rs\nfailed move old → new"),
+        "{message}"
+    );
+    fs::rename(root.join("module.rs"), root.join("a.rs"))?;
+    let error = ApprovedPublication::inspect(root, &edit, &progress, &|| true)
+        .err()
+        .expect("completed move was undone");
+    assert!(
+        error
+            .to_string()
+            .contains("unconfirmed move a.rs → module.rs\nskipped move old → new"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -182,6 +276,74 @@ fn captures_restore_before_rechecking_authority_or_withdrawing() -> io::Result<(
                 |inputs| inputs.verify(&project, "resolver", &|| true),
             )?;
             assert!(root.join("module.rs").exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn restored_sources_are_flushed_before_clearing_an_interrupted_capture() -> io::Result<()> {
+    use std::cell::{Cell, RefCell};
+
+    for withdrawing in [false, true] {
+        let (dir, edit, project) = module_edit()?;
+        let root = dir.path();
+        let mut durable = Progress::default();
+        publish(
+            root,
+            &edit,
+            &|| true,
+            |p| {
+                durable = p.clone();
+                if p.capture.is_some() && !root.join("a.rs").exists() {
+                    return Err(io::Error::other("interrupted during capture"));
+                }
+                Ok(())
+            },
+            |inputs| inputs.verify(&project, "resolver", &|| true),
+        )
+        .expect_err("source in staging");
+
+        let saved = RefCell::new(durable.clone());
+        durable
+            .settle_capture(root, withdrawing, |p| {
+                if p.capture.is_none() {
+                    return Err(io::Error::other("interrupted after restoring source"));
+                }
+                saved.replace(p.clone());
+                Ok(())
+            })
+            .expect_err("original name restored before final checkpoint");
+        assert_eq!(fs::read(root.join("a.rs"))?, b"new");
+
+        let mut resumed = saved.into_inner();
+        for interrupt in [true, false] {
+            let flushed = RefCell::new(Vec::new());
+            let cleared = Cell::new(false);
+            let result = resumed.settle_capture_with_sync(
+                root,
+                withdrawing,
+                |p| {
+                    assert!(p.capture.is_none());
+                    assert_eq!(flushed.borrow().len(), 2);
+                    cleared.set(true);
+                    Ok(())
+                },
+                |directory| {
+                    let identity = Directory::open(directory, Path::new(""))?.file_id()?;
+                    flushed.borrow_mut().push(identity);
+                    if interrupt && flushed.borrow().len() == 2 {
+                        return Err(io::Error::other("directory flush failed"));
+                    }
+                    layout::sync_dir(directory)
+                },
+            );
+            assert_eq!(result.is_err(), interrupt);
+            assert_eq!(cleared.get(), !interrupt);
+            assert_eq!(resumed.capture.is_some(), interrupt);
+            let flushed = flushed.into_inner();
+            assert_eq!(flushed.len(), 2);
+            assert_ne!(flushed[0], flushed[1]);
         }
     }
     Ok(())

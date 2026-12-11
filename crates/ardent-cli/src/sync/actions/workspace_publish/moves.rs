@@ -256,9 +256,9 @@ impl State {
         root: &Path,
         edit: &PreparedWorkspaceEdit,
         progress: &Progress,
-    ) -> io::Result<Self> {
+    ) -> Result<Self, (Option<usize>, io::Error)> {
         if progress.capture.is_some() || progress.move_identities.len() > edit.moves.len() {
-            return Err(io::Error::other("invalid workspace move checkpoint"));
+            return Err((None, io::Error::other("invalid workspace move checkpoint")));
         }
         let mut state = Self {
             recorded: progress.move_identities.clone(),
@@ -269,9 +269,12 @@ impl State {
         if let Some(exchange) = &progress.exchanging
             && let Some((path, _)) = edit.files.iter().nth(progress.completed)
             && let Some(original) = edit.move_sources.get(path)
-            && let Some(movement) = edit.moves.iter().find(|m| &m.from == path)
+            && let Some((index, movement)) =
+                edit.moves.iter().enumerate().find(|(_, m)| &m.from == path)
         {
-            let actual = Endpoints::open(root, movement)?.pending()?;
+            let actual = Endpoints::open(root, movement)
+                .and_then(|endpoints| endpoints.pending())
+                .map_err(|error| (Some(index), error))?;
             if actual.parent == original.parent
                 && actual.entry == exchange.candidate
                 && exchange.original == original.entry
@@ -279,7 +282,9 @@ impl State {
                 state.exchanges.insert(path.clone(), exchange.candidate);
             }
         }
-        state.verify_endpoints(root, edit)?;
+        state
+            .verify_endpoints(root, edit)
+            .map_err(|(index, error)| (Some(index), error))?;
         Ok(state)
     }
 
@@ -299,17 +304,33 @@ impl State {
         Ok(identity)
     }
 
-    fn verify_endpoints(&self, root: &Path, edit: &PreparedWorkspaceEdit) -> io::Result<()> {
+    fn verify_endpoints(
+        &self,
+        root: &Path,
+        edit: &PreparedWorkspaceEdit,
+    ) -> Result<(), (usize, io::Error)> {
         for (index, movement) in edit.moves.iter().enumerate() {
-            let endpoints = Endpoints::open(root, movement)?;
-            if let Some(completed) = self.recorded.get(index) {
-                endpoints.published(completed)?;
-            } else if endpoints.pending()? != self.expected(edit, movement)? {
-                return Err(io::Error::other(format!(
-                    "move source {:?} or its parent was replaced",
-                    movement.from
-                )));
-            }
+            self.verify_endpoint(root, edit, index, movement)
+                .map_err(|error| (index, error))?;
+        }
+        Ok(())
+    }
+
+    fn verify_endpoint(
+        &self,
+        root: &Path,
+        edit: &PreparedWorkspaceEdit,
+        index: usize,
+        movement: &ReviewedMove,
+    ) -> io::Result<()> {
+        let endpoints = Endpoints::open(root, movement)?;
+        if let Some(completed) = self.recorded.get(index) {
+            endpoints.published(completed)?;
+        } else if endpoints.pending()? != self.expected(edit, movement)? {
+            return Err(io::Error::other(format!(
+                "move source {:?} or its parent was replaced",
+                movement.from
+            )));
         }
         Ok(())
     }
@@ -329,7 +350,8 @@ impl State {
                     .require_same_mount(&storage)?;
             }
         }
-        self.verify_endpoints(root, edit)?;
+        self.verify_endpoints(root, edit)
+            .map_err(|(_, error)| error)?;
         verify_inventory(root, edit, inputs, active)
     }
 
