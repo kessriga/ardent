@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use ardent_core::layout;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::structure::{self, Structure};
-use ardent_core::tags::{TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{ActionDeclaration, TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, Status, ViewFile};
 
 use super::tags::{assignment, duplicate, is_tag_file};
@@ -211,6 +211,19 @@ pub(in crate::sync) struct ActionTagLookup<'a> {
 }
 
 impl ActionTagLookup<'_> {
+    pub(in crate::sync) fn action_declarations(
+        &self,
+        node: &Node,
+        source: &[u8],
+        definitions: &TagDefinitions,
+    ) -> io::Result<Vec<ActionDeclaration>> {
+        // A stale assignment cannot grant an action or revoke an independent type grant.
+        let tags = self.assigned(node, source, definitions).unwrap_or_default();
+        definitions
+            .action_declarations(&node.type_tag, &tags)
+            .map_err(io::Error::other)
+    }
+
     pub(in crate::sync) fn assigned(
         &self,
         node: &Node,

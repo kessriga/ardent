@@ -13,7 +13,7 @@ use ardent_core::view::ViewFile;
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{
-    self, PreparedWorkspaceEdit, WorkspaceProvider, WorkspaceRevisions, WorkspaceSnapshot,
+    self, PreparedWorkspaceEdit, WorkspaceRegistration, WorkspaceRevisions, WorkspaceSnapshot,
 };
 use super::{
     PreparedEdit, Project, Selection, StagedSource, TagRevisions, action_revision,
@@ -23,7 +23,7 @@ use crate::sync::{self, views};
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceActions {
-    pub(crate) providers: Vec<Arc<dyn WorkspaceProvider>>,
+    pub(crate) registrations: Vec<WorkspaceRegistration>,
     preview: Arc<Mutex<Option<(String, WorkspaceRequest)>>>,
 }
 
@@ -65,32 +65,27 @@ impl Selection {
         let Some(node) = self.index.map(|index| &self.outline.nodes[index]) else {
             return Ok(Vec::new());
         };
-        if self.workspace.providers.is_empty() {
+        if self.workspace.registrations.is_empty() {
             return Ok(Vec::new());
         }
-        let assigned = self.tags.lookup(&self.file, self.tag_outline()).assigned(
-            node,
-            &self.bytes,
-            &self.definitions,
-        )?;
         let declarations = self
-            .definitions
-            .action_declarations(&node.type_tag, &assigned)
-            .map_err(io::Error::other)?;
+            .tags
+            .lookup(&self.file, self.tag_outline())
+            .action_declarations(node, &self.bytes, &self.definitions)?;
         let mut offers = Vec::new();
-        for provider in &self.workspace.providers {
+        for action in &self.workspace.registrations {
             let Some(grant) = declarations
                 .iter()
-                .find(|grant| grant.verb == ActionVerb::Workspace && grant.target == provider.id())
+                .find(|grant| grant.verb == ActionVerb::Workspace && grant.target == action.id)
             else {
                 continue;
             };
-            let enabled = provider.supports(node)
+            let enabled = action.provider.supports(node)
                 && self
                     .disabled_actions
                     .get(&node.path)
-                    .is_none_or(|keys| !keys.contains(provider.id()));
-            let id = ActionId::try_from(provider.id().to_owned()).map_err(io::Error::other)?;
+                    .is_none_or(|keys| !keys.contains(&action.id));
+            let id = ActionId::try_from(action.id.clone()).map_err(io::Error::other)?;
             if !matches!(id, ActionId::Workspace(_)) {
                 return Err(io::Error::other(format!("Reserved plugin action ID {id}")));
             }
@@ -98,18 +93,22 @@ impl Selection {
                 id,
                 node_path: node.path.clone(),
                 granted_by: grant.granted_by.clone(),
-                arguments: provider.parameters(),
-                result: provider.result().into(),
+                arguments: action.provider.parameters(),
+                result: action.provider.result().into(),
                 enabled,
             });
         }
         Ok(offers)
     }
 
-    fn provider(&self, id: &str) -> io::Result<&dyn WorkspaceProvider> {
-        let mut matching = self.workspace.providers.iter().filter(|p| p.id() == id);
+    fn registration(&self, id: &str) -> io::Result<&WorkspaceRegistration> {
+        let mut matching = self
+            .workspace
+            .registrations
+            .iter()
+            .filter(|action| action.id == id);
         match (matching.next(), matching.next()) {
-            (Some(provider), None) => Ok(provider.as_ref()),
+            (Some(action), None) => Ok(action),
             _ => Err(io::Error::other(format!("No unique provider for {id}"))),
         }
     }
@@ -129,8 +128,8 @@ impl Selection {
             .into_iter()
             .find(|o| o.id.as_str() == id && o.enabled)
             .ok_or_else(|| io::Error::other("Workspace action unavailable"))?;
-        let provider = self.provider(id)?;
-        let resolver = provider.resolver_revision()?;
+        let action = self.registration(id)?;
+        let resolver = action.resolver.revision()?;
         let mut snapshot = WorkspaceSnapshot::capture(project, &resolver, active)?;
         let base = snapshot.revisions();
         // Selection may already contain an earlier step's projected target.
@@ -138,7 +137,9 @@ impl Selection {
             snapshot.project(file, stage.bytes.clone())?;
         }
         snapshot.project(&self.file, self.bytes.clone())?;
-        if !provider.supports_projection() && snapshot.files() != &base.files {
+        if snapshot.files() != &base.files
+            && (!action.resolver.supports_projection() || !action.provider.supports_projection())
+        {
             return Err(io::Error::other(format!(
                 "{id} cannot resolve references on the projected workspace."
             )));
@@ -147,11 +148,7 @@ impl Selection {
             .index
             .and_then(|index| self.outline.nodes.get(index))
             .ok_or_else(|| io::Error::other("Workspace action needs an outline target"))?;
-        let answer = provider.prepare(&snapshot, node, &values, active)?;
-        if provider.resolver_revision()? != resolver {
-            return Err(stale());
-        }
-        let mut edit = snapshot.validate(answer, active)?;
+        let mut edit = snapshot.prepare(action, node, &values, active)?;
         let changed = edit
             .files
             .get(&self.file)
@@ -201,8 +198,8 @@ impl Selection {
         if !offers.contains(&request.offer) {
             return Err(stale());
         }
-        let provider = self.provider(&request.id)?;
-        let current = WorkspaceSnapshot::capture(project, &provider.resolver_revision()?, active)?;
+        let action = self.registration(&request.id)?;
+        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
         workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;
         let changed = request.edit.files.get(&self.file).ok_or_else(stale)?;
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
@@ -325,7 +322,7 @@ impl WorkspaceRequest {
         }
         inputs.verify(
             project,
-            &current.provider(&self.id)?.resolver_revision()?,
+            &current.registration(&self.id)?.resolver.revision()?,
             active,
         )
     }
@@ -360,14 +357,14 @@ impl WorkspaceReview {
         {
             return Err(stale());
         }
-        let provider = selection.provider(&request.id)?;
+        let action = selection.registration(&request.id)?;
         if !selection.workspace_offers()?.contains(&request.offer) {
             return Err(io::Error::other(format!(
                 "The reviewed {} grant on {} changed. Preview the action again.",
                 request.id, request.target
             )));
         }
-        let current = WorkspaceSnapshot::capture(project, &provider.resolver_revision()?, active)?;
+        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
         workspace_publish::verify_revisions(&self.base, &current.revisions())
     }
 }

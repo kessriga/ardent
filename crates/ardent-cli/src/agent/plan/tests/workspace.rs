@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::agent::action_signatures;
-use crate::sync::actions::workspace::tests::RenameProvider;
+use crate::sync::actions::workspace::SourceReplacement;
+use crate::sync::actions::workspace::tests::{RenameProvider, rename_registration};
 
 const SOURCE: &[u8] = b"impl Engine { fn reset(&self) {} }\n";
 const CALLER: &str = "Engine::reset(); Timer::reset();\n";
@@ -19,7 +20,10 @@ fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
         "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, rust.rename]]}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n",
     )?;
     let provider = Arc::new(RenameProvider::default());
-    project.workspace.providers.push(provider.clone());
+    project
+        .workspace
+        .registrations
+        .push(rename_registration(provider.clone()));
     fs::write(dir.path().join("caller.txt"), CALLER)?;
     Ok((dir, project, provider))
 }
@@ -62,7 +66,10 @@ fn interrupted_project(
     drop(project);
     let mut restarted = Project::new(dir.path());
     let provider = Arc::new(RenameProvider::default());
-    restarted.workspace.providers.push(provider.clone());
+    restarted
+        .workspace
+        .registrations
+        .push(rename_registration(provider.clone()));
     Ok((dir, restarted, provider))
 }
 
@@ -259,6 +266,51 @@ fn owner_can_revoke_approval_after_the_local_record_is_lost() -> io::Result<()> 
 }
 
 #[test]
+fn stale_tag_assignment_preserves_independent_actions() -> io::Result<()> {
+    let (dir, project, _) = project()?;
+    let root = dir.path().join(".ardent");
+    let config = "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, rust.rename]]}\n";
+    fs::write(root.join("config.yaml"), config)?;
+    let baseline = project.agent_action_choices(TARGET, &|| true)?.0;
+    assert!(!baseline.set_property.is_empty());
+    assert!(baseline.workspace.is_empty());
+
+    let (outline, _) = project.agent_outline("a.rs", SOURCE, &|| true)?;
+    let method = outline
+        .nodes
+        .iter()
+        .find(|node| node.path == TARGET)
+        .expect("fixture method");
+    let tags = root.join("views/a.rs");
+    fs::create_dir_all(&tags)?;
+    let write_assignment = |fingerprint: &str| {
+        fs::write(
+            tags.join("@tags.yaml"),
+            format!(
+                "schema: 1\nentries:\n  - anchor: {{path: '{TARGET}', fingerprint: '{fingerprint}', status: confirmed}}\n    fields: {{tags: [renamable]}}\n"
+            ),
+        )
+    };
+    write_assignment(&method.fingerprint)?;
+    assert!(project.agent_action_choices(TARGET, &|| true)?.0.workspace[0].enabled);
+
+    write_assignment("0000000000000000")?;
+    let available = project.agent_action_choices(TARGET, &|| true)?.0;
+    assert_eq!(
+        serde_json::to_value(available.set_property)?,
+        serde_json::to_value(baseline.set_property)?
+    );
+    assert!(available.workspace.is_empty());
+
+    fs::write(
+        root.join("config.yaml"),
+        format!("{config}tag-extensions:\n  rust.fn: {{tags: [renamable]}}\n"),
+    )?;
+    assert!(project.agent_action_choices(TARGET, &|| true)?.0.workspace[0].enabled);
+    Ok(())
+}
+
+#[test]
 fn closing_the_outline_review_interrupts_its_project_lock_wait() -> io::Result<()> {
     use std::cell::Cell;
     use std::sync::mpsc;
@@ -291,6 +343,40 @@ fn closing_the_outline_review_interrupts_its_project_lock_wait() -> io::Result<(
     assert!(polled.get());
     assert_eq!(provider.calls(), 0);
     assert_eq!(fs::read(dir.path().join("caller.txt"))?, CALLER.as_bytes());
+    Ok(())
+}
+
+#[test]
+fn the_registered_resolver_rejects_an_unrelated_edit_from_the_provider() -> io::Result<()> {
+    let (dir, mut project, _) = project()?;
+    let caller = "Engine::reset(); OtherEngine::reset();";
+    fs::write(dir.path().join("caller.txt"), caller)?;
+    let unrelated = caller.rfind("reset").expect("OtherEngine call");
+    let provider = Arc::new(RenameProvider::with_extra(SourceReplacement {
+        file: "caller.txt".into(),
+        range: unrelated..unrelated + "reset".len(),
+        old: "reset".into(),
+        new: "restart".into(),
+    }));
+    project.workspace.registrations = vec![rename_registration(provider.clone())];
+    let revision = project.agent_outline("a.rs", SOURCE, &|| true)?.1;
+    let err = project
+        .preview(
+            TARGET,
+            &revision,
+            &rename_request(&["restart".into()]),
+            &|| true,
+        )
+        .expect_err("the other method is outside the grant");
+    assert!(
+        err.to_string().contains("outside the action grant"),
+        "{err}"
+    );
+    assert!(err.to_string().contains("caller.txt"), "{err}");
+    assert_eq!(provider.calls(), 1);
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, caller);
+    assert!(!dir.path().join(RECEIPT).exists());
     Ok(())
 }
 
@@ -522,7 +608,8 @@ fn withdrawing_a_later_rename_rejects_the_plan_before_its_first_write() -> io::R
 #[test]
 fn a_disk_only_provider_cannot_approve_a_projected_rename() -> io::Result<()> {
     let (dir, mut project, _) = project()?;
-    project.workspace.providers = vec![Arc::new(RenameProvider::disk_only())];
+    project.workspace.registrations =
+        vec![rename_registration(Arc::new(RenameProvider::disk_only()))];
     let caller = dir.path().join("b.rs");
     fs::write(&caller, "fn caller() {}\n")?;
     let err = caller_plan()?

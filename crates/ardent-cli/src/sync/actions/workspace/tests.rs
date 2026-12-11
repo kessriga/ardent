@@ -6,7 +6,18 @@ use ardent_core::tags::ValueType;
 
 use super::*;
 
+struct RenameResolver;
+
+pub(crate) fn rename_registration(provider: Arc<RenameProvider>) -> WorkspaceRegistration {
+    WorkspaceRegistration {
+        id: "rust.rename".into(),
+        resolver: Arc::new(RenameResolver),
+        provider,
+    }
+}
+
 pub(crate) struct RenameProvider {
+    extra: Option<SourceReplacement>,
     calls: AtomicUsize,
     withdrawn: AtomicBool,
     projected: bool,
@@ -18,11 +29,19 @@ impl Default for RenameProvider {
             calls: AtomicUsize::new(0),
             withdrawn: AtomicBool::new(false),
             projected: true,
+            extra: None,
         }
     }
 }
 
 impl RenameProvider {
+    pub(crate) fn with_extra(extra: SourceReplacement) -> Self {
+        Self {
+            extra: Some(extra),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn disk_only() -> Self {
         Self {
             projected: false,
@@ -40,10 +59,6 @@ impl RenameProvider {
 }
 
 impl WorkspaceProvider for RenameProvider {
-    fn id(&self) -> &str {
-        "rust.rename"
-    }
-
     fn parameters(&self) -> Vec<ActionParameter> {
         vec![ActionParameter {
             name: "new-name".into(),
@@ -65,22 +80,49 @@ impl WorkspaceProvider for RenameProvider {
             && node.path.ends_with("#impl Engine/fn reset")
     }
 
-    fn resolver_revision(&self) -> io::Result<String> {
-        Ok("fixture-1".into())
-    }
-
     fn supports_projection(&self) -> bool {
         self.projected
     }
 
     fn prepare(
         &self,
+        _snapshot: &WorkspaceSnapshot,
+        node: &Node,
+        arguments: &[FieldValue],
+        scope: &[SourceReplacement],
+        _active: &dyn Fn() -> bool,
+    ) -> io::Result<ProviderEdit> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let [FieldValue::Text(name)] = arguments else {
+            return Err(io::Error::other("expected a string new-name"));
+        };
+        let parent =
+            outline::parent_path(&node.path).ok_or_else(|| io::Error::other("missing impl"))?;
+        let mut replacements = scope.to_vec();
+        replacements.extend(self.extra.clone());
+        Ok(ProviderEdit {
+            result_path: format!("{parent}/fn {name}"),
+            replacements,
+        })
+    }
+}
+
+impl WorkspaceResolver for RenameResolver {
+    fn revision(&self) -> io::Result<String> {
+        Ok("fixture-1".into())
+    }
+
+    fn supports_projection(&self) -> bool {
+        true
+    }
+
+    fn resolve_write_scope(
+        &self,
         snapshot: &WorkspaceSnapshot,
         node: &Node,
         arguments: &[FieldValue],
         active: &dyn Fn() -> bool,
-    ) -> io::Result<ProviderEdit> {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+    ) -> io::Result<Vec<SourceReplacement>> {
         let [FieldValue::Text(name)] = arguments else {
             return Err(io::Error::other("expected a string new-name"));
         };
@@ -113,21 +155,19 @@ impl WorkspaceProvider for RenameProvider {
             let bytes = snapshot.source(path)?;
             if let Ok(text) = std::str::from_utf8(&bytes) {
                 for (offset, _) in text.match_indices("Engine::reset(") {
-                    replacements.push(change(path, offset + "Engine::".len()));
+                    let preceding = text[..offset].chars().next_back();
+                    if !preceding.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | ':')) {
+                        replacements.push(change(path, offset + "Engine::".len()));
+                    }
                 }
             }
         }
-        let parent =
-            outline::parent_path(&node.path).ok_or_else(|| io::Error::other("missing impl"))?;
-        Ok(ProviderEdit {
-            result_path: format!("{parent}/fn {name}"),
-            replacements,
-        })
+        Ok(replacements)
     }
 }
 
 const SOURCE: &str = "impl Engine { fn reset(&self) {} }";
-const CALLER: &str = "Engine::reset(); Timer::reset();";
+const CALLER: &str = "Engine::reset(); Timer::reset(); OtherEngine::reset();";
 const TARGET: &str = "engine.rs#impl Engine/fn reset";
 
 fn declaration() -> Node {
@@ -160,19 +200,17 @@ fn fixture() -> io::Result<(tempfile::TempDir, Project)> {
 #[test]
 fn rename_projects_only_resolved_calls_without_touching_disk() -> io::Result<()> {
     let (dir, project) = fixture()?;
-    let provider = RenameProvider::default();
+    let provider = Arc::new(RenameProvider::default());
+    let action = rename_registration(provider.clone());
     let mut snapshot =
-        WorkspaceSnapshot::capture(&project, &provider.resolver_revision()?, &|| true)?;
+        WorkspaceSnapshot::capture(&project, &action.resolver.revision()?, &|| true)?;
     let args = [FieldValue::Text("restart".into())];
-    let prepared = snapshot.validate(
-        provider.prepare(&snapshot, &declaration(), &args, &|| true)?,
-        &|| true,
-    )?;
+    let prepared = snapshot.prepare(&action, &declaration(), &args, &|| true)?;
     assert_eq!(prepared.files.len(), 2);
     assert_eq!(prepared.result_path, "engine.rs#impl Engine/fn restart");
     assert_eq!(
         prepared.files["caller.txt"].after,
-        b"Engine::restart(); Timer::reset();"
+        b"Engine::restart(); Timer::reset(); OtherEngine::reset();"
     );
     assert_eq!(fs::read(dir.path().join("engine.rs"))?, SOURCE.as_bytes());
     assert_eq!(fs::read(dir.path().join("caller.txt"))?, CALLER.as_bytes());
@@ -181,12 +219,46 @@ fn rename_projects_only_resolved_calls_without_touching_disk() -> io::Result<()>
         "caller.txt",
         b"Engine::reset(); Engine::reset(); Timer::reset();".to_vec(),
     )?;
-    let projected = snapshot.validate(
-        provider.prepare(&snapshot, &declaration(), &args, &|| true)?,
-        &|| true,
-    )?;
+    let projected = snapshot.prepare(&action, &declaration(), &args, &|| true)?;
     assert_eq!(projected.replacements.len(), 3);
     assert_eq!(provider.calls(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_rename_must_match_every_independently_resolved_write() -> io::Result<()> {
+    let (_dir, project) = fixture()?;
+    let provider = Arc::new(RenameProvider::default());
+    let action = rename_registration(provider.clone());
+    let snapshot = WorkspaceSnapshot::capture(&project, &action.resolver.revision()?, &|| true)?;
+    let arguments = [FieldValue::Text("restart".into())];
+    let node = declaration();
+    let scope = action
+        .resolver
+        .resolve_write_scope(&snapshot, &node, &arguments, &|| true)?;
+    let proposed = || provider.prepare(&snapshot, &node, &arguments, &scope, &|| true);
+
+    let mut omitted = proposed()?;
+    omitted.replacements.retain(|r| r.file != "caller.txt");
+    let rejected = snapshot
+        .validate(omitted, &scope, &|| true)
+        .expect_err("missing reference");
+    assert!(rejected.to_string().contains("caller.txt"));
+
+    let mut conflicting = scope.clone();
+    let mut duplicate = conflicting[0].clone();
+    duplicate.new = "unrequested".into();
+    conflicting.insert(0, duplicate);
+    let rejected = snapshot
+        .validate(proposed()?, &conflicting, &|| true)
+        .expect_err("conflicting grant");
+    assert!(rejected.to_string().contains("Conflicting action grants"));
+
+    let mut changed = proposed()?;
+    for r in &mut changed.replacements {
+        r.new = "unrequested".into();
+    }
+    assert!(snapshot.validate(changed, &scope, &|| true).is_err());
     Ok(())
 }
 
@@ -196,16 +268,14 @@ fn large_binary_inputs_are_hashed_without_loading_them_as_source_text() -> io::R
     let binary = fs::File::create(dir.path().join("grammar.wasm"))?;
     binary.set_len(MAX_SOURCE_BYTES as u64 + 1)?;
     drop(binary);
-    let provider = RenameProvider::default();
-    let snapshot = WorkspaceSnapshot::capture(&project, &provider.resolver_revision()?, &|| true)?;
+    let provider = Arc::new(RenameProvider::default());
+    let action = rename_registration(provider.clone());
+    let snapshot = WorkspaceSnapshot::capture(&project, &action.resolver.revision()?, &|| true)?;
     assert!(snapshot.files().contains_key("grammar.wasm"));
-    let edit = snapshot.validate(
-        provider.prepare(
-            &snapshot,
-            &declaration(),
-            &[FieldValue::Text("restart".into())],
-            &|| true,
-        )?,
+    let edit = snapshot.prepare(
+        &action,
+        &declaration(),
+        &[FieldValue::Text("restart".into())],
         &|| true,
     )?;
     assert_eq!(edit.files.len(), 2);
@@ -262,7 +332,8 @@ fn rejects_an_entire_edit_for_ineligible_paths_and_invalid_ranges() -> io::Resul
             result_path: TARGET.into(),
             replacements: vec![replace("caller.txt", 0..6, "Engine"), extra],
         };
-        assert!(snapshot.validate(edit, &|| true).is_err());
+        let scope = edit.replacements.clone();
+        assert!(snapshot.validate(edit, &scope, &|| true).is_err());
     }
     Ok(())
 }

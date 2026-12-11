@@ -42,6 +42,9 @@ nested-project boundary. Protect Git metadata and `.ardent/` from plugin-supplie
 when opening files for publication. A structural edit retains its original, narrower grant. A rename also requires a
 grant on the selected declaration and a provider result tied to that declaration.
 
+For rename, the resolver identifies the declaration and its references on the supplied snapshot. The host checks the
+provider's proposed ranges and replacement text against that independently resolved set before presenting the edit.
+
 Let the host identify the snapshot used for resolution. Account for file contents, membership and other inputs such as
 configuration that could change the answer. A conservative first implementation can compare a manifest of relevant paths
 and content revisions plus a revision for resolver settings. Compare it again on approval, including added, removed and

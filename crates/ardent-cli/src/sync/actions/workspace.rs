@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
-use std::io::{self, Read};
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ardent_core::actions::{ActionParameter, ReviewedReplacement};
 use ardent_core::config;
@@ -15,22 +16,45 @@ use serde::{Deserialize, Serialize};
 use crate::sync::{Project, settings, source, source_insertion};
 use crate::{tracked, xdg};
 
-pub(crate) trait WorkspaceProvider: Send + Sync {
-    fn id(&self) -> &str;
-    fn parameters(&self) -> Vec<ActionParameter>;
-    fn result(&self) -> &str;
-    fn supports(&self, node: &Node) -> bool;
-    /// Opt in only when the resolver can read unpublished changes in the supplied snapshot.
+/// The host chooses the authority that resolves grants for each registered action ID.
+#[derive(Clone)]
+pub(crate) struct WorkspaceRegistration {
+    pub id: String,
+    pub resolver: Arc<dyn WorkspaceResolver>,
+    pub provider: Arc<dyn WorkspaceProvider>,
+}
+
+pub(crate) trait WorkspaceResolver: Send + Sync {
     fn supports_projection(&self) -> bool {
         false
     }
-    /// Identify resolver inputs that the host cannot observe in the project source snapshot.
-    fn resolver_revision(&self) -> io::Result<String>;
+    /// Identify resolution inputs outside the project source snapshot.
+    fn revision(&self) -> io::Result<String>;
+    /// Resolve the selected declaration's permitted writes independently of the proposed edit.
+    /// A rename adapter obtains declaration and reference locations from its resolver and binds
+    /// their new text to the requested name before asking for the rename edit.
+    fn resolve_write_scope(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        node: &Node,
+        arguments: &[FieldValue],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<SourceReplacement>>;
+}
+
+pub(crate) trait WorkspaceProvider: Send + Sync {
+    fn parameters(&self) -> Vec<ActionParameter>;
+    fn result(&self) -> &str;
+    fn supports(&self, node: &Node) -> bool;
+    fn supports_projection(&self) -> bool {
+        false
+    }
     fn prepare(
         &self,
         snapshot: &WorkspaceSnapshot,
         node: &Node,
         arguments: &[FieldValue],
+        scope: &[SourceReplacement],
         active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit>;
 }
@@ -40,6 +64,7 @@ pub(crate) struct ProviderEdit {
     pub replacements: Vec<SourceReplacement>,
 }
 
+#[derive(Clone)]
 pub(crate) struct SourceReplacement {
     pub file: String,
     pub range: Range<usize>,
@@ -88,7 +113,7 @@ impl WorkspaceSnapshot {
         let mut revisions = BTreeMap::new();
         for path in files.paths {
             let file = source_insertion::open_project_file(&project.root, Path::new(&path))?;
-            let revision = hash_source(&file, active)?;
+            let revision = source::content_revision(&file, active)?;
             revisions.insert(path, revision);
         }
         Ok(Self {
@@ -140,9 +165,31 @@ impl WorkspaceSnapshot {
         Ok(())
     }
 
-    pub(crate) fn validate(
+    pub(crate) fn prepare(
+        &self,
+        registration: &WorkspaceRegistration,
+        node: &Node,
+        arguments: &[FieldValue],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<PreparedWorkspaceEdit> {
+        let scope = registration
+            .resolver
+            .resolve_write_scope(self, node, arguments, active)?;
+        let answer = registration
+            .provider
+            .prepare(self, node, arguments, &scope, active)?;
+        if registration.resolver.revision()? != self.revisions.resolver {
+            return Err(io::Error::other(
+                "Resolution changed. Preview the action again.",
+            ));
+        }
+        self.validate(answer, &scope, active)
+    }
+
+    fn validate(
         &self,
         edit: ProviderEdit,
+        scope: &[SourceReplacement],
         active: &dyn Fn() -> bool,
     ) -> io::Result<PreparedWorkspaceEdit> {
         if edit.replacements.is_empty() {
@@ -152,9 +199,39 @@ impl WorkspaceSnapshot {
         if !self.files().contains_key(&result_file) {
             return Err(outside_scope(&result_file));
         }
+        let mut permitted = BTreeMap::new();
+        for r in scope {
+            let location = (r.file.as_str(), r.range.start, r.range.end);
+            let replacement = (&r.old, &r.new);
+            if permitted
+                .insert(location, replacement)
+                .is_some_and(|prior| prior != replacement)
+            {
+                return Err(io::Error::other(format!(
+                    "Conflicting action grants in {} at {:?}",
+                    r.file, r.range
+                )));
+            }
+        }
+        for replacement in &edit.replacements {
+            check_active(active)?;
+            let range = &replacement.range;
+            if permitted.remove(&(replacement.file.as_str(), range.start, range.end))
+                != Some((&replacement.old, &replacement.new))
+            {
+                return Err(io::Error::other(format!(
+                    "Replacement in {} at {range:?} is outside the action grant",
+                    replacement.file
+                )));
+            }
+        }
+        if let Some(((file, start, end), _)) = permitted.first_key_value() {
+            return Err(io::Error::other(format!(
+                "The proposed edit omits a resolved replacement in {file} at {start}..{end}"
+            )));
+        }
         let mut grouped = BTreeMap::<String, Vec<SourceReplacement>>::new();
         for replacement in edit.replacements {
-            check_active(active)?;
             grouped
                 .entry(replacement.file.clone())
                 .or_default()
@@ -221,26 +298,6 @@ pub(super) fn check_active(active: &dyn Fn() -> bool) -> io::Result<()> {
             "Review cancelled",
         ))
     }
-}
-
-fn hash_source(file: &std::fs::File, active: &dyn Fn() -> bool) -> io::Result<String> {
-    let mut buffer = [0; 32 * 1024];
-    let mut hash = blake3::Hasher::new();
-    let before = file.metadata()?;
-    let mut reader = file.take(before.len());
-    while reader.limit() != 0 {
-        check_active(active)?;
-        let count = reader.read(&mut buffer)?;
-        if count == 0 {
-            return Err(io::Error::other("Source changed during workspace capture"));
-        }
-        hash.update(&buffer[..count]);
-    }
-    let after = file.metadata()?;
-    if before.len() != after.len() || before.modified()? != after.modified()? {
-        return Err(io::Error::other("Source changed during workspace capture"));
-    }
-    Ok(hash.finalize().to_hex().to_string())
 }
 
 fn append(candidate: &mut Vec<u8>, bytes: &[u8]) -> io::Result<()> {

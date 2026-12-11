@@ -43,6 +43,18 @@ including files without an outline. An unauthorized replacement SHALL reject the
 - **WHEN** a provider supports the selected node but its resolved type and tags do not declare the workspace action
 - **THEN** neither caller offers that action, and a request naming its ID cannot prepare or publish it
 
+#### Scenario: An edit includes an unrelated caller
+
+- **WHEN** a provider proposes a replacement outside the declaration and references independently resolved for the
+  selected node, even if the old text matches
+- **THEN** the host rejects the entire edit before offering it for approval
+
+#### Scenario: A tag assignment is stale
+
+- **WHEN** a selected node has a stale tag assignment and a workspace provider is registered
+- **THEN** the node keeps actions granted independently by its type, subject to its instance restrictions
+- **AND** the stale assignment grants no workspace action
+
 ### Requirement: Inspect replacements from either caller
 
 The outline and hosted agent SHALL show the same prepared replacements before approval. Each replacement SHALL identify
