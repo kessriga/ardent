@@ -133,7 +133,9 @@ the project file. The `exclude: []` written by init explicitly clears the list.
 ### Rename a Rust symbol and its references
 
 With the Rust format enabled in your project and `rust-analyzer` on your `PATH`, semantic rename works without a User
-Settings entry. Ardent starts the server when a semantic action needs it.
+Settings entry. The interactive project browser starts the server in the background when it loads the Rust plugin, so
+indexing can run while you navigate. If Ardent opens a project inside a larger Cargo workspace, the first rename
+refreshes the index to include changes in sibling crates. Closing the browser stops its server.
 
 To turn it off, set `enabled: false` in **User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`):
 
@@ -150,9 +152,10 @@ Press `C` in the explorer or outline, expand `rust`, select Rename and press `p`
 declaration. The Commands outline works offline. Esc closes the inspector, and Esc in Commands returns to your previous
 selection.
 
-Select a named declaration and press `r`. The new-name prompt opens immediately. Enter submits the name for review and
-starts the language server if needed. Esc dismisses the prompt. Rename applies to named functions, modules, types,
-traits, fields, variants, constants, statics, macros, and named generic and function parameters.
+Select a named declaration and press `r`. The new-name prompt opens immediately. Enter submits the name for review. If
+the language server is still indexing, the preview waits for it. Esc dismisses the prompt. Rename applies to named
+functions, modules, types, traits, fields, variants, constants, statics, macros, and named generic and function
+parameters.
 
 To try it in the examples project, open `rust/gauge.rs`, select `fn observe` under `impl Observe for Gauge`, press `r`
 and enter `observe2`. Review the changes to the trait, its implementation and both test callers. The bundled examples

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 13:00'
+updated_date: '2026-12-11 13:19'
 labels: []
 milestone: m-4
 dependencies:
@@ -98,6 +98,10 @@ Open the rename prompt immediately, grant semantic rename to named Rust declarat
 Cargo targets, and verify observe2 from both project roots. Extend reviewed workspace edits to include LSP-proposed
 module file and directory moves. Validate the symbol and both paths, present moves alongside edits, and checkpoint their
 publication for recovery.
+
+Start configured language servers when the interactive project browser loads its format plugins. Reuse in-flight
+initialization for the first preview, stop retired servers, and verify startup, opt-out, noninteractive commands, and
+fresh approval checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -147,4 +151,11 @@ Final just check-fast passed on macOS, including all 21 browser tests and the li
 shorthand tests. A separate overlapping run timed out in three browser previews. The final gate ran alone and passed
 without changing the assertions. Strict OpenSpec validation passed all 17 items. The maintainer’s full just check and
 archive remain pending.
+
+The interactive project browser starts enabled language servers after verifying the format plugins and before scanning
+source files. A PTY test held initialization open through navigation and typing a rename, then confirmed that the same
+PID returned its first preview. Quitting during initialization reaped the server. User opt-out, live settings changes,
+and ordinary one-shot commands passed. A live rust-analyzer test verified that a sibling caller added after startup was
+detected before preview and again before publication. The final just check-fast passed on macOS, including all 23
+browser tests. Strict OpenSpec validation passed all 17 items; the maintainer’s full just check remains pending.
 <!-- SECTION:NOTES:END -->

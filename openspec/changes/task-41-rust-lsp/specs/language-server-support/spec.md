@@ -7,8 +7,22 @@ server.
 
 ### Requirement: Resolve language servers from trusted defaults and User Settings
 
-Ardent SHALL use the bundled Rust server on demand by default. Only User Settings may disable the server or select a
-different executable. The host SHALL own the connection, negotiate capabilities and preserve the scanner sandbox.
+The interactive project browser SHALL start the bundled Rust server in the background by default when it loads the
+verified Rust plugin. Only User Settings may disable the server or select a different executable. The host SHALL own the
+connection, negotiate capabilities and preserve the scanner sandbox.
+
+#### Scenario: Browse while the server starts
+
+- **WHEN** the project browser loads a verified format plugin with an enabled language server
+- **THEN** it starts initialization without waiting for a command
+- **AND** navigation and the rename prompt remain available while the server initializes
+- **AND** the first preview can use that connection when its inputs are current
+- **AND** leaving the browser stops its language servers, including any still initializing
+
+#### Scenario: Run a one-shot command
+
+- **WHEN** a caller runs an ordinary sync or a structural action in a project that enables Rust
+- **THEN** loading the format plugin for that operation does not start a background language server
 
 #### Scenario: Use a plugin without a bundled default
 

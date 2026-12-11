@@ -87,6 +87,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             Ok(document)
         },
         |open_path| {
+            if refresh.servers_ready() && open_path == Some(ardent_tui::COMMAND_CATALOG) {
+                return Ok(Some(BrowserUpdate::CommandCatalogReady));
+            }
             if open_path == Some(ardent_tui::TAG_CATALOG) {
                 if catalog_read.borrow_mut().poll() {
                     return Ok(Some(BrowserUpdate::TagCatalogReady));

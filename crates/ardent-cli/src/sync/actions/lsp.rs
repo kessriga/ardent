@@ -1,9 +1,12 @@
 //! Adapt one plugin command to the host's independently resolved write scope and reviewed edit.
+mod browser;
 mod executable;
 mod inputs;
 mod ranges;
 mod replies;
 mod scope;
+
+pub(crate) use browser::BrowserServers;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -11,7 +14,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::{thread, time::Duration};
 
 use ardent_core::actions::{ActionParameter, WorkspaceActionOffer};
@@ -41,6 +44,9 @@ pub(crate) struct Connections(Arc<Mutex<BTreeMap<String, Arc<Connection>>>>);
 
 struct Connection {
     executable: PathBuf,
+    package_revision: String,
+    warmup_started: AtomicBool,
+    warmup_error: OnceLock<String>,
     retired: Arc<AtomicBool>,
     documents: Mutex<Option<Documents>>,
 }
@@ -48,17 +54,23 @@ struct Connection {
 impl Connections {
     /// Retire the connection without waiting for a handshake or a request that uses it.
     pub(crate) fn reconcile(&self, root: &Path, config: Option<&config::Config>) {
+        self.retain(|name, connection| {
+            config.is_some_and(|settings| {
+                selected_executable(settings.language_servers.get(name), name, root)
+                    .is_ok_and(|path| path == connection.executable)
+            })
+        });
+    }
+
+    fn retain(&self, keep: impl Fn(&str, &Connection) -> bool) {
         let retired = self.0.lock().map(|mut connections| {
             connections
                 .extract_if(.., |name, connection| {
-                    let enabled = config.is_some_and(|settings| {
-                        selected_executable(settings.language_servers.get(name), name, root)
-                            .is_ok_and(|path| path == connection.executable)
-                    });
-                    if !enabled {
-                        connection.retired.store(true, Ordering::Release);
+                    if keep(name, connection) {
+                        return false;
                     }
-                    !enabled
+                    connection.retired.store(true, Ordering::Release);
+                    true
                 })
                 .collect::<Vec<_>>()
         });
@@ -253,6 +265,7 @@ impl Documents {
 #[derive(Clone)]
 pub(crate) struct Server {
     package: String,
+    package_revision: String,
     settings_file: Option<PathBuf>,
     input_files: Vec<String>,
     connections: Connections,
@@ -280,6 +293,7 @@ impl Server {
         let configured = user_executable(path.as_deref(), &plugin.name, &root);
         Ok(Self {
             package: plugin.name.clone(),
+            package_revision: plugin.revision_hash.clone(),
             settings_file: path,
             input_files: [
                 plugin.default_files.as_slice(),
@@ -315,7 +329,8 @@ impl Server {
             !docs.session.is_running()
                 || revision.is_some_and(|expected| expected != docs.input_revision)
                 || matches!(query, Query::Verify)
-                || (matches!(query, Query::References) && docs.used_index)
+                || (matches!(query, Query::References)
+                    && (docs.used_index || self.has_enclosing_workspace()))
         }) {
             documents.take();
         }
@@ -335,6 +350,14 @@ impl Server {
         Ok(result)
     }
 
+    /// An enclosing workspace can index sibling crates outside the project's revision and watcher.
+    fn has_enclosing_workspace(&self) -> bool {
+        self.language == "rust"
+            && self.root.ancestors().skip(1).any(|dir| {
+                dir.join("Cargo.toml").is_file() || dir.join("rust-project.json").is_file()
+            })
+    }
+
     fn connection(&self) -> io::Result<Arc<Connection>> {
         let mut connections = self
             .connections
@@ -343,10 +366,10 @@ impl Server {
             .map_err(|_| error("Language server registry unavailable"))?;
         // A selection may outlive the User Settings under which the command was discovered.
         let current = user_executable(self.settings_file.as_deref(), &self.package, &self.root);
-        if connections
-            .get(&self.package)
-            .is_some_and(|connection| current.as_ref().ok() != Some(&connection.executable))
-            && let Some(connection) = connections.remove(&self.package)
+        if connections.get(&self.package).is_some_and(|connection| {
+            current.as_ref().ok() != Some(&connection.executable)
+                || self.package_revision != connection.package_revision
+        }) && let Some(connection) = connections.remove(&self.package)
         {
             connection.retired.store(true, Ordering::Release);
         }
@@ -360,6 +383,9 @@ impl Server {
             .or_insert_with(|| {
                 Arc::new(Connection {
                     executable: self.executable.clone(),
+                    package_revision: self.package_revision.clone(),
+                    warmup_started: AtomicBool::default(),
+                    warmup_error: OnceLock::new(),
                     retired: Arc::default(),
                     documents: Mutex::default(),
                 })
@@ -379,6 +405,13 @@ impl Server {
                 Inputs::new(&self.root, &self.input_files)?.revision(&BTreeMap::new(), active)?
             }
         };
+        if user_executable(self.settings_file.as_deref(), &self.package, &self.root)?
+            != self.executable
+        {
+            return Err(error(
+                "Language server changed in User Settings. Refresh the selection.",
+            ));
+        }
         Ok(Documents {
             session: Session::start(&self.executable, &self.root, active, retired)?,
             open: BTreeMap::new(),
@@ -593,9 +626,15 @@ pub(crate) fn unavailable(project: &Project, plugin: &FormatPlugin) -> Option<St
                 .documents
                 .try_lock()
                 .map_err(|_| error("Language server is busy"))?;
-            let docs = documents
-                .as_mut()
-                .ok_or_else(|| error("Language server has not connected"))?;
+            let docs = documents.as_mut().ok_or_else(|| {
+                error(
+                    connection
+                        .warmup_error
+                        .get()
+                        .map(String::as_str)
+                        .unwrap_or("Language server has not connected"),
+                )
+            })?;
             if !docs.session.is_running() {
                 return Err(error("Language server is offline"));
             }

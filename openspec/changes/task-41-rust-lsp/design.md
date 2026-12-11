@@ -34,12 +34,17 @@ identifier byte range from the guest. Keep the extension optional for packages w
 
 ### Keep the server process in the CLI
 
-Add a project-scoped LSP client in `ardent-cli`. Enable the bundled Rust server on demand when the User Settings file or
-its Rust entry is absent. An explicit `enabled: false` disables the server even when an executable override exists. Read
-both settings from the user configuration before merging ordinary project overrides. Resolve the Rust default from
-bundled package metadata. A project pin can describe the scanner and its commands but cannot redirect process launch.
-Resolve the executable independently of the project directory and launch it directly. Keep the server outside the
-scanner’s Wasmtime instance and leave scanning independent of startup, handshake failure and disconnects.
+Add a project-scoped LSP client in `ardent-cli`. Start the bundled Rust server in the background when the interactive
+project browser verifies the Rust plugin, including when User Settings omit its entry. An explicit `enabled: false`
+disables the server even when an executable override exists. Read both settings from the user configuration before
+merging ordinary project overrides. Resolve the Rust default from bundled package metadata. A project pin can describe
+the scanner and its commands but cannot redirect process launch. Resolve the executable independently of the project
+directory and launch it directly. Keep the server outside the scanner’s Wasmtime instance and leave scanning independent
+of startup, handshake failure and disconnects. The first preview shares the startup connection when its inputs are
+current. A Rust project nested in a larger Cargo workspace refreshes its index before the first reference search because
+its watcher cannot see edits in sibling crates. Approval still checks references using a fresh index. Retire a server
+when its plugin or executable changes or the user disables it. Reap startup workers and their processes when the browser
+closes. Ordinary one-shot commands skip background startup.
 
 On initialization, negotiate rename, optional prepare-rename, code actions and document position encoding. Track
 document versions against the source bytes used for each request. Convert the guest’s identifier byte range to a

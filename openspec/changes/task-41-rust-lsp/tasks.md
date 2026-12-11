@@ -50,6 +50,8 @@ contracts when they land. Run `just check-fast` after code or input changes duri
       with a live server and check record shorthand edits through review and publication.
 - [x] 4.5 Verify LSP file and directory moves, destination and content checks, shared preview, publication and recovery
       after an interrupted module rename.
+- [x] 4.6 Start enabled servers in the interactive project browser when it loads verified plugins. Exercise startup,
+      opt-out, shutdown, sharing with the first preview, and ordinary one-shot commands.
 
 ## 5. Final verification
 

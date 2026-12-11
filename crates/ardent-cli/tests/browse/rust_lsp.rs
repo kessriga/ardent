@@ -86,6 +86,14 @@ fn rust_lsp_inspect_offline_commands() -> io::Result<()> {
     Ok(())
 }
 
+fn install_fixture(server: &Path) -> io::Result<()> {
+    fs::write(
+        server,
+        include_bytes!("../common/stalled_language_server.py"),
+    )?;
+    fs::set_permissions(server, fs::Permissions::from_mode(0o700))
+}
+
 fn preview_rename(session: &mut Session, caller_location: &str) -> io::Result<()> {
     session.keys(b"r")?;
     session.wait_for("new-name:")?;
@@ -114,7 +122,7 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
     let manifest_server = user.path().join("manifest-server");
     let project_server = user.path().join("project-server");
     // All three are executable and outside the project. Only the settings scope differs.
-    for server in [&manifest_server, &project_server, &user_server] {
+    for server in [&manifest_server, &project_server] {
         fs::write(
             server,
             "#!/bin/sh\n: > \"$0.started\"\nread -r header\nread -r separator\ndd bs=1 count=1 of=/dev/null 2>/dev/null\nexit 1\n",
@@ -122,6 +130,8 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
         fs::set_permissions(server, fs::Permissions::from_mode(0o700))?;
     }
 
+    install_fixture(&user_server)?;
+    fs::write(user_server.with_extension("stall"), "preview")?;
     let package = root.join(".ardent/plugins/rust/plugin.yaml");
     let manifest = fs::read_to_string(&package)?;
     let changed = manifest.replace("rust-analyzer", &manifest_server.to_string_lossy());
@@ -145,22 +155,33 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
     )?;
 
     let mut session = session(root, user.path())?;
+    session.wait_until("begin initialization before a browser command", |_| {
+        fs::read_to_string(user_server.with_extension("pid")).is_ok_and(|s| !s.is_empty())
+    })?;
+    let startup_pid = fs::read_to_string(user_server.with_extension("pid"))?;
     session.open_selected_file()?;
-    session.keys(b"jljr")?;
-    session.wait_for("new-name:")?;
-    assert!(!user_server.with_extension("started").exists());
-    session.keys(b"restart\r")?;
-    session.wait_for("Language server closed its output")?;
-    session.keys(b"q")?;
-    session.wait_screen(&["fn reset"], &["Actions:"])?;
-    session.keys(b"p")?;
+    session.keys(b"jljp")?;
     session.wait_for("fn reset properties")?;
     session.keys(b"q")?;
     session.wait_screen(&["fn reset"], &["fn reset properties"])?;
+    session.keys(b"r")?;
+    session.wait_for("new-name:")?;
+    session.keys(b"restart")?;
+    session.wait_screen(&["new-name:", "restart"], &[])?;
+    fs::write(user_server.with_extension("release"), "")?;
+    session.keys(b"\r")?;
+    session.wait_for("Apply reviewed edit?")?;
+    session.keys(b"l")?;
+    session.wait_screen(&["old: \"reset\"", "new: \"restart\""], &[])?;
+    session.keys(b"n")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
-    assert!(user_server.with_extension("started").exists());
+    assert_eq!(
+        fs::read_to_string(user_server.with_extension("starts"))?.trim(),
+        startup_pid
+    );
     assert!(!project_server.with_extension("started").exists());
     assert!(!manifest_server.with_extension("started").exists());
     assert_eq!(fs::read_to_string(root.join("a.rs"))?, DECLARATIONS);
@@ -176,49 +197,85 @@ fn rust_lsp_disabling_stops_an_idle_server_while_browsing_commands() -> io::Resu
     let dir = project()?;
     let user = personal_rust_settings()?;
     let server = user.path().join("stalled-server");
-    fs::write(
-        &server,
-        include_bytes!("../common/stalled_language_server.py"),
-    )?;
-    fs::set_permissions(&server, fs::Permissions::from_mode(0o700))?;
+    install_fixture(&server)?;
     let settings = user.path().join("ardent/config.yaml");
+    let enabled = format!(
+        "schema: 1\nlanguage-servers:\n  rust: {{executable: '{}'}}\n",
+        server.display()
+    );
     fs::write(
         &settings,
-        format!(
-            "schema: 1\nlanguage-servers:\n  rust:\n    executable: {}\n",
-            server.display()
-        ),
+        enabled.replace("executable:", "enabled: false, executable:"),
     )?;
-
     let mut session = session(dir.path(), user.path())?;
-    session.open_selected_file()?;
-    session.keys(b"jljr")?;
-    session.wait_for("new-name:")?;
-    session.keys(b"\x1b")?;
-    session.wait_screen(&["fn reset"], &["Actions:"])?;
-    assert!(!server.with_extension("pid").exists());
-    session.keys(b"A")?;
-    session.wait_for("rust.rename")?;
-    session.wait_until("initialize the idle server", |_| {
+    session.keys(b"C")?;
+    session.wait_focused_pane("Commands")?;
+    session.keys(b"jl")?;
+    session.wait_screen(&["Rename", "disabled in User Settings"], &[])?;
+    assert!(!server.with_extension("starts").exists());
+    fs::write(&settings, enabled)?;
+    session.wait_until("start the newly enabled server without a command", |_| {
         fs::read_to_string(server.with_extension("pid")).is_ok_and(|s| !s.is_empty())
     })?;
     let raw = fs::read_to_string(server.with_extension("pid"))?;
     let pid = Pid::from_raw(raw.parse().map_err(io::Error::other)?)
         .ok_or_else(|| io::Error::other("invalid server PID"))?;
-    session.keys(b"\x1b")?;
-    session.wait_screen(&["fn reset"], &["Actions:"])?;
-    session.keys(b"C")?;
-    session.wait_focused_pane("Commands")?;
     process::test_kill_process(pid)?;
     fs::write(settings, DISABLED)?;
     session.wait_until("stop the disabled server without a new command", |_| {
         process::test_kill_process(pid) == Err(Errno::SRCH)
     })?;
     session.keys(b"\x1b")?;
-    session.wait_focused_pane("Outline")?;
+    session.wait_focused_pane("Explorer")?;
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn rust_lsp_quitting_reaps_a_server_stalled_in_initialize() -> io::Result<()> {
+    use rustix::io::Errno;
+    use rustix::process::{self, Pid};
+    use std::time::{Duration, Instant};
+
+    let dir = project()?;
+    let user = personal_rust_settings()?;
+    let server = user.path().join("stalled-server");
+    install_fixture(&server)?;
+    fs::write(server.with_extension("stall"), "initialize")?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        format!(
+            "schema: 1\nlanguage-servers: {{rust: {{executable: '{}'}}}}\n",
+            server.display()
+        ),
+    )?;
+    let mut session = session(dir.path(), user.path())?;
+    let pid_file = server.with_extension("pid");
+    session.wait_until("receive initialize before quitting", |_| {
+        fs::read_to_string(&pid_file).is_ok_and(|s| !s.is_empty())
+    })?;
+    let pid = Pid::from_raw(
+        fs::read_to_string(pid_file)?
+            .parse()
+            .map_err(io::Error::other)?,
+    )
+    .ok_or_else(|| io::Error::other("invalid server PID"))?;
+    process::test_kill_process(pid)?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(
+                "browser waited for the stalled handshake on exit",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    assert!(session.child.wait()?.success());
+    assert_eq!(process::test_kill_process(pid), Err(Errno::SRCH));
     Ok(())
 }
 
@@ -231,11 +288,7 @@ fn rust_lsp_disabling_interrupts_startup_and_running_requests() -> io::Result<()
         let dir = project()?;
         let user = personal_rust_settings()?;
         let server = user.path().join("stalled-server");
-        fs::write(
-            &server,
-            include_bytes!("../common/stalled_language_server.py"),
-        )?;
-        fs::set_permissions(&server, fs::Permissions::from_mode(0o700))?;
+        install_fixture(&server)?;
         fs::write(server.with_extension("stall"), stage)?;
         let settings = user.path().join("ardent/config.yaml");
         fs::write(
@@ -247,10 +300,11 @@ fn rust_lsp_disabling_interrupts_startup_and_running_requests() -> io::Result<()
         )?;
         let mut session = session(dir.path(), user.path())?;
         session.open_selected_file()?;
-        session.keys(b"jljr")?;
-        session.wait_for("new-name:")?;
-        assert!(!server.with_extension("pid").exists());
-        session.keys(b"restart\r")?;
+        if stage == "textDocument/references" {
+            session.keys(b"jljr")?;
+            session.wait_for("new-name:")?;
+            session.keys(b"restart\r")?;
+        }
         let pid_file = server.with_extension("pid");
         session.wait_until("receive the stalled request", |_| {
             fs::read_to_string(&pid_file).is_ok_and(|s| !s.is_empty())
@@ -262,13 +316,58 @@ fn rust_lsp_disabling_interrupts_startup_and_running_requests() -> io::Result<()
         session.wait_until("stop the busy server after opt-out", |_| {
             process::test_kill_process(pid) == Err(Errno::SRCH)
         })?;
-        session.wait_for("canceled")?;
-        session.keys(b"q")?;
-        session.wait_screen(&["fn reset"], &["Actions:"])?;
+        if stage == "textDocument/references" {
+            session.wait_for("canceled")?;
+            session.keys(b"q")?;
+            session.wait_screen(&["fn reset"], &["Actions:"])?;
+        }
         session.keys(b"q")?;
         session.wait_restored()?;
         assert!(session.child.wait()?.success());
         assert_eq!(fs::read_to_string(dir.path().join("a.rs"))?, DECLARATIONS);
+    }
+    Ok(())
+}
+
+#[test]
+fn rust_lsp_one_shot_sync_and_structural_preview_leave_the_server_idle() -> io::Result<()> {
+    let dir = project()?;
+    let user = personal_rust_settings()?;
+    let server = user.path().join("record-start");
+    install_fixture(&server)?;
+    fs::write(
+        user.path().join("ardent/config.yaml"),
+        format!(
+            "schema: 1\nlanguage-servers: {{rust: {{executable: '{}'}}}}\n",
+            server.display()
+        ),
+    )?;
+    for args in [
+        &["sync"][..],
+        &[
+            "action",
+            "preview",
+            "a.rs#impl Engine/fn reset",
+            "set-property",
+            "visibility",
+            "pub(crate)",
+        ],
+    ] {
+        let output = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .current_dir(dir.path())
+            .env("XDG_CONFIG_HOME", user.path())
+            .env("XDG_DATA_HOME", user.path().join("data"))
+            .args(args)
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !server.with_extension("starts").exists(),
+            "{args:?} started a server"
+        );
     }
     Ok(())
 }
@@ -497,7 +596,7 @@ fn rust_lsp_rechecks_excluded_callers_and_opens_only_the_selected_source() -> io
 }
 
 #[test]
-fn rust_lsp_rechecks_a_sibling_workspace_member_before_the_first_write() -> io::Result<()> {
+fn rust_lsp_rechecks_a_sibling_workspace_member_before_preview_and_approval() -> io::Result<()> {
     if !rust_analyzer_available() {
         return Ok(());
     }
@@ -520,12 +619,26 @@ fn rust_lsp_rechecks_a_sibling_workspace_member_before_the_first_write() -> io::
     fs::write(&outside, "")?;
     let user = personal_rust_settings()?;
     let mut session = session(&library, user.path())?;
-    session.open_selected_file()?;
-    session.keys(b"jljp")?;
-    session.wait_for("fn reset properties")?;
-    session.keys(b"q")?;
-    preview_rename(&mut session, "3:12")?;
+    session.keys(b"C")?;
+    session.wait_focused_pane("Commands")?;
+    session.keys(b"jl")?;
+    session.wait_screen(&["Rename"], &["Rename ("])?;
     let caller = "pub fn call(engine: ardent_rename_test::Engine) { engine.reset(); }\n";
+    fs::write(&outside, caller)?;
+    session.keys(b"\x1b")?;
+    session.wait_focused_pane("Explorer")?;
+    session.open_selected_file()?;
+    session.keys(b"jljr")?;
+    session.wait_for("new-name:")?;
+    session.keys(b"restart\r")?;
+    session.wait_for("outside the project write policy")?;
+    assert_eq!(fs::read_to_string(library.join("a.rs"))?, DECLARATIONS);
+    assert_eq!(fs::read_to_string(library.join("calls.rs"))?, CALLERS);
+    assert_eq!(fs::read_to_string(&outside)?, caller);
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
+    fs::write(&outside, "")?;
+    preview_rename(&mut session, "3:12")?;
     fs::write(&outside, caller)?;
     session.keys(b"y")?;
     session.wait_for("outside the project write policy")?;

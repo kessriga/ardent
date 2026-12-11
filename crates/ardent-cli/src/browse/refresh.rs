@@ -5,6 +5,7 @@ use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,7 @@ use ardent_format::{FormatPlugin, ViewPlugin};
 use ardent_tui::{FileList, FormatWarmup};
 
 use super::watch::{Batch, Changes};
-use crate::sync::{self, Run, source};
+use crate::sync::{self, Run, actions::lsp::BrowserServers, source};
 use crate::update;
 
 /// The source currently on screen, including a file whose scan failed.
@@ -132,6 +133,7 @@ pub(super) enum Event {
 }
 
 pub(super) struct Refresh {
+    servers: Arc<Mutex<Option<BrowserServers>>>,
     updates: Receiver<io::Result<Event>>,
     previews: mpsc::Sender<Option<Preview>>,
     displayed: Option<String>,
@@ -141,16 +143,34 @@ impl Refresh {
     pub(super) fn start(project: sync::Project) -> io::Result<Self> {
         let (sender, updates) = mpsc::sync_channel(1);
         let (previews, opened) = mpsc::channel();
+        let servers = Arc::new(Mutex::new(Some(BrowserServers::new(project.clone()))));
+        let background = servers.clone();
         thread::Builder::new().spawn(move || {
-            if let Err(error) = watch(&project, &sender, opened) {
+            let configure = |formats: &[FormatPlugin]| {
+                if let Some(servers) = background
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_mut()
+                {
+                    servers.update(formats);
+                }
+            };
+            if let Err(error) = watch(&project, &sender, opened, &configure) {
                 let _ = sender.send(Err(error));
             }
         })?;
         Ok(Self {
+            servers,
             updates,
             previews,
             displayed: None,
         })
+    }
+
+    pub(super) fn servers_ready(&self) -> bool {
+        self.servers
+            .try_lock()
+            .is_ok_and(|mut slot| slot.as_mut().is_some_and(BrowserServers::poll))
     }
 
     pub(super) fn ready(
@@ -177,10 +197,23 @@ impl Refresh {
     }
 }
 
+impl Drop for Refresh {
+    fn drop(&mut self) {
+        // The watcher may still be scanning. Take ownership so it cannot enqueue another startup after exit.
+        let servers = self
+            .servers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        drop(servers);
+    }
+}
+
 fn watch(
     project: &sync::Project,
     updates: &SyncSender<io::Result<Event>>,
     opened: Receiver<Option<Preview>>,
+    configure_servers: &dyn Fn(&[FormatPlugin]),
 ) -> io::Result<()> {
     let root = project.root.as_path();
     // Register before the first sync to catch edits that happen during the scan.
@@ -222,13 +255,19 @@ fn watch(
             continue;
         }
         let report = if startup {
-            sync::initial_browse(project, &|message| {
-                let _ = updates.send(Ok(Event::StartupStatus(message)));
+            sync::initial_browse(project, &|event| match event {
+                sync::StartupEvent::Status(message) => {
+                    let _ = updates.send(Ok(Event::StartupStatus(message)));
+                }
+                sync::StartupEvent::VerifiedFormats(formats) => configure_servers(formats),
             })
         } else {
             sync::run_at(project, Run::Browse { verify })
         }
         .map_err(|error| io::Error::other(error.to_string()))?;
+        if !startup {
+            configure_servers(&report.browse_formats);
+        }
         if let Some(open) = &preview
             && report
                 .files

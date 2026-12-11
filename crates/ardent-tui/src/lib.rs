@@ -97,6 +97,7 @@ pub enum BrowserUpdate {
     Theme(BrowserTheme),
     /// A background read of the project tag catalog can now be displayed.
     TagCatalogReady,
+    CommandCatalogReady,
 }
 
 impl FileList {
@@ -611,6 +612,16 @@ impl Browser {
             BrowserUpdate::Prepared { format, error } => self.format_prepared(&format, error, load),
             BrowserUpdate::Files(files) => self.refresh(files, load),
             BrowserUpdate::TagCatalogReady => return self.tag_catalog_ready(load),
+            BrowserUpdate::CommandCatalogReady => {
+                if self
+                    .opened
+                    .as_ref()
+                    .is_some_and(|f| f.path == COMMAND_CATALOG)
+                    && let Some(file) = self.opened.take()
+                {
+                    self.reload(file, None, load);
+                }
+            }
             BrowserUpdate::Theme(theme) => {
                 if self.theme.diagnostic != theme.diagnostic {
                     self.diagnostic_scroll = 0;

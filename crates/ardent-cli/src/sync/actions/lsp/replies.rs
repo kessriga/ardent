@@ -617,6 +617,7 @@ reply(request,[{"kind":"refactor.inline","title":"Inline"}])
             file: "lib.rs".into(),
             server: Ok(Server {
                 package: "rust".into(),
+                package_revision: "test".into(),
                 settings_file: Some(settings_file),
                 input_files: vec!["*.rs".into()],
                 connections: Connections::default(),
