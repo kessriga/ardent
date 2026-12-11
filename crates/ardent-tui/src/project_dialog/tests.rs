@@ -239,7 +239,7 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         };
         finish(&mut browser);
         press(&mut browser, Char('l'));
-        let (rows, paging) = snapshot(&browser, 110, 30);
+        let (rows, _) = snapshot(&browser, 110, 30);
         let text = rows.join("\n");
         for expected in [
             "calls",
@@ -251,6 +251,43 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         ] {
             assert!(text.contains(expected), "{text}");
         }
+        let navigate = |browser: &mut Browser, key: KeyCode| {
+            let paging = snapshot(browser, 110, 30).1;
+            browser.dialog_key(key.into(), &paging, &load);
+            snapshot(browser, 110, 30).0
+        };
+        for label in [
+            "result:",
+            "reason:",
+            "new-name:",
+            "Move ",
+            "file: calls",
+            "target: (no enclosing node)",
+            "range: 1:1",
+            "old:",
+            "new:",
+        ] {
+            let rows = navigate(&mut browser, Down);
+            assert!(
+                rows.iter().any(|r| r.contains('>') && r.contains(label)),
+                "cursor on {label}: {rows:?}"
+            );
+        }
+        let rows = navigate(&mut browser, Char('h'));
+        assert!(
+            rows.iter()
+                .any(|r| r.contains('>') && r.contains("▾ target:"))
+        );
+        let target_folded = navigate(&mut browser, Char('h')).join("\n");
+        assert!(target_folded.contains("▸ target:") && !target_folded.contains("range:"));
+        navigate(&mut browser, Char('h'));
+        let file_folded = navigate(&mut browser, Char('h')).join("\n");
+        assert!(
+            file_folded.contains("▸ file: calls")
+                && !file_folded.contains("target: (no enclosing node)")
+        );
+        assert!(file_folded.contains("Move \"before.rs\" → \"after.rs\""));
+        let paging = snapshot(&browser, 110, 30).1;
         assert_eq!(host.lock().expect("host").writes, 0);
         browser.dialog_key(Char(decision).into(), &paging, &load);
         finish(&mut browser);

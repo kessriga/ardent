@@ -2,32 +2,93 @@ use ardent_core::actions::{ReplacementContent, ReviewedMove, ReviewedReplacement
 
 use crate::project_dialog::review_text;
 
-pub(super) fn lines(replacements: &[ReviewedReplacement], moves: &[ReviewedMove]) -> Vec<String> {
+#[derive(Clone, Copy)]
+enum Kind {
+    Move,
+    File,
+    Target { file: usize },
+    Field { target: usize },
+}
+
+pub(super) struct Row {
+    kind: Kind,
+    pub(super) label: String,
+}
+
+impl Row {
+    pub(super) fn parent(&self) -> Option<usize> {
+        match self.kind {
+            Kind::Target { file } => Some(file),
+            Kind::Field { target } => Some(target),
+            Kind::File | Kind::Move => None,
+        }
+    }
+
+    pub(super) fn depth(&self) -> usize {
+        match self.kind {
+            Kind::File | Kind::Move => 0,
+            Kind::Target { .. } => 1,
+            Kind::Field { .. } => 2,
+        }
+    }
+
+    pub(super) fn is_group(&self) -> bool {
+        matches!(self.kind, Kind::File | Kind::Target { .. })
+    }
+
+    pub(super) fn plain_text(&self) -> String {
+        format!("{}{}", "  ".repeat(self.depth()), self.label)
+    }
+}
+
+pub(super) fn rows(replacements: &[ReviewedReplacement], moves: &[ReviewedMove]) -> Vec<Row> {
     let mut sorted: Vec<_> = replacements.iter().collect();
     sorted.sort_by_key(|r| (&r.file, &r.node, r.start));
-    let mut lines: Vec<_> = moves
+    let mut rows: Vec<_> = moves
         .iter()
-        .map(|m| format!("Move {:?} → {:?}", m.from, m.to))
+        .map(|m| Row {
+            kind: Kind::Move,
+            label: format!("Move {:?} → {:?}", m.from, m.to),
+        })
         .collect();
-    let mut previous_file = None;
-    let mut previous_node = None;
-    for edit in sorted {
-        if previous_file != Some(&edit.file) {
-            lines.push(review_text(&edit.file));
-            previous_file = Some(&edit.file);
-            previous_node = None;
-        }
-        if previous_node != edit.node.as_ref() {
-            if let Some(node) = &edit.node {
-                lines.push(format!("  {}", review_text(node)));
+    for file_edits in sorted.chunk_by(|a, b| a.file == b.file) {
+        let file = rows.len();
+        rows.push(Row {
+            kind: Kind::File,
+            label: format!("file: {}", review_text(&file_edits[0].file)),
+        });
+        for target_edits in file_edits.chunk_by(|a, b| a.node == b.node) {
+            let target = rows.len();
+            let name = target_edits[0]
+                .node
+                .as_deref()
+                .unwrap_or("(no enclosing node)");
+            rows.push(Row {
+                kind: Kind::Target { file },
+                label: format!("target: {}", review_text(name)),
+            });
+            for edit in target_edits {
+                for label in [
+                    format!("range: {}:{}", edit.line, edit.column),
+                    format!("old: {}", content(&edit.old)),
+                    format!("new: {}", content(&edit.new)),
+                ] {
+                    rows.push(Row {
+                        kind: Kind::Field { target },
+                        label,
+                    });
+                }
             }
-            previous_node = edit.node.as_ref();
         }
-        lines.push(format!("  {}:{}", edit.line, edit.column));
-        lines.push(format!("    old: {}", content(&edit.old)));
-        lines.push(format!("    new: {}", content(&edit.new)));
     }
-    lines
+    rows
+}
+
+pub(super) fn lines(replacements: &[ReviewedReplacement], moves: &[ReviewedMove]) -> Vec<String> {
+    rows(replacements, moves)
+        .iter()
+        .map(Row::plain_text)
+        .collect()
 }
 
 fn content(value: &ReplacementContent) -> String {
@@ -47,7 +108,7 @@ mod tests {
             .expect("changed bytes");
         let rows = lines(&[edit], &[]);
         assert_eq!(
-            &rows[2..],
+            &rows[3..],
             ["    old: bytes [ff, 80]", r#"    new: "bytes [ff, 80]""#]
         );
         Ok(())
@@ -67,20 +128,24 @@ mod tests {
             ReviewedReplacement::from_range("calls", None, b"a(); a();", 0..1, "b")?,
         ];
         let rows = lines(&edits, &[]);
-        assert_eq!(rows.iter().filter(|row| *row == "calls").count(), 1);
+        assert_eq!(rows.iter().filter(|row| *row == "file: calls").count(), 1);
         assert_eq!(
-            &rows[..7],
+            &rows[..8],
             [
-                "calls",
-                "  1:1",
+                "file: calls",
+                "  target: (no enclosing node)",
+                "    range: 1:1",
                 "    old: \"a\"",
                 "    new: \"b\"",
-                "  1:6",
+                "    range: 1:6",
                 "    old: \"a\"",
-                "    new: \"b\""
+                "    new: \"b\"",
             ]
         );
-        assert_eq!(&rows[7..10], ["main.rs", "  main.rs#fn a", "  1:4"]);
+        assert_eq!(
+            &rows[8..11],
+            ["file: main.rs", "  target: main.rs#fn a", "    range: 1:4"]
+        );
         Ok(())
     }
 }

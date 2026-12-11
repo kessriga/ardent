@@ -786,8 +786,9 @@ The bottom message bar reports errors, including errors from open dialogs. After
 node’s action list visible while Ardent checks which actions are available.
 
 Press `A` on a node to see its source actions. When a plugin offers a workspace action, select it, enter its arguments
-and press Enter to preview. Inspect the old and new text at each location before approving. Press Esc to dismiss the
-preview and keep the original files.
+and press Enter to preview. Press `l` to expand the step. Each file contains a target row for each enclosing node. Under
+each target, the range gives the starting line and column, followed by the old and new text. Use `j` and `k` to select
+rows, `h` to fold a file or target, and `l` to unfold it. Press Esc to dismiss the preview and keep the original files.
 
 After a refresh, the browser keeps the selected node if its node path still exists. It also keeps your place in the
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
@@ -964,9 +965,10 @@ For a sibling move, the agent plan names the selected subtree and the sibling it
 executes that exact placement. A later step can use the move result to edit the same node at its new path.
 
 When a plugin offers a workspace action, expand the step to inspect each replacement and each source and destination
-path. The review groups the old and new text by file and enclosing node. A file without an outline shows line and column
-locations. Later steps see the source that earlier steps would produce. For example, a rename preview includes a caller
-introduced by an earlier step. If a separate step edits a file that a module rename moves, review the steps separately.
+path. Use `j` and `k` to inspect each range and its old and new text. Fold a file or enclosing node with `h` and unfold
+it with `l`. A target labeled `(no enclosing node)` groups edits by location within that file. Later steps see the
+source that earlier steps would produce. For example, a rename preview includes a caller introduced by an earlier step.
+If a separate step edits a file that a module rename moves, review the steps separately.
 
 A semantic rename grant on a declaration covers its resolved callers in the project's source scope, including files
 without a format plugin. A replacement in an excluded file rejects the entire rename. Adding a caller while the preview

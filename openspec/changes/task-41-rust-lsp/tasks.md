@@ -52,6 +52,10 @@ contracts when they land. Run `just check-fast` after code or input changes duri
       after an interrupted module rename.
 - [x] 4.6 Start enabled servers in the interactive project browser when it loads verified plugins. Exercise startup,
       opt-out, shutdown, sharing with the first preview, and ordinary one-shot commands.
+- [x] 4.7 Make each file, target and replacement field navigable in the shared review. Verify independent folds,
+  repeated edits under one target and paging through a long field.
+- [x] 4.8 Measure rename preparation on the bundled gauge module in its enclosing workspace. Skip cache priming for
+  fresh reference checks and verify that edits in sibling crates still invalidate the preview.
 
 ## 5. Final verification
 

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 13:19'
+updated_date: '2026-12-11 13:41'
 labels: []
 milestone: m-4
 dependencies:
@@ -102,6 +102,10 @@ publication for recovery.
 Start configured language servers when the interactive project browser loads its format plugins. Reuse in-flight
 initialization for the first preview, stop retired servers, and verify startup, opt-out, noninteractive commands, and
 fresh approval checks.
+
+Time the rust/gauge.rs module rename from Enter to the approval prompt, remove measured redundant preparation while
+preserving fresh reference and write checks, and turn replacement groups into labeled, selectable, foldable review rows.
+Verify selection, folding, stale sibling references, and the same before/after timing scenario.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -158,4 +162,15 @@ PID returned its first preview. Quitting during initialization reaped the server
 and ordinary one-shot commands passed. A live rust-analyzer test verified that a sibling caller added after startup was
 detected before preview and again before publication. The final just check-fast passed on macOS, including all 23
 browser tests. Strict OpenSpec validation passed all 17 items; the maintainer’s full just check remains pending.
+
+Measured Enter to approval while renaming mod gauge to gauge1 in a copy of the bundled examples inside the full Cargo
+workspace. With the background server ready, the median of three terminal runs fell from 7.073 s to 3.545 s (candidate
+range 3.504–6.049 s). With immediate input, one run fell from 14.846 s to 4.546 s. Fresh rust-analyzer sessions compute
+queries on demand. The sibling-crate test still rejected a new external caller before preview and again before
+publication.
+
+All four candidate runs showed selectable file, target, range, old and new rows. Folding mod gauge hid 3:9 while mod
+tests still showed its replacement at 49:16. Canceling preserved the original source. The final just check-fast passed,
+including 23 browser tests. Strict OpenSpec validation passed all 17 items. The full just check remains pending for the
+maintainer.
 <!-- SECTION:NOTES:END -->

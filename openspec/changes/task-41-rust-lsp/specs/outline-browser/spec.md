@@ -32,6 +32,13 @@ reviewed edits through the shared action host. Canceling the prompt or preview S
 - **THEN** the reader sees the proposed declaration and caller edits before any source write
 - **AND** canceling the preview preserves every file
 
+#### Scenario: Inspect individual replacements
+
+- **WHEN** a reader expands a rename step in the outline or in an agent plan
+- **THEN** the review groups replacements by file and enclosing node, with selectable rows for the range's starting line
+  and column, old text and new text
+- **AND** the reader can fold each file or target independently, navigate the visible rows and approve the same edit
+
 #### Scenario: Rename is unavailable
 
 - **WHEN** the server lacks rename support or the selected method has no effective rename grant
