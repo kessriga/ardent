@@ -70,11 +70,7 @@ impl Server {
             .ok_or_else(|| {
                 io::Error::other("Codex app-server did not report managed requirements at startup")
             })?;
-        if super::managed_tools_or_provider(requirements) {
-            return Err(io::Error::other(
-                "Managed Codex tools or providers conflict with project-tool isolation",
-            ));
-        }
+        super::check_managed_requirements(requirements)?;
         let mut process = command()?
             .args(["--listen", "stdio://"])
             .stdin(Stdio::piped())

@@ -91,12 +91,7 @@ fn check_layers(server: &mut Server, tools: &impl Tools) -> io::Result<()> {
     let requirements = managed
         .get("requirements")
         .ok_or_else(|| io::Error::other("Codex did not report its managed requirements"))?;
-    if managed_tools_or_provider(requirements) {
-        return Err(io::Error::other(
-            "Managed Codex tools or providers conflict with project-tool isolation",
-        ));
-    }
-    Ok(())
+    check_managed_requirements(requirements)
 }
 
 fn check_tool_settings(config: &Value) -> io::Result<()> {
@@ -119,18 +114,17 @@ fn check_tool_settings(config: &Value) -> io::Result<()> {
     Ok(())
 }
 
-fn managed_tools_or_provider(requirements: &Value) -> bool {
+fn check_managed_requirements(requirements: &Value) -> io::Result<()> {
     if requirements.is_null() {
-        return false;
+        return Ok(());
     }
-    let Some(settings) = requirements.as_object() else {
-        return true;
-    };
-    settings.iter().any(|(key, value)| {
-        if value.is_null() {
-            return false;
-        }
-        match key.as_str() {
+    let settings = requirements
+        .as_object()
+        .ok_or_else(|| io::Error::other("Codex returned invalid managed requirements"))?;
+    for (key, value) in settings {
+        let conflicts = match key.as_str() {
+            "allowLocal" => value != true,
+            _ if value.is_null() => false,
             "allowedLoginMethods"
             | "allowedApprovalPolicies"
             | "allowedApprovalsReviewers"
@@ -152,8 +146,14 @@ fn managed_tools_or_provider(requirements: &Value) -> bool {
                 })
             }),
             _ => true,
+        };
+        if conflicts {
+            return Err(io::Error::other(format!(
+                "Managed Codex setting {key} conflicts with project-tool isolation"
+            )));
         }
-    })
+    }
+    Ok(())
 }
 
 fn check_thread(thread: &Value) -> io::Result<()> {
@@ -341,7 +341,7 @@ fn string<'a>(value: &'a Value, path: &str) -> io::Result<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_thread, check_tool_settings, contract, managed_tools_or_provider, transport,
+        check_managed_requirements, check_thread, check_tool_settings, contract, transport,
     };
     use serde_json::json;
 
@@ -391,26 +391,28 @@ mod tests {
 
     #[test]
     fn managed_requirements_cannot_restore_independent_tools() {
-        assert!(!managed_tools_or_provider(&serde_json::Value::Null));
-        assert!(!managed_tools_or_provider(
-            &json!({"allowedSandboxModes":["read-only"]})
-        ));
-        assert!(managed_tools_or_provider(
-            &json!({"featureRequirements":{"shell_tool":true}})
-        ));
-        assert!(managed_tools_or_provider(
-            &json!({"hooks":{"managed":true}})
-        ));
-        assert!(managed_tools_or_provider(
-            &json!({"modelProviders":{"openai":{}}})
-        ));
-        assert!(managed_tools_or_provider(&json!({"futureCapability":"on"})));
-        assert!(managed_tools_or_provider(
-            &json!({"sqliteHome":"/unexpected"})
-        ));
-        assert!(!managed_tools_or_provider(
-            &json!({"allowedLoginMethods":["chatgpt"]})
-        ));
+        for supported in [
+            json!(null),
+            json!({"allowedSandboxModes":["read-only"]}),
+            json!({"allowedLoginMethods":["chatgpt"]}),
+            json!({"allowedLoginMethods":["chatgpt"], "allowLocal":true}),
+        ] {
+            assert!(check_managed_requirements(&supported).is_ok());
+        }
+        for (key, value) in [
+            ("featureRequirements", json!({"shell_tool":true})),
+            ("hooks", json!({"managed":true})),
+            ("modelProviders", json!({"openai":{}})),
+            ("futureCapability", json!("on")),
+            ("sqliteHome", json!("/unexpected")),
+            ("allowLocal", json!(false)),
+            ("allowLocal", json!("true")),
+            ("allowLocal", json!(null)),
+        ] {
+            let settings = json!({"allowLocal":true, (key):value});
+            let error = check_managed_requirements(&settings).expect_err("conflicting policy");
+            assert!(error.to_string().contains(key));
+        }
     }
 
     #[cfg(unix)]

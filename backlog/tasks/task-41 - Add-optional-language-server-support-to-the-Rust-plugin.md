@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 15:19'
+updated_date: '2026-12-11 15:29'
 labels: []
 milestone: m-4
 dependencies:
@@ -122,6 +122,9 @@ offline browsing and cache refresh.
 Show fully qualified command IDs in the Commands outline. Render the action marker through inheritance in declaration
 catalogs and inspectors. Move new-name into the ordered argument contract, verify its metadata and runtime use, and
 check offline browsing.
+
+Reproduce the hosted planner startup conflict with the installed Codex app-server, accept its documented local-session
+permission, and verify that conflicting managed settings still stop planning.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -216,4 +219,9 @@ type navigation, typed references and tag choices. Rename defines new-name once 
 list. The inspector and hosted-agent signature use that declaration. The final just check-fast passed, including all 24
 selected browser tests, live module rename through an agent plan, and picker and inspector regressions. All 17 OpenSpec
 items passed strict validation.
+
+Codex 0.175.0 reports allowLocal=true by default. Ardent now accepts this local-session permission at startup and after
+sign-in. Conflicting managed settings still stop planning and the diagnostic names the setting. A terminal smoke test
+entered “rename mod gauge to gauge1” and reached turn/start with the installed app-server, a simulated signed-in account
+and no model call.
 <!-- SECTION:NOTES:END -->
