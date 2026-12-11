@@ -56,6 +56,8 @@ contracts when they land. Run `just check-fast` after code or input changes duri
   repeated edits under one target and paging through a long field.
 - [x] 4.8 Measure rename preparation on the bundled gauge module in its enclosing workspace. Skip cache priming for
   fresh reference checks and verify that edits in sibling crates still invalidate the preview.
+- [x] 4.9 Verify parameter binding preservation, local macro captures, raw identifiers and YAML-like names. Check the
+  first preview after an ignored caller changes and recovery after an interrupted module move.
 
 ## 5. Final verification
 

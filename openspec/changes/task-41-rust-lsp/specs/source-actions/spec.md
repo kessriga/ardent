@@ -24,6 +24,11 @@ only the approved edit, then sync. A stale or unauthorized edit SHALL reject the
 - **WHEN** a server response includes a replacement in an excluded path alongside edits to writable project files
 - **THEN** Ardent names the excluded path and rejects the entire rename without changing any file
 
+#### Scenario: An ignored module gains a caller after startup
+
+- **WHEN** a module included by Rust but ignored by Git gains a reference after the server starts
+- **THEN** the first rename preview reports the excluded module before asking for approval
+
 #### Scenario: A caller changes after preview
 
 - **WHEN** a caller file changes between preview and approval, or the declaration loses its grant
@@ -50,3 +55,10 @@ destinations. After interruption, sync SHALL verify progress and complete only t
 
 - **WHEN** approval has published the text edits and one of two module moves
 - **THEN** sync verifies the completed work before applying the pending move and clearing the approval
+- **AND** if recovery encounters a conflict, it reports completed and outstanding moves and explains how to withdraw
+  approval
+
+#### Scenario: Restoring a captured source across restarts
+
+- **WHEN** recovery or withdrawal restarts after restoring the original name and before flushing both directories
+- **THEN** it flushes both affected directories before retiring the capture checkpoint

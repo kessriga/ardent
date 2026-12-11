@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 13:54'
+updated_date: '2026-12-11 14:34'
 labels: []
 milestone: m-4
 dependencies:
@@ -109,6 +109,11 @@ Verify selection, folding, stale sibling references, and the same before/after t
 
 Extend the gauge example with Rust modules in separate files. Exercise the same method rename from the examples project
 and the enclosing workspace, inspect folded file and target rows, and verify every reviewed source after approval.
+
+Check parameter bindings on the proposed Rust source, handle macro and raw-identifier references, verify ignored callers
+before offering approval, and round-trip YAML-like identifier spellings. Make captured-source restoration durable before
+retiring approval, preserve completed move statuses and show withdrawal guidance on recovery conflicts. Exercise each
+review case, then run the combined fast gate and strict spec validation.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -182,4 +187,12 @@ station_report.rs and tide_alert.rs. A live rust-analyzer browser test ran from 
 enclosing workspace, checked the three folded files before approval, and verified all six renamed occurrences afterward.
 The final just check-fast passed with four test threads. An earlier run reported a transient project lock in an
 agent-plan test, which passed in the final run. All 17 OpenSpec items passed strict validation.
+
+Fixed all seven review findings. Live rust-analyzer tests reject parameter shadowing and omitted local macro captures
+before approval, apply safe renames to n and raw identifiers, and preserve formatting placeholders. The browser reports
+a newly added caller in a Git-ignored Rust module on the first preview. Approval receipts preserve YAML-like strings.
+After an interrupted module move, recovery flushes both directories, reports verified progress, and explains how to
+withdraw approval. The final just check-fast passed, including all 24 selected browser tests and the live multi-file
+rename. The full guest workspace test suite passed, the bundled Rust component matched the rebuild, and all 17 OpenSpec
+items passed strict validation. The maintainer’s full just check remains pending.
 <!-- SECTION:NOTES:END -->
