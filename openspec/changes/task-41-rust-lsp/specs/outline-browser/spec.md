@@ -41,6 +41,13 @@ reviewed edits through the shared action host. Canceling the prompt or preview S
 - **AND** files and targets start folded. Expanding a file shows its folded targets on first opening
 - **AND** the reader can fold each file or target independently, navigate the visible rows and approve the same edit
 
+#### Scenario: Read a reason in the agent plan
+
+- **WHEN** a reader unfolds an agent plan step for `@rust.rename`
+- **THEN** the heading and the action row show the action ID with the same `@` prefix as other action IDs in agent plans
+- **AND** a single-line reason that exceeds the available width occupies one row and ends in `…`
+- **AND** the configured view-text key (default `v`) opens the full reason, and Esc returns to the selected reason row
+
 #### Scenario: Rename is unavailable
 
 - **WHEN** the server lacks rename support or the selected method has no effective rename grant

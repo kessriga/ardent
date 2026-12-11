@@ -279,7 +279,7 @@ impl Plan {
                     .map_err(|error| {
                         io::Error::new(
                             error.kind(),
-                            format!("Step {} ({id} on {path}): {error}", index + 1),
+                            format!("Step {} (@{id} on {path}): {error}", index + 1),
                         )
                     })?;
                 let request = &review.request;
@@ -471,7 +471,7 @@ impl ReviewedPlan {
                 .preflight(project, revisions, &self.tag_revisions, &mut staged, active)
                 .map_err(|e| {
                     io::Error::other(format!(
-                        "Step {} ({}) rejected after 0 completed: {e}. {} other steps skipped.",
+                        "Step {} (@{}) rejected after 0 completed: {e}. {} other steps skipped.",
                         index + 1,
                         reviewed.action.verb(),
                         self.steps.len() - 1

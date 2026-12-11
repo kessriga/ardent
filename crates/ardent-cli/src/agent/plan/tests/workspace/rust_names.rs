@@ -106,6 +106,11 @@ fn rename_external_module() -> io::Result<()> {
         let [step] = steps.as_slice() else {
             return Err(io::Error::other("expected one step"));
         };
+        assert_eq!(step.summary, "@rust.rename");
+        assert_eq!(
+            step.details,
+            [format!("target: {target}"), "action: @rust.rename".into()]
+        );
         assert_eq!(
             step.moves,
             [ReviewedMove {

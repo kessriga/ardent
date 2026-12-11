@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 15:29'
+updated_date: '2026-12-11 16:35'
 labels: []
 milestone: m-4
 dependencies:
@@ -125,6 +125,9 @@ check offline browsing.
 
 Reproduce the hosted planner startup conflict with the installed Codex app-server, accept its documented local-session
 permission, and verify that conflicting managed settings still stop planning.
+
+Keep long reasons on one selectable review row, verify the full text opens with v, and mark action IDs throughout agent
+plan review.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -224,4 +227,7 @@ Codex 0.175.0 reports allowLocal=true by default. Ardent now accepts this local-
 sign-in. Conflicting managed settings still stop planning and the diagnostic names the setting. A terminal smoke test
 entered “rename mod gauge to gauge1” and reached turn/start with the installed app-server, a simulated signed-in account
 and no model call.
+
+Agent plan headings and action rows mark action IDs with @. A long single-line reason now ends in an ellipsis at the row
+boundary. The terminal review test checks that v opens its full text and Esc restores the selected row.
 <!-- SECTION:NOTES:END -->

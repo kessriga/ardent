@@ -220,14 +220,16 @@ impl PlanOutline {
                     .push(((index, Part::Detail(i)), rows.lines.len()));
                 rows.text("  ", &format!("{PROPERTY_MARKER} {detail}"), width);
             }
-            rows.positions
-                .push(((index, Part::Reason), rows.lines.len()));
             let reason = if step.reason.contains('\n') {
                 line_count(step.reason.lines().count())
             } else {
-                step.reason.clone()
+                review_text(&step.reason)
             };
-            rows.text("  ", &format!("{PROPERTY_MARKER} reason: {reason}"), width);
+            rows.header(
+                (index, Part::Reason),
+                &format!("  {PROPERTY_MARKER} reason: {reason}"),
+                width,
+            );
             let fields_visible = if let Some(kind) = &step.initialized_type {
                 let group = (index, Part::Initializer);
                 let header = format!("  {} argument: {kind:?}", self.marker(group));
@@ -502,7 +504,7 @@ mod tests {
                 ("description".into(), value.into()),
                 ("notes".into(), "a\nb".into()),
             ],
-            details: vec!["action: create-node".into()],
+            details: vec!["action: @create-node".into()],
         }]);
         let original = outline.transcript();
         assert!(original.contains(value));

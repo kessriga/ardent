@@ -21,7 +21,7 @@ impl ReviewedPlan {
                 let target = &reviewed.target_path;
                 let mut details = vec![
                     format!("target: {target}"),
-                    format!("action: {}", action.verb()),
+                    format!("action: @{}", action.verb()),
                 ];
                 let mut using = Vec::new();
                 let mut target_ref = &action.target;
@@ -121,7 +121,7 @@ impl Step {
             (ActionId::MoveNode, [direction, sibling]) => {
                 format!("Move subtree {subject} {direction} {}", leaf(sibling))
             }
-            _ => self.verb().into(),
+            _ => format!("@{}", self.verb()),
         }
     }
 }

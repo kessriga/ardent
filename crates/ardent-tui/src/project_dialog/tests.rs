@@ -402,7 +402,7 @@ fn remapped_navigation_on_a_wrapped_target_cannot_approve_the_plan() -> io::Resu
     let counter = writes.clone();
     let step = PlanStep {
         summary: format!("Create project tag #{tag}"),
-        details: vec![format!("target: #{tag}"), "action: create-tag".into()],
+        details: vec![format!("target: #{tag}"), "action: @create-tag".into()],
         reason: "User request".into(),
         arguments: vec![],
         initialized_type: None,
@@ -1766,12 +1766,12 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     browser.agent = Some(Arc::new(Agent(Arc::default())));
     browser.enter(&load);
     press(&mut browser, Char('G'));
-    let step = |summary: &str, body: &str| PlanStep {
-        reason: "Use checked arithmetic.\nReport overflow to the caller.".into(),
+    let step = |summary: &str, body: &str, reason: &str| PlanStep {
+        reason: reason.into(),
         summary: summary.into(),
         details: vec![
             "target: math.rs#fn a/body".into(),
-            "action: set-property".into(),
+            "action: @set-property".into(),
             "using: step 1, step 2".into(),
         ],
         initialized_type: None,
@@ -1780,10 +1780,19 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
         replaces_contents: true,
         arguments: vec![("argument".into(), body.into())],
     };
+    let long_reason = "Rename the declaration and update the implementation and all four call sites across three files.";
     let plan = AgentPlan::reviewed(
         vec![
-            step("Short", "\r\n    a();\r\n      b();\r\n    "),
-            step("Long", "first\nsecond\nthird\nfourth\nlast\u{202e}"),
+            step(
+                "Short",
+                "\r\n    a();\r\n      b();\r\n    ",
+                "Use checked arithmetic.\nReport overflow to the caller.",
+            ),
+            step(
+                "Long",
+                "first\nsecond\nthird\nfourth\nlast\u{202e}",
+                long_reason,
+            ),
         ],
         |_| unreachable!("navigation cannot approve a plan"),
     )?;
@@ -1800,7 +1809,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     key(&mut browser, Char('l'));
     for label in [
         "target: math.rs#fn a/body",
-        "action: set-property",
+        "action: @set-property",
         "using: step 1, step 2",
         "reason: (2 lines)",
         "argument (2 lines)",
@@ -1831,7 +1840,27 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(
         screen(&browser).contains(">   ⚬ argument (2 lines)") && !screen(&browser).contains("a();")
     );
-    for ch in ['j', 'l', 'j', 'j', 'j', 'j', 'j', 'v'] {
+    for ch in ['j', 'l', 'j', 'j', 'j', 'j'] {
+        key(&mut browser, Char(ch));
+    }
+    let review = screen(&browser);
+    let mut rows = review
+        .lines()
+        .skip_while(|row| !row.contains(">   ⚬ reason: Rename"));
+    assert!(rows.next().is_some_and(|row| row.contains('…')), "{review}");
+    assert!(
+        rows.next()
+            .is_some_and(|row| row.contains("⚬ argument (5 lines)")),
+        "{review}"
+    );
+    key(&mut browser, Char('v'));
+    assert_eq!(
+        browser.text_viewer.as_ref().expect("full reason").text,
+        long_reason
+    );
+    key(&mut browser, Esc);
+    assert_eq!(screen(&browser), review);
+    for ch in ['j', 'v'] {
         key(&mut browser, Char(ch));
     }
     let mut reached_end = false;
