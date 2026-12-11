@@ -42,11 +42,13 @@ the scanner and its commands but cannot redirect process launch. Resolve the exe
 directory and launch it directly. Keep the server outside the scanner’s Wasmtime instance and leave scanning independent
 of startup, handshake failure and disconnects. The first preview shares the startup connection when its inputs are
 current. A Rust project nested in a larger Cargo workspace refreshes its index before the first reference search because
-its watcher cannot see edits in sibling crates. Approval still checks references using a fresh index. When a session can
-serve the first preview, rust-analyzer primes its caches at startup. A session opened for a fresh check, or one that a
-nested project must replace before the first preview, loads the workspace and computes queries on demand. Retire a
-server when its plugin or executable changes or the user disables it. Reap startup workers and their processes when the
-browser closes. Ordinary one-shot commands skip background startup.
+its watcher cannot see edits in sibling crates. An ignored source file or a directory Ardent skips can also hide a
+caller. When the input scan is incomplete, the first reference search uses a fresh index without opening excluded paths
+in Ardent. Approval still checks references using a fresh index. When a session can serve the first preview,
+rust-analyzer primes its caches at startup. A session opened for a fresh check, or one that a nested project must
+replace before the first preview, loads the workspace and computes queries on demand. Retire a server when its plugin or
+executable changes or the user disables it. Reap startup workers and their processes when the browser closes. Ordinary
+one-shot commands skip background startup.
 
 On initialization, negotiate rename, optional prepare-rename, code actions and document position encoding. Track
 document versions against the source bytes used for each request. Convert the guest’s identifier byte range to a

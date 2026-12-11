@@ -540,7 +540,7 @@ while True:
                     Default::default(),
                 )?,
                 open: Default::default(),
-                input_revision: String::new(),
+                input_revision: Default::default(),
                 used_index: false,
             };
             let overlays = !expected.is_empty();

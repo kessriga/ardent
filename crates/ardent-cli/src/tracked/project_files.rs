@@ -224,8 +224,20 @@ pub(crate) fn project_files(
     scope: Option<&str>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<ReadableFiles> {
+    project_files_with_skips(root, exclude, scope, active, |_, _| {})
+}
+
+/// Report pruned paths without opening ignored files or descending into nested projects.
+pub(crate) fn project_files_with_skips(
+    root: &Path,
+    exclude: Gitignore,
+    scope: Option<&str>,
+    active: &dyn Fn() -> bool,
+    mut skipped: impl FnMut(&Path, bool),
+) -> io::Result<ReadableFiles> {
     check(active)?;
     let Some(inherited) = inherited_rules(root, active)? else {
+        skipped(Path::new(""), true);
         return Ok(ReadableFiles::default());
     };
     let scope = scope.map(|path| root.join(path));
@@ -260,20 +272,25 @@ pub(crate) fn project_files(
             if exclude.matched(relative, ty.is_dir()).is_ignore()
                 || ignored(&path, ty.is_dir(), &rules)
             {
+                skipped(relative, ty.is_dir() || ty.is_symlink());
                 continue;
             }
             if ty.is_dir() {
                 match fs::metadata(path.join(ARDENT_DIR)) {
-                    Ok(marker) if marker.is_dir() => {}
+                    Ok(marker) if marker.is_dir() => skipped(relative, true),
                     Err(error) if error.kind() != io::ErrorKind::NotFound => {
                         files.errors.push(format!("{}: {error}", path.display()));
                     }
                     _ => pending.push((path, rules.clone())),
                 }
-            } else if ty.is_file()
-                && let Some(file) = super::source_path(relative)
-            {
-                files.paths.push(file);
+            } else if ty.is_symlink() {
+                skipped(relative, true);
+            } else if ty.is_file() {
+                if let Some(file) = super::source_path(relative) {
+                    files.paths.push(file);
+                } else {
+                    skipped(relative, false);
+                }
             }
         }
     }

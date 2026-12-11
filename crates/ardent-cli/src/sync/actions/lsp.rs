@@ -24,7 +24,7 @@ use ardent_core::structure;
 use ardent_core::tags::{ActionDeclaration, ActionVerb, TagDefinitions};
 use ardent_core::view::FieldValue;
 use ardent_format::{FormatPlugin, LanguageCommand};
-use inputs::Inputs;
+use inputs::{Inputs, Revision};
 use serde_json::{Value, json};
 
 use super::lsp_session::{self, Encoding, Indexing, Session};
@@ -134,7 +134,7 @@ fn user_executable(path: Option<&Path>, package: &str, root: &Path) -> io::Resul
 struct Documents {
     session: Session,
     open: BTreeMap<String, OpenDocument>,
-    input_revision: String,
+    input_revision: Revision,
     used_index: bool,
 }
 
@@ -318,7 +318,7 @@ impl Server {
     fn connected_at<T>(
         &self,
         query: Query,
-        revision: Option<&str>,
+        revision: Option<&Revision>,
         active: &dyn Fn() -> bool,
         call: impl FnOnce(&mut Documents) -> io::Result<T>,
     ) -> io::Result<T> {
@@ -327,10 +327,12 @@ impl Server {
         let mut documents = connection.lock(&active)?;
         if documents.as_mut().is_some_and(|docs| {
             !docs.session.is_running()
-                || revision.is_some_and(|expected| expected != docs.input_revision)
+                || revision.is_some_and(|expected| expected != &docs.input_revision)
                 || matches!(query, Query::Verify)
                 || (matches!(query, Query::References)
-                    && (docs.used_index || self.has_enclosing_workspace()))
+                    && (docs.used_index
+                        || docs.input_revision.incomplete
+                        || self.has_enclosing_workspace()))
         }) {
             documents.take();
         }
@@ -395,7 +397,7 @@ impl Server {
 
     fn start(
         &self,
-        revision: Option<&str>,
+        revision: Option<&Revision>,
         active: &dyn Fn() -> bool,
         retired: Arc<AtomicBool>,
     ) -> io::Result<Documents> {
@@ -413,7 +415,10 @@ impl Server {
             ));
         }
         // Prime in the background only when this index can serve the first preview.
-        let indexing = if revision.is_none() && !self.has_enclosing_workspace() {
+        let indexing = if revision.is_none()
+            && !input_revision.incomplete
+            && !self.has_enclosing_workspace()
+        {
             Indexing::Eager
         } else {
             Indexing::OnDemand
@@ -737,7 +742,7 @@ impl WorkspaceResolver for Rename {
         writable: &BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<String> {
-        let outside =
+        let (outside, _) =
             Inputs::new(&self.server.root, &self.server.input_files)?.outside(writable, active)?;
         let metadata = fs::metadata(&self.server.executable)?;
         Ok(format!(

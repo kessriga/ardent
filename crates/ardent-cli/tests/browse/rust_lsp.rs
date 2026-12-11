@@ -601,6 +601,46 @@ fn rust_lsp_rechecks_excluded_callers_and_opens_only_the_selected_source() -> io
 }
 
 #[test]
+fn rust_lsp_rejects_a_caller_added_to_a_git_ignored_module_before_first_preview() -> io::Result<()>
+{
+    if !rust_analyzer_available() {
+        return Ok(());
+    }
+    let dir = project()?;
+    let root = dir.path();
+    let user = personal_rust_settings()?;
+    fs::write(root.join(".gitignore"), "/target/\n/generated/\n")?;
+    fs::create_dir(root.join("generated"))?;
+    let ignored = root.join("generated/other.rs");
+    fs::write(&ignored, "")?;
+    let declarations = format!("{DECLARATIONS}#[path = \"generated/other.rs\"] mod other;\n");
+    fs::write(root.join("a.rs"), &declarations)?;
+
+    let mut session = session(root, user.path())?;
+    session.keys(b"C")?;
+    session.wait_focused_pane("Commands")?;
+    session.keys(b"jl")?;
+    session.wait_screen(&["Rename"], &["Rename ("])?;
+    let caller = "pub fn call(engine: crate::Engine) { engine.reset(); }\n";
+    fs::write(&ignored, caller)?;
+    session.keys(b"\x1b")?;
+    session.wait_focused_pane("Explorer")?;
+    session.open_selected_file()?;
+    session.keys(b"jljr")?;
+    session.wait_for("new-name:")?;
+    session.keys(b"restart\r")?;
+    session.wait_for("generated/other.rs is outside the project's source scope")?;
+    assert_eq!(fs::read_to_string(root.join("a.rs"))?, declarations);
+    assert_eq!(fs::read_to_string(&ignored)?, caller);
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn rust_lsp_rechecks_a_sibling_workspace_member_before_preview_and_approval() -> io::Result<()> {
     if !rust_analyzer_available() {
         return Ok(());
