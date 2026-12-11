@@ -8,10 +8,13 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
 use super::WorkspaceRequest;
+use crate::staging::Stage;
 use crate::sync::{
     source,
     source_insertion::{self, Directory},
 };
+
+mod exclusion;
 
 const RECORD: &str = ".pending-workspace-edit.yaml";
 const MAX_RECEIPT_BYTES: usize = 256 << 20;
@@ -103,18 +106,46 @@ pub(crate) fn store(root: &Path, request: &WorkspaceRequest) -> io::Result<()> {
     // Reject a record the next process could not decode before granting any write.
     let _: Record<WorkspaceRequest> = yaml::read(&record, 1).map_err(io::Error::other)?;
     let digest = blake3::hash(record.as_bytes());
-    private.write(Phase::Preparing, digest)?;
     let project = dir.pinned_path()?;
     layout::create_dir(&project, "cache/tmp")?;
     let staging = Directory::open(root, Path::new(".ardent/cache/tmp"))?;
-    let mut pending = NamedTempFile::new_in(staging.pinned_path()?)?;
+    exclusion::ensure(root, &project, &staging.pinned_path()?)?;
+    let stage = Stage::new(&staging.pinned_path()?)?;
+    let mut pending = NamedTempFile::new_in(stage.path())?;
+    #[cfg(windows)]
+    crate::windows_access::protect_private_file(pending.path())?;
+    verify_private_file(pending.as_file(), pending.path())?;
     pending.write_all(record.as_bytes())?;
     pending.as_file().sync_all()?;
-    pending
-        .persist_noclobber(project.join(RECORD))
-        .map_err(|e| e.error)?;
+    private.write(Phase::Preparing, digest)?;
+    let target = project.join(RECORD);
+    let file = pending.persist_noclobber(&target).map_err(|e| e.error)?;
+    verify_private_file(&file, &target)?;
     layout::sync_dir(&project)?;
     private.write(Phase::Active, digest)
+}
+
+#[cfg(unix)]
+fn verify_private_file(file: &fs::File, _path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "Workspace approval file must be owner-only",
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    if !exacl::getfacl(_path, None)?.is_empty() {
+        return Err(io::Error::other(
+            "Workspace approval file has additional access rules",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn verify_private_file(_file: &fs::File, path: &Path) -> io::Result<()> {
+    crate::windows_access::verify_private_file(path)
 }
 
 pub(crate) fn load(root: &Path) -> io::Result<Option<WorkspaceRequest>> {

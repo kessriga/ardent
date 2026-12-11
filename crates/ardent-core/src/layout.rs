@@ -13,6 +13,8 @@ pub use shared::{create_shared_dir, open_lock, publish_directory, shared_temp_fi
 
 /// Name of the directory that marks a project root and holds all Ardent data.
 pub const ARDENT_DIR: &str = ".ardent";
+/// Git exclusions installed with a new project.
+pub const PROJECT_GITIGNORE: &[u8] = b"/cache/\n/.pending-workspace-edit.yaml\n";
 /// Derived data, relative to `.ardent/`. Git ignores it, and Ardent rebuilds it when it is missing.
 pub const CACHE_DIR: &str = "cache";
 /// Temporary files of atomic writes, relative to `cache/`.

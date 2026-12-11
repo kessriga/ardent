@@ -111,3 +111,153 @@ fn approval_files_are_private_and_recovery_refuses_symlinks() -> io::Result<()> 
     assert!(fs::symlink_metadata(record(root))?.is_symlink());
     Ok(())
 }
+
+fn git(root: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
+    let output = std::process::Command::new("git")
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr).to_string(),
+        ));
+    }
+    Ok(output.stdout)
+}
+
+#[test]
+fn older_project_preserves_ignore_rules_and_git_add_skips_the_receipt() -> io::Result<()> {
+    let (dir, request) = fixture()?;
+    let root = dir.path();
+    git(root, &["init", "-q"])?;
+    let metadata = root.join(layout::ARDENT_DIR);
+    let ignore = metadata.join(".gitignore");
+    let original = b"# keep my rules\r\n/cache/\r\n!/visible.yaml";
+    fs::write(&ignore, original)?;
+    fs::write(metadata.join("visible.yaml"), "project data")?;
+    require_settled(root)?;
+    assert!(load(root)?.is_none());
+    assert_eq!(fs::read(&ignore)?, original);
+
+    store(root, &request)?;
+    let mut expected = original.to_vec();
+    expected.extend_from_slice(b"\r\n/.pending-workspace-edit.yaml\r\n");
+    assert_eq!(fs::read(&ignore)?, expected);
+    let relative = ".ardent/.pending-workspace-edit.yaml";
+    git(root, &["check-ignore", "-q", "--", relative])?;
+    git(root, &["add", "-A"])?;
+    assert!(git(root, &["ls-files", "--", relative])?.is_empty());
+    assert_eq!(
+        git(root, &["ls-files", "--", ".ardent/visible.yaml"])?,
+        b".ardent/visible.yaml\n"
+    );
+    clear(root)?;
+    store(root, &request)?;
+    assert_eq!(fs::read(ignore)?, expected);
+    clear(root)
+}
+
+fn seed_project_index(root: &Path) -> io::Result<()> {
+    git(root, &["init", "-q"])?;
+    let ignore = root.join(layout::ARDENT_DIR).join(".gitignore");
+    fs::write(&ignore, "/cache/\n")?;
+    fs::write(record(root), "previously indexed file")?;
+    git(
+        root,
+        &["add", "-f", "--", ".ardent/.pending-workspace-edit.yaml"],
+    )?;
+    fs::remove_file(record(root))
+}
+
+fn assert_index_blocks_receipt(root: &Path, request: &WorkspaceRequest) -> io::Result<()> {
+    let error = store(root, request).expect_err("tracked receipt");
+    assert!(error.to_string().contains("already in the Git index"));
+    assert_eq!(
+        fs::read(root.join(layout::ARDENT_DIR).join(".gitignore"))?,
+        b"/cache/\n"
+    );
+    assert!(!record(root).try_exists()?);
+    Ok(())
+}
+
+#[test]
+fn existing_index_entry_blocks_the_receipt_without_changing_ignore_rules() -> io::Result<()> {
+    let (dir, request) = fixture()?;
+    seed_project_index(dir.path())?;
+    assert_index_blocks_receipt(dir.path(), &request)
+}
+
+#[test]
+#[ignore = "spawned by the hook environment regression"]
+fn check_prepared_project_index_from_hook() -> io::Result<()> {
+    let (_, request) = fixture()?;
+    let root =
+        std::env::var_os("ARDENT_TEST_INDEXED_WORKTREE").expect("parent supplies fixture path");
+    assert_index_blocks_receipt(Path::new(&root), &request)
+}
+
+#[test]
+fn hook_environment_keeps_receipt_checks_on_the_project_index() -> io::Result<()> {
+    let (project, _) = fixture()?;
+    seed_project_index(project.path())?;
+    let foreign = tempfile::tempdir()?;
+    git(foreign.path(), &["init", "-q"])?;
+    let directory = foreign.path().join(".git");
+    let test = format!(
+        "{}::check_prepared_project_index_from_hook",
+        module_path!().split_once("::").expect("test module").1
+    );
+    let output = std::process::Command::new(std::env::current_exe()?)
+        .args(["--ignored", "--exact", &test])
+        .env("ARDENT_TEST_INDEXED_WORKTREE", project.path())
+        .env("GIT_DIR", &directory)
+        .env("GIT_WORK_TREE", foreign.path())
+        .env("GIT_INDEX_FILE", directory.join("index"))
+        .env("GIT_COMMON_DIR", &directory)
+        .output()?;
+    let result = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && result.contains("1 passed"),
+        "{result}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn receipt_has_no_inherited_access_from_a_shared_cache() -> io::Result<()> {
+    use exacl::{AclEntry, Flag, Perm};
+    let (dir, request) = fixture()?;
+    let root = dir.path();
+    let cache = layout::create_dir(&root.join(layout::ARDENT_DIR), "cache/tmp")?;
+    let inherited = AclEntry::allow_group(
+        "everyone",
+        Perm::READ,
+        Flag::FILE_INHERIT | Flag::DIRECTORY_INHERIT,
+    );
+    exacl::setfacl(&[&cache], &[inherited], None)?;
+    let ordinary = NamedTempFile::new_in(&cache)?;
+    assert!(!exacl::getfacl(ordinary.path(), None)?.is_empty());
+    store(root, &request)?;
+    assert!(exacl::getfacl(record(root), None)?.is_empty());
+    clear(root)
+}
+
+#[cfg(windows)]
+#[test]
+fn published_receipt_has_a_protected_owner_only_windows_acl() -> io::Result<()> {
+    let (dir, request) = fixture()?;
+    let root = dir.path();
+    let cache = layout::create_dir(&root.join(layout::ARDENT_DIR), "cache/tmp")?;
+    let ordinary = NamedTempFile::new_in(&cache)?;
+    assert!(crate::windows_access::verify_private_file(ordinary.path()).is_err());
+    store(root, &request)?;
+    crate::windows_access::verify_private_file(&record(root))?;
+    clear(root)
+}

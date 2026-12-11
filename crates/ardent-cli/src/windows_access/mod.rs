@@ -63,6 +63,14 @@ pub(crate) fn verify_private_directory(path: &Path) -> io::Result<File> {
     Ok(pin)
 }
 
+pub(crate) fn protect_private_file(path: &Path) -> io::Result<()> {
+    permissions("protect-file", path, None)
+}
+
+pub(crate) fn verify_private_file(path: &Path) -> io::Result<()> {
+    permissions("verify-file", path, None)
+}
+
 pub(super) fn prepare_access(candidate: &Path, installed: &Path) -> io::Result<()> {
     permissions("prepare", candidate, Some(installed))
 }
