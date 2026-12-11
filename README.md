@@ -860,6 +860,10 @@ checks which files it published. If you restored the original text of a publishe
 conflict and keeps your text. Before it writes a pending file, sync checks that the original source, project scope,
 action grant and resolver inputs still match the approved edit.
 
+For a Rust rename, sync asks the language server to resolve the original method again before each remaining write. It
+supplies the original text of files already published so that the server can still identify the method and its callers.
+If the server cannot use that text, or a new caller changes the approved scope, sync keeps the pending edit for review.
+
 If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
 replacements reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the approving
 account. This withdraws permission for the remaining writes and preserves both the published replacements and your

@@ -44,7 +44,7 @@ pub(crate) trait WorkspaceResolver: Send + Sync {
         arguments: &[FieldValue],
         active: &dyn Fn() -> bool,
     ) -> io::Result<Vec<SourceReplacement>>;
-    /// Recheck authority before the reviewed edit's first write, including live semantic inputs.
+    /// Recheck authority before publication or recovery, including live semantic inputs.
     fn fresh_reference_scope(
         &self,
         _snapshot: &WorkspaceSnapshot,
@@ -179,13 +179,21 @@ impl WorkspaceSnapshot {
         self.revisions.clone()
     }
 
+    pub(super) fn overlays(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.projected
+    }
+
     pub(crate) fn project(&mut self, file: &str, bytes: Vec<u8>) -> io::Result<()> {
         let revision = self
             .revisions
             .files
             .get_mut(file)
             .ok_or_else(|| outside_scope(file))?;
-        *revision = structure::content_hash(&bytes);
+        let hash = structure::content_hash(&bytes);
+        if *revision == hash {
+            return Ok(());
+        }
+        *revision = hash;
         self.projected.insert(file.to_owned(), bytes);
         Ok(())
     }

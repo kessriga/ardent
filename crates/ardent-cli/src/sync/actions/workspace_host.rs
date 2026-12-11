@@ -297,21 +297,26 @@ impl WorkspaceRequest {
     ) -> io::Result<()> {
         let current = self.authorized_selection(project, lock, active)?;
         let resolver = &current.registration(&self.id)?.resolver;
-        let snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
+        let mut snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
         inputs.verify_snapshot(&snapshot)?;
-        if inputs.has_original_sources(&self.edit)
-            && self.verify_fresh_scope(&current, &snapshot, active)?
-        {
+        if !inputs.recheck_scope {
+            return Ok(());
+        }
+        // Recovery resolves the original symbol, even when some reviewed files have reached disk.
+        for (file, change) in &self.edit.files {
+            if snapshot.files().get(file) != self.edit.revisions.files.get(file) {
+                snapshot.project(file, change.before.clone())?;
+            }
+        }
+        if self.verify_fresh_scope(&current, &snapshot, active)? {
             // Resolution may have taken time. Recheck revisions and grants at exchange.
             let current = self.authorized_selection(project, lock, active)?;
-            inputs.verify(
+            let resolver = &current.registration(&self.id)?.resolver;
+            inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
                 project,
-                &current
-                    .registration(&self.id)?
-                    .resolver
-                    .revision(snapshot.files(), active)?,
+                resolver.as_ref(),
                 active,
-            )?;
+            )?)?;
         }
         Ok(())
     }

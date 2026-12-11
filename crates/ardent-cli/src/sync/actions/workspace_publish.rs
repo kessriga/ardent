@@ -6,10 +6,12 @@ use ardent_core::{layout, structure};
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{PreparedWorkspaceEdit, WorkspaceRevisions, WorkspaceSnapshot};
+#[cfg(test)]
+use crate::sync::Project;
 use crate::sync::source_insertion::{
     Directory, FileIdentity, RecoveryRequired, Replacement, Target,
 };
-use crate::sync::{Project, source, source_insertion};
+use crate::sync::{source, source_insertion};
 
 /// Files are published in the sorted order of the authenticated edit.
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -105,6 +107,7 @@ impl Progress {
 
 pub(crate) struct PublicationInputs {
     expected: WorkspaceRevisions,
+    pub(super) recheck_scope: bool,
 }
 
 #[derive(Debug)]
@@ -137,18 +140,18 @@ impl PublicationInputs {
                 structure::content_hash(&edit.files[file].after),
             );
         }
-        Self { expected }
-    }
-
-    pub(super) fn has_original_sources(&self, edit: &PreparedWorkspaceEdit) -> bool {
-        self.expected.files == edit.revisions.files
+        Self {
+            expected,
+            recheck_scope: false,
+        }
     }
 
     pub(super) fn verify_snapshot(&self, snapshot: &WorkspaceSnapshot) -> io::Result<()> {
         verify_revisions(&self.expected, &snapshot.revisions())
     }
 
-    pub(crate) fn verify(
+    #[cfg(test)]
+    fn verify(
         &self,
         project: &Project,
         resolver_revision: &str,
@@ -275,7 +278,8 @@ impl<'a> ApprovedPublication<'a> {
         } = self;
         reject_conflicts(edit, &applied, &conflicts)?;
         let mut inputs = PublicationInputs::from_applied(edit, &applied);
-        if !applied.is_empty() {
+        let resuming = !applied.is_empty();
+        if resuming {
             if applied.len() != edit.files.len() {
                 verify_before_write(&inputs)
                     .map_err(|error| failure(edit, &applied, None, error))?;
@@ -307,8 +311,10 @@ impl<'a> ApprovedPublication<'a> {
                 .verify(&change.before)
                 .map_err(|error| failure(edit, &applied, Some(file), error))?;
         }
-        for (index, file, change, target, replacement) in staged {
+        for (pending, (index, file, change, target, replacement)) in staged.into_iter().enumerate()
+        {
             check_active(edit, &applied, active)?;
+            inputs.recheck_scope = resuming || pending == 0;
             verify_before_write(&inputs).map_err(|error| failure(edit, &applied, None, error))?;
             let failed = |error| failure(edit, &applied, Some(file), error);
             let exchange = Exchange {

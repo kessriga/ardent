@@ -2,6 +2,7 @@ use std::io;
 
 use serde_json::Value;
 
+use super::super::workspace;
 use super::error;
 
 pub(super) fn refactoring_titles(response: &Value) -> io::Result<Vec<String>> {
@@ -37,10 +38,11 @@ pub(super) struct TextEdit<'a> {
     pub new_text: &'a str,
 }
 
-pub(super) fn text_edits(
-    reply: &Value,
+pub(super) fn text_edits<'a>(
+    reply: &'a Value,
     version: impl Fn(&str) -> Option<i64>,
-) -> io::Result<Vec<TextEdit<'_>>> {
+    active: &dyn Fn() -> bool,
+) -> io::Result<Vec<TextEdit<'a>>> {
     if reply.is_null() {
         return Ok(Vec::new());
     }
@@ -51,7 +53,7 @@ pub(super) fn text_edits(
                 .as_object()
                 .ok_or_else(|| error("Invalid workspace edit"))?
             {
-                append_edits(&mut result, uri, edits)?;
+                append_edits(&mut result, uri, edits, active)?;
             }
         }
         (None, Some(files)) => {
@@ -75,7 +77,7 @@ pub(super) fn text_edits(
                         )));
                     }
                 }
-                append_edits(&mut result, uri, &file["edits"])?;
+                append_edits(&mut result, uri, &file["edits"], active)?;
             }
         }
         _ => return Err(error("No supported workspace edit to review")),
@@ -87,11 +89,13 @@ fn append_edits<'a>(
     result: &mut Vec<TextEdit<'a>>,
     uri: &'a str,
     edits: &'a Value,
+    active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     for edit in edits
         .as_array()
         .ok_or_else(|| error("Invalid document edits"))?
     {
+        workspace::check_active(active)?;
         result.push(TextEdit {
             uri,
             range: edit
@@ -120,7 +124,7 @@ mod tests {
         let versioned = |v| json!({"documentChanges":[{"textDocument":{"uri":uri,"version":v},"edits":[edit]}]});
         for reply in [plain, versioned(Value::Null), versioned(json!(2))] {
             assert_eq!(
-                text_edits(&reply, |_| Some(2))?,
+                text_edits(&reply, |_| Some(2), &|| true)?,
                 [TextEdit {
                     uri,
                     range: &range,
@@ -128,9 +132,9 @@ mod tests {
                 }]
             );
         }
-        assert!(text_edits(&Value::Null, |_| None)?.is_empty());
+        assert!(text_edits(&Value::Null, |_| None, &|| true)?.is_empty());
         for actual in [Some(1), None] {
-            assert!(text_edits(&versioned(json!(2)), |_| actual).is_err());
+            assert!(text_edits(&versioned(json!(2)), |_| actual, &|| true).is_err());
         }
         Ok(())
     }
@@ -142,7 +146,7 @@ mod tests {
         for operation in ["create", "rename", "delete"] {
             let mixed =
                 json!({"documentChanges":[document,{"kind":operation,"uri":"file:///b.rs"}]});
-            assert!(text_edits(&mixed, |_| None).is_err());
+            assert!(text_edits(&mixed, |_| None, &|| true).is_err());
         }
     }
 
@@ -252,6 +256,89 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn document_sync_sends_only_negotiated_notifications_and_versions() -> io::Result<()> {
+        use super::super::{Documents, Session};
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let dir = tempfile::tempdir()?;
+        let executable = dir.path().join("sync-server");
+        let script = r#"#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+
+def read():
+    length = int(sys.stdin.buffer.readline().partition(b":")[2])
+    assert sys.stdin.buffer.readline() == b"\r\n"
+    return json.loads(sys.stdin.buffer.read(length))
+
+def reply(request, value):
+    body = json.dumps({"jsonrpc":"2.0","id":request["id"],"result":value}).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+
+init = read()
+reply(init, {"capabilities":json.loads(Path(__file__).with_suffix(".json").read_text())})
+assert read()["method"] == "initialized"
+methods = []
+while True:
+    message = read()
+    if message["method"] == "test/notifications":
+        reply(message, methods)
+        break
+    methods.append(message["method"].split("/")[1])
+"#;
+        fs::write(&executable, script)?;
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
+        let uri = "file:///test.rs";
+        for (capabilities, expected) in [
+            (json!({}), vec![]),
+            (json!({"textDocumentSync":0}), vec![]),
+            (
+                json!({"textDocumentSync":{"openClose":false,"change":0}}),
+                vec![],
+            ),
+            (
+                json!({"textDocumentSync":{"openClose":true,"change":0}}),
+                vec!["didOpen", "didClose", "didOpen", "didClose"],
+            ),
+            (
+                json!({"textDocumentSync":1}),
+                vec!["didOpen", "didChange", "didClose"],
+            ),
+            (
+                json!({"textDocumentSync":2}),
+                vec!["didOpen", "didChange", "didClose"],
+            ),
+        ] {
+            fs::write(executable.with_extension("json"), capabilities.to_string())?;
+            let mut docs = Documents {
+                session: Session::start(&executable, dir.path(), &|| true, Default::default())?,
+                open: Default::default(),
+                input_revision: String::new(),
+                used_index: false,
+            };
+            let overlays = !expected.is_empty();
+            assert_eq!(
+                docs.sync(uri, "rust", "old", &|| true)?,
+                overlays.then_some(1)
+            );
+            assert_eq!(
+                docs.sync_overlay(uri, "rust", "new", &|| true).is_ok(),
+                overlays
+            );
+            assert_eq!(docs.open.get(uri).map(|d| d.version), overlays.then_some(2));
+            docs.close_other_documents("file:///other.rs", &|| true)?;
+            assert_eq!(
+                docs.session
+                    .request("test/notifications", json!({}), &|| true)?,
+                json!(expected)
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn discovery_uses_the_selected_range_and_never_executes_a_returned_command() -> io::Result<()> {
         use super::super::{Connections, Server, Target};
         use std::{fs, os::unix::fs::PermissionsExt};
@@ -276,7 +363,8 @@ assert init["method"] == "initialize"
 reply(init, {"capabilities":{"codeActionProvider":True,"positionEncoding":"utf-16","textDocumentSync":{"openClose":True,"change":2}}})
 assert read()["method"] == "initialized"
 assert read()["method"] == "textDocument/didOpen"
-for column, offers in [(2,[{"command":"server.refactor","title":"Extract"}]),(4,[])]:
+unavailable = [{"kind":"refactor.inline", "title":"Inline", "disabled":{"reason":"No variable"}}] if init["params"]["capabilities"]["textDocument"]["codeAction"].get("disabledSupport") else []
+for column, offers in [(2,[{"command":"server.refactor","title":"Extract"}] + unavailable),(4,[])]:
     request = read()
     assert request["method"] == "textDocument/codeAction"
     assert request["params"]["context"]["only"] == ["refactor"]
@@ -320,7 +408,10 @@ reply(request,[{"kind":"refactor.inline","title":"Inline"}])
             selection: 4..5,
         };
         let text = "🌳x y\né🌳".as_bytes();
-        assert_eq!(target.refactorings(text, &|| true)?, ["Extract"]);
+        assert_eq!(
+            target.refactorings(text, &|| true)?,
+            ["Extract", "Inline (No variable)"]
+        );
         target.selection = 6..7;
         assert!(target.refactorings(text, &|| true)?.is_empty());
         target.selection = 3..6;

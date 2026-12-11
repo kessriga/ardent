@@ -7,11 +7,26 @@ import sys
 import time
 
 stdin = sys.stdin.buffer
-length = int(stdin.readline().partition(b":")[2])
-assert stdin.readline() == b"\r\n"
-initialize = json.loads(stdin.read(length))
+program = Path(__file__)
+
+
+def read():
+    length = int(stdin.readline().partition(b":")[2])
+    assert stdin.readline() == b"\r\n"
+    return json.loads(stdin.read(length))
+
+
+def stall():
+    program.with_suffix(".pid").write_text(str(os.getpid()))
+    time.sleep(60)
+
+
+initialize = read()
 assert initialize["method"] == "initialize"
-Path(__file__).with_suffix(".pid").write_text(str(os.getpid()))
+stage = program.with_suffix(".stall")
+if stage.exists() and stage.read_text() == "initialize":
+    stall()
+
 response = json.dumps({
     "jsonrpc": "2.0",
     "id": initialize["id"],
@@ -19,4 +34,7 @@ response = json.dumps({
 }).encode()
 sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(response) + response)
 sys.stdout.buffer.flush()
-time.sleep(60)
+if stage.exists():
+    while read()["method"] != stage.read_text():
+        pass
+stall()

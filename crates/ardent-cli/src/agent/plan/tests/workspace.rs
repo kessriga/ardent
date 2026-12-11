@@ -1,3 +1,5 @@
+mod rust_recovery;
+
 use std::cell::RefCell;
 use std::sync::Arc;
 

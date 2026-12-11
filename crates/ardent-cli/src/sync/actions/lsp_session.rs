@@ -3,6 +3,8 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -37,24 +39,57 @@ impl Encoding {
         }
         Err(invalid("Byte offset has no LSP position"))
     }
+}
 
-    pub(crate) fn byte(self, text: &str, position: &Value) -> io::Result<usize> {
+/// Byte offsets of line starts in one verified source revision.
+pub(super) struct IndexedText<'a> {
+    text: &'a str,
+    starts: Vec<usize>,
+}
+
+impl<'a> IndexedText<'a> {
+    pub(super) fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            starts: lines(text).map(|(start, _)| start).collect(),
+        }
+    }
+
+    pub(super) fn slice(&self, range: std::ops::Range<usize>) -> Option<&'a str> {
+        self.text.get(range)
+    }
+
+    pub(super) fn byte(&self, encoding: Encoding, position: &Value) -> io::Result<usize> {
         let index = |field: &str| {
             position[field]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| invalid("Invalid LSP position"))
         };
-        let (start, content) = lines(text)
-            .nth(index("line")?)
+        let line = index("line")?;
+        let &start = self
+            .starts
+            .get(line)
             .ok_or_else(|| invalid("LSP line outside file"))?;
+        let end = self
+            .starts
+            .get(line + 1)
+            .copied()
+            .unwrap_or(self.text.len());
+        let content = self.text[start..end].trim_end_matches(['\r', '\n']);
         let target = index("character")?;
+        if encoding == Encoding::Utf8 {
+            return content
+                .get(..target)
+                .map(|_| start + target)
+                .ok_or_else(|| invalid("LSP column outside line or inside a character"));
+        }
         let mut units = 0;
         for (offset, ch) in content.char_indices() {
             if units == target {
                 return Ok(start + offset);
             }
-            units += self.units(ch);
+            units += encoding.units(ch);
         }
         if units == target {
             return Ok(start + content.len());
@@ -158,6 +193,7 @@ pub(crate) fn uri_path(uri: &str) -> io::Result<PathBuf> {
 }
 
 pub(crate) struct Session {
+    retired: Arc<AtomicBool>,
     child: Child,
     input: Sender<(Value, Sender<io::Result<()>>)>,
     output: Receiver<io::Result<Value>>,
@@ -175,8 +211,9 @@ impl Session {
         executable: &Path,
         root: &Path,
         active: &dyn Fn() -> bool,
+        retired: Arc<AtomicBool>,
     ) -> io::Result<Self> {
-        if !active() {
+        if !active() || retired.load(Ordering::Acquire) {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "Language server startup canceled",
@@ -188,12 +225,12 @@ impl Session {
             ));
         }
         let uri = file_uri(root)?;
-        let mut session = Self::spawn(executable)?;
+        let mut session = Self::spawn(executable, retired)?;
         session.initialize(root, &uri, active)?;
         Ok(session)
     }
 
-    fn spawn(executable: &Path) -> io::Result<Self> {
+    fn spawn(executable: &Path, retired: Arc<AtomicBool>) -> io::Result<Self> {
         let mut child = Command::new(executable)
             // A toolchain shim must resolve the user's server independently of project overrides.
             .current_dir(
@@ -216,6 +253,7 @@ impl Session {
         let (send, incoming) = mpsc::sync_channel(4);
         let (outgoing, receive) = mpsc::channel::<(Value, Sender<io::Result<()>>)>();
         let session = Self {
+            retired,
             child,
             input: outgoing,
             output: incoming,
@@ -267,7 +305,7 @@ impl Session {
                 "workspace":{"workspaceEdit":{"documentChanges":true}, "applyEdit":false},
                 "textDocument":{
                     "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
-                    "codeAction":{"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor","refactor.extract","refactor.inline","refactor.rewrite"]}}}
+                    "codeAction":{"disabledSupport":true,"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor","refactor.extract","refactor.inline","refactor.rewrite"]}}}
                 },
                 "experimental":{"serverStatusNotification":true}
             },
@@ -313,7 +351,12 @@ impl Session {
     }
 
     fn receive(&mut self, active: &dyn Fn() -> bool, deadline: Instant) -> io::Result<Value> {
-        wait(&self.output, active, deadline).inspect_err(|_| self.stop())
+        wait(
+            &self.output,
+            &|| active() && !self.retired.load(Ordering::Acquire),
+            deadline,
+        )
+        .inspect_err(|_| self.stop())
     }
 
     fn send(
@@ -322,14 +365,20 @@ impl Session {
         active: &dyn Fn() -> bool,
         deadline: Instant,
     ) -> io::Result<()> {
-        if !active() {
+        if !active() || self.retired.load(Ordering::Acquire) {
             return Err(interrupted());
         }
         let (ack, result) = mpsc::channel();
         self.input
             .send((message, ack))
             .map_err(|_| invalid("Language server input closed"))
-            .and_then(|()| wait(&result, active, deadline))
+            .and_then(|()| {
+                wait(
+                    &result,
+                    &|| active() && !self.retired.load(Ordering::Acquire),
+                    deadline,
+                )
+            })
             .inspect_err(|_| self.stop())
     }
 
@@ -423,7 +472,7 @@ impl Drop for Session {
     }
 }
 
-fn interrupted() -> io::Error {
+pub(super) fn interrupted() -> io::Error {
     io::Error::new(
         io::ErrorKind::Interrupted,
         "Language server request canceled",
@@ -513,6 +562,7 @@ mod tests {
     #[test]
     fn positions_round_trip_across_line_endings_and_utf_encodings() -> io::Result<()> {
         let text = "a🌳é\r\nb\rc\n";
+        let indexed = IndexedText::new(text);
         for (encoding, units) in [
             (Encoding::Utf8, 7),
             (Encoding::Utf16, 4),
@@ -520,19 +570,22 @@ mod tests {
         ] {
             let position = encoding.position(text, 7)?;
             assert_eq!(position, json!({"line":0,"character":units}));
-            assert_eq!(encoding.byte(text, &position)?, 7);
-            assert_eq!(encoding.byte(text, &json!({"line":3,"character":0}))?, 13);
+            assert_eq!(indexed.byte(encoding, &position)?, 7);
+            assert_eq!(
+                indexed.byte(encoding, &json!({"line":3,"character":0}))?,
+                13
+            );
             assert_eq!(encoding.position(text, 9)?, json!({"line":1,"character":0}));
             assert!(encoding.position(text, 8).is_err());
             assert!(
-                encoding
-                    .byte(text, &json!({"line":0,"character":12}))
+                indexed
+                    .byte(encoding, &json!({"line":0,"character":12}))
                     .is_err()
             );
         }
         assert!(
-            Encoding::Utf16
-                .byte(text, &json!({"line":0,"character":2}))
+            indexed
+                .byte(Encoding::Utf16, &json!({"line":0,"character":2}))
                 .is_err()
         );
         Ok(())
@@ -581,7 +634,7 @@ send({"id":request["id"], "result":[]})
 "#;
         fs::write(&executable, script)?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
-        let mut session = Session::start(&executable, dir.path(), &|| true)?;
+        let mut session = Session::start(&executable, dir.path(), &|| true, Arc::default())?;
         assert_eq!(session.encoding, Encoding::Utf8);
         assert!(session.is_running());
         assert_eq!(session.capabilities["renameProvider"], true);
@@ -608,9 +661,12 @@ send({"id":request["id"], "result":[]})
         fs::write(&executable, "#!/bin/sh\nexec sleep 30\n")?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
         let start = Instant::now();
-        let result = Session::start(&executable, dir.path(), &|| {
-            start.elapsed() < Duration::from_millis(100)
-        });
+        let result = Session::start(
+            &executable,
+            dir.path(),
+            &|| start.elapsed() < Duration::from_millis(100),
+            Arc::default(),
+        );
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::Interrupted));
         assert!(start.elapsed() < Duration::from_secs(5));
         Ok(())
@@ -629,7 +685,7 @@ send({"id":request["id"], "result":[]})
             include_bytes!("../../../tests/common/stalled_language_server.py"),
         )?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
-        let mut session = Session::start(&executable, dir.path(), &|| true)?;
+        let mut session = Session::start(&executable, dir.path(), &|| true, Arc::default())?;
         let document = json!({"textDocument": {"uri": "file:///a.rs", "languageId": "rust", "version": 1, "text": "a".repeat(4 * 1024 * 1024)}});
         let start = Instant::now();
         let checks = std::cell::Cell::new(0);

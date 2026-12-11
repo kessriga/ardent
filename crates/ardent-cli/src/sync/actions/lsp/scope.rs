@@ -2,6 +2,8 @@ use std::io;
 
 use serde_json::{Value, json};
 
+use super::ranges::ReplyRanges;
+use super::replies::TextEdit;
 use super::{Documents, Rename, SourceReplacement, WorkspaceSnapshot, advertised, error};
 
 impl Rename {
@@ -25,14 +27,22 @@ impl Rename {
                 .into(),
             new: name.into(),
         };
+        let ranges = ReplyRanges::new(&self.server.root, docs.session.encoding)?;
         // An implementation's references can omit its trait declaration and sibling implementations.
         if advertised(&docs.session.capabilities["declarationProvider"]) {
             let reply = docs
                 .session
                 .request("textDocument/declaration", target.clone(), active)?;
             if let Some((uri, range)) = declaration_location(&reply)? {
-                declaration =
-                    self.replacement(snapshot, uri, range, name, &docs.session.encoding)?;
+                declaration = ranges.one(
+                    snapshot,
+                    TextEdit {
+                        uri,
+                        range,
+                        new_text: name,
+                    },
+                    active,
+                )?;
                 if declaration.old.as_bytes() != identifier {
                     return Err(error("Declaration does not identify the selected name"));
                 }
@@ -43,7 +53,7 @@ impl Rename {
         let reply = docs
             .session
             .request("textDocument/references", target, active)?;
-        let mut scope = reply
+        let locations = reply
             .as_array()
             .ok_or_else(|| error("No resolved references for rename"))?
             .iter()
@@ -51,15 +61,13 @@ impl Rename {
                 let uri = location["uri"]
                     .as_str()
                     .ok_or_else(|| error("Invalid reference URI"))?;
-                self.replacement(
-                    snapshot,
+                Ok(TextEdit {
                     uri,
-                    &location["range"],
-                    name,
-                    &docs.session.encoding,
-                )
-            })
-            .collect::<io::Result<Vec<_>>>()?;
+                    range: &location["range"],
+                    new_text: name,
+                })
+            });
+        let mut scope = ranges.resolve(locations, |file| snapshot.source(file), active)?;
         if !scope
             .iter()
             .any(|r| r.file == declaration.file && r.range == declaration.range)

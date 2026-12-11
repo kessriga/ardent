@@ -204,6 +204,58 @@ fn rust_lsp_removing_user_opt_in_stops_an_idle_server_while_browsing_commands() 
     Ok(())
 }
 
+#[test]
+fn rust_lsp_removing_user_opt_in_interrupts_startup_and_running_requests() -> io::Result<()> {
+    use rustix::io::Errno;
+    use rustix::process::{self, Pid};
+
+    for stage in ["initialize", "textDocument/references"] {
+        let dir = project()?;
+        let user = personal_rust_settings()?;
+        let server = user.path().join("stalled-server");
+        fs::write(
+            &server,
+            include_bytes!("../common/stalled_language_server.py"),
+        )?;
+        fs::set_permissions(&server, fs::Permissions::from_mode(0o700))?;
+        fs::write(server.with_extension("stall"), stage)?;
+        let settings = user.path().join("ardent/config.yaml");
+        fs::write(
+            &settings,
+            format!(
+                "schema: 1\nlanguage-servers: {{rust: {{executable: '{}'}}}}\n",
+                server.display()
+            ),
+        )?;
+        let mut session = session(dir.path(), user.path())?;
+        session.open_selected_file()?;
+        session.keys(b"jljr")?;
+        if stage != "initialize" {
+            session.wait_for("new-name:")?;
+            session.keys(b"restart\r")?;
+        }
+        let pid_file = server.with_extension("pid");
+        session.wait_until("receive the stalled request", |_| {
+            fs::read_to_string(&pid_file).is_ok_and(|s| !s.is_empty())
+        })?;
+        let raw = fs::read_to_string(pid_file)?;
+        let pid = Pid::from_raw(raw.parse().map_err(io::Error::other)?)
+            .ok_or_else(|| io::Error::other("invalid server PID"))?;
+        fs::write(settings, "schema: 1\n")?;
+        session.wait_until("stop the busy server after opt-out", |_| {
+            process::test_kill_process(pid) == Err(Errno::SRCH)
+        })?;
+        session.wait_for("canceled")?;
+        session.keys(b"q")?;
+        session.wait_screen(&["fn reset"], &["Actions:"])?;
+        session.keys(b"q")?;
+        session.wait_restored()?;
+        assert!(session.child.wait()?.success());
+        assert_eq!(fs::read_to_string(dir.path().join("a.rs"))?, DECLARATIONS);
+    }
+    Ok(())
+}
+
 fn rust_analyzer_available() -> bool {
     let available = Command::new("rust-analyzer")
         .arg("--version")

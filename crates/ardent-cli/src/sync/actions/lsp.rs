@@ -1,6 +1,7 @@
 //! Adapt one plugin command to the host's independently resolved write scope and reviewed edit.
 mod executable;
 mod inputs;
+mod ranges;
 mod replies;
 mod scope;
 
@@ -9,6 +10,7 @@ use std::fs;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::{thread, time::Duration};
 
@@ -35,34 +37,44 @@ fn error(message: impl Into<String>) -> io::Error {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Connections(Arc<Mutex<BTreeMap<String, Documents>>>);
+pub(crate) struct Connections(Arc<Mutex<BTreeMap<String, Arc<Connection>>>>);
+
+struct Connection {
+    executable: PathBuf,
+    retired: Arc<AtomicBool>,
+    documents: Mutex<Option<Documents>>,
+}
 
 impl Connections {
-    /// Retire sessions disabled by a settings reload, even while the browser is idle.
+    /// Retire the connection without waiting for a handshake or a request that uses it.
     pub(crate) fn reconcile(&self, root: &Path, config: Option<&config::Config>) {
-        if let Ok(mut servers) = self.0.lock() {
-            servers.retain(|name, docs| {
-                config.is_some_and(|settings| {
-                    selected_executable(settings, name, root)
-                        .is_ok_and(|path| path == docs.executable)
+        let retired = self.0.lock().map(|mut connections| {
+            connections
+                .extract_if(.., |name, connection| {
+                    let enabled = config.is_some_and(|settings| {
+                        selected_executable(settings, name, root)
+                            .is_ok_and(|path| path == connection.executable)
+                    });
+                    if !enabled {
+                        connection.retired.store(true, Ordering::Release);
+                    }
+                    !enabled
                 })
-            });
-        }
+                .collect::<Vec<_>>()
+        });
+        // Idle sessions are reaped after releasing the registry. Busy sessions observe retirement in their I/O waits.
+        drop(retired);
     }
+}
 
-    fn lock(
-        &self,
-        active: &dyn Fn() -> bool,
-    ) -> io::Result<MutexGuard<'_, BTreeMap<String, Documents>>> {
+impl Connection {
+    fn lock(&self, active: &dyn Fn() -> bool) -> io::Result<MutexGuard<'_, Option<Documents>>> {
         loop {
             if !active() {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "Language server request canceled",
-                ));
+                return Err(lsp_session::interrupted());
             }
-            match self.0.try_lock() {
-                Ok(servers) => return Ok(servers),
+            match self.documents.try_lock() {
+                Ok(documents) => return Ok(documents),
                 Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(25)),
                 Err(TryLockError::Poisoned(_)) => {
                     return Err(error("Language server session unavailable"));
@@ -108,7 +120,6 @@ fn user_executable(path: &Path, package: &str, root: &Path) -> io::Result<PathBu
 }
 
 struct Documents {
-    executable: PathBuf,
     session: Session,
     open: BTreeMap<String, OpenDocument>,
     input_revision: String,
@@ -121,45 +132,87 @@ struct OpenDocument {
     incremental_end: Option<Value>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DocumentSync {
+    Disk,
+    OpenClose,
+    Full,
+    Incremental,
+}
+
+impl DocumentSync {
+    fn negotiated(capability: &Value) -> Self {
+        let change = capability.get("change").unwrap_or(capability).as_u64();
+        if capability.is_object() && capability["openClose"] != true {
+            return Self::Disk;
+        }
+        match change {
+            Some(1) => Self::Full,
+            Some(2) => Self::Incremental,
+            _ if capability["openClose"] == true => Self::OpenClose,
+            _ => Self::Disk,
+        }
+    }
+}
+
 impl Documents {
+    fn sync_overlay(
+        &mut self,
+        uri: &str,
+        language: &str,
+        text: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        self.sync(uri, language, text, active)?
+            .map(|_| ())
+            .ok_or_else(|| {
+                error("Language server cannot synchronize the reviewed document contents")
+            })
+    }
+
     fn sync(
         &mut self,
         uri: &str,
         language: &str,
         text: &str,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<i64> {
+    ) -> io::Result<Option<i64>> {
+        let sync = DocumentSync::negotiated(&self.session.capabilities["textDocumentSync"]);
+        if sync == DocumentSync::Disk {
+            return Ok(None);
+        }
         let hash = structure::content_hash(text.as_bytes());
-        let version = match self.open.get(uri) {
-            Some(open) if open.hash == hash => return Ok(open.version),
-            Some(open) => {
-                let next = open.version + 1;
-                let mut change = json!({"text": text});
-                if let Some(end) = &open.incremental_end {
-                    change["range"] = json!({"start":{"line":0,"character":0},"end":end});
-                }
-                self.session.notify(
-                    "textDocument/didChange",
-                    json!({
-                        "textDocument":{"uri":uri,"version":next},"contentChanges":[change]
-                    }),
-                    active,
-                )?;
-                next
+        if let Some(open) = self.open.get(uri)
+            && open.hash == hash
+        {
+            return Ok(Some(open.version));
+        }
+        let version = self.open.get(uri).map_or(1, |open| open.version + 1);
+        if sync == DocumentSync::OpenClose && self.open.contains_key(uri) {
+            self.close(uri, active)?;
+        }
+        if let Some(open) = self.open.get(uri) {
+            let mut change = json!({"text": text});
+            if let Some(end) = &open.incremental_end {
+                change["range"] = json!({"start":{"line":0,"character":0},"end":end});
             }
-            None => {
-                self.session.notify(
-                    "textDocument/didOpen",
-                    json!({
-                        "textDocument":{"uri":uri,"version":1,"languageId":language,"text":text}
-                    }),
-                    active,
-                )?;
-                1
-            }
-        };
-        let sync = &self.session.capabilities["textDocumentSync"];
-        let incremental_end = (sync.get("change").unwrap_or(sync).as_u64() == Some(2))
+            self.session.notify(
+                "textDocument/didChange",
+                json!({
+                    "textDocument":{"uri":uri,"version":version},"contentChanges":[change]
+                }),
+                active,
+            )?;
+        } else {
+            self.session.notify(
+                "textDocument/didOpen",
+                json!({
+                    "textDocument":{"uri":uri,"version":version,"languageId":language,"text":text}
+                }),
+                active,
+            )?;
+        }
+        let incremental_end = (sync == DocumentSync::Incremental)
             .then(|| self.session.encoding.position(text, text.len()))
             .transpose()?;
         self.open.insert(
@@ -170,7 +223,17 @@ impl Documents {
                 incremental_end,
             },
         );
-        Ok(version)
+        Ok(Some(version))
+    }
+
+    fn close(&mut self, uri: &str, active: &dyn Fn() -> bool) -> io::Result<()> {
+        self.session.notify(
+            "textDocument/didClose",
+            json!({"textDocument":{"uri":uri}}),
+            active,
+        )?;
+        self.open.remove(uri);
+        Ok(())
     }
 
     fn close_other_documents(&mut self, keep: &str, active: &dyn Fn() -> bool) -> io::Result<()> {
@@ -181,12 +244,7 @@ impl Documents {
             .cloned()
             .collect();
         for uri in others {
-            self.session.notify(
-                "textDocument/didClose",
-                json!({"textDocument":{"uri":uri}}),
-                active,
-            )?;
-            self.open.remove(&uri);
+            self.close(&uri, active)?;
         }
         Ok(())
     }
@@ -222,13 +280,6 @@ impl Server {
             .join(config::FILE_NAME);
         let root = project.root.canonicalize()?;
         let configured = user_executable(&path, &plugin.name, &root);
-        if let Ok(mut servers) = project.language_servers.0.try_lock()
-            && servers
-                .get(&plugin.name)
-                .is_some_and(|docs| configured.as_ref().ok() != Some(&docs.executable))
-        {
-            servers.remove(&plugin.name);
-        }
         Ok(Self {
             package: plugin.name.clone(),
             settings_file: path,
@@ -259,40 +310,71 @@ impl Server {
         active: &dyn Fn() -> bool,
         call: impl FnOnce(&mut Documents) -> io::Result<T>,
     ) -> io::Result<T> {
-        let mut servers = self.connections.lock(active)?;
-        // A selection may outlive the User Settings under which the command was discovered.
-        let current = user_executable(&self.settings_file, &self.package, &self.root);
-        if current.as_ref().ok() != Some(&self.executable) {
-            servers.remove(&self.package);
-            current?;
-            return Err(error(
-                "Language server changed in User Settings. Refresh the selection.",
-            ));
-        }
-        if servers.get_mut(&self.package).is_some_and(|docs| {
-            docs.executable != self.executable
-                || !docs.session.is_running()
+        let connection = self.connection()?;
+        let active = || active() && !connection.retired.load(Ordering::Acquire);
+        let mut documents = connection.lock(&active)?;
+        if documents.as_mut().is_some_and(|docs| {
+            !docs.session.is_running()
                 || revision.is_some_and(|expected| expected != docs.input_revision)
                 || matches!(query, Query::Verify)
                 || (matches!(query, Query::References) && docs.used_index)
         }) {
-            servers.remove(&self.package);
+            documents.take();
         }
-        let docs = match servers.entry(self.package.clone()) {
-            std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-            std::collections::btree_map::Entry::Vacant(e) => {
-                e.insert(self.start(revision, active)?)
-            }
+        let docs = match &mut *documents {
+            Some(docs) => docs,
+            empty => empty.insert(self.start(revision, &active, connection.retired.clone())?),
         };
         // Each independent preview and the final authority check must see references outside this project too.
         // Keep the process that negotiated capabilities for the first preview on unchanged inputs.
         if matches!(query, Query::References | Query::Verify) {
             docs.used_index = true;
         }
-        call(docs)
+        let result = call(docs)?;
+        if !active() {
+            return Err(lsp_session::interrupted());
+        }
+        Ok(result)
     }
 
-    fn start(&self, revision: Option<&str>, active: &dyn Fn() -> bool) -> io::Result<Documents> {
+    fn connection(&self) -> io::Result<Arc<Connection>> {
+        let mut connections = self
+            .connections
+            .0
+            .lock()
+            .map_err(|_| error("Language server registry unavailable"))?;
+        // A selection may outlive the User Settings under which the command was discovered.
+        let current = user_executable(&self.settings_file, &self.package, &self.root);
+        if connections
+            .get(&self.package)
+            .is_some_and(|connection| current.as_ref().ok() != Some(&connection.executable))
+            && let Some(connection) = connections.remove(&self.package)
+        {
+            connection.retired.store(true, Ordering::Release);
+        }
+        if current? != self.executable {
+            return Err(error(
+                "Language server changed in User Settings. Refresh the selection.",
+            ));
+        }
+        Ok(connections
+            .entry(self.package.clone())
+            .or_insert_with(|| {
+                Arc::new(Connection {
+                    executable: self.executable.clone(),
+                    retired: Arc::default(),
+                    documents: Mutex::default(),
+                })
+            })
+            .clone())
+    }
+
+    fn start(
+        &self,
+        revision: Option<&str>,
+        active: &dyn Fn() -> bool,
+        retired: Arc<AtomicBool>,
+    ) -> io::Result<Documents> {
         let input_revision = match revision {
             Some(revision) => revision.to_owned(),
             None => {
@@ -300,8 +382,7 @@ impl Server {
             }
         };
         Ok(Documents {
-            executable: self.executable.clone(),
-            session: Session::start(&self.executable, &self.root, active)?,
+            session: Session::start(&self.executable, &self.root, active, retired)?,
             open: BTreeMap::new(),
             input_revision,
             used_index: false,
@@ -500,14 +581,21 @@ fn unique_rename(
 pub(crate) fn unavailable(project: &Project, plugin: &FormatPlugin) -> Option<String> {
     Server::configured(project, plugin)
         .and_then(|server| {
-            let mut sessions = server
+            let connection = server
                 .connections
                 .0
+                .lock()
+                .map_err(|_| error("Language server registry unavailable"))?
+                .get(&server.package)
+                .filter(|connection| connection.executable == server.executable)
+                .cloned()
+                .ok_or_else(|| error("Language server has not connected"))?;
+            let mut documents = connection
+                .documents
                 .try_lock()
                 .map_err(|_| error("Language server is busy"))?;
-            let docs = sessions
-                .get_mut(&server.package)
-                .filter(|docs| docs.executable == server.executable)
+            let docs = documents
+                .as_mut()
                 .ok_or_else(|| error("Language server has not connected"))?;
             if !docs.session.is_running() {
                 return Err(error("Language server is offline"));
@@ -551,54 +639,24 @@ impl Rename {
         self.server
             .connected_at(query, Some(&revision), active, |docs| {
                 docs.close_other_documents(&uri, active)?;
-                docs.sync(&uri, &self.server.language, text, active)?;
+                for (file, original) in snapshot.overlays() {
+                    let original = std::str::from_utf8(original).map_err(io::Error::other)?;
+                    docs.sync_overlay(
+                        &self.server.uri(file)?,
+                        &self.server.language,
+                        original,
+                        active,
+                    )?;
+                }
+                if !snapshot.overlays().contains_key(&self.file) {
+                    docs.sync(&uri, &self.server.language, text, active)?;
+                }
                 let pos = docs
                     .session
                     .encoding
                     .position(text, self.identifier.start)?;
                 call(docs, json!({"textDocument":{"uri":uri},"position":pos}))
             })
-    }
-
-    fn replacement(
-        &self,
-        snapshot: &WorkspaceSnapshot,
-        uri: &str,
-        range: &Value,
-        new: &str,
-        encoding: &Encoding,
-    ) -> io::Result<SourceReplacement> {
-        let path = lsp_session::uri_path(uri)?;
-        let root = lsp_session::uri_path(&lsp_session::file_uri(&self.server.root)?)?;
-        let relative = path.strip_prefix(root).map_err(|_| {
-            error(format!(
-                "{} is outside the project write policy",
-                path.display()
-            ))
-        })?;
-        if relative
-            .components()
-            .any(|part| !matches!(part, std::path::Component::Normal(_)))
-        {
-            return Err(error(format!(
-                "{} is outside the project write policy",
-                path.display()
-            )));
-        }
-        let file =
-            crate::tracked::source_path(relative).ok_or_else(|| error("Invalid file path"))?;
-        let bytes = snapshot.source(&file)?;
-        let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-        let range = encoding.byte(text, &range["start"])?..encoding.byte(text, &range["end"])?;
-        let old = text
-            .get(range.clone())
-            .ok_or_else(|| error(format!("Invalid range in {file}")))?;
-        Ok(SourceReplacement {
-            file,
-            range,
-            old: old.to_owned(),
-            new: new.to_owned(),
-        })
     }
 }
 
@@ -711,18 +769,17 @@ impl WorkspaceProvider for Rename {
                 let edit = docs
                     .session
                     .request("textDocument/rename", target, active)?;
-                replies::text_edits(&edit, |uri| docs.open.get(uri).map(|d| d.version))?
-                    .into_iter()
-                    .map(|edit| {
-                        self.replacement(
-                            snapshot,
-                            edit.uri,
-                            edit.range,
-                            edit.new_text,
-                            &docs.session.encoding,
-                        )
-                    })
-                    .collect::<io::Result<Vec<_>>>()
+                let edits = replies::text_edits(
+                    &edit,
+                    |uri| docs.open.get(uri).map(|d| d.version),
+                    active,
+                )?;
+                let ranges = ranges::ReplyRanges::new(&self.server.root, docs.session.encoding)?;
+                ranges.resolve(
+                    edits.into_iter().map(Ok),
+                    |file| snapshot.source(file),
+                    active,
+                )
             })?;
         Ok(ProviderEdit {
             result_path,
