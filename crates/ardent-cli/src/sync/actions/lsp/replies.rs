@@ -477,7 +477,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn document_sync_sends_only_negotiated_notifications_and_versions() -> io::Result<()> {
-        use super::super::{Documents, Session};
+        use super::super::{Documents, Indexing, Session};
         use std::{fs, os::unix::fs::PermissionsExt};
 
         let dir = tempfile::tempdir()?;
@@ -532,7 +532,13 @@ while True:
         ] {
             fs::write(executable.with_extension("json"), capabilities.to_string())?;
             let mut docs = Documents {
-                session: Session::start(&executable, dir.path(), &|| true, Default::default())?,
+                session: Session::start(
+                    &executable,
+                    dir.path(),
+                    Indexing::OnDemand,
+                    &|| true,
+                    Default::default(),
+                )?,
                 open: Default::default(),
                 input_revision: String::new(),
                 used_index: false,

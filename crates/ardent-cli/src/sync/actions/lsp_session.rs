@@ -14,6 +14,12 @@ use serde_json::{Value, json};
 const TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
+#[derive(Clone, Copy)]
+pub(super) enum Indexing {
+    Eager,
+    OnDemand,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Encoding {
     Utf8,
@@ -207,9 +213,10 @@ impl Session {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    pub(crate) fn start(
+    pub(super) fn start(
         executable: &Path,
         root: &Path,
+        indexing: Indexing,
         active: &dyn Fn() -> bool,
         retired: Arc<AtomicBool>,
     ) -> io::Result<Self> {
@@ -226,7 +233,7 @@ impl Session {
         }
         let uri = file_uri(root)?;
         let mut session = Self::spawn(executable, retired)?;
-        session.initialize(root, &uri, active)?;
+        session.initialize(root, &uri, indexing, active)?;
         Ok(session)
     }
 
@@ -294,7 +301,13 @@ impl Session {
         Ok(session)
     }
 
-    fn initialize(&mut self, root: &Path, uri: &str, active: &dyn Fn() -> bool) -> io::Result<()> {
+    fn initialize(
+        &mut self,
+        root: &Path,
+        uri: &str,
+        indexing: Indexing,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
         let params = json!({
             "processId": std::process::id(),
             "clientInfo":{"name":"Ardent"},
@@ -309,7 +322,10 @@ impl Session {
                 },
                 "experimental":{"serverStatusNotification":true}
             },
-            "initializationOptions":{"cargo":{"buildScripts":{"enable":false}}, "procMacro":{"enable":false},"checkOnSave":false}
+            "initializationOptions":{
+                "cachePriming":{"enable":matches!(indexing, Indexing::Eager)},
+                "cargo":{"buildScripts":{"enable":false}}, "procMacro":{"enable":false},"checkOnSave":false
+            }
         });
         let result = self.request("initialize", params, active)?;
         let capabilities = result
@@ -625,6 +641,7 @@ def send(msg):
 
 init = read()
 assert init["method"] == "initialize"
+assert init["params"]["initializationOptions"]["cachePriming"]["enable"] is False
 send({"id":init["id"], "result":{"capabilities":{"positionEncoding":"utf-8","renameProvider":True}}})
 assert read()["method"] == "initialized"
 request = read()
@@ -634,7 +651,13 @@ send({"id":request["id"], "result":[]})
 "#;
         fs::write(&executable, script)?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
-        let mut session = Session::start(&executable, dir.path(), &|| true, Arc::default())?;
+        let mut session = Session::start(
+            &executable,
+            dir.path(),
+            Indexing::OnDemand,
+            &|| true,
+            Arc::default(),
+        )?;
         assert_eq!(session.encoding, Encoding::Utf8);
         assert!(session.is_running());
         assert_eq!(session.capabilities["renameProvider"], true);
@@ -664,6 +687,7 @@ send({"id":request["id"], "result":[]})
         let result = Session::start(
             &executable,
             dir.path(),
+            Indexing::Eager,
             &|| start.elapsed() < Duration::from_millis(100),
             Arc::default(),
         );
@@ -685,7 +709,13 @@ send({"id":request["id"], "result":[]})
             include_bytes!("../../../tests/common/stalled_language_server.py"),
         )?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
-        let mut session = Session::start(&executable, dir.path(), &|| true, Arc::default())?;
+        let mut session = Session::start(
+            &executable,
+            dir.path(),
+            Indexing::OnDemand,
+            &|| true,
+            Arc::default(),
+        )?;
         let document = json!({"textDocument": {"uri": "file:///a.rs", "languageId": "rust", "version": 1, "text": "a".repeat(4 * 1024 * 1024)}});
         let start = Instant::now();
         let checks = std::cell::Cell::new(0);

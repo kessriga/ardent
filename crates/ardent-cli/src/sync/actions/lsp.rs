@@ -27,7 +27,7 @@ use ardent_format::{FormatPlugin, LanguageCommand};
 use inputs::Inputs;
 use serde_json::{Value, json};
 
-use super::lsp_session::{self, Encoding, Session};
+use super::lsp_session::{self, Encoding, Indexing, Session};
 use super::workspace::{
     ProviderEdit, SourceReplacement, WorkspaceProvider, WorkspaceRegistration, WorkspaceResolver,
     WorkspaceScope, WorkspaceSnapshot,
@@ -412,8 +412,14 @@ impl Server {
                 "Language server changed in User Settings. Refresh the selection.",
             ));
         }
+        // Prime in the background only when this index can serve the first preview.
+        let indexing = if revision.is_none() && !self.has_enclosing_workspace() {
+            Indexing::Eager
+        } else {
+            Indexing::OnDemand
+        };
         Ok(Documents {
-            session: Session::start(&self.executable, &self.root, active, retired)?,
+            session: Session::start(&self.executable, &self.root, indexing, active, retired)?,
             open: BTreeMap::new(),
             input_revision,
             used_index: false,
