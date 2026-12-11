@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use ardent_core::actions::{ActionParameter, SiblingPlacement};
+use ardent_core::actions::{ActionId, ActionParameter, SiblingPlacement};
 use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 
 use super::{ActionOwner, Contents, Field, Items, instance_fields, property};
@@ -40,7 +40,13 @@ impl<'a> Grant<'a> {
             "create-node" => ActionVerb::CreateNode,
             "move-node" => ActionVerb::MoveNode,
             "delete-node" => ActionVerb::DeleteNode,
+            _ if ActionId::is_workspace_id(name) && target.is_empty() => ActionVerb::Workspace,
             _ => return None,
+        };
+        let target = if verb == ActionVerb::Workspace {
+            name
+        } else {
+            target
         };
         Some(Self {
             verb,
@@ -161,6 +167,7 @@ fn rows(
             | ActionVerb::AppendListItem
             | ActionVerb::AddProperty
             | ActionVerb::DeleteNode
+            | ActionVerb::Workspace
             | ActionVerb::MoveNode => {
                 rows.extend(
                     grants
@@ -240,6 +247,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         ActionVerb::DeleteProperty => "delete-property",
         ActionVerb::AppendListItem => "append-list-item",
         ActionVerb::AddProperty => "add-property",
+        ActionVerb::Workspace => grant.target,
         ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };
@@ -253,6 +261,12 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         fields.extend(grant.details());
     }
     let inputs = match grant.verb {
+        ActionVerb::Workspace => grant
+            .instance
+            .into_iter()
+            .flat_map(|action| &action.arguments)
+            .map(|parameter| argument(parameter, None, definitions))
+            .collect(),
         ActionVerb::MoveNode => SiblingPlacement::parameters()
             .iter()
             .map(|parameter| argument(parameter, None, definitions))
@@ -261,7 +275,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
     };
     fields.push(arguments(inputs));
     let label = grant.instance.map_or(name, |a| a.label.as_str());
-    let mut key = if grant.target.is_empty() {
+    let mut key = if grant.target.is_empty() || grant.verb == ActionVerb::Workspace {
         name.to_owned()
     } else {
         format!("{name} {}", grant.target)

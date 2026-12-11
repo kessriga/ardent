@@ -35,6 +35,150 @@ fn finish_with(browser: &mut Browser, load: &impl Fn(&str) -> io::Result<Documen
 
 struct Agent(Arc<AtomicUsize>);
 
+#[test]
+fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Result<()> {
+    use ardent_core::actions::{
+        ActionId, ActionParameter, ActionPreview, AvailableActions, PreviewRequest,
+        ReviewedReplacement,
+    };
+
+    #[derive(Default)]
+    struct Provider {
+        previews: usize,
+        writes: usize,
+        cancelled: bool,
+        pause: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    }
+
+    impl SourceActions for Provider {
+        fn available(
+            &mut self,
+            node: &str,
+            revision: &str,
+            _: &dyn Fn() -> bool,
+        ) -> io::Result<AvailableActions> {
+            Ok(AvailableActions {
+                revision: revision.into(),
+                workspace: vec![WorkspaceActionOffer {
+                    id: ActionId::Workspace("demo.rename".into()),
+                    node_path: node.into(),
+                    granted_by: vec!["demo.symbol".into()],
+                    arguments: vec![ActionParameter::required("new-name", None)],
+                    result: "renamed node".into(),
+                    enabled: true,
+                }],
+                ..Default::default()
+            })
+        }
+
+        fn preview(
+            &mut self,
+            node: &str,
+            _: &str,
+            request: &PreviewRequest,
+            active: &dyn Fn() -> bool,
+        ) -> io::Result<ActionPreview> {
+            if let Some((started, wait)) = self.pause.take() {
+                started.send(()).expect("preview started");
+                wait.recv_timeout(Duration::from_secs(3))
+                    .expect("dismiss preview");
+                self.cancelled = !active();
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"));
+            }
+            let args = request.arguments.as_slice();
+            assert_eq!(request.verb.as_str(), "demo.rename");
+            assert_eq!(args, ["query"]);
+            self.previews += 1;
+            Ok(ActionPreview::Complete {
+                node_path: node.into(),
+                digest: "reviewed".into(),
+                replacements: vec![ReviewedReplacement::from_range(
+                    "calls",
+                    None,
+                    b"old()",
+                    0..3,
+                    &args[0],
+                )?],
+            })
+        }
+
+        fn execute_preview(
+            &mut self,
+            node: &str,
+            _: &str,
+            request: &PreviewRequest,
+            digest: &str,
+        ) -> io::Result<Created> {
+            assert_eq!(
+                (request.verb.as_str(), request.arguments.as_slice(), digest),
+                ("demo.rename", &["query".to_owned()][..], "reviewed")
+            );
+            self.writes += 1;
+            Ok(Created {
+                node_path: node.into(),
+                refresh_error: None,
+                remapped: Default::default(),
+            })
+        }
+        fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
+            Ok(Vec::new())
+        }
+        fn create(&mut self, _: &str, _: &str, _: &str, _: &[String]) -> io::Result<Created> {
+            Err(io::Error::other("unexpected create"))
+        }
+        fn refresh(&mut self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let (started, previewing) = mpsc::channel();
+    let (resume, wait) = mpsc::channel();
+    let host = Arc::new(Mutex::new(Provider {
+        pause: Some((started, wait)),
+        ..Default::default()
+    }));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(host.clone());
+    browser.enter(&load);
+    for decision in [None, Some('n'), Some('y')] {
+        press(&mut browser, Char('A'));
+        finish(&mut browser);
+        press(&mut browser, Enter);
+        for ch in "query".chars() {
+            press(&mut browser, Char(ch));
+        }
+        press(&mut browser, Enter);
+        let Some(decision) = decision else {
+            previewing
+                .recv_timeout(Duration::from_secs(3))
+                .expect("running preview");
+            press(&mut browser, Esc);
+            resume.send(()).expect("reader closed");
+            assert!(host.lock().expect("host").cancelled);
+            continue;
+        };
+        finish(&mut browser);
+        press(&mut browser, Char('l'));
+        let (rows, paging) = snapshot(&browser, 110, 30);
+        let text = rows.join("\n");
+        for expected in [
+            "calls",
+            "1:1",
+            "old: \"old\"",
+            "new: \"query\"",
+            "Apply reviewed edit?",
+        ] {
+            assert!(text.contains(expected), "{text}");
+        }
+        assert_eq!(host.lock().expect("host").writes, 0);
+        browser.dialog_key(Char(decision).into(), &paging, &load);
+        finish(&mut browser);
+    }
+    let provider = host.lock().expect("host");
+    assert_eq!((provider.previews, provider.writes), (2, 1));
+    Ok(())
+}
+
 impl HostedAgent for Agent {
     fn plan(&self, request: AgentRequest, feedback: &AgentFeedback) -> io::Result<AgentReply> {
         assert_eq!(request.file, "notes.md");
@@ -50,6 +194,7 @@ impl HostedAgent for Agent {
                     summary: "Create function reset".into(),
                     details: vec!["create-node rust.fn reset on notes.md".into()],
                     initialized_type: None,
+                    replacements: Vec::new(),
                     replaces_contents: false,
                     arguments: Vec::new(),
                 },
@@ -58,6 +203,7 @@ impl HostedAgent for Agent {
                     summary: "Set return type to u32".into(),
                     details: vec!["set-property return-type u32 on step 1".into()],
                     initialized_type: None,
+                    replacements: Vec::new(),
                     replaces_contents: false,
                     arguments: Vec::new(),
                 },
@@ -128,6 +274,7 @@ fn remapped_navigation_on_a_wrapped_target_cannot_approve_the_plan() -> io::Resu
         reason: "User request".into(),
         arguments: vec![],
         initialized_type: None,
+        replacements: Vec::new(),
         replaces_contents: false,
     };
     browser.dialog.as_mut().expect("modal").stage =
@@ -214,6 +361,65 @@ fn a_short_review_can_page_through_steps_and_requires_room_for_approval() {
     browser.dialog_key(Char('y').into(), &paging, &load);
     finish(&mut browser);
     assert_eq!(writes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn both_review_windows_page_multiline_replacements_before_dismissal() -> io::Result<()> {
+    use ardent_core::actions::ReviewedReplacement;
+
+    let edits = [
+        ReviewedReplacement::from_range("calls", None, b"a\na", 2..3, "new\r\n\tvalue")?,
+        ReviewedReplacement::from_range(
+            "declaration",
+            Some("declaration#item"),
+            b"a",
+            0..1,
+            &("x".repeat(240) + " Ω"),
+        )?,
+    ];
+    for (command, dismissal) in [('A', Char('n')), ('G', Esc)] {
+        let mut browser = Browser::new(files(None));
+        browser.actions = Some(Arc::new(Mutex::new(Properties::default())));
+        browser.agent = Some(Arc::new(Agent(Arc::default())));
+        browser.enter(&load);
+        press(&mut browser, Char(command));
+        finish(&mut browser);
+        let plan = AgentPlan::reviewed(
+            vec![PlanStep {
+                summary: "Rename".into(),
+                reason: "User request".into(),
+                details: vec![],
+                initialized_type: None,
+                replaces_contents: false,
+                arguments: vec![],
+                replacements: edits.to_vec(),
+            }],
+            |_| unreachable!("inspection and dismissal cannot publish"),
+        )?;
+        browser.dialog.as_mut().expect("review window").stage = Stage::Review(plan);
+        press(&mut browser, Char('l'));
+        let mut seen = Vec::new();
+        for _ in 0..64 {
+            let (rows, paging) = snapshot(&browser, 58, 12);
+            seen.extend(rows);
+            if !paging.more {
+                break;
+            }
+            browser.dialog_key(KeyCode::PageDown.into(), &paging, &load);
+        }
+        let seen = seen.join("\n");
+        for expected in [r#"new: "new\r\n\tvalue""#, "declaration#item", "2:1", "Ω"] {
+            assert!(seen.contains(expected), "{seen}");
+        }
+        press(&mut browser, dismissal);
+        assert!(
+            browser
+                .dialog
+                .as_ref()
+                .is_none_or(|d| d.minimized && matches!(d.stage, Stage::Prompt))
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -737,9 +943,17 @@ impl SourceActions for Properties {
         node: &str,
         _: &str,
         request: &ardent_core::actions::PreviewRequest,
+        _: &dyn Fn() -> bool,
     ) -> io::Result<ardent_core::actions::ActionPreview> {
         assert_eq!(request.arguments, ["demo.deadline", "tomorrow"]);
         Ok(ardent_core::actions::ActionPreview::Complete {
+            replacements: vec![ardent_core::actions::ReviewedReplacement::from_range(
+                "notes.md",
+                Some(node),
+                b"  previous value\n",
+                0..17,
+                "tomorrow",
+            )?],
             node_path: node.into(),
             digest: "verified".into(),
         })
@@ -993,6 +1207,20 @@ fn picker_submits_the_selected_descendants_existing_source_edit() -> io::Result<
             assert!(Instant::now() < until, "property preview did not finish");
             thread::yield_now();
         }
+        let mut pages = Vec::new();
+        for _ in 0..16 {
+            let (rows, paging) = snapshot(&browser, 64, 9);
+            pages.extend(rows);
+            if !paging.more {
+                break;
+            }
+            browser.handle_key(KeyCode::PageDown.into(), &paging, &load, |_, _, _| {
+                unreachable!("paging a replacement cannot submit it")
+            });
+        }
+        let review = pages.join("\n");
+        assert!(review.contains(r#"old: "  previous value\n""#), "{review}");
+        assert!(review.contains(r#"new: "tomorrow""#), "{review}");
         let mut confirmed = expected.clone();
         confirmed.kind = EditKind::ReviewedSource {
             revision: doc.action_revision.clone(),
@@ -1045,6 +1273,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     dialog.stage = Stage::Available(ActionList::from_offers(
         target,
         AvailableActions {
+            workspace: Vec::new(),
             moves: Vec::new(),
             rejected_creations: Default::default(),
             delete: None,
@@ -1126,6 +1355,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         Stage::Available(ActionList::from_offers(
             path,
             AvailableActions {
+                workspace: Vec::new(),
                 moves: Vec::new(),
                 rejected_creations: Default::default(),
                 delete: None,
@@ -1403,6 +1633,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
             "using: step 1, step 2".into(),
         ],
         initialized_type: None,
+        replacements: Vec::new(),
         replaces_contents: true,
         arguments: vec![("argument".into(), body.into())],
     };

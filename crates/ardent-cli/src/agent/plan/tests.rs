@@ -1,13 +1,14 @@
 mod initialization;
+mod workspace;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use ardent_core::actions::ActionId;
 use ardent_core::actions::{ActionPreview, PreviewRequest, PropertyBinding, SourceActions};
 use ardent_core::structure;
-use ardent_core::tags::ActionVerb;
 use serde_json::{Value, json};
 
 use super::{Plan, Step};
@@ -169,13 +170,13 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
     let file = &outline.nodes[0].path;
     let mut request = PreviewRequest {
-        verb: ActionVerb::CreateNode,
+        verb: ActionId::CreateNode,
         arguments: vec!["rust.union".into()],
         scope: None,
         initialization: vec![],
     };
     let ActionPreview::Outstanding { scope, properties } =
-        project.preview(file, &revision, &request)?
+        project.preview(file, &revision, &request, &|| true)?
     else {
         return Err(io::Error::other("expected initialization"));
     };
@@ -199,10 +200,14 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     request
         .initialization
         .push(bind(".", "system.root.name", "Word"));
-    assert!(project.preview(file, &revision, &request).is_err());
+    assert!(
+        project
+            .preview(file, &revision, &request, &|| true)
+            .is_err()
+    );
     request.scope = Some(scope.clone());
     let ActionPreview::Outstanding { properties, .. } =
-        project.preview(file, &revision, &request)?
+        project.preview(file, &revision, &request, &|| true)?
     else {
         return Err(io::Error::other("expected field initialization"));
     };
@@ -210,15 +215,16 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     assert!(properties.iter().all(|p| p.owner == "first-field"));
     assert!(
         project
-            .preview("a.rs#mod nested", &revision, &request)
+            .preview("a.rs#mod nested", &revision, &request, &|| true)
             .is_err()
     );
     request.initialization.extend([
         bind("first-field", "system.root.name", "bits"),
         bind("first-field", "rust.field.declared-type", "u32"),
     ]);
-    let ActionPreview::Complete { node_path, digest } =
-        project.preview(file, &revision, &request)?
+    let ActionPreview::Complete {
+        node_path, digest, ..
+    } = project.preview(file, &revision, &request, &|| true)?
     else {
         return Err(io::Error::other("incomplete union"));
     };
@@ -226,10 +232,18 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
     invalid
         .initialization
         .push(bind("first-field", "system.root.name", "duplicate"));
-    assert!(project.preview(file, &revision, &invalid).is_err());
+    assert!(
+        project
+            .preview(file, &revision, &invalid, &|| true)
+            .is_err()
+    );
     invalid.initialization.pop();
     invalid.initialization[0].owner = "foreign".into();
-    assert!(project.preview(file, &revision, &invalid).is_err());
+    assert!(
+        project
+            .preview(file, &revision, &invalid, &|| true)
+            .is_err()
+    );
     invalid = request.clone();
     invalid.initialization[0].value = "Other".into();
     assert!(
@@ -293,7 +307,7 @@ fn a_previewed_checkbox_exposes_its_qualified_boolean_property() -> io::Result<(
 
 #[test]
 fn a_generic_bound_can_be_added_then_replaced_on_the_result() -> io::Result<()> {
-    let source = b"fn run<T>() {}\n";
+    let source = b"// retained \xff\nfn run<T>() {}\n";
     let (dir, project) = rust_project(source)?;
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
         {"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#fn run/generic-params/T"},"arguments":["rust.generic.bound","Copy"]},
@@ -304,7 +318,7 @@ fn a_generic_bound_can_be_added_then_replaced_on_the_result() -> io::Result<()> 
     approved.execute(&project, revisions, &|| true, &|_, _| {})?;
     assert_eq!(
         fs::read(dir.path().join("a.rs"))?,
-        b"fn run<T: Clone + Send>() {}\n"
+        b"// retained \xff\nfn run<T: Clone + Send>() {}\n"
     );
     Ok(())
 }
@@ -545,7 +559,7 @@ fn reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals() -> io::
             project.agent_action_choices(target, &|| true)?.0.revision,
         )]);
         let request = PreviewRequest {
-            verb: ActionVerb::SetProperty,
+            verb: ActionId::SetProperty,
             arguments: vec!["system.node.content".into(), code.into()],
             initialization: vec![],
             scope: None,
@@ -662,6 +676,8 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     let plan = super::ReviewedPlan {
         tag_revisions: Default::default(),
         steps: vec![super::ReviewedStep {
+            replacements: Vec::new(),
+            workspace: None,
             replaces_body: false,
             target_path: path.into(),
             action: step,
@@ -817,7 +833,7 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
     assert_eq!(choice["enabled"], true);
     assert_eq!(choice["parameters"], json!([]));
     let request = PreviewRequest {
-        verb: ActionVerb::CreateNode,
+        verb: ActionId::CreateNode,
         arguments: vec!["rust.fn".into()],
         scope: None,
         initialization: vec![],
@@ -948,6 +964,27 @@ fn inherited_visibility_on_a_trait_impl_method_is_inspectable_but_cannot_run() -
             .set_property_at(path, Some(&available.revision), "visibility", "pub")
             .is_err()
     );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
+fn a_changed_read_only_observation_prevents_structural_execution() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    let notes = dir.path().join("notes.txt");
+    fs::write(&notes, b"before")?;
+    let mut observed = BTreeMap::from([
+        ("notes.txt".into(), structure::content_hash(b"before")),
+        ("a.rs".into(), structure::content_hash(source)),
+    ]);
+    let plan: Plan = serde_json::from_value(json!({"steps":[create()]}))?;
+    let reviewed = plan.review(&project, &mut observed, &|| true)?;
+    fs::write(notes, b"after")?;
+    let error = reviewed
+        .execute(&project, observed, &|| true, &|_, _| {})
+        .expect_err("changed observed source");
+    assert!(error.to_string().contains("notes.txt"), "{error}");
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     Ok(())
 }
@@ -1221,7 +1258,7 @@ fn hosted_discovery_and_approval_preserve_the_restricted_tuple_field() -> io::Re
     );
     let (approved, revisions) = review("before", first)?;
     let request = PreviewRequest {
-        verb: ActionVerb::MoveNode,
+        verb: ActionId::MoveNode,
         arguments: vec!["before".into(), first.into()],
         initialization: vec![],
         scope: None,

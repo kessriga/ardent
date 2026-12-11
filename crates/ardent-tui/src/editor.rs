@@ -111,6 +111,16 @@ impl PropertyCursor {
         self.error_scroll = 0;
     }
 
+    pub(super) fn pages_editor_feedback(&self) -> bool {
+        self.error.is_some()
+            || self.confirming_change()
+            || self
+                .draft
+                .as_ref()
+                .and_then(Draft::replacement_review)
+                .is_some()
+    }
+
     pub(super) fn confirming_change(&self) -> bool {
         self.draft
             .as_ref()
@@ -320,7 +330,7 @@ impl Draft {
             || self.target.kind == EditKind::RefreshSource
             || matches!(
                 self.picker,
-                Some(PickerPreview::Pending(_) | PickerPreview::Ready(_))
+                Some(PickerPreview::Pending(_) | PickerPreview::Ready { .. })
             )
         {
             return None;
@@ -365,6 +375,13 @@ impl Draft {
         }
     }
 
+    pub(super) fn replacement_review(&self) -> Option<&str> {
+        match self.picker.as_ref()? {
+            PickerPreview::Ready { review, .. } if !review.is_empty() => Some(review),
+            _ => None,
+        }
+    }
+
     pub(super) fn preview_status(&self) -> Option<&str> {
         if let Some(warning) = &self.reference_repair {
             return Some(warning);
@@ -375,7 +392,7 @@ impl Draft {
         match self.picker.as_ref()? {
             PickerPreview::Editing => None,
             PickerPreview::Pending(_) => Some("Previewing property edit…"),
-            PickerPreview::Ready(_) => Some("Press Enter to apply the previewed value."),
+            PickerPreview::Ready { .. } => Some("Press Enter to apply the previewed value."),
         }
     }
 
@@ -410,7 +427,7 @@ impl Draft {
                 }
                 PickerPreview::Editing => &["Enter preview", escape],
                 PickerPreview::Pending(_) => &[escape],
-                PickerPreview::Ready(_) => &["Enter apply", escape],
+                PickerPreview::Ready { .. } => &["Enter apply", escape],
             },
             _ if self.value_choices().is_some() => {
                 &["Ctrl+j/k or ↑/↓ choose", "Enter select", escape]
@@ -1689,7 +1706,10 @@ impl Browser {
                             page.cursor = Some(cursor);
                             return true;
                         }
-                        (Some(PickerPreview::Ready(digest)), EditKind::Source { revision, .. }) => {
+                        (
+                            Some(PickerPreview::Ready { digest, .. }),
+                            EditKind::Source { revision, .. },
+                        ) => {
                             target.kind = EditKind::ReviewedSource {
                                 revision: revision.clone(),
                                 digest: digest.clone(),

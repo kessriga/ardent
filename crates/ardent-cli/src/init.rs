@@ -176,7 +176,7 @@ fn create_project(root: &Path, contents: &str) -> io::Result<()> {
     let stage = tempfile::tempdir_in(".")?;
     let candidate = stage.path().join(ARDENT_DIR);
     fs::create_dir(&candidate)?;
-    layout::write_atomic(&candidate, ".gitignore", b"/cache/\n")?;
+    layout::write_atomic(&candidate, ".gitignore", layout::PROJECT_GITIGNORE)?;
     layout::write_atomic(&candidate, config::FILE_NAME, contents.as_bytes())?;
     layout::remove_empty_cache(&candidate)?;
     layout::publish_directory(&candidate, root)

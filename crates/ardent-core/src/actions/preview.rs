@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
+use std::io;
+
+use super::ActionId;
 
 use serde::{Deserialize, Serialize};
 
-use crate::tags::{ActionVerb, ValueType};
+use crate::tags::ValueType;
 use crate::view::FieldValue;
 
 /// Relative owners live only within one creation preview. The proposed child uses ".".
@@ -95,10 +98,25 @@ pub enum Initialization {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewRequest {
-    pub verb: ActionVerb,
+    pub verb: ActionId,
     pub arguments: Vec<String>,
     pub initialization: Vec<PropertyBinding>,
     pub scope: Option<String>,
+}
+
+impl PreviewRequest {
+    /// Resolve a plugin action ID and reject unexpected structural initialization.
+    pub fn workspace_id(&self) -> io::Result<Option<&str>> {
+        match &self.verb {
+            ActionId::Workspace(id) if self.initialization.is_empty() && self.scope.is_none() => {
+                Ok(Some(id))
+            }
+            ActionId::Workspace(_) => Err(io::Error::other(
+                "Workspace action does not accept creation properties",
+            )),
+            _ => Ok(None),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -111,6 +129,7 @@ pub enum ActionPreview {
     Complete {
         node_path: String,
         digest: String,
+        replacements: Vec<super::ReviewedReplacement>,
     },
 }
 

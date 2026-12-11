@@ -126,6 +126,7 @@ pub(crate) enum TagEditLock {
 /// The project and the format instances shared by its sync, preview and action workers.
 #[derive(Clone)]
 pub(crate) struct Project {
+    pub(crate) workspace: actions::WorkspaceActions,
     pub(crate) root: PathBuf,
     formats: Arc<FormatSession>,
     pub(crate) browse_conflicts: Arc<RwLock<BTreeSet<String>>>,
@@ -138,6 +139,7 @@ impl Project {
     pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            workspace: Default::default(),
             formats: Arc::default(),
             browse_conflicts: Arc::default(),
             positions: Default::default(),
@@ -190,8 +192,9 @@ pub(crate) fn initial_browse(
     )
 }
 
-/// Finish both journals under the project lock before inspecting or writing tag views.
+/// Finish structural journals under the project lock before inspecting or writing tag views.
 fn recover_interrupted_edits(root: &Path) -> io::Result<()> {
+    actions::require_workspace_settled(root)?;
     creation_store::recover(root)?;
     views::reorder::recover(root)
 }
@@ -217,14 +220,20 @@ fn run_with_lock(
     };
     let (mut config, mut text) = settings()?;
     let (mut patterns, mut overrides) = project_patterns(root, &config).map_err(pattern_error)?;
-    let _lock = match held_lock {
+    let project_lock = match held_lock {
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
     };
-    recover_interrupted_edits(root).map_err(|source| SyncError::Io {
-        path: ardent_dir.clone(),
-        source,
-    })?;
+    let active: &dyn Fn() -> bool = match mode {
+        Run::Edit { active, .. } => active,
+        _ => &|| true,
+    };
+    actions::recover_workspace(project, &project_lock, active)
+        .and_then(|()| recover_interrupted_edits(root))
+        .map_err(|source| SyncError::Io {
+            path: ardent_dir.clone(),
+            source,
+        })?;
     // A competing edit or an interrupted reorder can change the config before we acquire the lock.
     let path = ardent_dir.join(config::FILE_NAME);
     if fs::read_to_string(&path).map_err(|source| SyncError::Io { path, source })? != text {
@@ -751,7 +760,10 @@ fn edit_lock(ardent_dir: &Path, active: &dyn Fn() -> bool) -> Result<File, SyncE
     let (path, file) = open_project_lock(ardent_dir)?;
     while active() {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => {
+                return settled_edit_lock(ardent_dir, file)
+                    .map_err(|source| SyncError::Io { path, source });
+            }
             Err(std::fs::TryLockError::WouldBlock) => {
                 std::thread::sleep(std::time::Duration::from_millis(50))
             }
@@ -764,6 +776,15 @@ fn edit_lock(ardent_dir: &Path, active: &dyn Fn() -> bool) -> Result<File, SyncE
         path,
         source: io::Error::new(io::ErrorKind::Interrupted, "The edit closed."),
     })
+}
+
+/// Only sync may resume a pending workspace action. Ordinary edits must wait for its outcome.
+fn settled_edit_lock(ardent_dir: &Path, lock: File) -> io::Result<File> {
+    let root = ardent_dir
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing project root"))?;
+    actions::require_workspace_settled(root)?;
+    Ok(lock)
 }
 
 /// Creates the directory `relative_path` in `.ardent/`, and fails when a part of it is a symlink.

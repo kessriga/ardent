@@ -661,8 +661,10 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.select_lower_property_row("▾ @set-property", &format!("▸ {property}"))?;
         session.keys(b"\r")?;
         session.wait_for("Editing")?;
+        let before_approval = fs::read_to_string(&path)?;
         session.keys(replacement)?;
-        session.wait_for("Press Enter to apply")?;
+        session.wait_screen(&["Enter apply", file, "old:", "new:"], &[])?;
+        assert_eq!(fs::read_to_string(&path)?, before_approval);
         session.keys(b"\r")?;
         session.wait_until("save the edited property", |_| {
             fs::read_to_string(&path).is_ok_and(|s| s.contains(expected))

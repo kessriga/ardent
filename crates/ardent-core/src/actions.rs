@@ -14,14 +14,18 @@ pub const DELETE_NODE_DESCRIPTION: &str =
     "Deletes the node and its descendants from the source file.";
 
 mod choices;
+mod id;
 mod placement;
 mod preview;
+mod workspace;
 pub use choices::ActionChoice;
+pub use id::ActionId;
 pub use placement::{MoveDirection, SiblingPlacement};
 pub use preview::{
     ActionPreview, CreateSignature, DraftNode, DraftProperty, Initialization, PreviewRequest,
     PropertyBinding,
 };
+pub use workspace::{ReplacementContent, ReviewedReplacement, WorkspaceActionOffer};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -42,7 +46,8 @@ impl CreateGrant {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActionParameter {
     pub name: String,
     pub required: bool,
@@ -125,6 +130,7 @@ pub struct NodeEditDeclaration {
 #[derive(Default)]
 pub struct AvailableActions {
     pub revision: String,
+    pub workspace: Vec<WorkspaceActionOffer>,
     pub create: Vec<CreateSignature>,
     /// Granted child types whose required initialization could not be resolved.
     pub rejected_creations: BTreeMap<String, String>,
@@ -162,6 +168,7 @@ pub trait SourceActions {
     ) -> io::Result<AvailableActions> {
         Ok(AvailableActions {
             revision: revision.to_owned(),
+            workspace: Vec::new(),
             delete: None,
             moves: Vec::new(),
             create: self.list(node, revision)?,
@@ -200,6 +207,7 @@ pub trait SourceActions {
         _node: &str,
         _revision: &str,
         _request: &PreviewRequest,
+        _active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
         Err(io::Error::other("action preview is unavailable"))
     }

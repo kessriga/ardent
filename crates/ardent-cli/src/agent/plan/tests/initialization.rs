@@ -31,7 +31,7 @@ fn check_offers(project: &Project, path: &str, errors: &mut Vec<String>) -> io::
             .iter()
             .map(|p| sample(p).to_owned())
             .collect::<Vec<_>>();
-        let request = selected.positional_create(path, &offer.child_type, &values)?;
+        let request = selected.positional_create(path, &offer.child_type, &values, &|| true)?;
         match selected.public_preview(path, &request, &|| true) {
             Ok(ActionPreview::Complete { .. }) => {}
             Ok(ActionPreview::Outstanding { properties, .. }) => errors.push(format!(
@@ -180,7 +180,7 @@ fn complex_rust_initializers_survive_verified_preview() -> io::Result<()> {
     for (parent, ty, values) in cases {
         let mut selected = project.select(parent, None, None)?;
         let values = values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
-        let request = selected.positional_create(parent, ty, &values)?;
+        let request = selected.positional_create(parent, ty, &values, &|| true)?;
         let preview = selected
             .public_preview(parent, &request, &|| true)
             .map_err(|e| io::Error::other(format!("{ty}: {e}")))?;
@@ -336,7 +336,7 @@ tag-extensions:
     {
         let mut selected = project.select("a.rs", None, None)?;
         let values = ["fresh".into(), "37".into()];
-        let request = selected.positional_create("a.rs", "rust.mod", &values)?;
+        let request = selected.positional_create("a.rs", "rust.mod", &values, &|| true)?;
         assert!(matches!(
             selected.public_preview("a.rs", &request, &|| true)?,
             ActionPreview::Complete { .. }
@@ -414,7 +414,8 @@ tag-extensions:
     )?;
     let ty = "rust.field";
     let mut selected = project.select(parent, None, None)?;
-    let other = selected.positional_create(parent, ty, &["other".into(), "u32".into()])?;
+    let other =
+        selected.positional_create(parent, ty, &["other".into(), "u32".into()], &|| true)?;
     assert!(
         matches!(selected.public_preview(parent, &other, &||true)?, ActionPreview::Outstanding { properties, .. } if properties.len() == 1 && properties[0].declaration == "review.score")
     );
@@ -453,7 +454,7 @@ tag-definitions:
     let values = ["#[cfg(unix)] const N: usize".into()];
     let preview = || -> io::Result<ActionPreview> {
         let mut selected = project.select(parent, None, None)?;
-        let request = selected.positional_create(parent, "rust.generic", &values)?;
+        let request = selected.positional_create(parent, "rust.generic", &values, &|| true)?;
         selected.public_preview(parent, &request, &|| true)
     };
     let root = candidate
@@ -521,7 +522,7 @@ tag-extensions:
     let ty = "rust.generic";
     let declaration = "#[cfg(unix)] const N: usize";
     let mut selected = project.select(parent, None, None)?;
-    let mut request = selected.positional_create(parent, ty, &[declaration.into()])?;
+    let mut request = selected.positional_create(parent, ty, &[declaration.into()], &|| true)?;
     let initial_scope = request.scope.clone();
     let ActionPreview::Outstanding { scope, properties } =
         selected.public_preview(parent, &request, &|| true)?
@@ -579,7 +580,7 @@ fn required_reference_targets_are_read_when_the_matching_creation_is_requested()
     let mut selection = project.select(parent, None, None)?;
     assert!(!selection.available_properties()?.is_empty());
     fs::write(other, "struct After;\n")?;
-    let request = selection.positional_create(parent, "rust.field", &[])?;
+    let request = selection.positional_create(parent, "rust.field", &[], &|| true)?;
     let ActionPreview::Outstanding { properties, .. } =
         selection.public_preview(parent, &request, &|| true)?
     else {

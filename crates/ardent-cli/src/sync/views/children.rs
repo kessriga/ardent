@@ -85,6 +85,17 @@ pub(super) fn project(
     definitions: &TagDefinitions,
     complete: bool,
 ) -> io::Result<()> {
+    project_with_resolution(root, context, files, unreadable, definitions, |_| complete)
+}
+
+pub(super) fn project_with_resolution(
+    root: &Path,
+    context: &mut Context,
+    files: &Files,
+    unreadable: &HashSet<PathBuf>,
+    definitions: &TagDefinitions,
+    recover_moved: impl Fn(&Path) -> bool,
+) -> io::Result<()> {
     if !definitions.has_required_children() {
         return Ok(());
     }
@@ -96,16 +107,19 @@ pub(super) fn project(
     let entries = files
         .iter()
         .filter(|(path, _)| tags::is_tag_file(path) && !blocked(root, path, unreadable))
-        .flat_map(|(_, file)| &file.view.entries)
-        .filter(|entry| entry.anchor.link.status != Status::Deleted);
-    for entry in entries {
+        .flat_map(|(path, file)| {
+            let recover = recover_moved(path);
+            file.view.entries.iter().map(move |entry| (entry, recover))
+        })
+        .filter(|(entry, _)| entry.anchor.link.status != Status::Deleted);
+    for (entry, recover) in entries {
         let old = &entry.anchor.link.path;
         if entry.anchor.link.fingerprint == empty && index.node_type(old).is_none() {
-            empty_entries.push(entry);
+            empty_entries.push((entry, recover));
             continue;
         }
         let mut link = entry.anchor.link.clone();
-        resolve::anchor(&index, &mut link, complete);
+        resolve::anchor(&index, &mut link, recover);
         moved.record(old, &link);
         assignments.insert(link.path, entry);
     }
@@ -122,8 +136,8 @@ pub(super) fn project(
         .any(|path| !assignments.valid_at(path, &index, definitions));
     // An empty fingerprint also belongs to source nodes whose entire text is their label.
     // Resolve parents first so a declared child can follow a move before a fingerprint is tried.
-    empty_entries.sort_by_key(|entry| &entry.anchor.link.path);
-    for entry in empty_entries {
+    empty_entries.sort_by_key(|(entry, _)| &entry.anchor.link.path);
+    for (entry, recover) in empty_entries {
         let old = &entry.anchor.link.path;
         let mut path = moved
             .child(old)
@@ -133,7 +147,7 @@ pub(super) fn project(
             && !assignments.supplies(&path, &index, definitions)
         {
             let mut link = entry.anchor.link.clone();
-            if resolve::anchor(&index, &mut link, complete).is_some() {
+            if resolve::anchor(&index, &mut link, recover).is_some() {
                 moved.record(old, &link);
                 path = link.path;
             }

@@ -1,0 +1,468 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use ardent_core::actions::{
+    ActionId, ActionPreview, Created, ReviewedReplacement, WorkspaceActionOffer,
+};
+use ardent_core::structure;
+use ardent_core::tags::ActionVerb;
+use serde::{Deserialize, Serialize};
+
+use super::workspace::{
+    self, PreparedWorkspaceEdit, WorkspaceRegistration, WorkspaceRevisions, WorkspaceSnapshot,
+};
+use super::{
+    PreparedEdit, Project, Selection, StagedSource, TagRevisions, action_revision,
+    refresh_after_edit, source_file, workspace_publish, workspace_receipt,
+};
+use crate::sync::views;
+
+#[derive(Clone, Default)]
+pub(crate) struct WorkspaceActions {
+    pub(crate) registrations: Vec<WorkspaceRegistration>,
+    preview: Arc<Mutex<Option<(String, WorkspaceRequest)>>>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkspaceRequest {
+    pub(crate) edit: PreparedWorkspaceEdit,
+    target: String,
+    id: String,
+    arguments: Vec<String>,
+    offer: WorkspaceActionOffer,
+    format_revision: String,
+}
+
+/// Keep the disk inputs for whole-plan preflight separate from the step's projected inputs.
+#[derive(Debug)]
+pub(crate) struct WorkspaceReview {
+    pub(crate) request: WorkspaceRequest,
+    base: WorkspaceRevisions,
+    tag_revision: Option<String>,
+}
+
+impl Selection {
+    pub(crate) fn review_replacements(
+        &self,
+        edit: &PreparedEdit,
+    ) -> io::Result<Vec<ReviewedReplacement>> {
+        let Some(mut replacement) =
+            ReviewedReplacement::between(&self.file, None, &self.bytes, &edit.bytes)?
+        else {
+            return Ok(Vec::new());
+        };
+        replacement.node = workspace::enclosing_node(&self.outline, &replacement);
+        Ok(vec![replacement])
+    }
+
+    pub(super) fn workspace_offers(&self) -> io::Result<Vec<WorkspaceActionOffer>> {
+        let Some(node) = self.index.map(|index| &self.outline.nodes[index]) else {
+            return Ok(Vec::new());
+        };
+        if self.workspace.registrations.is_empty() {
+            return Ok(Vec::new());
+        }
+        let declarations = self
+            .tags
+            .lookup(&self.file, self.tag_outline())
+            .action_declarations(node, &self.bytes, &self.definitions)?;
+        let mut offers = Vec::new();
+        for action in &self.workspace.registrations {
+            let Some(grant) = declarations
+                .iter()
+                .find(|grant| grant.verb == ActionVerb::Workspace && grant.target == action.id)
+            else {
+                continue;
+            };
+            let enabled = action.provider.supports(node)
+                && self
+                    .disabled_actions
+                    .get(&node.path)
+                    .is_none_or(|keys| !keys.contains(&action.id));
+            let id = ActionId::try_from(action.id.clone()).map_err(io::Error::other)?;
+            if !matches!(id, ActionId::Workspace(_)) {
+                return Err(io::Error::other(format!("Reserved plugin action ID {id}")));
+            }
+            offers.push(WorkspaceActionOffer {
+                id,
+                node_path: node.path.clone(),
+                granted_by: grant.granted_by.clone(),
+                arguments: action.provider.parameters(),
+                result: action.provider.result().into(),
+                enabled,
+            });
+        }
+        Ok(offers)
+    }
+
+    fn registration(&self, id: &str) -> io::Result<&WorkspaceRegistration> {
+        let mut matching = self
+            .workspace
+            .registrations
+            .iter()
+            .filter(|action| action.id == id);
+        match (matching.next(), matching.next()) {
+            (Some(action), None) => Ok(action),
+            _ => Err(io::Error::other(format!("No unique provider for {id}"))),
+        }
+    }
+
+    pub(crate) fn prepare_workspace(
+        &self,
+        project: &Project,
+        path: &str,
+        id: &str,
+        arguments: &[String],
+        staged: &BTreeMap<String, StagedSource>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<WorkspaceReview> {
+        let offers = self.workspace_offers()?;
+        let values = WorkspaceActionOffer::authorize(&offers, id, path, arguments)?;
+        let offer = offers
+            .into_iter()
+            .find(|o| o.id.as_str() == id && o.enabled)
+            .ok_or_else(|| io::Error::other("Workspace action unavailable"))?;
+        let action = self.registration(id)?;
+        let resolver = action.resolver.revision()?;
+        let mut snapshot = WorkspaceSnapshot::capture(project, &resolver, active)?;
+        let base = snapshot.revisions();
+        // Selection may already contain an earlier step's projected target.
+        for (file, stage) in staged {
+            snapshot.project(file, stage.bytes.clone())?;
+        }
+        snapshot.project(&self.file, self.bytes.clone())?;
+        if snapshot.files() != &base.files
+            && (!action.resolver.supports_projection() || !action.provider.supports_projection())
+        {
+            return Err(io::Error::other(format!(
+                "{id} cannot resolve references on the projected workspace."
+            )));
+        }
+        let node = self
+            .index
+            .and_then(|index| self.outline.nodes.get(index))
+            .ok_or_else(|| io::Error::other("Workspace action needs an outline target"))?;
+        let mut edit = snapshot.prepare(action, node, &values, active)?;
+        let changed = edit
+            .files
+            .get(&self.file)
+            .ok_or_else(|| io::Error::other("The action did not edit its declaration"))?;
+        let expected_range = projected_declaration(&node.range, &self.file, &edit.replacements)?;
+        if source_file(&edit.result_path) != self.file
+            || !project
+                .agent_outline(&self.file, &changed.after, active)?
+                .0
+                .nodes
+                .iter()
+                .any(|n| {
+                    n.path == edit.result_path
+                        && n.type_tag == node.type_tag
+                        && n.range == expected_range
+                })
+        {
+            return Err(io::Error::other(
+                "The action did not produce its declared node result",
+            ));
+        }
+        edit.locate(project, active)?;
+        Ok(WorkspaceReview {
+            request: WorkspaceRequest {
+                edit,
+                target: path.into(),
+                id: id.into(),
+                arguments: arguments.to_vec(),
+                offer,
+                format_revision: action_revision(&self.plugin, ""),
+            },
+            base,
+            tag_revision: self.tags.disk_revision.clone(),
+        })
+    }
+
+    pub(crate) fn commit_workspace(
+        self,
+        project: &Project,
+        request: &WorkspaceRequest,
+        tag_revisions: &mut TagRevisions,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(Created, String, BTreeSet<String>)> {
+        let offers = self.workspace_offers()?;
+        WorkspaceActionOffer::authorize(&offers, &request.id, &request.target, &request.arguments)?;
+        if !offers.contains(&request.offer) {
+            return Err(stale());
+        }
+        let action = self.registration(&request.id)?;
+        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
+        workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;
+        let changed = request.edit.files.get(&self.file).ok_or_else(stale)?;
+        let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
+        let approval = workspace_receipt::store(&project.root, request)?;
+        if let Err(error) = workspace_publish::publish(
+            &project.root,
+            &request.edit,
+            active,
+            |progress| approval.checkpoint(progress),
+            |inputs| request.verify_publication(project, &self.lock, inputs, active),
+        ) {
+            if !workspace_publish::may_have_written(&error)
+                && let Err(cleanup) = workspace_receipt::clear(&project.root)
+            {
+                return Err(io::Error::other(format!(
+                    "{error}\nCould not clear the pending workspace edit: {cleanup}"
+                )));
+            }
+            return Err(error);
+        }
+        let refreshed = workspace_receipt::clear(&project.root)
+            .and_then(|()| refresh_after_edit(project, &self.file, self.lock, tag_revisions));
+        let (revision, refresh_error) = match refreshed {
+            Ok(suffix) => (views::identity::with_suffix(base, suffix), None),
+            Err(error) => (
+                base,
+                Some(format!(
+                    "{}; sync failed: {error}",
+                    workspace_publish::applied_summary(&request.edit)
+                )),
+            ),
+        };
+        let displaced = BTreeSet::from([request.target.clone()]);
+        Ok((
+            Created {
+                remapped: BTreeMap::new(),
+                node_path: request.edit.result_path.clone(),
+                refresh_error,
+            },
+            revision,
+            displaced,
+        ))
+    }
+}
+
+fn stale() -> io::Error {
+    io::Error::other("Workspace or permissions changed. Preview the action again.")
+}
+
+/// Keep a dependent result bound to the declaration the caller selected, even when earlier ranges shift it.
+fn projected_declaration(
+    original: &std::ops::Range<usize>,
+    file: &str,
+    replacements: &[ReviewedReplacement],
+) -> io::Result<std::ops::Range<usize>> {
+    let mut range = original.clone();
+    let mut edited = false;
+    for edit in replacements.iter().filter(|edit| edit.file == file) {
+        let shift = |offset: usize| {
+            offset
+                .checked_sub(edit.old.as_bytes().len())
+                .and_then(|n| n.checked_add(edit.new.as_bytes().len()))
+                .ok_or_else(stale)
+        };
+        if edit.end <= original.start {
+            range.start = shift(range.start)?;
+            range.end = shift(range.end)?;
+        } else if edit.start >= original.end {
+            continue;
+        } else if edit.start >= original.start && edit.end <= original.end {
+            range.end = shift(range.end)?;
+            edited = true;
+        } else {
+            return Err(io::Error::other(
+                "Replacement crosses the selected declaration boundary",
+            ));
+        }
+    }
+    if edited {
+        Ok(range)
+    } else {
+        Err(io::Error::other(
+            "No replacement in the selected declaration",
+        ))
+    }
+}
+
+impl WorkspaceRequest {
+    fn verify_publication(
+        &self,
+        project: &Project,
+        lock: &File,
+        inputs: &workspace_publish::PublicationInputs,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        // A previous write may already have renamed this declaration. Resolve its old identity
+        // against the approved source and today's authored grants before writing another file.
+        let before = &self
+            .edit
+            .files
+            .get(&source_file(&self.target))
+            .ok_or_else(stale)?
+            .before;
+        let (current, _) = project.select_bytes(
+            &self.target,
+            None,
+            Some(active),
+            lock.try_clone()?,
+            Some(StagedSource {
+                bytes: before.clone(),
+                tags: None,
+            }),
+            None,
+        )?;
+        if action_revision(&current.plugin, "") != self.format_revision
+            || !current.workspace_offers()?.contains(&self.offer)
+        {
+            return Err(io::Error::other(format!(
+                "The reviewed {} grant on {} changed.",
+                self.id, self.target
+            )));
+        }
+        inputs.verify(
+            project,
+            &current.registration(&self.id)?.resolver.revision()?,
+            active,
+        )
+    }
+}
+
+impl WorkspaceReview {
+    pub(crate) fn stage(
+        &self,
+        selected: &mut Selection,
+        staged: &mut BTreeMap<String, StagedSource>,
+    ) {
+        for (file, change) in &self.request.edit.files {
+            if file == &selected.file {
+                staged.insert(
+                    file.clone(),
+                    selected.stage(change.after.clone(), None, &BTreeMap::new(), None),
+                );
+            } else {
+                StagedSource::project(staged, file, change.after.clone());
+            }
+        }
+    }
+
+    pub(crate) fn verify_base(
+        &self,
+        project: &Project,
+        selection: &Selection,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let request = &self.request;
+        if selection.tags.disk_revision != self.tag_revision
+            || action_revision(&selection.plugin, "") != request.format_revision
+        {
+            return Err(stale());
+        }
+        let action = selection.registration(&request.id)?;
+        if !selection.workspace_offers()?.contains(&request.offer) {
+            return Err(io::Error::other(format!(
+                "The reviewed {} grant on {} changed. Preview the action again.",
+                request.id, request.target
+            )));
+        }
+        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
+        workspace_publish::verify_revisions(&self.base, &current.revisions())
+    }
+}
+
+/// Resume only an authenticated, reader-approved action under the sync caller's project lock.
+pub(crate) fn recover_workspace(
+    project: &Project,
+    lock: &File,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    let Some((request, approval)) = workspace_receipt::load(&project.root)? else {
+        return Ok(());
+    };
+    workspace_publish::ApprovedPublication::inspect(&project.root, &request.edit, &approval.progress, active)?
+        .finish(active, |progress| approval.checkpoint(progress), |inputs| {
+            request.verify_publication(project, lock, inputs, active)
+        })
+        .map_err(|error| io::Error::new(error.kind(), format!(
+            "{error}\nTo keep the current files and withdraw the remaining writes, run ardent action abandon-workspace-edit."
+        )))?;
+    workspace_receipt::clear(&project.root)
+}
+
+impl Project {
+    pub(crate) fn preview_workspace_for_agent(
+        &self,
+        path: &str,
+        revision: &str,
+        id: &str,
+        arguments: &[String],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<ActionPreview> {
+        let selected = self.select(path, Some(revision), Some(active))?;
+        let request = selected
+            .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
+            .request;
+        let digest = structure::content_hash(&serde_json::to_vec(&request.edit.replacements)?);
+        Ok(ActionPreview::Complete {
+            node_path: request.edit.result_path,
+            digest,
+            replacements: request.edit.replacements,
+        })
+    }
+
+    pub(crate) fn review_workspace_action(
+        &self,
+        path: &str,
+        revision: &str,
+        id: &str,
+        arguments: &[String],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<ActionPreview> {
+        let selected = self.select(path, Some(revision), Some(active))?;
+        let request = selected
+            .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
+            .request;
+        // An approval belongs to exactly one review, even for identical repeated previews.
+        workspace::check_active(active)?;
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).map_err(io::Error::other)?;
+        let digest = structure::content_hash(&nonce);
+        let preview = ActionPreview::Complete {
+            node_path: request.edit.result_path.clone(),
+            digest: digest.clone(),
+            replacements: request.edit.replacements.clone(),
+        };
+        *self
+            .workspace
+            .preview
+            .lock()
+            .map_err(|_| io::Error::other("Workspace review unavailable"))? =
+            Some((digest, request));
+        Ok(preview)
+    }
+
+    pub(super) fn apply_workspace_action(
+        &self,
+        path: &str,
+        revision: &str,
+        id: &str,
+        arguments: &[String],
+        digest: &str,
+    ) -> io::Result<Created> {
+        let request = self
+            .workspace
+            .preview
+            .lock()
+            .map_err(|_| io::Error::other("Workspace review unavailable"))?
+            .take_if(|(token, request)| {
+                token == digest
+                    && request.target == path
+                    && request.id == id
+                    && request.arguments == arguments
+            })
+            .ok_or_else(|| io::Error::other("No matching workspace preview"))?
+            .1;
+        let selected = self.select(path, Some(revision), None)?;
+        selected
+            .commit_workspace(self, &request, &mut TagRevisions::new(), &|| true)
+            .map(|(created, _, _)| created)
+    }
+}

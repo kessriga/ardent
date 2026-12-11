@@ -1,7 +1,9 @@
 //! Inspect the current tracked source without publishing structures or reconciling stored views.
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::config::Config;
@@ -24,6 +26,7 @@ pub(super) enum ReferenceSources {
     Pending {
         root: PathBuf,
         files: ReferenceFiles,
+        staged: Option<Arc<BTreeMap<String, super::StagedSource>>>,
         formats: Vec<FormatPlugin>,
     },
     Ready(CreationChoices),
@@ -45,6 +48,7 @@ impl ReferenceSources {
         if let Self::Pending {
             root,
             files,
+            staged,
             formats,
         } = self
         {
@@ -61,7 +65,11 @@ impl ReferenceSources {
                 if !active() {
                     return Err(io::Error::other("Planning cancelled"));
                 }
-                if let Ok(bytes) = source::read_relative(root, entry.path.as_ref())
+                let bytes = match staged.as_ref().and_then(|sources| sources.get(&entry.path)) {
+                    Some(stage) => Ok(Cow::Borrowed(stage.bytes.as_slice())),
+                    None => source::read_relative(root, entry.path.as_ref()).map(Cow::Owned),
+                };
+                if let Ok(bytes) = bytes
                     && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
                 {
                     outlines.insert(entry.path.clone(), outline);
@@ -71,6 +79,10 @@ impl ReferenceSources {
                 &root.join(ARDENT_DIR),
                 outlines,
                 definitions,
+                staged
+                    .iter()
+                    .flat_map(|sources| sources.iter())
+                    .map(|(file, stage)| (file.as_str(), stage.tags.as_ref())),
             )?);
         }
         match self {
@@ -234,6 +246,7 @@ pub(in crate::sync) fn tag_creation_references(
     active: &dyn Fn() -> bool,
 ) -> io::Result<Option<CreationChoices>> {
     let mut sources = ReferenceSources::Pending {
+        staged: None,
         root: project.root.clone(),
         files: ReferenceFiles::Listed(std::mem::take(&mut report.tracked_files)),
         formats: std::mem::take(&mut report.browse_formats),
@@ -308,6 +321,7 @@ pub(super) fn format(
     }
     let plugin = formats[selected.format].clone();
     let references = ReferenceSources::Pending {
+        staged: None,
         root: root.into(),
         files: if scoped {
             ReferenceFiles::Scoped(patterns)

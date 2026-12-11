@@ -4,15 +4,15 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ardent_core::actions::ActionId;
 use ardent_core::actions::{ActionPreview, PreviewRequest, SourceActions};
 use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::tags::ActionVerb;
 
 /// A property chosen in the picker keeps its editor open while the host verifies the edit.
 pub(super) enum PickerPreview {
     Editing,
-    Pending(Receiver<io::Result<String>>),
-    Ready(String),
+    Pending(Receiver<io::Result<(String, String)>>),
+    Ready { digest: String, review: String },
 }
 
 impl PickerPreview {
@@ -28,7 +28,7 @@ impl PickerPreview {
         let revision = revision.clone();
         let node = target.node.clone();
         let request = PreviewRequest {
-            verb: ActionVerb::SetProperty,
+            verb: ActionId::SetProperty,
             arguments: vec![target.row_name.clone(), value],
             initialization: Vec::new(),
             scope: None,
@@ -41,10 +41,17 @@ impl PickerPreview {
                     service
                         .lock()
                         .map_err(|_| io::Error::other("source action service unavailable"))?
-                        .preview(&node, &revision, &request)
+                        .preview(&node, &revision, &request, &|| lifetime.strong_count() > 0)
                 })
                 .and_then(|preview| match preview {
-                    ActionPreview::Complete { digest, .. } => Ok(digest),
+                    ActionPreview::Complete {
+                        digest,
+                        replacements,
+                        ..
+                    } => Ok((
+                        digest,
+                        crate::replacement_review::lines(&replacements).join("\n"),
+                    )),
                     ActionPreview::Outstanding { .. } => {
                         Err(io::Error::other("Property edit has unresolved inputs"))
                     }
@@ -64,7 +71,7 @@ impl PickerPreview {
             Err(TryRecvError::Disconnected) => Err(io::Error::other("The preview worker stopped")),
         };
         *self = Self::Editing;
-        Some(result.map(|digest| *self = Self::Ready(digest)))
+        Some(result.map(|(digest, review)| *self = Self::Ready { digest, review }))
     }
 }
 
@@ -101,6 +108,7 @@ mod tests {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             Ok(ActionPreview::Complete {
+                replacements: Vec::new(),
                 node_path: "file#child".into(),
                 digest: "valid".into(),
             })

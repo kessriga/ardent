@@ -46,13 +46,20 @@ impl SourceActions for Fixture {
         })
     }
 
-    fn preview(&mut self, _: &str, _: &str, request: &PreviewRequest) -> io::Result<ActionPreview> {
-        if request.verb == ActionVerb::MoveNode {
+    fn preview(
+        &mut self,
+        _: &str,
+        _: &str,
+        request: &PreviewRequest,
+        _: &dyn Fn() -> bool,
+    ) -> io::Result<ActionPreview> {
+        if request.verb == ActionId::MoveNode {
             let placement = SiblingPlacement::parse(&request.arguments)?;
             if placement.sibling.ends_with("#protected") {
                 return Err(io::Error::other("unavailable sibling placement"));
             }
             return Ok(ActionPreview::Complete {
+                replacements: Vec::new(),
                 node_path: placement.sibling,
                 digest: "candidate".into(),
             });
@@ -77,6 +84,7 @@ impl SourceActions for Fixture {
                     ));
                 }
                 Ok(ActionPreview::Complete {
+                    replacements: Vec::new(),
                     node_path: format!("notes.md#{}", values.join(" ")),
                     digest: "candidate".into(),
                 })
@@ -92,7 +100,7 @@ impl SourceActions for Fixture {
         digest: &str,
     ) -> io::Result<Created> {
         assert_eq!(digest, "candidate");
-        if request.verb == ActionVerb::MoveNode {
+        if request.verb == ActionId::MoveNode {
             let placement = SiblingPlacement::parse(&request.arguments)?;
             self.submissions.lock().expect("moves").push(vec![
                 node.into(),
@@ -640,6 +648,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     draft.receive(
         unchanged,
         ActionPreview::Complete {
+            replacements: Vec::new(),
             node_path: "types.rs#U".into(),
             digest: "candidate".into(),
         },

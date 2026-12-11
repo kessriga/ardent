@@ -4,7 +4,7 @@ use std::fmt;
 use std::fs;
 use std::fs::File;
 use std::io::{self, Read, Seek};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ardent_core::layout;
 use ardent_format::MAX_SOURCE_BYTES;
@@ -70,6 +70,26 @@ enum Publication {
 }
 
 impl Replacement {
+    /// Preserve the candidate name across a crash before recording an intent to exchange it.
+    pub(in crate::sync) fn durable_candidate(&self, parent: &Path) -> io::Result<PathBuf> {
+        layout::sync_dir(self.stage.path())?;
+        layout::sync_dir(parent)?;
+        let stage = self
+            .stage
+            .path()
+            .strip_prefix(parent)
+            .map_err(io::Error::other)?;
+        Ok(stage.join(CANDIDATE))
+    }
+
+    /// Atomic exchange leaves the displaced file at the candidate name on Unix. ReplaceFileW uses its backup name.
+    pub(in crate::sync) fn displaced_path(candidate: &Path) -> PathBuf {
+        #[cfg(windows)]
+        return candidate.with_file_name("original");
+        #[cfg(unix)]
+        candidate.to_owned()
+    }
+
     pub(in crate::sync) fn publish(self, target: &Target<'_>, original: &[u8]) -> io::Result<()> {
         self.publish_using(
             target,
@@ -78,6 +98,7 @@ impl Replacement {
             || Ok(()),
             |staged| staged.capture(target, CANDIDATE, "original"),
         )
+        .map(drop)
     }
 
     pub(in crate::sync) fn publish_checked(
@@ -86,6 +107,17 @@ impl Replacement {
         original: &[u8],
         before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
+        self.publish_checked_retained(target, original, before_write)
+            .map(drop)
+    }
+
+    /// Keep the verified displaced original until the caller durably records completion.
+    pub(in crate::sync) fn publish_checked_retained(
+        self,
+        target: &Target<'_>,
+        original: &[u8],
+        before_write: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<Stage> {
         self.publish_using(
             target,
             original,
@@ -102,7 +134,7 @@ impl Replacement {
         publication: Publication,
         before_write: impl FnOnce() -> io::Result<()>,
         capture: impl FnOnce(&Self) -> io::Result<&'static str>,
-    ) -> io::Result<()> {
+    ) -> io::Result<Stage> {
         let file = target.revision.identity.as_file();
         file.try_lock().map_err(io::Error::from)?;
         let result = (|| {
@@ -126,13 +158,14 @@ impl Replacement {
                         return Err(stale());
                     }
                     target.verify_against(original, Some(file))?;
-                    return self.rename_candidate(target);
+                    self.rename_candidate(target)?;
+                    return Ok(self.stage);
                 }
                 Err(error) => return Err(self.capture_error(target, "original", error)),
             };
             let path = self.stage.path().join(displaced);
             if matches_file(&path, old, digest, &self.access, Some(file)).unwrap_or(false) {
-                return Ok(());
+                return Ok(self.stage);
             }
             self.restore(target, displaced)
         })();
@@ -159,7 +192,7 @@ impl Replacement {
         )
     }
 
-    fn restore(self, target: &Target<'_>, displaced: &'static str) -> io::Result<()> {
+    fn restore(self, target: &Target<'_>, displaced: &'static str) -> io::Result<Stage> {
         #[cfg(unix)]
         let published_access = &self.access;
         #[cfg(windows)]
@@ -439,7 +472,7 @@ mod tests {
                 result?;
                 assert_eq!(fs::read_to_string(&path)?, "changed");
             } else {
-                assert_eq!(result.expect_err("cannot publish").kind(), error);
+                assert_eq!(result.map(drop).expect_err("cannot publish").kind(), error);
                 assert_eq!(fs::read_to_string(&path)?, "original");
             }
         }
@@ -465,6 +498,7 @@ mod tests {
         );
         assert!(
             result
+                .map(drop)
                 .expect_err("changed candidate")
                 .to_string()
                 .contains("changed")
@@ -494,6 +528,7 @@ mod tests {
                     Err(io::ErrorKind::Unsupported.into())
                 },
             )
+            .map(drop)
             .expect_err("the editor replaced the target before the fallback");
         assert!(error.to_string().contains("changed"), "{error}");
         assert_eq!(fs::read_to_string(&path)?, "external");
@@ -624,6 +659,7 @@ mod tests {
         let retained = recovery.join(relative).join(displaced);
         let error = staged
             .restore(&target, displaced)
+            .map(drop)
             .expect_err("two conflicting saves");
         assert!(
             error.to_string().contains(&*recovery.display().to_string()),

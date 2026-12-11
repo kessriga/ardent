@@ -99,6 +99,7 @@ impl AgentPlan {
                     reason,
                     details: Vec::new(),
                     initialized_type: None,
+                    replacements: Vec::new(),
                     replaces_contents: false,
                     arguments: Vec::new(),
                 })

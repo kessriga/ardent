@@ -7,7 +7,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
-use super::{Paging, description_page, page, wrapped};
+use super::{Paging, description_page, page, wrapped, wrapped_page};
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Screen};
 
@@ -27,6 +27,14 @@ pub(super) fn draw(
         .property_cursor()
         .and_then(|cursor| cursor.draft.as_ref())
         .filter(|draft| draft.confirmation_question().is_none());
+    if problem.is_none()
+        && let Some(review) = editor.and_then(|draft| draft.replacement_review())
+        && let Some(cursor) = browser.property_cursor()
+    {
+        let text = format!("Enter apply · Esc cancel\n{review}");
+        let (panes, paging) = paged_help(frame, screen, &text, cursor.error_scroll, wrapped_page);
+        return (panes, Some(paging));
+    }
     let activity = pending.or_else(|| {
         editor.map(|draft| {
             if draft.saving() {
@@ -46,10 +54,24 @@ pub(super) fn draw(
         && activity.is_none()
         && let Some(Screen::Outline(page)) = browser.screen()
         && let Some(draft) = &page.create
-        && let Some(help) = draft.argument_help()
     {
-        let (panes, paging) = creation_help(frame, screen, &help, draft.status_scroll);
-        return (panes, (browser.focus == Focus::Outline).then_some(paging));
+        let panel = if let Some(review) = draft.replacement_review() {
+            let text = format!("Enter create · Esc cancel\n{review}");
+            Some(paged_help(
+                frame,
+                screen,
+                &text,
+                draft.status_scroll,
+                wrapped_page,
+            ))
+        } else {
+            draft
+                .argument_help()
+                .map(|help| paged_help(frame, screen, &help, draft.status_scroll, description_page))
+        };
+        if let Some((panes, paging)) = panel {
+            return (panes, (browser.focus == Focus::Outline).then_some(paging));
+        }
     }
     let composing = browser.agent_draft_input().is_some();
     let notice = browser.agent_notice();
@@ -132,13 +154,18 @@ pub(super) fn draw(
     (panes, pages_here.then_some(paging))
 }
 
-fn creation_help(frame: &mut Frame<'_>, screen: Rect, help: &str, scroll: usize) -> (Rect, Paging) {
+fn paged_help(
+    frame: &mut Frame<'_>,
+    screen: Rect,
+    help: &str,
+    scroll: usize,
+    paginate: impl Fn(&str, usize, usize, usize) -> (Vec<Line<'static>>, Paging),
+) -> (Rect, Paging) {
     let width = usize::from(screen.width);
     let limit = usize::from((screen.height / 3).max(1));
-    let (first, paging) = description_page(help, width, limit, 0);
+    let (first, paging) = paginate(help, width, limit, 0);
     let (lines, mut paging, height) = if paging.more {
-        let (lines, page) =
-            description_page(&format!("PgUp/PgDn help · {help}"), width, limit, scroll);
+        let (lines, page) = paginate(&format!("PgUp/PgDn help · {help}"), width, limit, scroll);
         (lines, page, limit)
     } else {
         let height = first.len().max(1);

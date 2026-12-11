@@ -478,6 +478,11 @@ Project tags can grant source actions with
 declaring type and name. A node inherits grants from its type and assigned tags. The active format plugin determines
 which granted actions it supports on that node.
 
+To grant a plugin workspace action, declare its qualified ID on an owner, for example
+`actions: [[workspace, rust.rename]]`. A node can use it when the node inherits the declaration and a registered
+provider supports it. To disable it on one node, use its action toggle or store `disabled-actions: [rust.rename]` on the
+node’s tag entry.
+
 The [per-source tag entry](examples/.ardent/views/notes.md/@tags.yaml) holds the assignment and values under `fields`:
 
 ```yaml
@@ -731,6 +736,10 @@ list. If the project loses its `.ardent/` directory, the browser exits and repor
 The bottom message bar reports errors, including errors from open dialogs. After a property edit, the viewer keeps the
 node’s action list visible while Ardent checks which actions are available.
 
+Press `A` on a node to see its source actions. When a plugin offers a workspace action, select it, enter its arguments
+and press Enter to preview. Inspect the old and new text at each location before approving. Press Esc to dismiss the
+preview and keep the original files.
+
 After a refresh, the browser keeps the selected node if its node path still exists. It also keeps your place in the
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
 read the full message in the bar below the panes. Focus Explorer and use Page Up or Page Down to read longer project
@@ -803,6 +812,32 @@ action verb. Use the completed preview’s `digest` with `action run --digest` a
 candidate. Scripts can also use `ardent action run NODE create-node rust.fn reset` to supply the values in preview
 order.
 
+### Recover an interrupted workspace edit
+
+Ardent stages a workspace edit under `.ardent/cache/tmp`. All files the action changes must share a filesystem with that
+directory. Ardent checks each destination before publishing the first file. If the filesystem cannot replace a file
+while preserving a concurrent save, Ardent stops and names the file.
+
+If Ardent stops while applying an approved workspace edit, run `ardent sync` in the same project under the account that
+approved it. Sync checks `.ardent/.pending-workspace-edit.yaml` against private verification data for that account. It
+checks which files it published. If you restored the original text of a published file, sync reports the undo as a
+conflict and keeps your text. Before it writes a pending file, sync checks that the original source, project scope,
+action grant and resolver inputs still match the approved edit.
+
+If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
+replacements reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the approving
+account. This withdraws permission for the remaining writes and preserves both the published replacements and your
+edits. Run `ardent sync` to refresh the outline, then preview any further changes. The same command can withdraw your
+approval if the project copy of the record was lost.
+
+An older approval may lack per-file progress, or cleanup may have removed the staging data for an interrupted write. If
+sync cannot tell whether a pending file was restored, it preserves the files. Abandon the approval and preview the
+remaining edits again.
+
+Ardent keeps the recovery record private and adds `/.pending-workspace-edit.yaml` to the project's `.ardent/.gitignore`
+when needed. Inside a Git working tree, approval uses Git to verify that the record is ignored and absent from the
+index. If every replacement reached disk and only sync failed, fix the reported sync error and run `ardent sync` again.
+
 ### Create a field or a checkbox
 
 Select a braced Rust struct and press `o`. A menu opens at the value of `child-type:`. Type `rust.fi` or `#rust.fi` to
@@ -872,6 +907,16 @@ visibility.
 
 For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
 executes that exact placement. A later step can use the move result to edit the same node at its new path.
+
+When a plugin offers a workspace action, expand the step to inspect each replacement. The review groups the old and new
+text by file and enclosing node. A file without an outline shows line and column locations. Later steps see the source
+that earlier steps would produce. For example, a rename preview includes a caller introduced by an earlier step.
+
+A semantic rename grant on a declaration covers its resolved callers in the project's source scope, including files
+without a format plugin. A replacement in an excluded file rejects the entire rename. Adding a caller while the preview
+is open requires fresh review, even when every displayed line still matches. A rejection before publication leaves the
+source intact. For a failure after publication starts, see
+[Recover an interrupted workspace edit](#recover-an-interrupted-workspace-edit).
 
 An agent can also propose deleting a Rust item or a Markdown section. The plan shows the node path and says that the
 deletion includes all its descendants. Approving the plan authorizes that deletion. A later step can use its result to

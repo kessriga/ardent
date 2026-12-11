@@ -63,14 +63,8 @@ impl Selection {
                 continue;
             }
             let mut supported = supported.unwrap_or_default();
-            // A stale assignment cannot grant an action or revoke an independent type grant.
-            let tags = assignments
-                .assigned(node, &self.bytes, &self.definitions)
-                .unwrap_or_default();
-            for declaration in self
-                .definitions
-                .action_declarations(&node.type_tag, &tags)
-                .map_err(io::Error::other)?
+            for declaration in
+                assignments.action_declarations(node, &self.bytes, &self.definitions)?
             {
                 if let Some(mut choice) =
                     supported.remove(&(declaration.verb, declaration.target.clone()))

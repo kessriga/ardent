@@ -5,6 +5,7 @@ mod agent;
 mod conversation;
 mod display;
 mod review;
+mod workspace;
 pub(crate) use conversation::input_line;
 pub(crate) use display::review_text;
 pub use review::PlanStep;
@@ -13,15 +14,16 @@ mod tests;
 
 use std::cell::RefCell;
 use std::io;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError, mpsc};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use action_list::{ActionList, Invocation};
 pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
     HostedAgent, Speaker,
 };
-use ardent_core::actions::SourceActions;
+use ardent_core::actions::{SourceActions, WorkspaceActionOffer};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -31,6 +33,22 @@ use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 use review::DecisionKeys;
 
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
+
+fn read_actions<'a>(
+    host: &'a Actions,
+    feedback: &AgentFeedback,
+) -> io::Result<MutexGuard<'a, dyn SourceActions + Send + 'static>> {
+    while feedback.active() {
+        match host.try_lock() {
+            Ok(actions) => return Ok(actions),
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(25)),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(io::Error::other("Source actions unavailable"));
+            }
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled"))
+}
 
 struct Worker {
     status: mpsc::Receiver<agent::Progress>,
@@ -49,6 +67,7 @@ enum Stage {
     Review(AgentPlan),
     LoadingActions,
     Available(ActionList),
+    WorkspaceInputs(WorkspaceActionOffer),
     ConfirmDelete,
     Refresh(String, String),
     Failed(String),
@@ -174,9 +193,7 @@ impl Dialog {
         let target = self.request.node_path.clone();
         let revision = self.request.revision.clone();
         self.work(false, "Loading available actions…", move |feedback| {
-            let mut host = actions
-                .lock()
-                .map_err(|_| io::Error::other("Source actions unavailable"))?;
+            let mut host = read_actions(&actions, feedback)?;
             if command == Action::Delete {
                 let available = host.available(&target, &revision, &|| feedback.active())?;
                 return if available.delete.as_deref() == Some(&target) {
@@ -445,6 +462,7 @@ impl Browser {
             return false;
         };
         if dialog.kind == DialogKind::Actions
+            && !matches!(dialog.stage, Stage::WorkspaceInputs(_))
             && self.keymap.resolve(Context::Properties, key) == Some(Action::ToggleHints)
         {
             self.show_key_hints = !self.show_key_hints;
@@ -499,7 +517,10 @@ impl Browser {
         }
         if !modifiers.is_empty() {
             if modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
-                && matches!(dialog.stage, Stage::Prompt | Stage::Clarify { .. })
+                && matches!(
+                    dialog.stage,
+                    Stage::Prompt | Stage::Clarify { .. } | Stage::WorkspaceInputs(_)
+                )
                 && matches!(key.code, KeyCode::Char(c) if !c.is_control())
             {
                 dialog.input.edit(key.code);
@@ -508,8 +529,8 @@ impl Browser {
         }
         let text_entry = matches!(dialog.stage, Stage::Prompt | Stage::Clarify { .. });
         let quit = key.code == KeyCode::Char('q')
-            && (dialog.kind == DialogKind::Actions
-                || (dialog.kind == DialogKind::Agent && !text_entry));
+            && !matches!(dialog.stage, Stage::WorkspaceInputs(_))
+            && (dialog.kind == DialogKind::Actions || !text_entry);
         if dialog.kind == DialogKind::Agent && (quit || key.code == KeyCode::Esc) {
             if quit && dialog.worker.as_ref().is_some_and(|worker| !worker.writing) {
                 dialog.lifetime = Some(Arc::new(()));
@@ -574,6 +595,12 @@ impl Browser {
                     return true;
                 };
                 let (node, choice) = match invocation {
+                    Invocation::Workspace(offer) => {
+                        if let Some(actions) = self.actions.clone() {
+                            dialog.start_workspace(offer, actions);
+                        }
+                        return true;
+                    }
                     Invocation::Close => {
                         self.dialog = self.background_dialog.take();
                         return true;
@@ -626,6 +653,15 @@ impl Browser {
                     dialog.unavailable_action();
                 }
             }
+            (Stage::WorkspaceInputs(offer), KeyCode::Enter) => {
+                if let Some(actions) = self.actions.clone() {
+                    let offer = offer.clone();
+                    dialog.preview_workspace(offer, actions);
+                }
+            }
+            (Stage::WorkspaceInputs(_), key) => {
+                dialog.input.edit(key);
+            }
             (Stage::ConfirmDelete, KeyCode::Char('y' | 'Y'))
                 if paging.page_height > 0 && paging.width > 0 && !paging.more =>
             {
@@ -669,8 +705,12 @@ impl Browser {
                 }
             }
             (Stage::Review(_), key) if decisions.as_ref().is_some_and(|keys| keys.rejects(key)) => {
-                dialog.resume_prompt();
-                dialog.minimized = true;
+                if dialog.kind == DialogKind::Actions {
+                    self.dialog = self.background_dialog.take();
+                } else {
+                    dialog.resume_prompt();
+                    dialog.minimized = true;
+                }
             }
             (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter)
                 if dialog.kind == DialogKind::Agent =>

@@ -10,6 +10,31 @@ pub(crate) fn file_revision(file: &File, digest: &str) -> io::Result<String> {
     Ok(FileIdentity::read(file)?.revision(digest))
 }
 
+pub(super) fn content_revision(file: &File, active: &dyn Fn() -> bool) -> io::Result<String> {
+    let mut buffer = [0; 32 * 1024];
+    let mut hash = blake3::Hasher::new();
+    let before = file.metadata()?;
+    let mut reader = file.take(before.len());
+    while reader.limit() != 0 {
+        if !active() {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "Source revision check cancelled",
+            ));
+        }
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            return Err(io::Error::other("Source changed during revision check"));
+        }
+        hash.update(&buffer[..count]);
+    }
+    let after = file.metadata()?;
+    if before.len() != after.len() || before.modified()? != after.modified()? {
+        return Err(io::Error::other("Source changed during revision check"));
+    }
+    Ok(hash.finalize().to_hex().to_string())
+}
+
 /// Recheck the file object and the original bytes before replacing an explicitly opened source.
 pub(crate) fn replace_opened(
     path: &Path,

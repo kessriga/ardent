@@ -76,6 +76,28 @@ if ($env:ARDENT_ACL_ACTION -in 'prepare', 'repair') {
 }
 
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+if ($env:ARDENT_ACL_ACTION -in 'protect-file', 'verify-file') {
+    $file = [IO.FileInfo]::new($path)
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Approval file is a reparse point' }
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($user, 'FullControl', 'Allow')
+    if ($env:ARDENT_ACL_ACTION -eq 'protect-file') {
+        $private = [Security.AccessControl.FileSecurity]::new()
+        $private.SetOwner($user)
+        $private.SetAccessRuleProtection($true, $false)
+        $private.AddAccessRule($rule)
+        $file.SetAccessControl($private)
+    }
+    $actual = $file.GetAccessControl()
+    $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    if (!$actual.AreAccessRulesProtected -or $actual.GetOwner([Security.Principal.SecurityIdentifier]) -ne $user -or
+        $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $user -or $rules[0].IsInherited -or
+        $rules[0].AccessControlType -ne $rule.AccessControlType -or
+        $rules[0].FileSystemRights -ne $rule.FileSystemRights) {
+        throw 'Workspace approval file must allow only its owner'
+    }
+    return
+}
+
 $acl = New-Object Security.AccessControl.DirectorySecurity
 $acl.SetOwner($user)
 $acl.SetAccessRuleProtection($true, $false)

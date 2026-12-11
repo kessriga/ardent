@@ -280,12 +280,34 @@ impl<'a> Target<'a> {
     }
 
     pub(super) fn stage(&self, candidate: &[u8]) -> io::Result<Replacement> {
+        self.prepare_stage(candidate, &self.directory.pinned_path()?)
+    }
+
+    pub(super) fn stage_in(
+        &self,
+        candidate: &[u8],
+        staging_parent: &Path,
+    ) -> io::Result<Replacement> {
+        let replacement = self.prepare_stage(candidate, staging_parent)?;
+        let same_volume = replacement.identity.volume == self.identity()?.volume;
+        #[cfg(target_os = "linux")]
+        let same_volume = same_volume
+            && mount_id(&replacement.staging_dir.file)? == mount_id(&self.directory.file)?;
+        if !same_volume {
+            return Err(io::Error::other(
+                "workspace source and staging directory must share a filesystem mount",
+            ));
+        }
+        Ok(replacement)
+    }
+
+    fn prepare_stage(&self, candidate: &[u8], staging_parent: &Path) -> io::Result<Replacement> {
         let path = self.directory.pinned_path()?;
         let current_dir = Directory::open(self.root, self.relative_dir)?;
         if self.directory.identity()? != current_dir.identity()? {
             return Err(stale());
         }
-        let stage = Stage::new(&path)?;
+        let stage = Stage::new(staging_parent)?;
         let staging_dir = Directory::open(stage.path(), Path::new(""))?;
         let staged_path = staging_dir.pinned_path()?.join("candidate");
         let reference = path.join(self.name);
@@ -308,6 +330,18 @@ impl<'a> Target<'a> {
             stage,
         })
     }
+}
+
+#[cfg(target_os = "linux")]
+fn mount_id(file: &File) -> io::Result<u64> {
+    use rustix::fs::{self as posix, AtFlags, StatxFlags};
+    let stat = posix::statx(file, "", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
+    if stat.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
+        return Err(io::Error::other(
+            "cannot verify the workspace staging mount",
+        ));
+    }
+    Ok(stat.stx_mnt_id)
 }
 
 /// Identifies the file object across an atomic rename and process restart.
@@ -487,6 +521,10 @@ impl Directory {
         let candidate = File::options().write(true).open(path)?;
         candidate.set_len(0)?;
         Ok(candidate)
+    }
+
+    pub(in crate::sync) fn file_id(&self) -> io::Result<FileIdentity> {
+        FileIdentity::read(self.identity()?.as_file())
     }
 
     fn identity(&self) -> io::Result<Handle> {

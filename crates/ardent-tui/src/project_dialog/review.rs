@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 
+use ardent_core::actions::ReviewedReplacement;
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -18,6 +19,7 @@ pub struct PlanStep {
     /// When present, the argument rows initialize this child type.
     pub initialized_type: Option<String>,
     pub replaces_contents: bool,
+    pub replacements: Vec<ReviewedReplacement>,
     /// Field labels paired with the original values in execution order.
     pub arguments: Vec<(String, String)>,
 }
@@ -69,6 +71,7 @@ enum Part {
     Reason,
     Initializer,
     Value(usize),
+    Replacement(usize),
 }
 
 type Node = (usize, Part);
@@ -152,6 +155,7 @@ impl PlanOutline {
                     .iter()
                     .map(|(label, value)| format!("{label}: {value}")),
             );
+            lines.extend(crate::replacement_review::lines(&step.replacements));
         }
         lines.join("\n")
     }
@@ -212,7 +216,16 @@ impl PlanOutline {
                     self.argument_rows(&mut rows, (index, Part::Value(i)), label, value, width);
                 }
             }
-            if step.arguments.is_empty() && step.details.is_empty() {
+            for (i, line) in crate::replacement_review::lines(&step.replacements)
+                .into_iter()
+                .enumerate()
+            {
+                rows.positions
+                    .push(((index, Part::Replacement(i)), rows.lines.len()));
+                rows.text("  ", &line, width);
+            }
+            if step.arguments.is_empty() && step.details.is_empty() && step.replacements.is_empty()
+            {
                 rows.text("    ", &step.summary, width);
             }
         }
@@ -330,7 +343,7 @@ impl PlanOutline {
             Action::Unfold => {
                 if matches!(
                     self.selected.1,
-                    Part::Detail(_) | Part::Reason | Part::Value(_)
+                    Part::Detail(_) | Part::Reason | Part::Value(_) | Part::Replacement(_)
                 ) {
                     return true;
                 }
@@ -380,6 +393,7 @@ mod tests {
             summary: "Create item".into(),
             reason: "User request".into(),
             initialized_type: Some("example.item".into()),
+            replacements: Vec::new(),
             replaces_contents: false,
             arguments: vec![
                 ("name".into(), "example".into()),
