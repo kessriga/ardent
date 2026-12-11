@@ -570,11 +570,19 @@ impl FormatPlugin {
             .map(|server| server.resolve(&manifest.name, &namespace))
             .transpose()
             .map_err(|error| invalid(&path, error))?;
+        // Cached tag declarations depend on the shared command library as well as the package.
+        let revision_hash = if language_server.is_some() {
+            structure::content_hash(
+                format!("{}{}", verified.record, language_server::LSP_COMMANDS).as_bytes(),
+            )
+        } else {
+            structure::content_hash(verified.record.as_bytes())
+        };
         Ok(Self {
             namespace,
             language_server,
             name: manifest.name,
-            revision_hash: structure::content_hash(verified.record.as_bytes()),
+            revision_hash,
             version: manifest.version,
             default_files: manifest.files,
             list_items: manifest.list_items,

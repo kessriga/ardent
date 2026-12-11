@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use ardent_core::actions::ActionParameter;
-use ardent_core::tags::{DeclarationValue, FormatTag, Members, TagReference};
+use ardent_core::tags::{DeclarationValue, FormatTag, Members};
 use ardent_core::yaml;
 use serde::Deserialize;
 
@@ -53,6 +53,7 @@ pub(super) struct Declaration {
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct CommandDeclaration {
+    #[serde(rename = "type", alias = "prototype")]
     prototype: String,
     granted_by: Vec<String>,
     #[serde(default)]
@@ -65,7 +66,8 @@ struct SharedCommand {
     title: String,
     description: String,
     target: String,
-    tags: Vec<TagReference>,
+    #[serde(rename = "type")]
+    type_tag: String,
     properties: Members,
     arguments: Vec<String>,
 }
@@ -75,13 +77,10 @@ struct Library {
     commands: BTreeMap<String, SharedCommand>,
 }
 
-static LIBRARY: LazyLock<Result<Library, String>> = LazyLock::new(|| {
-    yaml::read(
-        include_str!("../../../../guests/shared/lsp-commands.yaml"),
-        1,
-    )
-    .map_err(|error| error.to_string())
-});
+pub(super) const LSP_COMMANDS: &str = include_str!("../../../../guests/shared/lsp-commands.yaml");
+
+static LIBRARY: LazyLock<Result<Library, String>> =
+    LazyLock::new(|| yaml::read(LSP_COMMANDS, 1).map_err(|error| error.to_string()));
 
 impl Declaration {
     pub(super) fn has_commands(&self) -> bool {
@@ -161,12 +160,15 @@ impl LanguageCommand {
     pub fn tag_declaration(&self) -> FormatTag {
         let mut fields = BTreeMap::new();
         for (name, types) in [
-            ("granted-by", &self.owner_types),
-            ("parent-types", &self.parent_types),
+            ("system.action.granted-by".to_owned(), &self.owner_types),
+            (
+                format!("{}.parent-types", self.prototype),
+                &self.parent_types,
+            ),
         ] {
             if !types.is_empty() {
                 fields.insert(
-                    format!("{}.{name}", self.prototype),
+                    name,
                     DeclarationValue::List(
                         types.iter().cloned().map(DeclarationValue::Text).collect(),
                     ),
@@ -175,7 +177,7 @@ impl LanguageCommand {
         }
         FormatTag {
             is_node: false,
-            tags: vec![self.prototype.clone().into()],
+            type_tag: Some(self.prototype.clone()),
             fields,
             description: Some(self.title.clone()),
             ..Default::default()
@@ -227,19 +229,32 @@ impl LanguageServer {
     pub fn include_shared_tags(tags: &mut BTreeMap<String, FormatTag>) -> Result<(), String> {
         let library = LIBRARY.as_ref().map_err(Clone::clone)?;
         for (id, command) in &library.commands {
-            if tags
-                .values()
-                .any(|tag| tag.tags.iter().any(|prototype| prototype.id() == id))
-            {
+            if tags.values().any(|tag| {
+                tag.type_tag.as_ref() == Some(id)
+                    || tag.tags.iter().any(|prototype| prototype.id() == id)
+            }) {
                 let declaration = FormatTag {
                     format_plugin: Some("lsp".into()),
                     is_node: false,
-                    tags: command.tags.clone(),
+                    type_tag: Some(command.type_tag.clone()),
                     properties: command.properties.clone(),
-                    fields: BTreeMap::from([(
-                        format!("{id}.target"),
-                        DeclarationValue::Text(command.target.clone()),
-                    )]),
+                    fields: BTreeMap::from([
+                        (
+                            format!("{id}.target"),
+                            DeclarationValue::Text(command.target.clone()),
+                        ),
+                        (
+                            "system.action.arguments".into(),
+                            DeclarationValue::List(
+                                command
+                                    .arguments
+                                    .iter()
+                                    .cloned()
+                                    .map(DeclarationValue::Text)
+                                    .collect(),
+                            ),
+                        ),
+                    ]),
                     description: Some(command.description.clone()),
                     ..Default::default()
                 };
@@ -300,7 +315,11 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [&id]
             );
-            assert!(catalog.matches_tag(&id, &[], "lsp.rename"));
+            assert_eq!(
+                catalog.tag_property_value(&id, "system.action.granted-by"),
+                Some(format!(r#"["shared.{package}"]"#))
+            );
+            assert!(catalog.matches_tag(&id, &[], "system.action"));
         }
         Ok(())
     }

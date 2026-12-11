@@ -3,16 +3,13 @@ commands:
   lsp.rename:
     title: Rename
     description: Rename the selected declaration and its resolved references.
-    tags: [system.action]
+    type: system.action
     target: identifier
     properties:
       target:
         value-type: string
         allowed-values: [identifier]
         description: The selection needed to run the command.
-      granted-by:
-        value-type: list<tag>
-        description: The node types that grant this command.
       parent-types:
         value-type: list<tag>
         description: The allowed parent types of the selected node.

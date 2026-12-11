@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 14:34'
+updated_date: '2026-12-11 14:55'
 labels: []
 milestone: m-4
 dependencies:
@@ -114,6 +114,10 @@ Check parameter bindings on the proposed Rust source, handle macro and raw-ident
 before offering approval, and round-trip YAML-like identifier spellings. Make captured-source restoration durable before
 retiring approval, preserve completed move statuses and show withdrawal guidance on recovery conflicts. Exercise each
 review case, then run the combined fast gate and strict spec validation.
+
+Remove the Commands-only inspector heading. Use the existing type hierarchy for concrete commands and their shared LSP
+declarations, show grant owners on the standard action property, and verify inherited arguments, parent restrictions,
+offline browsing and cache refresh.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -195,4 +199,11 @@ After an interrupted module move, recovery flushes both directories, reports ver
 withdraw approval. The final just check-fast passed, including all 24 selected browser tests and the live multi-file
 rename. The full guest workspace test suite passed, the bundled Rust component matched the rebuild, and all 17 OpenSpec
 items passed strict validation. The maintainer’s full just check remains pending.
+
+Removed the Commands-only heading from the property inspector. A package command now has its shared LSP command as its
+type, and the shared command has type system.action. The standard action properties show the package grant owners and
+ordered arguments. The required new-name argument and optional parent-types restriction retain their runtime roles.
+Existing package manifests and declaration caches are covered by a sync regression test. The final just check-fast
+passed, including the offline inspector, cross-file rename and cache transition. All 17 OpenSpec items passed strict
+validation.
 <!-- SECTION:NOTES:END -->

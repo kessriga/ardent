@@ -55,7 +55,20 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
         .inspect_tag("rust.rename")
         .ok_or("missing Rust command tag")?;
     assert!(tag.properties.contains(&"lsp.rename.new-name".into()));
-    assert_eq!(tag.tags, ["lsp.rename"]);
+    assert_eq!(tag.type_tag.as_deref(), Some("lsp.rename"));
+    assert!(tag.tags.is_empty());
+    let shared = catalog
+        .inspect_tag("lsp.rename")
+        .ok_or("missing shared command")?;
+    assert_eq!(shared.type_tag.as_deref(), Some("system.action"));
+    assert!(shared.tags.is_empty());
+    assert!(!tag.properties.contains(&"lsp.rename.granted-by".into()));
+    assert_eq!(
+        catalog
+            .tag_property_value("rust.rename", "system.action.arguments")
+            .as_deref(),
+        Some(r#"["new-name"]"#)
+    );
     assert_eq!(
         catalog
             .tag_property_value("rust.rename", "lsp.rename.target")

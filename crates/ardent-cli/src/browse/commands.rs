@@ -174,7 +174,20 @@ mod tests {
         let command = definitions
             .inspect_tag("rust.rename")
             .ok_or("missing command")?;
-        assert_eq!(command.tags, ["lsp.rename"]);
+        assert_eq!(command.type_tag.as_deref(), Some("lsp.rename"));
+        assert!(command.tags.is_empty());
+        let shared = definitions
+            .inspect_tag("lsp.rename")
+            .ok_or("missing shared command")?;
+        assert_eq!(shared.type_tag.as_deref(), Some("system.action"));
+        assert!(shared.tags.is_empty());
+        assert!(!command.properties.contains(&"lsp.rename.granted-by".into()));
+        assert_eq!(
+            definitions
+                .tag_property_value("rust.rename", "system.action.arguments")
+                .as_deref(),
+            Some(r#"["new-name"]"#)
+        );
         assert!(command.properties.contains(&"lsp.rename.new-name".into()));
         assert_eq!(
             definitions

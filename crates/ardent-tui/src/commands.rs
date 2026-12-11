@@ -162,14 +162,8 @@ mod tests {
             let inspected = screen(&browser);
             assert!(inspected.contains("rust.rename properties"), "{inspected}");
             assert!(inspected.contains("lsp.rename"), "{inspected}");
-            let mut modal = inspected
-                .lines()
-                .skip_while(|line| !line.contains("rust.rename properties"));
-            modal.next();
             assert!(
-                modal
-                    .next()
-                    .is_some_and(|line| line.contains("│Rename (server offline)")),
+                !inspected.contains("│Rename (server offline)"),
                 "{inspected}"
             );
             browser.key(KeyCode::Esc, 25, false, &load);

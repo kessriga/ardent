@@ -3,9 +3,16 @@
 ### Requirement: Declare Rust semantic rename
 
 The Rust format package SHALL declare `rust-analyzer` as its default server and `rust.rename` as its semantic rename
-action. The command SHALL inherit its identifier target and required string argument `new-name` from `lsp.rename`. The
-package SHALL grant rename on named declarations and provide the identifier range in the selected source revision.
-Existing structural name edits SHALL keep their local behavior.
+action. The type of `rust.rename` SHALL be `lsp.rename`, whose type SHALL be `system.action`. The command SHALL inherit
+its identifier target and required string argument `new-name` from `lsp.rename`. The package SHALL grant rename on named
+declarations and provide the identifier range in the selected source revision. Existing structural name edits SHALL keep
+their local behavior.
+
+#### Scenario: Inspect the rename declaration
+
+- **WHEN** a reader inspects Rust rename in Commands
+- **THEN** `system.action.granted-by` shows the granting node types and `system.action.arguments` lists `new-name`
+- **AND** `lsp.rename.new-name` declares the required string supplied at invocation
 
 #### Scenario: Select a method with attributes
 

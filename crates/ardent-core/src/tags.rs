@@ -117,6 +117,9 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    /// Explicit declaration type. Structural types and mixins otherwise use their built-in defaults.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub type_tag: Option<String>,
     /// Package supplying a format declaration in the resolved catalog.
     #[serde(skip)]
     pub format_plugin: Option<String>,
@@ -206,6 +209,7 @@ fn is_true(value: &bool) -> bool {
 impl Default for FormatTag {
     fn default() -> Self {
         Self {
+            type_tag: None,
             format_plugin: None,
             view_plugin: None,
             is_node: true,
@@ -612,11 +616,17 @@ impl std::fmt::Display for AssignmentError {
 
 impl std::error::Error for AssignmentError {}
 
-fn declaration_type(id: &str, format: Option<&FormatTag>) -> Option<&'static str> {
-    match id {
-        ROOT => None,
-        TAG => Some(ROOT),
-        _ if format.is_some_and(|tag| tag.is_node) => Some(NODE),
+fn declaration_type<'a>(id: &str, format: Option<&'a FormatTag>) -> Option<&'a str> {
+    match (id, format) {
+        (ROOT, _) => None,
+        (TAG, _) => Some(ROOT),
+        (_, Some(tag)) => {
+            Some(
+                tag.type_tag
+                    .as_deref()
+                    .unwrap_or(if tag.is_node { NODE } else { TAG }),
+            )
+        }
         _ => Some(TAG),
     }
 }

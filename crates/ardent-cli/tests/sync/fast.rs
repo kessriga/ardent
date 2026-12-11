@@ -57,7 +57,12 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
             let is_node = !matches!(id.as_str(), "rust.vis-item" | "rust.rename" | "lsp.rename");
             assert_eq!(
                 tag.type_tag.as_deref(),
-                Some(if is_node { "system.node" } else { "system.tag" }),
+                Some(match id.as_str() {
+                    "rust.rename" => "lsp.rename",
+                    "lsp.rename" => "system.action",
+                    "rust.vis-item" => "system.tag",
+                    _ => "system.node",
+                }),
                 "{id}"
             );
             for key in [
@@ -1144,6 +1149,50 @@ tag-definitions:
     assert_eq!(view.entries[0].fields["review.reviewer"], ada);
     project.sync()?.assert_success();
     assert_eq!(fs::read_to_string(project.path(settings))?, saved);
+    Ok(())
+}
+
+#[test]
+fn sync_rebuilds_commands_cached_with_tag_inheritance() -> TestResult {
+    use ardent_core::{structure, yaml};
+    use serde_json::{Value, json};
+    use std::fs;
+
+    let project = Project::new()?;
+    let manifest = ".ardent/plugins/rust/plugin.yaml";
+    let pinned = fs::read_to_string(project.path(manifest))?
+        .replace(r#""type": "lsp.rename""#, r#""prototype": "lsp.rename""#);
+    project.write(manifest, &pinned)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions: {custom: {type: rust.rename}}\n",
+    )?;
+    project.sync()?.assert_success();
+
+    let path = project.path(".ardent/cache/verified/tags/rust.yaml");
+    let current: Value = yaml::read(&fs::read_to_string(&path)?, 1)?;
+    assert_eq!(current["declarations"]["rust.rename"]["type"], "lsp.rename");
+    assert_eq!(
+        current["declarations"]["lsp.rename"]["type"],
+        "system.action"
+    );
+    let mut old = current.clone();
+    old["revision_hash"] =
+        structure::content_hash(&fs::read(project.path(".ardent/cache/verified/rust.yaml"))?)
+            .into();
+    for (id, prototype) in [
+        ("rust.rename", "lsp.rename"),
+        ("lsp.rename", "system.action"),
+    ] {
+        let tag = old["declarations"][id]
+            .as_object_mut()
+            .ok_or("missing declaration")?;
+        tag.remove("type");
+        tag.insert("tags".into(), json!([prototype]));
+    }
+    fs::write(&path, yaml::to_string(&old)?)?;
+    project.sync()?.assert_success();
+    assert_eq!(yaml::read::<Value>(&fs::read_to_string(path)?, 1)?, current);
     Ok(())
 }
 

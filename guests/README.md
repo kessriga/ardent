@@ -30,18 +30,20 @@ To offer a language-server command, declare its local name, shared prototype and
   "executable": "rust-analyzer",
   "commands": {
     "rename": {
-      "prototype": "lsp.rename",
+      "type": "lsp.rename",
       "granted-by": ["mod", "fn"]
     }
   }
 }
 ```
 
-The package name qualifies the action ID. The scanner namespace qualifies each granting and parent type. For Rust, these
-give `rust.rename` and `rust.fn`. The optional `parent-types` list can restrict a command to selected parent types. The
-prototype supplies the identifier target, title and required new-name argument. See
-[`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
-executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
+The Rust command `rust.rename` has type `lsp.rename`, which has type `system.action`. The package’s `granted-by` list
+names the selected node types that grant the action. Ardent qualifies them with the scanner namespace and shows them in
+`system.action.granted-by`. An optional `parent-types` list restricts the selected node’s immediate parent. Rust rename
+has no parent restriction. The shared type declares the identifier target and the required string argument `new-name`.
+Ardent uses that argument for each invocation. See [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared
+declarations. Ardent resolves the server executable from User Settings or the bundled Rust default. A project copy of
+the package cannot select a process.
 
 The Rust component also exports `source-rename-shorthands`. It identifies the source ranges that expand or contract a
 record field when the new field name and the local binding would otherwise change meaning. The host checks these edits

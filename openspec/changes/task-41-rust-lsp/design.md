@@ -22,11 +22,11 @@ executes only semantic rename and leaves other server refactorings available for
 ### Resolve declarations through the existing tag model
 
 Ship shared LSP declarations as plugin data. Define `lsp.rename` with an identifier target and one required string
-argument, `new-name`. The Rust package declares `rust.rename` with that prototype and grants it to named Rust
-declarations with an editable identifier. Use the existing type and transitive tags resolution for action properties,
-restrictions and declaring owners. Group concrete commands by the supplying package even when several packages share a
-namespace. A second catalog in Rust code would lose the declaration owner and let the offline inspector drift from the
-action contract.
+argument, `new-name`. The Rust package declares `rust.rename` with type `lsp.rename`, which has type `system.action`. It
+grants rename to named Rust declarations with an editable identifier. Use the existing type and transitive tags
+resolution for action properties, restrictions and declaring owners. Group concrete commands by the supplying package
+even when several packages share a namespace. A second catalog in Rust code would lose the declaration owner and let the
+offline inspector drift from the action contract.
 
 Use `ardent-core` for generic declaration resolution, user settings data and action values. Keep the LSP method table
 and Rust refactoring names out of core. In `ardent-format`, extend optional verified package metadata and read the

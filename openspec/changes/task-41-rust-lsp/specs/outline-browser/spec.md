@@ -11,7 +11,8 @@ and selecting commands SHALL never execute them.
 
 - **WHEN** a reader presses `C` from the explorer, expands Rust, selects Rename and presses `p` while the server is
   offline
-- **THEN** the reader sees the plugin command, its inherited LSP contract and the reason it is unavailable
+- **THEN** the Commands row shows the unavailable reason and the standard property inspector shows the inherited LSP
+  contract
 - **AND** closing the inspector and pressing Esc in Commands restores the original explorer selection without starting a
   rename
 
