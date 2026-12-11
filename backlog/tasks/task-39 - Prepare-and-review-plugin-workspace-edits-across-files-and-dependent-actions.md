@@ -1,16 +1,18 @@
 ---
 id: TASK-39
 title: Prepare and review plugin workspace edits across files and dependent actions
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 22:45'
-updated_date: '2026-12-02 22:53'
+updated_date: '2026-12-11 01:09'
 labels: []
 milestone: m-4
 dependencies:
   - TASK-36
 references:
   - TASK-33
+  - openspec/changes/task-39-workspace-edits
 type: feature
 ordinal: 39000
 ---
