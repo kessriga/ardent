@@ -22,7 +22,7 @@ declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to 
 together under each parent. The package declares its own node types through its component as usual.
 
 To offer a language-server command, declare its local name, shared prototype and granting types in the format's
-`package.json`. For example, the Rust package declares:
+`package.json`. For example, this declaration grants rename to Rust modules and functions:
 
 ```json
 "language-server": {
@@ -31,18 +31,21 @@ To offer a language-server command, declare its local name, shared prototype and
   "commands": {
     "rename": {
       "prototype": "lsp.rename",
-      "granted-by": ["fn"],
-      "parent-types": ["impl", "inherent-impl", "trait-impl", "trait"]
+      "granted-by": ["mod", "fn"]
     }
   }
 }
 ```
 
 The package name qualifies the action ID. The scanner namespace qualifies each granting and parent type. For Rust, these
-give `rust.rename` and `rust.fn`. The optional `parent-types` list restricts the grant to functions directly inside an
-implementation or trait. The prototype supplies the identifier target, title and required new-name argument. See
+give `rust.rename` and `rust.fn`. The optional `parent-types` list can restrict a command to selected parent types. The
+prototype supplies the identifier target, title and required new-name argument. See
 [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
 executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
+
+The Rust component also exports `source-rename-shorthands`. It identifies the source ranges that expand or contract a
+record field when the new field name and the local binding would otherwise change meaning. The host checks these edits
+against independently resolved symbol references before review.
 
 Two format packages can share a scanner namespace when their node types have distinct IDs. Each source file uses its own
 scanner's file-root layout and action grants. The Commands outline lists each package's commands under its name.

@@ -52,6 +52,11 @@ pub mod actions {
     };
 }
 
+pub mod rename_shorthands {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-rename-shorthands", pub_export_macro: true });
+    pub use exports::ardent::format::rename_shorthands::{Adjustment, Contraction, Guest, Reference, Span};
+}
+
 pub mod content_edits {
     wit_bindgen::generate!({ path: "../../wit", world: "content-property-edits", pub_export_macro: true });
     pub use exports::ardent::format::source_content_edits::{ContentEdit, Guest};

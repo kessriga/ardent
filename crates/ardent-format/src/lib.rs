@@ -18,6 +18,14 @@ pub use runtime::node_functions::NodeFunctions;
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
 
+/// The syntax change needed when a rename expands or contracts a record shorthand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenameAdjustment {
+    InsertField(usize),
+    InsertValue(usize),
+    Remove(Range<usize>),
+}
+
 /// Source ranges approved by the format for one sibling permutation.
 #[derive(Debug)]
 pub struct SiblingPayloads {

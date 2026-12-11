@@ -1,4 +1,4 @@
-use crate::PropertyUnset;
+use crate::{PropertyUnset, RenameAdjustment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -675,6 +675,23 @@ impl FormatPlugin {
         node: Range<usize>,
     ) -> Result<Option<Range<usize>>, RuntimeError> {
         self.with_runtime(|runtime| runtime.deletion_extent(source, index, node))
+    }
+
+    /// Map reference byte ranges to syntax adjustments for the selected declaration and its new name.
+    /// A format without shorthand syntax returns an empty map.
+    pub fn rename_shorthands(
+        &mut self,
+        source: &[u8],
+        declaration_type: &str,
+        new_name: &str,
+    ) -> Result<BTreeMap<(usize, usize), RenameAdjustment>, RuntimeError> {
+        let Some((namespace, local)) = declaration_type.split_once('.') else {
+            return Ok(BTreeMap::new());
+        };
+        if namespace != self.namespace {
+            return Ok(BTreeMap::new());
+        }
+        self.with_runtime(|runtime| runtime.rename_shorthands(source, local, new_name))
     }
 
     /// Discover source properties the format grants on this declaration and its signature parts.

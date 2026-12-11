@@ -18,6 +18,7 @@ mod placement_discovery;
 mod properties;
 mod property_actions;
 mod property_unsets;
+mod rename_shorthands;
 mod tags;
 
 struct Component;
@@ -103,6 +104,8 @@ guest::boolean_markers::export!(Component with_types_in guest::boolean_markers);
 guest::property_actions::export!(Component with_types_in guest::property_actions);
 #[cfg(target_arch = "wasm32")]
 guest::property_unsets::export!(Component with_types_in guest::property_unsets);
+#[cfg(target_arch = "wasm32")]
+guest::rename_shorthands::export!(Component with_types_in guest::rename_shorthands);
 #[cfg(target_arch = "wasm32")]
 guest::editable_properties::export!(Component with_types_in guest::editable_properties);
 
