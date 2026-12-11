@@ -63,7 +63,7 @@ contracts when they land. Run `just check-fast` after code or input changes duri
 
 - [x] 5.1 Format changed Markdown with `just fmt-md`, read TASK-41 through Backlog and pass
   `openspec validate --all --strict`. Review the diff against the capability deltas.
-- [ ] 5.2 At implementation finalization, record the maintainer’s passing `just check` after the last code fix, or run
+- [x] 5.2 At implementation finalization, record the maintainer’s passing `just check` after the last code fix, or run
   it if delegated. Record the two-file server test outcome separately in TASK-41.
 
 ## Workflow follow-up

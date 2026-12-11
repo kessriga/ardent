@@ -1,11 +1,11 @@
 ---
 id: TASK-41
 title: Add optional language server support to the Rust plugin
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-04 15:38'
-updated_date: '2026-12-11 16:46'
+updated_date: '2026-12-11 18:19'
 labels: []
 milestone: m-4
 dependencies:
@@ -18,7 +18,7 @@ references:
     https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_rename
   - >-
     https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_codeAction
-  - openspec/changes/task-41-rust-lsp
+  - openspec/changes/archive/2026-12-11-task-41-rust-lsp
 type: feature
 ordinal: 41000
 ---
@@ -69,8 +69,8 @@ outline. Like Settings, it groups entries by plugin and lets the reader inspect 
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 README and specs match the new behavior
-- [ ] #2 OpenSpec change archived in the same PR when the task has one
-- [ ] #3 Record the maintainer’s passing just check after the last code fix. For planning alone, run the docs checks.
+- [x] #2 OpenSpec change archived in the same PR when the task has one
+- [x] #3 Record the maintainer’s passing just check after the last code fix. For planning alone, run the docs checks.
 - [x] #4 Changed Markdown is formatted with rumdl.
 <!-- DOD:END -->
 
@@ -234,3 +234,13 @@ boundary. The terminal review test checks that v opens its full text and Esc res
 The shared long-text viewer leaves one terminal cell of padding on each side. Text and key hints use the same inset, and
 scrolling uses the padded width.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The Rust format plugin exposes @rust.rename to the outline and agent. Readers can inspect commands offline and approve
+edits to declarations and callers, including module file moves. Rust starts rust-analyzer by default and respects User
+Settings overrides. The delegated just check passed on macOS, including formatting, Clippy, workspace tests, build and
+all 11 recipe tests. The two-file browser test ran with rust-analyzer 1.96.0 and verified that renaming a method updates
+its resolved callers and preserves a same-named method. All 182 native guest tests and both packaging tests passed.
+<!-- SECTION:FINAL_SUMMARY:END -->

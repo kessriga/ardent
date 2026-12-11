@@ -2,11 +2,11 @@
 
 ### Requirement: Inspect the properties of an action
 
-Every action SHALL have type `system.action` or inherit it transitively. The type of `system.action` is `system.tag`,
-which inherits `system.root`. Its common properties SHALL include Boolean `enabled`, `granted-by` (tag references) and
-`arguments` (ordered argument instances). The sole argument of `create-node`, `child-type`, SHALL be required and take
-one Tag reference. The required `property` selector SHALL take one qualified property declaration reference. Each
-selector SHALL expose its choices in `allowed-values`.
+Every action SHALL have type `system.action` or inherit it transitively. The type of `system.action`, `system.tag`,
+inherits `system.root`. Common action properties SHALL include Boolean `enabled`, tag references in `granted-by` and
+ordered instances in `arguments`. The sole `create-node` argument, `child-type`, SHALL require one tag reference. The
+`property` selector SHALL require one qualified property declaration reference. Both selectors SHALL expose choices in
+`allowed-values`.
 
 #### Scenario: Inspect a property inherited through the action's type and tags
 

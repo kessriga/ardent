@@ -235,16 +235,16 @@ deletion once when enabled and supported. Disabling it on a node SHALL restrict 
 
 ### Requirement: Inspect the properties of an action
 
-Every action SHALL have type `#system.action`, whose type is `#system.tag` and whose ancestors include `#system.root`.
-Its common properties SHALL include Boolean `enabled`, `granted-by` (tag references) and `arguments` (ordered argument
-instances). The sole argument of `create-node`, `child-type`, SHALL be required and take one Tag reference. The required
-`property` selector SHALL take one qualified property declaration reference. Each selector SHALL expose its choices in
+Every action SHALL have type `system.action` or inherit it transitively. The type of `system.action`, `system.tag`,
+inherits `system.root`. Common action properties SHALL include Boolean `enabled`, tag references in `granted-by` and
+ordered instances in `arguments`. The sole `create-node` argument, `child-type`, SHALL require one tag reference. The
+`property` selector SHALL require one qualified property declaration reference. Both selectors SHALL expose choices in
 `allowed-values`.
 
 #### Scenario: Inspect a property inherited through the action's type and tags
 
 - **WHEN** a reader inspects `@set-property`
-- **THEN** the inspector shows `system.tag.final` through `#system.action` and `#system.tag`
+- **THEN** the inspector shows `system.tag.final` through `@system.action` and `#system.tag`
 - **AND** it shows property declarations reached through every entry in `tags` at each level, including optional entries
 - **AND** multiple paths to the same qualified declaration produce one row
 
