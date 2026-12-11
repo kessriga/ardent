@@ -44,6 +44,15 @@ impl Project {
         source_insertion::open_project_file(&self.root, Path::new(path))
     }
 
+    pub(crate) fn readable_revision(
+        &self,
+        path: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<String> {
+        let file = self.open_readable(path, active)?;
+        source::content_revision(&file, active)
+    }
+
     pub(crate) fn outline_source(
         &self,
         path: &str,

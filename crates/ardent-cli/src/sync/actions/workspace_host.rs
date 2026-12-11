@@ -6,10 +6,8 @@ use std::sync::{Arc, Mutex};
 use ardent_core::actions::{
     ActionId, ActionPreview, Created, ReviewedReplacement, WorkspaceActionOffer,
 };
-use ardent_core::layout::ARDENT_DIR;
 use ardent_core::structure;
 use ardent_core::tags::ActionVerb;
-use ardent_core::view::ViewFile;
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{
@@ -19,7 +17,7 @@ use super::{
     PreparedEdit, Project, Selection, StagedSource, TagRevisions, action_revision,
     refresh_after_edit, source_file, workspace_publish, workspace_receipt,
 };
-use crate::sync::{self, views};
+use crate::sync::views;
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceActions {
@@ -44,7 +42,6 @@ pub(crate) struct WorkspaceReview {
     pub(crate) request: WorkspaceRequest,
     base: WorkspaceRevisions,
     tag_revision: Option<String>,
-    projected_tags: Option<ViewFile>,
 }
 
 impl Selection {
@@ -182,7 +179,6 @@ impl Selection {
             },
             base,
             tag_revision: self.tags.disk_revision.clone(),
-            projected_tags: self.tags.local_view().cloned(),
         })
     }
 
@@ -329,29 +325,30 @@ impl WorkspaceRequest {
 }
 
 impl WorkspaceReview {
+    pub(crate) fn stage(
+        &self,
+        selected: &mut Selection,
+        staged: &mut BTreeMap<String, StagedSource>,
+    ) {
+        for (file, change) in &self.request.edit.files {
+            if file == &selected.file {
+                staged.insert(
+                    file.clone(),
+                    selected.stage(change.after.clone(), None, &BTreeMap::new(), None),
+                );
+            } else {
+                StagedSource::project(staged, file, change.after.clone());
+            }
+        }
+    }
+
     pub(crate) fn verify_base(
         &self,
         project: &Project,
+        selection: &Selection,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
-        // The target or its grant may have been introduced by an earlier, unpublished step.
         let request = &self.request;
-        let file = request
-            .edit
-            .files
-            .get(&source_file(&request.target))
-            .ok_or_else(stale)?;
-        let stage = StagedSource {
-            bytes: file.before.clone(),
-            tags: self
-                .projected_tags
-                .clone()
-                .map(|view| (self.tag_revision.clone(), view)),
-        };
-        let lock = sync::edit_lock(&project.root.join(ARDENT_DIR), active)
-            .map_err(|error| io::Error::other(error.to_string()))?;
-        let (selection, _) =
-            project.select_bytes(&request.target, None, Some(active), lock, Some(stage), None)?;
         if selection.tags.disk_revision != self.tag_revision
             || action_revision(&selection.plugin, "") != request.format_revision
         {

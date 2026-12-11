@@ -969,6 +969,27 @@ fn inherited_visibility_on_a_trait_impl_method_is_inspectable_but_cannot_run() -
 }
 
 #[test]
+fn a_changed_read_only_observation_prevents_structural_execution() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    let notes = dir.path().join("notes.txt");
+    fs::write(&notes, b"before")?;
+    let mut observed = BTreeMap::from([
+        ("notes.txt".into(), structure::content_hash(b"before")),
+        ("a.rs".into(), structure::content_hash(source)),
+    ]);
+    let plan: Plan = serde_json::from_value(json!({"steps":[create()]}))?;
+    let reviewed = plan.review(&project, &mut observed, &|| true)?;
+    fs::write(notes, b"after")?;
+    let error = reviewed
+        .execute(&project, observed, &|| true, &|_, _| {})
+        .expect_err("changed observed source");
+    assert!(error.to_string().contains("notes.txt"), "{error}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    Ok(())
+}
+
+#[test]
 fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<()> {
     let source = b"impl Engine { fn reset() {} }\n";
     let (dir, project) = rust_project(source)?;

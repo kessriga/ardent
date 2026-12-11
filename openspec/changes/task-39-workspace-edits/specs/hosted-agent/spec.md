@@ -48,3 +48,8 @@ a preceding result differs from the one reviewed or an external change invalidat
 - **WHEN** step one commits and an external edit invalidates step two's prepared rename
 - **THEN** the outcome identifies the completed step, the rejected rename and any skipped steps
 - **AND** Ardent preserves the first step and the external edit and requires fresh review to continue
+
+#### Scenario: A later structural grant is revoked before approval
+
+- **WHEN** a later create or property edit loses its grant between review and approval
+- **THEN** Ardent rejects the plan before publishing the first step

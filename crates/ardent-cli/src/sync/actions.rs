@@ -469,12 +469,18 @@ impl Project {
     pub(crate) fn select_preview(
         &self,
         path: &str,
+        revision: Option<&str>,
         active: &dyn Fn() -> bool,
         preview: Option<StagedSource>,
     ) -> io::Result<(Selection, String)> {
-        let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
+        let dir = self.root.join(ARDENT_DIR);
+        let lock = if revision.is_some() {
+            super::edit_lock(&dir, active).map_err(|error| io::Error::other(error.to_string()))?
+        } else {
+            try_project_lock(&dir)?
+        };
         let positions = views::identity::suffix(&self.root.join(ARDENT_DIR), &source_file(path))?;
-        self.select_bytes(path, None, Some(active), lock, preview, positions)
+        self.select_bytes(path, revision, Some(active), lock, preview, positions)
     }
 
     fn select_bytes(

@@ -9,6 +9,7 @@ use ardent_core::actions::{
     SiblingPlacement,
 };
 use ardent_core::outline;
+use ardent_core::project_tags::TagHost;
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
@@ -127,6 +128,28 @@ impl Step {
         Ok(path)
     }
 
+    fn select_projected(
+        &self,
+        project: &Project,
+        path: &str,
+        revision: Option<&str>,
+        staged: &mut Arc<BTreeMap<String, actions::StagedSource>>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(actions::Selection, String)> {
+        let file = actions::source_file(path);
+        let preview = if self.verb == ActionId::CreateNode {
+            staged.get(&file).cloned()
+        } else {
+            Arc::make_mut(staged).remove(&file)
+        };
+        let (mut selection, disk_revision) =
+            project.select_preview(path, revision, active, preview)?;
+        if self.verb == ActionId::CreateNode && !staged.is_empty() {
+            selection.project_reference_choices(staged);
+        }
+        Ok((selection, disk_revision))
+    }
+
     fn prepare(
         &self,
         selected: &mut actions::Selection,
@@ -201,12 +224,8 @@ impl Plan {
             let path = action.target_path(&results, &rewritten)?;
             let file = actions::source_file(&path);
             expected(revisions, &path)?;
-            let preview = if action.verb == ActionId::CreateNode {
-                staged.get(&file).cloned()
-            } else {
-                Arc::make_mut(&mut staged).remove(&file)
-            };
-            let (mut selected, disk_revision) = project.select_preview(&path, active, preview)?;
+            let (mut selected, disk_revision) =
+                action.select_projected(project, &path, None, &mut staged, active)?;
             super::observe(revisions, &file, &disk_revision)?;
             if let ActionId::Workspace(id) = &action.verb {
                 if !action.initialization.is_empty() || action.scope.is_some() {
@@ -223,21 +242,7 @@ impl Plan {
                         )
                     })?;
                 let request = &review.request;
-                let target_bytes = request
-                    .edit
-                    .files
-                    .get(&file)
-                    .ok_or_else(|| io::Error::other("Missing declaration edit"))?
-                    .after
-                    .clone();
-                let staged = Arc::make_mut(&mut staged);
-                staged.insert(
-                    file.clone(),
-                    selected.stage(target_bytes, None, &BTreeMap::new(), None),
-                );
-                for (file, change) in &request.edit.files {
-                    actions::StagedSource::project(staged, file, change.after.clone());
-                }
+                review.stage(&mut selected, Arc::make_mut(&mut staged));
                 let result = request.edit.result_path.clone();
                 rewritten.record(index, false, &path, BTreeSet::from([path.clone()]));
                 results.push(result.clone());
@@ -256,9 +261,6 @@ impl Plan {
             // Other verbs validate their exact arguments and grants in prepare().
             if matches!(action.verb, ActionId::SetProperty) {
                 action.bind_property(&selected.available_properties()?, &path)?;
-            }
-            if action.verb == ActionId::CreateNode && !staged.is_empty() {
-                selected.project_reference_choices(&staged);
             }
             if let (ActionId::CreateNode, [child, values @ ..]) =
                 (&action.verb, action.arguments.as_slice())
@@ -320,7 +322,123 @@ impl Plan {
     }
 }
 
+impl ReviewedStep {
+    fn structural_edit(
+        &self,
+        selected: &mut actions::Selection,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<actions::PreparedEdit> {
+        let (mut edit, hash) = self.action.prepare(selected, &self.target_path, active)?;
+        // Subsequent reviewed steps have already staged this deleted address in their tag views.
+        if let (Some(deleted), Some(id)) = (&mut edit.deleted, &self.deletion_id) {
+            deleted.id.clone_from(id);
+        }
+        if edit.path != self.path
+            || hash != self.hash
+            || selected.review_replacements(&edit)? != self.replacements
+        {
+            return Err(io::Error::other(
+                "The proposed edit changed. Review the plan again.",
+            ));
+        }
+        if !active() {
+            return Err(io::Error::other("Plan execution cancelled"));
+        }
+        Ok(edit)
+    }
+
+    fn preflight(
+        &self,
+        project: &Project,
+        revisions: &BTreeMap<String, String>,
+        tags: &actions::TagRevisions,
+        staged: &mut Arc<BTreeMap<String, actions::StagedSource>>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let path = &self.target_path;
+        let revision = expected(revisions, path)?;
+        let (mut selected, _) =
+            self.action
+                .select_projected(project, path, Some(revision), staged, active)?;
+        if let Some(review) = &self.workspace {
+            review.verify_base(project, &selected, active)?;
+            review.stage(&mut selected, Arc::make_mut(staged));
+        } else {
+            let (view, revision) = selected.tag_revision();
+            if tags.get(view).is_some_and(|expected| expected != revision) {
+                return Err(io::Error::other(
+                    "The tag view changed. Review the plan again.",
+                ));
+            }
+            let edit = self.structural_edit(&mut selected, active)?;
+            let stage = selected.stage(
+                edit.bytes,
+                edit.stored,
+                &edit.remapped,
+                edit.deleted.as_deref(),
+            );
+            drop(selected);
+            Arc::make_mut(staged).insert(actions::source_file(path), stage);
+        }
+        Ok(())
+    }
+}
+
 impl ReviewedPlan {
+    fn preflight(
+        &self,
+        project: &Project,
+        revisions: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let targets: BTreeSet<_> = self
+            .steps
+            .iter()
+            .map(|step| actions::source_file(&step.target_path))
+            .collect();
+        for (file, revision) in revisions
+            .iter()
+            .filter(|(file, _)| !targets.contains(*file))
+        {
+            let current = if file == super::TAG_CATALOG {
+                project.catalog(active)?.revision
+            } else if revision.contains(':') {
+                let bytes = project.outline_source(file, active)?;
+                project.agent_outline(file, &bytes, active)?.1
+            } else {
+                project.readable_revision(file, active)?
+            };
+            if &current != revision {
+                return Err(io::Error::other(format!(
+                    "An observed input changed: {file}. Review the plan again."
+                )));
+            }
+        }
+        // A single structural step performs these checks under its publication lock.
+        if matches!(self.steps.as_slice(), [only] if only.workspace.is_none()) {
+            return Ok(());
+        }
+        let mut staged = Arc::new(BTreeMap::new());
+        for (index, reviewed) in self.steps.iter().enumerate() {
+            if !active() {
+                return Err(io::Error::other(
+                    "Plan execution cancelled before the first write",
+                ));
+            }
+            reviewed
+                .preflight(project, revisions, &self.tag_revisions, &mut staged, active)
+                .map_err(|e| {
+                    io::Error::other(format!(
+                        "Step {} ({}) rejected after 0 completed: {e}. {} other steps skipped.",
+                        index + 1,
+                        reviewed.action.verb(),
+                        self.steps.len() - 1
+                    ))
+                })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn execute(
         self,
         project: &Project,
@@ -330,15 +448,11 @@ impl ReviewedPlan {
     ) -> io::Result<()> {
         let mut results = Vec::<String>::new();
         let mut rewritten = ChangedTargets::default();
-        let mut tag_revisions = self.tag_revisions;
-        for reviewed in &self.steps {
-            if let Some(request) = &reviewed.workspace {
-                request.verify_base(project, active)?;
-            }
-        }
         let count = self.steps.len();
+        self.preflight(project, &revisions, active)?;
+        let mut tag_revisions = self.tag_revisions;
         for (index, reviewed) in self.steps.into_iter().enumerate() {
-            let action = reviewed.action;
+            let action = &reviewed.action;
             let number = index + 1;
             let rejected = |e: io::Error| {
                 if actions::workspace_publish::may_have_written(&e) {
@@ -356,6 +470,11 @@ impl ReviewedPlan {
                 return Err(rejected(io::Error::other("Plan execution cancelled")));
             }
             let target = action.target_path(&results, &rewritten).map_err(rejected)?;
+            if target != reviewed.target_path {
+                return Err(rejected(io::Error::other(
+                    "A preceding result changed. Review the plan again.",
+                )));
+            }
             let revision = expected(&revisions, &target).map_err(rejected)?;
             let mut result = || {
                 let selected = project.select(&target, Some(revision), Some(active))?;
@@ -368,23 +487,7 @@ impl ReviewedPlan {
                     );
                 }
                 selected.commit_reviewed(project, &mut tag_revisions, |selected| {
-                    let (mut edit, hash) = action.prepare(selected, &target, active)?;
-                    // Subsequent reviewed steps have already staged this deleted address in their tag views.
-                    if let (Some(deleted), Some(id)) = (&mut edit.deleted, &reviewed.deletion_id) {
-                        deleted.id.clone_from(id);
-                    }
-                    if edit.path != reviewed.path
-                        || hash != reviewed.hash
-                        || selected.review_replacements(&edit)? != reviewed.replacements
-                    {
-                        return Err(io::Error::other(
-                            "The proposed edit changed. Review the plan again.",
-                        ));
-                    }
-                    if !active() {
-                        return Err(io::Error::other("Plan execution cancelled"));
-                    }
-                    Ok(edit)
+                    reviewed.structural_edit(selected, active)
                 })
             };
             let (changed, new_revision, displaced) = result().map_err(rejected)?;

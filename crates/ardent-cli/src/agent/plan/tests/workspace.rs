@@ -586,6 +586,52 @@ fn observed() -> BTreeMap<String, String> {
 }
 
 #[test]
+fn revoking_a_later_structural_grant_prevents_every_plan_write() -> io::Result<()> {
+    let set_visibility = |path| {
+        json!({"reason":"Expose the function", "verb":"set-property",
+        "target":{"node_path":path}, "arguments":["visibility", "pub"]})
+    };
+    for first in [rename(), set_visibility(TARGET)] {
+        let (dir, project, provider) = project()?;
+        let source = b"fn caller() {}\n";
+        fs::write(dir.path().join("b.rs"), source)?;
+        let target = "b.rs#fn caller";
+        let (outline, _) = project.agent_outline("b.rs", source, &|| true)?;
+        let function = outline
+            .nodes
+            .iter()
+            .find(|node| node.path == target)
+            .expect("caller");
+        let plan: Plan = serde_json::from_value(json!({"steps":[first, set_visibility(target)]}))?;
+        let mut revisions = observed();
+        let reviewed = plan.review(&project, &mut revisions, &|| true)?;
+        let preparations = provider.calls();
+        let tags = dir.path().join(".ardent/views/b.rs");
+        fs::create_dir_all(&tags)?;
+        fs::write(
+            tags.join("@tags.yaml"),
+            format!(
+                "schema: 1\nentries:\n  - anchor: {{path: '{target}', fingerprint: '{}', status: confirmed}}\n    fields: {{disabled-actions: ['set-property rust.vis-item.visibility']}}\n",
+                function.fingerprint,
+            ),
+        )?;
+        let error = reviewed
+            .execute(&project, revisions, &|| true, &|_, _| {})
+            .expect_err("step two lost its grant");
+        assert!(
+            error.to_string().contains("Step 2") && error.to_string().contains("0 completed"),
+            "{error}"
+        );
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+        assert_eq!(fs::read(dir.path().join("b.rs"))?, source);
+        assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
+        assert!(!dir.path().join(RECEIPT).exists());
+        assert_eq!(provider.calls(), preparations);
+    }
+    Ok(())
+}
+
+#[test]
 fn withdrawing_a_later_rename_rejects_the_plan_before_its_first_write() -> io::Result<()> {
     let (dir, project, provider) = project()?;
     let caller = dir.path().join("b.rs");
