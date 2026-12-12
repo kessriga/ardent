@@ -398,9 +398,10 @@ to the outline. You can also use these steps to correct an older deadline that c
 for another Ardent command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft.
 If a refresh removes the node or its file while you type, the browser tells you why the draft closed.
 
-The deadline has base `datetime.DateTime`. Expand a saved deadline to see its required `date` and optional `time`. Enter
-dates as `YYYY-MM-DD`. The editor checks the calendar date on Enter and leaves time unset. If the provider is missing,
-stored text stays visible and read-only. Reinstall `datetime` to resume editing.
+The deadline has type `#datetime.DateTime` and base `#datetime.date-property`. Expand a saved deadline to see its
+required `date` and optional `time`. Enter dates as `YYYY-MM-DD`. The editor checks the calendar date on Enter and
+leaves time unset. If the provider is missing, stored text stays visible and read-only. Reinstall `datetime` to resume
+editing.
 
 To use dates on any node, enable `datetime` directly under `value_plugins: {datetime: {}}` and declare a property such
 as `due: {type: datetime.DateTime}` on a project tag. Press `p` on the property to see `base: #datetime.date-property`
@@ -409,7 +410,9 @@ derives the base whenever it resolves the property. Store only the type in the m
 
 Press `T` to find types in the tag catalog. Both `#system.String` and `#datetime.DateTime` inherit from `#system.type`.
 String uses the default property base, `#system.property`. The datetime plugin supplies the same specialized base for
-project dates and Markdown deadlines.
+project dates and Markdown deadlines. To hide empty inline dates by default, set `show-when-empty: false` on
+`datetime.date-property` under `tag-extensions`. This works whether you enable `datetime` directly or through
+`markdown-task`.
 
 The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
 optional `deadline` through that tag. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
@@ -981,9 +984,9 @@ The agent previews an action with its arguments. If the host requests a property
 node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
 `system.root.name` on that function. After the agent supplies the outstanding values, it can propose the verified edit.
 
-To define a project tag, ask the agent to create `#bug` with type `#issue`. The agent can list tag types and preview the
-required properties. Review the proposed name, type and property values before approving. The new tag appears under
-Project in the tag outline. The request creates the definition without assigning it to the selected node.
+To define a project tag, ask the agent to create `#bug` with base `#issue`. The agent can list available bases and
+preview the required properties. Review the proposed name, base and property values before approving. The new tag
+appears under Project in the tag outline. The request creates the definition without assigning it to the selected node.
 
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
 files untouched. The review lists one numbered step per edit. As in the outline, `>` marks the selected row in the left

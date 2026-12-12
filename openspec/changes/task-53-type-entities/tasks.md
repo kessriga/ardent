@@ -3,6 +3,7 @@
 - [x] 1.1 Separate base and type across storage, project editing, formulas, packages and inspection.
 - [x] 1.2 Register type entities and derive property bases. Cover fallback, invalid declarations and type changes.
 - [x] 1.3 Supply the datetime prototype and expose the links in the inspector and catalog.
+- [x] 1.4 Resolve provider namespaces and standalone property bases. Preserve unrelated actions on provider failure.
 
 ## 2. Verify
 

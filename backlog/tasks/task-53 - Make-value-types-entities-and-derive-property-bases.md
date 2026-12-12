@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-12 21:39'
-updated_date: '2026-12-12 22:07'
+updated_date: '2026-12-12 22:21'
 labels: []
 dependencies: []
 references:
@@ -72,4 +72,14 @@ The fast gate passed with a clean temporary XDG_CONFIG_HOME. A user-installed ma
 previous member key. The project date, Markdown deadline, CEL base lookup and Rust rename tests passed. Markdown
 formatting and strict OpenSpec validation passed. The maintainer will run `just check` before archiving and closing this
 task in the same PR.
+
+PR review plan: register value namespaces during configuration parsing, resolve standalone property bases during
+inheritance, and isolate provider failures in action discovery. Verify with real package manifests, a saved type change
+and reopen, and a broken provider beside an unrelated source action. Align the README and OpenSpec ownership rules.
+
+Addressed the six review findings. The fast gate passed with a temporary XDG_CONFIG_HOME, including tests for direct and
+transitive provider namespaces, saved type changes on a standalone property and actions with an unavailable provider. In
+the Inspector, navigation opened the DateTime entity and a cyclic edit left the configuration unchanged. With the
+previous datetime component, sync diagnosed the mismatch and Markdown action discovery returned the same choices. The
+README and OpenSpec now agree on base, type and host-owned declarations. The maintainer still owns the final gate.
 <!-- SECTION:NOTES:END -->
