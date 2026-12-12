@@ -6,6 +6,7 @@ use crate::view::FieldValue;
 impl ValueType {
     pub fn item_type(self) -> Option<Self> {
         match self {
+            Self::CommandList => Some(Self::Command),
             Self::ActionList => Some(Self::Action),
             Self::ArgumentList => Some(Self::Argument),
             Self::NodeList => Some(Self::Node),
@@ -35,6 +36,10 @@ impl ValueType {
             Self::Range => "Range",
             Self::Plugin(name) => name.as_str(),
             Self::TypeReference => "Type",
+            Self::Command => "Command",
+            Self::CommandList => "List<Command>",
+            Self::Formula => "Formula",
+            Self::Operation => "Operation",
             Self::Action => "Action",
             Self::Argument => "Argument",
             Self::Node => "Node",
@@ -116,6 +121,7 @@ mod tests {
             (ValueType::NumberList, ValueType::Number),
             (ValueType::TagList, ValueType::Tag),
             (ValueType::ReferenceList, ValueType::Reference),
+            (ValueType::CommandList, ValueType::Command),
             (ValueType::ActionList, ValueType::Action),
             (ValueType::ArgumentList, ValueType::Argument),
             (ValueType::NodeList, ValueType::Node),

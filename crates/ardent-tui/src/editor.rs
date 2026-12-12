@@ -1455,6 +1455,30 @@ impl Browser {
         }
     }
 
+    pub(super) fn submit_command(
+        &mut self,
+        target: &EditTarget,
+        candidate: String,
+        submit: impl FnOnce(
+            &EditTarget,
+            &str,
+            Weak<()>,
+        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
+    ) -> io::Result<()> {
+        let cursor = self
+            .opened
+            .as_mut()
+            .and_then(|file| file.screen.editor_page_mut())
+            .and_then(|page| page.cursor.as_mut())
+            .ok_or_else(|| io::Error::other("Selection changed"))?;
+        let mut draft = Draft::new(target, self.property_editor, None);
+        draft.pending = Some(submit(target, &candidate, Arc::downgrade(&draft.lifetime))?);
+        draft.text = candidate;
+        draft.caret = draft.text.len();
+        cursor.start_draft(Ok(draft));
+        Ok(())
+    }
+
     pub(super) fn poll_save(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
         let Some(file) = &mut self.opened else {
             return false;
@@ -1483,6 +1507,12 @@ impl Browser {
         };
         draft.pending = None;
         if let Err(error) = result {
+            if matches!(draft.target.kind, EditKind::Command { .. }) {
+                cursor.draft = None;
+                cursor.error = Some(error.to_string());
+                cursor.error_scroll = 0;
+                return true;
+            }
             if let Some(saved) = error
                 .get_ref()
                 .and_then(|e| e.downcast_ref::<NodeSourceSyncFailure>())

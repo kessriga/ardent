@@ -1,6 +1,7 @@
+use ardent_core::commands::{Command, CommandId, Target};
 use std::io;
 
-use ardent_core::actions::{ActionPreview, PreviewRequest, SourceActions, WorkspaceActionOffer};
+use ardent_core::actions::{ActionPreview, SourceActions, WorkspaceActionOffer};
 
 use super::{Actions, AgentPlan, Arguments, CommittedAgentEdit, Dialog, PlanStep, Stage};
 
@@ -66,13 +67,17 @@ impl Dialog {
                 .zip(&values)
                 .rposition(|(parameter, value)| parameter.required || !value.is_empty())
                 .map_or(0, |i| i + 1);
-            let request = PreviewRequest {
-                verb: offer.id.clone(),
-                arguments: values.into_iter().take(count).collect(),
-                initialization: Vec::new(),
-                scope: None,
+            let command = Command {
+                id: CommandId::new(offer.id.as_str())
+                    .ok_or_else(|| io::Error::other("Invalid workspace command"))?,
+                title: offer.id.to_string(),
+                revision: revision.clone(),
+                target: Target::Workspace(offer.clone()),
             };
-            let preview = actions.preview(&offer.node_path, &revision, &request, &active)?;
+            let request = command.request(&values[..count])?;
+            let preview = command
+                .node_command()?
+                .preview(&mut *actions, &request, &active)?;
             drop(actions);
             let ActionPreview::Complete {
                 node_path,
@@ -108,10 +113,13 @@ impl Dialog {
                 moves,
             };
             AgentPlan::reviewed(vec![step], move |feedback| {
-                let result = host
+                let mut host = host
                     .lock()
-                    .map_err(|_| io::Error::other("Source actions unavailable"))?
-                    .execute_preview(&offer.node_path, &revision, &request, &digest)?;
+                    .map_err(|_| io::Error::other("Source actions unavailable"))?;
+                let result = command
+                    .node_command()?
+                    .approve(&mut *host, &request, &digest)?;
+                drop(host);
                 for location in locations {
                     feedback.status(location);
                 }

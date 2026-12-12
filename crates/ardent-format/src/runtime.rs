@@ -82,6 +82,7 @@ pub(crate) struct Metadata {
 }
 
 struct HostState {
+    reviewed: Option<String>,
     values: value::ValuePlugins,
     node_functions: Option<Arc<node_functions::NodeFunctions>>,
     limits: StoreLimits,
@@ -140,6 +141,7 @@ fn limited_store(engine: &Engine) -> wasmtime::Result<Store<HostState>> {
     let mut store = Store::new(
         engine,
         HostState {
+            reviewed: None,
             limits,
             view: Arc::default(),
             values: Default::default(),

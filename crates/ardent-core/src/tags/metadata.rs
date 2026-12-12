@@ -11,6 +11,7 @@ use super::{
     ROOT, TAG, TagDefinitions, builtins,
 };
 use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+use crate::commands::{self, CommandId};
 use crate::outline::{self, Node};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
@@ -63,6 +64,32 @@ enum PrototypeField<'a> {
 }
 
 impl TagDefinitions {
+    /// Membership follows the same graph as declarations. A grant is checked separately.
+    pub fn commands(&self, base: &str, tags: &[String]) -> BTreeMap<CommandId, String> {
+        let mut result = BTreeMap::new();
+        let roots = std::iter::once(base).chain(tags.iter().map(String::as_str));
+        if self
+            .visit_prototypes(roots, |owner| {
+                if owner == super::NODE
+                    && let Some(id) = CommandId::new(commands::CREATE)
+                {
+                    result.insert(id, "Create".into());
+                }
+                if let Some(tag) = self.formats.get(owner) {
+                    for (key, title) in &tag.commands {
+                        if let Some(id) = CommandId::new(key) {
+                            result.insert(id, title.clone());
+                        }
+                    }
+                }
+            })
+            .is_err()
+        {
+            result.clear();
+        }
+        result
+    }
+
     /// A tag can inspect its own field even when instances may not inherit its value.
     pub fn tag_property_value(&self, owner: &str, key: &str) -> Option<String> {
         if self
@@ -147,6 +174,14 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<FieldValue> {
+        if key == "system.root.commands" {
+            let ids = self
+                .commands(type_tag, tags)
+                .keys()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            return (!ids.is_empty()).then_some(FieldValue::Texts(ids));
+        }
         Some(match self.prototype_field(type_tag, tags, key)? {
             PrototypeField::Value(value) => value,
             PrototypeField::Arguments(members) => {
@@ -191,7 +226,7 @@ impl TagDefinitions {
                         .get(owner)
                         .or_else(|| super::type_entities::BUILTINS.get(owner))
                     {
-                        if key == "system.action.arguments"
+                        if matches!(key, "system.action.arguments" | "system.command.arguments")
                             && let Some(signature) = &format.arguments
                         {
                             inherited = Some(PrototypeField::Arguments(signature));

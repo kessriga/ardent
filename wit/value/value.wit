@@ -5,12 +5,17 @@ interface provider {
         name: string,
         required: bool,
     }
+    record command {
+        name: string,
+        title: string,
+    }
     record declaration {
         name: string,
         hint: string,
         property-base: option<string>,
         fields: list<field>,
         operations: list<string>,
+        commands: list<command>,
     }
     record metadata {
         name: string,
@@ -27,6 +32,20 @@ interface provider {
     apply: func(kind: string, operation: string, input: instance) -> result<instance, string>;
 }
 
+interface commands {
+    /// Return a candidate for the selected property. Only the host can save it.
+    run-command: func(name: string, kind: string, value: string) -> result<string, string>;
+}
+
 world value-plugin {
     export provider;
+    export commands;
+}
+
+world interactive-plugin {
+    include value-plugin;
+    import prompt: func(label: string) -> string;
+    import show-result: func(message: string);
+    import confirm: func(message: string) -> bool;
+    import review-edit: func(candidate: string) -> bool;
 }

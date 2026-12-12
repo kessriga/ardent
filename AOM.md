@@ -104,6 +104,10 @@ example, the built-in node prototype is `#system.node` and the name property is 
 define its own `#node` independently. The Markdown plugin calls its heading tag `#markdown.heading`.
 
 The [current inheritance rules](openspec/specs/node-tags/spec.md) give a Rust function the immediate base `#rust.fn`,
-which in turn has base `#system.node`. The [current source action interface](openspec/specs/source-actions/spec.md)
-treats `@rust.rename` as a workspace action. The distinction between a command and its actions, and the `Formula` and
-`Operation` types, describe the intended model.
+which in turn has base `#system.node`. The command `>rust.rename` inherits from `#system.command` through `>lsp.rename`.
+It collects the new name and requests a preview of the [workspace action](openspec/specs/source-actions/spec.md)
+`@rust.rename`. Only approval can run its `applyWorkspace(arguments)` operation.
+
+`⁘system.root.commands` collects references through the base and tags. For example, `#datetime.date-property`
+contributes `>datetime.nextDate` and `>datetime.previousDate`. Each uses the existing property writer. A reference alone
+grants no permission to edit.

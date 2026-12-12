@@ -514,9 +514,16 @@ fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -
 
     let (dir, mut project, provider) = project()?;
     let revision = project.agent_outline("a.rs", SOURCE, &|| true)?.1;
-    let request = rename_request(&["restart".into()]);
-    let ActionPreview::Complete { digest, .. } =
-        project.preview(TARGET, &revision, &request, &|| true)?
+    use ardent_core::commands::{Command as NodeCommand, CommandId};
+    let (available, _) = project.action_choices(TARGET, &revision, &|| true)?;
+    let members = std::collections::BTreeMap::from([(
+        CommandId::new("fixture.rename").expect("qualified command"),
+        "Rename".into(),
+    )]);
+    let command = NodeCommand::discover(TARGET, available, &members).remove(0);
+    let request = command.request(&["restart".into()])?;
+    let run = command.node_command()?;
+    let ActionPreview::Complete { digest, .. } = run.preview(&mut project, &request, &|| true)?
     else {
         return Err(io::Error::other("expected rename preview"));
     };
@@ -537,11 +544,7 @@ fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -
         fixture_rename_enabled(&project.agent_action_choices(TARGET, &|| true)?.0.workspace),
         Some(false)
     );
-    assert!(
-        project
-            .execute_preview(TARGET, &revision, &request, &digest)
-            .is_err()
-    );
+    assert!(run.approve(&mut project, &request, &digest).is_err());
     toggle.original = "false".into();
     project.set_action_enabled(&toggle, &revision, "true", &|| true)?;
     let ActionPreview::Complete { digest, .. } =

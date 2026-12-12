@@ -169,6 +169,31 @@ example, `datetime` uses Jiff to validate Gregorian dates and step across month 
 The host instantiates the component with memory and fuel limits and no filesystem imports. It checks operation results
 by parsing their text again. CEL calls also consume the formula's fuel budget.
 
+## Property commands
+
+Declare a local command name and title in the type's `commands` list in [value.wit](../wit/value/value.wit). Supply a
+`property-base` for that type. The host qualifies each command name with the package name and places it on that
+prototype. Implement `commands.run-command` to return the proposed text for the selected property. A provider without
+commands returns an empty list and rejects unknown commands. Keep `provider.apply` pure for CEL callers.
+
+Use the `interactive-plugin` world to call `prompt`, `show-result`, `confirm` and `review-edit`. Write sequential guest
+code. Wasmtime suspends the call while the host waits. Only command invocations have access to these imports. Esc
+cancels the invocation. Ardent checks the exact candidate after review and asks for review itself if an interactive
+guest skips that step. Confirmation of a message grants no write access. Ardent validates the result and checks the
+selection, provider and permissions before saving through the property editor.
+
+The action's `call` is one registered operation, such as `setProperty(arguments)`. The host binds `arguments` to the
+action signature. Nested effects and sequences are invalid. A successful operation may return no value.
+
+Build the interactive test fixture separately from the release package. From the repository root run
+
+```sh
+cargo build --manifest-path guests/Cargo.toml --target-dir target/command-test --target wasm32-wasip2 \
+  --release --locked -p ardent-datetime-component --features interactive-test
+cp target/command-test/wasm32-wasip2/release/ardent_datetime_component.wasm \
+  crates/ardent-format/tests/components/test-command.wasm
+```
+
 ## Selecting the scanner world
 
 A scanner that generates bindings with `wit-bindgen` must select `format-plugin`. If your crate previously called

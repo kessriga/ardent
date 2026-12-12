@@ -2589,6 +2589,72 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
 }
 
 #[test]
+fn deadline_command_yields_to_resize_and_sync_until_review() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    fs::write(
+        root.join(".ardent/plugins/datetime/value.wasm"),
+        include_bytes!("../../ardent-format/tests/components/test-command.wasm"),
+    )?;
+    fs::write(
+        root.join("notes.md"),
+        include_str!("../../../examples/notes.md"),
+    )?;
+    let dir = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&dir)?;
+    let stored = dir.join("markdown-task.yaml");
+    let original = include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+    fs::write(&stored, original)?;
+    let (master, slave) = pty::open_terminal(30)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
+    session.wait_for("Send the report")?;
+    session.keys(b"\t\x1b[B>\r")?;
+    session.wait_status_text("Name")?;
+    session.resize(&slave, 42, 110)?;
+    session.keys(b"Ada")?;
+    session.wait_status_text("Ada")?;
+    let mut sync = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .arg("sync")
+        .current_dir(root)
+        .spawn()?;
+    let until = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(status) = sync.try_wait()? {
+            assert!(status.success());
+            break;
+        }
+        if Instant::now() >= until {
+            sync.kill()?;
+            sync.wait()?;
+            return Err(io::Error::other("Waiting guest blocked sync"));
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    session.keys(b"\r")?;
+    session.wait_status_text("Ada: 2026-12-02")?;
+    session.keys(b"\r")?;
+    session.wait_status_text("Continue?")?;
+    session.keys(b"y")?;
+    session.wait_status_text("Review")?;
+    assert_eq!(fs::read_to_string(&stored)?, original);
+    session.keys(b"n")?;
+    session.wait_status_text("Command cancelled")?;
+    assert_eq!(fs::read_to_string(&stored)?, original);
+    session.keys(b"\x03")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -2633,7 +2699,15 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
 
     let mut reopened = open()?;
     reopened.wait_for("deadline: 2028-02-29")?;
-    reopened.keys(b"\x1b[Be\x1b[F\x7f8")?;
+    reopened.keys(b"\x1b[B>")?;
+    reopened.wait_status_text(">datetime.nextDate")?;
+    reopened.keys(b"\x1b[B\r")?;
+    reopened.wait_saved_deadline(&stored, "2028-02-28")?;
+    reopened.wait_screen(&["deadline: 2028-02-28"], &["Saving…"])?;
+    reopened.keys(b">\r")?;
+    reopened.wait_saved_deadline(&stored, "2028-02-29")?;
+    reopened.wait_screen(&["deadline: 2028-02-29"], &["Saving…"])?;
+    reopened.keys(b"e\x1b[F\x7f8")?;
     reopened.wait_for("deadline: 2028-02-28")?;
 
     let mut other = open()?;

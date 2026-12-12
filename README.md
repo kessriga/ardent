@@ -164,18 +164,25 @@ language-servers:
 To use another compatible server, set `language-servers.rust.executable` to its absolute path in User Settings. Omit
 `enabled` or set it to `true` to use that server. Removing the whole `rust` entry restores the `rust-analyzer` default.
 
-Press `C` in the explorer or outline, expand `rust`, select `@rust.rename` and press `p` to inspect its base,
-`@lsp.rename`. Expand `arguments` to inspect the required `new-name` string. The Commands outline works offline. Esc
+Press `C` in the explorer or outline, expand `rust`, select `>rust.rename` and press `p` to inspect its base,
+`>lsp.rename`. Expand `arguments` to inspect the required `new-name` string. The Commands outline works offline. Esc
 closes the inspector, and Esc in Commands returns to your previous selection.
+
+The `>` prefix identifies a command. A command can ask for input and coordinate several actions. An action such as
+`@rust.rename` makes one approved edit. Browsing the catalog never runs a command.
 
 Select a named declaration and press `r`. The new-name prompt opens immediately. Enter submits the name for review. If
 the language server is still indexing, the preview waits for it. Esc dismisses the prompt. Rename applies to named
 functions, modules, types, traits, fields, variants, constants, statics, macros, and named generic and function
 parameters.
 
-To try it in the examples project, open `rust/gauge.rs`, select `fn observe` under `impl Observe for Gauge`, press `r`
-and enter `observe2`. Expand the step to see three folded files. In `rust/gauge.rs`, the rename updates the trait, its
-implementation and two test callers. In `rust/station_report.rs` and `rust/tide_alert.rs`, it updates the calls that
+To create a function, select a Rust impl that allows `rust.fn` and press `o`. Choose `rust.fn` if Ardent offers several
+child types. Enter `reset` for the name and complete the remaining required properties. Review and confirm to insert the
+function in the source and select its new node. A parent without the grant cannot create that child.
+
+To try rename in the examples project, open `rust/gauge.rs`, select `fn observe` under `impl Observe for Gauge`, press
+`r` and enter `observe2`. Expand the step to see three folded files. In `rust/gauge.rs`, the rename updates the trait,
+its implementation and two test callers. In `rust/station_report.rs` and `rust/tide_alert.rs`, it updates the calls that
 produce the bulletin and check the high-water mark. Expand a file and then a target to inspect an edit. The bundled
 examples are Cargo targets. In your own project, include the source file in a Cargo target or a crate in
 `rust-project.json` so `rust-analyzer` can resolve its symbols.
@@ -407,6 +414,15 @@ To use dates on any node, enable `datetime` directly under `value_plugins: {date
 as `due: {type: datetime.DateTime}` on a project tag. Press `p` on the property to see `base: #datetime.date-property`
 and `type: #datetime.DateTime`. Press `t` on the type to inspect its fields, functions and `property-base`. Ardent
 derives the base whenever it resolves the property. Store only the type in the member declaration.
+
+Select a populated date in the property list or inline properties and press `>`. Use ↑ and ↓ to choose **Next date** or
+**Previous date**, then Enter to run it. Esc cancels. On `⁘issue.due`, Next date changes `2028-02-28` to `2028-02-29` in
+the project tag view. Previous date restores `2028-02-28`. On `⁘markdown.task.deadline`, Previous date changes
+`2029-01-01` to `2028-12-31` in the Markdown task view. Both edits preserve the source file.
+
+An empty, invalid or read-only date offers neither edit. A missing provider also disables both commands. If the property
+changes while the command runs, reopen the property and try again. The pure formula
+`nextDate(node.properties["issue.due"]).date` also works on a valid read-only date and leaves the property unchanged.
 
 Press `T` to find types in the tag catalog. Both `#system.String` and `#datetime.DateTime` inherit from `#system.type`.
 String uses the default property base, `#system.property`. The datetime plugin supplies the same specialized base for
@@ -791,7 +807,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `A` | Browse the source actions available on this node. |
-| Explorer or outline | `C` | Inspect LSP commands grouped by plugin. |
+| Explorer or outline | `C` | Inspect commands grouped by provider. |
+| Property list or inline properties | `>` | Choose a command for the selected property. |
 | Source outline | `r` | Preview a semantic rename on a granted identifier. |
 | Outline node | `:` | Type a question about this node in the bottom message bar. |
 | Outline node | `G` | Open or resume the Ask agent modal. |

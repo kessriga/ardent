@@ -16,6 +16,10 @@ pub(super) fn draw(
     screen: Rect,
     browser: &Browser,
 ) -> (Rect, Option<Paging>) {
+    if let Some(run) = &browser.property_command {
+        let (panes, paging) = paged_help(frame, screen, &run.status(), run.scroll, wrapped_page);
+        return (panes, Some(paging));
+    }
     let pending = browser.pending_action.as_ref().and_then(|op| op.status());
     let problem = problem(browser);
     if screen.is_empty()

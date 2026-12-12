@@ -474,9 +474,32 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
     use ardent_tui::ValuePresentation;
 
     for (name, ty) in providers.types() {
+        let provider = providers.clone();
+        let kind = name.clone();
+        let commands = ty
+            .commands
+            .iter()
+            .filter_map(|command| {
+                let (plugin, _) = name.split_once('.')?;
+                let id = format!("{plugin}.{}", command.name);
+                let revision = providers.command_revision(&name, &id)?.to_owned();
+                Some((id, revision))
+            })
+            .collect();
         document.value_types.insert(
             name,
             ValuePresentation {
+                commands,
+                run_command: Some(std::sync::Arc::new(move |id, text, ui| {
+                    let provider = provider.clone();
+                    let kind = kind.clone();
+                    Box::pin(async move {
+                        provider
+                            .run_command(&kind, &id, &text, ui)
+                            .await
+                            .map_err(io::Error::other)
+                    })
+                })),
                 hint: ty.hint.clone(),
                 fields: ty
                     .fields

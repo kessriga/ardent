@@ -18,7 +18,9 @@ use crossterm::event::KeyCode;
 
 mod body;
 mod commands;
+mod property_commands;
 pub use commands::{COMMAND_CATALOG, CommandEntry};
+pub use property_commands::{CommandFuture, RunCommand};
 mod create;
 mod editor;
 mod explorer;
@@ -113,6 +115,8 @@ impl FileList {
 /// Provider metadata and decoded fields for values visible in this document.
 #[derive(Default)]
 pub struct ValuePresentation {
+    pub commands: BTreeMap<String, String>,
+    pub run_command: Option<Arc<RunCommand>>,
     pub hint: String,
     pub fields: Vec<(String, bool)>,
     pub values: BTreeMap<String, BTreeMap<String, String>>,
@@ -460,6 +464,7 @@ enum Focus {
 }
 
 struct Browser {
+    property_command: Option<property_commands::Running>,
     inspect_source: Option<Arc<single_file::Inspect>>,
     pending_file: Option<single_file::EmbeddedFile>,
     settings_scope: Option<SettingsScope>,
@@ -501,6 +506,7 @@ struct Browser {
 impl Browser {
     fn new(list: FileList) -> Self {
         Self {
+            property_command: None,
             inspect_source: None,
             pending_file: None,
             settings_scope: None,

@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
 use super::{
-    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PROPERTY_BASE, PropertyDefinition,
+    ACTION, ARGUMENT, COMMAND, MemberDefinition, NODE, PROPERTY, PROPERTY_BASE, PropertyDefinition,
     PropertyExpression, ROOT, SOURCE_RANGE, TAG, TYPE, TagExpressions, ValueType, type_entities,
 };
 
@@ -44,6 +44,7 @@ pub(super) fn description(id: &str) -> Option<&'static str> {
         TAG => "Describes a tag definition.",
         NODE => "Describes an outline node.",
         ARGUMENT => "Describes one input to an action.",
+        COMMAND => "Describes a command on a node or property.",
         ACTION => "Describes an action on a node.",
         PROPERTY => "Describes a property declaration.",
         TYPE => "Describes a value type.",
@@ -97,6 +98,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "Boolean",
                 "Whether the outline shows an empty node or an empty inline property.",
             ),
+            (
+                "system.root.commands",
+                "List<Command>",
+                "Commands contributed by the base and tags.",
+            ),
             ("system.root.name", "String", "The name of this entity."),
         ],
         TAG => &[
@@ -143,7 +149,17 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "The node’s zero-based byte offsets in the source file, with an exclusive end.",
             ),
         ],
+        COMMAND => &[(
+            "system.command.arguments",
+            "List<Argument>",
+            "The command's input parameters in invocation order.",
+        )],
         ACTION => &[
+            (
+                "system.action.call",
+                "Operation",
+                "One effectful call made when this action executes.",
+            ),
             (
                 "system.action.enabled",
                 "Boolean",
@@ -163,7 +179,7 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         PROPERTY => &[
             (
                 "system.property.formula",
-                "String",
+                "Formula",
                 "The CEL formula supplying this property's value.",
             ),
             (

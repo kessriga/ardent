@@ -180,6 +180,8 @@ impl LanguageServer {
                     RuntimeError::Failure(format!("unknown grant owner {owner} for {}", command.id))
                 })?;
                 tag.workspace_actions.push(command.id.clone());
+                tag.commands
+                    .insert(command.id.clone(), command.title.clone());
             }
             for parent in &command.parent_types {
                 if !tags.contains_key(parent) {

@@ -1,7 +1,7 @@
 use jiff::civil::Date;
 
 use ardent_value_bindings::exports::ardent::value::provider::{
-    Declaration, Field, Guest, Instance, Metadata,
+    Command, Declaration, Field, Guest, Instance, Metadata,
 };
 
 struct Datetime;
@@ -30,6 +30,26 @@ fn value(text: String, time: Option<String>) -> Instance {
     }
 }
 
+impl ardent_value_bindings::exports::ardent::value::commands::Guest for Datetime {
+    fn run_command(name: String, kind: String, value: String) -> Result<String, String> {
+        let input = Self::parse(kind.clone(), value)?;
+        let candidate = Self::apply(kind, name, input)?.text;
+        #[cfg(all(feature = "interactive-test", target_arch = "wasm32"))]
+        {
+            use ardent_value_bindings as host;
+            let name = host::prompt("Name");
+            host::show_result(&format!("{name}: {candidate}"));
+            if !host::confirm("Continue?") || !host::review_edit(&candidate) {
+                return Err("Cancelled".into());
+            }
+            if name == "substitute" {
+                return Ok("2030-01-01".into());
+            }
+        }
+        Ok(candidate)
+    }
+}
+
 impl Guest for Datetime {
     fn describe() -> Metadata {
         Metadata {
@@ -50,6 +70,12 @@ impl Guest for Datetime {
                     },
                 ],
                 operations: vec!["nextDate".into(), "previousDate".into()],
+                commands: [("nextDate", "Next date"), ("previousDate", "Previous date")]
+                    .map(|(name, title)| Command {
+                        name: name.into(),
+                        title: title.into(),
+                    })
+                    .into(),
             }],
         }
     }

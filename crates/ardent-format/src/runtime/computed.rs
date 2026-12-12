@@ -163,7 +163,9 @@ impl CelEngine {
             let instance = pre.instantiate(&mut *store)?;
             let bindings = Computed::new(&mut *store, &instance)?;
             let operations = self.1.operations();
-            let inputs = bindings.call_compile(store, expression, signatures, &operations)?;
+            let effects = ardent_core::commands::Operation::function_names();
+            let inputs =
+                bindings.call_compile(store, expression, signatures, &operations, &effects)?;
             Ok((bindings, inputs))
         })?;
         Ok(((store, bindings), inputs.map_err(CelError::Compile)?))

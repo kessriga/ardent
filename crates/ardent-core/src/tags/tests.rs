@@ -1631,6 +1631,7 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
             "system.root.tags",
             "system.root.description",
             "system.root.show-when-empty",
+            "system.root.commands",
             "system.root.name"
         ]
     );

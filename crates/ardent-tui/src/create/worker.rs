@@ -7,6 +7,7 @@ use ardent_core::actions::ActionId;
 use ardent_core::actions::{
     ActionPreview, CreateSignature, Created, PreviewRequest, SiblingPlacement, SourceActions,
 };
+use ardent_core::commands::NodeCommand;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
@@ -93,13 +94,13 @@ impl Pending {
                     .compare_exchange(QUEUED, STARTED, Ordering::AcqRel, Ordering::Acquire)
                     .map_err(|_| io::Error::other("source action cancelled"))?;
                 let still_active = || active.load(Ordering::Acquire) != CANCELLED;
+                let command = NodeCommand::create(&target, &hash);
                 match operation {
                     Operation::List => {
                         let types = service.list(&target, &hash)?;
                         let preview = if let [only] = types.as_slice() {
                             let request = super::create_request(&only.child_type);
-                            let result =
-                                service.preview(&target, &hash, &request, &still_active)?;
+                            let result = command.preview(&mut *service, &request, &still_active)?;
                             Some((request, result))
                         } else {
                             None
@@ -117,7 +118,7 @@ impl Pending {
                                 ))
                             })?;
                         let request = super::create_request(&child_type);
-                        let preview = service.preview(&target, &hash, &request, &still_active)?;
+                        let preview = command.preview(&mut *service, &request, &still_active)?;
                         Ok(Response::Types(vec![signature], Some((request, preview))))
                     }
                     Operation::Pick(Pick::Property(declaration)) => {
@@ -156,11 +157,11 @@ impl Pending {
                         .refresh(&target)
                         .map(|()| Response::Refreshed { selected }),
                     Operation::Preview(request) => {
-                        let result = service.preview(&target, &hash, &request, &still_active)?;
+                        let result = command.preview(&mut *service, &request, &still_active)?;
                         Ok(Response::Preview(request, result))
                     }
-                    Operation::Create { request, digest } => service
-                        .execute_preview(&target, &hash, &request, &digest)
+                    Operation::Create { request, digest } => command
+                        .approve(&mut *service, &request, &digest)
                         .map(|result| Response::Created(result, None)),
                 }
             })?;
