@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 23:27'
-updated_date: '2026-12-12 22:01'
+updated_date: '2026-12-12 23:14'
 labels: []
 dependencies:
   - TASK-53
@@ -14,6 +14,7 @@ references:
   - TASK-32
   - TASK-52
   - AOM.md
+  - openspec/changes/task-33-command-interface
 type: feature
 ordinal: 33000
 ---
@@ -21,13 +22,12 @@ ordinal: 33000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Readers need a way to discover what they can do with the selected node or property. A node might offer the permitted
-`create rust.fn` source action from TASK-30. A DateTime property might offer the same next-date and previous-date
-operations that its plugin exposes to CEL in TASK-32.
+Let a caller discover and run commands on a selected node or property. Use the same interface for structural creation,
+semantic rename and moving a date by one day. Keep the action permissions from TASK-31.
 
-Settle how commands declare their targets, take arguments, and report a result. Decide when invoking an operation
-displays a value or writes it back, including what happens on a read-only property. Use TASK-31 for the rules governing
-source edits. The context menu will be one caller of this interface.
+The datetime plugin declares both commands on its property prototype. Each computes a new value with the existing pure
+function and submits an ordinary property edit. Only a valid, populated, writable date qualifies. A read-only date
+remains available to formulas.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -75,4 +75,8 @@ effectful function call with arguments. Only executing the action invokes it. Th
 Offer Next date and Previous date only for a populated, valid, writable DateTime property. Each command writes the
 result through the permitted property edit. If the target becomes read-only, reject the command without writing. The
 pure CEL functions remain available for read-only values.
+
+With TASK-53 merged, declare >datetime.nextDate and >datetime.previousDate once on #datetime.date-property. Both reuse
+the normal property edit. There are no separate date actions. Keep command identity distinct from action identity
+so >rust.rename can coordinate @rust.rename without changing existing grants.
 <!-- SECTION:NOTES:END -->

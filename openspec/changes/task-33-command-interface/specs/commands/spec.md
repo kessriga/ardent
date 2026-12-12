@@ -1,0 +1,69 @@
+# Commands
+
+## Purpose
+
+Let callers discover and run commands on a selected node or property while Ardent controls interaction and writes.
+
+## ADDED Requirements
+
+### Requirement: Discover and invoke a command on one target
+
+Ardent SHALL offer a common interface for commands supplied by Ardent and enabled plugins. Discovery SHALL return the
+applicable qualified command IDs, titles and typed arguments for one target without prompting, executing commands or
+changing files. Invocation SHALL bind the command to the original node and, when selected, its qualified property. It
+SHALL check applicability and arguments even for direct requests. The caller SHALL receive the completed result, a
+cancellation or a diagnostic.
+
+#### Scenario: Select one of two properties with the same short name
+
+- **WHEN** a reader selects `⁘issue.due` on a node that also has `⁘review.due`
+- **THEN** discovery uses the selected property's declarations and edit permissions
+- **AND** changing the selection while a command waits cannot redirect the edit to the other property
+
+#### Scenario: Create a permitted child
+
+- **WHEN** a caller runs the create command on a Rust impl that permits `rust.fn` and supplies the name `reset`
+- **THEN** Ardent prepares the existing create-node action and collects any outstanding required values
+- **AND** after confirmation the result identifies the new function by its node path after sync
+
+#### Scenario: Request a denied action directly
+
+- **WHEN** a caller requests creation on an impl that does not grant it or supplies an invalid child type
+- **THEN** Ardent reports why the command cannot run and leaves the source and views unchanged
+
+### Requirement: Let a plugin wait for interaction
+
+A plugin command SHALL be able to ask for input, show a result, request confirmation and submit a proposed edit for
+review. Ardent SHALL present these interactions and resume the same invocation with the response. Waiting SHALL leave
+the terminal responsive and release project locks. Confirmation of a message SHALL confer no edit permission.
+
+#### Scenario: Resume after a prompt
+
+- **WHEN** a test plugin saves a local value and asks for a name
+- **THEN** the reader can resize the terminal and another caller can sync the project while the prompt is open
+- **AND** submitting a name lets the plugin show the local value and the answer without repeating the prompt or
+  restarting
+
+#### Scenario: Cancel a waiting command
+
+- **WHEN** the reader cancels a prompt or declines the proposed edit
+- **THEN** Ardent discards the pending edit and reports cancellation
+- **AND** a late response cannot commit that edit
+
+### Requirement: Protect each command edit
+
+Ardent SHALL apply the ordinary permissions and validation of each underlying action. When review is required, Ardent
+SHALL show the exact candidate, recheck the target, grants and revisions on approval and apply only that candidate. A
+plugin SHALL have no direct write access through the command interface.
+
+#### Scenario: Reject an obsolete preview
+
+- **WHEN** a caller changes a referenced file or revokes the grant while a rename preview is open
+- **THEN** approval reports the stale or denied edit and preserves the current files
+- **AND** a replacement candidate requires a new review
+
+#### Scenario: Approve a rename
+
+- **WHEN** the reader approves an unchanged, permitted rename preview
+- **THEN** Ardent applies the reviewed declaration and caller edits through the workspace action exactly once
+- **AND** the command reports the resulting node path
