@@ -1155,6 +1155,30 @@ impl<'a> Projection<'a, '_> {
             return;
         }
         let fields = match &mut row.contents {
+            _ if open && let Some(tags::ValueType::Plugin(name)) = row.structured_kind => {
+                let ty = &doc.value_types[name.as_str()];
+                let values = ty.values.get(&row.property.value);
+                ty.fields
+                    .iter()
+                    .map(|(field, required)| {
+                        let label = if *required {
+                            format!("{field} (required)")
+                        } else {
+                            format!("{field} (optional)")
+                        };
+                        let value = values
+                            .and_then(|v| v.get(field))
+                            .cloned()
+                            .unwrap_or_default();
+                        (
+                            field.clone(),
+                            property(&label, value),
+                            None,
+                            Contents::ValueField(None),
+                        )
+                    })
+                    .collect()
+            }
             _ if open && let Some(kind) = row.structured_kind => {
                 lists::ordinary_fields(kind, &row.property.value, &doc.tag_definitions)
             }

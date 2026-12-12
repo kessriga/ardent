@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ardent_core::tags::TagDefinitions;
-use ardent_format::{FormatPlugin, ViewPlugin};
+use ardent_format::{FormatPlugin, ValuePlugins, ViewPlugin};
 use ardent_tui::{FileList, FormatWarmup};
 
 use super::watch::{Batch, Changes};
@@ -116,6 +116,7 @@ pub(super) struct Update {
     pub failed: bool,
     pub formats: Vec<FormatPlugin>,
     pub views: Vec<ViewPlugin>,
+    pub values: ValuePlugins,
     pub compilation_dir: Option<PathBuf>,
     pub authored_view_nodes: BTreeSet<String>,
     pub orphaned_references: BTreeSet<String>,
@@ -338,6 +339,7 @@ fn watch(
                     failed,
                     formats: report.browse_formats,
                     views: report.views,
+                    values: report.values,
                     compilation_dir: report.compilation_dir,
                     authored_view_nodes: report.authored_view_nodes,
                     orphaned_references: report.orphaned_references,

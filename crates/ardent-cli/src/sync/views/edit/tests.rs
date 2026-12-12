@@ -30,7 +30,11 @@ fn project() -> Result<tempfile::TempDir, Box<dyn Error>> {
         "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
     )?;
     let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    for (name, wasm) in [("markdown", "format.wasm"), ("markdown-task", "view.wasm")] {
+    for (name, wasm) in [
+        ("markdown", "format.wasm"),
+        ("markdown-task", "view.wasm"),
+        ("datetime", "value.wasm"),
+    ] {
         let installed = ardent.join("plugins").join(name);
         fs::create_dir_all(&installed)?;
         for file in ["plugin.yaml", wasm] {

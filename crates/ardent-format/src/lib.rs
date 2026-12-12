@@ -8,13 +8,14 @@ mod runtime;
 
 pub use package::{
     FormatPlugin, FormatSession, InstalledPackages, LanguageCommand, LanguageServer, Package,
-    PluginError, ViewPlugin, ViewTags, bundled_rust_server,
+    PackageKind, PluginError, ViewPlugin, ViewTags, bundled_rust_server,
 };
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
     Signature as FunctionSignature,
 };
 pub use runtime::node_functions::NodeFunctions;
+pub use runtime::value::{ValuePlugin, ValuePlugins};
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
 

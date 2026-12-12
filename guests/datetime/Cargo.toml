@@ -1,0 +1,15 @@
+[package]
+name = "ardent-datetime-component"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jiff = { version = "1.0.1", default-features = false }
+ardent-value-bindings = { path = "bindings" }
+
+[lints]
+workspace = true

@@ -27,11 +27,18 @@ pub(super) fn edit_with(
     crate::config_edit::set_project_schema(&doc)?;
     edit_section(&doc, &root, "formats", &before.formats, &after.formats)?;
     edit_section(&doc, &root, "views", &before.views, &after.views)?;
+    edit_section(
+        &doc,
+        &root,
+        "value_plugins",
+        &before.value_plugins,
+        &after.value_plugins,
+    )?;
     let rendered = file.to_string();
     let parsed = parse(&rendered).map_err(|err| err.to_string())?;
     let rewrite_formats = parsed.formats != after.formats && before.formats != after.formats;
     let rewrite_views = parsed.views != after.views && before.views != after.views;
-    if after.matches_plugin_selection(parsed) {
+    if after.matches_plugin_selection(parsed.clone()) {
         return Ok(rendered);
     }
     // Removing a direct key can expose an inherited value. YAML has no deletion override.
@@ -40,6 +47,13 @@ pub(super) fn edit_with(
     }
     if rewrite_views {
         materialize_selection(&root, "views", yaml::to_string(&after.views))?;
+    }
+    if parsed.value_plugins != after.value_plugins && before.value_plugins != after.value_plugins {
+        materialize_selection(
+            &root,
+            "value_plugins",
+            yaml::to_string(&after.value_plugins),
+        )?;
     }
     let rendered = file.to_string();
     if !after.matches_plugin_selection(parse(&rendered).map_err(|err| err.to_string())?) {

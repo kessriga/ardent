@@ -8,7 +8,7 @@ use ardent_core::config::{self, ConfigError, ConfigScope};
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::yaml::ReadError;
 
-use crate::sync::SyncError;
+use crate::sync::{SyncError, settings};
 
 #[derive(Clone, Default)]
 pub(super) enum Selection {
@@ -78,7 +78,13 @@ impl SelectorFile {
             source,
         })?;
         if self.text.as_ref() != Some(&text) {
-            self.selection = match scope.parse(&text) {
+            let parsed = match scope {
+                ConfigScope::Project => {
+                    settings::startup_project(self.path.parent().unwrap_or(&self.path), &text)
+                }
+                ConfigScope::User => scope.parse(&text),
+            };
+            self.selection = match parsed {
                 Ok(config) => config.theme.map(Selection::Named).unwrap_or_default(),
                 Err(
                     err @ (ConfigError::InvalidThemeSelector

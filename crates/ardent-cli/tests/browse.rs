@@ -2519,7 +2519,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
     let config = root.join(".ardent/config.yaml");
     fs::write(
         &config,
-        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+        "schema: 1\nviews: {markdown-task: {}}\ntag-definitions: {schedule: {tags: [markdown.task]}}\n",
     )?;
     let source = "- [ ] First\n- [x] Second\n";
     fs::write(root.join("notes.md"), source)?;
@@ -2550,8 +2550,10 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
     session.wait_selected_property("⚬ deadline:")?;
     let stored = root.join(".ardent/views/notes.md/markdown-task.yaml");
     assert!(!stored.exists());
-    session.keys(b"einvalid\r")?;
-    session.wait_for("Enter a valid date")?;
+    session.keys(b"e")?;
+    session.wait_status_text("YYYY-MM-DD")?;
+    session.keys(b"invalid\r")?;
+    session.wait_status_text("Enter a valid date in YYYY-MM-DD format.")?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["> ⚬ deadline:"], &["Editing", "YYYY-MM-DD"])?;
     assert!(!stored.exists());
@@ -2932,6 +2934,11 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
             .args(args)
             .output()
     };
+    assert!(
+        command(&["plugin", "install", "datetime", "--project"])?
+            .status
+            .success()
+    );
     let install = command(&["plugin", "install", "markdown-task", "--project"])?;
     assert!(
         install.status.success(),
@@ -3217,13 +3224,14 @@ fn package_picker_reviews_the_selected_scope_before_writing() -> io::Result<()> 
         session.wait_screen(
             &[
                 "User plugins",
+                "[ ] datetime",
                 "[ ] markdown",
                 "[ ] markdown-task",
                 "[x] rust",
             ],
             &[],
         )?;
-        session.keys(b" jj ")?;
+        session.keys(b"j jj ")?;
         session.wait_screen(&["[x] markdown", "[ ] rust Remove"], &[])?;
         assert!(packages.join("rust/plugin.yaml").is_file());
         assert!(!packages.join("markdown").exists());
@@ -3258,7 +3266,7 @@ fn failed_picker_install_preserves_a_third_party_package_marked_for_removal() ->
     session.wait_for("For my user account")?;
     session.keys(b"\r")?;
     session.wait_screen(&["[x] comments", "[ ] markdown-task", "[ ] rust"], &[])?;
-    session.keys(b" jjj ")?;
+    session.keys(b" jjjj ")?;
     session.wait_screen(&["[ ] comments Remove", "[ ] markdown", "[x] rust"], &[])?;
     session.keys(b"\r")?;
     session.wait_for("cannot install rust")?;

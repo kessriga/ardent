@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -8,6 +8,7 @@ use ardent_core::layout::ARDENT_DIR;
 use ardent_core::structure;
 use ardent_format::InstalledPackages;
 
+use crate::plugin::dependencies::Resolution;
 use crate::xdg;
 
 use super::{SyncError, project_patterns};
@@ -74,7 +75,30 @@ pub(crate) enum Read {
 }
 
 pub(crate) fn project(dir: &Path, text: &str, mode: Read) -> Result<Config, ConfigError> {
-    project_with_user(dir, xdg::config_dir().as_deref(), text, mode)
+    project_with_user(
+        dir,
+        xdg::config_dir().as_deref(),
+        text,
+        mode,
+        Access::Inspect,
+    )
+    .map(|(config, _)| config)
+}
+
+enum Access {
+    Inspect,
+    Recover,
+}
+
+pub(crate) fn startup_project(dir: &Path, text: &str) -> Result<Config, ConfigError> {
+    project_with_user(
+        dir,
+        xdg::config_dir().as_deref(),
+        text,
+        Read::Full,
+        Access::Recover,
+    )
+    .map(|(config, _)| config)
 }
 
 fn project_with_user(
@@ -82,19 +106,30 @@ fn project_with_user(
     user: Option<&Path>,
     text: &str,
     mode: Read,
-) -> Result<Config, ConfigError> {
+    access: Access,
+) -> Result<(Config, Resolution), ConfigError> {
+    let recover = match access {
+        Access::Inspect => None,
+        Access::Recover => user,
+    };
     let packages = OnceCell::new();
+    let dependencies = RefCell::new(Resolution::default());
     let namespace = |name: &str| {
         packages
             .get_or_init(|| InstalledPackages::for_sync(dir, user, None).ok())
             .as_ref()
-            .and_then(|packages| packages.declaration_namespaces(name).ok())
+            .map(|packages| {
+                dependencies
+                    .borrow_mut()
+                    .include(name, dir, packages, recover)
+            })
             .unwrap_or_default()
     };
-    match mode {
+    let config = match mode {
         Read::Full => ConfigScope::Project.parse_with_namespaces(text, &namespace),
         Read::Browse => ConfigScope::Project.browse_with_namespaces(text, &namespace),
-    }
+    }?;
+    Ok((config, dependencies.into_inner()))
 }
 
 pub(super) fn load(root: &Path, user_dir: Option<&Path>, mode: Read) -> Result<Config, SyncError> {
@@ -106,14 +141,24 @@ pub(super) fn load_snapshot(
     user_dir: Option<&Path>,
     mode: Read,
 ) -> Result<(Config, String), SyncError> {
+    resolved_snapshot(root, user_dir, mode).map(|(config, text, _)| (config, text))
+}
+
+pub(super) fn resolved_snapshot(
+    root: &Path,
+    user_dir: Option<&Path>,
+    mode: Read,
+) -> Result<(Config, String, Resolution), SyncError> {
     let dir = root.join(ARDENT_DIR);
     let path = dir.join(config::FILE_NAME);
     let text = fs::read_to_string(&path).map_err(|source| SyncError::Io {
         path: path.clone(),
         source,
     })?;
-    let mut project = project_with_user(&dir, user_dir, &text, mode)
-        .map_err(|source| SyncError::Config { path, source })?;
+    let (mut project, dependencies) =
+        project_with_user(&dir, user_dir, &text, mode, Access::Recover)
+            .map_err(|source| SyncError::Config { path, source })?;
+    dependencies.enable(&mut project);
     if let Some(dir) = user_dir {
         let path = dir.join(config::FILE_NAME);
         match read(&path, |text| match mode {
@@ -129,5 +174,5 @@ pub(super) fn load_snapshot(
             Err(error) => return Err(error),
         }
     }
-    Ok((project, text))
+    Ok((project, text, dependencies))
 }

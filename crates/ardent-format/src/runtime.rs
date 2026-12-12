@@ -26,6 +26,7 @@ mod rename_bindings;
 mod rename_shorthands;
 mod tags;
 pub(crate) use tags::segment as tag_segment;
+pub mod value;
 pub(crate) mod view;
 mod wasi;
 
@@ -57,6 +58,8 @@ pub enum RuntimeError {
     Syntax { line: u32, column: u32 },
     #[error("component scan failed: {0}")]
     Failure(String),
+    #[error("{0}")]
+    Value(String),
     #[error("view rejected fields: {0}")]
     ViewFields(String),
     #[error("{0}")]
@@ -79,6 +82,7 @@ pub(crate) struct Metadata {
 }
 
 struct HostState {
+    values: value::ValuePlugins,
     node_functions: Option<Arc<node_functions::NodeFunctions>>,
     limits: StoreLimits,
     view: Arc<view::ViewHost>,
@@ -138,6 +142,7 @@ fn limited_store(engine: &Engine) -> wasmtime::Result<Store<HostState>> {
         HostState {
             limits,
             view: Arc::default(),
+            values: Default::default(),
             node_functions: None,
         },
     );

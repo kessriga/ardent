@@ -15,6 +15,7 @@ use crate::common::{create_project, snapshot, temp_dir};
 use crate::pty::{self, open_terminal, resize_to};
 use crate::release::stage_release;
 use ardent_core::config::Config;
+use ardent_core::layout::LOCK_FILE;
 
 fn interact(
     project: &Path,
@@ -172,7 +173,7 @@ fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
     fs::rename(release.path().join("plugins"), user.path().join("plugins"))?;
     std::os::unix::fs::symlink(user.path(), home.path().join("ardent"))?;
     let before = snapshot(user.path())?;
-    for keys in [b"\r".as_slice(), b"\x1b[B\x1b[B \x1b[B \r"] {
+    for keys in [b"\r".as_slice(), b"\x1b[B\x1b[B\x1b[B \x1b[B \r"] {
         let project = temp_dir()?;
         fs::write(project.path().join("main.rs"), "fn main() {}\n")?;
         fs::write(project.path().join("readme.md"), "# Heading\n")?;
@@ -188,6 +189,7 @@ fn fresh_init_starts_unchecked_and_uses_selected_user_packages()
         assert!(
             output.contains("Enabled plugins")
                 && output.contains("[ ] markdown")
+                && output.contains("[ ] datetime")
                 && output.contains("[ ] markdown-task")
                 && output.contains("[ ] rust")
                 && output.contains("[ ] yaml"),
@@ -362,7 +364,7 @@ fn repeat_init_preserves_a_format_shadowed_by_an_unusable_project_copy()
             24,
             home.path(),
             release.executable(),
-            |term, _| term.write_all(b" jj \r"),
+            |term, _| term.write_all(b"j jj \r"),
         )?;
         assert!(status.success(), "{output}");
         assert!(output.contains("[x] markdown missing"), "{output}");
@@ -481,7 +483,7 @@ fn split_arrow_sequences_select_the_same_row() -> io::Result<()> {
             release.executable(),
             |term, _| {
                 resize_to(term, 2, 14)?;
-                term.write_all(b"j\x1b")?;
+                term.write_all(b"jj\x1b")?;
                 thread::sleep(Duration::from_millis(100));
                 term.write_all(&[prefix])?;
                 thread::sleep(Duration::from_millis(100));
@@ -493,5 +495,110 @@ fn split_arrow_sequences_select_the_same_row() -> io::Result<()> {
             fs::read_to_string(project.path().join(".ardent/config.yaml"))?.contains("rust: {}")
         );
     }
+    Ok(())
+}
+
+#[test]
+fn fresh_init_starts_unchecked_and_uses_selected_user_packages_with_dependencies()
+-> Result<(), Box<dyn std::error::Error>> {
+    let release = stage_release()?;
+    let home = temp_dir()?;
+    let project = temp_dir()?;
+    let user = home.path().join("ardent");
+    fs::create_dir(&user)?;
+    fs::rename(release.path().join("plugins"), user.join("plugins"))?;
+    let open = |keys: &[u8]| {
+        interact_with_home(
+            project.path(),
+            24,
+            home.path(),
+            release.executable(),
+            |term, _| term.write_all(keys),
+        )
+    };
+    let path = project.path().join(".ardent/config.yaml");
+    let config = || Config::from_yaml(&fs::read_to_string(&path).expect("saved config"));
+    let (status, output) = open(b"jj \r")?;
+    assert!(status.success(), "{output}");
+    assert!(config()?.views.contains_key("markdown-task"));
+    assert!(config()?.formats.is_empty() && config()?.value_plugins.is_empty());
+    let before = fs::read(&path)?;
+    let sync = || {
+        crate::common::ardent_command(release.executable())
+            .arg("sync")
+            .env("XDG_CONFIG_HOME", home.path())
+            .current_dir(project.path())
+            .output()
+    };
+    fs::write(project.path().join("notes.md"), "- [ ] Write\n")?;
+    let result = sync()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let pin = project.path().join(".ardent/plugins/datetime");
+    fs::create_dir_all(&pin)?;
+    fs::write(
+        pin.join("plugin.yaml"),
+        "schema: 1\nname: datetime\nversion: '1'\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    let failed = sync()?;
+    let error = String::from_utf8_lossy(&failed.stderr);
+    assert!(
+        !failed.status.success()
+            && error.contains("markdown-task -> datetime")
+            && error.contains("expected value, found view"),
+        "{error}"
+    );
+    fs::rename(pin, project.path().join("broken-copy"))?;
+    assert!(sync()?.status.success());
+    let provider = user.join("plugins/datetime");
+    fs::rename(&provider, home.path().join("saved"))?;
+    fs::write(
+        &path,
+        "schema: 1\nviews: {markdown-task: {}}\nvalue_plugins: {datetime: {}}\n",
+    )?;
+    let (_, output) = open(b"q")?;
+    assert!(output.contains("[x] datetime missing"), "{output}");
+    fs::rename(home.path().join("saved"), &provider)?;
+    fs::write(&path, &before)?;
+    let (_, output) = open(b"q")?;
+    for name in ["markdown", "datetime"] {
+        assert!(
+            output.contains(&format!("[x] {name} (required by markdown-task)")),
+            "{output}"
+        );
+    }
+    assert_eq!(fs::read(&path)?, before);
+    let (status, output) = open(b" jj \r")?;
+    assert!(status.success(), "{output}");
+    assert!(config()?.views.is_empty() && config()?.formats.is_empty());
+    assert!(config()?.value_plugins.contains_key("datetime"));
+    Ok(())
+}
+
+#[test]
+fn repeat_init_rechecks_packages_after_waiting_for_the_project_lock() -> io::Result<()> {
+    let project = temp_dir()?;
+    create_project(project.path(), &["markdown", "markdown-task"])?;
+    let dir = project.path().join(".ardent");
+    let config = dir.join("config.yaml");
+    let original = "schema: 1\nformats: {}\nviews: {}\n";
+    fs::write(&config, original)?;
+    fs::create_dir_all(dir.join("cache"))?;
+    let lock = File::create(dir.join(LOCK_FILE))?;
+    let (status, output) = interact(project.path(), 24, |term, _| {
+        lock.lock()?;
+        term.write_all(b"jj \r")?;
+        thread::sleep(Duration::from_millis(150));
+        fs::rename(dir.join("plugins/datetime"), project.path().join("removed"))?;
+        lock.unlock()
+    })?;
+    assert!(
+        !status.success() && output.contains("installed plugins changed"),
+        "{output}"
+    );
+    assert_eq!(fs::read_to_string(config)?, original);
     Ok(())
 }

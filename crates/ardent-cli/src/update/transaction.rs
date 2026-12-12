@@ -45,6 +45,24 @@ pub(crate) fn is_journal(ardent: &Path, name: &str) -> bool {
         && has_marker(&ardent.join("plugins").join(name)).unwrap_or(false)
 }
 
+/// Inspect the manifest recovery would restore, before configuration validation allows writes.
+pub(crate) fn previous(ardent: &Path, name: &str) -> io::Result<Option<PathBuf>> {
+    let plugins = ardent.join("plugins");
+    if !release::RELEASE.iter().any(|plugin| plugin.name == name) || !directory(&plugins)? {
+        return Ok(None);
+    }
+    let installed = plugins.join(name);
+    let path = journal(&installed);
+    let previous = path.join(MARKER).join(PREVIOUS);
+    if has_marker(&path)?
+        && directory(&previous)?
+        && (!directory(&installed)? || empty(&installed)?)
+    {
+        return Ok(Some(previous));
+    }
+    Ok(None)
+}
+
 pub(super) fn pending(ardent: &Path, name: &str) -> io::Result<bool> {
     let plugins = ardent.join("plugins");
     if !directory(ardent)? || !directory(&plugins)? {

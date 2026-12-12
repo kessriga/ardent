@@ -22,6 +22,8 @@ use cel::{Context, Env, ExecutionError, Program, RuntimeOptions, Value};
 use serde_json::Value as Json;
 
 mod inputs;
+mod properties;
+mod values;
 
 pub struct Formula;
 
@@ -37,7 +39,10 @@ thread_local! {
     static PROGRAM: RefCell<Option<Compiled>> = const { RefCell::new(None) };
 }
 
-fn environment(functions: &[PluginSignature]) -> Result<Env, String> {
+fn environment(
+    functions: &[PluginSignature],
+    operations: Vec<(String, String)>,
+) -> Result<(Env, Vec<String>), String> {
     let mut env = Env::stdlib();
     env.set_options(RuntimeOptions::default().with_max_iterations(100_000));
     env.add_member_overload("only", "list.only()", LIST_TYPE, vec![], only)
@@ -73,7 +78,8 @@ fn environment(functions: &[PluginSignature]) -> Result<Env, String> {
         )
         .map_err(|e| e.to_string())?;
     }
-    Ok(env)
+    let conflicts = values::register(&mut env, operations)?;
+    Ok((env, conflicts))
 }
 
 fn invoke<'b, 'v>(name: &str, args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionError> {
@@ -93,12 +99,25 @@ fn invoke<'b, 'v>(name: &str, args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v
 }
 
 impl Guest for Formula {
-    fn compile(expression: String, functions: Vec<PluginSignature>) -> Result<Inputs, String> {
+    fn compile(
+        expression: String,
+        functions: Vec<PluginSignature>,
+        operations: Vec<(String, String)>,
+    ) -> Result<Inputs, String> {
         PROGRAM.with_borrow_mut(|slot| {
             *slot = None;
             let inputs = inputs::analyze_with_functions(&expression, &functions)?;
-            let env = Arc::new(environment(&functions)?);
+            let (env, conflicts) = environment(&functions, operations)?;
+            let env = Arc::new(env);
             let program = env.compile(&expression).map_err(|e| e.to_string())?;
+            if !conflicts.is_empty() {
+                let refs = program.references();
+                if let Some(name) = conflicts.iter().find(|name| refs.has_function(name)) {
+                    return Err(format!(
+                        "value operation conflicts with CEL function {name}"
+                    ));
+                }
+            }
             *slot = Some(Compiled { env, program });
             Ok(inputs)
         })
@@ -113,7 +132,9 @@ impl Guest for Formula {
                 .ok_or_else(|| EvaluationError::Failure("no compiled formula".into()))?;
             let mut context = Context::with_env(Arc::clone(&compiled.env));
             for (name, value) in variables {
-                context.add_variable_from_value(name, input_value(value)?);
+                let input = properties::variable(value)
+                    .map_err(|e| EvaluationError::Failure(e.to_string()))?;
+                context.add_variable_as_val(name, input);
             }
             compiled
                 .program
@@ -125,6 +146,11 @@ impl Guest for Formula {
                     error => EvaluationError::Failure(error.to_string()),
                 })
         })?;
+        if let ResultType::Plugin(kind) = expected {
+            return values::text(&value, &kind)
+                .map(str::to_owned)
+                .map_err(EvaluationError::Failure);
+        }
         if matches!(expected, ResultType::Range) {
             if value == Value::Null {
                 return Ok(String::new());
@@ -225,45 +251,56 @@ fn only<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionEr
     Ok(CowVal::Owned(item))
 }
 
-fn input_value(value: Json) -> Result<Value, EvaluationError> {
-    Ok(match value {
-        Json::Null => Value::Null,
-        Json::Bool(flag) => Value::Bool(flag),
-        Json::String(text) => text.into(),
-        Json::Number(n) => {
-            // Stored YAML fields prefer signed integers whenever they fit.
-            if let Some(n) = n.as_i64() {
-                Value::Int(n)
-            } else if let Some(n) = n.as_u64() {
-                Value::UInt(n)
-            } else {
-                Value::Float(
-                    n.as_f64()
-                        .ok_or_else(|| EvaluationError::Failure("invalid numeric input".into()))?,
-                )
-            }
-        }
-        Json::Array(items) => items
-            .into_iter()
-            .map(input_value)
-            .collect::<Result<Vec<_>, _>>()?
-            .into(),
-        Json::Object(fields) => fields
-            .into_iter()
-            .map(|(key, value)| Ok((key, input_value(value)?)))
-            .collect::<Result<HashMap<_, _>, EvaluationError>>()?
-            .into(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Formula, Guest, ResultType};
 
     #[test]
+    fn only_selected_properties_decode_provider_values() -> Result<(), Box<dyn std::error::Error>> {
+        let input = r#"{"children":[{"properties":{"due":"ok"}},{"properties":{"due":{"\u0000ardent-value":["issue.due"]}}}]}"#;
+        for (expr, expected) in [
+            ("children[0].properties.due", "ok"),
+            ("'due' in children[1].properties", "true"),
+            ("children[1].properties.size()", "1"),
+            ("children[1].properties == children[1].properties", "true"),
+        ] {
+            Formula::compile(expr.into(), vec![], vec![])?;
+            assert_eq!(
+                Formula::evaluate(input.into(), ResultType::Scalar)?,
+                expected
+            );
+        }
+        Formula::compile("children[1].properties.due".into(), vec![], vec![])?;
+        let error = Formula::evaluate(input.into(), ResultType::Scalar).expect_err("ambiguous");
+        assert!(
+            error.to_string().contains("issue.due: ambiguous property"),
+            "{error}"
+        );
+
+        let raw =
+            r#"{"node":{"views":{"test":[{"\u0000ardent-value":["issue.due"],"due":"raw"}]}}}"#;
+        Formula::compile("node.views.test[0].due".into(), vec![], vec![])?;
+        assert_eq!(Formula::evaluate(raw.into(), ResultType::Scalar)?, "raw");
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_operations_only_affect_formulas_using_them() -> Result<(), String> {
+        let ops = vec![("size".into(), "test.Type".into())];
+        let error =
+            Formula::compile("size(children)".into(), vec![], ops.clone()).expect_err("collision");
+        assert!(
+            error.contains("conflicts with CEL function size"),
+            "{error}"
+        );
+        Formula::compile("true".into(), vec![], ops)?;
+        Ok(())
+    }
+
+    #[test]
     fn list_position_reads_only_the_requested_nodes_position()
     -> Result<(), Box<dyn std::error::Error>> {
-        let inputs = Formula::compile("listPosition(children[1]) + 1".into(), vec![])?;
+        let inputs = Formula::compile("listPosition(children[1]) + 1".into(), vec![], vec![])?;
         let child = inputs.children.expect("child input");
         assert!(child.list_position);
         assert!(child.properties.is_some_and(|p| p.is_empty()));
@@ -289,15 +326,16 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let input =
             r#"{"children":[{"kind":"file","source_range":{"start":0,"end":0}},{"kind":"node"}]}"#;
-        let inputs = Formula::compile("sourceRange(children[0])".into(), vec![])?;
+        let inputs = Formula::compile("sourceRange(children[0])".into(), vec![], vec![])?;
         let facts = inputs.children.expect("requested child facts");
         assert!(facts.source_range);
         assert!(facts.properties.is_some_and(|p| p.is_empty()));
         assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "0..0");
-        Formula::compile("sourceRange(children[1])".into(), vec![])?;
+        Formula::compile("sourceRange(children[1])".into(), vec![], vec![])?;
         assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "");
         Formula::compile(
             "sourceRange(children[1]) == null && sourceRange(children[0]).end == 0".into(),
+            vec![],
             vec![],
         )?;
         assert_eq!(Formula::evaluate(input.into(), ResultType::Scalar)?, "true");
@@ -305,7 +343,7 @@ mod tests {
             "sourceRange({}) == null",
             "sourceRange({'kind':'file', 'source_range':42}) + 1",
         ] {
-            Formula::compile(expr.into(), vec![])?;
+            Formula::compile(expr.into(), vec![], vec![])?;
             assert!(Formula::evaluate("{}".into(), ResultType::Scalar).is_err());
         }
         for invalid in [
@@ -313,7 +351,7 @@ mod tests {
             "{'start':27,'end':12}",
             "{'start':12,'end':27,'extra':true}",
         ] {
-            Formula::compile(invalid.into(), vec![])?;
+            Formula::compile(invalid.into(), vec![], vec![])?;
             assert!(Formula::evaluate("{}".into(), ResultType::Range).is_err());
         }
         Ok(())
@@ -323,9 +361,9 @@ mod tests {
     fn stored_integers_support_signed_and_unsigned_arithmetic()
     -> Result<(), Box<dyn std::error::Error>> {
         let input = r#"{"node":{"views":{"test":[{"signed":4,"unsigned":18446744073709551614}]}}}"#;
-        Formula::compile("node.views.test[0].signed + 1".into(), vec![])?;
+        Formula::compile("node.views.test[0].signed + 1".into(), vec![], vec![])?;
         assert_eq!(Formula::evaluate(input.into(), ResultType::Scalar)?, "5");
-        Formula::compile("node.views.test[0].unsigned + 1u".into(), vec![])?;
+        Formula::compile("node.views.test[0].unsigned + 1u".into(), vec![], vec![])?;
         assert_eq!(
             Formula::evaluate(input.into(), ResultType::Scalar)?,
             "18446744073709551615"

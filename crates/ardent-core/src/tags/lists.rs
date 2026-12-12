@@ -26,13 +26,14 @@ impl ValueType {
         self.item_type().unwrap_or(self)
     }
 
-    pub fn type_name(self) -> &'static str {
+    pub fn type_name(&self) -> &str {
         match self {
             Self::String => "String",
             Self::Boolean => "Boolean",
             Self::Integer | Self::BoundedInteger(_) => "Integer",
             Self::Number => "Number",
             Self::Range => "Range",
+            Self::Plugin(name) => name.as_str(),
             Self::TypeReference => "ValueType",
             Self::Action => "Action",
             Self::Argument => "Argument",

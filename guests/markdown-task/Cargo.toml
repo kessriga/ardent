@@ -8,8 +8,7 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-jiff = { version = "1.0.1", default-features = false }
-ardent-view-guest = { path = "../view" }
+ardent-editable-view-guest = { path = "bindings" }
 
 [lints]
 workspace = true

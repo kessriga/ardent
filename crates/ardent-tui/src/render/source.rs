@@ -301,6 +301,7 @@ mod tests {
             expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
+            value_types: Default::default(),
             reference_choices: Default::default(),
             tag_choices: None,
             property_catalog: None,

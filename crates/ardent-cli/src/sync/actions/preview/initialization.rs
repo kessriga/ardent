@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
 
 use crate::sync::views::Defaults;
 use ardent_core::actions::{
@@ -10,7 +11,7 @@ use ardent_core::tags::{self, TagDefinitions};
 use ardent_core::{structure, view::FieldValue};
 use ardent_format::{FormatPlugin, SourceRows};
 
-use super::super::properties;
+use super::super::{discovery, properties};
 
 pub(super) struct ScannedCreation<'a> {
     format: &'a FormatPlugin,
@@ -310,6 +311,7 @@ impl ResolvedFields {
     /// Store only the reader's explicit inputs. Inherited defaults remain live after creation.
     pub(super) fn stored(
         &self,
+        root: &Path,
         bindings: &[PropertyBinding],
     ) -> io::Result<Vec<(String, String, FieldValue)>> {
         let mut stored = Vec::new();
@@ -321,6 +323,7 @@ impl ResolvedFields {
                 let value = field
                     .parse_value(&binding.value)
                     .ok_or_else(|| io::Error::other("Invalid stored initialization"))?;
+                discovery::validate_value(root, field, &binding.value)?;
                 stored.push((
                     self.paths[&field.owner].clone(),
                     field.declaration.clone(),

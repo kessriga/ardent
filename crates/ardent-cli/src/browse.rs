@@ -11,7 +11,8 @@ use std::sync::{Arc, mpsc};
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
-use ardent_format::{MAX_SOURCE_BYTES, NodeFunctions};
+use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_format::{MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins};
 use ardent_tui::{BrowserUpdate, Document};
 
 use crate::sync;
@@ -126,6 +127,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                     plugins.sources = update.files.files.clone().into();
                     plugins.formats = update.formats;
                     plugins.views = update.views;
+                    plugins.computed.set_values(update.values);
                     browse_conflicts
                         .write()
                         .unwrap_or_else(|e| e.into_inner())
@@ -191,7 +193,7 @@ fn user_preferences(user_dir: Option<&Path>) -> Result<BrowserPreferences, Strin
 fn property_services(
     root: &Path,
     plugins: &DocumentPlugins,
-    tag_definitions: &ardent_core::tags::TagDefinitions,
+    tag_definitions: &TagDefinitions,
 ) -> (ardent_tui::ReferenceChoices, ardent_tui::PropertyUses) {
     let reference_choices = sync::views::reference_choices::for_document(
         root.join(ARDENT_DIR),
@@ -390,6 +392,7 @@ fn assemble(
         hidden_empty_nodes,
         tag_definitions,
         property_definitions: projection.definitions,
+        value_types: Default::default(),
         empty_strings: projection.empty_strings,
         view_declarations: view.view_declarations,
         local_members: tag_rows
@@ -463,7 +466,58 @@ fn assemble(
         details.property_error.as_deref(),
         functions,
     );
+    present_values(&mut document, &plugins.computed.values);
     Ok(document)
+}
+
+fn present_values(document: &mut Document, providers: &ValuePlugins) {
+    use ardent_tui::ValuePresentation;
+
+    for (name, ty) in providers.types() {
+        document.value_types.insert(
+            name,
+            ValuePresentation {
+                hint: ty.hint.clone(),
+                fields: ty
+                    .fields
+                    .iter()
+                    .map(|f| (f.name.clone(), f.required))
+                    .collect(),
+                ..Default::default()
+            },
+        );
+    }
+    for &(node, row) in document.declarations.keys() {
+        let Some((key, definition)) = document.property_definition(node, row) else {
+            continue;
+        };
+        let Some(ValueType::Plugin(kind)) = definition.kind() else {
+            continue;
+        };
+        let key = key.to_owned();
+        let Some(ty) = document.value_types.get_mut(kind.as_str()) else {
+            document.edits.remove(&(node, row));
+            document
+                .diagnostics
+                .push(format!("{key}: unknown value type {kind}"));
+            continue;
+        };
+        let text = &document.properties[&node][row].value;
+        if (text.is_empty() && !document.empty_strings.contains(&(node, row)))
+            || ty.values.contains_key(text)
+            || (document.expressions.contains_key(&(node, row)) && text.starts_with("<error: "))
+        {
+            continue;
+        }
+        match providers.parse(&kind, text) {
+            Ok(fields) => {
+                ty.values.insert(text.clone(), fields);
+            }
+            Err(_) => document
+                .diagnostics
+                .push(format!("{key}: invalid stored {kind} value")),
+        }
+    }
 }
 
 #[cfg(test)]

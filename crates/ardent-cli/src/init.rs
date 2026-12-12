@@ -15,6 +15,7 @@ use crate::picker::{self, Mode, Row};
 use crate::plugin::{self, Package};
 use crate::staging::Stage;
 use crate::{project_root, sync, update};
+use ardent_format::PackageKind;
 
 mod enablement;
 
@@ -37,31 +38,53 @@ pub fn run(project: &Path) -> Result<(), String> {
         .map_err(|err| format!("{}: {err}", project.join(&path).display()))?;
     let installed = plugin::available_for_init(existing.as_ref().map(|_| root))?;
     let mut rows = enabled_rows(&config, &installed);
-    picker::checklist("Enabled plugins", &mut rows, Mode::Enable)?;
+    loop {
+        picker::checklist("Enabled plugins", &mut rows, Mode::Enable(&installed))?;
+        let selection = picker::dependencies(&rows, &installed);
+        if !selection.errors.is_empty() {
+            report_errors(selection.errors)?;
+            continue;
+        }
+        if env::current_dir().map_err(|err| err.to_string())? != project {
+            return Err(format!(
+                "working directory {} moved during plugin selection; run init again",
+                project.display()
+            ));
+        }
+        if project_handle(project, root)? != existing {
+            return Err(format!(
+                "{} changed during plugin selection; run init again",
+                root.display()
+            ));
+        }
+        let mut selected = config.clone();
+        apply_selection(&mut selected, &rows, &installed);
+        let unchanged = existing.is_some() && selected == config;
+        let local = existing.as_ref().map(|_| root);
+        let _project_guard = local
+            .filter(|_| !unchanged)
+            .map(sync::lock)
+            .transpose()
+            .map_err(|err| err.to_string())?;
+        let (errors, _user_guard) = plugin::verify_for_init(root, &installed, &selection)?;
+        if !errors.is_empty() {
+            report_errors(errors)?;
+            continue;
+        }
+        if unchanged {
+            return Ok(());
+        }
+        let contents = enablement::edit_with(&original, &config, &selected, parse)
+            .map_err(|err| format!("{}: {err}", path.display()))?;
+        if let Some(identity) = existing {
+            return update_config(root, &identity, &path, &original, &contents);
+        }
+        return create_project(root, &contents).map_err(|err| format!("{}: {err}", root.display()));
+    }
+}
 
-    if env::current_dir().map_err(|err| err.to_string())? != project {
-        return Err(format!(
-            "working directory {} moved during plugin selection; run init again",
-            project.display()
-        ));
-    }
-    let mut selected = config.clone();
-    apply_selection(&mut selected, &rows, &installed);
-    if existing.is_some() && selected == config {
-        return Ok(());
-    }
-    let contents = enablement::edit_with(&original, &config, &selected, parse)
-        .map_err(|err| format!("{}: {err}", path.display()))?;
-    if project_handle(project, root)? != existing {
-        return Err(format!(
-            "{} changed during plugin selection; run init again",
-            root.display()
-        ));
-    }
-    if let Some(identity) = existing {
-        return update_config(root, &identity, &path, &original, &contents);
-    }
-    create_project(root, &contents).map_err(|err| format!("{}: {err}", root.display()))
+fn report_errors(errors: Vec<String>) -> Result<(), String> {
+    writeln!(io::stderr(), "{}", errors.join("\n")).map_err(|e| e.to_string())
 }
 
 fn project_handle(project: &Path, root: &Path) -> Result<Option<Handle>, String> {
@@ -106,15 +129,20 @@ fn enabled_rows(config: &Config, installed: &BTreeMap<String, Package>) -> Vec<R
         .keys()
         .chain(config.formats.keys())
         .chain(config.views.keys())
+        .chain(config.value_plugins.keys())
         .collect();
     names
         .into_iter()
         .map(|name| Row {
             name: name.clone(),
-            checked: config.formats.contains_key(name) || config.views.contains_key(name),
+            checked: config.formats.contains_key(name)
+                || config.views.contains_key(name)
+                || config.value_plugins.contains_key(name),
             missing: installed.get(name).is_none_or(|package| {
-                (config.formats.contains_key(name) && package.kind != "format")
-                    || (config.views.contains_key(name) && package.kind != "view")
+                (config.formats.contains_key(name) && package.kind != PackageKind::Format)
+                    || (config.value_plugins.contains_key(name)
+                        && package.kind != PackageKind::Value)
+                    || (config.views.contains_key(name) && package.kind != PackageKind::View)
             }),
         })
         .collect()
@@ -123,17 +151,28 @@ fn enabled_rows(config: &Config, installed: &BTreeMap<String, Package>) -> Vec<R
 fn apply_selection(config: &mut Config, rows: &[Row], installed: &BTreeMap<String, Package>) {
     for row in rows {
         let name = &row.name;
-        let was_enabled = config.formats.contains_key(name) || config.views.contains_key(name);
+        let was_enabled = config.formats.contains_key(name)
+            || config.views.contains_key(name)
+            || config.value_plugins.contains_key(name);
         if row.missing || row.checked == was_enabled {
             continue;
         }
         if !row.checked {
             config.formats.remove(name);
             config.views.remove(name);
-        } else if installed[name].kind == "view" {
-            config.views.entry(name.clone()).or_default();
-        } else {
-            config.formats.entry(name.clone()).or_default();
+            config.value_plugins.remove(name);
+            continue;
+        }
+        match installed[name].kind {
+            PackageKind::Value => {
+                config.value_plugins.entry(name.clone()).or_default();
+            }
+            PackageKind::View => {
+                config.views.entry(name.clone()).or_default();
+            }
+            PackageKind::Format => {
+                config.formats.entry(name.clone()).or_default();
+            }
         }
     }
 }
@@ -145,7 +184,6 @@ fn update_config(
     original: &str,
     contents: &str,
 ) -> Result<(), String> {
-    let _guard = sync::lock(root).map_err(|err| err.to_string())?;
     let tmp = layout::create_dir(root, "cache/tmp").map_err(|err| err.to_string())?;
     let stage = Stage::new(&tmp).map_err(|err| format!("{}: {err}", tmp.display()))?;
     let staged = stage.path().join(config::FILE_NAME);

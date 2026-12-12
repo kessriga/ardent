@@ -42,6 +42,17 @@ fn picker_footer_follows_the_preview() {
 }
 
 #[test]
+fn normal_mode_moves_across_an_inline_deadline() {
+    let mut d = draft("2028-02-28");
+    keys(&mut d, "hllllhr9");
+    assert_eq!((d.text.as_str(), d.caret), ("2029-02-28", 3));
+    keys(&mut d, "llllllllll");
+    assert_eq!(d.caret, 9);
+    keys(&mut d, "ihl");
+    assert_eq!(d.text, "2029-02-2hl8");
+}
+
+#[test]
 fn x_deletes_and_r_replaces_one_grapheme_on_the_current_line() {
     let mut d = draft("e\u{301}👩‍💻!\r\nnext");
     keys(&mut d, "x");

@@ -34,9 +34,10 @@ curl -fsSL https://raw.githubusercontent.com/kessriga/ardent/main/scripts/instal
 ```
 
 The installer builds Ardent from source. Add Cargo's install `bin` directory to your `PATH` (usually `~/.cargo/bin`). It
-installs the markdown, markdown-task, rust and yaml packages under `${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/`
-and keeps release copies beside the executable. Reinstalling refreshes the user packages even when a component changes
-at the same version. Other named plugins and project copies keep their files.
+installs the datetime, markdown, markdown-task, rust and yaml packages under
+`${XDG_CONFIG_HOME:-$HOME/.config}/ardent/plugins/` and keeps release copies beside the executable. Reinstalling
+refreshes the user packages even when a component changes at the same version. Other named plugins and project copies
+keep their files.
 
 Installers that share a Cargo destination take turns publishing the release. Installers that target the same user
 refresh the bundled plugins together, even when the executables are in different Cargo roots. The executable inherits
@@ -56,6 +57,20 @@ files can remove them.
 Run `ardent init` in the project root. Under **Enabled plugins**, use the arrows to move, Space to toggle a plugin, and
 Enter to save. Press q, Escape or Ctrl-C to cancel. The first time, every box starts unchecked. Choose the plugins you
 want this project to use. For example, select `yaml` to outline `.yaml` and `.yml` files. Then run `ardent` to browse.
+
+Select `markdown-task` to edit checkbox deadlines. The picker checks `markdown` and `datetime` and shows which plugin
+requires them. Space on a required row toggles whether to keep it enabled after you clear the last plugin that needs it.
+Init saves only your explicit choices. Selecting just `markdown-task` produces the following entries in
+`.ardent/config.yaml`.
+
+```yaml
+formats: {}
+views: {markdown-task: {}}
+```
+
+Init uses installed packages. If it reports `markdown-task -> datetime`, cancel and run `ardent plugin install datetime`
+to install a missing user copy. A broken project copy takes precedence over a user copy. Repair or remove the project
+copy first. Sync and the browser follow the same dependencies, including in projects created before the upgrade.
 
 Run `ardent init` again at the project root to change the selection. Each name appears once, even when you have both a
 user copy and a project copy. The project copy takes precedence. If the effective copy is absent, has an invalid
@@ -87,8 +102,9 @@ ardent plugin remove rust --project
 The browser names project-installed plugins that differ from the running release. The notice clears after you update
 them. Run `ardent update` from anywhere in a project to replace installed release plugins with the copies bundled with
 the running executable. This includes disabled plugins. The command replaces the whole package, including local edits
-and extra files in a fork installed under the same name. A separately named fork keeps its files. Project settings and
-the selection of installed plugins stay as they are.
+and extra files in a fork installed under the same name. A separately named fork keeps its files. Ardent keeps project
+settings and supplies any missing bundled dependencies before upgrading a project copy of `markdown-task`. It reuses
+installed user packages when the project has no copy.
 
 In a shared project, Ardent preserves access rules for existing package files and directories. On Unix, an update that
 cannot retain an existing owner leaves that plugin in place. Run the update with an account that can preserve ownership
@@ -368,11 +384,11 @@ tag-extensions:
         show-when-empty: false
 ```
 
-To see a stored deadline, enable both `markdown` and `markdown-task` in `ardent init`. The example project already
-enables them. With the packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox,
-“Send the report”. Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`. On
-the first checkbox, Tab shows `checked: false` and an empty `deadline` row. Select `deadline`, press `e`, enter a date
-such as `2026-12-04` and press Enter to save.
+To see a stored deadline, select `markdown-task` in `ardent init`. The example project already enables it. With the
+packages installed, run `ardent` in `examples/`, open `notes.md` and select the second checkbox, “Send the report”.
+Press Tab to see `checked: false`, `issue.priority`, `review.priority` and `deadline: 2026-12-01`. On the first
+checkbox, Tab shows `checked: false` and an empty `deadline` row. Select `deadline`, press `e`, enter a date such as
+`2026-12-04` and press Enter to save.
 
 To change the second checkbox’s deadline, press Tab on the node. This opens its properties and places the cursor on the
 first row. Press `j` until you reach `deadline`, then press `e`. Replace the value with a calendar date such as
@@ -381,6 +397,13 @@ plugin’s reason. In the standard editor, press Esc while typing to discard the
 to the outline. You can also use these steps to correct an older deadline that contains free text. While a save waits
 for another Ardent command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft.
 If a refresh removes the node or its file while you type, the browser tells you why the draft closed.
+
+The deadline has type `datetime.DateTime`. Expand a saved deadline to see its required `date` and optional `time`. Enter
+dates as `YYYY-MM-DD`. The editor checks the calendar date on Enter and leaves time unset. If the provider is missing,
+stored text stays visible and read-only. Reinstall `datetime` to resume editing.
+
+To use dates on any node, enable `datetime` directly under `value_plugins: {datetime: {}}` and declare a property such
+as `due: {value-type: datetime.DateTime}` on a project tag.
 
 The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
 optional `deadline` through that type. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
@@ -1101,6 +1124,13 @@ nested headings. For example,
 `descendants.filter(n, n.in_section && "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()`
 counts nodes in the current section that have a stored Markdown task deadline.
 
+On a checkbox with one deadline, these CEL formulas read its typed value. For a stored date of `2028-02-28`,
+`nextDate(node.properties["markdown.task.deadline"]).date` returns the string `2028-02-29`.
+`previousDate(nextDate(node.properties["markdown.task.deadline"]))` returns the original `datetime.DateTime`. Each
+operation moves one calendar day, preserves the time field and leaves the stored entry unchanged. Check
+`"markdown.task.deadline" in node.properties` before reading an optional deadline. An invalid date or two entries
+supplying the same property cause a typed read to fail. The preceding presence count still uses the original entries.
+
 In a Markdown document, `markdown.headingLevel(node)` returns a heading's depth from 1 to 6. The Markdown plugin reads
 the heading marker, including the underline on a setext heading. Select a heading, press `p`, select `level`, and press
 `p` again to see this formula. To count second-level headings in a section, use
@@ -1212,11 +1242,12 @@ restores the built-in controls for that session. For example, assigning Ctrl+h t
 
 With the `vim` preset, a blank text field opens in Insert mode so you can type a name or value immediately. Pressing `a`
 on an unrestricted integer list lets you type the next number and press Enter to save it. A field that already contains
-text opens in Normal mode. The editing status shows `NORMAL` or `INSERT`. Use `w`, `e` and `b` for the next word start,
-word end and previous word start. Use `i` to insert before the cursor, `I` at the first nonblank, `a` after the cursor
-or `A` at the end. Type `d` or `c` followed by a word motion to delete or change its text. Use `x` to delete the
-character under the cursor, or `r` followed by a character to replace it. Esc cancels a pending replacement. Inline
-fields and multiline editors use a block cursor in Normal mode and a vertical bar in Insert mode.
+text opens in Normal mode. The editing status shows `NORMAL` or `INSERT`. Press `h` or `l` to move one character left or
+right within the line. Use `w`, `e` and `b` for the next word start, word end and previous word start. Use `i` to insert
+before the cursor, `I` at the first nonblank, `a` after the cursor or `A` at the end. Type `d` or `c` followed by a word
+motion to delete or change its text. Use `x` to delete the character under the cursor, or `r` followed by a character to
+replace it. Esc cancels a pending replacement. Inline fields and multiline editors use a block cursor in Normal mode and
+a vertical bar in Insert mode.
 
 For example, to replace a stored deadline, open its writable row with `e`, press `I` to enter Insert mode, and use
 Delete to remove the old date. Type `2026-12-04`, press Esc to return to Normal, then Enter to save. In a text value

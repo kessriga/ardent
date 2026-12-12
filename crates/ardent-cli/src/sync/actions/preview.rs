@@ -231,7 +231,7 @@ impl Selection {
                 properties,
             });
         }
-        let stored = resolved.stored(&request.initialization)?;
+        let stored = resolved.stored(&self.root, &request.initialization)?;
         if !stored.is_empty() {
             edit.stored = Some(creation_store::prepare(
                 &self.tags,

@@ -42,6 +42,7 @@ pub(super) fn draw(
             } else {
                 draft
                     .preview_status()
+                    .or(draft.hint.as_deref())
                     .or_else(|| draft.mode_label())
                     .unwrap_or("Editing")
             }
@@ -92,8 +93,9 @@ pub(super) fn draw(
         || text.is_none()
         || (editor.is_some() && browser.theme.diagnostic.is_some());
     let mode = editor
+        .filter(|draft| problem.is_some() || (draft.hint.is_some() && !draft.saving()))
         .and_then(|draft| draft.mode_label())
-        .filter(|mode| problem.is_some() && usize::from(screen.width) > mode.len() + 1);
+        .filter(|mode| usize::from(screen.width) > mode.len() + 1);
     let mode_width = mode.map_or(0, |mode| mode.len() as u16 + 1);
     let width = usize::from(screen.width - mode_width);
     let limit = usize::from((screen.height / 3).max(1));
@@ -289,6 +291,16 @@ mod tests {
         for key in [Down, Tab, Down, Char('e')] {
             browser.key(key, 1, false, &load);
         }
+        let Screen::Outline(page) = &mut browser.opened.as_mut().expect("open file").screen else {
+            unreachable!("expected outline");
+        };
+        let draft = page
+            .cursor
+            .as_mut()
+            .and_then(|cursor| cursor.draft.as_mut())
+            .expect("inline draft");
+        draft.hint = Some("YYYY-MM-DD".into());
+        assert_eq!(snapshot(&browser, 24, 2).0[1], "YYYY-MM-DD        NORMAL");
         browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
             Err(io::Error::other("Invalid deadline\nUse YYYY-MM-DD"))
         });

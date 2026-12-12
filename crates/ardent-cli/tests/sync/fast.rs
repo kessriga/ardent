@@ -292,17 +292,11 @@ fn shared_scanner_namespace_checks_implicit_kinds_even_with_package_commands() -
 #[test]
 fn shared_namespace_collision_names_both_packages_and_preserves_view_data() -> TestResult {
     use std::fs;
-    use std::path::Path;
 
     let project = Project::new()?;
+    install_task(&project)?;
     let manifest = ".ardent/plugins/markdown-task/plugin.yaml";
-    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown-task");
-    let text = fs::read_to_string(package.join("plugin.yaml"))?;
-    project.write(manifest, &text)?;
-    fs::copy(
-        package.join("view.wasm"),
-        project.path(".ardent/plugins/markdown-task/view.wasm"),
-    )?;
+    let text = fs::read_to_string(project.path(manifest))?;
     project.write(
         ".ardent/config.yaml",
         "schema: 1
@@ -1557,5 +1551,95 @@ fn rename_a_trait_impl_method_without_changing_other_occurrences() -> TestResult
         std::fs::read_to_string(project.path("gauge.rs"))?,
         source.replace("Gauge { fn observe", "Gauge { fn measure")
     );
+    Ok(())
+}
+
+fn install_task(project: &Project) -> TestResult {
+    use std::fs;
+    use std::path::Path;
+    for (name, wasm) in [("datetime", "value.wasm"), ("markdown-task", "view.wasm")] {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../plugins")
+            .join(name);
+        let destination = project.path(&format!(".ardent/plugins/{name}"));
+        fs::create_dir_all(&destination)?;
+        for file in ["plugin.yaml", wasm] {
+            fs::copy(source.join(file), destination.join(file))?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_resolves_dependencies_after_recovering_an_interrupted_upgrade() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nviews: {markdown-task: {}}\ntag-definitions: {schedule: {tags: [markdown.task]}}\n",
+    )?;
+    let interrupted_sync = || -> TestResult {
+        let marker =
+            project.path(".ardent/plugins/.ardent-update-markdown-task/ardent-plugin-update-v1");
+        fs::create_dir_all(&marker)?;
+        fs::rename(
+            project.path(".ardent/plugins/markdown-task"),
+            marker.join("previous"),
+        )?;
+        project.sync()?.assert_success();
+        assert!(!marker.exists());
+        Ok(())
+    };
+    assert!(!project.path(".ardent/cache").exists());
+    interrupted_sync()?;
+    let before = project.structure("README.md")?;
+    interrupted_sync()?;
+    assert_eq!(project.structure("README.md")?, before);
+    Ok(())
+}
+
+#[test]
+fn sync_reports_unknown_types_before_a_tag_is_assigned() -> TestResult {
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write(".ardent/config.yaml", "schema: 1\nvalue_plugins: {datetime: {}}\ntag-definitions:\n  issue:\n    properties:\n      due: {value-type: datetime.Datetime}\n")?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    assert!(
+        result
+            .stderr()
+            .contains("issue.due: unknown value type datetime.Datetime"),
+        "{}",
+        result.stderr()
+    );
+    Ok(())
+}
+
+#[test]
+fn sync_reports_full_chains_for_broken_components() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    let path = ".ardent/plugins/rust/plugin.yaml";
+    let manifest = fs::read_to_string(project.path(path))?;
+    project.write(
+        path,
+        &format!("{manifest}\ndependencies: {{markdown-task: view}}\n"),
+    )?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {rust: {}}\n")?;
+    project.write(".ardent/plugins/datetime/value.wasm", "invalid")?;
+    project.write(".ardent/plugins/markdown/format.wasm", "invalid")?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    for name in ["markdown", "datetime"] {
+        assert!(
+            result
+                .stderr()
+                .contains(&format!("rust -> markdown-task -> {name}:")),
+            "{}",
+            result.stderr()
+        );
+    }
     Ok(())
 }

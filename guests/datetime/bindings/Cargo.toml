@@ -1,0 +1,11 @@
+[package]
+name = "ardent-value-bindings"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+wit-bindgen = "=0.63.0"
+
+[lints]
+workspace = true

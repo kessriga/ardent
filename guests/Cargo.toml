@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["computed", "engine", "markdown", "markdown-task", "rust", "test-scanner", "test-view", "view", "yaml"]
+members = ["computed", "datetime", "engine", "markdown", "markdown-task", "rust", "test-scanner", "test-view", "view", "yaml"]
 
 [workspace.package]
 version = "0.1.0"

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use arrayvec::ArrayString;
 use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -366,6 +367,7 @@ pub enum ValueType {
     BoundedInteger(IntegerBounds),
     Number,
     Range,
+    Plugin(ArrayString<60>),
     StringList,
     BooleanList,
     IntegerList,
@@ -447,7 +449,7 @@ impl ValueType {
             (Self::Value | Self::Dyn, FieldValue::Number(number)) if number.is_finite() => {
                 serde_json::to_string(value).ok()
             }
-            (Self::String, FieldValue::Text(v)) => Some(v.clone()),
+            (Self::String | Self::Plugin(_), FieldValue::Text(v)) => Some(v.clone()),
             (Self::Range, FieldValue::Text(v)) => {
                 v.parse::<RangeValue>().ok().map(|r| r.to_string())
             }
@@ -524,7 +526,7 @@ impl ValueType {
                 .map(|_| FieldValue::Text(draft.to_owned())),
             Self::Tag | Self::Property | Self::NodePath if draft.is_empty() => None,
             Self::Property if !draft.contains('.') => None,
-            Self::Tag | Self::Property | Self::NodePath | Self::String => {
+            Self::Tag | Self::Property | Self::NodePath | Self::String | Self::Plugin(_) => {
                 Some(FieldValue::Text(draft.to_owned()))
             }
             Self::Color => Rgb::try_from(draft.to_owned())

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use ardent_core::config::CompilationCache;
 use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure};
 use ardent_core::structure::{self, Stamp, Structure};
-use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, patterns};
+use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PackageKind, patterns};
 use ardent_tui::{Document, SingleFile};
 
 use super::DocumentPlugins;
@@ -54,7 +54,7 @@ fn select_format(path: &Path) -> io::Result<FormatPlugin> {
     let inventory = plugin::available_for_init(None).map_err(io::Error::other)?;
     let mut matching = Vec::new();
     for (name, package) in inventory {
-        if package.kind == "format"
+        if package.kind == PackageKind::Format
             && patterns::compile(directory, &package.files)
                 .map_err(io::Error::other)?
                 .matched(path, false)

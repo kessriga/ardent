@@ -500,3 +500,50 @@ tag-extensions:
     );
     Ok(())
 }
+
+#[test]
+fn creation_checks_required_dates_before_publishing_source_or_tags() -> TestResult {
+    let project = Project::new()?;
+    super::install_task(&project)?;
+    let config = "schema: 1
+formats: {rust: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: {value-type: datetime.DateTime, required: true}
+tag-extensions:
+  rust.field: {tags: [review]}
+";
+    project.write(".ardent/config.yaml", config)?;
+    project.write(FILE, SOURCE)?;
+    project.sync()?.assert_success();
+    let run = |date| {
+        action(
+            &project,
+            &[
+                "run",
+                PARENT,
+                "create-node",
+                "rust.field",
+                "count",
+                "usize",
+                date,
+            ],
+        )
+    };
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("value_plugins: {datetime: {}}\n", ""),
+    )?;
+    let disabled = rejected(run("2028-02-29")?);
+    assert!(disabled.contains("datetime.DateTime"), "{disabled}");
+    project.write(".ardent/config.yaml", config)?;
+    let error = rejected(run("2027-02-29")?);
+    assert!(error.contains("review.due"), "{error}");
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    successful(run("2028-02-29")?)?;
+    assert!(fs::read_to_string(project.path(SIDECAR))?.contains("2028-02-29"));
+    Ok(())
+}

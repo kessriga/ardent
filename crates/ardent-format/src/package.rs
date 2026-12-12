@@ -1,6 +1,7 @@
-use crate::{PropertyUnset, RenameAdjustment};
+use crate::{PropertyUnset, RenameAdjustment, ValuePlugin};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::ops::Range;
@@ -54,10 +55,37 @@ pub enum PluginError {
     Component { path: PathBuf, source: RuntimeError },
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PackageKind {
+    Format,
+    View,
+    Value,
+}
+
+impl fmt::Display for PackageKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Format => "format",
+            Self::View => "view",
+            Self::Value => "value",
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Manifest {
     Format(FormatManifest),
+    Value {
+        #[serde(rename = "schema")]
+        _schema: u32,
+        name: String,
+        version: String,
+        component: String,
+        #[serde(default)]
+        dependencies: BTreeMap<String, PackageKind>,
+    },
     View {
         #[serde(rename = "schema")]
         _schema: u32,
@@ -69,6 +97,8 @@ enum Manifest {
         component: String,
         #[serde(default)]
         writable_fields: BTreeMap<String, EditType>,
+        #[serde(default)]
+        dependencies: BTreeMap<String, PackageKind>,
     },
 }
 
@@ -99,6 +129,8 @@ struct FormatManifest {
     #[serde(rename = "language-server")]
     language_server: Option<language_server::Declaration>,
     #[serde(default)]
+    dependencies: BTreeMap<String, PackageKind>,
+    #[serde(default)]
     files: Vec<String>,
     #[serde(default, rename = "list-items")]
     list_items: Vec<String>,
@@ -109,8 +141,68 @@ struct FormatManifest {
 }
 
 impl Manifest {
+    fn kind(&self) -> PackageKind {
+        match self {
+            Self::Format(_) => PackageKind::Format,
+            Self::View { .. } => PackageKind::View,
+            Self::Value { .. } => PackageKind::Value,
+        }
+    }
+
+    fn dependencies(&self) -> &BTreeMap<String, PackageKind> {
+        match self {
+            Self::Format(f) => &f.dependencies,
+            Self::View { dependencies, .. } | Self::Value { dependencies, .. } => dependencies,
+        }
+    }
+
+    fn declaration_namespaces(&self) -> Vec<String> {
+        if matches!(self, Self::Value { .. })
+            || matches!(self, Self::View { tags, .. } if tags.is_empty())
+        {
+            return Vec::new();
+        }
+        let mut namespaces = vec![self.namespace().to_owned()];
+        if let Self::Format(format) = self
+            && self.namespace() != format.name
+            && format
+                .language_server
+                .as_ref()
+                .is_some_and(|server| server.has_commands())
+        {
+            namespaces.push(format.name.clone());
+        }
+        namespaces
+    }
+
+    fn package(self) -> Package {
+        let namespaces = self.declaration_namespaces();
+        let kind = self.kind();
+        let (version, files, dependencies) = match self {
+            Self::Format(f) => (f.version, f.files, f.dependencies),
+            Self::View {
+                version,
+                dependencies,
+                ..
+            }
+            | Self::Value {
+                version,
+                dependencies,
+                ..
+            } => (version, vec![], dependencies),
+        };
+        Package {
+            namespaces,
+            kind,
+            version,
+            files,
+            dependencies,
+        }
+    }
+
     fn namespace(&self) -> &str {
         match self {
+            Self::Value { name, .. } => name,
             Self::Format(format) => format.namespace.as_deref().unwrap_or(&format.name),
             Self::View {
                 namespace, name, ..
@@ -127,11 +219,17 @@ impl Manifest {
         })?;
         let (name, component) = match &manifest {
             Self::Format(format) => (&format.name, &format.component),
-            Self::View {
+            Self::Value {
+                name, component, ..
+            }
+            | Self::View {
                 name, component, ..
             } => (name, component),
         };
         check_manifest_name(path, name, directory_name)?;
+        for dependency in manifest.dependencies().keys() {
+            config::check_plugin_name(dependency)?;
+        }
         config::check_plugin_name(manifest.namespace())
             .map_err(|error| invalid(path, format!("invalid plugin namespace: {error}")))?;
         if manifest.namespace() == "system" {
@@ -167,11 +265,21 @@ fn check_manifest_name(path: &Path, declared: &str, directory: &str) -> Result<(
 }
 
 /// Identity and version from an installed manifest, without starting its component.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Package {
-    pub kind: String,
+    pub namespaces: Vec<String>,
+    pub dependencies: BTreeMap<String, PackageKind>,
+    pub kind: PackageKind,
     pub version: String,
     pub files: Vec<String>,
+}
+
+impl Package {
+    /// Read a package by its original name, even when the updater has moved it to a backup.
+    pub fn read(dir: &Path, name: &str) -> Result<Self, PluginError> {
+        let path = package_file(dir, Path::new("plugin.yaml"))?;
+        Manifest::read(&path, name).map(|(manifest, _)| manifest.package())
+    }
 }
 
 /// Directory entries as spelled on disk, including on case-insensitive filesystems.
@@ -239,27 +347,13 @@ impl<'a> InstalledPackages<'a> {
             if name.to_str().is_some_and(&skip) {
                 continue;
             }
-            let (name, kind, version, files) = match self.check_other_manifest(name) {
-                Ok(Some(Manifest::Format(format))) => {
-                    (format.name, "format", format.version, format.files)
+            match self.check_other_manifest(name) {
+                Ok(Some(manifest)) => {
+                    inventory.insert(name.to_string_lossy().into_owned(), manifest.package());
                 }
-                Ok(Some(Manifest::View { name, version, .. })) => {
-                    (name, "view", version, Vec::new())
-                }
-                Ok(None) => continue,
-                Err(err) => {
-                    warn(err);
-                    continue;
-                }
-            };
-            inventory.insert(
-                name,
-                Package {
-                    kind: kind.to_owned(),
-                    version,
-                    files,
-                },
-            );
+                Ok(None) => {}
+                Err(err) => warn(err),
+            }
         }
         inventory
     }
@@ -349,8 +443,63 @@ impl<'a> InstalledPackages<'a> {
         })
     }
 
+    pub fn selected_package(&self, name: &str) -> Result<Option<Package>, PluginError> {
+        self.selected_directory(name)?
+            .map(|dir| Package::read(&dir, name))
+            .transpose()
+    }
+
+    pub fn load_value(&self, name: &str) -> Result<Option<ValuePlugin>, PluginError> {
+        let Some((manifest, path)) = self.selected_manifest(name)? else {
+            return Ok(None);
+        };
+        let Manifest::Value {
+            version, component, ..
+        } = manifest
+        else {
+            return Err(invalid(
+                &path,
+                format!("expected kind value, found {}", manifest.kind()),
+            ));
+        };
+        let dir = path
+            .parent()
+            .ok_or_else(|| invalid(&path, "missing package directory"))?;
+        let path = package_file(dir, Path::new(&component))?;
+        let bytes = read_file(&path, MAX_COMPONENT_BYTES)?;
+        ValuePlugin::compile(&bytes, self.cache.clone(), name, &version)
+            .map(Some)
+            .map_err(|source| PluginError::Component { path, source })
+    }
+
     /// Loads the enabled stored view component and checks its reported identity.
     pub fn load_view(&self, name: &str) -> Result<Option<ViewPlugin>, PluginError> {
+        self.view(name, Some(self.ardent_dir))
+    }
+
+    /// Check the selected dependency without creating configuration or verification files during init.
+    pub fn verify_dependency(&self, name: &str, kind: PackageKind) -> Result<(), PluginError> {
+        let found = match kind {
+            PackageKind::Format => self
+                .selected_directory(name)?
+                .map(|dir| {
+                    FormatPlugin::load_directory(None, &dir, name, self.cache.clone(), || {})
+                })
+                .transpose()?
+                .is_some(),
+            PackageKind::View => self.view(name, None)?.is_some(),
+            PackageKind::Value => self.load_value(name)?.is_some(),
+        };
+        if !found {
+            return Err(invalid(
+                self.ardent_dir,
+                format!("missing {kind} dependency {name}"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn view(&self, name: &str, records: Option<&Path>) -> Result<Option<ViewPlugin>, PluginError> {
         let Some(dir) = self.selected_directory(name)? else {
             return Ok(None);
         };
@@ -365,11 +514,14 @@ impl<'a> InstalledPackages<'a> {
             ..
         } = manifest
         else {
-            return Err(invalid(&path, "expected kind view, found format"));
+            return Err(invalid(
+                &path,
+                format!("expected kind view, found {}", manifest.kind()),
+            ));
         };
         let component_path = package_file(&dir, Path::new(&component))?;
         let verified = verified_package(
-            Some(self.ardent_dir),
+            records,
             name,
             view::INTERFACES,
             &manifest_bytes,
@@ -420,20 +572,7 @@ impl<'a> InstalledPackages<'a> {
         let Some((manifest, _)) = self.selected_manifest(name)? else {
             return Ok(Vec::new());
         };
-        if matches!(&manifest, Manifest::View { tags, .. } if tags.is_empty()) {
-            return Ok(Vec::new());
-        }
-        let mut namespaces = vec![manifest.namespace().to_owned()];
-        if let Manifest::Format(format) = &manifest
-            && manifest.namespace() != name
-            && format
-                .language_server
-                .as_ref()
-                .is_some_and(|server| server.has_commands())
-        {
-            namespaces.push(name.to_owned());
-        }
-        Ok(namespaces)
+        Ok(manifest.declaration_namespaces())
     }
 
     /// Read stored-view mixins and their applications without compiling the component.
@@ -443,7 +582,10 @@ impl<'a> InstalledPackages<'a> {
         };
         let namespace = manifest.namespace().to_owned();
         let Manifest::View { tags, .. } = manifest else {
-            return Err(invalid(&path, "expected kind view, found format"));
+            return Err(invalid(
+                &path,
+                format!("expected kind view, found {}", manifest.kind()),
+            ));
         };
         Ok(Some(ViewTags::new(&namespace, tags)))
     }
@@ -549,7 +691,10 @@ impl FormatPlugin {
         let path = package_file(dir, Path::new("plugin.yaml"))?;
         let (manifest, manifest_bytes) = Manifest::read(&path, name)?;
         let Manifest::Format(manifest) = manifest else {
-            return Err(invalid(&path, "expected kind format, found view"));
+            return Err(invalid(
+                &path,
+                format!("expected kind format, found {}", manifest.kind()),
+            ));
         };
         let component_path = package_file(dir, Path::new(&manifest.component))?;
         let verified = verified_package(
