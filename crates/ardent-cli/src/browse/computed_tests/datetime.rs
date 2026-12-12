@@ -201,6 +201,70 @@ fn synced(root: &Path, path: &str) -> TestResult<Document> {
 }
 
 #[test]
+fn standalone_property_recomputes_its_base_after_a_saved_type_edit() -> TestResult {
+    use crate::sync::{Project, views};
+    use ardent_core::project_tags::TagHost;
+    use ardent_core::properties::{EditKind, EditTarget};
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "datetime", "value.wasm")?;
+    let path = dir.join("config.yaml");
+    fs::write(
+        &path,
+        "schema: 1
+value_plugins: {datetime: {}}
+tag-definitions:
+  marked: {}
+  due:
+    base: system.property
+    tags: [marked]
+    fields: {system.property.type: datetime.DateTime, system.property.inline: true}
+tag-extensions:
+  datetime.date-property: {show-when-empty: false}
+",
+    )?;
+    let reopen = || Project::new(root).catalog(&|| true);
+    let check = |base: &str, visible: bool| -> TestResult {
+        let defs = reopen()?.definitions;
+        let due = defs.inspect_tag("due").ok_or("missing property")?;
+        assert_eq!(due.type_tag.as_deref(), Some(base));
+        assert_eq!(due.tags, ["marked"]);
+        assert_eq!(due.show_when_empty, visible);
+        assert!(
+            defs.project_property_member("due")?
+                .property_definition()
+                .inline
+        );
+        Ok(())
+    };
+    check("datetime.date-property", false)?;
+    let change = |from: &str, to: &str| {
+        let target = EditTarget {
+            kind: EditKind::TagField {
+                owner: "due".into(),
+                local: Some(from.into()),
+            },
+            file: "Tags".into(),
+            node: "Tags#project/due".into(),
+            plugin: String::new(),
+            entry: "tag-definitions".into(),
+            field: "system.property.type".into(),
+            row_name: "system.property.type".into(),
+            original: from.into(),
+        };
+        views::save_edit(&Project::new(root), &target, to, &|| true)
+    };
+    change("datetime.DateTime", "String")?;
+    check("system.property", true)?;
+    change("String", "datetime.DateTime")?;
+    check("datetime.date-property", false)?;
+    assert!(!fs::read_to_string(path)?.contains("base: datetime.date-property"));
+    Ok(())
+}
+
+#[test]
 fn project_date_and_boolean_reopen_on_the_same_rust_node() -> TestResult {
     use crate::sync::{Project, views::save_edit};
     let temp = tempfile::tempdir()?;

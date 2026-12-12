@@ -275,9 +275,10 @@ another primary edit.
 ### Requirement: Resolve property and action values from their declarations
 
 The host SHALL define property and action values only on `#system.root`, `#system.node`, `#system.action`,
-`#system.property` and `#system.tag`. Format plugins and users SHALL supply all other domain values. The inspector SHALL
-follow the entity's `base` and every listed tag transitively for values whose declarations permit value inheritance. An
-absent value SHALL stay unset unless a declaration or instance supplies it.
+`#system.property`, `#system.argument`, `#system.type` and `#system.tag`. Plugins and project configuration SHALL supply
+all other domain values. The inspector SHALL follow the entity's `base` and every listed tag transitively for values
+whose declarations permit value inheritance. An absent value SHALL stay unset unless a declaration or instance supplies
+it.
 
 #### Scenario: Inspect a plugin type with an unset property
 
@@ -361,6 +362,14 @@ immediate base from the type entity and retain its defining owner and independen
 - **WHEN** a reader changes an empty project DateTime property to String and reopens it
 - **THEN** its base is `#system.property`, its qualified name is unchanged and date-specific defaults disappear
 - **AND** the declaration retains its unrelated settings
+
+#### Scenario: Edit a standalone property in the tag catalog
+
+- **GIVEN** a project property has `base: system.property`, the tag `marked` and
+  `system.property.type: datetime.DateTime`
+- **THEN** the Inspector shows `base: #datetime.date-property` and `type: #datetime.DateTime`
+- **WHEN** the reader changes the type to String, saves and reopens the catalog
+- **THEN** the property has base `#system.property` and retains `marked` and its local settings
 
 #### Scenario: Invalid inheritance
 

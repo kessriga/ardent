@@ -200,6 +200,14 @@ impl Row<'_> {
     pub fn tag_value(&self) -> Option<&str> {
         match &self.contents {
             Contents::Tag(id) | Contents::AllowedType(id, _) => Some(id),
+            Contents::TagField(_, tags::ValueType::TypeReference)
+                if matches!(
+                    tags::ValueType::from_member_type_name(&self.property.value),
+                    Some(tags::ValueType::Plugin(_))
+                ) =>
+            {
+                Some(&self.property.value)
+            }
             Contents::TagField(_, tags::ValueType::Tag)
             | Contents::Definition(
                 _,

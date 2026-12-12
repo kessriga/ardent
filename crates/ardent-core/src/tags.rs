@@ -940,7 +940,7 @@ impl TagDefinitions {
 
     fn prototype_type(&self, id: &str) -> Option<&str> {
         if let Some(tag) = self.custom.get(id) {
-            return Some(&tag.type_tag);
+            return Some(self.custom_base(tag));
         }
         if self.contains_tag(id) {
             declaration_type(id, self.formats.get(id))

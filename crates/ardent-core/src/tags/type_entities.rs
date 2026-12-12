@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use super::{DeclarationValue, FormatTag, PROPERTY, TagDefinitions, ValueType};
+use super::{CustomTag, DeclarationValue, FormatTag, PROPERTY, TagDefinitions, ValueType};
 
 pub const TYPE: &str = "system.type";
 pub const PROPERTY_BASE: &str = "system.type.property-base";
@@ -73,6 +73,22 @@ impl TagDefinitions {
         self.formats
             .iter()
             .filter_map(|(id, tag)| tag.is_provider_type().then_some(id.as_str()))
+    }
+
+    pub(super) fn custom_base<'a>(&'a self, tag: &'a CustomTag) -> &'a str {
+        let base = tag.type_tag.as_str();
+        let property_prototype = base == PROPERTY
+            || self.formats.get(base).is_some_and(|tag| {
+                tag.value_plugin.is_some() && tag.type_tag.as_deref() == Some(PROPERTY)
+            });
+        // Read the local selector directly. Inherited field lookup traverses this same edge.
+        if property_prototype
+            && let Some(DeclarationValue::Text(name)) =
+                tag.values.fields.get("system.property.type")
+        {
+            return self.property_base(ValueType::from_member_type_name(name));
+        }
+        base
     }
 
     pub fn property_base(&self, kind: Option<ValueType>) -> &str {
