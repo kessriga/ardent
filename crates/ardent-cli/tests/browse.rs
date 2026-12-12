@@ -106,6 +106,17 @@ impl Session {
         })
     }
 
+    fn wait_saved_deadline(&mut self, stored: &Path, date: &str) -> io::Result<()> {
+        self.wait_until(&format!("save deadline {date}"), |_| {
+            fs::read_to_string(stored).is_ok_and(|yaml| yaml.contains(date))
+        })?;
+        self.wait_screen(
+            &[&format!("deadline: {date}")],
+            &["Editing", "NORMAL", "INSERT", "Saving…"],
+        )?;
+        Ok(())
+    }
+
     fn wait_selected_property(&mut self, field: &str) -> io::Result<String> {
         self.wait_until(&format!("select {field}"), |screen| {
             selected_property_row(&screen.contents()).is_some_and(|row| row.starts_with(field))
@@ -2555,7 +2566,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
     session.wait_screen(&["> ⚬ deadline:"], &["Editing", "YYYY-MM-DD"])?;
     assert!(!stored.exists());
     session.keys(b"e2028-02-29\r")?;
-    session.wait_screen(&["deadline: 2028-02-29"], &["Editing", "Saving…"])?;
+    session.wait_saved_deadline(&stored, "2028-02-29")?;
     let original = fs::read(&stored)?;
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, source);
     session.keys(b"\x03")?;
@@ -2615,7 +2626,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     session.keys(b"e\x1b[F")?;
     session.keys(&[0x7f; 11])?;
     session.keys(b"2028-02-29\r")?;
-    session.wait_screen(&["deadline: 2028-02-29"], &["Editing", "Saving…"])?;
+    session.wait_saved_deadline(&stored, "2028-02-29")?;
     session.keys(b"\x03")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -2628,7 +2639,7 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let mut other = open()?;
     other.wait_for("deadline: 2028-02-29")?;
     other.keys(b"\x1b[Be\x1b[F\x7f7\r")?;
-    other.wait_screen(&["deadline: 2028-02-27"], &["Editing", "Saving…"])?;
+    other.wait_saved_deadline(&stored, "2028-02-27")?;
     let committed = fs::read(&stored)?;
     reopened.keys(b"\r")?;
     let screen = reopened.wait_status_text("This property changed or is no longer editable.")?;
@@ -2846,7 +2857,7 @@ fn personal_bindings_and_vim_draft_survive_a_trip_to_explorer() -> io::Result<()
     session.keys(b"\x1b")?;
     session.wait_for("NORMAL")?;
     session.keys(b"\r")?;
-    session.wait_screen(&["deadline: 2032-12-01"], &["NORMAL", "INSERT", "Saving…"])?;
+    session.wait_saved_deadline(&stored, "2032-12-01")?;
     session.keys(b"\x03")?;
     assert!(session.child.wait()?.success());
     assert!(fs::read_to_string(stored)?.contains("2032-12-01"));
