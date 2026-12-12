@@ -25,7 +25,7 @@ fn document(visible: bool) -> io::Result<Document> {
         .expect("properties");
     doc.edits.clear();
     for (i, (name, value, key)) in [
-        ("type", "markdown.paragraph", "system.root.type"),
+        ("base", "markdown.paragraph", "system.root.base"),
         ("tags", "#review", "system.root.tags"),
         ("priority", "7", "review.priority"),
     ]
@@ -184,7 +184,7 @@ fn following_an_action_switches_from_the_tag_border_to_magenta() {
         assert!(
             screen
                 .lines()
-                .any(|line| line.contains("type: @system.action ")),
+                .any(|line| line.contains("base: @system.action ")),
             "{screen}"
         );
         assert!(screen.contains("arguments:"), "{screen}");
@@ -544,7 +544,7 @@ tag-definitions:
         snapshot(&browser, 90, 32)
             .0
             .join("\n")
-            .contains("type: #system.node")
+            .contains("base: #system.node")
     );
     assert_border(&browser, Color::LightBlue);
     select(&mut browser, "> ⚬ description: note", &load);
@@ -689,7 +689,7 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
         snapshot(&browser, 110, 50)
             .0
             .join("\n")
-            .contains("system.property.value-type: Integer")
+            .contains("system.property.type: Integer")
     );
     press(&mut browser, Down);
     press(&mut browser, Enter);
@@ -726,7 +726,7 @@ fn the_property_name_picker_creates_first_or_copies_a_project_definition() -> io
     let load = |_: &str| {
         let mut doc = document(false)?;
         doc.tag_definitions = Config::from_yaml(
-            "schema: 1\ntag-definitions:\n  review: {}\n  severity: {type: system.property, fields: {system.property.value-type: Integer, system.property.inline: true}}",
+            "schema: 1\ntag-definitions:\n  review: {}\n  severity: {base: system.property, fields: {system.property.type: Integer, system.property.inline: true}}",
         ).map_err(io::Error::other)?.tag_definitions;
         Ok(doc)
     };
@@ -766,7 +766,7 @@ fn the_property_name_picker_creates_first_or_copies_a_project_definition() -> io
         snapshot(&browser, 110, 50)
             .0
             .join("\n")
-            .contains("system.property.value-type")
+            .contains("system.property.type")
     );
     press(&mut browser, Esc);
     press(&mut browser, Char('o'));
@@ -921,6 +921,88 @@ fn creating_numeric_choices_rejects_equivalent_spellings_and_preserves_the_draft
             .count(),
         1
     );
+}
+
+#[test]
+fn inspect_the_type_and_base_of_a_provider_property() -> io::Result<()> {
+    use ardent_core::tags::{FormatTag, PropertyDefinition};
+    let load = |_: &str| {
+        let mut doc = document(true)?;
+        let base = "calendar.day-property";
+        let mut ty = FormatTag::value_type(Some(base.into()), vec!["date".into()], &[]);
+        ty.value_plugin = Some("calendar".into());
+        let prototype = FormatTag {
+            type_tag: Some("system.property".into()),
+            is_node: false,
+            value_plugin: Some("calendar".into()),
+            ..Default::default()
+        };
+        doc.tag_definitions
+            .extend_format_metadata([("calendar.Day".into(), ty), (base.into(), prototype)].into());
+        doc.property_definitions.insert(
+            "review.priority".into(),
+            PropertyDefinition::new("calendar.Day", true),
+        );
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, KeyCode::Tab, Char('p')] {
+        browser.key(key, 5, false, &load);
+    }
+    let screen = |b: &Browser| snapshot(b, 110, 50).0.join("\n");
+    let fields = screen(&browser);
+    assert!(
+        fields.contains("base: #calendar.day-property") && fields.contains("type: #calendar.Day"),
+        "{fields}"
+    );
+    browser.select_inspector_path(&["system.property.type"], &load);
+    browser.key(Char('t'), 5, false, &load);
+    let ty = screen(&browser);
+    assert!(
+        ty.contains("#calendar.Day properties")
+            && ty.contains("base: #system.type")
+            && ty.contains("property-base: #calendar.day-property"),
+        "{ty}"
+    );
+    browser.select_inspector_path(&["system.type.property-base"], &load);
+    browser.key(Char('t'), 5, false, &load);
+    assert!(screen(&browser).contains("#calendar.day-property properties"));
+    Ok(())
+}
+
+#[test]
+fn create_a_provider_property_from_the_type_picker() {
+    use ardent_core::tags::FormatTag;
+    let load = |_: &str| {
+        let mut doc = document(false)?;
+        let mut ty = FormatTag::value_type(None, vec!["date".into()], &[]);
+        ty.value_plugin = Some("calendar".into());
+        doc.tag_definitions
+            .extend_format_metadata([("calendar.Day".into(), ty)].into());
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [
+        Down,
+        Char('p'),
+        Char('o'),
+        Char('p'),
+        Enter,
+        KeyCode::End,
+        KeyCode::Up,
+    ] {
+        browser.key(key, 5, false, &load);
+    }
+    let submitted = Cell::new(false);
+    browser.handle_key(KeyEvent::from(Enter), &Paging::default(), &load, |target, _, _| {
+        assert!(matches!(&target.kind, EditKind::AddProperty { member, .. }
+            if member.property_definition().kind() == ValueType::from_member_type_name("calendar.Day")));
+        submitted.set(true);
+        Err(io::Error::other("keep the draft open"))
+    });
+    assert!(submitted.get());
 }
 
 #[test]
@@ -1147,7 +1229,7 @@ tag-definitions:
     color: '#112233'
     properties:
       team: string
-      private: {{value-type: boolean, inherit-value: false}}
+      private: {{type: boolean, inherit-value: false}}
     fields: {{audit.team: core, audit.private: true}}
   review:
     color: '#445566'
@@ -1155,7 +1237,7 @@ tag-definitions:
     final: true
     fields: {own}
     properties:
-      next: {{value-type: reference, target-tag: review}}"
+      next: {{type: reference, target-tag: review}}"
         );
         doc.tag_definitions = Config::from_yaml(&config)
             .map_err(io::Error::other)?
@@ -1200,7 +1282,7 @@ tag-definitions:
 
     browser.select_inspector_path(&["review.next"], &load);
     press(&mut browser, Char('p'));
-    browser.select_inspector_path(&["system.property.value-type"], &load);
+    browser.select_inspector_path(&["system.property.type"], &load);
     press(&mut browser, Right);
     let declaration = screen(&browser);
     assert!(declaration.contains("target-tag: review"), "{declaration}");
@@ -1308,16 +1390,16 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
             }
             browser.select_inspector_path(&[key], &load);
             browser.key(Char('p'), 5, false, &load);
-            browser.select_inspector_path(&["system.property.value-type"], &load);
+            browser.select_inspector_path(&["system.property.type"], &load);
             browser.key(Right, 5, false, &load);
             let screen = snapshot(&browser, 110, 50).0.join("\n");
             assert!(
-                screen.contains(&format!("value-type: {}", kind.type_name()))
+                screen.contains(&format!("type: {}", kind.type_name()))
                     && screen.contains("min: -5")
                     && screen.contains("max:"),
                 "{screen}"
             );
-            browser.select_inspector_path(&["system.property.value-type", setting.name], &load);
+            browser.select_inspector_path(&["system.property.type", setting.name], &load);
             let submit = if action == Char('e') {
                 browser.key(action, 5, false, &load);
                 assert!(browser.typing());
@@ -1396,9 +1478,9 @@ fn provider_owned_integer_bound_rows_are_visible_and_read_only() {
     }
     browser.select_inspector_path(&["format.rank"], &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["system.property.value-type"], &load);
+    browser.select_inspector_path(&["system.property.type"], &load);
     browser.key(Right, 5, false, &load);
-    browser.select_inspector_path(&["system.property.value-type", "min"], &load);
+    browser.select_inspector_path(&["system.property.type", "min"], &load);
     browser.key(Char('e'), 5, false, &load);
     assert!(!browser.typing());
     let saved = Cell::new(false);
@@ -1520,9 +1602,9 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
             ),
         ] {
             if field.is_reference_target() {
-                browser.select_inspector_path(&["system.property.value-type"], &load);
+                browser.select_inspector_path(&["system.property.type"], &load);
                 press(&mut browser, Right);
-                browser.select_inspector_path(&["system.property.value-type", row], &load);
+                browser.select_inspector_path(&["system.property.type", row], &load);
             } else {
                 browser.select_inspector_path(&[row], &load);
             }
@@ -1750,7 +1832,7 @@ fn the_builtin_property_name_has_no_rename_writer() {
     browser.enter(&load);
     browser.key(Down, 5, false, &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["system.root.type"], &load);
+    browser.select_inspector_path(&["system.root.base"], &load);
     browser.key(Char('p'), 5, false, &load);
     browser.select_inspector_path(&["system.root.name"], &load);
     browser.key(Char('e'), 5, false, &load);
@@ -1943,7 +2025,7 @@ fn only_the_declaring_tag_can_delete_its_property() {
     for key in [Down, Char('p')] {
         press(&mut browser, key);
     }
-    for key in ["system.root.type", "review.priority"] {
+    for key in ["system.root.base", "review.priority"] {
         browser.select_inspector_path(&[key], &load);
         press(&mut browser, Char('d'));
         assert!(!browser.typing());

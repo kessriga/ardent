@@ -274,7 +274,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     assert!(
         sibling
             .iter()
-            .any(|f| f.0 == "system.argument.value-type" && f.1.value == "NodePath")
+            .any(|f| f.0 == "system.argument.type" && f.1.value == "NodePath")
     );
     assert!(
         sibling
@@ -602,14 +602,14 @@ fn function_document(show_where: bool) -> Document {
         (
             1,
             vec![
-                ("system.root.type", "rust.fn"),
+                ("system.root.base", "rust.fn"),
                 ("system.root.tags", "#layout"),
             ],
         ),
         (
             2,
             vec![
-                ("system.root.type", "rust.where"),
+                ("system.root.base", "rust.where"),
                 ("system.root.tags", "#review"),
                 (
                     "system.root.show-when-empty",
@@ -621,21 +621,21 @@ fn function_document(show_where: bool) -> Document {
         (
             3,
             vec![
-                ("system.root.type", "rust.fn"),
+                ("system.root.base", "rust.fn"),
                 ("system.root.description", "first helper"),
             ],
         ),
         (
             4,
             vec![
-                ("system.root.type", "rust.fn"),
+                ("system.root.base", "rust.fn"),
                 ("system.root.description", "second helper"),
             ],
         ),
         (
             5,
             vec![
-                ("system.root.type", "system.root"),
+                ("system.root.base", "system.root"),
                 ("system.root.tags", "#review"),
                 ("system.root.show-when-empty", "true"),
             ],
@@ -715,7 +715,7 @@ fn indirect_tags_stay_with_the_direct_route_and_tag_folds_match_tag_inspection()
         ]
     );
     for (prefix, id) in [
-        (vec!["system.root.type"], "rust.fn"),
+        (vec!["system.root.base"], "rust.fn"),
         (vec!["system.root.tags", "layout"], "layout"),
     ] {
         if prefix.len() == 2 {
@@ -852,12 +852,12 @@ fn nested_and_section_actions_keep_their_grantors_folds_and_child_selection() {
     page(&mut browser).show_properties();
     assert!(browser.poll_instance_actions());
     let subject = page(&mut browser);
-    unfold(subject, &["system.root.type"]);
+    unfold(subject, &["system.root.base"]);
     unfold(subject, &["system.root.tags"]);
     unfold(subject, &["system.root.tags", "layout"]);
     for (prefix, section, action, grantor) in [
         (
-            vec!["system.root.type"],
+            vec!["system.root.base"],
             "@actions/rust.fn",
             "set-property",
             "system.root",
@@ -972,7 +972,7 @@ fn inspecting_a_hidden_child_retains_its_own_values_and_type_on_refresh() -> io:
             .find(|row| row.declaration.as_deref() == Some(key))
             .map(|row| row.property.value.as_str())
     };
-    assert_eq!(value("system.root.type"), Some("rust.where"));
+    assert_eq!(value("system.root.base"), Some("rust.where"));
     assert_eq!(value("system.root.show-when-empty"), Some("true"));
     Ok(())
 }
@@ -1266,7 +1266,7 @@ fn a_node_named_like_a_view_section_folds_independently_after_a_rename() -> io::
     assert_eq!(
         remaining,
         [
-            vec!["system.root.type".to_owned()],
+            vec!["system.root.base".to_owned()],
             vec!["system.root.tags".to_owned()]
         ]
     );
@@ -1297,12 +1297,12 @@ fn expanding_a_rust_module_type_keeps_all_nested_rows_under_the_open_top_group()
     let mut page = Page::new(doc)?;
     page.tree.navigate(Action::Next);
     page.show_properties();
-    unfold(&mut page, &["system.root.type"]);
-    unfold(&mut page, &["system.root.type", "system.root.type"]);
-    focus(&mut page, &["system.root.type", "system.tag.final"]);
+    unfold(&mut page, &["system.root.base"]);
+    unfold(&mut page, &["system.root.base", "system.root.base"]);
+    focus(&mut page, &["system.root.base", "system.tag.final"]);
     let visible = rows(&page);
     assert!(visible.iter().any(|r| r.path
-        == ["system.root.type", "system.root.type", "system.root.name"]
+        == ["system.root.base", "system.root.base", "system.root.name"]
         && r.property.value == "system.node"));
     assert!(
         visible
@@ -1318,7 +1318,7 @@ fn expanding_a_rust_module_type_keeps_all_nested_rows_under_the_open_top_group()
     page.navigate_property(Action::ToggleGroup);
     assert_eq!(
         page.cursor.as_ref().expect("viewer").folds.selected,
-        ["system.root.type", "system.tag.final"]
+        ["system.root.base", "system.tag.final"]
     );
     assert_eq!(
         rows(&page).iter().map(row_signature).collect::<Vec<_>>(),
@@ -1747,10 +1747,13 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
         .expect("declaration viewer");
     assert_eq!(info.title, "system.action.enabled");
     let metadata = page.fold_rows(PropertyList::Modal, Some(info.source()), &folds);
-    assert!(metadata.iter().any(|r| r.declaration.as_deref()
-        == Some("system.property.value-type")
-        && r.property.name == "value-type"
-        && r.property.value == "Boolean"));
+    assert!(
+        metadata
+            .iter()
+            .any(|r| r.declaration.as_deref() == Some("system.property.type")
+                && r.property.name == "type"
+                && r.property.value == "Boolean")
+    );
     Ok(())
 }
 

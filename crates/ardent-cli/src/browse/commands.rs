@@ -57,7 +57,7 @@ mod tests {
             if name == "rust" {
                 manifest = manifest.replace("namespace: \"rust\"", "namespace: markdown");
             } else {
-                manifest.push_str("language-server:\n  language: markdown\n  executable: markdown-server\n  commands:\n    rename: {prototype: lsp.rename, granted-by: [heading]}\n");
+                manifest.push_str("language-server:\n  language: markdown\n  executable: markdown-server\n  commands:\n    rename: {base: lsp.rename, granted-by: [heading]}\n");
             }
             fs::write(installed.join("plugin.yaml"), manifest)?;
         }
@@ -139,8 +139,7 @@ mod tests {
         let manifest = dir.join("plugins/markdown/plugin.yaml");
         fs::write(
             &manifest,
-            fs::read_to_string(&manifest)?
-                .replace("    rename: {prototype:", "    fn: {prototype:"),
+            fs::read_to_string(&manifest)?.replace("    rename: {base:", "    fn: {base:"),
         )?;
         let result = crate::sync::run_at(&project, crate::sync::Run::Once);
         let problems = match result {

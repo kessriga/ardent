@@ -85,12 +85,14 @@ impl TagDefinitions {
                             setting.map(|v| v.show_when_empty.to_string()),
                         )
                     };
+                let definition = self.property_definition(key)?;
                 return Some(DeclarationEdit {
                     section,
-                    value: self
-                        .property_definition(key)?
+                    value: definition
                         .show_when_empty
-                        .unwrap_or_else(|| self.show_when_empty("system.property"))
+                        .unwrap_or_else(|| {
+                            self.show_when_empty(self.property_base(definition.kind()))
+                        })
                         .to_string(),
                     local,
                 });

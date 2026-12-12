@@ -8,7 +8,7 @@ use ardent_core::{
     structure::Structure,
     tags::{FormatTag, TagDefinitions, TagReference},
 };
-use ardent_format::{FormatPlugin, LanguageServer, ViewPlugin};
+use ardent_format::{FormatPlugin, LanguageServer, ValuePlugins, ViewPlugin};
 
 mod cache;
 
@@ -37,7 +37,10 @@ impl ViewDeclarations {
         self.tags.is_empty()
     }
 
-    pub(crate) fn from_views(views: &[ViewPlugin]) -> Result<Self, String> {
+    pub(crate) fn from_plugins(
+        views: &[ViewPlugin],
+        values: &ValuePlugins,
+    ) -> Result<Self, String> {
         let mut declarations = Self::default();
         for view in views {
             declarations.add(
@@ -46,7 +49,53 @@ impl ViewDeclarations {
                 view.tag_applications(),
             )?;
         }
+        declarations.include_values(values)?;
         Ok(declarations)
+    }
+
+    pub(super) fn include_values(&mut self, values: &ValuePlugins) -> Result<(), String> {
+        for (id, ty) in values.types() {
+            let (package, _) = id
+                .split_once('.')
+                .ok_or_else(|| format!("invalid type {id:?}"))?;
+            self.namespaces.insert(package.to_owned());
+            self.check(&id, package)?;
+            let base = ty
+                .property_base
+                .as_ref()
+                .map(|local| format!("{package}.{local}"));
+            if let Some(base) = &base {
+                if self
+                    .tags
+                    .get(base)
+                    .is_some_and(|tag| tag.value_plugin.as_deref() != Some(package))
+                {
+                    self.check(base, package)?;
+                }
+                self.tags.entry(base.clone()).or_insert_with(|| FormatTag {
+                    type_tag: Some("system.property".into()),
+                    value_plugin: Some(package.to_owned()),
+                    is_node: false,
+                    is_final: false,
+                    ..FormatTag::default()
+                });
+            }
+            let fields = ty
+                .fields
+                .iter()
+                .map(|field| {
+                    if field.required {
+                        field.name.clone()
+                    } else {
+                        format!("{}?", field.name)
+                    }
+                })
+                .collect();
+            let mut tag = FormatTag::value_type(base, fields, &ty.operations);
+            tag.value_plugin = Some(package.to_owned());
+            self.tags.insert(id, tag);
+        }
+        Ok(())
     }
 
     pub(super) fn add(
@@ -73,7 +122,11 @@ impl ViewDeclarations {
     }
 
     fn check(&self, id: &str, package: &str) -> Result<(), String> {
-        if let Some(owner) = self.tags.get(id).and_then(|tag| tag.view_plugin.as_deref()) {
+        if let Some(owner) = self
+            .tags
+            .get(id)
+            .and_then(|tag| tag.view_plugin.as_deref().or(tag.value_plugin.as_deref()))
+        {
             return Err(conflict(id, owner, package));
         }
         Ok(())

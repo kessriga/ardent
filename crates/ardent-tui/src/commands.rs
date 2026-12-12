@@ -124,7 +124,7 @@ mod tests {
                 return tests::editing_document("tomorrow");
             }
             let definitions = ardent_core::config::Config::from_yaml(
-                "schema: 1\ntag-definitions:\n  lsp.rename: {type: system.action}\n  rust.rename: {type: lsp.rename}\n",
+                "schema: 1\ntag-definitions:\n  lsp.rename: {base: system.action}\n  rust.rename: {base: lsp.rename}\n",
             ).map_err(io::Error::other)?.tag_definitions;
             Ok(Document::command_catalog(
                 definitions,

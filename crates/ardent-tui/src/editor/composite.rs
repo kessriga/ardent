@@ -390,7 +390,7 @@ mod tests {
                 browser.key(Char('p'), 5, false, &load);
                 let details = render::snapshot(&browser, 110, 30).0.join("\n");
                 assert!(
-                    details.contains("value-type: Integer")
+                    details.contains("type: Integer")
                         && details.contains("property: review.span")
                         && details.contains("edit-action:"),
                     "{details}"

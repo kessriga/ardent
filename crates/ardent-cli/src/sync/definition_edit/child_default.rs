@@ -163,7 +163,7 @@ tag-definitions:
     #[test]
     fn resetting_a_named_default_saves_a_local_empty_and_preserves_a_restriction() -> io::Result<()>
     {
-        let config = CONFIG.replace("priority: number", "priority: {value-type: number, allowed-values: [3]}, choice: tag, other: reference")
+        let config = CONFIG.replace("priority: number", "priority: {type: number, allowed-values: [3]}, choice: tag, other: reference")
             .replace("system.root.description: \"initial\"", "review.choice: review, review.other: '@[a.md]', system.root.description: \"initial\"");
         let defs = Config::browse_settings(&config)
             .map_err(io::Error::other)?
@@ -198,7 +198,7 @@ tag-definitions:
     fn resetting_a_number_uses_the_representation_of_the_permitted_zero() -> io::Result<()> {
         let config = CONFIG.replace(
             "priority: number",
-            "priority: {value-type: number, allowed-values: [0.0, 3]}",
+            "priority: {type: number, allowed-values: [0.0, 3]}",
         );
         let defs = Config::browse_settings(&config)
             .map_err(io::Error::other)?

@@ -108,7 +108,7 @@ fn update_choices(
             .map_err(io::Error::other)?;
     }
     if let Some(kind) = declared.as_str() {
-        *declared = json!({"value-type": kind});
+        *declared = json!({"type": kind});
     }
     let fields = declared.as_object_mut().ok_or_else(stale)?;
     if let Some(choices) = choices {
@@ -166,7 +166,7 @@ mod tests {
     {
         let config = "schema: 1\ntag-definitions:\n  first: {properties: &p {z: integer, state: string, a: boolean}}\n  second: {properties: *p}\n";
         let updated: MemberDefinition = serde_json::from_value(
-            json!({"value-type": "string", "allowed-values": ["open", "closed"]}),
+            json!({"type": "string", "allowed-values": ["open", "closed"]}),
         )?;
         for owner in ["first", "second"] {
             let saved = edit(
@@ -198,7 +198,7 @@ mod tests {
         let config = r#"schema: 1
 tag-extensions:
   demo.item:
-    properties: {labels: {value-type: list<string>, allowed-values: [old, keep]}}
+    properties: {labels: {type: list<string>, allowed-values: [old, keep]}}
     fields: {demo.item.labels: [old, keep, old]}
 tag-definitions:
   review:
@@ -206,7 +206,7 @@ tag-definitions:
     fields: {review.labels: [old]}
 "#;
         let member = serde_json::from_value(
-            json!({"value-type": "list<string>", "allowed-values": ["new", "keep"]}),
+            json!({"type": "list<string>", "allowed-values": ["new", "keep"]}),
         )?;
         let text = edit(
             config,

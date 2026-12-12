@@ -18,7 +18,7 @@ pub struct TagCatalog {
 #[serde(deny_unknown_fields)]
 pub struct TagDraft {
     pub name: String,
-    #[serde(default = "default_type", rename = "type")]
+    #[serde(default = "default_type", rename = "base")]
     pub type_tag: String,
     #[serde(default)]
     pub fields: BTreeMap<String, String>,
@@ -46,7 +46,7 @@ impl TagDraft {
         }
         if !defs.contains_tag(&self.type_tag) {
             return Err(io::Error::other(format!(
-                "Unknown tag type: {}",
+                "Unknown tag base: {}",
                 self.type_tag
             )));
         }
@@ -55,7 +55,7 @@ impl TagDraft {
             .creation_property_keys(&self.type_tag)
             .map_err(io::Error::other)?
         {
-            if key == "system.root.name" || key == "system.root.type" {
+            if key == "system.root.name" || key == "system.root.base" {
                 continue;
             }
             let Some(def) = defs.property_definition(&key) else {
@@ -142,7 +142,9 @@ mod tests {
 
     #[test]
     fn short_names_can_coexist_with_their_system_tags() -> Result<(), Box<dyn std::error::Error>> {
-        let short = ["root", "node", "tag", "action", "argument", "property"];
+        let short = [
+            "root", "node", "tag", "action", "argument", "property", "type",
+        ];
         let declarations = short.map(|id| format!("  {id}: {{}}")).join("\n");
         let text = format!("schema: 1\ntag-definitions:\n{declarations}");
         let definitions = ConfigScope::Project.parse(&text)?.tag_definitions;

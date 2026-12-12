@@ -19,7 +19,7 @@ const PLAIN_TYPES: &[(&str, ValueType)] = &[
     ("value", ValueType::Value),
     ("color", ValueType::Color),
     ("dyn", ValueType::Dyn),
-    ("valuetype", ValueType::TypeReference),
+    ("type", ValueType::TypeReference),
     ("nodepath", ValueType::NodePath),
     ("property", ValueType::Property),
     ("list<action>", ValueType::ActionList),

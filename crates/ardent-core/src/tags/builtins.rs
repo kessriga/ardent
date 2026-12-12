@@ -1,8 +1,8 @@
 use std::sync::LazyLock;
 
 use super::{
-    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PropertyDefinition, PropertyExpression,
-    ROOT, SOURCE_RANGE, TAG, TagExpressions, ValueType,
+    ACTION, ARGUMENT, MemberDefinition, NODE, PROPERTY, PROPERTY_BASE, PropertyDefinition,
+    PropertyExpression, ROOT, SOURCE_RANGE, TAG, TYPE, TagExpressions, ValueType, type_entities,
 };
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
@@ -22,7 +22,7 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
                 MemberDefinition::Type(ValueType::Boolean),
             ),
             (
-                "system.property.value-type",
+                "system.property.type",
                 MemberDefinition::Type(ValueType::TypeReference),
             ),
             (
@@ -46,17 +46,41 @@ pub(super) fn description(id: &str) -> Option<&'static str> {
         ARGUMENT => "Describes one input to an action.",
         ACTION => "Describes an action on a node.",
         PROPERTY => "Describes a property declaration.",
+        TYPE => "Describes a value type.",
+        id if type_entities::BUILTINS.contains_key(id) => "A built-in value type.",
         _ => return None,
     })
 }
 
 pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, &'static str)] {
     match owner {
+        TYPE => &[
+            (
+                PROPERTY_BASE,
+                "Tag",
+                "The base for properties of this type.",
+            ),
+            (
+                "system.type.composite",
+                "Boolean",
+                "Whether values have named fields.",
+            ),
+            (
+                "system.type.fields",
+                "List<String>",
+                "The fields of a composite value. Optional fields end in ?.",
+            ),
+            (
+                "system.type.functions",
+                "List<String>",
+                "Functions supplied by the value provider.",
+            ),
+        ],
         ROOT => &[
             (
-                "system.root.type",
+                "system.root.base",
                 "Tag",
-                "The tag that defines this entity's type.",
+                "The immediate prototype of this entity.",
             ),
             (
                 "system.root.tags",
@@ -148,8 +172,8 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "Whether this property must have a value on a complete node.",
             ),
             (
-                "system.property.value-type",
-                "ValueType",
+                "system.property.type",
+                "Type",
                 "The type of values this property accepts.",
             ),
             (
@@ -175,8 +199,8 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "Whether this argument must be supplied.",
             ),
             (
-                "system.argument.value-type",
-                "ValueType",
+                "system.argument.type",
+                "Type",
                 "The type of value this argument accepts.",
             ),
             (
@@ -201,6 +225,7 @@ pub(super) fn expressions(owner: &str) -> Option<&'static TagExpressions> {
 
 pub(super) fn default_value(key: &str) -> Option<&'static str> {
     match key {
+        PROPERTY_BASE => Some(PROPERTY),
         "system.tag.final" => Some("false"),
         "system.property.inherit-value" => Some("true"),
         _ => None,
@@ -215,7 +240,7 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
         required: matches!(
             key,
             "system.root.name"
-                | "system.property.value-type"
+                | "system.property.type"
                 | "system.property.required"
                 | "system.property.inline"
                 | "system.property.inherit-value"

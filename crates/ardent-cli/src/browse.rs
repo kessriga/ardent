@@ -589,7 +589,7 @@ mod tests {
                 document.outline.nodes[index].range,
                 document.outline.nodes[index - 1].range
             );
-            assert_eq!(properties[0].name, "type");
+            assert_eq!(properties[0].name, "base");
             assert_eq!(properties[1].name, "tags");
             assert_eq!(properties[2].name, "description");
             assert_eq!(properties[3].name, "show-when-empty");
@@ -636,7 +636,7 @@ mod tests {
         let only_host_properties = |document: &Document| {
             document.properties.values().all(|rows| {
                 rows.iter().map(|row| row.name.as_str()).eq([
-                    "type",
+                    "base",
                     "tags",
                     "description",
                     "show-when-empty",
@@ -697,7 +697,7 @@ tag-definitions:
     color: '#123461'
     children: [slot]
     child-defaults: {slot: {review.priority: 2}}
-  review: {color: '#123462', properties: {priority: {value-type: integer, required: true}}}
+  review: {color: '#123462', properties: {priority: {type: integer, required: true}}}
   optional: {color: '#123463'}
 tag-extensions:
   demo.file: {tags: [{tag: layout, required: true}]}

@@ -25,10 +25,7 @@ fn entries(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
 }
 
 fn reference_kind(declaration: &Value) -> Option<ValueType> {
-    let kind = declaration
-        .get("value-type")
-        .or_else(|| declaration.get("type"))
-        .unwrap_or(declaration);
+    let kind = declaration.get("type").unwrap_or(declaration);
     let kind = DeclaredType::deserialize(kind).ok()?.kind();
     (kind.choice_kind() == ValueType::Reference).then_some(kind)
 }
@@ -348,7 +345,7 @@ tag-definitions:
 tag-extensions:
   review:
     properties:
-      other: {value-type: reference, allowed-values: [*peer]}
+      other: {type: reference, allowed-values: [*peer]}
     child-defaults: {note: {review.other: *peer}}
 "##;
 
@@ -483,18 +480,16 @@ tag-definitions:
   review:
     color: '#334455'
     properties:
-      literal: &base {value-type: string, allowed-values: ['@[old]', '@[keep]']}
-      peer: {<<: *base, value-type: reference, allowed-values: ['@[old]']}
-      merged-peer: {<<: *base, value-type: reference}
+      literal: &base {type: string, allowed-values: ['@[old]', '@[keep]']}
+      peer: {<<: *base, type: reference, allowed-values: ['@[old]']}
+      merged-peer: {<<: *base, type: reference}
 "##;
         let rewritten = rewrite(config, &[("old".into(), "new".into())].into(), &[])?;
         let properties = &read(&rewritten)?["tag-definitions"]["review"]["properties"];
         assert_eq!(properties["literal"]["allowed-values"][0], "@[old]");
         assert_eq!(properties["merged-peer"]["allowed-values"][0], "@[new]");
         assert_eq!(properties["peer"]["allowed-values"][0], "@[new]");
-        assert!(
-            rewritten.contains("&base {value-type: string, allowed-values: ['@[old]', '@[keep]']}")
-        );
+        assert!(rewritten.contains("&base {type: string, allowed-values: ['@[old]', '@[keep]']}"));
         Ok(())
     }
 
@@ -508,7 +503,7 @@ tag-definitions:
     color: '#334455'
     properties: &defs
       zlast: string # first in the viewer
-      reviewer: {value-type: reference, allowed-values: [&peer '@[old]']}
+      reviewer: {type: reference, allowed-values: [&peer '@[old]']}
       afirst: string
   copy:
     color: '#667788'
@@ -546,8 +541,8 @@ tag-definitions:
   review:
     color: '#334455'
     properties:
-      reviewer: &base {value-type: reference, allowed-values: ['@[old]']}
-      literal: {<<: *base, value-type: string}
+      reviewer: &base {type: reference, allowed-values: ['@[old]']}
+      literal: {<<: *base, type: string}
 "##;
         let rewritten = rewrite(config, &[("old".into(), "new".into())].into(), &[])?;
         let properties = &read(&rewritten)?["tag-definitions"]["review"]["properties"];

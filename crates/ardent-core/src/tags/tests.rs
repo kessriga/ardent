@@ -11,7 +11,7 @@ fn tag_and_node_local_range_choices_compare_endpoints() -> Result<(), Box<dyn Er
     let source = "schema: 1
 tag-definitions:
   region:
-    properties: {span: {value-type: range, allowed-values: [+012..027]}}
+    properties: {span: {type: range, allowed-values: [+012..027]}}
     fields: {region.span: 12..27}";
     let mut defs = Config::from_yaml(source)?.tag_definitions;
     defs.set_tag_field("region", "region.span", "12..27")?;
@@ -31,7 +31,7 @@ tag-definitions:
         "schema: 1
 entries:
   - anchor: {path: x, fingerprint: '0000000000000000', status: confirmed}
-    properties: {span: {value-type: range, allowed-values: [12..27]}}
+    properties: {span: {type: range, allowed-values: [12..27]}}
     fields: {'@self.span': +012..027}",
     )?;
     let mut reopened = ViewFile::from_yaml(&yaml::to_string(&view)?)?;
@@ -103,17 +103,17 @@ fn chosen_types_resolve_required_fields_without_changing_node_identity()
     let text = "schema: 1
 formats: {rust: {}}
 tag-definitions:
-  issue: {properties: {severity: {value-type: integer, required: true}}}
-  bug: {type: issue, fields: {issue.severity: 3}}
-  field: {type: rust.field, fields: {rust.field.declared-type: usize}}
-  derived-field: {type: field}
-  flag: {type: system.property, fields: {system.property.value-type: Boolean, system.property.inline: true}}
-  plain: {type: system.root}
+  issue: {properties: {severity: {type: integer, required: true}}}
+  bug: {base: issue, fields: {issue.severity: 3}}
+  field: {base: rust.field, fields: {rust.field.declared-type: usize}}
+  derived-field: {base: field}
+  flag: {base: system.property, fields: {system.property.type: Boolean, system.property.inline: true}}
+  plain: {base: system.root}
 ";
     let format = FormatTag {
         properties: [(
             "declared-type".into(),
-            serde_saphyr::from_str("{value-type: string, required: true}")?,
+            serde_saphyr::from_str("{type: string, required: true}")?,
         )]
         .into_iter()
         .collect(),
@@ -135,7 +135,7 @@ tag-definitions:
         Some("usize")
     );
     assert_eq!(
-        defs.tag_field_kind("flag", "system.property.value-type"),
+        defs.tag_field_kind("flag", "system.property.type"),
         Some(ValueType::TypeReference)
     );
     assert_eq!(
@@ -154,20 +154,20 @@ tag-definitions:
         .is_err()
     );
     for bad in [
-        text.replace("type: issue", "type: unknown"),
+        text.replace("base: issue", "base: unknown"),
         text.replace("issue: {properties:", "issue: {tags: [bug], properties:"),
         text.replace("system.property.inline: true", "system.property.inline: 5"),
         text.replace(
-            "type: system.property, fields:",
-            "type: system.property, owned-empty: [system.property.required], fields:",
+            "base: system.property, fields:",
+            "base: system.property, owned-empty: [system.property.required], fields:",
         ),
     ] {
         assert!(Config::from_yaml(&bad).is_err());
     }
     let bad = text.replace("declared-type: usize", "declared-type: 5");
     let mixed = text.replace(
-        "type: system.property, fields:",
-        "type: system.property, tags: [rust.field], fields:",
+        "base: system.property, fields:",
+        "base: system.property, tags: [rust.field], fields:",
     );
     let mut mixed_defs = Config::from_yaml(&mixed)?.tag_definitions;
     mixed_defs.resolve_formats(
@@ -188,7 +188,7 @@ tag-definitions:
 
 #[test]
 fn declarations_and_values_have_independent_inheritance() -> Result<(), Box<dyn Error>> {
-    let source = "schema: 1\ntag-definitions: {review: {color: '#abcdef', properties: {a: string, b: {value-type: string, inherit-value: false}}}}";
+    let source = "schema: 1\ntag-definitions: {review: {color: '#abcdef', properties: {a: string, b: {type: string, inherit-value: false}}}}";
     let mut defs = Config::from_yaml(source)?.tag_definitions;
     defs.extend_format_metadata([("rust.fn".into(), FormatTag::default())].into());
     for (key, inherit) in [
@@ -242,7 +242,7 @@ tag-definitions:
     color: '#999999'
     properties:
       priority: integer
-      note: {value-type: string, inherit-value: false}
+      note: {type: string, inherit-value: false}
     fields: {review.priority: 1, review.note: private}
   urgent:
     color: '#aa0000'
@@ -431,7 +431,7 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
         "system.root.name",
         "system.root.description",
         "system.argument.required",
-        "system.argument.value-type",
+        "system.argument.type",
         "system.argument.allowed-values",
     ] {
         assert!(argument.properties.iter().any(|p| p == key));
@@ -960,7 +960,7 @@ fn custom_tags_share_declarations_from_referenced_format_tags() -> Result<(), Bo
     assert!(defs.is_format_member("markdown.checkbox", "markdown.item.done"));
     assert!(!defs.is_format_member("markdown.heading", "markdown.item.done"));
     assert!(!defs.is_format_member("markdown.checkbox", "issue.priority"));
-    assert!(defs.is_format_member("markdown.heading", "system.root.type"));
+    assert!(defs.is_format_member("markdown.heading", "system.root.base"));
     assert!(defs.is_format_member("markdown.heading", "system.root.tags"));
     Ok(())
 }
@@ -973,7 +973,7 @@ fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<d
         CONFIG.replace("  issue:", "  issue:\n    tags: [unknown.checkbox]"),
         CONFIG.replace("  issue:", "  issue:\n    tags: [markdown.invalid.path]"),
         CONFIG.replace("#888888", "gray"),
-        with_issue_priority("{value-type: integer, visble: true}"),
+        with_issue_priority("{type: integer, visble: true}"),
         CONFIG.replace("  urgent:", "  system.root:"),
         CONFIG.replace("  urgent:", "  system.node:"),
         CONFIG.replace("  urgent:", "  system.tag:"),
@@ -992,7 +992,7 @@ fn invalid_declarations_and_wrong_value_types_are_rejected() -> Result<(), Box<d
     fields.insert("issue.priority".into(), FieldValue::Flag(true));
     assert!(defs.assignment(&fields).is_err());
     fields.shift_remove("issue.priority");
-    fields.insert("type".into(), FieldValue::Text("arbitrary".into()));
+    fields.insert("base".into(), FieldValue::Text("arbitrary".into()));
     assert!(defs.assignment(&fields).is_err());
     Ok(())
 }
@@ -1033,13 +1033,13 @@ fn repeated_tags_preserve_assignment_order_and_a_single_label() -> Result<(), Bo
         "team.issue.priority",
         "other.issue.priority",
         "review.priority",
-        "system.root.type",
+        "system.root.base",
     ]
     .map(str::to_owned);
     let labels = distinct_labels(&keys);
     assert_eq!(labels["team.issue.priority"], "team.issue.priority");
     assert_eq!(labels["review.priority"], "review.priority");
-    assert_eq!(labels["system.root.type"], "type");
+    assert_eq!(labels["system.root.base"], "base");
     Ok(())
 }
 
@@ -1076,10 +1076,10 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         })
     );
     for (key, kind) in [
-        ("system.root.type", "Tag"),
+        ("system.root.base", "Tag"),
         ("system.root.tags", "List<Tag>"),
         ("system.root.description", "String"),
-        ("system.property.value-type", "ValueType"),
+        ("system.property.type", "Type"),
         ("system.property.inline", "Boolean"),
         ("system.tag.color", "Color"),
     ] {
@@ -1106,9 +1106,9 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
     assert!(defs.assignment(&Fields::new())?.properties.is_empty());
     for key in [
         "system.tag.color",
-        "system.root.type",
+        "system.root.base",
         "system.property.inline",
-        "system.property.value-type",
+        "system.property.type",
     ] {
         fields.insert(key.into(), FieldValue::Text("forged".into()));
         assert!(defs.assignment(&fields).is_err());
@@ -1180,7 +1180,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
     let mut fields = ViewFile::from_yaml(ENTRY)?.entries.remove(0).fields;
     fields.insert("system.property.inline".into(), FieldValue::Flag(true));
     fields.insert(
-        "system.property.value-type".into(),
+        "system.property.type".into(),
         FieldValue::Text("Integer".into()),
     );
     let node = defs.assignment(&fields)?;
@@ -1191,7 +1191,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
             "system.root.show-when-empty",
             "system.tag.final",
             "system.property.required",
-            "system.property.value-type",
+            "system.property.type",
             "system.property.inline",
             "system.property.inherit-value",
             "issue.priority",
@@ -1204,11 +1204,11 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
         FieldValue::Flag(false)
     );
     assert_eq!(
-        defs.parse_edit(&fields, "system.property.value-type", "Boolean")?,
+        defs.parse_edit(&fields, "system.property.type", "Boolean")?,
         FieldValue::Text("Boolean".into())
     );
     assert!(
-        defs.parse_edit(&fields, "system.property.value-type", "unknown")
+        defs.parse_edit(&fields, "system.property.type", "unknown")
             .is_err()
     );
     fields.insert("system.property.inline".into(), FieldValue::Integer(1));
@@ -1486,7 +1486,7 @@ tag-definitions:
   issue: {color: "#aaaaaa", properties: {priority: integer, title: string}}
   review: {tags: [issue], color: "#123456"}
 tag-extensions:
-  review: {properties: {priority: {value-type: string, inline: true, description: "Review stage"}}}
+  review: {properties: {priority: {type: string, inline: true, description: "Review stage"}}}
 "##;
     let mut defs = Config::from_yaml(source)?.tag_definitions;
     assert_eq!(
@@ -1512,7 +1512,7 @@ tag-extensions:
     let before = defs.clone();
     assert!(defs.set_project_property_inline("issue.priority", false));
     assert_eq!(defs, before);
-    for key in ["system.root.type", "system.property.inline", "review.title"] {
+    for key in ["system.root.base", "system.property.inline", "review.title"] {
         assert!(defs.project_property_source(key).is_none());
         assert!(!defs.set_project_property_inline(key, true));
     }
@@ -1521,7 +1521,7 @@ tag-extensions:
     let expected = source
         .replace(
             "priority: integer",
-            "priority: {value-type: integer, inline: true}",
+            "priority: {type: integer, inline: true}",
         )
         .replace("string, inline: true", "string, inline: false");
     assert_eq!(defs, Config::from_yaml(&expected)?.tag_definitions);
@@ -1627,7 +1627,7 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
     assert_eq!(
         root.properties,
         [
-            "system.root.type",
+            "system.root.base",
             "system.root.tags",
             "system.root.description",
             "system.root.show-when-empty",
@@ -1724,7 +1724,7 @@ tag-definitions:
   issue: {color: "#654321", properties: {priority: integer}}
   review: {tags: [issue], color: "#123456"}
 tag-extensions:
-  review: {properties: {priority: {value-type: string, inline: true}}}
+  review: {properties: {priority: {type: string, inline: true}}}
 "##;
     let mut defs = Config::from_yaml(yaml)?.tag_definitions;
     for (key, field, section) in [
@@ -1807,7 +1807,7 @@ fn a_shortened_property_label_uses_the_color_of_its_declaring_tag() -> Result<()
 }
 
 #[test]
-fn the_legacy_base_key_is_rejected_with_or_without_tags() {
+fn the_legacy_base_list_is_rejected_with_or_without_tags() {
     for declaration in [
         "{color: '#aaaaaa', base: [system.tag]}",
         "{color: '#aaaaaa', tags: [], base: [system.tag]}",
@@ -1815,7 +1815,7 @@ fn the_legacy_base_key_is_rejected_with_or_without_tags() {
         let project = format!("schema: 1\ntag-definitions:\n  review: {declaration}");
         let error = Config::from_yaml(&project).expect_err("legacy key");
         assert!(
-            error.to_string().contains("unknown field `base`"),
+            error.to_string().contains("expected string scalar"),
             "{error}"
         );
     }
@@ -1881,7 +1881,7 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
 #[test]
 fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<dyn Error>> {
     let definitions = Config::from_yaml(
-        "schema: 1\ntag-definitions:\n  review:\n    color: '#abcdef'\n    properties:\n      tag: {value-type: tag, allowed-values: []}",
+        "schema: 1\ntag-definitions:\n  review:\n    color: '#abcdef'\n    properties:\n      tag: {type: tag, allowed-values: []}",
     )?
     .tag_definitions;
     assert!(definitions.needs_tag_catalog());
@@ -1956,7 +1956,7 @@ fn property_and_argument_rules_distinguish_types_and_empty_choices() {
 #[test]
 fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
 -> Result<(), Box<dyn std::error::Error>> {
-    let source = "schema: 1\ntag-definitions:\n  review:\n    properties:\n      score: {value-type: {integer: {min: 1, max: 5}}}\n      scores: {value-type: {list: {integer: {min: 1, max: 5}}}}\n    fields: {review.score: 1, review.scores: [5, 1, 5]}\n";
+    let source = "schema: 1\ntag-definitions:\n  review:\n    properties:\n      score: {type: {integer: {min: 1, max: 5}}}\n      scores: {type: {list: {integer: {min: 1, max: 5}}}}\n    fields: {review.score: 1, review.scores: [5, 1, 5]}\n";
     let config = Config::from_yaml(source)?;
     let defs = &config.tag_definitions;
     let scalar = defs
@@ -1973,7 +1973,7 @@ fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
     let wire = serde_json::to_value(MemberDefinition::Type(kind))?;
     assert_eq!(
         wire,
-        serde_json::json!({"value-type": {"integer": {"min": 1, "max": 5}}})
+        serde_json::json!({"type": {"integer": {"min": 1, "max": 5}}})
     );
     let restored: MemberDefinition = serde_json::from_value(wire)?;
     assert_eq!(restored.property_definition(), scalar);
@@ -1981,7 +1981,7 @@ fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
     assert!(Config::from_yaml(&source.replace("[5, 1, 5]", "[5, 6, 5]")).is_err());
     assert!(
         Config::from_yaml(&source.replace(
-            "{value-type: {integer: {min: 1, max: 5}}}",
+            "{type: {integer: {min: 1, max: 5}}}",
             "{integer: {min: 1, max: 5}}"
         ))
         .is_err()

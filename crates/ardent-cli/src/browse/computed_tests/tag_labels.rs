@@ -152,10 +152,10 @@ tag-definitions:
         .replace(
             "  alternate:",
             r#"    properties:
-      score: {value-type: {integer: {min: 1, max: 5}}}
+      score: {type: {integer: {min: 1, max: 5}}}
       flag: boolean
       shade: color
-      size: {value-type: string, allowed-values: [small]}
+      size: {type: string, allowed-values: [small]}
       tags-output: list<string>
       downstream: string
     computed:

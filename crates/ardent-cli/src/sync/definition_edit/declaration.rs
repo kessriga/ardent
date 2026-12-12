@@ -148,11 +148,7 @@ fn set_value_type(
     kind: DeclaredType,
 ) -> io::Result<()> {
     let fields = original.as_mapping().ok_or_else(stale)?;
-    let key = if fields.contains_key("type") {
-        "type"
-    } else {
-        "value-type"
-    };
+    let key = "type";
     let encoded = serde_json::to_string(&kind)?;
     let value = YamlValue::parse_raw(&encoded).map_err(io::Error::other)?;
     edit_type_value(doc, mapping, key, fields.get(key), Some(&value))
@@ -229,9 +225,9 @@ pub(super) fn property_mapping(
         config_edit::detach_aliases(doc, &members, name, || Ok(declaration.clone()))
             .map_err(io::Error::other)?;
         let detailed = Mapping::new_flow();
-        detailed.set("value-type", &declaration);
+        detailed.set("type", &declaration);
         members.set(name, detailed);
-        // Only value-type existed; the other fields have no aliases to detach.
+        // Only type existed; the other fields have no aliases to detach.
         return Ok((
             members.get_mapping(name).ok_or_else(stale)?,
             YamlValue::mapping(),

@@ -57,7 +57,7 @@ pub struct Node {
         skip_serializing_if = "Option::is_none"
     )]
     pub named_sibling: Option<bool>,
-    #[serde(rename = "type")]
+    #[serde(rename = "base")]
     pub type_tag: String,
     #[serde(with = "crate::yaml::range")]
     pub range: Range<usize>,

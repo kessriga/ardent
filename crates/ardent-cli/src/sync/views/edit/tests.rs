@@ -68,7 +68,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
     layout::write_atomic(&dir, TAG_PATH, invalid.as_bytes())?;
     let report = sync::run_at(&session, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let diagnostic = "markdown.checkbox.checked is supplied by the node's type #markdown.checkbox";
+    let diagnostic = "markdown.checkbox.checked is supplied by the node's base #markdown.checkbox";
     assert!(
         report.errors.iter().any(|e| e.contains(diagnostic)),
         "{:?}",
@@ -125,7 +125,7 @@ fn required_reference_list_repair_checks_the_whole_draft_before_writing()
     let session = sync::Project::new(root);
     fs::write(
         dir.join("config.yaml"),
-        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {links: {value-type: list<reference>, required: true, target-tag: markdown.file}}\n",
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {links: {type: list<reference>, required: true, target-tag: markdown.file}}\n",
     )?;
     let mut view = ViewFile::from_yaml(TAGS)?;
     let entry = &mut view.entries[0];
@@ -181,8 +181,8 @@ fn clearing_a_required_string_preserves_the_authored_value() -> Result<(), Box<d
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
     let config = CONFIG.replace(
-        "reviewer: {value-type: string, inline: true}",
-        "reviewer: {value-type: string, required: true, allowed-values: ['', Ada]}",
+        "reviewer: {type: string, inline: true}",
+        "reviewer: {type: string, required: true, allowed-values: ['', Ada]}",
     );
     fs::write(dir.join("config.yaml"), config)?;
     let mut view = ViewFile::from_yaml(TAGS)?;
@@ -345,7 +345,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     assert!(save_edit(&session, &refreshed, "wrong", &|| true).is_err());
     fs::write(
         dir.join("config.yaml"),
-        CONFIG.replacen("value-type: integer", "value-type: string", 1),
+        CONFIG.replacen("type: integer", "type: string", 1),
     )?;
     let retyped = saved.replace("issue.priority: 4", "issue.priority: \"4\"");
     fs::write(dir.join(TAG_PATH), &retyped)?;

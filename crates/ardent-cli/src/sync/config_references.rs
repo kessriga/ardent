@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn legacy_option_only_follows_an_agreed_view_fingerprint() -> io::Result<()> {
-        let config = "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {next: {value-type: reference, allowed-values: ['@[old.rs]']}}\n";
+        let config = "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {next: {type: reference, allowed-values: ['@[old.rs]']}}\n";
         let outline = Outline::build("rust", "new.rs", b"fn unique() {}", &[]);
         let index = AnchorIndex::new([("new.rs", &outline)]);
         let mut saved = index

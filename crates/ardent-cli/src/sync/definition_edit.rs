@@ -314,7 +314,16 @@ fn edit_with(
     }
     let rendered = file.to_string();
     let mut candidate = parse(&rendered).map_err(io::Error::other)?;
-    candidate.tag_definitions.use_format_metadata(resolved);
+    if matches!(target.kind.writer(), EditKind::TagField { .. })
+        && target.field == "system.property.type"
+    {
+        candidate
+            .tag_definitions
+            .resolve_with_metadata(resolved)
+            .map_err(io::Error::other)?;
+    } else {
+        candidate.tag_definitions.use_format_metadata(resolved);
+    }
     if candidate != expected {
         return Err(io::Error::other(
             "Editing this YAML definition would change other settings.",

@@ -64,11 +64,11 @@ fn document(review: Rgb) -> Document {
     doc.tags
         .insert(0, vec!["urgent".into(), "review".into(), "issue".into()]);
     for (node, key, value) in [
-        (0, "system.root.type", "system.root"),
+        (0, "system.root.base", "system.root"),
         (0, "system.root.tags", "#urgent #review #issue"),
         (0, "system.root.description", "#review"),
         (0, "issue.priority", "7"),
-        (1, "system.root.type", "system.root"),
+        (1, "system.root.base", "system.root"),
     ] {
         let properties = Arc::make_mut(&mut doc.properties).entry(node).or_default();
         doc.declarations
@@ -203,7 +203,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     let screen = |browser: &Browser| {
         let frame = crate::render::snapshot(browser, 104, 35).0.join("\n");
         assert!(
-            frame.contains("type: #system.root") && frame.contains("description: #review"),
+            frame.contains("base: #system.root") && frame.contains("description: #review"),
             "{frame}"
         );
         frame
@@ -214,7 +214,7 @@ fn group_keys_keep_the_first_group_visible_and_restore_mixed_groups_together() {
     let declaration = crate::render::snapshot(&browser, 104, 35).0.join("\n");
     assert!(
         declaration.contains("⁘system.tag.children properties")
-            && declaration.contains("value-type: List<Node>"),
+            && declaration.contains("type: List<Node>"),
         "{declaration}"
     );
     press(&mut browser, crossterm::event::KeyCode::Esc);

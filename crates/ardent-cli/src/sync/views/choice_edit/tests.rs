@@ -22,13 +22,13 @@ formats: {markdown: {}}
 tag-definitions:
   review:
     color: '#123456'
-    properties: {state: {value-type: string, allowed-values: [open, done, archived]}}
+    properties: {state: {type: string, allowed-values: [open, done, archived]}}
     fields: {review.state: done}
     children: [note]
     child-defaults: {note: {review.state: archived}}
   audit:
     color: '#abcdef'
-    properties: {state: {value-type: string, allowed-values: [open, done, archived]}}
+    properties: {state: {type: string, allowed-values: [open, done, archived]}}
     fields: {audit.state: done}
 "##;
 const REVIEW: &str = "review.state";
@@ -391,7 +391,7 @@ fn adding_a_choice_rechecks_unchanged_reference_targets() -> TestResult {
     let fixture = Fixture::open()?;
     let config = CONFIG.replacen(
         "    properties: {state:",
-        "    properties: {links: {value-type: list<reference>, target-tag: review, allowed-values: ['@[other.md#list.1/item.2]']}, state:",
+        "    properties: {links: {type: list<reference>, target-tag: review, allowed-values: ['@[other.md#list.1/item.2]']}, state:",
         1,
     );
     fs::write(fixture.dir.join(config::FILE_NAME), config)?;
@@ -439,7 +439,7 @@ fn adding_a_choice_rechecks_unchanged_reference_targets() -> TestResult {
 fn replacing_a_repeated_list_item_preserves_order_and_literal_text() -> TestResult {
     let fixture = Fixture::open()?;
     let config = CONFIG
-        .replacen("value-type: string", "value-type: list<string>", 1)
+        .replacen("type: string", "type: list<string>", 1)
         .replace("review.state: done", "review.state: [done, open, done]")
         .replace("review.state: archived", "review.state: [archived]");
     fs::write(fixture.dir.join(config::FILE_NAME), config)?;

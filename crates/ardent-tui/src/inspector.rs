@@ -555,7 +555,7 @@ mod tests {
         press(&mut browser, Char('p'));
         for (row, declaration) in [
             ("property", SOURCE_RANGE),
-            ("system.property.value-type", "system.property.value-type"),
+            ("system.property.type", "system.property.type"),
         ] {
             browser.select_inspector_path(&[row], &load);
             press(&mut browser, Char('p'));
@@ -601,7 +601,7 @@ mod tests {
                 .get_mut(&1)
                 .expect("node properties");
             rows[0] = Property {
-                name: "type".into(),
+                name: "base".into(),
                 value: "rust.fn".into(),
                 inline: false,
             };
@@ -610,7 +610,7 @@ mod tests {
                 value: "#urgent #review".into(),
                 inline: false,
             };
-            doc.declarations.insert((1, 0), "system.root.type".into());
+            doc.declarations.insert((1, 0), "system.root.base".into());
             doc.declarations.insert((1, 1), "system.root.tags".into());
             if !removed.get() {
                 doc.tags.insert(1, vec!["urgent".into(), "review".into()]);
@@ -639,7 +639,7 @@ mod tests {
         let definition = screen(&browser);
         for text in [
             "#rust.fn properties",
-            "type: #system.node",
+            "base: #system.node",
             "tags: [#rust.vis-item",
             "final: true",
             "children: [generic-params, params, where, body]",
@@ -650,19 +650,19 @@ mod tests {
         press(&mut browser, Char('g'));
         let node = screen(&browser);
         assert!(
-            node.contains("#system.node properties") && node.contains("type: #system.tag"),
+            node.contains("#system.node properties") && node.contains("base: #system.tag"),
             "{node}"
         );
         press(&mut browser, Char('g'));
         let tag = screen(&browser);
         assert!(
-            tag.contains("#system.tag properties") && tag.contains("type: #system.root"),
+            tag.contains("#system.tag properties") && tag.contains("base: #system.root"),
             "{tag}"
         );
         press(&mut browser, Char('g'));
         let root = screen(&browser);
         assert!(root.contains("#system.root properties"), "{root}");
-        assert!(root.contains("> ⚬ type: "), "{root}");
+        assert!(root.contains("> ⚬ base: "), "{root}");
         assert!(!root.contains("┄ # ┄"), "{root}");
         press(&mut browser, Char('g'));
         assert!(screen(&browser).contains("#system.property properties"));
@@ -674,13 +674,13 @@ mod tests {
         assert_eq!(screen(&browser), node);
         press(&mut browser, Esc);
         press(&mut browser, Char('p'));
-        assert!(screen(&browser).contains("┌─⁘system.root.type properties─"));
+        assert!(screen(&browser).contains("┌─⁘system.root.base properties─"));
         press(&mut browser, Esc);
         assert_eq!(screen(&browser), definition);
         press(&mut browser, Esc);
         assert_eq!(screen(&browser), values);
         press(&mut browser, Char('p'));
-        assert!(screen(&browser).contains("┌─⁘system.root.type properties─"));
+        assert!(screen(&browser).contains("┌─⁘system.root.base properties─"));
         press(&mut browser, Esc);
         for key in [Left, Down, Right, Right, Down] {
             press(&mut browser, key);
@@ -729,7 +729,7 @@ mod tests {
         press(&mut browser, Char('p'));
         assert!(screen(&browser).contains("⁘review.properties properties"));
         press(&mut browser, Esc);
-        browser.select_inspector_path(&["system.root.type"], &load);
+        browser.select_inspector_path(&["system.root.base"], &load);
 
         press(&mut browser, Char('e'));
         assert!(!browser.typing());
@@ -765,12 +765,12 @@ mod tests {
             Arc::make_mut(&mut doc.properties).insert(
                 1,
                 vec![Property {
-                    name: "type".into(),
+                    name: "base".into(),
                     value: "rust.fn".into(),
                     inline: false,
                 }],
             );
-            doc.declarations.insert((1, 0), "system.root.type".into());
+            doc.declarations.insert((1, 0), "system.root.base".into());
             Ok(doc)
         };
         let mut browser = Browser::new(files(None));
@@ -781,7 +781,7 @@ mod tests {
         let screen = |browser: &Browser| snapshot(browser, 75, 22).0.join("\n");
         let open = screen(&browser);
         assert!(
-            open.contains("> ▾ type: #rust.fn") && open.contains("type: #system.node"),
+            open.contains("> ▾ base: #rust.fn") && open.contains("base: #system.node"),
             "{open}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -790,7 +790,7 @@ mod tests {
         browser.refresh(files(None), &load);
         let missing = screen(&browser);
         assert!(
-            missing.contains("> ⚬ type: #rust.fn") && !missing.contains("#rust.fn properties"),
+            missing.contains("> ⚬ base: #rust.fn") && !missing.contains("#rust.fn properties"),
             "{missing}"
         );
         browser.key(Char('t'), 5, false, &load);
@@ -808,7 +808,7 @@ mod tests {
         use std::sync::Arc;
 
         for expected in [
-            vec!["system.root.type", "system.root.description"],
+            vec!["system.root.base", "system.root.description"],
             vec!["system.root.description"],
         ] {
             let reordered = Cell::new(false);
@@ -828,7 +828,7 @@ mod tests {
                     .get_mut(&1)
                     .expect("properties");
                 rows[0] = Property {
-                    name: "type".into(),
+                    name: "base".into(),
                     value: "markdown.paragraph".into(),
                     inline: false,
                 };
@@ -837,7 +837,7 @@ mod tests {
                 }
                 let index = rows.len() - 1;
                 rows[index].name = "description".into();
-                doc.declarations.insert((1, 0), "system.root.type".into());
+                doc.declarations.insert((1, 0), "system.root.base".into());
                 doc.declarations
                     .insert((1, index), "system.root.description".into());
                 let mut edit = doc.edits.remove(&(1, 2)).expect("stored edit");
@@ -972,10 +972,10 @@ mod tests {
             let mut below = inspected.as_str();
             for text in [
                 "task.deadline",
-                "type: #system.property",
+                "base: #system.property",
                 "When the task is due.",
                 "final: false",
-                "value-type: String",
+                "type: String",
                 "inline: true",
             ] {
                 below = below
@@ -983,12 +983,12 @@ mod tests {
                     .expect("metadata in inheritance order")
                     .1;
             }
-            browser.select_inspector_path(&["system.property.value-type"], &load);
+            browser.select_inspector_path(&["system.property.type"], &load);
             press(&mut browser, Char('v'));
             let nested = snapshot(&browser, 70, 18).0.join("\n");
-            assert!(nested.contains("┌─⁘system.property.value-type properties─"));
+            assert!(nested.contains("┌─⁘system.property.type properties─"));
             assert!(!nested.contains('›'));
-            browser.select_inspector_path(&["system.property.value-type"], &load);
+            browser.select_inspector_path(&["system.property.type"], &load);
             press(&mut browser, Char('v'));
             press(&mut browser, Char('e'));
             press(&mut browser, BackTab);
@@ -999,7 +999,7 @@ mod tests {
                 snapshot(&browser, 70, 18)
                     .0
                     .join("\n")
-                    .contains("> ⚬ value-type: String")
+                    .contains("> ⚬ type: String")
             );
             press(&mut browser, Esc);
             assert_eq!(snapshot(&browser, 70, 18).0, before);
@@ -1022,7 +1022,7 @@ mod tests {
         }
         let screen = snapshot(&browser, 100, 40).0.join("\n");
         assert!(screen.contains("system.root.tags properties"), "{screen}");
-        assert!(screen.contains("value-type: List<Tag>"), "{screen}");
+        assert!(screen.contains("type: List<Tag>"), "{screen}");
         assert!(screen.contains("allowed-values: []"), "{screen}");
     }
 

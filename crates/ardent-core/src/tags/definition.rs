@@ -156,7 +156,7 @@ pub enum MemberDefinition {
     },
 }
 
-// A bare member declaration is a type name. Configured types belong under `value-type`.
+// A bare member declaration is a type name. Configured types belong under `type`.
 mod member_shorthand {
     use serde::de::IntoDeserializer;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -172,7 +172,7 @@ mod member_shorthand {
         if *kind == kind.unconfigured() {
             kind.serialize(out)
         } else {
-            std::collections::BTreeMap::from([("value-type", kind)]).serialize(out)
+            std::collections::BTreeMap::from([("type", kind)]).serialize(out)
         }
     }
 }

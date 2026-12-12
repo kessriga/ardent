@@ -142,25 +142,25 @@ nodes:
   - path: src/engine.rs
     label: src/engine.rs
     kind: file
-    type: rust.file
+    base: rust.file
     range: 0..188
     fingerprint: 174add0298423e83
   - path: src/engine.rs#impl Engine
     label: impl Engine
     kind: impl
-    type: rust.impl
+    base: rust.impl
     range: 47..187
     fingerprint: e756306dadb3fb00
   - path: src/engine.rs#impl Engine/fn run
     label: fn run
     kind: fn
-    type: rust.fn
+    base: rust.fn
     range: 65..124
     fingerprint: a33b27c3382d2785
   - path: src/engine.rs#impl Engine/fn reset
     label: fn reset
     kind: fn
-    type: rust.fn
+    base: rust.fn
     range: 130..185
     fingerprint: 0c3892e426b726a6
 ";

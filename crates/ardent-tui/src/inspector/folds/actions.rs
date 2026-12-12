@@ -384,9 +384,9 @@ fn argument(
         Some("system.argument.required"),
     ));
     let mut value_type = scalar(
-        "value-type",
+        "type",
         arg.value_type.type_name(),
-        Some("system.argument.value-type"),
+        Some("system.argument.type"),
     );
     value_type.3 = super::type_contents(&arg.value_type.into(), None);
     fields.push(value_type);
@@ -495,8 +495,7 @@ mod tests {
             assert!(
                 details
                     .iter()
-                    .any(|f| f.2.as_deref() == Some("system.argument.value-type")
-                        && f.1.value == kind)
+                    .any(|f| f.2.as_deref() == Some("system.argument.type") && f.1.value == kind)
             );
         }
         Ok(())

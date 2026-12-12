@@ -157,9 +157,7 @@ impl Manifest {
     }
 
     fn declaration_namespaces(&self) -> Vec<String> {
-        if matches!(self, Self::Value { .. })
-            || matches!(self, Self::View { tags, .. } if tags.is_empty())
-        {
+        if matches!(self, Self::View { tags, .. } if tags.is_empty()) {
             return Vec::new();
         }
         let mut namespaces = vec![self.namespace().to_owned()];
@@ -1373,7 +1371,7 @@ mod tests {
         let path = dir.join("plugin.yaml");
         let base =
             "schema: 1\nkind: view\nname: company-tasks\nversion: '1'\ncomponent: view.wasm\n";
-        let tags = "tags: {task: {applies-to: [demo.checkbox], properties: {deadline: {value-type: string, inline: true}}}}\n";
+        let tags = "tags: {task: {applies-to: [demo.checkbox], properties: {deadline: {type: string, inline: true}}}}\n";
         let packages = InstalledPackages::for_sync(project.path(), Some(user.path()), None)?;
         fs::write(&path, format!("{base}{tags}"))?;
         assert_eq!(

@@ -164,7 +164,7 @@ language-servers:
 To use another compatible server, set `language-servers.rust.executable` to its absolute path in User Settings. Omit
 `enabled` or set it to `true` to use that server. Removing the whole `rust` entry restores the `rust-analyzer` default.
 
-Press `C` in the explorer or outline, expand `rust`, select `@rust.rename` and press `p` to inspect its type,
+Press `C` in the explorer or outline, expand `rust`, select `@rust.rename` and press `p` to inspect its base,
 `@lsp.rename`. Expand `arguments` to inspect the required `new-name` string. The Commands outline works offline. Esc
 closes the inspector, and Esc in Commands returns to your previous selection.
 
@@ -294,8 +294,8 @@ tag-extensions:
     show-when-empty: true
 ```
 
-Press `p` to inspect the node's immutable `type`. For example, a Markdown heading has type `markdown.heading` and an
-integer `level`. A checkbox has type `markdown.checkbox` and a boolean `checked`. A Rust function has type `rust.fn` and
+Press `p` to inspect the node's immutable `base`. For example, a Markdown heading has base `markdown.heading` and an
+integer `level`. A checkbox has base `markdown.checkbox` and a boolean `checked`. A Rust function has base `rust.fn` and
 shows its written `visibility` and `return-type`. An explicit `-> ()` supplies the value `()`. An omitted return type
 has no value. Fields and parameters use `declared-type`. In a CEL formula that previously used `node.properties.type`
 for the written type, use `node.properties["declared-type"]`.
@@ -310,7 +310,7 @@ value to edit it. Press `v` on `content` or a multiline value to open its read-o
 and nested lines keep their relative indentation. Scroll with `j` and `k` or Page Down and Page Up. Esc returns to the
 same property. When hints are on, the footer shows the editing controls.
 
-On a Rust function, read its written visibility in the `#rust.fn` group. Unfold `type: #rust.fn` to see the same
+On a Rust function, read its written visibility in the `#rust.fn` group. Unfold `base: #rust.fn` to see the same
 definition that `t` opens. Its values, declarations, children and action grants belong to `#rust.fn` wherever you unfold
 that reference. On the function itself, unfold `children` to inspect its fixed children, including an empty `where`
 clause. Ordinary outline children, such as individual fields of a struct, stay in the outline.
@@ -320,18 +320,18 @@ assignment has no reference fields. Press `t` or unfold `#review` to see its def
 function, select the value under the function's `#review` group. On a tag definition, press `p` on a tag application to
 read its `required` flag. Tab on the outline node shows the properties marked `inline` in a flat list.
 
-Press `t` on a type or an individual tag to open its definition, even when the row has no values to unfold. For
+Press `t` on a base or an individual tag to open its definition, even when the row has no values to unfold. For
 `rust.fn`, the window titled `#rust.fn properties` lists declared children, properties and action grants. Expand
 `actions` and inspect `@set-property` to see the properties the tag permits setting. Press `A` on a function in the
 outline to see which actions apply to that function. Esc takes you back to the row you selected.
 
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
-shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
-`⁘system.root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. On an ordinary
+shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s base row to open
+`⁘system.root.base properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. On an ordinary
 property, `t` opens `#system.property`. On an action or argument entry, it opens `@system.action` or `#system.argument`.
 Esc returns to the row you selected. Press `p` on `children` to open the `system.tag.children` declaration. Unfold it,
 select a child and press `p` to open its own properties. On a tag definition, the same key opens the child’s defaults. A
-child supplied solely by a project tag has type `#system.node`. Select any other property directly and press `p` for its
+child supplied solely by a project tag has base `#system.node`. Select any other property directly and press `p` for its
 declaration. Each property occupies one line. A value that continues beyond the available width ends with `...`. In the
 viewer, use Page Down and Page Up to read a long scalar on that same row.
 
@@ -350,7 +350,7 @@ clear an existing one. To describe or recolor a project tag, select the tag, pre
 `color`. A six-digit hex color such as `#5088cc` previews while you edit. Press Enter to save.
 
 To show empty parameter lists on every Rust function in this project, open a function’s properties with `p` and press
-`t` on `type: #rust.fn`. In `#rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
+`t` on `base: #rust.fn`. In `#rust.fn properties`, unfold `children`, select `params` and press `p`. The title reads
 `#rust.fn → params properties`. The row shows `show-when-empty: false`, inherited from `rust.params`. Press `e` on that
 row, replace `false` with `true` and save with Enter. An explicit setting on an individual parameter list takes
 precedence. Clear the field to restore the inherited value. The same steps on `generic-params` control empty generic
@@ -364,12 +364,12 @@ tag-extensions:
         system.root.show-when-empty: true
 ```
 
-The list shows editable properties from the child's type and its contributing tags. It also shows defaults already
+The list shows editable properties from the child's base and its contributing tags. It also shows defaults already
 configured for that child. For example, a saved `review.priority` default appears there and applies to children tagged
 with `review`. Clearing its last configured value removes the row from the list for an ordinary Rust parameter list.
 Node property windows have cyan borders. Tag definitions and their child defaults have light blue borders. Property
 declarations have yellow borders. Actions have magenta borders. Open `@set-property` to see `name: set-property` and
-`type: @system.action`.
+`base: @system.action`.
 
 To hide empty inline `visibility` rows for Rust items in this project, open `⁘rust.vis-item.visibility properties`,
 select `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show
@@ -398,15 +398,24 @@ to the outline. You can also use these steps to correct an older deadline that c
 for another Ardent command, Ctrl-C still closes the browser. Shift+Tab switches panes and keeps your place in the draft.
 If a refresh removes the node or its file while you type, the browser tells you why the draft closed.
 
-The deadline has type `datetime.DateTime`. Expand a saved deadline to see its required `date` and optional `time`. Enter
-dates as `YYYY-MM-DD`. The editor checks the calendar date on Enter and leaves time unset. If the provider is missing,
-stored text stays visible and read-only. Reinstall `datetime` to resume editing.
+The deadline has type `#datetime.DateTime` and base `#datetime.date-property`. Expand a saved deadline to see its
+required `date` and optional `time`. Enter dates as `YYYY-MM-DD`. The editor checks the calendar date on Enter and
+leaves time unset. If the provider is missing, stored text stays visible and read-only. Reinstall `datetime` to resume
+editing.
 
 To use dates on any node, enable `datetime` directly under `value_plugins: {datetime: {}}` and declare a property such
-as `due: {value-type: datetime.DateTime}` on a project tag.
+as `due: {type: datetime.DateTime}` on a project tag. Press `p` on the property to see `base: #datetime.date-property`
+and `type: #datetime.DateTime`. Press `t` on the type to inspect its fields, functions and `property-base`. Ardent
+derives the base whenever it resolves the property. Store only the type in the member declaration.
+
+Press `T` to find types in the tag catalog. Both `#system.String` and `#datetime.DateTime` inherit from `#system.type`.
+String uses the default property base, `#system.property`. The datetime plugin supplies the same specialized base for
+project dates and Markdown deadlines. To hide empty inline dates by default, set `show-when-empty: false` on
+`datetime.date-property` under `tag-extensions`. This works whether you enable `datetime` directly or through
+`markdown-task`.
 
 The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
-optional `deadline` through that type. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
+optional `deadline` through that tag. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
 `#urgent` and `#review`. Inspect `#markdown.checkbox` and unfold `tags` to find the mixin. In the property list, select
 `deadline` and press `p` to inspect the `markdown.task.deadline` declaration. Editing the date saves it in
 `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. Disabling the view plugin removes its tag and deadline
@@ -417,19 +426,19 @@ the node has no entry from that plugin, Ardent creates one on save. Opening or c
 two existing entries could take the new value, Ardent reports the ambiguity and leaves both intact.
 
 The same checkbox in `examples/notes.md` appears as `item.2 #urgent #review`. Only additional tags appear after the
-label. Both priorities appear inline because each tag declares `value-type: integer` and `inline: true`. The short form
+label. Both priorities appear inline because each tag declares `type: integer` and `inline: true`. The short form
 `priority: integer` shows the value only in the property modal. Press `p` to see `issue.priority` under `#urgent`, the
 first assigned tag that inherits it, and `review.priority` under `#review`. Press `e` to edit it. Editing the review
 priority preserves the issue priority. The other checkbox has its own properties and no tag suffix.
 
 The [example project config](examples/.ardent/config.yaml) declares the tags under `tag-definitions`. Each custom tag
-defaults to type `system.tag` and can supply its own RGB color. Set `type: issue` on a new project tag to inherit the
-properties of `#issue`. The type can name any existing tag, including a structural type such as `markdown.checkbox`.
-Ardent checks the type and additional tags together for cycles. Both `urgent` and `review` declare `tags: [issue]`, so
+defaults to base `system.tag` and can supply its own RGB color. Set `base: issue` on a new project tag to inherit the
+properties of `#issue`. The base can name any existing tag, including a structural type such as `markdown.checkbox`.
+Ardent checks the base and additional tags together for cycles. Both `urgent` and `review` declare `tags: [issue]`, so
 each inherits the integer `issue.priority`. The `review` tag declares a second integer called `priority`. In the
-property viewer, follow a tag’s `type` to see its prototype. A structural type such as `#rust.fn` has type
-`#system.node`. A mixin such as `#rust.vis-item` has type `#system.tag`. The type of `#system.node` is `#system.tag`,
-whose type is `#system.root`. Ardent follows both `type` and every entry in `tags` at each step. A property reached by
+property viewer, follow a tag’s `base` to see its prototype. A structural type such as `#rust.fn` has base
+`#system.node`. A mixin such as `#rust.vis-item` has base `#system.tag`. The base of `#system.node` is `#system.tag`,
+whose base is `#system.root`. Ardent follows both `base` and every entry in `tags` at each step. A property reached by
 two paths appears once.
 
 Inspect `actions` on a tag to see the actions it declares or inherits. The `#system.tag` prototype supplies
@@ -472,8 +481,8 @@ order until you type a search. An empty list permits any otherwise valid value. 
 string, and a Reference still needs an eligible target. The same rules apply when creating a node that requires the
 property.
 
-A project property can refer to a tag. For example, `route: {value-type: tag, allowed-values: [urgent, review]}` lets
-you choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
+A project property can refer to a tag. For example, `route: {type: tag, allowed-values: [urgent, review]}` lets you
+choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
 project's known tags. For `List<Tag>`, this rule applies to each item. For example, `system.root.tags` shows
 `allowed-values: []` and its editor offers the current tags.
 
@@ -482,9 +491,9 @@ choose the empty String, the row shows `(empty)`.
 
 A property declaration can set `required: true`. For example, `system.root.name` is required on every node, and both
 named and tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot
-supply. A declaration such as `state: {value-type: string, allowed-values: [todo, done]}` accepts only the listed
-strings. Use the `tags` property on a declaration to apply another tag. For example, this project requires `review` on
-each Rust field:
+supply. A declaration such as `state: {type: string, allowed-values: [todo, done]}` accepts only the listed strings. Use
+the `tags` property on a declaration to apply another tag. For example, this project requires `review` on each Rust
+field:
 
 ```yaml
 tag-extensions:
@@ -518,11 +527,10 @@ named `color`. Each copy keeps the declaration's type and settings. Later edits 
 Press `d` on a copy in its owner's property viewer to delete it after confirmation.
 
 To declare a new property, type its name and accept the first Create choice. For example, on the function `parse`, enter
-`review-note` for `system.root.name`, choose `String` for `system.property.value-type`, then confirm `Unrestricted`. The
-empty property appears at the bottom of the function's group. Press `p` on the row to inspect `parse.review-note`, or
-press `e` to give it a value. Other functions keep their own declarations. To add a property to a tag shared by several
-nodes, first inspect the tag with `t`, then press `o`. The current viewer determines which entity receives the
-declaration.
+`review-note` for `system.root.name`, choose `String` for `system.property.type`, then confirm `Unrestricted`. The empty
+property appears at the bottom of the function's group. Press `p` on the row to inspect `parse.review-note`, or press
+`e` to give it a value. Other functions keep their own declarations. To add a property to a tag shared by several nodes,
+first inspect the tag with `t`, then press `o`. The current viewer determines which entity receives the declaration.
 
 A declaration controls whether its value passes through the prototype chain. Project members default to
 `inherit-value: true`. The declarations for `system.tag.final` and `system.root.description` set it to false. A fresh
@@ -539,7 +547,7 @@ tag-definitions:
     color: "#999999"
     properties:
       priority: integer
-      note: {value-type: string, inherit-value: false}
+      note: {type: string, inherit-value: false}
     fields: {review.priority: 1, review.note: "Check with the reviewer"}
   urgent:
     color: "#aa0000"
@@ -553,7 +561,7 @@ to remove the override.
 
 Project tags can grant source actions with
 `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
-declaring type and name. A node inherits grants from its type and assigned tags. The active format plugin determines
+declaring type and name. A node inherits grants from its base and assigned tags. The active format plugin determines
 which granted actions it supports on that node.
 
 To grant a plugin workspace action, declare its qualified ID on an owner, for example
@@ -586,7 +594,7 @@ Here `review-note` survives reopening with no value. The declarations and values
 it after a rename or move. If the node disappears, its orphaned entry retains both for recovery.
 
 Use `allowed-values` for fixed choices on either owner. A declaration such as
-`reviewer: {value-type: {reference: {target-tag: review}}}` offers references to nodes with the effective tag `review`,
+`reviewer: {type: {reference: {target-tag: review}}}` offers references to nodes with the effective tag `review`,
 including nodes that inherit it through another tag. In a property value or picker, a reference such as
 `@[list.md#list.1/item.1]` appears as `item.1` in pink. An orphaned reference appears as `×item.1`. Move the cursor onto
 the row or picker choice to see the full stored address.
@@ -600,19 +608,19 @@ Normal mode and keeps the text you typed. When declaring a property, its name an
 mode. Renaming a choice updates its uses. If a removed choice is still in use, the editor shows the count and asks you
 to choose its replacement. Removing the last choice allows any value of the declared type. Number choices treat `1` and
 `1.0` as the same value. If an older declaration contains both, you can remove one occurrence and keep the saved uses.
-For a Reference or List of Reference, unfold `value-type` and edit `target-tag`. Enter a tag ID to restrict each
-reference or clear it to allow any target. If a new restriction would exclude a saved value, Ardent reports the conflict
-and preserves the declaration. When you save fixed Reference choices, each target must exist and satisfy the target-tag
+For a Reference or List of Reference, unfold `type` and edit `target-tag`. Enter a tag ID to restrict each reference or
+clear it to allow any target. If a new restriction would exclude a saved value, Ardent reports the conflict and
+preserves the declaration. When you save fixed Reference choices, each target must exist and satisfy the target-tag
 setting, including choices you kept. If a target file fails to scan, fix it and retry the restriction change.
 
-To set an Integer range, press `p` on the property, unfold `value-type` with `l`, and press `e` on `min` or `max`. Both
+To set an Integer range, press `p` on the property, unfold `type` with `l`, and press `e` on `min` or `max`. Both
 endpoints are optional and inclusive. On a List of Integer, the same range applies to every item. Press `x` on a bound
 to clear it. For example, with min 1 and max 5, you can save 1 or 5. Clearing min also permits 0. If fixed choices are
 present, each choice must fit within the range. Ardent rejects a tighter bound that would exclude a saved value or
 choice.
 
-In project and view YAML, write `value-type: {integer: {min: 1, max: 5}}` for a scalar or
-`value-type: {list: {integer: {min: 1, max: 5}}}` for list items.
+In project and view YAML, write `type: {integer: {min: 1, max: 5}}` for a scalar or
+`type: {list: {integer: {min: 1, max: 5}}}` for list items.
 
 Press `d` on a property the node or tag declares to open a confirmation dialog. Enter deletes the declaration and its
 saved values. Esc cancels. An inherited property can only be deleted from the viewer of the tag that declares it. On a
@@ -627,7 +635,7 @@ tag-definitions:
   review:
     color: "#4477aa"
     properties:
-      scores: {value-type: list<integer>, allowed-values: [1, 2, 3]}
+      scores: {type: list<integer>, allowed-values: [1, 2, 3]}
     fields:
       review.scores: [2, 1, 2]
 ```
@@ -648,12 +656,15 @@ the picker prompts for each remaining unavailable item. Enter confirms each corr
 items are eligible. Esc cancels the draft. A String list displays marker-shaped text literally, even when the row is
 unfocused.
 
-Ardent reserves the `system` namespace for its six built-in tags. For example, `#system.node` is the prototype for
-outline nodes. You can define a project tag named `#node` independently. Built-in properties use the same prefix, as in
-`system.root.name`.
+Ardent reserves the `system` namespace for built-in prototypes and value types. For example, `#system.node` is the
+prototype for outline nodes. You can define a project tag named `#node` independently. Built-in properties use the same
+prefix, as in `system.root.name`.
 
-For an existing project, run `ardent update` to install the bundled plugins, install rebuilt versions of any third-party
-plugins, then run `ardent migrate-system-tags` and `ardent sync`. The migration updates project configuration and
+Use `base` for inheritance in tag definitions and `type` for data in member declarations. Update older declarations
+manually before running `ardent sync`. Run `ardent update` to install the bundled plugins and install rebuilt versions
+of any third-party plugins.
+
+For projects that predate the `system` namespace, `ardent migrate-system-tags` updates project configuration and
 host-owned `@tags` views, including detached entries. A plugin that stores tag IDs in its own files must migrate those
 values itself.
 
@@ -661,7 +672,7 @@ Press `T` in the explorer or outline to browse all tags, including unused ones. 
 `markdown`. The Markdown format plugin and the markdown-task view plugin share the `markdown` group. Unqualified project
 tags appear under `project`. Each group lists actions (`@name`), then properties (`⁘name`), then ordinary tags
 (`#name`), alphabetically within each kind. Unfold an entry to see the properties it declares directly. Press `p` on a
-property row to inspect its definition. A project tag inherits its marker through its type or contributing prototypes.
+property row to inspect its definition. A project tag inherits its marker through its base or contributing prototypes.
 Press `p` on a tag to open its properties. Press `o` anywhere in the tag outline to unfold `project` and start a new tag
 at the bottom of that group. Press `e` on a project tag to rename it. Press `T` or Esc in the tag outline to return to
 the source selection. In a tag’s property viewer, select `tags` and press `a` to choose another prototype. Enter saves
@@ -680,16 +691,16 @@ Ardent validates the edited configuration before saving it to that file.
 On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
 `Create #review` first and `#reviewer` below it. Enter on the first choice starts creation. Select an existing tag and
 press Enter to assign it. Select Create to define and assign the new tag together. Press Enter to accept the default
-type `#system.tag`, or select another tag and fill in its required properties. Esc cancels the draft.
+base `#system.tag`, or select another tag and fill in its required properties. Esc cancels the draft.
 
 Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `a` on
 the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it
 shows their saved values again. Required tags continue to come from the node's declarations.
 
-Renaming a project tag in the tag outline updates its assignments, type links and saved property values. Deleting the
+Renaming a project tag in the tag outline updates its assignments, base links and saved property values. Deleting the
 definition with `d` opens a confirmation dialog showing how many other places use it. Esc cancels. Confirming removes
-those links and the tag's saved values, including values hidden on nodes that once carried it. A tag whose type referred
-directly to the deleted tag gets type `#system.tag`. Creating a tag with the deleted name starts with fresh values.
+those links and the tag's saved values, including values hidden on nodes that once carried it. A tag whose base referred
+directly to the deleted tag gets base `#system.tag`. Creating a tag with the deleted name starts with fresh values.
 
 A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
 optional property in the viewer or inline to set its local default. Lists become empty, Strings become `""`, numbers
@@ -727,11 +738,10 @@ the deleted node keep their fields and declarations under the same orphan addres
 
 Every entity inherits an optional String `description` from `#system.root`. Describe a custom tag in its project
 definition and a property in its member declaration. To describe an individual node, add `system.root.description` to
-its anchored entry’s `fields`. Each description belongs to that entity. Every property declaration has type
-`#system.property`, which inherits from `#system.tag` and declares `value-type` and `inline`. Its inherited
-`show-when-empty` setting defaults to true. Ardent also reads the earlier member keys `type` and `visible`. Actions use
-the same lookup. For example, `@set-property` has type `@system.action` and inherits the declaration for `final` from
-`#system.tag`.
+its anchored entry’s `fields`. Each description belongs to that entity. Every property's base defaults to
+`#system.property`, which inherits from `#system.tag` and declares `type` and `inline`. Its inherited `show-when-empty`
+setting defaults to true. Actions use the same lookup. For example, `@set-property` has base `@system.action` and
+inherits the declaration for `final` from `#system.tag`.
 
 Plugin tag IDs take the form `namespace.local-name`. Packages can share a namespace. For example, the `markdown` and
 `markdown-task` packages declare different tags in the `markdown` namespace. Set `namespace` in the package’s
@@ -974,9 +984,9 @@ The agent previews an action with its arguments. If the host requests a property
 node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
 `system.root.name` on that function. After the agent supplies the outstanding values, it can propose the verified edit.
 
-To define a project tag, ask the agent to create `#bug` with type `#issue`. The agent can list tag types and preview the
-required properties. Review the proposed name, type and property values before approving. The new tag appears under
-Project in the tag outline. The request creates the definition without assigning it to the selected node.
+To define a project tag, ask the agent to create `#bug` with base `#issue`. The agent can list available bases and
+preview the required properties. Review the proposed name, base and property values before approving. The new tag
+appears under Project in the tag outline. The request creates the definition without assigning it to the selected node.
 
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
 files untouched. The review lists one numbered step per edit. As in the outline, `>` marks the selected row in the left
@@ -1029,7 +1039,7 @@ Each action row shows its name and description, such as `@set-property: Sets a s
 menu, press `l` to read the full description or path and `h` to fold it again. In the property viewer, unfold a long
 node path with `l`, then use Page Down and Page Up to read across it.
 
-To inspect what a tag grants, select a function, press `p`, select its `type` row and press `t`. Expand `actions`,
+To inspect what a tag grants, select a function, press `p`, select its `base` row and press `t`. Expand `actions`,
 select `@set-property` and press `p` to open the action's properties. Unfold `arguments → property → allowed-values` and
 press `p` on `visibility` to inspect the declaration of `rust.vis-item.visibility`. Esc returns to `visibility`. Its
 granting tag is `rust.vis-item`. The same list includes `return-type` from `rust.fn` and `name` from `system.root`. In a

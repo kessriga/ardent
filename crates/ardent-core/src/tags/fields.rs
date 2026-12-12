@@ -200,7 +200,7 @@ impl TagDefinitions {
             {
                 return Err(format!("{id}: {key} is computed and cannot be set"));
             }
-            // A project's type may reference a plugin whose declarations load after config parsing.
+            // A project tag's base may reference a plugin whose declarations load after config parsing.
             let deferred = |key: &str| {
                 !complete
                     && self.custom.contains_key(id)
@@ -271,7 +271,7 @@ tag-definitions:
   review:
     color: "#4477aa"
     properties:
-      score: {value-type: integer, allowed-values: [1, 2]}
+      score: {type: integer, allowed-values: [1, 2]}
       category: tag
       source: reference
     fields: {review.score: 1}
@@ -326,7 +326,7 @@ tag-definitions:
 
     #[test]
     fn format_extension_values_are_checked_and_inherited() -> Result<(), Box<dyn Error>> {
-        let source = "schema: 1\nformats: {demo: {}}\ntag-extensions:\n  demo.item:\n    properties: {scores: {value-type: list<integer>, allowed-values: [1, 2]}}\n    fields: {demo.item.scores: [2, 1]}\n";
+        let source = "schema: 1\nformats: {demo: {}}\ntag-extensions:\n  demo.item:\n    properties: {scores: {type: list<integer>, allowed-values: [1, 2]}}\n    fields: {demo.item.scores: [2, 1]}\n";
         let mut defs = Config::from_yaml(source)?.tag_definitions;
         defs.resolve_formats(
             [

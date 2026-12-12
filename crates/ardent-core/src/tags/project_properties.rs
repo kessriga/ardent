@@ -128,8 +128,8 @@ impl TagDefinitions {
             return Err(format!("#{id} is not a project property"));
         }
         let value = |key| self.tag_property_value(id, key);
-        let value_type = value("system.property.value-type")
-            .ok_or_else(|| format!("#{id} has no system.property.value-type"))?;
+        let value_type = value("system.property.type")
+            .ok_or_else(|| format!("#{id} has no system.property.type"))?;
         let kind = ValueType::from_member_type_name(&value_type).ok_or_else(|| {
             format!("The value type {value_type} of #{id} cannot be stored on a project property")
         })?;
@@ -159,10 +159,10 @@ formats: {demo: {}}
 tag-definitions:
   issue:
     properties:
-      score: {value-type: {integer: {min: 1, max: 5}}, allowed-values: [4, 2], required: true, inline: true, inherit-value: false, description: Risk score}
-      target: {value-type: reference, target-tag: issue}
-      shortcode: {value-type: string, allowed-values: []}
-  issue.score: {type: system.property, fields: {system.property.value-type: Boolean}}
+      score: {type: {integer: {min: 1, max: 5}}, allowed-values: [4, 2], required: true, inline: true, inherit-value: false, description: Risk score}
+      target: {type: reference, target-tag: issue}
+      shortcode: {type: string, allowed-values: []}
+  issue.score: {base: system.property, fields: {system.property.type: Boolean}}
 tag-extensions:
   issue: {properties: {category: tag}}
   demo.section: {property-overrides: {title: {show-when-empty: false}}}
@@ -290,7 +290,7 @@ tag-extensions:
             ("system.tag.children", json!(["a.md#Node"])),
             ("system.action.arguments", json!(["child-type"])),
             ("system.property.allowed-values", json!(["1", 1, false])),
-            ("system.property.value-type", json!("Color")),
+            ("system.property.type", json!("Color")),
         ] {
             let choice = &catalog[&format!("⁘{key}")];
             properties.insert(
@@ -373,19 +373,19 @@ tag-extensions:
             "schema: 1
 tag-definitions:
   template:
-    type: system.property
+    base: system.property
     show-when-empty: false
     fields:
-      system.property.value-type: 'List<Tag>'
+      system.property.type: 'List<Tag>'
       system.property.inline: true
       system.property.required: true
       system.property.inherit-value: false
   team.routes:
-    type: template
+    base: template
     description: Routes for the support team
   other: {tags: [template]}
-  incomplete: {type: system.property}
-  tint: {type: system.property, fields: {system.property.value-type: Color}}
+  incomplete: {base: system.property}
+  tint: {base: system.property, fields: {system.property.type: Color}}
 ",
         )?;
         let defs = config.tag_definitions;

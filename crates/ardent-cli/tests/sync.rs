@@ -52,49 +52,49 @@ nodes:
   - path: docs/spec.md
     label: docs/spec.md
     kind: file
-    type: markdown.file
+    base: markdown.file
     range: 0..201
     fingerprint: 64d285e69608de32
   - path: docs/spec.md#paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 0..49
     fingerprint: 986a9a5665640a09
   - path: docs/spec.md#Sync rules
     label: Sync rules
     kind: heading
-    type: markdown.heading
+    base: markdown.heading
     range: 50..172
     fingerprint: 6afe874c4163626f
   - path: docs/spec.md#Sync rules/paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 65..99
     fingerprint: c066d35079ec2897
   - path: docs/spec.md#Sync rules/Renames
     label: Renames
     kind: heading
-    type: markdown.heading
+    base: markdown.heading
     range: 100..172
     fingerprint: f2009c466ed1d13a
   - path: docs/spec.md#Sync rules/Renames/paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 113..171
     fingerprint: 0b019916628c0b2b
   - path: docs/spec.md#Example
     label: Example
     kind: heading
-    type: markdown.heading
+    base: markdown.heading
     range: 172..201
     fingerprint: 5547ffff36732ee1
   - path: docs/spec.md#Example/paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 184..201
     fingerprint: 7b8f8a6fa531fab0
 ";
@@ -364,7 +364,7 @@ fn failed_verification_preserves_structures_and_continues_sync() -> TestResult {
         .structure("legacy.rs")?
         .replacen("schema: 1", "schema: 2", 1)
         .split_inclusive('\n')
-        .filter(|line| !line.starts_with("    type: "))
+        .filter(|line| !line.starts_with("    base: "))
         .collect();
     fs::write(project.structure_path("legacy.rs"), &legacy)?;
     let stale = project.structure("README.md")?;
@@ -579,7 +579,7 @@ fn rust_file_gets_a_structure_file() -> TestResult {
     assert!(structure.contains("format: rust\n"), "{structure}");
     assert!(
         structure.contains(
-            "path: src/main.rs#fn main\n    label: fn main\n    kind: fn\n    type: rust.fn\n    range: 0..27\n"
+            "path: src/main.rs#fn main\n    label: fn main\n    kind: fn\n    base: rust.fn\n    range: 0..27\n"
         ),
         "{structure}"
     );

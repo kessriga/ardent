@@ -179,7 +179,9 @@ impl ValueChoices {
             (None, ValueType::Boolean) => vec!["false".into(), "true".into()],
             (None, ValueType::TypeReference) => ValueType::TYPE_NAMES
                 .iter()
-                .map(|name| (*name).to_owned())
+                .copied()
+                .chain(definitions.plugin_types())
+                .map(str::to_owned)
                 .collect(),
             (None, ValueType::Tag) => definitions.tag_names().map(str::to_owned).collect(),
             _ => return None,
@@ -415,7 +417,7 @@ mod tests {
         let mut doc = crate::tests::editing_document("")?;
         doc.tag_choices = Some(Arc::new(|| {
             Ok(ardent_core::config::Config::from_yaml(
-                "schema: 1\ntag-definitions: {custom: {type: system.action}}\n",
+                "schema: 1\ntag-definitions: {custom: {base: system.action}}\n",
             )
             .map_err(io::Error::other)?
             .tag_definitions)

@@ -38,6 +38,7 @@ impl Guest for Datetime {
             types: vec![Declaration {
                 name: TYPE.into(),
                 hint: "YYYY-MM-DD".into(),
+                property_base: Some("date-property".into()),
                 fields: vec![
                     Field {
                         name: "date".into(),

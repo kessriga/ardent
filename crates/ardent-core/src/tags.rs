@@ -34,6 +34,7 @@ pub use property_type::{DeclaredType, PropertyType, ReferenceType};
 mod range;
 pub use range::RangeValue;
 mod references;
+mod type_entities;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
@@ -44,6 +45,7 @@ pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
 pub use project_properties::PropertyChoice;
 pub use references::TagReference;
+pub use type_entities::{PROPERTY_BASE, TYPE};
 
 #[cfg(test)]
 mod tests;
@@ -118,12 +120,15 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
-    /// Explicit declaration type. Structural types and mixins otherwise use their built-in defaults.
-    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    /// Explicit declaration base. Structural types and mixins otherwise use their built-in defaults.
+    #[serde(rename = "base", default, skip_serializing_if = "Option::is_none")]
     pub type_tag: Option<String>,
     /// Package supplying a format declaration in the resolved catalog.
     #[serde(skip)]
     pub format_plugin: Option<String>,
+    /// Provider that owns this value type or its property prototype.
+    #[serde(skip)]
+    pub value_plugin: Option<String>,
     /// Enabled stored view that owns instance values of this declaration's local properties.
     #[serde(skip)]
     pub view_plugin: Option<String>,
@@ -215,6 +220,7 @@ impl Default for FormatTag {
         Self {
             type_tag: None,
             format_plugin: None,
+            value_plugin: None,
             view_plugin: None,
             is_node: true,
             is_final: true,
@@ -282,7 +288,7 @@ impl ActionVerb {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
-    #[serde(default = "default_tag_type", rename = "type")]
+    #[serde(default = "default_tag_type", rename = "base")]
     type_tag: String,
     #[serde(default, rename = "child-defaults")]
     child_defaults: ChildDefaults,
@@ -331,6 +337,7 @@ pub enum TagSource<'a> {
     Project,
     Format(&'a str),
     View(&'a str),
+    Value(&'a str),
 }
 
 fn is_format_reference(id: &str, formats: &BTreeSet<&str>) -> bool {
@@ -399,7 +406,7 @@ impl ValueType {
         "Integer",
         "Number",
         "Range",
-        "ValueType",
+        "Type",
         "Tag",
         "Reference",
         "Property",
@@ -626,6 +633,7 @@ fn declaration_type<'a>(id: &str, format: Option<&'a FormatTag>) -> Option<&'a s
     match (id, format) {
         (ROOT, _) => None,
         (TAG, _) => Some(ROOT),
+        (id, _) if type_entities::BUILTINS.contains_key(id) => Some(TYPE),
         (_, Some(tag)) => {
             Some(
                 tag.type_tag
@@ -813,7 +821,7 @@ impl TagDefinitions {
     pub fn is_format_member(&self, type_tag: &str, key: &str) -> bool {
         if matches!(
             key,
-            "system.root.type" | "system.root.tags" | "system.root.name"
+            "system.root.base" | "system.root.tags" | "system.root.name"
         ) {
             return true;
         }
@@ -878,6 +886,13 @@ impl TagDefinitions {
 
     /// Action membership takes precedence when a declaration also inherits a property.
     pub fn catalog_kind(&self, id: &str) -> CatalogKind {
+        if self
+            .formats
+            .get(id)
+            .is_some_and(|tag| tag.value_plugin.is_some())
+        {
+            return CatalogKind::Tag;
+        }
         let mut kind = CatalogKind::Tag;
         let _ = self.visit_prototypes(std::iter::once(id), |parent| match parent {
             ACTION => kind = CatalogKind::Action,
@@ -898,13 +913,15 @@ impl TagDefinitions {
         tag.view_plugin
             .as_deref()
             .map(TagSource::View)
+            .or_else(|| tag.value_plugin.as_deref().map(TagSource::Value))
             .or_else(|| tag.format_plugin.as_deref().map(TagSource::Format))
     }
 
     /// The tag references available in the resolved project catalog.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
-        [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION]
+        [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION, TYPE]
             .into_iter()
+            .chain(type_entities::BUILTINS.keys().map(String::as_str))
             .chain(
                 self.custom
                     .keys()
@@ -923,7 +940,7 @@ impl TagDefinitions {
 
     fn prototype_type(&self, id: &str) -> Option<&str> {
         if let Some(tag) = self.custom.get(id) {
-            return Some(&tag.type_tag);
+            return Some(self.custom_base(tag));
         }
         if self.contains_tag(id) {
             declaration_type(id, self.formats.get(id))
@@ -1423,7 +1440,7 @@ impl TagDefinitions {
                 .find(|key| self.is_format_member(type_tag, key))
         {
             return Err(AssignmentError::Invalid(format!(
-                "{key} is supplied by the node's type #{type_tag} and cannot be set in @tags.yaml"
+                "{key} is supplied by the node's base #{type_tag} and cannot be set in @tags.yaml"
             )));
         }
         disabled_actions(fields)?;
@@ -1481,7 +1498,7 @@ impl TagDefinitions {
         }
         let mut label_keys: Vec<_> = declarations.keys().cloned().collect();
         label_keys
-            .extend(["system.root.type", "system.root.tags", "system.root.name"].map(String::from));
+            .extend(["system.root.base", "system.root.tags", "system.root.name"].map(String::from));
         let labels = distinct_labels(&label_keys);
         for (key, declaration) in &declarations {
             let Some(value) = fields.get(key) else {

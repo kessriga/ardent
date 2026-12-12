@@ -41,7 +41,7 @@ pub struct ActionDeclaration {
 /// The definition inspected when a reader follows a tag value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagMetadata {
-    /// The structural type of the definition itself. The root has no type.
+    /// The definition's immediate base. The root has none.
     pub type_tag: Option<String>,
     /// Tag references declared on this definition, including optional applications, in declaration order.
     pub tags: Vec<String>,
@@ -82,7 +82,7 @@ impl TagDefinitions {
             .display(&value.value())
     }
 
-    /// The value supplied by a node's type and assigned tags when its own bindings and named defaults are absent.
+    /// The value supplied by a node's base and assigned tags when its own bindings and named defaults are absent.
     pub fn prototype_value(&self, type_tag: &str, tags: &[String], key: &str) -> Option<String> {
         let definition = self.declared_property_definition(key)?;
         if !definition.inherit_value {
@@ -186,7 +186,11 @@ impl TagDefinitions {
                         });
                     }
                 } else {
-                    if let Some(format) = self.formats.get(owner) {
+                    if let Some(format) = self
+                        .formats
+                        .get(owner)
+                        .or_else(|| super::type_entities::BUILTINS.get(owner))
+                    {
                         if key == "system.action.arguments"
                             && let Some(signature) = &format.arguments
                         {
@@ -321,7 +325,7 @@ impl TagDefinitions {
         self.edit_action_from(type_tag, &[])
     }
 
-    /// The primary action and editor inherited from a node's type and assigned tags, in prototype order.
+    /// The primary action and editor inherited from a node's base and assigned tags, in prototype order.
     pub fn edit_action_from(
         &self,
         type_tag: &str,

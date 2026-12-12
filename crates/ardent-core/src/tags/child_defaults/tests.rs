@@ -224,7 +224,7 @@ fn validates_names_ownership_and_value_types_before_using_child_defaults()
         PROJECT.replace("review.done: false", "review.done: 0"),
         PROJECT.replace(
             "system.root.show-when-empty: true",
-            "system.root.type: demo.params",
+            "system.root.base: demo.params",
         ),
         PROJECT.replace(
             "system.root.show-when-empty: true",

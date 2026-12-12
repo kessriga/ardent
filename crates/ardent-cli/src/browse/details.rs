@@ -108,7 +108,8 @@ impl DocumentPlugins {
         outline: &Outline,
     ) -> io::Result<TagDefinitions> {
         let mut definitions = self.tag_definitions.clone();
-        let views = ViewDeclarations::from_views(&self.views).map_err(io::Error::other)?;
+        let views = ViewDeclarations::from_plugins(&self.views, &self.computed.values)
+            .map_err(io::Error::other)?;
         let mut formats = BTreeMap::new();
         if let Some(plugin) = self.formats.iter_mut().find(|p| {
             p.name == stamp.format

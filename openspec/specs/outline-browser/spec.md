@@ -576,7 +576,7 @@ empty, the browser SHALL display the ordinary label.
 
 ### Requirement: Inspect all properties on the selected node
 
-On a node, `p` SHALL select its type and list its properties. The full viewer SHALL show every declared property,
+On a node, `p` SHALL select its base and list its properties. The full viewer SHALL show every declared property,
 including missing and empty values, regardless of `inline` or `show-when-empty`. The viewer SHALL show each inherited
 declaration once for this node, keeping its qualified identity and edit target. Closing SHALL preserve selection, folds
 and source position.
@@ -589,7 +589,7 @@ and source position.
 
 #### Scenario: Inspect a node with no properties
 
-- **WHEN** the reader opens the viewer on a node with only its type and visibility default
+- **WHEN** the reader opens the viewer on a node with only its base and visibility default
 - **THEN** unfolding the type shows its definition and pressing the edit key on the type keeps the selection
 
 #### Scenario: Trace the example checkbox's property order
@@ -693,7 +693,7 @@ the theme's node label color and the selection marker.
 
 Rows SHALL use the shortest unique suffix of each declaration path, down to its local name. Selection, refresh and saves
 SHALL follow the declaration identity when labels change. The viewer SHALL allow edits to declared writable instance
-properties, including fields without a stored value. It SHALL show their inherited values and keep the type and tag
+properties, including fields without a stored value. It SHALL show their inherited values and keep the base and tag
 assignments read-only.
 
 #### Scenario: Two declarations share a name
@@ -728,7 +728,7 @@ assignments read-only.
 ### Requirement: Inspect a selected property declaration
 
 The show-properties action SHALL open the selected row's declaration from inline property selection or the property
-modal. The inspector SHALL show the declaration's type, any description, its value type and inline visibility. Esc SHALL
+modal. The inspector SHALL show the declaration's base, any description, its value type and inline visibility. Esc SHALL
 restore the preceding selection. Repeated inspection SHALL terminate when it would revisit the same declaration.
 
 #### Scenario: Inspect an inherited priority and return
@@ -745,8 +745,8 @@ preceding selection without a breadcrumb on screen.
 
 #### Scenario: Follow a property through two levels
 
-- **WHEN** a reader inspects the type of a Rust function and then its tag definition
-- **THEN** the respective titles are `⁘system.root.type properties` and `#rust.fn properties`
+- **WHEN** a reader inspects the base of a Rust function and then its tag definition
+- **THEN** the respective titles are `⁘system.root.base properties` and `#rust.fn properties`
 - **AND** returning restores the previous selection and folds
 
 ### Requirement: Omit empty rows from outline navigation
@@ -775,10 +775,10 @@ individual tag entries SHALL display `#` before the tag name. Each entry SHALL s
 
 #### Scenario: Compare a tag on two nodes
 
-- **WHEN** a reader unfolds `type: #rust.fn` on a public function and on a private function
+- **WHEN** a reader unfolds `base: #rust.fn` on a public function and on a private function
 - **THEN** both show the same Rust function tag definition, including its action grants and declared children
-- **AND** pressing `t` on either type row opens that same definition
-- **AND** pressing `p` on the type row opens the declaration of `system.root.type`
+- **AND** pressing `t` on either base row opens that same definition
+- **AND** pressing `p` on the base row opens the declaration of `system.root.base`
 
 #### Scenario: Follow an applied tag
 
@@ -819,14 +819,14 @@ outline selection and source preview.
 ### Requirement: Inspect the type of the selected entity
 
 The `properties.show_tag` action SHALL follow a displayed tag reference. Otherwise it SHALL open the selected entity’s
-type. Esc SHALL restore the selected row.
+base. Esc SHALL restore the selected row.
 
 #### Scenario: Follow a property, action, argument or child to its type
 
 - **WHEN** a reader presses `t` on an ordinary property, an action entry or an argument entry
 - **THEN** the viewer opens `#system.property`, `@system.action` or `#system.argument`, respectively
-- **AND** pressing `t` on a fixed child opens its node type
-- **AND** pressing `t` on `type: #markdown.checkbox` opens `#markdown.checkbox`
+- **AND** pressing `t` on a fixed child opens its node base
+- **AND** pressing `t` on `base: #markdown.checkbox` opens `#markdown.checkbox`
 
 ### Requirement: Open a tag definition explicitly
 
@@ -1218,7 +1218,7 @@ defaults SHALL include defaults inherited through the parent tag. Unrelated proj
 
 The inspector SHALL show every declared property, including empty ones. Root values SHALL stay unfolded without a
 separator. Other inherited properties and formulas SHALL appear once under the first direct contributor, starting with
-the type and then its tags in order. Local and view rows SHALL retain their groups. Only top-level groups SHALL have
+the base and then its tags in order. Local and view rows SHALL retain their groups. Only top-level groups SHALL have
 selectable separators. Configurable bindings SHALL toggle one group (Tab) or all groups with separators (Shift+Tab).
 
 #### Scenario: Inspect an action choice
@@ -1250,7 +1250,7 @@ selectable separators. Configurable bindings SHALL toggle one group (Tab) or all
 
 #### Scenario: Inspect a reviewed Rust function
 
-- **WHEN** a reader inspects `fn observe` with type `rust.fn` and an assigned `review` tag derived from `issue`
+- **WHEN** a reader inspects `fn observe` with base `rust.fn` and an assigned `review` tag derived from `issue`
 - **THEN** both `issue.priority` and `review.priority` appear under the function's `#review` separator
 - **AND** pressing `t` on the `#review` reference opens its definition with a separator for `#issue`
 - **AND** unfolding that reference in place shows the same property values and order without separators
@@ -1274,7 +1274,7 @@ selectable separators. Configurable bindings SHALL toggle one group (Tab) or all
 
 - **WHEN** the reader expands the trait method’s actions
 - **THEN** the allowed properties of `set-property` show `return-type` enabled and `visibility` disabled
-- **AND** expanding `type: #rust.fn → actions` shows the action declarations of the tag
+- **AND** expanding `base: #rust.fn → actions` shows the action declarations of the tag
 - **AND** each argument row shows its name and available description. Inspecting that argument shows its required flag,
   value type and applicable constraint
 - **AND** expanding the method's own children reveals its fixed parameter list and body
@@ -1373,7 +1373,7 @@ follow the ordinary preview and confirmation flow.
 #### Scenario: Inspect a selector and choose a Rust function
 
 - **WHEN** a reader inspects `@create-node → arguments → child-type` on an inline module
-- **THEN** its type is `#system.argument`, its value type is Tag, and its allowed values include a reference to
+- **THEN** its base is `#system.argument`, its value type is Tag, and its allowed values include a reference to
   `#rust.fn`
 - **WHEN** the reader chooses `rust.fn` in the action picker
 - **THEN** the form requests the new function's `system.root.name` and displays its context-specific description, “The
@@ -1448,17 +1448,17 @@ Unfolding the row SHALL make the complete path available.
 ### Requirement: Add a declaration from the property viewer
 
 The property viewer SHALL provide `@add-property` for the node or tag inspected at its current level. The action SHALL
-take no arguments. Its default key SHALL be `o`. The draft SHALL require `system.root.name` and
-`system.property.value-type` on the new `#system.property` declaration and allow the reader to specify allowed values.
-The viewer SHALL place the draft and the saved row last in the owner's group, including when this is its first
-declaration.
+take no arguments. Its default key SHALL be `o`. The draft SHALL require `system.root.name` and `system.property.type`
+on the new property. The type picker SHALL include enabled provider types. The draft SHALL offer allowed values where
+supported. The viewer SHALL place the draft and the saved row last in the owner's group, including when this is its
+first declaration.
 
 #### Scenario: Declare a property while an inherited row is selected
 
 - **WHEN** a reader viewing the concrete function `parse` selects an inherited row and presses `o`
 - **THEN** the draft appears in the group for `parse` and asks for the property's name and value type
 - **AND** saving `review-note` as a string leaves its empty row at the bottom of that group
-- **AND** a sibling function with the same type and tags has no such row
+- **AND** a sibling function with the same base and tags has no such row
 
 #### Scenario: Declare on a tag from a nested viewer
 
@@ -1641,7 +1641,7 @@ declaration, including when it owns a copy of the value.
 ### Requirement: Unset a selected property value
 
 The browser SHALL expose `@unset-value`, bound by default to `x` on a property row in the property viewer and inline. It
-SHALL save the declaration’s default, or its type’s default, as a local value through the owning writer. The action
+SHALL save the declaration’s default, or its base’s default, as a local value through the owning writer. The action
 SHALL be unavailable for required or read-only properties. The declaration remains available for another edit.
 
 #### Scenario: Use a type default
@@ -1704,12 +1704,12 @@ rules.
 
 ### Requirement: Inspect and edit a value type's settings
 
-The property viewer SHALL unfold a declaration's `value-type` when the type exposes settings. The reader SHALL be able
-to edit or clear an optional setting on a writable declaration and inspect the same settings on a read-only one.
+The property viewer SHALL unfold a declaration's `type` when the type exposes settings. The reader SHALL be able to edit
+or clear an optional setting on a writable declaration and inspect the same settings on a read-only one.
 
 #### Scenario: Edit Integer settings from the property viewer
 
-- **WHEN** the reader inspects an Integer or List of Integer declaration and unfolds `value-type`
+- **WHEN** the reader inspects an Integer or List of Integer declaration and unfolds `type`
 - **THEN** the viewer shows `min` and `max`, including when both are empty
 - **WHEN** the reader sets both bounds, clears one with `x` and reopens the viewer
 - **THEN** the remaining bound still applies
@@ -1732,8 +1732,8 @@ inspection SHALL work on the corresponding rows. The reader SHALL be able to ret
 #### Scenario: Distinguish project properties and actions by type
 
 - **WHEN** a reader unfolds `project`
-- **THEN** a project tag whose type derives directly or indirectly from `#system.property` appears with `⁘`, one whose
-  type derives from `#system.action` appears with `@`, and other project tags appear with `#`
+- **THEN** a project tag whose base derives directly or indirectly from `#system.property` appears with `⁘`, one whose
+  base derives from `#system.action` appears with `@`, and other project tags appear with `#`
 - **AND** inspection, rename and delete resolve the selected tag by its full ID
 
 #### Scenario: Sort entries inside a source group
@@ -1776,7 +1776,7 @@ assignments and refresh the outline immediately. A valid unused name SHALL offer
 #### Scenario: Assign an existing tag
 
 - **WHEN** the reader presses `t`, types `#review` and confirms the existing `#review` on a node carrying `#urgent`
-- **THEN** the outline immediately shows both tags in assignment order, the node retains its type, and reopening
+- **THEN** the outline immediately shows both tags in assignment order, the node retains its base, and reopening
   restores both tags
 - **AND** pressing `t` on a tag reference in the property viewer still opens its definition
 
@@ -1786,7 +1786,7 @@ assignments and refresh the outline immediately. A valid unused name SHALL offer
 - **WHEN** the reader types `review`
 - **THEN** the first, selected choice is `Create #review`, followed by `#reviewer`
 - **WHEN** the reader chooses creation
-- **THEN** the required type field initially selects `#system.tag`. Enter accepts it, or the reader can select any
+- **THEN** the required base field initially selects `#system.tag`. Enter accepts it, or the reader can select any
   existing tag
 - **AND** the draft prompts for outstanding required properties as it does for a new child
 - **WHEN** the reader completes the draft
@@ -2037,7 +2037,7 @@ item SHALL fall back to its item label and identify the failed property in the i
 
 #### Scenario: Inspect an unrestricted argument
 
-- **WHEN** a reader inspects an action argument whose type allows any value
+- **WHEN** a reader inspects an action argument whose base allows any value
 - **THEN** its declared `allowed-values` row appears empty
 
 #### Scenario: Inspect a property with a stored value
@@ -2047,7 +2047,7 @@ item SHALL fall back to its item label and identify the failed property in the i
 
 #### Scenario: Inspect a reference target restriction
 
-- **WHEN** a reader unfolds `value-type` on a Reference or List of Reference property
+- **WHEN** a reader unfolds `type` on a Reference or List of Reference property
 - **THEN** the type shows its optional `target-tag` setting and an editable declaration permits changing or clearing it
 - **WHEN** the reader inspects a String property such as `label`
 - **THEN** its declaration has no `target-tag` field
@@ -2179,3 +2179,13 @@ reviewed edits through the shared action host. Canceling the prompt or preview S
 
 - **WHEN** the server lacks rename support or the selected method has no effective rename grant
 - **THEN** submitting a name reports why semantic rename is unavailable and leaves source unchanged
+
+### Requirement: Inspect a property's base and type
+
+The inspector SHALL distinguish the property's prototype from its value type and let readers follow each link.
+
+#### Scenario: Follow the two links of a deadline
+
+- **WHEN** a reader inspects the deadline declaration with datetime enabled
+- **THEN** its base opens `#datetime.date-property` and its type opens `#datetime.DateTime`
+- **AND** the tag catalog exposes the same type entity

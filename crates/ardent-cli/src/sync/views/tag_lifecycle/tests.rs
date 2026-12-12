@@ -40,16 +40,16 @@ tag-definitions:
   reviewer:
     tags: [issue]
     properties:
-      route: {value-type: list<tag>, allowed-values: [issue, reviewer]}
+      route: {type: list<tag>, allowed-values: [issue, reviewer]}
       memo: string
-      handoff: {value-type: list<tag>, required: true}
+      handoff: {type: list<tag>, required: true}
     fields: {reviewer.route: [issue, reviewer, issue], reviewer.memo: issue, reviewer.handoff: [issue], issue.priority: 8}
     children: [note]
     child-defaults: {note: {issue.priority: 5}}
   issue.other:
     properties: {priority: integer}
-  bug: {type: issue}
-  defect: {type: bug}
+  bug: {base: issue}
+  defect: {base: bug}
 "#;
 const VIEW: &str = r#"schema: 1
 entries:
@@ -78,8 +78,8 @@ fn rename_moves_typed_uses_and_preserves_strings_and_hidden_values() -> Result<(
     assert!(saved.contains("priority: integer # keep order"), "{saved}");
     let cfg: Value = yaml::read_project_record(&saved)?;
     let tags = &cfg["tag-definitions"];
-    assert_eq!(tags["bug"]["type"], "ticket");
-    assert_eq!(tags["defect"]["type"], "bug");
+    assert_eq!(tags["bug"]["base"], "ticket");
+    assert_eq!(tags["defect"]["base"], "bug");
     assert_eq!(
         tags["reviewer"]["properties"]["route"]["allowed-values"],
         json!(["ticket", "reviewer"])
@@ -225,8 +225,8 @@ fn delete_retires_declarations_and_rechecks_the_reviewed_inventory() -> Result<(
     let cfg: Value = yaml::read_project_record(&saved)?;
     let tags = &cfg["tag-definitions"];
     assert!(tags.get("issue").is_none());
-    assert_eq!(tags["bug"]["type"], "system.tag");
-    assert_eq!(tags["defect"]["type"], "bug");
+    assert_eq!(tags["bug"]["base"], "system.tag");
+    assert_eq!(tags["defect"]["base"], "bug");
     assert_eq!(
         tags["reviewer"]["fields"],
         json!({"reviewer.memo":"issue","reviewer.route":["reviewer"]})
@@ -242,7 +242,7 @@ fn delete_retires_declarations_and_rechecks_the_reviewed_inventory() -> Result<(
 #[test]
 fn deletion_keeps_independent_paths_and_recreation_starts_empty() -> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
-    let config = "schema: 1\ntag-definitions:\n  base: {properties: {priority: integer}}\n  issue: {tags: [base], properties: {priority: integer}}\n  unused: {}\n  keeper: {type: issue, tags: [base], fields: {base.priority: 4, issue.priority: 3}}\n";
+    let config = "schema: 1\ntag-definitions:\n  base: {properties: {priority: integer}}\n  issue: {tags: [base], properties: {priority: integer}}\n  unused: {}\n  keeper: {base: issue, tags: [base], fields: {base.priority: 4, issue.priority: 3}}\n";
     fs::write(dir.path().join(FILE_NAME), config)?;
     let defs = Config::from_yaml(config)?.tag_definitions;
     let (unused, _) = preview(dir.path(), &defs, "unused")?;
@@ -258,7 +258,7 @@ fn deletion_keeps_independent_paths_and_recreation_starts_empty() -> Result<(), 
     );
     let mut recreated = cfg;
     recreated["tag-definitions"]["issue"] = json!({"properties":{"priority":"integer"}});
-    recreated["tag-definitions"]["keeper"]["type"] = "issue".into();
+    recreated["tag-definitions"]["keeper"]["base"] = "issue".into();
     let defs = Config::from_yaml(&yaml::to_string(&recreated)?)?.tag_definitions;
     assert!(
         defs.tag_property_value("keeper", "issue.priority")
@@ -276,7 +276,7 @@ fn deletion_keeps_independent_paths_and_recreation_starts_empty() -> Result<(), 
 fn type_fallback_retires_unreachable_builtin_values_and_empty_markers() -> Result<(), Box<dyn Error>>
 {
     let dir = tempdir()?;
-    let config = "schema: 1\ntag-definitions:\n  base: {properties: {memo: string}}\n  setting: {type: system.property, tags: [base]}\n  option: {type: setting, fields: {system.property.inline: true}, owned-empty: [base.memo]}\n  choice: {type: setting, tags: [system.property, base], fields: {system.property.inline: true}, owned-empty: [base.memo]}\n";
+    let config = "schema: 1\ntag-definitions:\n  base: {properties: {memo: string}}\n  setting: {base: system.property, tags: [base]}\n  option: {base: setting, fields: {system.property.inline: true}, owned-empty: [base.memo]}\n  choice: {base: setting, tags: [system.property, base], fields: {system.property.inline: true}, owned-empty: [base.memo]}\n";
     fs::write(dir.path().join(FILE_NAME), config)?;
     let defs = Config::from_yaml(config)?.tag_definitions;
     let (count, rev) = preview(dir.path(), &defs, "setting")?;
@@ -285,7 +285,7 @@ fn type_fallback_retires_unreachable_builtin_values_and_empty_markers() -> Resul
     let text = fs::read_to_string(dir.path().join(FILE_NAME))?;
     let cfg: Value = yaml::read_project_record(&text)?;
     let tags = &cfg["tag-definitions"];
-    assert_eq!(tags["option"]["type"], "system.tag");
+    assert_eq!(tags["option"]["base"], "system.tag");
     assert_eq!(tags["option"]["fields"], json!({}));
     assert!(tags["option"].get("owned-empty").is_none());
     assert_eq!(
@@ -299,7 +299,7 @@ fn type_fallback_retires_unreachable_builtin_values_and_empty_markers() -> Resul
 #[test]
 fn renaming_a_merged_tag_preserves_the_other_definitions() -> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
-    let config = "schema: 1\ntag-definitions:\n  <<: {issue: {properties: {rank: integer}}}\n  other: {type: issue}\n";
+    let config = "schema: 1\ntag-definitions:\n  <<: {issue: {properties: {rank: integer}}}\n  other: {base: issue}\n";
     fs::write(dir.path().join(FILE_NAME), config)?;
     let defs = Config::from_yaml(config)?.tag_definitions;
     let (count, rev) = preview(dir.path(), &defs, "issue")?;
@@ -311,7 +311,7 @@ fn renaming_a_merged_tag_preserves_the_other_definitions() -> Result<(), Box<dyn
         cfg["tag-definitions"],
         json!({
             "ticket": {"properties": {"rank": "integer"}},
-            "other": {"type": "ticket"}
+            "other": {"base": "ticket"}
         })
     );
     Ok(())

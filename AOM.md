@@ -24,6 +24,11 @@ A *value type* defines what a property can hold. Ardent supplies built-in types,
 types. Each implementation, whether in Rust or another plugin language, must follow the same interface for managing the
 value's lifetime, accessing its data and representing it.
 
+Each value type is an entity with base `#type`. Its `property-base` names the prototype for properties that hold its
+values. The default is `#property`. For example, `⁘issue.due` and `⁘markdown.task.deadline` both have
+`type: #datetime.DateTime`. Their common base is `#datetime.date-property`, which inherits from `#property`. Changing
+the type changes the base without changing the qualified name.
+
 A *composite type* has fields defined in the implementation language. For example, the `datetime` plugin defines
 `datetime.DateTime` with a required `date` field and an optional `time` field.
 
@@ -36,11 +41,11 @@ A *value* is an instance of a value type. An instance of a composite type is a *
 
 *Inheritance* lets one entity reuse properties that another entity defines. Ardent distinguishes two ways to inherit.
 
-- **Direct inheritance** follows the `type` property. It names exactly one immediate parent.
+- **Direct inheritance** follows the `base` property. It names exactly one immediate parent.
 - **Indirect inheritance** follows the `tags` property. It lists additional parents.
 
-Both forms are transitive. If A has type B and B has type C, A inherits directly from both B and C. Only B is A's
-*immediate* direct parent. Here, *direct* means that every step follows `type`. *Immediate* means one step.
+Both forms are transitive. If A has base B and B has base C, A inherits directly from both B and C. Only B is A's
+*immediate* direct parent. Here, *direct* means that every step follows `base`. *Immediate* means one step.
 
 ## Qualified name
 
@@ -64,28 +69,29 @@ Examples include `#rust.fn`, `#markdown.header`, `#node`, `#action` and `#tag`.
 
 ## Formula
 
-A *formula* is a property written in Common Expression Language (CEL). The property's value type is `CEL`. Evaluating
-the expression always yields a value and has no side effects. The result has its own type. For example,
+A *formula* is a property written in Common Expression Language (CEL). The property's value type is `Formula`.
+Evaluating the expression always yields a value and has no side effects. The result has its own type. For example,
 `nextDate(node.properties["markdown.task.deadline"])` evaluates to a `datetime.DateTime` and leaves the deadline
 unchanged.
 
 ## Action
 
-An *action* is an entity of type `#action` that represents one atomic edit to an entity hierarchy. Setting a property
+An *action* is an entity with base `#action` that represents one atomic edit to an entity hierarchy. Setting a property
 and creating a node are examples. Every activity a user or agent performs in Ardent involves an action.
 
-An action has arguments and a `call` property written in CEL. The expression describes a call to a function supplied by
-Ardent or a plugin, using the supplied arguments. Evaluating the formula has no side effects. Executing the action
-applies the edit. An action has no user interface of its own.
+An action has arguments and a `call` property of type `Operation`. An operation describes one call to an Ardent or
+plugin function with its arguments. Only executing the action invokes the function. The call can have side effects and
+may return no value. An action has no user interface of its own.
 
 When referring to an action, prefix its qualified name with `@`, as in `@rust.rename`.
 
 ## Command
 
-A *command* is an entity of type `#command` that coordinates an activity. It can invoke one or more actions and interact
-with a hosted agent or a language server that speaks the Language Server Protocol (LSP). A command usually provides a
-user interface to collect input and show results. Ardent implements commands in Rust. Plugins can implement them in
-other languages.
+A *command* is an entity with base `#command` that coordinates an activity. It can invoke one or more actions and
+interact with a hosted agent or a language server that speaks the Language Server Protocol (LSP). A command usually
+provides a user interface to collect input and show results. Ardent implements commands in Rust. Plugins can implement
+them in other languages. The `⁘root.commands` property lists available commands. Prefix a command's qualified name with
+`>`, as in `>rust.rename`.
 
 For example, a rename command can ask for a new name, ask a language server to prepare the edits and show the affected
 references. If the user approves, the command invokes an action to apply the edit. Cancelling the preview leaves the
@@ -97,7 +103,7 @@ The glossary uses short names for the model. In Ardent today, built-in tags use 
 example, the built-in node prototype is `#system.node` and the name property is `⁘system.root.name`. A project can
 define its own `#node` independently. The Markdown plugin calls its heading tag `#markdown.heading`.
 
-The [current inheritance rules](openspec/specs/node-tags/spec.md) give a Rust function the immediate type `#rust.fn`,
-which in turn has type `#system.node`. The [current source action interface](openspec/specs/source-actions/spec.md)
-treats `@rust.rename` as a workspace action. The distinction between a command and its actions, and the CEL `call`
-property, describe the intended model.
+The [current inheritance rules](openspec/specs/node-tags/spec.md) give a Rust function the immediate base `#rust.fn`,
+which in turn has base `#system.node`. The [current source action interface](openspec/specs/source-actions/spec.md)
+treats `@rust.rename` as a workspace action. The distinction between a command and its actions, and the `Formula` and
+`Operation` types, describe the intended model.

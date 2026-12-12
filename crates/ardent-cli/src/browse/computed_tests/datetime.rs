@@ -1,5 +1,40 @@
 use super::*;
 
+fn assert_date_property(document: &Document, key: &str) {
+    let definitions = &document.tag_definitions;
+    let kind = definitions
+        .property_definition(key)
+        .expect("date declaration")
+        .kind()
+        .expect("date type");
+    let id = definitions.type_entity(kind).expect("date type entity");
+    assert_eq!(id, "datetime.DateTime");
+    assert_eq!(
+        definitions.property_base(Some(kind)),
+        "datetime.date-property"
+    );
+    assert!(definitions.matches_tag("datetime.date-property", &[], "system.property"));
+    assert_eq!(
+        definitions.declaration_label("datetime.date-property"),
+        "#datetime.date-property"
+    );
+    assert_eq!(
+        definitions
+            .inspect_tag(id)
+            .expect("type")
+            .type_tag
+            .as_deref(),
+        Some("system.type")
+    );
+    for (field, names) in [
+        ("system.type.fields", ["date", "time?"]),
+        ("system.type.functions", ["nextDate", "previousDate"]),
+    ] {
+        let value = definitions.tag_property_value(id, field).expect("metadata");
+        assert!(names.iter().all(|name| value.contains(name)), "{value}");
+    }
+}
+
 #[test]
 fn typed_deadline_formulas_follow_the_installed_view() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -17,12 +52,14 @@ tag-definitions:
   schedule:
     tags: [markdown.task]
     properties:
+      base-name: string
       short: string
       tomorrow: string
       present: boolean
-      original: {value-type: datetime.DateTime}
+      original: {type: datetime.DateTime}
       count: integer
     computed:
+      schedule.base-name: {formula: 'node.properties["system.root.base"]'}
       schedule.short: {formula: 'nextDate(node.properties.deadline).date'}
       schedule.present: {formula: '"markdown.task.deadline" in node.properties'}
       schedule.tomorrow: {formula: 'nextDate(node.properties["markdown.task.deadline"]).date'}
@@ -35,6 +72,16 @@ tag-definitions:
     let assignment = "schema: 1\nentries:\n  - anchor: {path: 'notes.md#list.1/item.2', fingerprint: '9b9ce72d777f1219', status: confirmed}\n    fields: {tags: [schedule]}\n";
     layout::write_atomic(&dir, "views/notes.md/@tags.yaml", assignment.as_bytes())?;
     let unset = open()?;
+    assert_date_property(&unset, "markdown.task.deadline");
+    assert!(
+        unset
+            .properties
+            .values()
+            .flatten()
+            .any(|row| row.name == "base-name" && row.value == "markdown.checkbox"),
+        "{:?}",
+        unset.diagnostics
+    );
     assert!(
         unset
             .properties
@@ -154,6 +201,70 @@ fn synced(root: &Path, path: &str) -> TestResult<Document> {
 }
 
 #[test]
+fn standalone_property_recomputes_its_base_after_a_saved_type_edit() -> TestResult {
+    use crate::sync::{Project, views};
+    use ardent_core::project_tags::TagHost;
+    use ardent_core::properties::{EditKind, EditTarget};
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "datetime", "value.wasm")?;
+    let path = dir.join("config.yaml");
+    fs::write(
+        &path,
+        "schema: 1
+value_plugins: {datetime: {}}
+tag-definitions:
+  marked: {}
+  due:
+    base: system.property
+    tags: [marked]
+    fields: {system.property.type: datetime.DateTime, system.property.inline: true}
+tag-extensions:
+  datetime.date-property: {show-when-empty: false}
+",
+    )?;
+    let reopen = || Project::new(root).catalog(&|| true);
+    let check = |base: &str, visible: bool| -> TestResult {
+        let defs = reopen()?.definitions;
+        let due = defs.inspect_tag("due").ok_or("missing property")?;
+        assert_eq!(due.type_tag.as_deref(), Some(base));
+        assert_eq!(due.tags, ["marked"]);
+        assert_eq!(due.show_when_empty, visible);
+        assert!(
+            defs.project_property_member("due")?
+                .property_definition()
+                .inline
+        );
+        Ok(())
+    };
+    check("datetime.date-property", false)?;
+    let change = |from: &str, to: &str| {
+        let target = EditTarget {
+            kind: EditKind::TagField {
+                owner: "due".into(),
+                local: Some(from.into()),
+            },
+            file: "Tags".into(),
+            node: "Tags#project/due".into(),
+            plugin: String::new(),
+            entry: "tag-definitions".into(),
+            field: "system.property.type".into(),
+            row_name: "system.property.type".into(),
+            original: from.into(),
+        };
+        views::save_edit(&Project::new(root), &target, to, &|| true)
+    };
+    change("datetime.DateTime", "String")?;
+    check("system.property", true)?;
+    change("String", "datetime.DateTime")?;
+    check("datetime.date-property", false)?;
+    assert!(!fs::read_to_string(path)?.contains("base: datetime.date-property"));
+    Ok(())
+}
+
+#[test]
 fn project_date_and_boolean_reopen_on_the_same_rust_node() -> TestResult {
     use crate::sync::{Project, views::save_edit};
     let temp = tempfile::tempdir()?;
@@ -168,8 +279,8 @@ value_plugins: {datetime: {}}
 tag-definitions:
   issue:
     properties:
-      due: {value-type: datetime.DateTime, show-when-empty: true}
-      closed: {value-type: boolean, show-when-empty: true}
+      due: {type: datetime.DateTime, show-when-empty: true}
+      closed: {type: boolean, show-when-empty: true}
 tag-extensions:
   rust.fn: {tags: [issue]}
 ";
@@ -177,6 +288,7 @@ tag-extensions:
     let project = Project::new(root);
     let open = || synced(root, "lib.rs");
     let original = open()?;
+    assert_date_property(&original, "issue.due");
     let index = original
         .outline
         .nodes

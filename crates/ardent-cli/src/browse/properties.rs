@@ -137,9 +137,9 @@ pub(super) fn finish(
         for key in tag_rows.members.get(&node).into_iter().flatten() {
             include(key);
         }
-        declarations.insert((node, rows.len()), "system.root.type".into());
+        declarations.insert((node, rows.len()), "system.root.base".into());
         rows.push(Property {
-            name: "type".into(),
+            name: "base".into(),
             value: item.type_tag.clone(),
             inline: false,
         });
@@ -422,7 +422,7 @@ tag-definitions:
     color: '#888888'
     properties:
       note: string
-      hint: {value-type: string, inline: true, show-when-empty: true}
+      hint: {type: string, inline: true, show-when-empty: true}
       missing: string
       done: boolean
       count: integer",
@@ -515,7 +515,7 @@ tag-definitions:
         assert_eq!(
             shown,
             [
-                ("type", "txt.file"),
+                ("base", "txt.file"),
                 ("tags", ""),
                 ("description", ""),
                 ("show-when-empty", "true"),

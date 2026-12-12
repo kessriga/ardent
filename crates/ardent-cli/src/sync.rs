@@ -542,12 +542,11 @@ fn run_with_lock(
         },
         tag_definitions::Packages {
             formats: &mut plugins,
-            views: tag_definitions::ViewDeclarations::from_views(&views).map_err(|reason| {
-                SyncError::Config {
+            views: tag_definitions::ViewDeclarations::from_plugins(&views, &report.values)
+                .map_err(|reason| SyncError::Config {
                     path: ardent_dir.join(config::FILE_NAME),
                     source: ConfigError::InvalidTags(reason),
-                }
-            })?,
+                })?,
         },
         &ardent_dir,
         &walk,

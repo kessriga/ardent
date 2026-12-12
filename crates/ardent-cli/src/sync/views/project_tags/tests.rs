@@ -62,7 +62,7 @@ fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
     fs::create_dir_all(entries.parent().ok_or("missing view directory")?)?;
     fs::write(
         &entries,
-        "schema: 1\nentries:\n  - anchor: {path: 'other.md#Item', fingerprint: '0000000000000000', status: confirmed}\n    properties: {estimate: {value-type: integer, required: true}}\n    fields: {}\n",
+        "schema: 1\nentries:\n  - anchor: {path: 'other.md#Item', fingerprint: '0000000000000000', status: confirmed}\n    properties: {estimate: {type: integer, required: true}}\n    fields: {}\n",
     )?;
     let choices = project.property_catalog(&|| true)?;
     for key in [
@@ -92,7 +92,7 @@ fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Bo
     let dir = temp.path().join(ARDENT_DIR);
     let config = dir.join(config::FILE_NAME);
     let text = format!(
-        "{CONFIG}tag-definitions:\n  linked:\n    properties:\n      source: {{value-type: reference, required: true, target-tag: rust.file}}\n"
+        "{CONFIG}tag-definitions:\n  linked:\n    properties:\n      source: {{type: reference, required: true, target-tag: rust.file}}\n"
     );
     fs::write(&config, &text)?;
     fs::write(temp.path().join("fresh.rs"), "fn ready() {}\n")?;
@@ -411,14 +411,14 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
         .into_iter()
         .map(|field| field.declaration)
         .collect();
-    assert!(keys.iter().any(|key| key == "system.property.value-type"));
+    assert!(keys.iter().any(|key| key == "system.property.type"));
     assert!(
         !keys
             .iter()
             .any(|key| key == "system.property.inherit-value")
     );
     flag.fields = [
-        ("system.property.value-type".into(), "Boolean".into()),
+        ("system.property.type".into(), "Boolean".into()),
         ("system.property.inline".into(), "true".into()),
         ("system.property.required".into(), "false".into()),
     ]

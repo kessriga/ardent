@@ -189,7 +189,7 @@ impl Receipt {
                     !key.contains('.')
                         || matches!(
                             key.as_str(),
-                            "system.root.name" | "system.root.tags" | "system.root.type"
+                            "system.root.name" | "system.root.tags" | "system.root.base"
                         )
                 })
             {
