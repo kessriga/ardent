@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 23:27'
-updated_date: '2026-12-12 23:14'
+updated_date: '2026-12-12 23:56'
 labels: []
 dependencies:
   - TASK-53
@@ -32,20 +32,20 @@ remains available to formulas.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A caller can discover applicable commands for a selected node and for a specific property on it.
-- [ ] #2 A caller can invoke a permitted node action. Source edits follow the action permissions from TASK-31.
-- [ ] #3 Examples specify the result, any write, and the behavior for an inapplicable or read-only target.
-- [ ] #4 Run next date or previous date on the selected DateTime property through the command interface.
-- [ ] #5 Plugin commands use Wasmtime async from the outset. Waiting for input or approval needs no dedicated thread.
-- [ ] #6 A test plugin resumes in place after a prompt. The terminal stays responsive during the wait.
+- [x] #1 A caller can discover applicable commands for a selected node and for a specific property on it.
+- [x] #2 A caller can invoke a permitted node action. Source edits follow the action permissions from TASK-31.
+- [x] #3 Examples specify the result, any write, and the behavior for an inapplicable or read-only target.
+- [x] #4 Run next date or previous date on the selected DateTime property through the command interface.
+- [x] #5 Plugin commands use Wasmtime async from the outset. Waiting for input or approval needs no dedicated thread.
+- [x] #6 A test plugin resumes in place after a prompt. The terminal stays responsive during the wait.
 
-- [ ] #7 Cancellation discards the preview. Approval rechecks grants and revisions and applies only the reviewed edit.
+- [x] #7 Cancellation discards the preview. Approval rechecks grants and revisions and applies only the reviewed edit.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Changed Markdown is formatted with rumdl
-- [ ] #2 README and specs match the new behavior
+- [x] #1 Changed Markdown is formatted with rumdl
+- [x] #2 README and specs match the new behavior
 - [ ] #3 OpenSpec change archived in the same PR when the task has one
 - [ ] #4 For code or input changes, record the maintainer’s passing just check after the last fix.
 - [ ] #5 For prose or planning changes alone, the documentation checks pass.
@@ -79,4 +79,13 @@ pure CEL functions remain available for read-only values.
 With TASK-53 merged, declare >datetime.nextDate and >datetime.previousDate once on #datetime.date-property. Both reuse
 the normal property edit. There are no separate date actions. Keep command identity distinct from action identity
 so >rust.rename can coordinate @rust.rename without changing existing grants.
+
+Implemented the command interface and the configurable > shortcut for a selected property. Terminal tests cover resize
+and concurrent sync during a WebAssembly prompt. Tests also cover cancellation, replacement of an approved candidate,
+withdrawn grants and stale values. The datetime commands save through the existing project and view writers.
+
+RUST_TEST_THREADS=4 just check-fast passed with a clean user configuration. A prior parallel run timed out while
+preparing a live Rust rename. The native guest workspace and both package tests passed. Built the changed datetime and
+CEL components directly for wasm32-wasip2 because the local WASI SDK lacks stdbool.h. The maintainer’s final just check
+and archival remain pending.
 <!-- SECTION:NOTES:END -->
