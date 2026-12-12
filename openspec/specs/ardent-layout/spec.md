@@ -70,8 +70,8 @@ preserve the user's ignore rules. Only the approving user SHALL have access to t
 
 ### Requirement: Initial content
 
-After the user confirms, fresh init SHALL create a schema-1 project configuration with the chosen plugins under
-`formats` or `views` according to kind, default settings for new entries, and empty excludes. It SHALL write
+After the user confirms, fresh init SHALL create a schema-1 project configuration with explicit choices under `formats`,
+`views` or `value_plugins` according to kind, default settings for new entries, and empty excludes. It SHALL write
 `.ardent/.gitignore` with the line `/cache/`.
 
 #### Scenario: No formats selected
@@ -254,8 +254,9 @@ The name `structure` SHALL be reserved. Ardent SHALL reject a plugin with an inv
 
 ### Requirement: Format plugins in the configuration
 
-`config.yaml` SHALL enable format plugins by name under `formats`. Only the listed format plugins SHALL run. `files` and
-`prefixes` under a format SHALL replace the plugin's defaults; when a key is absent, the plugin's default SHALL apply.
+`config.yaml` SHALL enable format plugins by name under `formats`. Ardent SHALL also run required format dependencies.
+`files` and `prefixes` under a format SHALL replace the plugin's defaults; when a key is absent, the plugin's default
+SHALL apply.
 
 #### Scenario: Pattern override
 
@@ -264,7 +265,7 @@ The name `structure` SHALL be reserved. Ardent SHALL reject a plugin with an inv
 
 #### Scenario: Format not listed
 
-- **WHEN** `config.yaml` lists only `markdown` under `formats`
+- **WHEN** `config.yaml` lists only `markdown` under `formats` and no enabled plugin requires Rust
 - **THEN** Ardent tracks no `.rs` file
 
 #### Scenario: Prefix override
@@ -274,12 +275,12 @@ The name `structure` SHALL be reserved. Ardent SHALL reject a plugin with an inv
 
 ### Requirement: View plugins in the configuration
 
-`config.yaml` SHALL enable view plugins by name under `views`, as a mapping from the plugin name to its settings. Only
-the listed view plugins SHALL run.
+`config.yaml` SHALL enable view plugins by name under `views`, as a mapping from the plugin name to its settings. Ardent
+SHALL also run required view dependencies.
 
 #### Scenario: View enabled
 
-- **WHEN** `config.yaml` contains `views: {comments: {}}`
+- **WHEN** `config.yaml` enables only `views: {comments: {}}` and comments has no dependencies
 - **THEN** Ardent runs the `comments` view plugin and no other view plugin
 
 ### Requirement: Dashboard settings
@@ -409,8 +410,8 @@ neither plugin.
 ### Requirement: Plugin manifest
 
 Each project plugin SHALL have a manifest `plugin.yaml` with `schema`, `name`, `version`, and `kind`. `name` SHALL equal
-the name of its directory. `kind` SHALL be `format` or `view`. File names in the manifest SHALL be relative to the
-plugin directory.
+the name of its directory. `kind` SHALL be `format`, `view` or `value`. File names in the manifest SHALL be relative to
+the plugin directory.
 
 #### Scenario: Format manifest
 
@@ -486,11 +487,10 @@ Ardent SHALL write each file in `.ardent/` into `.ardent/cache/tmp/` first and t
 
 ### Requirement: Update installed release format plugins
 
-From any directory in a project, `ardent update` SHALL replace each differing, installed release format plugin with a
-complete copy of its package from the running release. It SHALL compare package paths and file contents, preserve
-project configuration and plugins with other identities, and skip release plugins the project has not installed. A
-locally modified format plugin with the same directory and manifest name as a bundled format plugin SHALL count as that
-bundled plugin.
+From any project directory, `ardent update` SHALL compare installed format packages with the running release by path and
+content and replace each differing bundle in full. Matching directory and manifest names identify a bundle even after
+local edits. The command SHALL preserve project configuration and unrelated plugins. It SHALL install an absent format
+only if a bundle being updated requires it and neither scope supplies it.
 
 #### Scenario: A component changes without a version change
 
@@ -704,9 +704,9 @@ missing from the user theme directory, the diagnostic SHALL identify the expecte
 ### Requirement: Select enabled plugins
 
 Interactive init SHALL show **Enabled plugins** with one row per distinct installed plugin across both scopes plus any
-enabled plugin missing from both scopes. Fresh rows SHALL start unchecked. On a repeat visit enabled rows SHALL start
-checked. Missing enabled rows SHALL be checked, disabled and labeled missing. Init SHALL preserve them when saving other
-choices.
+enabled plugin missing from both scopes. Fresh rows SHALL start unchecked. On a repeat visit explicit selections and
+their dependencies SHALL start checked. Missing explicit selections SHALL be checked, disabled and labeled missing. Init
+SHALL preserve them when saving other choices.
 
 #### Scenario: Inventory and project precedence
 
@@ -734,9 +734,9 @@ choices.
 ### Requirement: Install the release and user packages
 
 On macOS and Linux, `just install` and the README's `curl ... | sh` command SHALL install Ardent and its matching
-Markdown, Rust and markdown-task packages without Python. The latter SHALL work outside a source checkout. Installation
-SHALL create the XDG user plugin directory and refresh the complete built-in packages there when their paths or contents
-differ. It SHALL preserve other plugins and project installations.
+Markdown, Rust, YAML, markdown-task and datetime packages without Python. The latter SHALL work outside a source
+checkout. Installation SHALL create the XDG user plugin directory and refresh the complete built-in packages there when
+their paths or contents differ. It SHALL preserve other plugins and project installations.
 
 #### Scenario: Reinstall with a changed component at the same version
 
@@ -749,7 +749,7 @@ differ. It SHALL preserve other plugins and project installations.
 #### Scenario: Install outside the checkout
 
 - **WHEN** someone runs the documented shell pipeline from an empty directory with the documented prerequisites
-- **THEN** the installed executable runs and all three complete built-ins exist under the user's XDG Ardent plugin
+- **THEN** the installed executable runs and all five complete built-ins exist under the user's XDG Ardent plugin
   directory.
 
 ### Requirement: Manage installed packages by scope
@@ -958,3 +958,70 @@ the approval. Preview and cancellation SHALL preserve any existing record.
   was lost
 - **AND** completed writes, pending source files and intervening edits keep their current contents
 - **AND** a later sync can refresh the outline and a restored copy of the old record cannot authorize writes
+
+### Requirement: Resolve dependencies from installed packages
+
+Init, the browser and sync SHALL follow each selected package's manifest dependencies transitively, once per package.
+Each lookup SHALL prefer the project copy and use the user copy only when the project copy is absent. Ardent SHALL check
+the required kind and report a missing, invalid or cyclic dependency with its chain and cause.
+
+#### Scenario: An existing project gains a dependency
+
+- **GIVEN** an existing project enables `markdown-task` and the installed update adds requirements on `markdown` and
+  `datetime`, both available in user scope
+- **WHEN** a reader runs `ardent sync` and opens the project without rerunning init
+- **THEN** sync tracks Markdown files, the reader can edit a typed deadline and the configuration retains its bytes
+
+#### Scenario: A broken project pin shadows a user package
+
+- **WHEN** the project copy of `datetime` has the wrong kind and a valid user copy exists
+- **THEN** sync reports `markdown-task -> datetime`, the project path and the kind mismatch and exits with status 1
+- **AND** independent formats still sync and existing deadlines retain their stored text
+
+#### Scenario: A transitive dependency closes a cycle
+
+- **WHEN** a selection requires `a -> b -> c -> b`
+- **THEN** init identifies that cycle and lets the user revise the selection before saving
+- **AND** a project opened with this selection reports the cycle and keeps unrelated plugins available
+
+### Requirement: Show why a dependency is enabled
+
+Init SHALL show installed dependencies checked with the names of the packages that require them. It SHALL preserve
+explicit selections separately, recompute requirements on each toggle and save only explicit choices. It SHALL reject a
+new selection with unsatisfied dependencies before writing and preserve previously configured missing entries.
+
+#### Scenario: Select only Markdown tasks
+
+- **WHEN** a reader selects only `markdown-task`
+- **THEN** `markdown` and `datetime` show as checked and required by `markdown-task`
+- **AND** confirming saves only `markdown-task` under `views` and reopening init shows the same three checked rows
+
+#### Scenario: Drop a requirement
+
+- **WHEN** the reader clears `markdown-task` after explicitly selecting `datetime` and enabling another plugin that also
+  requires `markdown`
+- **THEN** both dependencies stay checked
+- **AND** clearing the other plugin releases `markdown` while `datetime` stays checked
+
+#### Scenario: Revise a selection after a missing dependency
+
+- **WHEN** a reader tries to enable `markdown-task` without an installed `datetime`
+- **THEN** init shows `markdown-task -> datetime` and suggests `ardent plugin install datetime`
+- **AND** the reader can revise or cancel the selection with the original project and packages intact
+
+### Requirement: Supply the bundled value plugin
+
+The release SHALL include `datetime` in the same inventory as the other bundled plugins for installation, listing,
+removal and updates. Updating a project copy of `markdown-task` SHALL ensure its bundled dependencies are available
+before replacing that copy. The update SHALL preserve configuration, view entries and unrelated package choices.
+
+#### Scenario: Update an older project installation
+
+- **WHEN** `ardent update` upgrades a project copy of `markdown-task` and neither scope has `datetime`
+- **THEN** it installs the bundled `datetime` in project scope before publishing the new view plugin
+- **AND** a failed dependency install leaves the old view plugin usable and reports the cause
+
+#### Scenario: Reuse the standard installation
+
+- **WHEN** an update requires `datetime` and a valid user copy supplies it with no project pin
+- **THEN** the project uses that package and gains no local copy

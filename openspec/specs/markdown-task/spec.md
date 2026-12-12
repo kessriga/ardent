@@ -9,10 +9,10 @@ file.
 
 ### Requirement: Show an optional deadline on the anchored checkbox
 
-The enabled `markdown-task` view plugin SHALL add `markdown.task` as a prototype in the `tags` of `markdown.checkbox`.
-Every checkbox SHALL inherit the mixin's optional String property `markdown.task.deadline`. The full property list SHALL
-show its declaration and its value, including an unset value. The plugin SHALL set `inline` and `show-when-empty` to
-true on the deadline declaration.
+The `markdown-task` view plugin SHALL require `markdown` and `datetime`. When enabled, it SHALL add `markdown.task` as a
+prototype in the `tags` of `markdown.checkbox`. Every checkbox SHALL inherit the mixin's optional `datetime.DateTime`
+property `markdown.task.deadline`. The full property list SHALL show its declaration and its value, including an unset
+value. The plugin SHALL set `inline` and `show-when-empty` to true on the deadline declaration.
 
 #### Scenario: Inspect the checkbox type
 
@@ -62,10 +62,9 @@ same deadline on the same checkbox and preserve the source and valid view file b
 
 ### Requirement: Set a checkbox deadline to a calendar date
 
-The Markdown task view plugin SHALL make the deadline writable on every checkbox, including an unset deadline. For a
-first or replacement value it SHALL require a real calendar date with four ASCII year digits, two month digits and two
-day digits, separated by hyphens in `YYYY-MM-DD` order. Ardent SHALL store the accepted date as text. An existing text
-deadline SHALL remain visible and editable even if it predates this input rule.
+With `datetime` available, every checkbox deadline SHALL be editable, including an unset deadline and older free text.
+The ordinary editor SHALL show `YYYY-MM-DD` on entry. On Enter, Ardent SHALL ask `datetime` to validate the date and
+store the accepted text in the supplying view entry. A failed submission SHALL keep the draft open for correction.
 
 #### Scenario: Save a leap day
 
@@ -74,7 +73,7 @@ deadline SHALL remain visible and editable even if it predates this input rule.
 
 #### Scenario: Reject invalid typed input
 
-- **WHEN** the reader submits an empty deadline, `2026-02-29`, `2026-2-4`, or `next Friday`
+- **WHEN** the reader submits an empty deadline, `2026-02-29`, `2026-2-4`, `2028-02-29T09:30`, or `next Friday`
 - **THEN** the plugin reports that a valid date in YYYY-MM-DD format is required
 - **AND** the stored deadline retains its previous value
 
@@ -90,3 +89,20 @@ deadline SHALL remain visible and editable even if it predates this input rule.
 - **AND** saving `2028-02-29` supplies the deadline in the checkbox’s anchored `markdown-task` entry and reveals the
   value inline
 - **AND** the Markdown source keeps its original contents
+
+#### Scenario: Correct a rejected date in place
+
+- **WHEN** a reader submits `2027-02-29` and corrects the year to `2028` in the open editor
+- **THEN** Enter saves `2028-02-29` with no time and preserves the other fields, entry ID and source bytes
+
+### Requirement: Keep deadlines readable without the type provider
+
+When `markdown` and `markdown-task` are available but `datetime` is missing or unusable, Ardent SHALL display the stored
+deadline text, explain which dependency failed and disable typed edits and date operations. Restoring the provider SHALL
+restore those capabilities on reopen.
+
+#### Scenario: Recover a missing provider
+
+- **WHEN** the reader opens a project after removing the last copy of `datetime`
+- **THEN** the checkbox shows the saved deadline as read-only and the diagnostic identifies `markdown-task -> datetime`
+- **AND** reinstalling `datetime` and reopening allows editing the same deadline without a migration
