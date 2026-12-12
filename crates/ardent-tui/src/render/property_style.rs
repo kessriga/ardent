@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use ardent_core::outline;
 use ardent_core::properties::Property;
-use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_core::tags::{PROPERTY_BASE, TagDefinitions, ValueType};
 use ardent_core::theme::Rgb;
 use ardent_core::view::{self, FieldValue, Reference};
 use ratatui::style::{Color, Style};
@@ -48,7 +48,11 @@ pub(super) fn display_property<'a>(
     if let Some(template) = property_template {
         template.clone_into(&mut display.to_mut().value);
     }
-    if declaration == Some("system.root.type")
+    if (matches!(declaration, Some("system.root.base" | PROPERTY_BASE))
+        || matches!(
+            declaration,
+            Some("system.property.type" | "system.argument.type")
+        ) && tag_value.is_some())
         && !property.name.is_empty()
         && !property.value.is_empty()
     {

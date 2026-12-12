@@ -278,7 +278,7 @@ fn choice_signature(choice: &ActionChoice) -> Value {
 fn parameter(argument: &ActionParameter) -> Value {
     let mut value = json!({"name":argument.name,"type":format!("{:?}",argument.value_type.unconfigured()),"required":argument.required});
     if argument.value_type != argument.value_type.unconfigured() {
-        value["value-type"] = json!(argument.value_type);
+        value["type"] = json!(argument.value_type);
     }
     if let Some(description) = &argument.description {
         value["description"] = json!(description);
@@ -410,7 +410,7 @@ mod conversation_tests {
             Proposal::Plan(_)
         ));
         assert!(matches!(
-            decode(json!({"reason":"User request","create_tag":{"name":"flag","type":null,"fields":[]}}))?.reply,
+            decode(json!({"reason":"User request","create_tag":{"name":"flag","base":null,"fields":[]}}))?.reply,
             Proposal::CreateTag { .. }
         ));
         for malformed in [

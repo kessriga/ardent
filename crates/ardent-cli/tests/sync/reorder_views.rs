@@ -288,7 +288,7 @@ fn recover_an_older_reorder_that_treated_a_fixed_string_as_a_reference() -> Test
     let after = "- Second\n- First\n";
     project.write(file, after)?;
     project.write(".ardent/config.yaml", &format!(
-        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      label: {{value-type: string, allowed-values: ['@[{first}]', '@[{second}]']}}\n"
+        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      label: {{type: string, allowed-values: ['@[{first}]', '@[{second}]']}}\n"
     ))?;
     let sidecar = "views/README.md/@tags.yaml";
     let path = format!(".ardent/{sidecar}");

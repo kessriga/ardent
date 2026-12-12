@@ -72,7 +72,7 @@ impl Entry {
             row,
             Self::detail(child, format!("name: {}", parameter.name)),
             Self::detail(child, format!("required: {}", parameter.required)),
-            Self::detail(child, format!("value-type: {}", parameter.value_type)),
+            Self::detail(child, format!("type: {}", parameter.value_type)),
         ];
         if let Some(constraint) = &parameter.constraint {
             rows.push(Self::detail(child, format!("constraint: {constraint}")));
@@ -622,7 +622,7 @@ mod tests {
         list.navigate(Action::Unfold);
         let rows = view(&list, 100, 12, 0).0;
         assert!(rows.contains("⚬ name: child-type"));
-        assert!(rows.contains("⚬ value-type: Tag"));
+        assert!(rows.contains("⚬ type: Tag"));
         list.navigate(Action::Fold);
         list.navigate(Action::Fold);
         for action in [
@@ -701,7 +701,7 @@ mod tests {
         list.navigate(Action::Unfold);
         list.navigate(Action::Next);
         let rows = view(&list, 70, 16, 0).0;
-        assert!(rows.contains("⚬ value-type: Boolean"), "{rows}");
+        assert!(rows.contains("⚬ type: Boolean"), "{rows}");
         assert!(rows.contains("▾ allowed-values"), "{rows}");
         assert!(rows.contains("⚬ false"), "{rows}");
     }

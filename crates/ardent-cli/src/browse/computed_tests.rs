@@ -741,7 +741,7 @@ fn parent_tag_defaults_fill_matching_child_properties_before_instance_overrides(
         r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  review: {color: "#4477aa", properties: {priority: {value-type: integer, inline: true}}}
+  review: {color: "#4477aa", properties: {priority: {type: integer, inline: true}}}
   extra: {color: "#777777", children: [params]}
 tag-extensions:
   rust.fn:

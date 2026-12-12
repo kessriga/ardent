@@ -8,6 +8,7 @@ interface provider {
     record declaration {
         name: string,
         hint: string,
+        property-base: option<string>,
         fields: list<field>,
         operations: list<string>,
     }

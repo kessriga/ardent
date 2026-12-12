@@ -9,11 +9,11 @@ use crate::tests::{files, scanned_document};
 
 fn document(_: &str) -> io::Result<Document> {
     let mut doc = scanned_document("sample", "notes.md", String::new(), &[]);
-    doc.declarations.insert((0, 0), "system.root.type".into());
+    doc.declarations.insert((0, 0), "system.root.base".into());
     Arc::make_mut(&mut doc.properties).insert(
         0,
         vec![Property {
-            name: "type".into(),
+            name: "base".into(),
             value: doc.outline.nodes[0].type_tag.clone(),
             inline: false,
         }],
@@ -263,8 +263,7 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     press(&mut browser, &[Char('p')]);
     let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
     assert!(
-        screen.contains("⁘system.action.enabled properties")
-            && screen.contains("value-type: Boolean"),
+        screen.contains("⁘system.action.enabled properties") && screen.contains("type: Boolean"),
         "{screen}"
     );
 }
@@ -345,7 +344,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
         "{folded}"
     );
     press(&mut browser, &[KeyCode::BackTab]);
-    browser.select_inspector_path(&["system.root.type"], &document);
+    browser.select_inspector_path(&["system.root.base"], &document);
     press(&mut browser, &[Char('t')]);
     assert!(screen(&browser).contains("@system.action properties"));
     browser.select_inspector_path(&["system.tag.final"], &document);

@@ -86,8 +86,7 @@ fn recover_fixed_strings_from_the_journal_after_declarations_change() -> io::Res
         fs::write(root.join(SOURCE), OLD)?;
         let config_path = metadata.join(config::FILE_NAME);
         let config_text = |fixed| {
-            let options =
-                format!("{{value-type: string, allowed-values: ['@[{ONE}]', '@[{TWO}]']}}");
+            let options = format!("{{type: string, allowed-values: ['@[{ONE}]', '@[{TWO}]']}}");
             let label = if fixed { options.as_str() } else { "string" };
             format!(
                 "schema: 1\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {{label: {label}, unused: {options}, target: reference}}\n"

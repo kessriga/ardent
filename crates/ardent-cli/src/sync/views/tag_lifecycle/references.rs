@@ -79,11 +79,7 @@ impl Edit<'_> {
                     .declared_type()
                     .with_target_tag(self.new.unwrap_or_default())
                     .map_err(io::Error::other)?;
-                let key = if map.contains_key("type") {
-                    "type"
-                } else {
-                    "value-type"
-                };
+                let key = "type";
                 map.remove("target-tag");
                 map.insert(key.into(), serde_json::to_value(kind)?);
             }

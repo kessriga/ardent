@@ -139,7 +139,7 @@ impl TagInput {
                     .value()
                     .map_or('#', |id| self.catalog.definitions.declaration_marker(id));
                 format!(
-                    "{marker}{} · type: {}",
+                    "{marker}{} · base: {}",
                     self.draft.name,
                     choices.field_label()
                 )
@@ -292,7 +292,7 @@ impl TagInput {
             Field::Type(choices) => {
                 self.draft.type_tag = choices
                     .value()
-                    .ok_or_else(|| io::Error::other("Choose a type."))?
+                    .ok_or_else(|| io::Error::other("Choose a base."))?
                     .into();
             }
             Field::Property {

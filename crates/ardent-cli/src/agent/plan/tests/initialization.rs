@@ -208,7 +208,7 @@ tag-definitions:
   review:
     color: '#123456'
     properties:
-      score: {value-type: integer, required: true, allowed-values: [1, 2]}
+      score: {type: integer, required: true, allowed-values: [1, 2]}
 tag-extensions:
   rust.mod: {tags: [{tag: review, required: true}]}
   rust.fn: {tags: [{tag: review, required: true}]}
@@ -319,11 +319,11 @@ tag-definitions:
   review:
     color: '#123456'
     properties:
-      reason: {value-type: string, required: true, allowed-values: ['']}
+      reason: {type: string, required: true, allowed-values: ['']}
   estimate:
     color: '#456789'
     properties:
-      score: {value-type: integer, required: true, allowed-values: []}
+      score: {type: integer, required: true, allowed-values: []}
 tag-extensions:
   rust.fn: {tags: [{tag: review, required: true}]}
   rust.mod: {tags: [{tag: estimate, required: true}]}
@@ -390,7 +390,7 @@ tag-definitions:
     child-defaults: {count: {review.score: 2}}
   review:
     color: '#123457'
-    properties: {score: {value-type: integer, required: true}}
+    properties: {score: {type: integer, required: true}}
 tag-extensions:
   rust.field: {tags: [{tag: review, required: true}]}
 "##,
@@ -442,7 +442,7 @@ formats: {rust: {}}
 tag-definitions:
   review:
     color: '#123456'
-    properties: {score: {value-type: integer, required: true}}
+    properties: {score: {type: integer, required: true}}
 "##,
     )?;
     let (candidate, _) = project.agent_outline(
@@ -513,7 +513,7 @@ formats: {rust: {}}
 tag-definitions:
   review:
     color: '#123456'
-    properties: {score: {value-type: integer, required: true, allowed-values: [1, 2]}}
+    properties: {score: {type: integer, required: true, allowed-values: [1, 2]}}
 tag-extensions:
   rust.attribute: {tags: [{tag: review, required: true}]}
 "##,
@@ -572,7 +572,7 @@ fn required_reference_targets_are_read_when_the_matching_creation_is_requested()
     let (dir, project) = format_project("rust", "a.rs", source)?;
     fs::write(
         dir.path().join(".ardent/config.yaml"),
-        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review:\n    color: '#123456'\n    properties:\n      source: {value-type: reference, required: true, target-tag: rust.struct}\ntag-extensions:\n  rust.field: {tags: [review]}\n",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review:\n    color: '#123456'\n    properties:\n      source: {type: reference, required: true, target-tag: rust.struct}\ntag-extensions:\n  rust.field: {tags: [review]}\n",
     )?;
     let other = dir.path().join("other.rs");
     fs::write(&other, "struct Before;\n")?;

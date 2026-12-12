@@ -35,6 +35,10 @@ fn validate(info: &Metadata, name: &str, version: &str) -> Result<(), RuntimeErr
             ValueType::from_member_type_name(&format!("{name}.{}", ty.name)),
             Some(ValueType::Plugin(_))
         ) || !types.insert(&ty.name)
+            || ty.property_base.as_deref().is_some_and(|base| {
+                !config::valid_property_name(base)
+                    || info.types.iter().any(|other| base == other.name)
+            })
             || ty.fields.is_empty()
             || ty.hint.chars().any(char::is_control)
             || ty
@@ -214,6 +218,14 @@ mod tests {
         plugin.metadata.types.push(plugin.metadata.types[0].clone());
         assert!(validate(&plugin.metadata, "datetime", "0.1.0").is_err());
         plugin.metadata.types.pop();
+        let ty = &mut plugin.metadata.types[0];
+        assert_eq!(ty.property_base.as_deref(), Some("date-property"));
+        for invalid in ["other.base", "DateTime", ""] {
+            plugin.metadata.types[0].property_base = Some(invalid.into());
+            assert!(validate(&plugin.metadata, "datetime", "0.1.0").is_err());
+        }
+        plugin.metadata.types[0].property_base = None;
+        validate(&plugin.metadata, "datetime", "0.1.0")?;
         assert!(
             check(
                 &plugin.metadata.types[0],

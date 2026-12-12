@@ -53,7 +53,7 @@ pub(super) struct Declaration {
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct CommandDeclaration {
-    #[serde(rename = "type", alias = "prototype")]
+    #[serde(rename = "base")]
     prototype: String,
     granted_by: Vec<String>,
     #[serde(default)]
@@ -66,7 +66,7 @@ struct SharedCommand {
     title: String,
     description: String,
     target: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "base")]
     type_tag: String,
     properties: Members,
     arguments: Members,

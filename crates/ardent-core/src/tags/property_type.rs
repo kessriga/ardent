@@ -189,12 +189,12 @@ pub(super) mod member_fields {
     use super::*;
     #[derive(Serialize)]
     struct Written<'a> {
-        #[serde(rename = "value-type")]
+        #[serde(rename = "type")]
         kind: &'a DeclaredType,
     }
     #[derive(Deserialize)]
     struct Read {
-        #[serde(rename = "value-type", alias = "type")]
+        #[serde(rename = "type")]
         kind: DeclaredType,
         #[serde(default, rename = "target-tag")]
         legacy: Option<String>,
@@ -231,15 +231,15 @@ mod tests {
             ("reference", reference.clone()),
             ("list<reference>", json!({"list": reference})),
         ] {
-            let nested = json!({"value-type": ty, "required": true});
+            let nested = json!({"type": ty, "required": true});
             let current: MemberDefinition = serde_json::from_value(nested.clone())?;
             let legacy: MemberDefinition = serde_json::from_value(
-                json!({"value-type": name, "target-tag": "review", "required": true}),
+                json!({"type": name, "target-tag": "review", "required": true}),
             )?;
             assert_eq!(current, legacy);
             assert_eq!(current.target_tag(), Some("review"));
             let encoded = serde_json::to_value(current)?;
-            assert_eq!(encoded["value-type"], nested["value-type"]);
+            assert_eq!(encoded["type"], nested["type"]);
             assert!(encoded.get("target-tag").is_none());
         }
         Ok(())
@@ -248,11 +248,11 @@ mod tests {
     #[test]
     fn restrictions_require_a_reference_type_and_one_source() {
         for invalid in [
-            json!({"value-type": "string", "target-tag": "review"}),
-            json!({"value-type": {"integer": {"target-tag": "review"}}}),
-            json!({"value-type": {"reference": {"target-tag": "review"}}, "target-tag": "review"}),
-            json!({"value-type": {"reference": {"target-tag": "review", "other": true}}}),
-            json!({"value-type": "reference", "other": true}),
+            json!({"type": "string", "target-tag": "review"}),
+            json!({"type": {"integer": {"target-tag": "review"}}}),
+            json!({"type": {"reference": {"target-tag": "review"}}, "target-tag": "review"}),
+            json!({"type": {"reference": {"target-tag": "review", "other": true}}}),
+            json!({"type": "reference", "other": true}),
         ] {
             assert!(
                 serde_json::from_value::<MemberDefinition>(invalid.clone()).is_err(),
@@ -260,7 +260,7 @@ mod tests {
             );
         }
         for kind in [json!({"reference": {}}), json!({"list": {"reference": {}}})] {
-            let parsed = serde_json::from_value::<MemberDefinition>(json!({"value-type": kind}))
+            let parsed = serde_json::from_value::<MemberDefinition>(json!({"type": kind}))
                 .expect("unrestricted type");
             assert!(parsed.target_tag().is_none());
         }

@@ -25,10 +25,10 @@ tag-definitions:
   reviewer: {}
   issue:
     properties:
-      priority: {value-type: integer, required: true}
+      priority: {type: integer, required: true}
   tagged:
     properties:
-      labels: {value-type: list<tag>, required: true}",
+      labels: {type: list<tag>, required: true}",
         )
         .expect("catalog fixture")
         .tag_definitions,
@@ -156,7 +156,7 @@ fn assign_from_outline_selects_existing_or_creates_the_shorter_name() {
         "{screen}"
     );
     key(&mut browser, Enter);
-    assert!(view(&browser).contains("type: #system.tag"));
+    assert!(view(&browser).contains("base: #system.tag"));
     key(&mut browser, Enter);
     type_text(&mut browser, "t#review");
     key(&mut browser, Down);
@@ -318,11 +318,11 @@ fn project_tag_markers_follow_the_type_chain_and_keep_the_selected_identity() {
         catalog.definitions = Config::from_yaml(
             "schema: 1
 tag-definitions:
-  field: {type: system.property}
-  qa.field: {type: field}
-  command: {type: system.action}
-  qa.command: {type: command}
-  qa.combined: {type: field, tags: [qa.command]}
+  field: {base: system.property}
+  qa.field: {base: field}
+  command: {base: system.action}
+  qa.command: {base: command}
+  qa.combined: {base: field, tags: [qa.command]}
   review: {}",
         )
         .map_err(io::Error::other)?
@@ -367,7 +367,7 @@ tag-definitions:
                 inspection.contains("@qa.command properties"),
                 "{inspection}"
             );
-            assert!(inspection.contains("type: @command"), "{inspection}");
+            assert!(inspection.contains("base: @command"), "{inspection}");
             assert!(inspection.contains("┄ @command"), "{inspection}");
         } else if id == "qa.combined" {
             assert!(
@@ -397,9 +397,9 @@ fn catalog_entries_fold_only_their_own_properties_and_open_leaf_details() -> io:
 formats: {demo: {}}
 tag-definitions:
   issue: {properties: {estimate: integer}}
-  task: {type: issue, properties: {due: string}}
-  field: {type: system.property, properties: {units: string}}
-  publish: {type: system.action, properties: {target: string}}
+  task: {base: issue, properties: {due: string}}
+  field: {base: system.property, properties: {units: string}}
+  publish: {base: system.action, properties: {target: string}}
 tag-extensions:
   demo.item: {properties: {extra: boolean}}",
         )

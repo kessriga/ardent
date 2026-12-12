@@ -75,7 +75,7 @@ fn repeated_deletions_keep_orphans_distinct_from_each_other_and_from_the_survivo
     let view_file = ".ardent/views/list.md/notes.yaml";
     project.write("list.md", "- Same\n- Same\n- Same\n")?;
     project.write(config_file, &format!(
-        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      target: {{value-type: reference, allowed-values: ['@[{first}]', '@[{second}]', '@[{third}]']}}\n    fields: {{review.target: '@[{first}]'}}\n"
+        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      target: {{type: reference, allowed-values: ['@[{first}]', '@[{second}]', '@[{third}]']}}\n    fields: {{review.target: '@[{first}]'}}\n"
     ))?;
     project.write(view_file, &format!(
         "schema: 1\nentries:\n- anchor: {{path: '{first}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{note: 'all: @[{first}], @[{second}], @[{third}]'}}\n"
@@ -208,7 +208,7 @@ tag-definitions:
   review:
     color: '#334455'
     properties:
-      label: {{value-type: string, allowed-values: ['{literal}']}}
+      label: {{type: string, allowed-values: ['{literal}']}}
 "
         ),
     )?;
@@ -219,7 +219,7 @@ tag-definitions:
 entries:
 - anchor: {{path: 'README.md#Readme', fingerprint: '0000000000000000', status: confirmed}}
   properties:
-    label: {{value-type: string, allowed-values: ['@[{target}]']}}
+    label: {{type: string, allowed-values: ['@[{target}]']}}
     reviewer: reference
     note: string
   fields:

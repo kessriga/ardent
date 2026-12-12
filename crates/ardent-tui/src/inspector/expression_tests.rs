@@ -187,12 +187,12 @@ fn inspect_a_guarded_template_on_its_tag_and_node() -> io::Result<()> {
         let properties = Arc::make_mut(&mut doc.properties)
             .get_mut(&1)
             .expect("fixture rows");
-        properties[0].name = "type".into();
+        properties[0].name = "base".into();
         properties[0].value = "markdown.list".into();
         properties[1].name = "label".into();
         properties[1].value = "list [2/3]".into();
         doc.outline.nodes[1].type_tag = "markdown.list".into();
-        doc.declarations.insert((1, 0), "system.root.type".into());
+        doc.declarations.insert((1, 0), "system.root.base".into());
         doc.declarations.insert((1, 1), key.into());
         doc.expressions.insert((1, 1), rule.clone());
         Ok(doc)
@@ -203,7 +203,7 @@ fn inspect_a_guarded_template_on_its_tag_and_node() -> io::Result<()> {
     browser.key(Char('p'), 5, false, &load);
     for tag in [false, true] {
         if tag {
-            browser.select_inspector_path(&["system.root.type"], &load);
+            browser.select_inspector_path(&["system.root.base"], &load);
             browser.key(Char('t'), 5, false, &load);
         }
         browser.select_inspector_path(&[key], &load);

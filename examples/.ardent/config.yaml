@@ -12,7 +12,7 @@ tag-definitions:
     description: "Work that needs a decision or a fix."
     color: "#888888"
     properties:
-      priority: {value-type: integer, inline: true, description: "Priority of the issue."}
+      priority: {type: integer, inline: true, description: "Priority of the issue."}
   urgent:
     description: "Work that needs prompt attention."
     tags: [issue]
@@ -23,8 +23,8 @@ tag-definitions:
     color: "#0000ff"
     children: [review]
     properties:
-      reviewer: {value-type: string, inline: true}
-      priority: {value-type: integer, inline: true, description: "Priority of the review."}
+      reviewer: {type: string, inline: true}
+      priority: {type: integer, inline: true, description: "Priority of the review."}
   service:
     color: "#32828a"
     tags: [utils.li, utils.labeled]

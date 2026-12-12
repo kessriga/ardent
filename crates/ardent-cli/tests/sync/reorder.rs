@@ -323,7 +323,7 @@ fn an_incoming_reference_invalidates_a_stale_move_of_identical_checkboxes() -> T
 
 fn project_references(first: &str, second: &str) -> String {
     format!(
-        "schema: 1\nformats: {{markdown: {{}}, rust: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      target: {{value-type: reference, allowed-values: ['@[{first}]', '@[{second}]']}}\n    fields: {{review.target: '@[{first}]'}}\n"
+        "schema: 1\nformats: {{markdown: {{}}, rust: {{}}}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties:\n      target: {{type: reference, allowed-values: ['@[{first}]', '@[{second}]']}}\n    fields: {{review.target: '@[{first}]'}}\n"
     )
 }
 

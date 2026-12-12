@@ -1,0 +1,75 @@
+---
+id: TASK-53
+title: Make value types entities and derive property bases
+status: In Progress
+assignee:
+  - '@codex'
+created_date: '2026-12-12 21:39'
+updated_date: '2026-12-12 22:07'
+labels: []
+dependencies: []
+references:
+  - TASK-32
+  - TASK-33
+  - openspec/changes/task-53-type-entities
+documentation:
+  - AOM.md
+type: feature
+ordinal: 53000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Let built-in and plugin types describe themselves and supply the prototype of any property that holds their values. A
+project DateTime property should inherit the same behavior as a Markdown deadline without plugin-specific rules in
+Ardent.
+
+Use base for direct inheritance and type for the value a property holds. Update the examples and bundled plugins in
+place. This breaking change needs no compatibility aliases or migration.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 The inspector and tag catalog expose built-in and plugin type entities under the type prototype.
+- [x] #2 Root declares base. Properties declare type. Configuration, formulas and inspection agree on both names.
+- [x] #3 A type supplies a property prototype or defaults to the ordinary property prototype.
+- [x] #4 A new DateTime property and a Markdown deadline inherit the same plugin property prototype.
+- [x] #5 Changing a property’s type removes old inherited behavior and preserves independent tags.
+- [x] #6 Invalid references and cycles report a diagnostic. Invalid edits preserve saved data.
+- [x] #7 Examples, tests, bundled packages, the glossary and specs use the new names.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [x] #1 Changed Markdown is formatted with rumdl
+- [x] #2 README and specs match the new behavior
+- [ ] #3 OpenSpec change archived in the same PR when the task has one
+- [ ] #4 Record the passing final `just check` after the last fix.
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Specify the new vocabulary, type metadata and derived property bases. Map readers and writers across the workspace.
+2. Update declarations, configuration, plugins, inspectors and tests. Verify built-in and DateTime inheritance.
+3. Refresh examples and guides, review the diff, run the project checks and archive the change.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Built-in types use the system namespace. A provider can name a local property prototype. Both a project date and a
+Markdown deadline resolve to `#datetime.date-property` through `#datetime.DateTime`. The Inspector tests exercise
+creation, the two links and the type catalog. The core tests cover switching to String, rejecting obsolete keys and
+preserving valid declarations on failure.
+
+Guest tests and both packaging tests passed. The bundled datetime component and the markdown-task and Rust manifests use
+the updated contracts. Existing installations need refreshed packages and manually updated declarations. The command
+interface remains in TASK-33.
+
+The fast gate passed with a clean temporary XDG_CONFIG_HOME. A user-installed markdown-task manifest still uses the
+previous member key. The project date, Markdown deadline, CEL base lookup and Rust rename tests passed. Markdown
+formatting and strict OpenSpec validation passed. The maintainer will run `just check` before archiving and closing this
+task in the same PR.
+<!-- SECTION:NOTES:END -->

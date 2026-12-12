@@ -11,7 +11,7 @@ tag-definitions:
   review:
     color: '#123456'
     properties:
-      priority: {value-type: string, required: true, allowed-values: [low, high]}
+      priority: {type: string, required: true, allowed-values: [low, high]}
   optional: {color: '#123456', tags: [{tag: review, required: false}]}
 tag-extensions:
   demo.part: {tags: [{tag: review, required: true}]}
@@ -69,8 +69,8 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
 fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Result<(), String> {
     let source = CONFIG
         .replace(
-            "priority: {value-type: string, required: true, allowed-values: [low, high]}",
-            "priority: {value-type: integer, required: true}",
+            "priority: {type: string, required: true, allowed-values: [low, high]}",
+            "priority: {type: integer, required: true}",
         )
         .replace("review.priority: high", "review.priority: 4");
     let mut defs = Config::from_yaml(&source)
@@ -258,7 +258,7 @@ fn the_tags_value_on_a_final_format_type_contributes_required_members()
     let yaml = r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  review: {color: '#123456', properties: {priority: {value-type: integer, required: true}}}
+  review: {color: '#123456', properties: {priority: {type: integer, required: true}}}
   label: {color: '#654321'}
 tag-extensions:
   rust.field: {tags: [review, {tag: label, required: false}]}
@@ -323,7 +323,7 @@ tag-definitions:
   review:
     color: '#123456'
     properties:
-      priority: {value-type: string, required: true, allowed-values: [low, high]}
+      priority: {type: string, required: true, allowed-values: [low, high]}
   derived-review: {color: '#123457', tags: [review]}
   parent-defaults:
     color: '#123458'
@@ -501,8 +501,8 @@ fn project_named_children_keep_distinct_owners_even_for_reserved_characters() ->
 fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_creation()
 -> Result<(), String> {
     let source = CONFIG.replace(
-        "priority: {value-type: string, required: true, allowed-values: [low, high]}",
-        "priority: {value-type: tag, required: true, allowed-values: [review, demo.other]}\n      any: tag"
+        "priority: {type: string, required: true, allowed-values: [low, high]}",
+        "priority: {type: tag, required: true, allowed-values: [review, demo.other]}\n      any: tag"
     ).replace("review.priority: high", "review.priority: demo.other");
     let config = |text: &str| {
         Config::from_yaml(text)
@@ -596,8 +596,8 @@ tag-definitions:
   review:
     color: '#123456'
     properties:
-      priority: {value-type: integer, required: true}
-      note: {value-type: string, required: true, inherit-value: false}
+      priority: {type: integer, required: true}
+      note: {type: string, required: true, inherit-value: false}
     fields: {review.priority: 2, review.note: "private"}
   reviewed: {color: '#123456', tags: [review]}
 tag-extensions:

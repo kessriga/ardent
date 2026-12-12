@@ -258,7 +258,7 @@ fn shared_scanner_namespace_checks_implicit_kinds_even_with_package_commands() -
     let probe_manifest = ".ardent/plugins/probe/plugin.yaml";
     let original = fs::read_to_string(project.path(probe_manifest))?;
     project.write(probe_manifest, &(original +
-        "\nnamespace: markdown\nlanguage-server:\n  language: probe\n  executable: probe-server\n  commands:\n    rename: {prototype: lsp.rename, granted-by: [file]}\n"))?;
+        "\nnamespace: markdown\nlanguage-server:\n  language: probe\n  executable: probe-server\n  commands:\n    rename: {base: lsp.rename, granted-by: [file]}\n"))?;
     project.write(
         ".ardent/config.yaml",
         "schema: 1\nformats: {markdown: {}, probe: {}}\n",
@@ -280,7 +280,7 @@ fn shared_scanner_namespace_checks_implicit_kinds_even_with_package_commands() -
     let markdown_manifest = ".ardent/plugins/markdown/plugin.yaml";
     let original = fs::read_to_string(project.path(markdown_manifest))?;
     project.write(markdown_manifest, &(original +
-        "\nlanguage-server:\n  language: markdown\n  executable: markdown-server\n  commands:\n    text: {prototype: lsp.rename, granted-by: [heading]}\n"))?;
+        "\nlanguage-server:\n  language: markdown\n  executable: markdown-server\n  commands:\n    text: {base: lsp.rename, granted-by: [heading]}\n"))?;
     let result = project.sync()?;
     assert_eq!(result.code(), Some(1));
     for part in ["markdown.text", "\"markdown\"", "\"probe\""] {
@@ -970,7 +970,7 @@ tag-definitions:
     children: [approval]
     properties:
       priority: integer
-      reviewer: {value-type: reference, target-tag: review}
+      reviewer: {type: reference, target-tag: review}
     fields: {review.reviewer: '@[README.md]'}
   ready: {tags: [review], color: '#445566'}
 tag-extensions:
@@ -1033,7 +1033,7 @@ tag-definitions:
     color: '#334455'
     properties:
       reviewer: reference
-      deputy: {value-type: reference, allowed-values: ['@[people.md#Grace]']}
+      deputy: {type: reference, allowed-values: ['@[people.md#Grace]']}
     fields: {review.reviewer: '@[people.md#Ada]'}
 "##,
     )?;
@@ -1098,7 +1098,7 @@ tag-definitions:
   review:
     color: '#334455'
     properties:
-      reviewer: {value-type: reference, allowed-values: ['@[people.md#Ada]', '@[people.md#Grace]']}
+      reviewer: {type: reference, allowed-values: ['@[people.md#Ada]', '@[people.md#Grace]']}
     fields: {review.reviewer: '@[people.md#Ada]'} # default reviewer
   team:
     color: '#667788'
@@ -1153,21 +1153,17 @@ fn sync_rebuilds_commands_cached_with_tag_inheritance() -> TestResult {
     use std::fs;
 
     let project = Project::new()?;
-    let manifest = ".ardent/plugins/rust/plugin.yaml";
-    let pinned = fs::read_to_string(project.path(manifest))?
-        .replace(r#""type": "lsp.rename""#, r#""prototype": "lsp.rename""#);
-    project.write(manifest, &pinned)?;
     project.write(
         ".ardent/config.yaml",
-        "schema: 1\nformats: {rust: {}}\ntag-definitions: {custom: {type: rust.rename}}\n",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions: {custom: {base: rust.rename}}\n",
     )?;
     project.sync()?.assert_success();
 
     let path = project.path(".ardent/cache/verified/tags/rust.yaml");
     let current: Value = yaml::read(&fs::read_to_string(&path)?, 1)?;
-    assert_eq!(current["declarations"]["rust.rename"]["type"], "lsp.rename");
+    assert_eq!(current["declarations"]["rust.rename"]["base"], "lsp.rename");
     assert_eq!(
-        current["declarations"]["lsp.rename"]["type"],
+        current["declarations"]["lsp.rename"]["base"],
         "system.action"
     );
     let mut old = current.clone();
@@ -1181,7 +1177,7 @@ fn sync_rebuilds_commands_cached_with_tag_inheritance() -> TestResult {
         let tag = old["declarations"][id]
             .as_object_mut()
             .ok_or("missing declaration")?;
-        tag.remove("type");
+        tag.remove("base");
         tag.insert("tags".into(), json!([prototype]));
     }
     fs::write(&path, yaml::to_string(&old)?)?;
@@ -1282,7 +1278,7 @@ fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     let first = ViewFile::from_yaml(&fs::read_to_string(project.path(original))?)?;
     project.write(
         ".ardent/config.yaml",
-        &config.replace("value-type: integer", "value-type: boolean"),
+        &config.replace("type: integer", "type: boolean"),
     )?;
     let invalid = project.sync()?;
     assert_eq!(invalid.code(), Some(1));
@@ -1603,7 +1599,7 @@ fn sync_resolves_dependencies_after_recovering_an_interrupted_upgrade() -> TestR
 fn sync_reports_unknown_types_before_a_tag_is_assigned() -> TestResult {
     let project = Project::new()?;
     install_task(&project)?;
-    project.write(".ardent/config.yaml", "schema: 1\nvalue_plugins: {datetime: {}}\ntag-definitions:\n  issue:\n    properties:\n      due: {value-type: datetime.Datetime}\n")?;
+    project.write(".ardent/config.yaml", "schema: 1\nvalue_plugins: {datetime: {}}\ntag-definitions:\n  issue:\n    properties:\n      due: {type: datetime.Datetime}\n")?;
     let result = project.sync()?;
     assert_eq!(result.code(), Some(1));
     assert!(

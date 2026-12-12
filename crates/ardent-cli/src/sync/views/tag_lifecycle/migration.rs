@@ -282,10 +282,10 @@ tag-extensions:
   node: {property-overrides: {content: {show-when-empty: false}}}
 tag-definitions:
   example:
-    type: tag
+    base: tag
     description: "node.content" # retain this comment
     properties:
-      target: {value-type: tag, allowed-values: [root, node]}
+      target: {type: tag, allowed-values: [root, node]}
       literal: string
       action: action
     fields:
@@ -297,7 +297,7 @@ tag-definitions:
 entries:
   - anchor: {path: 'a.md#Gone', fingerprint: '0000000000000000', status: orphan}
     properties:
-      contact: {value-type: reference, target-tag: node}
+      contact: {type: reference, target-tag: node}
       sample: string
     fields:
       tags: [example]
@@ -323,7 +323,7 @@ entries:
         let data = read(&config)?;
         assert!(data["tag-extensions"].get("system.node").is_some());
         let tag = &data["tag-definitions"]["example"];
-        assert_eq!(tag["type"], "system.tag");
+        assert_eq!(tag["base"], "system.tag");
         assert_eq!(
             tag["properties"]["target"]["allowed-values"],
             json!(["system.root", "system.node"])
@@ -344,7 +344,7 @@ entries:
             json!(["set-property system.node.content"])
         );
         assert_eq!(
-            entry["properties"]["contact"]["value-type"]["reference"]["target-tag"],
+            entry["properties"]["contact"]["type"]["reference"]["target-tag"],
             "system.node"
         );
         assert_eq!(entry["owned-empty"], json!(["system.root.description"]));

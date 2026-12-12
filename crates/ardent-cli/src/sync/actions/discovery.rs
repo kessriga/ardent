@@ -195,6 +195,19 @@ fn inputs_with_config(
                 .map_err(io::Error::other)?;
         }
     }
+    for name in config.value_plugins.keys() {
+        if let Some(provider) =
+            sync::read_package(root, user.as_deref(), name, &mut invalid, || {
+                packages.load_value(name)
+            })
+            .map_err(io::Error::other)?
+        {
+            report.values.insert(provider);
+        }
+    }
+    view_declarations
+        .include_values(&report.values)
+        .map_err(io::Error::other)?;
     let unavailable = unavailable.into_iter().map(str::to_owned).collect();
     Ok(CatalogInputs {
         schema: config.tag_definitions,

@@ -17,6 +17,10 @@ datetime value plugin’s `describe` export. Each bundled guest’s `package.jso
 declarations for the generated `plugin.yaml`. The packager stages all five packages before updating `plugins/`. The Rust
 package includes the parser-limit documentation from `guests/rust/README.md`.
 
+Use `base` for direct inheritance in a package manifest. For example, Rust's rename command declares
+`"base": "lsp.rename"`. Members and arguments use `type` for their values, as in
+`"deadline": {"type": "datetime.DateTime"}`.
+
 A format package can list local type names under `list-items` in its `package.json`. For example, the Markdown guest
 declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to those structural types and counts them
 together under each parent. The package declares its own node types through its component as usual.
@@ -149,7 +153,12 @@ dependencies by installed name and kind in `package.json`. For example, `markdow
 the provider of `datetime.DateTime`.
 
 Return the manifest name and version from `describe`. Each type has a local name, an entry hint, ordered fields with
-required flags and unique operation names. The qualified name, including the package name and dot, fits in 60 bytes.
+required flags and unique operation names. The qualified name, including the package name and dot, fits in 60 bytes. Use
+`property-base` to name a local prototype for properties that hold this type. For example, `datetime` supplies
+`date-property`. The host registers `#datetime.DateTime` with base `#system.type` and `#datetime.date-property` with
+base `#system.property`. Omit the specialization with `None` to use `#system.property` directly. Keep prototype names
+distinct from type names.
+
 Each operation takes and returns one value of its declaring type. Use distinct CEL function names across providers.
 
 Parse a canonical string into the same text and one optional string per field in declaration order. Supply every
@@ -266,9 +275,9 @@ block.
 
 ### Tag declarations and values
 
-Export the optional `source-tags` world to declare typed properties and refine a node's type. Ardent qualifies local
+Export the optional `source-tags` world to declare typed properties and refine a node's base. Ardent qualifies local
 names with the package’s `namespace`, using its name as the default. A scanner reporting `item` in the `markdown`
-namespace supplies the default type `markdown.item`. The host supplies `markdown.file` on the file root. Generic kinds
+namespace supplies the default base `markdown.item`. The host supplies `markdown.file` on the file root. Generic kinds
 need no explicit declaration.
 
 Ardent reserves the `system` namespace for its built-in tags. To migrate an existing component, change its `#node` and
@@ -277,9 +286,9 @@ values, edit declarations, and creation bindings, then rebuild the component.
 
 Each declaration supplies a local name, its `tags` and its member definitions. In `tags`, list the local names of other
 format tags that contribute properties, children or actions. Include the literal `#system.node` for a structural type or
-`#system.tag` for a mixin in the WIT `declaration.tags` list. The host uses this marker to set the type and removes it
+`#system.tag` for a mixin in the WIT `declaration.tags` list. The host uses this marker to set the base and removes it
 from the additional tags. Without a marker the host uses `#system.node`, including for declarations from existing
-components. The file type also has type `#system.node`. Rust gives `fn` the tag `vis-item`, a `#system.tag` mixin that
+components. The file tag also has base `#system.node`. Rust gives `fn` the tag `vis-item`, a `#system.tag` mixin that
 declares `visibility` and grants `set-property visibility`. Each member has a local name, a value type and an inline
 display preference. Return per-node groups from `values` for the supplied source bytes. Each group identifies its
 zero-based scanner node, the local tag and its individual field values. Identify each field by its declaring tag and

@@ -34,7 +34,7 @@ impl ValueType {
             Self::Number => "Number",
             Self::Range => "Range",
             Self::Plugin(name) => name.as_str(),
-            Self::TypeReference => "ValueType",
+            Self::TypeReference => "Type",
             Self::Action => "Action",
             Self::Argument => "Argument",
             Self::Node => "Node",

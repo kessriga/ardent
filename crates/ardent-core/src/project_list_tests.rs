@@ -12,7 +12,7 @@ tag-definitions:
     color: '#334455'
     children: [note]
     properties:
-      steps: {value-type: 'list<integer>', allowed-values: [1, 2, 3], required: true}
+      steps: {type: 'list<integer>', allowed-values: [1, 2, 3], required: true}
       label: string
     fields: {review.steps: [2, 1, 2]}
     child-defaults: {note: {review.steps: [3, 1, 3]}}
@@ -25,7 +25,7 @@ const VIEW: &str = r#"schema: 1
 entries:
   - anchor: {path: 'notes.md#item', fingerprint: '0000000000000001', status: confirmed}
     properties:
-      labels: {value-type: 'list<string>', allowed-values: ['x,y', '@[literal]']}
+      labels: {type: 'list<string>', allowed-values: ['x,y', '@[literal]']}
     fields:
       tags: [review]
       review.steps: [3, 2, 3]

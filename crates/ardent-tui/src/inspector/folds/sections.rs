@@ -1,4 +1,4 @@
-//! Lay out inherited properties under the first direct type or tag that supplies them.
+//! Lay out inherited properties under the first direct base or tag that supplies them.
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -392,8 +392,8 @@ mod tests {
         let mut definitions = ardent_core::config::Config::browse_settings(
             "schema: 1
 tag-extensions:
-  rust.fn: {properties: {return-type: {value-type: string, description: Return type}}}
-  rust.vis-item: {properties: {visibility: {value-type: string, description: Visibility modifier}}}
+  rust.fn: {properties: {return-type: {type: string, description: Return type}}}
+  rust.vis-item: {properties: {visibility: {type: string, description: Visibility modifier}}}
 formats: {rust: {}}",
         )
         .map_err(|e| e.to_string())?

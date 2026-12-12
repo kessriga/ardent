@@ -79,7 +79,7 @@ tag-definitions:
   review:
     color: '#112233'
     properties:
-      priority: {value-type: integer, required: true, allowed-values: [1, 2]}
+      priority: {type: integer, required: true, allowed-values: [1, 2]}
 tag-extensions:
   rust.field:
     tags: [review]
@@ -305,8 +305,8 @@ tag-definitions:
   review:
     color: '#112233'
     properties:
-      related: {value-type: tag, required: true}
-      category: {value-type: tag, required: true, allowed-values: [review, rust.fn]}
+      related: {type: tag, required: true}
+      category: {type: tag, required: true, allowed-values: [review, rust.fn]}
 tag-extensions:
   rust.field: {tags: [review]}
 "##,
@@ -363,7 +363,7 @@ tag-definitions:
   review:
     color: '#223344'
     properties:
-      priority: {value-type: integer, required: true}
+      priority: {type: integer, required: true}
 tag-extensions:
   rust.union: {tags: [counted]}
   rust.field: {tags: [review]}
@@ -417,7 +417,7 @@ tag-definitions:
   review:
     color: '#112233'
     properties:
-      source: {value-type: reference, required: true, target-tag: approved, allowed-values: ['@[state.rs]', '@[guide.md]']}
+      source: {type: reference, required: true, target-tag: approved, allowed-values: ['@[state.rs]', '@[guide.md]']}
 tag-extensions:
   rust.field: {tags: [review]}
   markdown.file: {tags: [urgent]}
@@ -511,7 +511,7 @@ value_plugins: {datetime: {}}
 tag-definitions:
   review:
     properties:
-      due: {value-type: datetime.DateTime, required: true}
+      due: {type: datetime.DateTime, required: true}
 tag-extensions:
   rust.field: {tags: [review]}
 ";

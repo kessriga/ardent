@@ -45,7 +45,9 @@ impl MemberDefinition {
     ) -> String {
         self.local_declaration_value(field).unwrap_or_else(|| {
             if field == DeclarationField::PropertyShowWhenEmpty {
-                definitions.show_when_empty("system.property").to_string()
+                definitions
+                    .show_when_empty(definitions.property_base(Some(self.settings().0)))
+                    .to_string()
             } else {
                 String::new()
             }

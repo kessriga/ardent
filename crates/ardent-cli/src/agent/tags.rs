@@ -13,7 +13,7 @@ use crate::sync::Project;
 #[serde(deny_unknown_fields)]
 pub(super) struct Creation {
     name: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "base")]
     type_tag: Option<String>,
     #[serde(default)]
     fields: Vec<Field>,
@@ -100,7 +100,7 @@ impl Reviewed {
             details: vec![
                 format!("target: #{}", self.draft.name),
                 "action: @create-tag".into(),
-                format!("type: #{}", self.draft.type_tag),
+                format!("base: #{}", self.draft.type_tag),
             ],
             initialized_type: None,
             moves: Vec::new(),
@@ -145,36 +145,36 @@ mod tests {
         let metadata = dir.path().join(".ardent");
         fs::create_dir(&metadata)?;
         let config = metadata.join("config.yaml");
-        let before = "schema: 1\ntag-definitions: {issue: {properties: {severity: {value-type: integer, required: true}}}}\n";
+        let before = "schema: 1\ntag-definitions: {issue: {properties: {severity: {type: integer, required: true}}}}\n";
         fs::write(&config, before)?;
         let source = dir.path().join("a.rs");
         fs::write(&source, "fn demo() {}\n")?;
         let project = Project::new(dir.path());
         let check = |input| proposal(input)?.check(&project, &|| true);
-        let property = check(json!({"name":"flag","type":"system.property"}))?.response()?;
+        let property = check(json!({"name":"flag","base":"system.property"}))?.response()?;
         let fields = property["outstanding"]
             .as_array()
             .expect("required property fields");
         assert!(
             fields
                 .iter()
-                .any(|field| field["declaration"] == "system.property.value-type"
+                .any(|field| field["declaration"] == "system.property.type"
                     && field["value_type"] == "TypeReference")
         );
-        let default = json!({"name":"later","type":null,"fields":[]});
+        let default = json!({"name":"later","base":null,"fields":[]});
         let cancelled = check(default.clone())?.review()?;
         let step = cancelled.step("User request".into());
         assert_eq!(
             step.details,
-            ["target: #later", "action: @create-tag", "type: #system.tag"]
+            ["target: #later", "action: @create-tag", "base: #system.tag"]
         );
         assert_eq!(step.reason, "User request");
         drop(cancelled);
-        let missing = json!({"name":"bug","type":"issue","fields":[]});
+        let missing = json!({"name":"bug","base":"issue","fields":[]});
         let preview = check(missing.clone())?.response()?;
         assert_eq!(preview["outstanding"][0]["declaration"], "issue.severity");
         assert!(check(missing)?.review().is_err());
-        let complete = json!({"name":"bug","type":"issue","fields":[{"declaration":"issue.severity","value":"3"}]});
+        let complete = json!({"name":"bug","base":"issue","fields":[{"declaration":"issue.severity","value":"3"}]});
         let approve = || check(complete.clone())?.review();
         assert!(
             approve()?

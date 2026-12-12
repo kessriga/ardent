@@ -211,7 +211,7 @@ fn creation_checks_fixed_paths_and_instance_tags_after_a_numbered_target_moves()
         tag_view.as_bytes(),
     )?;
     let definitions = Config::from_yaml(
-        "schema: 1\ntag-definitions:\n  eligible: {}\n  review:\n    properties:\n      fixed: {value-type: list<reference>, allowed-values: ['@[a.md#item.2]']}\n      tagged: {value-type: list<reference>, target-tag: eligible}\n",
+        "schema: 1\ntag-definitions:\n  eligible: {}\n  review:\n    properties:\n      fixed: {type: list<reference>, allowed-values: ['@[a.md#item.2]']}\n      tagged: {type: list<reference>, target-tag: eligible}\n",
     ).map_err(io::Error::other)?.tag_definitions;
     let targets = CreationChoices::from_outlines(
         project.path(),

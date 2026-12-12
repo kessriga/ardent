@@ -254,7 +254,7 @@ fn deleting_a_reference_prunes_only_metadata_exclusive_to_the_declaration()
     let text = CONFIG
         .replace(
             "state: string # keep this declaration",
-            "state: {value-type: list<reference>, allowed-values: ['@[only.md]', '@[shared.md]']}",
+            "state: {type: list<reference>, allowed-values: ['@[only.md]', '@[shared.md]']}",
         )
         .replace("review.state: done", "review.state: ['@[only.md]']")
         .replace("review.state: pending", "review.state: ['@[shared.md]']")

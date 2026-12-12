@@ -110,7 +110,7 @@ impl<'a> Row<'a> {
         let identity = doc.declarations.get(&(node, index));
         let declaration = identity.map(|id| doc.declaration_for_row(id).to_owned());
         let contents = match declaration.as_deref() {
-            Some("system.root.type") => Contents::Tag(field.value.clone()),
+            Some("system.root.base") => Contents::Tag(field.value.clone()),
             Some("system.root.tags") => Contents::List(
                 Items::Tags,
                 doc.tags.get(&node).into_iter().flatten().cloned().collect(),
@@ -219,6 +219,16 @@ impl Row<'_> {
         if let Some(tag) = self.tag_value().filter(|tag| !tag.is_empty()) {
             return Some(tag);
         }
+        if matches!(
+            self.declaration.as_deref(),
+            Some("system.property.type" | "system.argument.type")
+        ) {
+            let kind = match &self.contents {
+                Contents::ValueType(declared, _) => declared.kind(),
+                _ => tags::ValueType::from_member_type_name(&self.property.value)?,
+            };
+            return doc.tag_definitions.type_entity(kind);
+        }
         match &self.contents {
             Contents::Action(_, fields) | Contents::Argument(_, fields) => field_type(fields),
             Contents::Node(node) => Some(&doc.outline.nodes[*node].type_tag),
@@ -228,7 +238,12 @@ impl Row<'_> {
             _ if self.section.is_none()
                 && (self.declaration.is_some() || !self.property.name.is_empty()) =>
             {
-                Some("system.property")
+                let kind = self
+                    .declaration
+                    .as_deref()
+                    .and_then(|key| doc.definition(key))
+                    .and_then(|d| d.kind());
+                Some(doc.tag_definitions.property_base(kind))
             }
             _ => None,
         }
@@ -1259,7 +1274,7 @@ pub(super) type Field = (String, Property, Option<String>, Contents);
 fn field_type(fields: &[Field]) -> Option<&str> {
     fields
         .iter()
-        .find(|field| field.2.as_deref() == Some("system.root.type"))
+        .find(|field| field.2.as_deref() == Some("system.root.base"))
         .map(|field| field.1.value.as_str())
         .filter(|id| !id.is_empty())
 }
@@ -1274,6 +1289,9 @@ fn property(name: &str, value: String) -> Property {
 
 fn type_contents(value_type: &tags::PropertyType, owner: Option<&str>) -> Contents {
     match value_type.declared() {
+        Some(kind) if matches!(kind.kind(), tags::ValueType::Plugin(_)) => {
+            Contents::Tag(kind.kind().type_name().to_owned())
+        }
         Some(kind) if !kind.setting_fields().is_empty() => {
             Contents::ValueType(kind.clone(), owner.map(str::to_owned))
         }
@@ -1282,10 +1300,10 @@ fn type_contents(value_type: &tags::PropertyType, owner: Option<&str>) -> Conten
 }
 
 fn value_type_field(value_type: &tags::PropertyType, owner: Option<&str>) -> Field {
-    let key = "system.property.value-type";
+    let key = "system.property.type";
     (
         key.into(),
-        property("value-type", value_type.to_string()),
+        property("type", value_type.to_string()),
         Some(key.into()),
         type_contents(value_type, owner),
     )
@@ -1298,6 +1316,7 @@ pub(super) fn property_fields(
     expression: Option<&PropertyExpression>,
 ) -> Vec<Field> {
     let declared = definition.kind();
+    let base = definitions.property_base(declared);
     let kind = declared.map(tags::ValueType::choice_kind);
     let allowed = definition.allowed_values.as_ref().map(|values| {
         values
@@ -1343,7 +1362,7 @@ pub(super) fn property_fields(
             Some(
                 definition
                     .show_when_empty
-                    .unwrap_or_else(|| definitions.show_when_empty("system.property"))
+                    .unwrap_or_else(|| definitions.show_when_empty(base))
                     .to_string(),
             ),
         ),
@@ -1374,13 +1393,13 @@ pub(super) fn property_fields(
         &definition.value_type,
         editable.then_some(owner),
     ));
-    instance_fields(definitions, "system.property", bindings)
+    instance_fields(definitions, base, bindings)
 }
 
 fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Contents {
     match key {
         Some("system.root.name") => Contents::PropertyName(owner.into()),
-        Some("system.root.type") => Contents::Tag(field.value.clone()),
+        Some("system.root.base") => Contents::Tag(field.value.clone()),
         Some("system.root.show-when-empty") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyShowWhenEmpty)
         }
@@ -1407,13 +1426,13 @@ fn child_fields(owner: &str, child: &str, definitions: &TagDefinitions) -> Vec<F
     let Some(child_type) = definitions.declared_child_type(owner, child) else {
         return Vec::new();
     };
-    let mut keys = vec![String::from("system.root.type")];
+    let mut keys = vec![String::from("system.root.base")];
     keys.extend(fields.iter().map(|field| field.key.clone()));
     let labels = tags::distinct_labels(&keys);
     let mut defaults = vec![(
-        "system.root.type".into(),
-        property(labels["system.root.type"], child_type.into()),
-        Some("system.root.type".into()),
+        "system.root.base".into(),
+        property(labels["system.root.base"], child_type.into()),
+        Some("system.root.base".into()),
         Contents::Tag(child_type.into()),
     )];
     for field in fields {
@@ -1485,7 +1504,7 @@ fn entity_fields(
             continue;
         }
         let (value, contents) = match key.as_str() {
-            "system.root.type" if let Some(id) = type_tag => {
+            "system.root.base" if let Some(id) = type_tag => {
                 (id.to_owned(), Contents::Tag(id.to_owned()))
             }
             "system.root.tags" => (
@@ -1660,6 +1679,12 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
                 .map(|(expression, _)| expression)
         });
         let shown = value.or_else(|| expression.as_ref().map(|rule| rule.source().to_owned()));
+        if key == tags::PROPERTY_BASE
+            && let Some(id) = &shown
+        {
+            let contents = Contents::Tag(id.clone());
+            return (shown, contents);
+        }
         let contents = match (definitions.tag_field_kind(owner, key), expression) {
             (Some(kind), _) => Contents::TagField(owner.into(), kind),
             (None, Some(expression)) => Contents::TagExpression(expression),

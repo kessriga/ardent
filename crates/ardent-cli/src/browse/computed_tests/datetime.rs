@@ -1,5 +1,40 @@
 use super::*;
 
+fn assert_date_property(document: &Document, key: &str) {
+    let definitions = &document.tag_definitions;
+    let kind = definitions
+        .property_definition(key)
+        .expect("date declaration")
+        .kind()
+        .expect("date type");
+    let id = definitions.type_entity(kind).expect("date type entity");
+    assert_eq!(id, "datetime.DateTime");
+    assert_eq!(
+        definitions.property_base(Some(kind)),
+        "datetime.date-property"
+    );
+    assert!(definitions.matches_tag("datetime.date-property", &[], "system.property"));
+    assert_eq!(
+        definitions.declaration_label("datetime.date-property"),
+        "#datetime.date-property"
+    );
+    assert_eq!(
+        definitions
+            .inspect_tag(id)
+            .expect("type")
+            .type_tag
+            .as_deref(),
+        Some("system.type")
+    );
+    for (field, names) in [
+        ("system.type.fields", ["date", "time?"]),
+        ("system.type.functions", ["nextDate", "previousDate"]),
+    ] {
+        let value = definitions.tag_property_value(id, field).expect("metadata");
+        assert!(names.iter().all(|name| value.contains(name)), "{value}");
+    }
+}
+
 #[test]
 fn typed_deadline_formulas_follow_the_installed_view() -> TestResult {
     let temp = tempfile::tempdir()?;
@@ -17,12 +52,14 @@ tag-definitions:
   schedule:
     tags: [markdown.task]
     properties:
+      base-name: string
       short: string
       tomorrow: string
       present: boolean
-      original: {value-type: datetime.DateTime}
+      original: {type: datetime.DateTime}
       count: integer
     computed:
+      schedule.base-name: {formula: 'node.properties["system.root.base"]'}
       schedule.short: {formula: 'nextDate(node.properties.deadline).date'}
       schedule.present: {formula: '"markdown.task.deadline" in node.properties'}
       schedule.tomorrow: {formula: 'nextDate(node.properties["markdown.task.deadline"]).date'}
@@ -35,6 +72,16 @@ tag-definitions:
     let assignment = "schema: 1\nentries:\n  - anchor: {path: 'notes.md#list.1/item.2', fingerprint: '9b9ce72d777f1219', status: confirmed}\n    fields: {tags: [schedule]}\n";
     layout::write_atomic(&dir, "views/notes.md/@tags.yaml", assignment.as_bytes())?;
     let unset = open()?;
+    assert_date_property(&unset, "markdown.task.deadline");
+    assert!(
+        unset
+            .properties
+            .values()
+            .flatten()
+            .any(|row| row.name == "base-name" && row.value == "markdown.checkbox"),
+        "{:?}",
+        unset.diagnostics
+    );
     assert!(
         unset
             .properties
@@ -168,8 +215,8 @@ value_plugins: {datetime: {}}
 tag-definitions:
   issue:
     properties:
-      due: {value-type: datetime.DateTime, show-when-empty: true}
-      closed: {value-type: boolean, show-when-empty: true}
+      due: {type: datetime.DateTime, show-when-empty: true}
+      closed: {type: boolean, show-when-empty: true}
 tag-extensions:
   rust.fn: {tags: [issue]}
 ";
@@ -177,6 +224,7 @@ tag-extensions:
     let project = Project::new(root);
     let open = || synced(root, "lib.rs");
     let original = open()?;
+    assert_date_property(&original, "issue.due");
     let index = original
         .outline
         .nodes

@@ -223,11 +223,11 @@ mod tests {
         Arc::make_mut(&mut doc.properties)
             .get_mut(&1)
             .expect("properties")[0] = Property {
-            name: "type".into(),
+            name: "base".into(),
             value: ty,
             inline: false,
         };
-        doc.declarations.insert((1, 0), "system.root.type".into());
+        doc.declarations.insert((1, 0), "system.root.base".into());
         doc.declarations.insert((1, 2), "demo.deadline".into());
         let target = doc.edits.get_mut(&(1, 2)).expect("deadline target");
         target.kind = EditKind::Source {
@@ -346,7 +346,7 @@ mod tests {
         );
         assert!(child.poll_save(&load));
         assert_eq!(&*source.lock().expect("saved file"), "standalone!");
-        child.select_inspector_path(&["system.root.type"], &load);
+        child.select_inspector_path(&["system.root.base"], &load);
         child.key(Char('t'), 8, false, &load);
         child.select_inspector_path(&["system.root.show-when-empty"], &load);
         for key in ['e', 'x', 'o', 'a', 'd'] {

@@ -692,11 +692,11 @@ mod tests {
         let doc = editing_document("tomorrow")?;
         let mut value = PropertyValue::default();
         let mut property = Property {
-            name: "type".into(),
+            name: "base".into(),
             value: "very-long-format-tag".repeat(12),
             inline: false,
         };
-        let key = Some("system.root.type");
+        let key = Some("system.root.base");
         let (_, page) = value.page(
             "▸ ",
             &display_property(&property, key, None, &doc, None),
@@ -717,7 +717,7 @@ mod tests {
     fn tag_fields_mark_action_values_and_leave_literal_strings_alone() -> std::io::Result<()> {
         let mut doc = editing_document("tomorrow")?;
         doc.tag_definitions = ardent_core::config::Config::from_yaml(
-            "schema: 1\ntag-definitions:\n  base: {type: system.action}\n  publish: {tags: [base]}\n  plain: {}\n  holder: {properties: {one: tag, many: list<tag>, literal: string}}\n",
+            "schema: 1\ntag-definitions:\n  base: {base: system.action}\n  publish: {tags: [base]}\n  plain: {}\n  holder: {properties: {one: tag, many: list<tag>, literal: string}}\n",
         ).map_err(std::io::Error::other)?.tag_definitions;
         for (key, source, expected) in [
             ("holder.one", "publish", "@publish"),
@@ -746,9 +746,9 @@ mod tests {
             let fields = Arc::make_mut(&mut doc.properties)
                 .get_mut(&1)
                 .expect("node");
-            fields[0].name = "type".into();
+            fields[0].name = "base".into();
             fields[0].value = "system.action".into();
-            doc.declarations.insert((1, 0), "system.root.type".into());
+            doc.declarations.insert((1, 0), "system.root.base".into());
             Ok(doc)
         };
         let mut browser = Browser::new(files(None));
@@ -759,13 +759,13 @@ mod tests {
         }
         let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
         assert!(screen(&browser).contains("@system.action properties"));
-        assert!(screen(&browser).contains("type: #system.tag"));
+        assert!(screen(&browser).contains("base: #system.tag"));
         assert!(!screen(&browser).contains("properties:"));
-        browser.select_inspector_path(&["system.root.type"], &load);
+        browser.select_inspector_path(&["system.root.base"], &load);
         press(&mut browser, Char('p'));
         let display = screen(&browser);
         assert!(
-            display.contains("⁘system.root.type properties") && display.contains("value-type: Tag"),
+            display.contains("⁘system.root.base properties") && display.contains("type: Tag"),
             "{display}"
         );
     }
@@ -777,7 +777,7 @@ mod tests {
             Arc::make_mut(&mut doc.properties).insert(
                 0,
                 vec![Property {
-                    name: "type".into(),
+                    name: "base".into(),
                     value: "markdown.file".into(),
                     inline: false,
                 }],
@@ -802,7 +802,7 @@ mod tests {
             snapshot(&browser, 60, 14)
                 .0
                 .join("\n")
-                .contains("> ⚬ type: markdown.file")
+                .contains("> ⚬ base: markdown.file")
         );
         key(&mut browser, Esc);
         key(&mut browser, Down);
@@ -1058,7 +1058,7 @@ mod tests {
             let rows = Arc::make_mut(&mut doc.properties)
                 .get_mut(&1)
                 .expect("node");
-            rows[0].name = "type".into();
+            rows[0].name = "base".into();
             rows[0].value = if version.get() == 2 {
                 "updated".into()
             } else {
@@ -1069,7 +1069,7 @@ mod tests {
                 rows.swap(0, 1);
             }
             // A writable row from another entry can have the same display name.
-            rows[2].name = "type".into();
+            rows[2].name = "base".into();
             Ok(doc)
         };
         let mut browser = Browser::new(files(None));
@@ -1095,7 +1095,7 @@ mod tests {
         assert_eq!(selected(screen(&browser).0), selected(before));
         version.set(2);
         browser.refresh(files(None), &load);
-        assert!(screen(&browser).0.join("\n").contains("> ⚬ type: updated"));
+        assert!(screen(&browser).0.join("\n").contains("> ⚬ base: updated"));
         assert!(!screen(&browser).1.more);
     }
 

@@ -291,7 +291,7 @@ impl Draft {
         let mut rows = vec![("system.root.name", self.target.field.clone())];
         if form.field != Field::Name {
             rows.push((
-                "system.property.value-type",
+                "system.property.type",
                 if form.field == Field::ItemKind {
                     "List".into()
                 } else {
@@ -389,6 +389,7 @@ impl Draft {
                 self.choices = Some(ValueChoices::from_values(
                     ValueType::TypeReference,
                     scalar_names()
+                        .chain(doc.tag_definitions.plugin_types().map(str::to_owned))
                         .chain(std::iter::once("List".into()))
                         .collect(),
                     "String",
@@ -402,6 +403,20 @@ impl Draft {
                     "String",
                 ));
                 form.field = Field::ItemKind;
+            }
+            Field::Kind
+                if doc
+                    .tag_definitions
+                    .plugin_types()
+                    .any(|name| name == current) =>
+            {
+                let EditKind::AddProperty { member, .. } = &mut self.target.kind else {
+                    return Ok(false);
+                };
+                *member = MemberDefinition::Type(
+                    ValueType::from_member_type_name(current).ok_or("Unknown plugin type.")?,
+                );
+                return Ok(true);
             }
             Field::Kind | Field::ItemKind => {
                 let list = LIST_TYPES

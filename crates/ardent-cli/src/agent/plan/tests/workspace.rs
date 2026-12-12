@@ -763,7 +763,7 @@ fn check_projected_reference(suffix: &str) -> io::Result<()> {
     let (dir, project, _) = project()?;
     fs::write(
         dir.path().join(".ardent/config.yaml"),
-        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, fixture.rename]]}\n  eligible: {}\n  annotated: {children: [note]}\n  review:\n    properties:\n      source: {value-type: reference, required: true, target-tag: eligible}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n  rust.field: {tags: [review]}\n",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, fixture.rename]]}\n  eligible: {}\n  annotated: {children: [note]}\n  review:\n    properties:\n      source: {type: reference, required: true, target-tag: eligible}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n  rust.field: {tags: [review]}\n",
     )?;
     let fields = b"struct State {}\n";
     fs::write(dir.path().join("b.rs"), fields)?;

@@ -1373,7 +1373,7 @@ mod tests {
         let path = dir.join("plugin.yaml");
         let base =
             "schema: 1\nkind: view\nname: company-tasks\nversion: '1'\ncomponent: view.wasm\n";
-        let tags = "tags: {task: {applies-to: [demo.checkbox], properties: {deadline: {value-type: string, inline: true}}}}\n";
+        let tags = "tags: {task: {applies-to: [demo.checkbox], properties: {deadline: {type: string, inline: true}}}}\n";
         let packages = InstalledPackages::for_sync(project.path(), Some(user.path()), None)?;
         fs::write(&path, format!("{base}{tags}"))?;
         assert_eq!(

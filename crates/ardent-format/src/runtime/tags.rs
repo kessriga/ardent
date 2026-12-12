@@ -344,7 +344,7 @@ impl<'a> Registry<'a> {
             let mut members = BTreeMap::new();
             for member in &decl.members {
                 if !segment(&member.name)
-                    || matches!(member.name.as_str(), "type" | "tags")
+                    || matches!(member.name.as_str(), "base" | "tags")
                     || members
                         .insert(member.name.as_str(), (member.kind, member.inline))
                         .is_some()
@@ -589,7 +589,7 @@ fn validate(
             || result.types.contains_key(&index)
         {
             return Err(RuntimeError::Invalid(
-                "unknown type tag or duplicate tag group",
+                "unknown base tag or duplicate tag group",
             ));
         }
         let mut rows = Vec::new();

@@ -693,7 +693,7 @@ tag-definitions:
             let dir = project.path().join(layout::ARDENT_DIR);
             fs::create_dir(&dir)?;
             let settings = format!(
-                "schema: 1\ntag-definitions:\n  review:\n    color: '#222222'\n    properties:\n      priority: {{value-type: {kind}, required: true}}\n    fields: {{review.priority: {yaml}}}\n  linked:\n    color: '#334455'\n    tags: [review]\n"
+                "schema: 1\ntag-definitions:\n  review:\n    color: '#222222'\n    properties:\n      priority: {{type: {kind}, required: true}}\n    fields: {{review.priority: {yaml}}}\n  linked:\n    color: '#334455'\n    tags: [review]\n"
             );
             fs::write(dir.join(config::FILE_NAME), settings)?;
             let outline = source(&dir, "record.md")?;
@@ -748,7 +748,7 @@ tag-definitions:
         let project = tempfile::tempdir()?;
         let dir = project.path().join(layout::ARDENT_DIR);
         fs::create_dir(&dir)?;
-        let settings = "schema: 1\ntag-definitions: {review: {color: '#334455', properties: {priority: {value-type: integer, required: true}}}}\n";
+        let settings = "schema: 1\ntag-definitions: {review: {color: '#334455', properties: {priority: {type: integer, required: true}}}}\n";
         fs::write(dir.join(config::FILE_NAME), settings)?;
         source(&dir, "missing.md")?;
         let defs = config(&dir)?;

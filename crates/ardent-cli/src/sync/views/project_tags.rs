@@ -50,7 +50,7 @@ fn insert_tag(
         return Err(stale());
     }
     let entry = yaml_edit::Mapping::new();
-    entry.set("type", ScalarValue::double_quoted(&draft.type_tag));
+    entry.set("base", ScalarValue::double_quoted(&draft.type_tag));
     if !values.is_empty() {
         let fields = serde_json::to_string(&values)?
             .parse::<YamlFile>()

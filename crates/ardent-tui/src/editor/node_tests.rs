@@ -95,13 +95,13 @@ fn document(name: &str) -> Document {
         Arc::make_mut(&mut doc.properties).insert(
             node,
             vec![Property {
-                name: "type".into(),
+                name: "base".into(),
                 value: type_tag.into(),
                 inline: false,
             }],
         );
         doc.declarations
-            .insert((node, 0), "system.root.type".into());
+            .insert((node, 0), "system.root.base".into());
     }
     let properties = Arc::make_mut(&mut doc.properties)
         .get_mut(&1)

@@ -5,9 +5,10 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 23:27'
-updated_date: '2026-12-12 21:03'
+updated_date: '2026-12-12 22:01'
 labels: []
-dependencies: []
+dependencies:
+  - TASK-53
 references:
   - TASK-31
   - TASK-32
@@ -64,9 +65,12 @@ source edits. The context menu will be one caller of this interface.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Ardent and plugins supply command entities and their code. Use `>` for commands and `⁘root.commands` for membership. The
+datetime provider can declare commands on `#datetime.date-property` once TASK-53 lands.
+
 Plugin commands must start with async execution. They do not depend on TASK-52. Ardent owns the interaction and approval
-of the exact proposed edit. Evaluating an action’s CEL `call` formula describes the operation. Executing the action
-applies it.
+of the exact proposed edit. Use `Formula` for pure CEL. An action’s `call` has type `Operation` and contains a single
+effectful function call with arguments. Only executing the action invokes it. The function may return no value.
 
 Offer Next date and Previous date only for a populated, valid, writable DateTime property. Each command writes the
 result through the permitted property edit. If the target becomes read-only, reject the command without writing. The

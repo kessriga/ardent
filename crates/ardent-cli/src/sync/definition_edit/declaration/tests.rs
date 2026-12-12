@@ -20,7 +20,7 @@ tag-definitions:
 tag-extensions:
   rust.struct:
     properties:
-      note: {value-type: string, description: 'structure notes'}
+      note: {type: string, description: 'structure notes'}
 ";
 
 fn visible(definitions: &TagDefinitions, key: &str) -> Option<bool> {
@@ -268,7 +268,7 @@ fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
     );
     let restricted = saved.replace(
         "priority: integer",
-        "priority: {value-type: integer, allowed-values: [1, 3]}",
+        "priority: {type: integer, allowed-values: [1, 3]}",
     );
     assert_ne!(saved, restricted);
     assert!(definition_edit::edit(&restricted, &field, "0", &resolved).is_err());
@@ -597,7 +597,7 @@ tag-definitions:
     let saved = definition_edit::edit(source, &reference, "review", &formats)?;
     let yaml: serde_json::Value = ardent_core::yaml::read(&saved, 1).map_err(io::Error::other)?;
     let peer = &yaml["tag-definitions"]["review"]["properties"]["peer"];
-    assert_eq!(peer["value-type"]["reference"]["target-tag"], "review");
+    assert_eq!(peer["type"]["reference"]["target-tag"], "review");
     assert!(peer.get("target-tag").is_none());
     let filled = open_target(&saved, &formats, "review.peer", target_tag)?;
     assert_eq!(filled.original, "review");

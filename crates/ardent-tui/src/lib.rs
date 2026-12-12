@@ -283,14 +283,14 @@ impl Page {
         {
             return show;
         }
-        self.document
-            .property_definitions
-            .get(key)
-            .and_then(|definition| definition.show_when_empty)
+        let definition = self.document.definition(key);
+        let definitions = &self.document.tag_definitions;
+        definition
+            .as_ref()
+            .and_then(|d| d.show_when_empty)
             .unwrap_or_else(|| {
-                self.document
-                    .tag_definitions
-                    .show_when_empty("system.property")
+                let kind = definition.and_then(|d| d.kind());
+                definitions.show_when_empty(definitions.property_base(kind))
             })
     }
 
