@@ -260,20 +260,18 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
     } else {
         fields.extend(grant.details());
     }
-    let inputs = match grant.verb {
-        ActionVerb::Workspace => grant
-            .instance
-            .into_iter()
-            .flat_map(|action| &action.arguments)
-            .map(|parameter| argument(parameter, None, definitions))
-            .collect(),
-        ActionVerb::MoveNode => SiblingPlacement::parameters()
-            .iter()
-            .map(|parameter| argument(parameter, None, definitions))
-            .collect(),
-        _ => Vec::new(),
+    let inputs = match (grant.verb, grant.instance) {
+        (ActionVerb::Workspace, Some(instance)) => parameter_list(&instance.arguments, definitions),
+        (ActionVerb::Workspace, None) => parameter_list(
+            &definitions
+                .action_parameters(grant.target)
+                .unwrap_or_default(),
+            definitions,
+        ),
+        (ActionVerb::MoveNode, _) => parameter_list(&SiblingPlacement::parameters(), definitions),
+        _ => arguments(Vec::new()),
     };
-    fields.push(arguments(inputs));
+    fields.push(inputs);
     let label = grant.instance.map_or(name, |a| a.label.as_str());
     let mut key = if grant.target.is_empty() || grant.verb == ActionVerb::Workspace {
         name.to_owned()
@@ -342,6 +340,18 @@ fn list(name: &str, declaration: Option<&str>, entries: Vec<Field>) -> Field {
         field.3 = Contents::Fields(entries);
     }
     field
+}
+
+pub(super) fn parameter_list(
+    parameters: &[ActionParameter],
+    definitions: &TagDefinitions,
+) -> Field {
+    arguments(
+        parameters
+            .iter()
+            .map(|parameter| argument(parameter, None, definitions))
+            .collect(),
+    )
 }
 
 fn arguments(entries: Vec<Field>) -> Field {
@@ -422,6 +432,75 @@ fn argument(
 mod tests {
     use super::*;
     use ardent_core::view::FieldValue;
+
+    #[test]
+    fn inspect_inherited_action_arguments_in_invocation_order() -> Result<(), String> {
+        use ardent_core::tags::{FormatTag, MemberDefinition, ValueType};
+
+        let mut definitions = TagDefinitions::default();
+        let contract = FormatTag {
+            type_tag: Some("system.action".into()),
+            is_node: false,
+            arguments: Some(
+                [
+                    (
+                        "scope".to_owned(),
+                        MemberDefinition::Type(ValueType::String),
+                    ),
+                    (
+                        "limit".to_owned(),
+                        MemberDefinition::Type(ValueType::Integer),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+            ..Default::default()
+        };
+        let command = FormatTag {
+            type_tag: Some("library.command".into()),
+            is_node: false,
+            ..Default::default()
+        };
+        definitions.resolve_formats(
+            [
+                ("library.command".into(), contract),
+                ("plugin.command".into(), command),
+            ]
+            .into(),
+            Default::default(),
+        )?;
+        let owner = "plugin.command";
+        let fields = super::super::tag_fields(
+            owner,
+            definitions.inspect_tag(owner).ok_or("missing command")?,
+            &definitions,
+        );
+        let args = fields
+            .iter()
+            .find(|f| f.2.as_deref() == Some("system.action.arguments"))
+            .ok_or("missing arguments")?;
+        assert_eq!(args.1.value, "scope, limit");
+        let Contents::Fields(inputs) = &args.3 else {
+            return Err("unexpandable arguments".into());
+        };
+        for (input, (name, kind)) in inputs
+            .iter()
+            .zip([("scope", "String"), ("limit", "Integer")])
+        {
+            let Contents::Argument(id, details) = &input.3 else {
+                return Err("uninspectable argument".into());
+            };
+            assert_eq!(id, name);
+            assert!(
+                details
+                    .iter()
+                    .any(|f| f.2.as_deref() == Some("system.argument.value-type")
+                        && f.1.value == kind)
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn list_argument_choices_keep_empty_strings_and_commas_distinct() {

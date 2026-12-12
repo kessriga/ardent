@@ -3,17 +3,22 @@ use crate::tracked::TrackedFile;
 use ardent_format::{FormatPlugin, RuntimeError};
 use std::collections::BTreeSet;
 
+pub(crate) enum Event<'a> {
+    Status(String),
+    VerifiedFormats(&'a [FormatPlugin]),
+}
+
 pub(super) struct Preparation<'a> {
     total: usize,
     remaining: BTreeSet<String>,
-    status: &'a dyn Fn(String),
+    status: &'a dyn Fn(Event<'_>),
 }
 
 impl<'a> Preparation<'a> {
     pub(super) fn new(
         files: &[TrackedFile],
         formats: &[FormatPlugin],
-        status: &'a dyn Fn(String),
+        status: &'a dyn Fn(Event<'_>),
     ) -> Self {
         let used: BTreeSet<_> = files.iter().map(|file| file.format).collect();
         let total = used.len();
@@ -33,17 +38,17 @@ impl<'a> Preparation<'a> {
     pub(super) fn prepare(&mut self, plugin: &FormatPlugin) -> Result<(), RuntimeError> {
         if self.remaining.contains(&plugin.name) {
             let ready = self.total - self.remaining.len();
-            (self.status)(format!(
+            (self.status)(Event::Status(format!(
                 "Loading formats {ready}/{} · {}",
                 self.total, plugin.name
-            ));
+            )));
             plugin.warm_up()?;
             self.remaining.remove(&plugin.name);
-            (self.status)(format!(
+            (self.status)(Event::Status(format!(
                 "Scanning project files · {}/{} formats ready",
                 ready + 1,
                 self.total
-            ));
+            )));
         }
         Ok(())
     }
@@ -52,7 +57,7 @@ impl<'a> Preparation<'a> {
 #[cfg(test)]
 mod tests {
     use super::super::{self as sync, Project};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::fs;
     use std::io;
     use std::path::Path;
@@ -80,9 +85,21 @@ mod tests {
         fs::write(root.join("b.md"), "# B\n")?;
         fs::write(root.join("z.rs"), "impl Engine {}\n")?;
         let progress = RefCell::new(Vec::new());
+        let verified = Cell::new(false);
         let browse = || {
             sync::initial_browse(&Project::new(root), &|message| {
-                progress.borrow_mut().push(message)
+                match message {
+                    super::Event::VerifiedFormats(formats) => {
+                        assert!(formats.iter().any(|format| format.name == "rust" && format.language_server.is_some()));
+                        verified.set(true);
+                    }
+                    super::Event::Status(message) => {
+                        if message.starts_with("Loading formats") {
+                            assert!(verified.get(), "start the servers before the scan prepares its formats");
+                        }
+                        progress.borrow_mut().push(message);
+                    }
+                }
             })
             .map_err(|error| io::Error::other(error.to_string()))
         };
@@ -100,7 +117,9 @@ mod tests {
                 "Loading formats 1/2 · rust"
             ]
         );
+        verified.set(false);
         assert_eq!(browse()?.scanned, 0);
+        assert!(verified.get(), "cached formats also start their servers");
         assert!(progress.take().is_empty());
         Ok(())
     }

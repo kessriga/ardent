@@ -9,7 +9,7 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::Clear;
 
-use super::property_style::{PropertyStyle, compact_references, display_property, tag_label};
+use super::property_style::{PropertyStyle, compact_references, tag_label};
 use super::source::{self, RowIndex};
 
 mod controls;
@@ -97,13 +97,15 @@ pub(super) fn draw(
         };
         let mut title = tag_label(&format!("{title} properties"), tag);
         if let Some(entry) = inspection {
-            let marker = match &entry.subject {
+            let marker: String = match &entry.subject {
                 InspectionSubject::Node(_)
                 | InspectionSubject::Action { .. }
                 | InspectionSubject::Argument(_)
-                | InspectionSubject::Reference(_) => "",
-                InspectionSubject::Property { .. } => "⁘",
-                InspectionSubject::Tag(_) | InspectionSubject::Child { .. } => "#",
+                | InspectionSubject::Reference(_) => String::new(),
+                InspectionSubject::Property { .. } => "⁘".into(),
+                InspectionSubject::Tag(id) | InspectionSubject::Child { owner: id, .. } => {
+                    open.document.tag_definitions.declaration_marker(id).into()
+                }
             };
             let style = title
                 .spans
@@ -172,6 +174,10 @@ pub(super) fn draw(
             .take(height)
             .map(|(index, row)| {
                 if let Some(label) = &row.section {
+                    let label = label
+                        .strip_prefix('#')
+                        .map(|id| open.document.tag_definitions.declaration_label(id))
+                        .unwrap_or_else(|| label.clone());
                     let rule = "┄".repeat(usize::from(list.width));
                     let suffix = if folds.group_folded(&row.path) {
                         "..."
@@ -179,7 +185,7 @@ pub(super) fn draw(
                         ""
                     };
                     return Text::from(Line::styled(
-                        format!("┄ {}{suffix} {rule}", printable(label)),
+                        format!("┄ {}{suffix} {rule}", printable(&label)),
                         Style::default().fg(Color::DarkGray),
                     ));
                 }
@@ -195,8 +201,7 @@ pub(super) fn draw(
                 } else {
                     None
                 };
-                let mut display =
-                    display_property(&row.property, row.declaration.as_deref(), template);
+                let mut display = row.display_property(&open.document, template);
                 if let Some(text) = cursor
                     .draft
                     .as_ref()
@@ -218,7 +223,7 @@ pub(super) fn draw(
                     };
                 }
                 if draft.is_none() {
-                    if let Some(label) = row.list_preview() {
+                    if let Some(label) = row.list_preview(&open.document.tag_definitions) {
                         display.to_mut().value = label;
                     }
                     super::property_style::display_empty_value(
@@ -321,14 +326,7 @@ struct RenderedValue {
 
 impl PropertyValue {
     /// Preserve the reading position on refresh while the selected property's text stays the same.
-    pub(crate) fn refresh_text(
-        &mut self,
-        prefix: &str,
-        property: &Property,
-        declaration: Option<&str>,
-        template: Option<&str>,
-    ) {
-        let property = display_property(property, declaration, template);
+    pub(crate) fn refresh_text(&mut self, prefix: &str, property: &Property) {
         let rendered = self.rendered.get_mut();
         if !rendered.text.is_empty()
             && rendered.text != property_text(prefix, &property.name, &property.value)
@@ -395,6 +393,7 @@ impl PropertyValue {
 
 #[cfg(test)]
 mod tests {
+    use super::super::property_style::display_property;
     use std::cell::{Cell, RefCell};
     use std::io;
     use std::sync::{Arc, mpsc};
@@ -603,7 +602,7 @@ mod tests {
             assert!(frame.matches(marker).count() >= 2, "{frame}");
         }
         let line = super::super::dropdown::choice_line(
-            ValueType::String,
+            &ValueChoices::from_values(ValueType::String, vec![], ""),
             marker,
             false,
             &Default::default(),
@@ -679,17 +678,18 @@ mod tests {
         let prefix = "⚬ ";
         let _ = value.page(prefix, &property, &PropertyStyle::default(), 25);
         value.scroll = 40;
-        value.refresh_text(prefix, &property, None, None);
+        value.refresh_text(prefix, &property);
         assert_eq!(value.scroll, 40);
         property.value = "This updated description fits on two rows.".into();
-        value.refresh_text(prefix, &property, None, None);
+        value.refresh_text(prefix, &property);
         assert_eq!(value.scroll, 0);
         let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25);
         assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
     }
 
     #[test]
-    fn refreshing_a_type_preserves_its_displayed_page() {
+    fn refreshing_a_type_preserves_its_displayed_page() -> std::io::Result<()> {
+        let doc = editing_document("tomorrow")?;
         let mut value = PropertyValue::default();
         let mut property = Property {
             name: "type".into(),
@@ -699,17 +699,44 @@ mod tests {
         let key = Some("system.root.type");
         let (_, page) = value.page(
             "▸ ",
-            &display_property(&property, key, None),
+            &display_property(&property, key, None, &doc, None),
             &PropertyStyle::default(),
             12,
         );
         assert!(page.more);
         value.scroll = 3;
-        value.refresh_text("▸ ", &property, key, None);
+        value.refresh_text("▸ ", &display_property(&property, key, None, &doc, None));
         assert_eq!(value.scroll, 3);
         property.value.push('x');
-        value.refresh_text("▸ ", &property, key, None);
+        value.refresh_text("▸ ", &display_property(&property, key, None, &doc, None));
         assert_eq!(value.scroll, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn tag_fields_mark_action_values_and_leave_literal_strings_alone() -> std::io::Result<()> {
+        let mut doc = editing_document("tomorrow")?;
+        doc.tag_definitions = ardent_core::config::Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  base: {type: system.action}\n  publish: {tags: [base]}\n  plain: {}\n  holder: {properties: {one: tag, many: list<tag>, literal: string}}\n",
+        ).map_err(std::io::Error::other)?.tag_definitions;
+        for (key, source, expected) in [
+            ("holder.one", "publish", "@publish"),
+            ("holder.one", "plain", "plain"),
+            ("holder.many", r#"["plain","publish"]"#, "[plain, @publish]"),
+            ("holder.literal", "publish", "publish"),
+        ] {
+            let property = Property {
+                name: "value".into(),
+                value: source.into(),
+                inline: false,
+            };
+            assert_eq!(
+                display_property(&property, Some(key), None, &doc, None).value,
+                expected
+            );
+            assert_eq!(property.value, source);
+        }
+        Ok(())
     }
 
     #[test]
@@ -731,7 +758,7 @@ mod tests {
             press(&mut browser, key);
         }
         let screen = |browser: &Browser| snapshot(browser, 120, 55).0.join("\n");
-        assert!(screen(&browser).contains("#system.action properties"));
+        assert!(screen(&browser).contains("@system.action properties"));
         assert!(screen(&browser).contains("type: #system.tag"));
         assert!(!screen(&browser).contains("properties:"));
         browser.select_inspector_path(&["system.root.type"], &load);

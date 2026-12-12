@@ -7,7 +7,7 @@ mod formula;
 mod pane_hints;
 mod properties;
 mod property_style;
-pub(crate) use property_style::{list_items, list_label, reference_preview_line};
+pub(crate) use property_style::{compact_tag_list, list_items, list_label, reference_preview_line};
 mod status;
 pub(super) use properties::PropertyValue;
 use property_style::PropertyStyle;
@@ -354,8 +354,12 @@ fn minimized_pane(frame: &mut Frame<'_>, area: Rect, label: &str) {
 }
 
 fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
-    if browser.open_path() == Some(crate::TAG_CATALOG) {
-        let body = pane(frame, area, "Tags", browser.focus == Focus::Outline);
+    if let Some(title) = match browser.open_path() {
+        Some(crate::TAG_CATALOG) => Some("Tags"),
+        Some(crate::COMMAND_CATALOG) => Some("Commands"),
+        _ => None,
+    } {
+        let body = pane(frame, area, title, browser.focus == Focus::Outline);
         let Some(Screen::Outline(open)) = browser.screen() else {
             if let Some(Screen::Unavailable { message, .. }) = browser.screen() {
                 frame.render_widget(message.as_str(), body);
@@ -754,7 +758,8 @@ fn outline_line(
         } else {
             None
         };
-        let mut display = property_style::display_property(property, declaration, template);
+        let mut display =
+            property_style::display_property(property, declaration, template, &open.document, None);
         if draft.is_none() {
             property_style::display_empty_value(
                 &mut display,
@@ -811,7 +816,10 @@ fn outline_line(
     ]);
     if let Some(tags) = open.document.tags.get(&index) {
         line.spans.extend(tags.iter().map(|name| {
-            let text = format!(" #{}", printable(name));
+            let text = format!(
+                " {}",
+                printable(&open.document.tag_definitions.declaration_label(name))
+            );
             match open.document.tag_definitions.tag_color(name) {
                 Some(color) => Span::styled(text, rgb(&color)),
                 None => Span::raw(text),

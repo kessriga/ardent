@@ -2,14 +2,16 @@ mod review;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
 use std::sync::Arc;
 
 use ardent_core::actions::{
-    ActionId, PreviewRequest, PropertyAction, PropertyBinding, ReviewedReplacement,
+    ActionId, PreviewRequest, PropertyAction, PropertyBinding, ReviewedMove, ReviewedReplacement,
     SiblingPlacement,
 };
 use ardent_core::outline;
 use ardent_core::project_tags::TagHost;
+use ardent_core::view;
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
@@ -128,6 +130,43 @@ impl Step {
         Ok(path)
     }
 
+    fn check_moved_paths(&self, path: &str, moves: &[ReviewedMove]) -> io::Result<()> {
+        if moves.is_empty() {
+            return Ok(());
+        }
+        let moved = |node: &str| {
+            let file = actions::source_file(node);
+            moves.iter().any(|m| {
+                Path::new(&file).starts_with(&m.from) || Path::new(&file).starts_with(&m.to)
+            })
+        };
+        // A semantic provider consults the workspace graph. Byte overlays cannot relocate its files.
+        if matches!(self.verb, ActionId::Workspace(_)) {
+            return Err(io::Error::other(
+                "Review this workspace action after the preceding file move.",
+            ));
+        }
+        let mut paths = vec![path];
+        let sibling;
+        if self.verb == ActionId::MoveNode {
+            sibling = SiblingPlacement::parse(&self.arguments)?;
+            paths.push(&sibling.sibling);
+        }
+        let values = self
+            .arguments
+            .iter()
+            .chain(self.initialization.iter().map(|field| &field.value));
+        for value in values {
+            paths.extend(view::reference_ranges(value).map(|range| &value[range]));
+        }
+        if let Some(path) = paths.into_iter().find(|p| moved(p)) {
+            return Err(io::Error::other(format!(
+                "A preceding file move changes {path:?}. Review the new outline first."
+            )));
+        }
+        Ok(())
+    }
+
     fn select_projected(
         &self,
         project: &Project,
@@ -220,8 +259,10 @@ impl Plan {
         let mut staged = Arc::new(BTreeMap::new());
         let mut tag_revisions = actions::TagRevisions::new();
         let mut reviewed = Vec::with_capacity(self.steps.len());
+        let mut moves = Vec::new();
         for (index, mut action) in self.steps.into_iter().enumerate() {
             let path = action.target_path(&results, &rewritten)?;
+            action.check_moved_paths(&path, &moves)?;
             let file = actions::source_file(&path);
             expected(revisions, &path)?;
             let (mut selected, disk_revision) =
@@ -238,10 +279,11 @@ impl Plan {
                     .map_err(|error| {
                         io::Error::new(
                             error.kind(),
-                            format!("Step {} ({id} on {path}): {error}", index + 1),
+                            format!("Step {} (@{id} on {path}): {error}", index + 1),
                         )
                     })?;
                 let request = &review.request;
+                moves.extend_from_slice(&request.edit.moves);
                 review.stage(&mut selected, Arc::make_mut(&mut staged));
                 let result = request.edit.result_path.clone();
                 rewritten.record(index, false, &path, BTreeSet::from([path.clone()]));
@@ -361,7 +403,7 @@ impl ReviewedStep {
             self.action
                 .select_projected(project, path, Some(revision), staged, active)?;
         if let Some(review) = &self.workspace {
-            review.verify_base(project, &selected, active)?;
+            review.verify_base(project, &selected, staged, active)?;
             review.stage(&mut selected, Arc::make_mut(staged));
         } else {
             let (view, revision) = selected.tag_revision();
@@ -429,7 +471,7 @@ impl ReviewedPlan {
                 .preflight(project, revisions, &self.tag_revisions, &mut staged, active)
                 .map_err(|e| {
                     io::Error::other(format!(
-                        "Step {} ({}) rejected after 0 completed: {e}. {} other steps skipped.",
+                        "Step {} (@{}) rejected after 0 completed: {e}. {} other steps skipped.",
                         index + 1,
                         reviewed.action.verb(),
                         self.steps.len() - 1

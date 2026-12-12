@@ -97,7 +97,9 @@ impl InspectionSubject {
                 .iter()
                 .position(|node| node.path == *path)
                 .map_or_else(String::new, |index| doc.node_label(index).to_owned()),
-            Self::Reference(key) => format!("#{key} reference"),
+            Self::Reference(key) => {
+                format!("{} reference", doc.tag_definitions.declaration_label(key))
+            }
             Self::Child { owner, child } => format!("{owner} → {child}"),
         }
     }
@@ -258,7 +260,7 @@ impl Page {
         root: usize,
         folds: &Folds,
     ) -> Option<Inspection> {
-        if source.is_none() && self.document.is_tag_catalog() {
+        if source.is_none() && self.document.is_declaration_catalog() {
             let definitions = &self.document.tag_definitions;
             let (id, subject, fields) = match self.catalog_entry()? {
                 CatalogEntry::Tag(id) => (id, InspectionSubject::Tag(id.into()), Vec::new()),
@@ -373,7 +375,7 @@ impl Page {
 
     pub(super) fn show_properties(&mut self) {
         if self.cursor.is_none() {
-            if self.document.is_tag_catalog() && self.catalog_entry().is_none() {
+            if self.document.is_declaration_catalog() && self.catalog_entry().is_none() {
                 return;
             }
             self.inspected_actions.retry_failures();
@@ -381,7 +383,7 @@ impl Page {
                 list: PropertyList::Modal,
                 ..PropertyCursor::default()
             });
-            if self.document.is_tag_catalog() {
+            if self.document.is_declaration_catalog() {
                 self.open_inspection(InspectionKind::Tag);
             }
             return;
@@ -459,9 +461,10 @@ impl Page {
                 } else {
                     inspection.value.refresh_text(
                         &selected.prefix(&inspection.folds),
-                        &selected.property,
-                        selected.declaration.as_deref(),
-                        selected.property_template(&self.document),
+                        &selected.display_property(
+                            &self.document,
+                            selected.property_template(&self.document),
+                        ),
                     );
                 }
                 inspection.folds.selected.clone_from(&selected.path);

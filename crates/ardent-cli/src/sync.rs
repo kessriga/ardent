@@ -31,6 +31,7 @@ pub(crate) use project_reads::SourceSnapshots;
 pub(crate) mod settings;
 pub(crate) mod source;
 mod source_insertion;
+pub(crate) use startup::Event as StartupEvent;
 mod startup;
 pub(crate) mod tag_definitions;
 pub(crate) mod views;
@@ -126,6 +127,7 @@ pub(crate) enum TagEditLock {
 /// The project and the format instances shared by its sync, preview and action workers.
 #[derive(Clone)]
 pub(crate) struct Project {
+    pub(crate) language_servers: actions::lsp::Connections,
     pub(crate) workspace: actions::WorkspaceActions,
     pub(crate) root: PathBuf,
     formats: Arc<FormatSession>,
@@ -139,6 +141,7 @@ impl Project {
     pub(crate) fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            language_servers: Default::default(),
             workspace: Default::default(),
             formats: Arc::default(),
             browse_conflicts: Arc::default(),
@@ -181,7 +184,7 @@ pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> 
 /// Publish progress for verification and scanning before the initial file list is available.
 pub(crate) fn initial_browse(
     project: &Project,
-    status: &dyn Fn(String),
+    status: &dyn Fn(StartupEvent<'_>),
 ) -> Result<Report, SyncError> {
     run_with_lock(
         project,
@@ -203,7 +206,7 @@ fn run_with_lock(
     project: &Project,
     mode: Run,
     held_lock: Option<File>,
-    startup_status: Option<&dyn Fn(String)>,
+    startup_status: Option<&dyn Fn(StartupEvent<'_>)>,
     track_tags: &actions::TagRevisions,
 ) -> Result<Report, SyncError> {
     let root = project.root.as_path();
@@ -213,7 +216,13 @@ fn run_with_lock(
         Run::Once => settings::Read::Full,
         Run::Browse { .. } | Run::Edit { .. } => settings::Read::Browse,
     };
-    let settings = || settings::load_snapshot(root, user_dir.as_deref(), parse);
+    let settings = || {
+        let result = settings::load_snapshot(root, user_dir.as_deref(), parse);
+        project
+            .language_servers
+            .reconcile(root, result.as_ref().ok().map(|(config, _)| config));
+        result
+    };
     let pattern_error = |source| SyncError::Pattern {
         path: ardent_dir.join(config::FILE_NAME),
         source,
@@ -314,12 +323,15 @@ fn run_with_lock(
             read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
                 packages.load_format_with_verification(name, || {
                     if let Some(status) = startup_status {
-                        status(format!("Verifying format {name}"));
+                        status(StartupEvent::Status(format!("Verifying format {name}")));
                     }
                 })
             })
         },
     );
+    if let Some(notify) = startup_status {
+        notify(StartupEvent::VerifiedFormats(&plugins));
+    }
     let files_dir = create_dir(&ardent_dir, FILES_DIR)?;
     let walk = tracked::walk(root, &patterns);
     if matches!(mode, Run::Browse { .. }) {

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use ardent_core::properties::{EditKind, EditTarget};
-use ardent_core::tags::ValueType;
+use ardent_core::tags::{TagDefinitions, ValueType};
 
 use super::{Contents, Document, Field, Page, PropertyCursor, PropertyList, Row, property};
 
@@ -19,24 +19,36 @@ pub(super) fn structured_kind(
     (kind.item_type().is_some() || !kind.value_fields().is_empty()).then_some(kind)
 }
 
-pub(super) fn ordinary_fields(kind: ValueType, value: &str) -> Vec<Field> {
+pub(super) fn ordinary_fields(
+    kind: ValueType,
+    value: &str,
+    definitions: &TagDefinitions,
+) -> Vec<Field> {
     let Some(items) = kind.list_parse(value).and_then(|v| kind.list_items(&v)) else {
         return Vec::new();
     };
     let item_kind = kind.choice_kind();
-    item_fields(item_kind, items.iter().filter_map(|v| item_kind.display(v)))
+    item_fields(
+        item_kind,
+        items.iter().filter_map(|v| item_kind.display(v)),
+        definitions,
+    )
 }
 
 pub(super) fn item_fields(
     kind: ValueType,
     values: impl Iterator<Item = impl AsRef<str>>,
+    definitions: &TagDefinitions,
 ) -> Vec<Field> {
     values
         .enumerate()
         .map(|(index, value)| {
             let value = value.as_ref();
             let (label, contents) = match kind {
-                ValueType::Tag => (format!("#{value}"), Contents::Tag(value.into())),
+                ValueType::Tag => (
+                    definitions.declaration_label(value),
+                    Contents::Tag(value.into()),
+                ),
                 ValueType::String => (
                     if value.is_empty() { "\"\"" } else { value }.into(),
                     Contents::LiteralText,

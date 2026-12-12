@@ -3,7 +3,7 @@ use ardent_core::tags::TagSource;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Padding, Paragraph};
 
 use crate::editor::PropertyList;
 use crate::keymap::{Action::*, Context};
@@ -21,6 +21,12 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
     let groups: &[(&[_], &str)] = match (context, browser.screen()) {
         (Context::Outline, Some(Screen::Unavailable { .. })) => &[(&[PageUp, PageDown], "page")],
         (Context::Outline, Some(Screen::Outline(open))) if open.tag_input.is_some() => return body,
+        (Context::Outline, _) if browser.open_path() == Some(crate::COMMAND_CATALOG) => &[
+            (&[Next, Previous], "move"),
+            (&[Fold, Unfold], "fold"),
+            (&[ShowProperties], "properties"),
+            (&[BrowseCommands], "return"),
+        ],
         (Context::Outline, Some(Screen::Outline(open))) if open.document.is_tag_catalog() => &[
             (&[Next, Previous], "move"),
             (&[Fold, Unfold], "fold"),
@@ -46,6 +52,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
             (&[CreateChild], "child"),
             (&[Delete], "delete"),
             (&[MoveSiblingDown, MoveSiblingUp], "reorder"),
+            (&[BrowseCommands], "commands"),
+            (&[SemanticRename], "rename"),
         ],
         (Context::Source, _) => &[
             (&[Left, Next, Previous, Right], "move"),
@@ -79,6 +87,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
         [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
+        [BrowseCommands | SemanticRename] if browser.actions.is_none() => None,
         [BrowseSettings] if browser.open_settings.is_none() => None,
         [BrowseTags | AssignTag] if browser.tag_host.is_none() => None,
         [Edit | Delete] if matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() && open.catalog_tag().and_then(|id| open.document.tag_definitions.tag_source(id)) != Some(TagSource::Project)) => None,
@@ -87,14 +96,17 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [AskAgent | ComposeAgent] if browser.agent.is_none() => None,
         _ => browser.keymap.hint(context, actions, label),
     });
-    let close: &[&str] =
-        if context == Context::Properties || browser.open_path() == Some(crate::TAG_CATALOG) {
-            &["q/Esc close"]
-        } else if browser.is_single_file() {
-            &["Esc close file", "q quit"]
-        } else {
-            &["q quit"]
-        };
+    let close: &[&str] = if context == Context::Properties
+        || matches!(
+            browser.open_path(),
+            Some(crate::TAG_CATALOG | crate::COMMAND_CATALOG)
+        ) {
+        &["q/Esc close"]
+    } else if browser.is_single_file() {
+        &["Esc close file", "q quit"]
+    } else {
+        &["q quit"]
+    };
     footer(
         frame,
         body,
@@ -109,15 +121,28 @@ pub(super) fn footer(
     hints: impl IntoIterator<Item = String>,
     content_rows: u16,
 ) -> Rect {
-    let width = body.width.saturating_sub(1);
-    if width == 0 {
+    let inset = Block::default().padding(Padding::left(1)).inner(body);
+    let list = aligned_footer(frame, inset, hints, content_rows);
+    Rect {
+        height: list.height,
+        ..body
+    }
+}
+
+pub(super) fn aligned_footer(
+    frame: &mut Frame<'_>,
+    body: Rect,
+    hints: impl IntoIterator<Item = String>,
+    content_rows: u16,
+) -> Rect {
+    if body.width == 0 {
         return body;
     }
     let mut lines: Vec<Line<'_>> = Vec::new();
     for hint in hints {
         let hint = Span::raw(hint);
         if let Some(last) = lines.last_mut()
-            && last.width() + 3 + hint.width() <= usize::from(width)
+            && last.width() + 3 + hint.width() <= usize::from(body.width)
         {
             last.push_span(" · ");
             last.push_span(hint);
@@ -130,9 +155,6 @@ pub(super) fn footer(
         .min(usize::from(body.height.saturating_sub(content_rows))) as u16;
     let [list, footer] =
         Layout::vertical([Constraint::Min(0), Constraint::Length(height)]).areas(body);
-    frame.render_widget(
-        Paragraph::new(lines),
-        Rect::new(footer.x + 1, footer.y, width, footer.height),
-    );
+    frame.render_widget(Paragraph::new(lines), footer);
     list
 }

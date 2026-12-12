@@ -1,4 +1,4 @@
-use crate::PropertyUnset;
+use crate::{PropertyUnset, RenameAdjustment};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -8,8 +8,10 @@ use std::path::{Component, Path, PathBuf};
 use std::str;
 use std::sync::{Arc, Mutex};
 
+mod language_server;
 mod session;
 mod view_tags;
+pub use language_server::{LanguageCommand, LanguageServer, bundled_rust_server};
 pub use session::FormatSession;
 use view_tags::ViewTag;
 pub use view_tags::ViewTags;
@@ -94,6 +96,8 @@ struct FormatManifest {
     namespace: Option<String>,
     version: String,
     component: String,
+    #[serde(rename = "language-server")]
+    language_server: Option<language_server::Declaration>,
     #[serde(default)]
     files: Vec<String>,
     #[serde(default, rename = "list-items")]
@@ -406,14 +410,30 @@ impl<'a> InstalledPackages<'a> {
             .map(|(manifest, _)| manifest.namespace().to_owned()))
     }
 
-    /// Read the namespace reserved by a format or a view that declares at least one mixin.
+    /// The primary namespace reserved by a format or a view that declares at least one mixin.
     pub fn declaration_namespace(&self, name: &str) -> Result<Option<String>, PluginError> {
-        Ok(self.selected_manifest(name)?.and_then(|(manifest, _)| {
-            if matches!(&manifest, Manifest::View { tags, .. } if tags.is_empty()) {
-                return None;
-            }
-            Some(manifest.namespace().to_owned())
-        }))
+        Ok(self.declaration_namespaces(name)?.into_iter().next())
+    }
+
+    /// Namespaces for the package's types and concrete commands, available before loading its component.
+    pub fn declaration_namespaces(&self, name: &str) -> Result<Vec<String>, PluginError> {
+        let Some((manifest, _)) = self.selected_manifest(name)? else {
+            return Ok(Vec::new());
+        };
+        if matches!(&manifest, Manifest::View { tags, .. } if tags.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut namespaces = vec![manifest.namespace().to_owned()];
+        if let Manifest::Format(format) = &manifest
+            && manifest.namespace() != name
+            && format
+                .language_server
+                .as_ref()
+                .is_some_and(|server| server.has_commands())
+        {
+            namespaces.push(name.to_owned());
+        }
+        Ok(namespaces)
     }
 
     /// Read stored-view mixins and their applications without compiling the component.
@@ -490,6 +510,7 @@ pub struct FormatPlugin {
     pub version: String,
     pub format_hash: String,
     pub default_files: Vec<String>,
+    pub language_server: Option<LanguageServer>,
     list_items: Vec<String>,
     tags: BTreeMap<String, FormatTagSettings>,
     pub default_prefixes: BTreeMap<String, Vec<String>>,
@@ -543,10 +564,25 @@ impl FormatPlugin {
                 verify_component(bytes, &manifest, &component_path, &path, cache)
             },
         )?;
+        let namespace = manifest.namespace.unwrap_or_else(|| manifest.name.clone());
+        let language_server = manifest
+            .language_server
+            .map(|server| server.resolve(&manifest.name, &namespace))
+            .transpose()
+            .map_err(|error| invalid(&path, error))?;
+        // Cached tag declarations depend on the shared command library as well as the package.
+        let revision_hash = if language_server.is_some() {
+            structure::content_hash(
+                format!("{}{}", verified.record, language_server::LSP_COMMANDS).as_bytes(),
+            )
+        } else {
+            structure::content_hash(verified.record.as_bytes())
+        };
         Ok(Self {
-            namespace: manifest.namespace.unwrap_or_else(|| manifest.name.clone()),
+            namespace,
+            language_server,
             name: manifest.name,
-            revision_hash: structure::content_hash(verified.record.as_bytes()),
+            revision_hash,
             version: manifest.version,
             default_files: manifest.files,
             list_items: manifest.list_items,
@@ -649,6 +685,36 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.deletion_extent(source, index, node))
     }
 
+    /// Check binding conflicts in source syntax that a language server may not resolve.
+    pub fn check_rename_binding(
+        &mut self,
+        source: &[u8],
+        identifier_start: usize,
+        new_name: &str,
+        references: &[u32],
+    ) -> Result<(), RuntimeError> {
+        self.with_runtime(|runtime| {
+            runtime.check_rename_binding(source, identifier_start, new_name, references)
+        })
+    }
+
+    /// Map reference byte ranges to syntax adjustments for the selected declaration and its new name.
+    /// A format without shorthand syntax returns an empty map.
+    pub fn rename_shorthands(
+        &mut self,
+        source: &[u8],
+        declaration_type: &str,
+        new_name: &str,
+    ) -> Result<BTreeMap<(usize, usize), RenameAdjustment>, RuntimeError> {
+        let Some((namespace, local)) = declaration_type.split_once('.') else {
+            return Ok(BTreeMap::new());
+        };
+        if namespace != self.namespace {
+            return Ok(BTreeMap::new());
+        }
+        self.with_runtime(|runtime| runtime.rename_shorthands(source, local, new_name))
+    }
+
     /// Discover source properties the format grants on this declaration and its signature parts.
     pub fn property_edits(
         &mut self,
@@ -718,7 +784,11 @@ impl FormatPlugin {
                 tag.computed.insert(key, expression.clone());
             }
         }
-        if !self.tags.is_empty() {
+        if let Some(server) = &self.language_server {
+            server.apply_grants(&mut tags)?;
+        }
+        if !self.tags.is_empty() || self.language_server.is_some() {
+            LanguageServer::include_shared_tags(&mut tags).map_err(RuntimeError::Failure)?;
             TagDefinitions::default()
                 .resolve_formats(tags.clone(), Default::default())
                 .map_err(RuntimeError::Failure)?;

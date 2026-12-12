@@ -130,6 +130,61 @@ The project chooses which formats run. For each enabled format, project settings
 project list replaces the whole user list. Prefixes merge by prefix name. To inherit user excludes, omit `exclude` from
 the project file. The `exclude: []` written by init explicitly clears the list.
 
+### Rename a Rust symbol and its references
+
+With the Rust format enabled in your project and `rust-analyzer` on your `PATH`, semantic rename works without a User
+Settings entry. The interactive project browser starts the server in the background when it loads the Rust plugin, so
+indexing can run while you navigate. If Ardent opens a project inside a larger Cargo workspace, the first rename
+refreshes the index to include changes in sibling crates. Closing the browser stops its server.
+
+To turn it off, set `enabled: false` in **User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`):
+
+```yaml
+schema: 1
+language-servers:
+  rust: {enabled: false}
+```
+
+To use another compatible server, set `language-servers.rust.executable` to its absolute path in User Settings. Omit
+`enabled` or set it to `true` to use that server. Removing the whole `rust` entry restores the `rust-analyzer` default.
+
+Press `C` in the explorer or outline, expand `rust`, select `@rust.rename` and press `p` to inspect its type,
+`@lsp.rename`. Expand `arguments` to inspect the required `new-name` string. The Commands outline works offline. Esc
+closes the inspector, and Esc in Commands returns to your previous selection.
+
+Select a named declaration and press `r`. The new-name prompt opens immediately. Enter submits the name for review. If
+the language server is still indexing, the preview waits for it. Esc dismisses the prompt. Rename applies to named
+functions, modules, types, traits, fields, variants, constants, statics, macros, and named generic and function
+parameters.
+
+To try it in the examples project, open `rust/gauge.rs`, select `fn observe` under `impl Observe for Gauge`, press `r`
+and enter `observe2`. Expand the step to see three folded files. In `rust/gauge.rs`, the rename updates the trait, its
+implementation and two test callers. In `rust/station_report.rs` and `rust/tide_alert.rs`, it updates the calls that
+produce the bulletin and check the high-water mark. Expand a file and then a target to inspect an edit. The bundled
+examples are Cargo targets. In your own project, include the source file in a Cargo target or a crate in
+`rust-project.json` so `rust-analyzer` can resolve its symbols.
+
+You can also select `mod gauge` in `rust/gauge.rs` and ask the agent to “rename mod gauge to gauge1”. The agent can
+propose `rust.rename` with `gauge1` as its argument. Review the declaration and its references before approving the
+plan.
+
+For an external module such as `mod gauge;`, the preview also shows any file or directory moves proposed by the server.
+Approval covers the listed moves and text replacements together. An occupied destination or excluded file prevents
+approval. After an interruption, `ardent sync` uses the recorded approval to finish the remaining operations. Editing
+the name property still changes only the declaration. Press `A` to inspect other refactorings for the current range.
+
+When you start on a trait implementation, the preview includes the trait method, its implementations and their resolved
+callers. When you rename a function parameter, Ardent checks that its uses still refer to that parameter after the edit.
+If it cannot verify a use inside a local macro, it reports the location before approval. Ardent checks the references
+again before the first write. If a caller is in an excluded file or outside the project, Ardent reports its path and
+leaves the files untouched.
+
+The `rust_lsp_rename_across_files` browser test exercises this flow with an installed `rust-analyzer`. Run
+`cargo test -p ardent-cli --test browse rust_lsp_rename_across_files -- --nocapture` to see whether it ran or skipped
+for a missing executable. The protocol tests use a local test server and work without `rust-analyzer`.
+
+### Compilation caches
+
 Compilation uses a shared per-user cache by default. Set `compilation_cache: project` in either config for a separate
 cache per project, or `compilation_cache: user` to share it. Both live under `$XDG_CACHE_HOME/ardent/compiled/` (default
 `~/.cache/ardent/compiled/`). Clear `shared/` to discard the shared compiled code or `projects/<project-id>/` to discard
@@ -257,7 +312,7 @@ outline to see which actions apply to that function. Esc takes you back to the r
 From the list or a selected inline row, press `p` to inspect its declaration. For example, `⁘review.priority properties`
 shows the value type `Integer`, the `inline` setting and the description. Press `p` on a node’s type row to open
 `⁘system.root.type properties`, or `t` to see the tag’s properties, such as `#rust.fn properties`. On an ordinary
-property, `t` opens `#system.property`. On an action or argument entry, it opens `#system.action` or `#system.argument`.
+property, `t` opens `#system.property`. On an action or argument entry, it opens `@system.action` or `#system.argument`.
 Esc returns to the row you selected. Press `p` on `children` to open the `system.tag.children` declaration. Unfold it,
 select a child and press `p` to open its own properties. On a tag definition, the same key opens the child’s defaults. A
 child supplied solely by a project tag has type `#system.node`. Select any other property directly and press `p` for its
@@ -298,7 +353,7 @@ configured for that child. For example, a saved `review.priority` default appear
 with `review`. Clearing its last configured value removes the row from the list for an ordinary Rust parameter list.
 Node property windows have cyan borders. Tag definitions and their child defaults have light blue borders. Property
 declarations have yellow borders. Actions have magenta borders. Open `@set-property` to see `name: set-property` and
-`type: #system.action`.
+`type: @system.action`.
 
 To hide empty inline `visibility` rows for Rust items in this project, open `⁘rust.vis-item.visibility properties`,
 select `show-when-empty`, press `e`, and enter `false`. A function with `pub(crate)` still shows its visibility. To show
@@ -652,7 +707,7 @@ definition and a property in its member declaration. To describe an individual n
 its anchored entry’s `fields`. Each description belongs to that entity. Every property declaration has type
 `#system.property`, which inherits from `#system.tag` and declares `value-type` and `inline`. Its inherited
 `show-when-empty` setting defaults to true. Ardent also reads the earlier member keys `type` and `visible`. Actions use
-the same lookup. For example, `@set-property` has type `#system.action` and inherits the declaration for `final` from
+the same lookup. For example, `@set-property` has type `@system.action` and inherits the declaration for `final` from
 `#system.tag`.
 
 Plugin tag IDs take the form `namespace.local-name`. Packages can share a namespace. For example, the `markdown` and
@@ -703,6 +758,8 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `A` | Browse the source actions available on this node. |
+| Explorer or outline | `C` | Inspect LSP commands grouped by plugin. |
+| Source outline | `r` | Preview a semantic rename on a granted identifier. |
 | Outline node | `:` | Type a question about this node in the bottom message bar. |
 | Outline node | `G` | Open or resume the Ask agent modal. |
 | Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |
@@ -737,8 +794,10 @@ The bottom message bar reports errors, including errors from open dialogs. After
 node’s action list visible while Ardent checks which actions are available.
 
 Press `A` on a node to see its source actions. When a plugin offers a workspace action, select it, enter its arguments
-and press Enter to preview. Inspect the old and new text at each location before approving. Press Esc to dismiss the
-preview and keep the original files.
+and press Enter to preview. Press `l` to expand the step. Files and targets start folded. Expand a file to see its
+targets. Under each target, the range gives the starting line and column, followed by the old and new text. Use `j` and
+`k` to select rows, `h` to fold a file or target, and `l` to unfold it. Press Esc to dismiss the preview and keep the
+original files.
 
 After a refresh, the browser keeps the selected node if its node path still exists. It also keeps your place in the
 source preview if the selected passage is unchanged. In the explorer, `!` marks a file with a scan error. Open it to
@@ -814,9 +873,10 @@ order.
 
 ### Recover an interrupted workspace edit
 
-Ardent stages a workspace edit under `.ardent/cache/tmp`. All files the action changes must share a filesystem with that
-directory. Ardent checks each destination before publishing the first file. If the filesystem cannot replace a file
-while preserving a concurrent save, Ardent stops and names the file.
+Ardent stages replacement text under `.ardent/cache/tmp`. During a module move it holds the source in a private
+directory under `.ardent/.workspace-moves/` so it can recover the file or directory after you clear the cache. The files
+and their staging directories must share a filesystem. Ardent checks each destination before publishing the first file.
+If the filesystem cannot replace a file while preserving a concurrent save, Ardent stops and names the file.
 
 If Ardent stops while applying an approved workspace edit, run `ardent sync` in the same project under the account that
 approved it. Sync checks `.ardent/.pending-workspace-edit.yaml` against private verification data for that account. It
@@ -824,11 +884,16 @@ checks which files it published. If you restored the original text of a publishe
 conflict and keeps your text. Before it writes a pending file, sync checks that the original source, project scope,
 action grant and resolver inputs still match the approved edit.
 
+For a Rust rename, sync asks the language server to resolve the original declaration and its references again before
+each remaining write. For a module rename, sync also checks which file and directory moves reached disk. It preserves an
+occupied destination and reports the conflicting path. If the server cannot use that text, or a new caller changes the
+approved scope, sync keeps the pending edit for review.
+
 If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
-replacements reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the approving
-account. This withdraws permission for the remaining writes and preserves both the published replacements and your
-edits. Run `ardent sync` to refresh the outline, then preview any further changes. The same command can withdraw your
-approval if the project copy of the record was lost.
+replacements and moves reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the
+approving account. This withdraws permission for the remaining writes and preserves both the published replacements and
+your edits. Run `ardent sync` to refresh the outline, then preview any further changes. The same command can withdraw
+your approval if the project copy of the record was lost.
 
 An older approval may lack per-file progress, or cleanup may have removed the staging data for an interrupted write. If
 sync cannot tell whether a pending file was restored, it preserves the files. Abandon the approval and preview the
@@ -896,21 +961,23 @@ margin. Every step starts folded. Press `l` to unfold a step. Use `j` and `k` to
 `using`, `reason` and `argument` rows and the next step. A step that uses earlier results lists them in order, for
 example `⚬ using: step 1, step 2`. For a creation step, unfold the `argument` row to see the fields that initialize the
 new node. A function body or multiline argument shows its line count. Select it and press `v` to read it in the
-scrollable text viewer. You can also press `v` on any `reason` row. Esc returns to the selected row. If the terminal is
-too small to show both a step and the approval question, resize it before accepting. Press the acceptance key shown in
-the footer (normally `y`) to apply the whole plan, or Esc to dismiss. If you bind `y` to navigation, the footer shows a
-free function key for approval. Ardent writes and syncs each approved step and rechecks that its target is eligible
-under the current project rules. Pressing `q` during execution returns to the outline while the edit finishes. Press `G`
-to see its outcome. If a later step fails, the modal identifies the completed edits. In the reset example, the second
-step uses the function created by the first, producing `fn reset() -> u32 {}`. A third step can use that result to set
-visibility.
+scrollable text viewer. Action IDs start with `@`, as in `@rust.rename`. A reason that exceeds the row width ends in
+`…`. Select any `reason` row and press `v` to read it in full. Esc returns to the selected row. If the terminal is too
+small to show both a step and the approval question, resize it before accepting. Press the acceptance key shown in the
+footer (normally `y`) to apply the whole plan, or Esc to dismiss. If you bind `y` to navigation, the footer shows a free
+function key for approval. Ardent writes and syncs each approved step and rechecks that its target is eligible under the
+current project rules. Pressing `q` during execution returns to the outline while the edit finishes. Press `G` to see
+its outcome. If a later step fails, the modal identifies the completed edits. In the reset example, the second step uses
+the function created by the first, producing `fn reset() -> u32 {}`. A third step can use that result to set visibility.
 
 For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
 executes that exact placement. A later step can use the move result to edit the same node at its new path.
 
-When a plugin offers a workspace action, expand the step to inspect each replacement. The review groups the old and new
-text by file and enclosing node. A file without an outline shows line and column locations. Later steps see the source
-that earlier steps would produce. For example, a rename preview includes a caller introduced by an earlier step.
+When a plugin offers a workspace action, expand the step to inspect each replacement and each source and destination
+path. Use `j` and `k` to inspect each range and its old and new text. Fold a file or enclosing node with `h` and unfold
+it with `l`. A target labeled `(no enclosing node)` groups edits by location within that file. Later steps see the
+source that earlier steps would produce. For example, a rename preview includes a caller introduced by an earlier step.
+If a separate step edits a file that a module rename moves, review the steps separately.
 
 A semantic rename grant on a declaration covers its resolved callers in the project's source scope, including files
 without a format plugin. A replacement in an excluded file rejects the entire rename. Adding a caller while the preview

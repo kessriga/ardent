@@ -92,6 +92,14 @@ impl ReplacementContent {
     }
 }
 
+/// Project-relative paths of a file or directory move shown for approval.
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedMove {
+    pub from: String,
+    pub to: String,
+}
+
 /// One replacement in the reviewed source. Line and display character column are one-based.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

@@ -92,7 +92,7 @@ impl Browser {
         if self.focus == Focus::Outline && self.create_key(key, frame) {
             return false;
         }
-        if self.handle_tag_key(key, context, load) {
+        if self.handle_command_key(key, context, load) || self.handle_tag_key(key, context, load) {
             return false;
         }
         if plain && key.code == KeyCode::Char('q') && context != Context::Editor {
@@ -128,6 +128,7 @@ impl Browser {
                         | Action::MoveSiblingUp
                         | Action::AskAgent
                         | Action::ComposeAgent
+                        | Action::SemanticRename
                         | Action::ShowActions
                         | Action::Delete
                         | Action::AddProperty
@@ -227,7 +228,7 @@ impl Browser {
                 match action {
                     _ if key.code == KeyCode::Esc && key.modifiers.is_empty() => {
                         cursor.inspections.pop();
-                        if cursor.inspections.is_empty() && page.document.is_tag_catalog() {
+                        if cursor.inspections.is_empty() && page.document.is_declaration_catalog() {
                             page.cursor = None;
                         }
                     }
@@ -301,9 +302,12 @@ impl Browser {
             Some(Action::CreateChild) => self.start_create(),
             Some(Action::MoveSiblingDown) => self.move_adjacent(MoveDirection::After),
             Some(Action::MoveSiblingUp) => self.move_adjacent(MoveDirection::Before),
-            Some(action @ (Action::AskAgent | Action::ShowActions | Action::Delete)) => {
-                self.open_dialog(action)
-            }
+            Some(
+                action @ (Action::AskAgent
+                | Action::ShowActions
+                | Action::SemanticRename
+                | Action::Delete),
+            ) => self.open_dialog(action),
             Some(Action::Edit) => {
                 self.edit_key(KeyCode::Char('e'), submit);
             }

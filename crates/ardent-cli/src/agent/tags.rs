@@ -99,10 +99,11 @@ impl Reviewed {
             reason,
             details: vec![
                 format!("target: #{}", self.draft.name),
-                "action: create-tag".into(),
+                "action: @create-tag".into(),
                 format!("type: #{}", self.draft.type_tag),
             ],
             initialized_type: None,
+            moves: Vec::new(),
             replacements: Vec::new(),
             replaces_contents: false,
             arguments: self.draft.fields.clone().into_iter().collect(),
@@ -165,7 +166,7 @@ mod tests {
         let step = cancelled.step("User request".into());
         assert_eq!(
             step.details,
-            ["target: #later", "action: create-tag", "type: #system.tag"]
+            ["target: #later", "action: @create-tag", "type: #system.tag"]
         );
         assert_eq!(step.reason, "User request");
         drop(cancelled);

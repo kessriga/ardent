@@ -47,10 +47,11 @@ impl PickerPreview {
                     ActionPreview::Complete {
                         digest,
                         replacements,
+                        moves,
                         ..
                     } => Ok((
                         digest,
-                        crate::replacement_review::lines(&replacements).join("\n"),
+                        crate::replacement_review::lines(&replacements, &moves).join("\n"),
                     )),
                     ActionPreview::Outstanding { .. } => {
                         Err(io::Error::other("Property edit has unresolved inputs"))
@@ -108,6 +109,7 @@ mod tests {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             Ok(ActionPreview::Complete {
+                moves: Vec::new(),
                 replacements: Vec::new(),
                 node_path: "file#child".into(),
                 digest: "valid".into(),

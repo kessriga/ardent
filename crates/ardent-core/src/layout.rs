@@ -13,8 +13,11 @@ pub use shared::{create_shared_dir, open_lock, publish_directory, shared_temp_fi
 
 /// Name of the directory that marks a project root and holds all Ardent data.
 pub const ARDENT_DIR: &str = ".ardent";
+/// Durable storage for sources captured between the two steps of a reviewed workspace move.
+pub const WORKSPACE_MOVES_DIR: &str = ".workspace-moves";
 /// Git exclusions installed with a new project.
-pub const PROJECT_GITIGNORE: &[u8] = b"/cache/\n/.pending-workspace-edit.yaml\n";
+pub const PROJECT_GITIGNORE: &[u8] =
+    b"/cache/\n/.pending-workspace-edit.yaml\n/.workspace-moves/\n";
 /// Derived data, relative to `.ardent/`. Git ignores it, and Ardent rebuilds it when it is missing.
 pub const CACHE_DIR: &str = "cache";
 /// Temporary files of atomic writes, relative to `cache/`.
@@ -110,7 +113,7 @@ fn create_real_dirs(ardent_dir: &Path, relative_path: &Path) -> io::Result<PathB
     let mut dir = ardent_dir.to_path_buf();
     for part in relative_path.components() {
         dir.push(part);
-        let created = if dir == cache || dir == tmp {
+        let created = if dir == cache || dir == tmp || dir == ardent_dir.join(WORKSPACE_MOVES_DIR) {
             create_shared_dir(&dir)
         } else {
             fs::create_dir(&dir)

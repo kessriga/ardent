@@ -333,7 +333,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     let screen = |browser: &Browser| crate::render::snapshot(browser, 100, 32).0.join("\n");
     let instance = screen(&browser);
     assert!(
-        instance.contains("┄ #system.action ┄") && instance.contains("final: false"),
+        instance.contains("┄ @system.action ┄") && instance.contains("final: false"),
         "{instance}"
     );
     assert!(!instance.contains("┄ #system.tag "), "{instance}");
@@ -341,13 +341,13 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     press(&mut browser, &[KeyCode::Tab]);
     let folded = screen(&browser);
     assert!(
-        folded.contains("│> ┄ #system.action... ") && !folded.contains("final: false"),
+        folded.contains("│> ┄ @system.action... ") && !folded.contains("final: false"),
         "{folded}"
     );
     press(&mut browser, &[KeyCode::BackTab]);
     browser.select_inspector_path(&["system.root.type"], &document);
     press(&mut browser, &[Char('t')]);
-    assert!(screen(&browser).contains("#system.action properties"));
+    assert!(screen(&browser).contains("@system.action properties"));
     browser.select_inspector_path(&["system.tag.final"], &document);
     press(&mut browser, &[KeyCode::Tab]);
     let prototype = screen(&browser);

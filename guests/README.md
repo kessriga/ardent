@@ -21,6 +21,43 @@ A format package can list local type names under `list-items` in its `package.js
 declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to those structural types and counts them
 together under each parent. The package declares its own node types through its component as usual.
 
+To offer a language-server command, declare its local name, shared prototype and granting types in the format's
+`package.json`. For example, this declaration grants rename to Rust modules and functions:
+
+```json
+"language-server": {
+  "language": "rust",
+  "executable": "rust-analyzer",
+  "commands": {
+    "rename": {
+      "type": "lsp.rename",
+      "granted-by": ["mod", "fn"]
+    }
+  }
+}
+```
+
+The Rust command `rust.rename` has type `lsp.rename`, which has type `system.action`. The package’s `granted-by` list
+names the selected node types that grant the action. Ardent qualifies them with the scanner namespace and shows them in
+`system.action.granted-by`. An optional `parent-types` list restricts the selected node’s immediate parent. Rust rename
+has no parent restriction. The shared type declares the identifier target and defines `new-name` in its ordered argument
+list as a required string. Ardent uses that argument for each invocation. See
+[`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
+executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
+
+The Rust component also exports `source-rename-shorthands`. It identifies the source ranges that expand or contract a
+record field when the new field name and the local binding would otherwise change meaning. The host checks these edits
+against independently resolved symbol references before review. The Rust component also exports `source-rename-bindings`
+to check for local macro uses that the server may omit when renaming a parameter. Parameter rename requires this export.
+For a project with an older bundled Rust package, run `ardent update` to install the current component.
+
+Two format packages can share a scanner namespace when their node types have distinct IDs. Each source file uses its own
+scanner's file-root layout and action grants. The Commands outline lists each package's commands under its name.
+
+If the server uses files besides source files to resolve symbols, list their patterns in
+`language-server.workspace-files`. The Rust package includes Cargo manifests, lockfiles, Cargo configuration and
+toolchain files. Patterns follow the same rules as the format's `files` list.
+
 Use the format package's `tags` map to add prototypes and computed properties to a type the component declares. Key the
 map by the type's local name. Under that name, list qualified prototypes in `tags` and give each computed property's
 qualified name and expression in `computed`. The Markdown package attaches `utils.check-counter` to `list`. Its

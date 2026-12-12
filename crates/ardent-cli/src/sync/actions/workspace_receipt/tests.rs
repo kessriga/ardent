@@ -56,6 +56,60 @@ fn round_trips_authenticates_and_consumes_one_approval() -> io::Result<()> {
 }
 
 #[test]
+fn yaml_like_text_round_trips_in_old_and_new_replacement_spans() -> io::Result<()> {
+    use ardent_core::actions::ReviewedReplacement;
+    let (dir, mut request) = fixture()?;
+    let spellings = [
+        "value",
+        "n",
+        "Y",
+        "yes",
+        "No",
+        "ON",
+        "off",
+        "true",
+        "null",
+        "0xFF",
+        "12:34",
+        "2026-01-02",
+        "a\r\nb",
+    ];
+    let mut before = String::new();
+    let mut after = String::new();
+    request.edit.replacements.clear();
+    for (&old, &new) in spellings.iter().zip(spellings.iter().cycle().skip(1)) {
+        let start = before.len();
+        before.push_str(old);
+        request
+            .edit
+            .replacements
+            .push(ReviewedReplacement::from_range(
+                "a.rs",
+                None,
+                before.as_bytes(),
+                start..before.len(),
+                new,
+            )?);
+        after.push_str(new);
+        before.push('\n');
+        after.push('\n');
+    }
+    request
+        .edit
+        .revisions
+        .files
+        .insert("a.rs".into(), structure::content_hash(before.as_bytes()));
+    let file = request.edit.files.get_mut("a.rs").expect("fixture file");
+    file.before = before.into_bytes();
+    file.after = after.into_bytes();
+
+    store(dir.path(), &request)?;
+    let (saved, _) = load(dir.path())?.expect("pending approval");
+    assert_eq!(serde_json::to_value(saved)?, serde_json::to_value(request)?);
+    clear(dir.path())
+}
+
+#[test]
 fn interruptions_during_mint_and_clear_converge_without_replay() -> io::Result<()> {
     let (dir, request) = fixture()?;
     let root = dir.path();
@@ -201,11 +255,16 @@ fn older_project_preserves_ignore_rules_and_git_add_skips_the_receipt() -> io::R
 
     store(root, &request)?;
     let mut expected = original.to_vec();
-    expected.extend_from_slice(b"\r\n/.pending-workspace-edit.yaml\r\n");
+    expected.extend_from_slice(b"\r\n/.pending-workspace-edit.yaml\r\n/.workspace-moves/\r\n");
     assert_eq!(fs::read(&ignore)?, expected);
     let relative = ".ardent/.pending-workspace-edit.yaml";
     git(root, &["check-ignore", "-q", "--", relative])?;
+    let capture = ".ardent/.workspace-moves/private/resource";
+    fs::create_dir_all(root.join(".ardent/.workspace-moves/private"))?;
+    fs::write(root.join(capture), "retained original")?;
+    git(root, &["check-ignore", "-q", "--", capture])?;
     git(root, &["add", "-A"])?;
+    assert!(git(root, &["ls-files", "--", capture])?.is_empty());
     assert!(git(root, &["ls-files", "--", relative])?.is_empty());
     assert_eq!(
         git(root, &["ls-files", "--", ".ardent/visible.yaml"])?,
@@ -315,4 +374,88 @@ fn published_receipt_has_a_protected_owner_only_windows_acl() -> io::Result<()> 
     store(root, &request)?;
     crate::windows_access::verify_private_file(&record(root))?;
     clear(root)
+}
+
+#[test]
+fn sync_explains_how_to_withdraw_when_a_move_destination_appears() -> io::Result<()> {
+    use crate::sync::{self, Project, actions::workspace_publish};
+    use ardent_core::actions::ReviewedMove;
+
+    let (dir, mut request) = fixture()?;
+    let root = dir.path();
+    fs::write(root.join("a.rs"), b"old")?;
+    request.edit.moves.push(ReviewedMove {
+        from: "a.rs".into(),
+        to: "b.rs".into(),
+    });
+    (request.edit.move_directories, request.edit.move_sources) = workspace_publish::review_moves(
+        root,
+        &request.edit.moves,
+        &request.edit.revisions.files,
+        &|| true,
+    )?;
+    store(root, &request)?;
+    fs::write(root.join("b.rs"), b"independent")?;
+    let lock = sync::lock(&root.join(layout::ARDENT_DIR))
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let error = sync::actions::recover_workspace(&Project::new(root), &lock, &|| true)
+        .expect_err("occupied destination");
+    let message = error.to_string();
+    assert!(message.contains("occupied"), "{message}");
+    assert!(
+        message.contains("ardent action abandon-workspace-edit"),
+        "{message}"
+    );
+    drop(lock);
+    abandon(root)?;
+    assert_eq!(fs::read(root.join("a.rs"))?, b"old");
+    assert_eq!(fs::read(root.join("b.rs"))?, b"independent");
+    Ok(())
+}
+
+#[test]
+fn withdrawal_restores_a_captured_source_after_cache_and_project_receipt_loss() -> io::Result<()> {
+    use crate::sync::actions::workspace_publish;
+    use ardent_core::actions::ReviewedMove;
+    let (dir, mut request) = fixture()?;
+    let root = dir.path();
+    fs::write(root.join("a.rs"), b"old")?;
+    request.edit.moves = vec![ReviewedMove {
+        from: "a.rs".into(),
+        to: "b.rs".into(),
+    }];
+    (request.edit.move_directories, request.edit.move_sources) = workspace_publish::review_moves(
+        root,
+        &request.edit.moves,
+        &request.edit.revisions.files,
+        &|| true,
+    )?;
+    let approval = store(root, &request)?;
+    let error = workspace_publish::publish(
+        root,
+        &request.edit,
+        &|| true,
+        |p| {
+            approval.checkpoint(p)?;
+            if !root.join("a.rs").exists() && !root.join("b.rs").exists() {
+                return Err(io::Error::other("interrupted during capture"));
+            }
+            Ok(())
+        },
+        |_| Ok(()),
+    )
+    .expect_err("interrupted");
+    assert!(
+        error.to_string().contains("interrupted during capture"),
+        "{error}"
+    );
+    drop(approval);
+    fs::remove_dir_all(root.join(".ardent/cache"))?;
+    fs::write(record(root), b"changed")?;
+    assert!(load(root).is_err());
+    abandon(root)?;
+    assert_eq!(fs::read(root.join("a.rs"))?, b"new");
+    assert!(!root.join("b.rs").exists());
+    assert!(load(root)?.is_none());
+    Ok(())
 }

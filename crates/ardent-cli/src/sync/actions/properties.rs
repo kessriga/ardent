@@ -337,7 +337,7 @@ impl Selection {
         let creations = self.create_offers(None, active)?;
         Ok(AvailableActions {
             revision,
-            workspace: self.workspace_offers()?,
+            workspace: self.workspace_offers(active)?,
             set_property,
             moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
@@ -348,16 +348,20 @@ impl Selection {
 }
 
 impl Selection {
-    pub(super) fn offered_action(&mut self, key: &str) -> io::Result<bool> {
+    pub(super) fn offered_action(
+        &mut self,
+        key: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<bool> {
         if key == "move-node" {
-            return Ok(!self.sibling_placements(&|| true)?.is_empty());
+            return Ok(!self.sibling_placements(active)?.is_empty());
         }
         if key == "delete-node" {
             return Ok(self.deletion()?.is_some());
         }
         if let Some(child) = key.strip_prefix("create-node ") {
             return Ok(!self
-                .create_offers(Some(child), &|| true)?
+                .create_offers(Some(child), active)?
                 .signatures
                 .is_empty());
         }
@@ -370,7 +374,7 @@ impl Selection {
         }
         if ActionId::is_workspace_id(key) {
             return Ok(self
-                .workspace_offers()?
+                .workspace_offers(active)?
                 .iter()
                 .any(|offer| offer.id.as_str() == key && offer.enabled));
         }

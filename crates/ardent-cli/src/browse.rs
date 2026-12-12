@@ -16,6 +16,7 @@ use ardent_tui::{BrowserUpdate, Document};
 
 use crate::sync;
 
+mod commands;
 mod computed;
 #[cfg(test)]
 mod computed_tests;
@@ -66,7 +67,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             if let Some(definitions) = after_save.try_iter().last() {
                 plugins.tag_definitions = definitions;
             }
-            let mut document = if path == ardent_tui::TAG_CATALOG {
+            let mut document = if path == ardent_tui::COMMAND_CATALOG {
+                commands::open(&catalog_project, &plugins)?
+            } else if path == ardent_tui::TAG_CATALOG {
                 let catalog = catalog_read.borrow_mut().load(&catalog_project)?;
                 let (references, uses) = property_services(&root, &plugins, &catalog.definitions);
                 Document::tag_catalog(catalog, references, uses)
@@ -84,6 +87,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             Ok(document)
         },
         |open_path| {
+            if refresh.servers_ready() && open_path == Some(ardent_tui::COMMAND_CATALOG) {
+                return Ok(Some(BrowserUpdate::CommandCatalogReady));
+            }
             if open_path == Some(ardent_tui::TAG_CATALOG) {
                 if catalog_read.borrow_mut().poll() {
                     return Ok(Some(BrowserUpdate::TagCatalogReady));
@@ -100,7 +106,9 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             }
             Ok(refresh
                 .ready(
-                    open_path.filter(|path| *path != ardent_tui::TAG_CATALOG),
+                    open_path.filter(|path| {
+                        !matches!(*path, ardent_tui::TAG_CATALOG | ardent_tui::COMMAND_CATALOG)
+                    }),
                     observed.take(),
                 )?
                 .map(|event| {

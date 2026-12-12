@@ -7,7 +7,8 @@ pub mod patterns;
 mod runtime;
 
 pub use package::{
-    FormatPlugin, FormatSession, InstalledPackages, Package, PluginError, ViewPlugin, ViewTags,
+    FormatPlugin, FormatSession, InstalledPackages, LanguageCommand, LanguageServer, Package,
+    PluginError, ViewPlugin, ViewTags, bundled_rust_server,
 };
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
@@ -16,6 +17,14 @@ pub use runtime::computed::{
 pub use runtime::node_functions::NodeFunctions;
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
+
+/// The syntax change needed when a rename expands or contracts a record shorthand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RenameAdjustment {
+    InsertField(usize),
+    InsertValue(usize),
+    Remove(Range<usize>),
+}
 
 /// Source ranges approved by the format for one sibling permutation.
 #[derive(Debug)]

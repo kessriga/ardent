@@ -117,6 +117,9 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    /// Explicit declaration type. Structural types and mixins otherwise use their built-in defaults.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub type_tag: Option<String>,
     /// Package supplying a format declaration in the resolved catalog.
     #[serde(skip)]
     pub format_plugin: Option<String>,
@@ -141,6 +144,12 @@ pub struct FormatTag {
     pub edit_action: Option<NodeEditDeclaration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<CreateGrant>,
+    /// Stable workspace actions the format grants to nodes of this type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_actions: Vec<String>,
+    /// Ordered argument definitions when this declaration supplies an action signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<Members>,
     pub show_when_empty: Option<bool>,
     pub empty_spelling: Option<String>,
     pub children: Vec<String>,
@@ -160,6 +169,9 @@ pub struct FormatTag {
     )]
     pub tags: Vec<TagReference>,
     pub properties: Members,
+    /// Inheritable values supplied by the format declaration.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, DeclarationValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub computed: TagExpressions,
     pub description: Option<String>,
@@ -200,6 +212,7 @@ fn is_true(value: &bool) -> bool {
 impl Default for FormatTag {
     fn default() -> Self {
         Self {
+            type_tag: None,
             format_plugin: None,
             view_plugin: None,
             is_node: true,
@@ -208,12 +221,15 @@ impl Default for FormatTag {
             boolean_markers: BTreeMap::new(),
             edit_action: None,
             actions: Vec::new(),
+            workspace_actions: Vec::new(),
+            arguments: None,
             show_when_empty: None,
             empty_spelling: None,
             children: Vec::new(),
             child_types: BTreeMap::new(),
             tags: Vec::new(),
             properties: Members::default(),
+            fields: BTreeMap::new(),
             computed: BTreeMap::new(),
             description: None,
         }
@@ -604,11 +620,17 @@ impl std::fmt::Display for AssignmentError {
 
 impl std::error::Error for AssignmentError {}
 
-fn declaration_type(id: &str, format: Option<&FormatTag>) -> Option<&'static str> {
-    match id {
-        ROOT => None,
-        TAG => Some(ROOT),
-        _ if format.is_some_and(|tag| tag.is_node) => Some(NODE),
+fn declaration_type<'a>(id: &str, format: Option<&'a FormatTag>) -> Option<&'a str> {
+    match (id, format) {
+        (ROOT, _) => None,
+        (TAG, _) => Some(ROOT),
+        (_, Some(tag)) => {
+            Some(
+                tag.type_tag
+                    .as_deref()
+                    .unwrap_or(if tag.is_node { NODE } else { TAG }),
+            )
+        }
         _ => Some(TAG),
     }
 }
@@ -839,17 +861,26 @@ impl TagDefinitions {
         self.tag_names()
     }
 
-    /// Classify a catalog entry by its first contributing property or action prototype.
+    /// The reference marker for a declaration, including inherited action types.
+    pub fn declaration_marker(&self, id: &str) -> char {
+        if self.catalog_kind(id) == CatalogKind::Action {
+            '@'
+        } else {
+            '#'
+        }
+    }
+
+    pub fn declaration_label(&self, id: &str) -> String {
+        format!("{}{id}", self.declaration_marker(id))
+    }
+
+    /// Action membership takes precedence when a declaration also inherits a property.
     pub fn catalog_kind(&self, id: &str) -> CatalogKind {
         let mut kind = CatalogKind::Tag;
-        let _ = self.visit_prototypes(std::iter::once(id), |parent| {
-            if parent != id && kind == CatalogKind::Tag {
-                kind = match parent {
-                    ACTION => CatalogKind::Action,
-                    PROPERTY => CatalogKind::Property,
-                    _ => CatalogKind::Tag,
-                };
-            }
+        let _ = self.visit_prototypes(std::iter::once(id), |parent| match parent {
+            ACTION => kind = CatalogKind::Action,
+            PROPERTY if parent != id && kind == CatalogKind::Tag => kind = CatalogKind::Property,
+            _ => {}
         });
         kind
     }
@@ -977,6 +1008,14 @@ impl TagDefinitions {
         }
         if self.package_namespaces.contains("system") {
             return Err("system is reserved for built-in tags".into());
+        }
+        // A format can contribute commands that inherit from the shared protocol namespace.
+        if self
+            .referenced_format_tags()
+            .iter()
+            .any(|id| id.starts_with("lsp."))
+        {
+            self.package_namespaces.insert("lsp".into());
         }
         if self.is_empty() {
             return Ok(());
@@ -1118,6 +1157,9 @@ impl TagDefinitions {
         } else if let Some(tag) = self.formats.get(owner) {
             for grant in &tag.actions {
                 visit(ActionVerb::CreateNode, grant.child_type());
+            }
+            for id in &tag.workspace_actions {
+                visit(ActionVerb::Workspace, id);
             }
             for property in &tag.set_properties {
                 visit(ActionVerb::SetProperty, property);

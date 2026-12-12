@@ -1,0 +1,31 @@
+package ardent:format@0.1.0;
+
+interface rename-shorthands {
+    record span {
+        start: u32,
+        end: u32,
+    }
+
+    record contraction {
+        erase: span,
+        retained-name: span,
+    }
+
+    variant adjustment {
+        insert-field(u32),
+        insert-value(u32),
+        remove(contraction),
+    }
+
+    record reference {
+        name: span,
+        edit: adjustment,
+    }
+
+    /// Adjust a symbol reference when the language uses one identifier for a field and its value.
+    discover: func(source: list<u8>, declaration-type: string, new-name: string) -> list<reference>;
+}
+
+world source-rename-shorthands {
+    export rename-shorthands;
+}

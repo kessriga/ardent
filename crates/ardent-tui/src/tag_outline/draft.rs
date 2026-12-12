@@ -135,7 +135,14 @@ impl TagInput {
             Field::Assign(choices) => format!("Tag: {}", choices.query()),
             Field::Name(text) => format!("New tag: {text}"),
             Field::Type(choices) => {
-                format!("#{} · type: {}", self.draft.name, choices.field_label())
+                let marker = choices
+                    .value()
+                    .map_or('#', |id| self.catalog.definitions.declaration_marker(id));
+                format!(
+                    "{marker}{} · type: {}",
+                    self.draft.name,
+                    choices.field_label()
+                )
             }
             Field::Property { field, text, .. }
                 if field.value_type.item_type().is_some() && text.is_empty() =>
@@ -161,7 +168,10 @@ impl TagInput {
             Field::Rename { text, .. } => format!("New tag name: {text}"),
             Field::Delete { name, uses, .. } => {
                 let unit = if *uses == 1 { "place" } else { "places" };
-                format!("Delete #{name}? Used in {uses} {unit}.")
+                format!(
+                    "Delete {}? Used in {uses} {unit}.",
+                    self.catalog.definitions.declaration_label(name)
+                )
             }
         };
         match &self.error {
@@ -253,7 +263,8 @@ impl TagInput {
                 text,
                 ..
             } => {
-                let new_name = text.strip_prefix('#').unwrap_or(text);
+                let marker = self.catalog.definitions.declaration_marker(name);
+                let new_name = text.strip_prefix(marker).unwrap_or(text);
                 if new_name != name && !self.catalog.definitions.can_create_tag(new_name) {
                     return Err(io::Error::other(format!(
                         "Invalid, reserved or already used tag name: {new_name}"
@@ -344,6 +355,7 @@ fn tag_choices(catalog: &TagCatalog, current: &str) -> ValueChoices {
         catalog.definitions.tag_names().map(str::to_owned).collect(),
         current,
     )
+    .with_declarations(&catalog.definitions)
 }
 
 fn edit_name(text: &mut String, caret: &mut usize, key: KeyCode) {

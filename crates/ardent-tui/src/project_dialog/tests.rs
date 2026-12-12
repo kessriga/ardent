@@ -38,12 +38,13 @@ struct Agent(Arc<AtomicUsize>);
 #[test]
 fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Result<()> {
     use ardent_core::actions::{
-        ActionId, ActionParameter, ActionPreview, AvailableActions, PreviewRequest,
-        ReviewedReplacement,
+        ActionId, ActionParameter, ActionPreview, AvailableActions, PreviewRequest, ReviewedMove,
+        ReviewedReplacement, WorkspaceActionOffer,
     };
 
     #[derive(Default)]
     struct Provider {
+        rename_lookups: usize,
         previews: usize,
         writes: usize,
         cancelled: bool,
@@ -71,6 +72,28 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             })
         }
 
+        fn semantic_rename(
+            &mut self,
+            node: &str,
+            revision: &str,
+            active: &dyn Fn() -> bool,
+        ) -> io::Result<WorkspaceActionOffer> {
+            self.rename_lookups += 1;
+            self.available(node, revision, active)?
+                .workspace
+                .pop()
+                .ok_or_else(|| io::Error::other("Missing rename offer"))
+        }
+
+        fn refactorings(
+            &mut self,
+            _: &str,
+            _: &str,
+            _: &dyn Fn() -> bool,
+        ) -> io::Result<Vec<String>> {
+            Ok(vec!["Extract function".into()])
+        }
+
         fn preview(
             &mut self,
             node: &str,
@@ -92,6 +115,10 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             Ok(ActionPreview::Complete {
                 node_path: node.into(),
                 digest: "reviewed".into(),
+                moves: vec![ReviewedMove {
+                    from: "before.rs".into(),
+                    to: "after.rs".into(),
+                }],
                 replacements: vec![ReviewedReplacement::from_range(
                     "calls",
                     None,
@@ -140,10 +167,63 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
     let mut browser = Browser::new(files(None));
     browser.actions = Some(host.clone());
     browser.enter(&load);
+    {
+        let busy = host.lock().expect("host");
+        press(&mut browser, Char('r'));
+        assert!(
+            browser
+                .dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.worker.is_none())
+        );
+        assert!(
+            snapshot(&browser, 110, 30)
+                .0
+                .join("\n")
+                .contains("new-name:")
+        );
+        press(&mut browser, Char('q'));
+        assert_eq!(
+            browser.dialog.as_ref().expect("rename input").input.values,
+            ["q"]
+        );
+        press(&mut browser, Esc);
+        assert!(browser.dialog.is_none());
+        assert_eq!(busy.rename_lookups, 0);
+    }
     for decision in [None, Some('n'), Some('y')] {
-        press(&mut browser, Char('A'));
-        finish(&mut browser);
-        press(&mut browser, Enter);
+        if decision.is_none() {
+            press(&mut browser, Char('A'));
+            finish(&mut browser);
+            // The server's contextual titles can be inspected without invoking them.
+            press(&mut browser, Down);
+            press(&mut browser, Char('l'));
+            press(&mut browser, Down);
+            press(&mut browser, Enter);
+            let Some(Stage::Available(list)) = browser.dialog.as_ref().map(|dialog| &dialog.stage)
+            else {
+                return Err(io::Error::other("inspecting a refactoring ran an action"));
+            };
+            assert!(list.selected_invocation().is_none());
+            assert!(
+                snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains("Extract function")
+            );
+            press(&mut browser, Esc);
+            press(&mut browser, Char('A'));
+            finish(&mut browser);
+            press(&mut browser, Enter);
+        } else {
+            press(&mut browser, Char('r'));
+            assert!(
+                snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains("new-name")
+            );
+        }
         for ch in "query".chars() {
             press(&mut browser, Char(ch));
         }
@@ -159,23 +239,73 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         };
         finish(&mut browser);
         press(&mut browser, Char('l'));
-        let (rows, paging) = snapshot(&browser, 110, 30);
+        let (rows, _) = snapshot(&browser, 110, 30);
         let text = rows.join("\n");
         for expected in [
-            "calls",
-            "1:1",
-            "old: \"old\"",
-            "new: \"query\"",
+            "▸ file: calls",
+            "Move \"before.rs\" → \"after.rs\"",
             "Apply reviewed edit?",
         ] {
             assert!(text.contains(expected), "{text}");
         }
+        assert!(!text.contains("target: (no enclosing node)") && !text.contains("range:"));
+        let navigate = |browser: &mut Browser, key: KeyCode| {
+            let paging = snapshot(browser, 110, 30).1;
+            browser.dialog_key(key.into(), &paging, &load);
+            snapshot(browser, 110, 30).0
+        };
+        for label in [
+            "result:",
+            "reason:",
+            "new-name:",
+            "Move ",
+            "▸ file: calls",
+            "▸ target: (no enclosing node)",
+            "range: 1:1",
+            "old: \"old\"",
+            "new: \"query\"",
+        ] {
+            let rows = navigate(&mut browser, Down);
+            assert!(
+                rows.iter().any(|r| r.contains('>') && r.contains(label)),
+                "cursor on {label}: {rows:?}"
+            );
+            if label.starts_with('▸') {
+                assert!(!rows.join("\n").contains("range:"));
+                navigate(&mut browser, Char('l'));
+            }
+        }
+        let rows = navigate(&mut browser, Char('h'));
+        assert!(
+            rows.iter()
+                .any(|r| r.contains('>') && r.contains("▾ target:"))
+        );
+        let target_folded = navigate(&mut browser, Char('h')).join("\n");
+        assert!(target_folded.contains("▸ target:") && !target_folded.contains("range:"));
+        navigate(&mut browser, Char('h'));
+        let file_folded = navigate(&mut browser, Char('h')).join("\n");
+        assert!(
+            file_folded.contains("▸ file: calls")
+                && !file_folded.contains("target: (no enclosing node)")
+        );
+        assert!(file_folded.contains("Move \"before.rs\" → \"after.rs\""));
+        let paging = snapshot(&browser, 110, 30).1;
         assert_eq!(host.lock().expect("host").writes, 0);
         browser.dialog_key(Char(decision).into(), &paging, &load);
         finish(&mut browser);
+        if decision == 'y' {
+            let (rows, _) = snapshot(&browser, 110, 30);
+            assert!(
+                rows.join("\n")
+                    .contains("Moved \"before.rs\" → \"after.rs\"")
+            );
+        }
     }
     let provider = host.lock().expect("host");
-    assert_eq!((provider.previews, provider.writes), (2, 1));
+    assert_eq!(
+        (provider.rename_lookups, provider.previews, provider.writes),
+        (2, 2, 1)
+    );
     Ok(())
 }
 
@@ -194,6 +324,7 @@ impl HostedAgent for Agent {
                     summary: "Create function reset".into(),
                     details: vec!["create-node rust.fn reset on notes.md".into()],
                     initialized_type: None,
+                    moves: Vec::new(),
                     replacements: Vec::new(),
                     replaces_contents: false,
                     arguments: Vec::new(),
@@ -203,6 +334,7 @@ impl HostedAgent for Agent {
                     summary: "Set return type to u32".into(),
                     details: vec!["set-property return-type u32 on step 1".into()],
                     initialized_type: None,
+                    moves: Vec::new(),
                     replacements: Vec::new(),
                     replaces_contents: false,
                     arguments: Vec::new(),
@@ -270,10 +402,11 @@ fn remapped_navigation_on_a_wrapped_target_cannot_approve_the_plan() -> io::Resu
     let counter = writes.clone();
     let step = PlanStep {
         summary: format!("Create project tag #{tag}"),
-        details: vec![format!("target: #{tag}"), "action: create-tag".into()],
+        details: vec![format!("target: #{tag}"), "action: @create-tag".into()],
         reason: "User request".into(),
         arguments: vec![],
         initialized_type: None,
+        moves: Vec::new(),
         replacements: Vec::new(),
         replaces_contents: false,
     };
@@ -392,12 +525,20 @@ fn both_review_windows_page_multiline_replacements_before_dismissal() -> io::Res
                 initialized_type: None,
                 replaces_contents: false,
                 arguments: vec![],
+                moves: Vec::new(),
                 replacements: edits.to_vec(),
             }],
             |_| unreachable!("inspection and dismissal cannot publish"),
         )?;
         browser.dialog.as_mut().expect("review window").stage = Stage::Review(plan);
         press(&mut browser, Char('l'));
+        // Open both files and their targets before paging through the replacement text.
+        for key in "jjljljjjjljl".chars() {
+            let paging = snapshot(&browser, 110, 30).1;
+            browser.dialog_key(Char(key).into(), &paging, &load);
+        }
+        let paging = snapshot(&browser, 110, 30).1;
+        browser.dialog_key(KeyCode::PageUp.into(), &paging, &load);
         let mut seen = Vec::new();
         for _ in 0..64 {
             let (rows, paging) = snapshot(&browser, 58, 12);
@@ -947,6 +1088,7 @@ impl SourceActions for Properties {
     ) -> io::Result<ardent_core::actions::ActionPreview> {
         assert_eq!(request.arguments, ["demo.deadline", "tomorrow"]);
         Ok(ardent_core::actions::ActionPreview::Complete {
+            moves: Vec::new(),
             replacements: vec![ardent_core::actions::ReviewedReplacement::from_range(
                 "notes.md",
                 Some(node),
@@ -1624,30 +1766,40 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     browser.agent = Some(Arc::new(Agent(Arc::default())));
     browser.enter(&load);
     press(&mut browser, Char('G'));
-    let step = |summary: &str, body: &str| PlanStep {
-        reason: "Use checked arithmetic.\nReport overflow to the caller.".into(),
+    let step = |summary: &str, body: &str, reason: &str| PlanStep {
+        reason: reason.into(),
         summary: summary.into(),
         details: vec![
             "target: math.rs#fn a/body".into(),
-            "action: set-property".into(),
+            "action: @set-property".into(),
             "using: step 1, step 2".into(),
         ],
         initialized_type: None,
+        moves: Vec::new(),
         replacements: Vec::new(),
         replaces_contents: true,
         arguments: vec![("argument".into(), body.into())],
     };
+    let long_reason = "Rename the declaration and update the implementation and all four call sites across three files.";
     let plan = AgentPlan::reviewed(
         vec![
-            step("Short", "\r\n    a();\r\n      b();\r\n    "),
-            step("Long", "first\nsecond\nthird\nfourth\nlast\u{202e}"),
+            step(
+                "Short",
+                "\r\n    a();\r\n      b();\r\n    ",
+                "Use checked arithmetic.\nReport overflow to the caller.",
+            ),
+            step(
+                "Long",
+                "first\nsecond\nthird\nfourth\nlast\u{202e}",
+                long_reason,
+            ),
         ],
         |_| unreachable!("navigation cannot approve a plan"),
     )?;
     browser.dialog.as_mut().expect("modal").stage = Stage::Review(plan);
-    let screen = |browser: &Browser| snapshot(browser, 74, 22).0.join("\n");
+    let screen = |browser: &Browser| snapshot(browser, 80, 22).0.join("\n");
     let key = |browser: &mut Browser, key: KeyCode| {
-        let paging = snapshot(browser, 74, 22).1;
+        let paging = snapshot(browser, 80, 22).1;
         browser.handle_key(key.into(), &paging, &load, |_, _, _| {
             unreachable!("read-only viewer")
         });
@@ -1657,7 +1809,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     key(&mut browser, Char('l'));
     for label in [
         "target: math.rs#fn a/body",
-        "action: set-property",
+        "action: @set-property",
         "using: step 1, step 2",
         "reason: (2 lines)",
         "argument (2 lines)",
@@ -1688,7 +1840,27 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(
         screen(&browser).contains(">   ⚬ argument (2 lines)") && !screen(&browser).contains("a();")
     );
-    for ch in ['j', 'l', 'j', 'j', 'j', 'j', 'j', 'v'] {
+    for ch in ['j', 'l', 'j', 'j', 'j', 'j'] {
+        key(&mut browser, Char(ch));
+    }
+    let review = screen(&browser);
+    let mut rows = review
+        .lines()
+        .skip_while(|row| !row.contains(">   ⚬ reason: Rename"));
+    assert!(rows.next().is_some_and(|row| row.contains('…')), "{review}");
+    assert!(
+        rows.next()
+            .is_some_and(|row| row.contains("⚬ argument (5 lines)")),
+        "{review}"
+    );
+    key(&mut browser, Char('v'));
+    assert_eq!(
+        browser.text_viewer.as_ref().expect("full reason").text,
+        long_reason
+    );
+    key(&mut browser, Esc);
+    assert_eq!(screen(&browser), review);
+    for ch in ['j', 'v'] {
         key(&mut browser, Char(ch));
     }
     let mut reached_end = false;

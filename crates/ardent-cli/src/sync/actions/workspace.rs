@@ -1,11 +1,11 @@
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ardent_core::actions::{ActionParameter, ReviewedReplacement};
+use ardent_core::actions::{ActionParameter, ReviewedMove, ReviewedReplacement};
 use ardent_core::config;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::structure;
@@ -29,7 +29,11 @@ pub(crate) trait WorkspaceResolver: Send + Sync {
         false
     }
     /// Identify resolution inputs outside the project source snapshot.
-    fn revision(&self) -> io::Result<String>;
+    fn revision(
+        &self,
+        writable: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<String>;
     /// Resolve the selected declaration's permitted writes independently of the proposed edit.
     /// A rename adapter obtains declaration and reference locations from its resolver and binds
     /// their new text to the requested name before asking for the rename edit.
@@ -39,13 +43,24 @@ pub(crate) trait WorkspaceResolver: Send + Sync {
         node: &Node,
         arguments: &[FieldValue],
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Vec<SourceReplacement>>;
+    ) -> io::Result<WorkspaceScope>;
+    /// Recheck authority before publication or recovery, including live semantic inputs.
+    fn fresh_reference_scope(
+        &self,
+        _snapshot: &WorkspaceSnapshot,
+        _node: &Node,
+        _arguments: &[FieldValue],
+        _active: &dyn Fn() -> bool,
+    ) -> io::Result<Option<WorkspaceScope>> {
+        // A resolver with exhaustive revision inputs needs only the host's revision check.
+        Ok(None)
+    }
 }
 
 pub(crate) trait WorkspaceProvider: Send + Sync {
     fn parameters(&self) -> Vec<ActionParameter>;
     fn result(&self) -> &str;
-    fn supports(&self, node: &Node) -> bool;
+    fn supports(&self, node: &Node, active: &dyn Fn() -> bool) -> bool;
     fn supports_projection(&self) -> bool {
         false
     }
@@ -59,7 +74,14 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
     ) -> io::Result<ProviderEdit>;
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct WorkspaceScope {
+    pub replacements: Vec<SourceReplacement>,
+    pub moves: Vec<ReviewedMove>,
+}
+
 pub(crate) struct ProviderEdit {
+    pub moves: Vec<ReviewedMove>,
     pub result_path: String,
     pub replacements: Vec<SourceReplacement>,
 }
@@ -84,10 +106,21 @@ pub(crate) struct WorkspaceRevisions {
 pub(crate) struct WorkspaceSnapshot {
     root: PathBuf,
     projected: BTreeMap<String, Vec<u8>>,
+    relocated: BTreeMap<String, String>,
     revisions: WorkspaceRevisions,
 }
 
 impl WorkspaceSnapshot {
+    pub(crate) fn for_resolver(
+        project: &Project,
+        resolver: &dyn WorkspaceResolver,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Self> {
+        let mut snapshot = Self::capture(project, "", active)?;
+        snapshot.revisions.resolver = resolver.revision(snapshot.files(), active)?;
+        Ok(snapshot)
+    }
+
     pub(crate) fn capture(
         project: &Project,
         resolver_revision: &str,
@@ -119,6 +152,7 @@ impl WorkspaceSnapshot {
         Ok(Self {
             root: project.root.clone(),
             projected: BTreeMap::new(),
+            relocated: BTreeMap::new(),
             revisions: WorkspaceRevisions {
                 files: revisions,
                 resolver: resolver_revision.to_owned(),
@@ -139,7 +173,10 @@ impl WorkspaceSnapshot {
         if let Some(bytes) = self.projected.get(path) {
             return Ok(Cow::Borrowed(bytes));
         }
-        let file = source_insertion::open_project_file(&self.root, Path::new(path))?;
+        let file = source_insertion::open_project_file(
+            &self.root,
+            Path::new(self.relocated.get(path).map_or(path, String::as_str)),
+        )?;
         let size = file.metadata()?.len();
         let bytes = source::read(file, size, MAX_SOURCE_BYTES)?;
         if structure::content_hash(&bytes) != *revision {
@@ -150,8 +187,75 @@ impl WorkspaceSnapshot {
         Ok(Cow::Owned(bytes))
     }
 
+    pub(super) fn verify_move_policy(
+        &self,
+        moves: &[ReviewedMove],
+        directories: &BTreeSet<String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        if moves.is_empty() {
+            return Ok(());
+        }
+        let (config, _) = settings::load_snapshot(
+            &self.root,
+            xdg::config_dir().as_deref(),
+            settings::Read::Browse,
+        )
+        .map_err(|e| io::Error::other(e.to_string()))?;
+        let exclude = patterns::compile(&self.root, config.exclude.as_deref().unwrap_or_default())
+            .map_err(io::Error::other)?;
+        for change in moves {
+            tracked::check_move_destination(
+                &self.root,
+                change,
+                &exclude,
+                directories,
+                self.files(),
+                active,
+            )?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn revisions(&self) -> WorkspaceRevisions {
         self.revisions.clone()
+    }
+
+    pub(super) fn restore_move_paths(&mut self, completed: &[ReviewedMove]) -> io::Result<()> {
+        for movement in completed {
+            let from = Path::new(&movement.from);
+            let to = Path::new(&movement.to);
+            let moved: Vec<_> = self
+                .revisions
+                .files
+                .extract_if(.., |file, _| Path::new(file).starts_with(to))
+                .collect();
+            for (file, revision) in moved {
+                let suffix = Path::new(&file)
+                    .strip_prefix(to)
+                    .map_err(io::Error::other)?;
+                let original =
+                    tracked::source_path(&from.join(suffix)).ok_or_else(|| outside_scope(&file))?;
+                if self
+                    .revisions
+                    .files
+                    .insert(original.clone(), revision)
+                    .is_some()
+                {
+                    return Err(io::Error::other("Original module path is occupied"));
+                }
+                self.relocated.insert(original, file);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn relocated(&self) -> impl Iterator<Item = &str> {
+        self.relocated.keys().map(String::as_str)
+    }
+
+    pub(super) fn overlays(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.projected
     }
 
     pub(crate) fn project(&mut self, file: &str, bytes: Vec<u8>) -> io::Result<()> {
@@ -160,7 +264,11 @@ impl WorkspaceSnapshot {
             .files
             .get_mut(file)
             .ok_or_else(|| outside_scope(file))?;
-        *revision = structure::content_hash(&bytes);
+        let hash = structure::content_hash(&bytes);
+        if *revision == hash {
+            return Ok(());
+        }
+        *revision = hash;
         self.projected.insert(file.to_owned(), bytes);
         Ok(())
     }
@@ -175,10 +283,11 @@ impl WorkspaceSnapshot {
         let scope = registration
             .resolver
             .resolve_write_scope(self, node, arguments, active)?;
-        let answer = registration
-            .provider
-            .prepare(self, node, arguments, &scope, active)?;
-        if registration.resolver.revision()? != self.revisions.resolver {
+        let answer =
+            registration
+                .provider
+                .prepare(self, node, arguments, &scope.replacements, active)?;
+        if registration.resolver.revision(self.files(), active)? != self.revisions.resolver {
             return Err(io::Error::other(
                 "Resolution changed. Preview the action again.",
             ));
@@ -189,7 +298,7 @@ impl WorkspaceSnapshot {
     fn validate(
         &self,
         edit: ProviderEdit,
-        scope: &[SourceReplacement],
+        scope: &WorkspaceScope,
         active: &dyn Fn() -> bool,
     ) -> io::Result<PreparedWorkspaceEdit> {
         if edit.replacements.is_empty() {
@@ -198,37 +307,6 @@ impl WorkspaceSnapshot {
         let result_file = super::source_file(&edit.result_path);
         if !self.files().contains_key(&result_file) {
             return Err(outside_scope(&result_file));
-        }
-        let mut permitted = BTreeMap::new();
-        for r in scope {
-            let location = (r.file.as_str(), r.range.start, r.range.end);
-            let replacement = (&r.old, &r.new);
-            if permitted
-                .insert(location, replacement)
-                .is_some_and(|prior| prior != replacement)
-            {
-                return Err(io::Error::other(format!(
-                    "Conflicting action grants in {} at {:?}",
-                    r.file, r.range
-                )));
-            }
-        }
-        for replacement in &edit.replacements {
-            check_active(active)?;
-            let range = &replacement.range;
-            if permitted.remove(&(replacement.file.as_str(), range.start, range.end))
-                != Some((&replacement.old, &replacement.new))
-            {
-                return Err(io::Error::other(format!(
-                    "Replacement in {} at {range:?} is outside the action grant",
-                    replacement.file
-                )));
-            }
-        }
-        if let Some(((file, start, end), _)) = permitted.first_key_value() {
-            return Err(io::Error::other(format!(
-                "The proposed edit omits a resolved replacement in {file} at {start}..{end}"
-            )));
         }
         let mut grouped = BTreeMap::<String, Vec<SourceReplacement>>::new();
         for replacement in edit.replacements {
@@ -280,13 +358,97 @@ impl WorkspaceSnapshot {
                 },
             );
         }
+        verify_scope(&replacements, &scope.replacements, active)?;
+        verify_moves(&edit.moves, &scope.moves)?;
+        let (move_directories, move_sources) =
+            super::workspace_publish::review_moves(&self.root, &edit.moves, self.files(), active)?;
+        self.verify_move_policy(&edit.moves, &move_directories, active)?;
         Ok(PreparedWorkspaceEdit {
             result_path: edit.result_path,
+            moves: edit.moves,
+            move_directories,
+            move_sources,
             files,
             replacements,
             revisions: self.revisions(),
         })
     }
+}
+
+pub(super) fn verify_moves(
+    proposed: &[ReviewedMove],
+    permitted: &[ReviewedMove],
+) -> io::Result<()> {
+    fn paths(moves: &[ReviewedMove]) -> BTreeSet<(&str, &str)> {
+        moves
+            .iter()
+            .map(|m| (m.from.as_str(), m.to.as_str()))
+            .collect()
+    }
+    if proposed.len() != permitted.len() || paths(proposed) != paths(permitted) {
+        return Err(io::Error::other(
+            "File moves no longer match the selected module. Preview the rename again.",
+        ));
+    }
+    let mut paths = Vec::<&Path>::new();
+    for change in proposed {
+        let from = Path::new(&change.from);
+        let to = Path::new(&change.to);
+        if from.parent() != to.parent() {
+            return Err(io::Error::other(
+                "Module moves must stay in their parent directory",
+            ));
+        }
+        for path in [from, to] {
+            if path.as_os_str().is_empty()
+                || !path.components().all(|c| matches!(c, std::path::Component::Normal(v) if v != ".ardent" && v != ".git"))
+                || paths.iter().any(|seen| path.starts_with(seen) || seen.starts_with(path)) {
+                return Err(io::Error::other("Invalid or overlapping module move paths"));
+            }
+            paths.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Require the exact paths, ranges and byte substitutions authorized by the resolver.
+pub(super) fn verify_scope(
+    replacements: &[ReviewedReplacement],
+    scope: &[SourceReplacement],
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    let mut permitted = BTreeMap::new();
+    for r in scope {
+        let location = (r.file.as_str(), r.range.start, r.range.end);
+        let replacement = (r.old.as_bytes(), r.new.as_bytes());
+        if permitted
+            .insert(location, replacement)
+            .is_some_and(|prior| prior != replacement)
+        {
+            return Err(io::Error::other(format!(
+                "Conflicting action grants in {} at {:?}",
+                r.file, r.range
+            )));
+        }
+    }
+    for replacement in replacements {
+        check_active(active)?;
+        let range = replacement.start..replacement.end;
+        if permitted.remove(&(replacement.file.as_str(), range.start, range.end))
+            != Some((replacement.old.as_bytes(), replacement.new.as_bytes()))
+        {
+            return Err(io::Error::other(format!(
+                "Replacement in {} at {range:?} is outside the action grant",
+                replacement.file
+            )));
+        }
+    }
+    if let Some(((file, start, end), _)) = permitted.first_key_value() {
+        return Err(io::Error::other(format!(
+            "The proposed edit omits a resolved replacement in {file} at {start}..{end}"
+        )));
+    }
+    Ok(())
 }
 
 pub(super) fn check_active(active: &dyn Fn() -> bool) -> io::Result<()> {
@@ -341,6 +503,12 @@ mod file_bytes {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparedWorkspaceEdit {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<ReviewedMove>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub move_directories: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub move_sources: BTreeMap<String, super::workspace_publish::MoveIdentity>,
     pub result_path: String,
     pub files: BTreeMap<String, WorkspaceFile>,
     pub replacements: Vec<ReviewedReplacement>,

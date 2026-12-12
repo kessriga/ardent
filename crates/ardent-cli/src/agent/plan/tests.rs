@@ -1125,7 +1125,7 @@ fn a_reviewed_sibling_move_binds_the_neighbor_and_returns_the_moved_field() -> i
     let dismissed = review(&mut revisions)?;
     assert_eq!(
         dismissed.review_steps()[0].details,
-        [format!("target: {right}"), "action: move-node".into()]
+        [format!("target: {right}"), "action: @move-node".into()]
     );
     assert_eq!(
         dismissed.review_steps()[0].arguments,

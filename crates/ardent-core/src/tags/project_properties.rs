@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::properties::DeclarationField;
 
 use super::{
-    CatalogKind, DeclarationValue, MemberDefinition, PropertyDefinition, TagDefinitions, ValueType,
+    DeclarationValue, MemberDefinition, PROPERTY, PropertyDefinition, TagDefinitions, ValueType,
     builtins,
 };
 
@@ -80,7 +80,7 @@ impl TagDefinitions {
         }
         for id in self.project_property_names() {
             choices.insert(
-                format!("#{id}"),
+                self.declaration_label(id),
                 PropertyChoice {
                     name: id.rsplit('.').next().unwrap_or(id).to_owned(),
                     member: self.project_property_member(id),
@@ -119,7 +119,7 @@ impl TagDefinitions {
     }
 
     fn is_project_property(&self, id: &str) -> bool {
-        self.custom.contains_key(id) && self.catalog_kind(id) == CatalogKind::Property
+        self.custom.contains_key(id) && self.matches_tag(id, &[], PROPERTY)
     }
 
     /// Take an independent declaration snapshot for a tag or node's Add Property operation.

@@ -58,7 +58,10 @@ impl Selection {
         Ok(vec![replacement])
     }
 
-    pub(super) fn workspace_offers(&self) -> io::Result<Vec<WorkspaceActionOffer>> {
+    pub(super) fn workspace_offers(
+        &self,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<WorkspaceActionOffer>> {
         let Some(node) = self.index.map(|index| &self.outline.nodes[index]) else {
             return Ok(Vec::new());
         };
@@ -77,11 +80,12 @@ impl Selection {
             else {
                 continue;
             };
-            let enabled = action.provider.supports(node)
+            let enabled = action.provider.supports(node, active)
                 && self
                     .disabled_actions
                     .get(&node.path)
                     .is_none_or(|keys| !keys.contains(&action.id));
+            workspace::check_active(active)?;
             let id = ActionId::try_from(action.id.clone()).map_err(io::Error::other)?;
             if !matches!(id, ActionId::Workspace(_)) {
                 return Err(io::Error::other(format!("Reserved plugin action ID {id}")));
@@ -119,15 +123,15 @@ impl Selection {
         staged: &BTreeMap<String, StagedSource>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<WorkspaceReview> {
-        let offers = self.workspace_offers()?;
+        let offers = self.workspace_offers(active)?;
         let values = WorkspaceActionOffer::authorize(&offers, id, path, arguments)?;
         let offer = offers
             .into_iter()
             .find(|o| o.id.as_str() == id && o.enabled)
             .ok_or_else(|| io::Error::other("Workspace action unavailable"))?;
         let action = self.registration(id)?;
-        let resolver = action.resolver.revision()?;
-        let mut snapshot = WorkspaceSnapshot::capture(project, &resolver, active)?;
+        let mut snapshot =
+            WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         let base = snapshot.revisions();
         // Selection may already contain an earlier step's projected target.
         for (file, stage) in staged {
@@ -189,13 +193,13 @@ impl Selection {
         tag_revisions: &mut TagRevisions,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let offers = self.workspace_offers()?;
+        let offers = self.workspace_offers(active)?;
         WorkspaceActionOffer::authorize(&offers, &request.id, &request.target, &request.arguments)?;
         if !offers.contains(&request.offer) {
             return Err(stale());
         }
         let action = self.registration(&request.id)?;
-        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
+        let current = WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;
         let changed = request.edit.files.get(&self.file).ok_or_else(stale)?;
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
@@ -291,6 +295,70 @@ impl WorkspaceRequest {
         inputs: &workspace_publish::PublicationInputs,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
+        let current = self.authorized_selection(project, lock, active)?;
+        let resolver = &current.registration(&self.id)?.resolver;
+        let mut snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
+        inputs.verify_snapshot(&snapshot)?;
+        snapshot.verify_move_policy(
+            &self.edit.moves[inputs.moved..],
+            &self.edit.move_directories,
+            active,
+        )?;
+        if !inputs.recheck_scope {
+            return Ok(());
+        }
+        // Recovery resolves the original symbol, even when some reviewed files have reached disk.
+        snapshot.restore_move_paths(&self.edit.moves[..inputs.moved])?;
+        for (file, change) in &self.edit.files {
+            if snapshot.files().get(file) != self.edit.revisions.files.get(file) {
+                snapshot.project(file, change.before.clone())?;
+            }
+        }
+        if self.verify_fresh_scope(&current, &snapshot, active)? {
+            // Resolution may have taken time. Recheck revisions and grants at exchange.
+            let current = self.authorized_selection(project, lock, active)?;
+            let resolver = &current.registration(&self.id)?.resolver;
+            inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
+                project,
+                resolver.as_ref(),
+                active,
+            )?)?;
+        }
+        Ok(())
+    }
+
+    fn verify_fresh_scope(
+        &self,
+        current: &Selection,
+        snapshot: &WorkspaceSnapshot,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<bool> {
+        let arguments = WorkspaceActionOffer::authorize(
+            std::slice::from_ref(&self.offer),
+            &self.id,
+            &self.target,
+            &self.arguments,
+        )?;
+        let node = current
+            .index
+            .and_then(|i| current.outline.nodes.get(i))
+            .ok_or_else(stale)?;
+        let resolver = &current.registration(&self.id)?.resolver;
+        let Some(scope) = resolver.fresh_reference_scope(snapshot, node, &arguments, active)?
+        else {
+            return Ok(false);
+        };
+        workspace::verify_scope(&self.edit.replacements, &scope.replacements, active)?;
+        workspace::verify_moves(&self.edit.moves, &scope.moves)?;
+        Ok(true)
+    }
+
+    fn authorized_selection(
+        &self,
+        project: &Project,
+        lock: &File,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Selection> {
         // A previous write may already have renamed this declaration. Resolve its old identity
         // against the approved source and today's authored grants before writing another file.
         let before = &self
@@ -311,18 +379,14 @@ impl WorkspaceRequest {
             None,
         )?;
         if action_revision(&current.plugin, "") != self.format_revision
-            || !current.workspace_offers()?.contains(&self.offer)
+            || !current.workspace_offers(active)?.contains(&self.offer)
         {
             return Err(io::Error::other(format!(
                 "The reviewed {} grant on {} changed.",
                 self.id, self.target
             )));
         }
-        inputs.verify(
-            project,
-            &current.registration(&self.id)?.resolver.revision()?,
-            active,
-        )
+        Ok(current)
     }
 }
 
@@ -348,6 +412,7 @@ impl WorkspaceReview {
         &self,
         project: &Project,
         selection: &Selection,
+        staged: &BTreeMap<String, StagedSource>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let request = &self.request;
@@ -357,14 +422,21 @@ impl WorkspaceReview {
             return Err(stale());
         }
         let action = selection.registration(&request.id)?;
-        if !selection.workspace_offers()?.contains(&request.offer) {
+        if !selection.workspace_offers(active)?.contains(&request.offer) {
             return Err(io::Error::other(format!(
                 "The reviewed {} grant on {} changed. Preview the action again.",
                 request.id, request.target
             )));
         }
-        let current = WorkspaceSnapshot::capture(project, &action.resolver.revision()?, active)?;
-        workspace_publish::verify_revisions(&self.base, &current.revisions())
+        let mut current =
+            WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
+        workspace_publish::verify_revisions(&self.base, &current.revisions())?;
+        for (file, stage) in staged {
+            current.project(file, stage.bytes.clone())?;
+        }
+        current.project(&selection.file, selection.bytes.clone())?;
+        request.verify_fresh_scope(selection, &current, active)?;
+        Ok(())
     }
 }
 
@@ -374,16 +446,32 @@ pub(crate) fn recover_workspace(
     lock: &File,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    let Some((request, approval)) = workspace_receipt::load(&project.root)? else {
+    let guidance = |error: io::Error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "{error}\nIf you approved this edit, run ardent action abandon-workspace-edit to keep the current files and withdraw the remaining writes."
+            ),
+        )
+    };
+    let Some((request, approval)) = workspace_receipt::load(&project.root).map_err(guidance)?
+    else {
         return Ok(());
     };
-    workspace_publish::ApprovedPublication::inspect(&project.root, &request.edit, &approval.progress, active)?
-        .finish(active, |progress| approval.checkpoint(progress), |inputs| {
-            request.verify_publication(project, lock, inputs, active)
-        })
-        .map_err(|error| io::Error::new(error.kind(), format!(
-            "{error}\nTo keep the current files and withdraw the remaining writes, run ardent action abandon-workspace-edit."
-        )))?;
+    let publication = workspace_publish::ApprovedPublication::inspect(
+        &project.root,
+        &request.edit,
+        &approval.progress,
+        active,
+    )
+    .map_err(guidance)?;
+    publication
+        .finish(
+            active,
+            |progress| approval.checkpoint(progress),
+            |inputs| request.verify_publication(project, lock, inputs, active),
+        )
+        .map_err(guidance)?;
     workspace_receipt::clear(&project.root)
 }
 
@@ -400,11 +488,15 @@ impl Project {
         let request = selected
             .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
             .request;
-        let digest = structure::content_hash(&serde_json::to_vec(&request.edit.replacements)?);
+        let digest = structure::content_hash(&serde_json::to_vec(&(
+            &request.edit.replacements,
+            &request.edit.moves,
+        ))?);
         Ok(ActionPreview::Complete {
             node_path: request.edit.result_path,
             digest,
             replacements: request.edit.replacements,
+            moves: request.edit.moves,
         })
     }
 
@@ -429,6 +521,7 @@ impl Project {
             node_path: request.edit.result_path.clone(),
             digest: digest.clone(),
             replacements: request.edit.replacements.clone(),
+            moves: request.edit.moves.clone(),
         };
         *self
             .workspace

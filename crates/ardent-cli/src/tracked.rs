@@ -192,7 +192,7 @@ fn linked_worktree(entry: &DirEntry) -> bool {
 }
 
 mod project_files;
-pub(crate) use project_files::project_files;
+pub(crate) use project_files::{check_move_destination, project_files, project_files_with_skips};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PathKind {
@@ -362,7 +362,7 @@ impl Filter {
 }
 
 /// The source path of `relative` with `/` between its parts on every platform, or `None` when it is not UTF-8.
-fn source_path(relative: &Path) -> Option<String> {
+pub(crate) fn source_path(relative: &Path) -> Option<String> {
     let parts: Option<Vec<&str>> = relative
         .components()
         .map(|part| part.as_os_str().to_str())

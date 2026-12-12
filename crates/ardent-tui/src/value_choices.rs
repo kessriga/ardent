@@ -1,6 +1,7 @@
 //! Finite choices for a typed property edit or creation field.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::io;
 use std::sync::Arc;
 
@@ -98,6 +99,7 @@ enum CreateRow {
 pub(crate) struct ValueChoices {
     pub(crate) kind: ValueType,
     values: Vec<String>,
+    declaration_markers: BTreeMap<String, char>,
     matches: Vec<(usize, u32)>,
     matcher: Option<Matcher>,
     selected: Option<usize>,
@@ -108,14 +110,13 @@ pub(crate) struct ValueChoices {
 impl crate::Document {
     pub(crate) fn resolve_edit_definition(
         &self,
-        mut definition: PropertyDefinition,
+        definition: PropertyDefinition,
     ) -> io::Result<PropertyDefinition> {
         if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
             && definition.allowed_values.is_none()
             && let Some(load) = &self.tag_choices
         {
-            definition.allowed_values = Some(load()?.into_iter().map(FieldValue::Text).collect());
-            return Ok(definition);
+            return Ok(load()?.resolve_member_choices(definition));
         }
         Ok(self.tag_definitions.resolve_member_choices(definition))
     }
@@ -127,17 +128,18 @@ impl crate::Document {
         required: bool,
         current: &str,
     ) -> io::Result<Option<ValueChoices>> {
-        if kind == ValueType::Tag
-            && allowed.is_none()
-            && let Some(load) = &self.tag_choices
-        {
-            return Ok(Some(ValueChoices::from_values(kind, load()?, current)));
-        }
+        let catalog = match (kind, allowed, &self.tag_choices) {
+            (ValueType::Tag, None, Some(load)) => Some(load()?),
+            (ValueType::Tag, Some(options), Some(load)) if options.iter().any(|value|
+                matches!(value, FieldValue::Text(id) if !id.is_empty() && !self.tag_definitions.contains_tag(id))
+            ) => load().ok(),
+            _ => None,
+        };
         Ok(ValueChoices::new(
             kind,
             allowed,
             required,
-            &self.tag_definitions,
+            catalog.as_ref().unwrap_or(&self.tag_definitions),
             current,
         ))
     }
@@ -182,7 +184,7 @@ impl ValueChoices {
             (None, ValueType::Tag) => definitions.tag_names().map(str::to_owned).collect(),
             _ => return None,
         };
-        Some(Self::from_values(kind, values, current))
+        Some(Self::from_values(kind, values, current).with_declarations(definitions))
     }
 
     pub fn from_values(kind: ValueType, values: Vec<String>, current: &str) -> Self {
@@ -200,10 +202,33 @@ impl ValueChoices {
             kind,
             matches: (0..values.len()).map(|index| (index, 0)).collect(),
             matcher: None,
+            declaration_markers: BTreeMap::new(),
             values,
             selected: Some(selected),
             query: String::new(),
             create_row: CreateRow::Disabled,
+        }
+    }
+
+    pub fn with_declarations(mut self, definitions: &TagDefinitions) -> Self {
+        if self.kind == ValueType::Tag {
+            for id in &self.values {
+                let marker = definitions.declaration_marker(id);
+                if marker != '#' {
+                    self.declaration_markers.insert(id.clone(), marker);
+                }
+            }
+        }
+        self
+    }
+
+    pub fn value_label(&self, value: &str) -> String {
+        let label = crate::render::dropdown::label(value);
+        if self.kind == ValueType::Tag && !value.is_empty() {
+            let marker = self.declaration_markers.get(value).copied().unwrap_or('#');
+            format!("{marker}{label}")
+        } else {
+            label
         }
     }
 
@@ -271,9 +296,8 @@ impl ValueChoices {
 
     pub fn field_label(&self) -> String {
         if self.query.is_empty() {
-            self.value().map_or_else(String::new, |value| {
-                crate::render::dropdown::value_label(self.kind, value)
-            })
+            self.value()
+                .map_or_else(String::new, |value| self.value_label(value))
         } else {
             crate::render::printable(&self.query)
         }
@@ -331,8 +355,11 @@ impl ValueChoices {
 
     fn filter(&mut self) {
         let query = match self.kind {
-            ValueType::Tag => self.query.strip_prefix('#').unwrap_or(&self.query),
-            ValueType::Property => self.query.strip_prefix(['#', '⁘']).unwrap_or(&self.query),
+            ValueType::Tag => self.query.strip_prefix(['#', '@']).unwrap_or(&self.query),
+            ValueType::Property => self
+                .query
+                .strip_prefix(['#', '⁘', '@'])
+                .unwrap_or(&self.query),
             _ => &self.query,
         };
         let pattern = Pattern::new(
@@ -350,7 +377,7 @@ impl ValueChoices {
             let mut buffer = Vec::new();
             for (index, value) in self.values.iter().enumerate() {
                 let name = if self.kind == ValueType::Property {
-                    value.trim_start_matches(['#', '⁘'])
+                    value.trim_start_matches(['#', '⁘', '@'])
                 } else {
                     value
                 };
@@ -386,16 +413,26 @@ mod tests {
     #[test]
     fn unrestricted_tag_picker_loads_other_packages_on_demand() -> io::Result<()> {
         let mut doc = crate::tests::editing_document("")?;
-        doc.tag_choices = Some(Arc::new(|| Ok(vec!["other.field".into()])));
-        let choices = doc
+        doc.tag_choices = Some(Arc::new(|| {
+            Ok(ardent_core::config::Config::from_yaml(
+                "schema: 1\ntag-definitions: {custom: {type: system.action}}\n",
+            )
+            .map_err(io::Error::other)?
+            .tag_definitions)
+        }));
+        let mut choices = doc
             .edit_value_choices(ValueType::Tag, None, true, "")?
             .expect("tag choices");
-        assert_eq!(choices.values(), &["other.field"]);
+        assert!(choices.values().contains(&"custom".into()));
+        choices.set_query("@custom");
+        assert_eq!(choices.value(), Some("custom"));
+        assert_eq!(choices.value_label("custom"), "@custom");
         for kind in [ValueType::Tag, ValueType::TagList] {
             let definition = doc.resolve_edit_definition(PropertyDefinition::new(kind, false))?;
-            assert_eq!(
-                definition.allowed_values,
-                Some(vec![FieldValue::Text("other.field".into())])
+            assert!(
+                definition
+                    .allowed_values
+                    .is_some_and(|values| values.contains(&FieldValue::Text("custom".into())))
             );
         }
         doc.tag_choices = Some(Arc::new(|| Err(io::Error::other("catalog unavailable"))));
@@ -480,6 +517,10 @@ mod tests {
             ValueChoices::from_values(ValueType::Property, vec!["⁘system.root.name".into()], "");
         props.set_query("#sys na");
         assert_eq!(props.value(), Some("⁘system.root.name"));
+        let mut mixed =
+            ValueChoices::from_values(ValueType::Property, vec!["@qa.combined".into()], "");
+        mixed.set_query("@qa.combined");
+        assert_eq!(mixed.value(), Some("@qa.combined"));
     }
 
     #[test]

@@ -59,6 +59,7 @@ impl SourceActions for Fixture {
                 return Err(io::Error::other("unavailable sibling placement"));
             }
             return Ok(ActionPreview::Complete {
+                moves: Vec::new(),
                 replacements: Vec::new(),
                 node_path: placement.sibling,
                 digest: "candidate".into(),
@@ -84,6 +85,7 @@ impl SourceActions for Fixture {
                     ));
                 }
                 Ok(ActionPreview::Complete {
+                    moves: Vec::new(),
                     replacements: Vec::new(),
                     node_path: format!("notes.md#{}", values.join(" ")),
                     digest: "candidate".into(),
@@ -602,7 +604,12 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     note.declaration = "review.note".into();
     note.owner = "generated/child".into();
     note.stored = true;
-    let mut draft = Draft::new("types.rs".into(), "rev".into(), vec![offer]);
+    let mut draft = Draft::new(
+        "types.rs".into(),
+        "rev".into(),
+        vec![offer],
+        &TagDefinitions::default(),
+    );
     let initial = create_request("rust.union");
     draft.receive(
         initial,
@@ -648,6 +655,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     draft.receive(
         unchanged,
         ActionPreview::Complete {
+            moves: Vec::new(),
             replacements: Vec::new(),
             node_path: "types.rs#U".into(),
             digest: "candidate".into(),
@@ -896,7 +904,12 @@ fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
     let mut offer = signature("markdown.item", &[("checked", true)]);
     offer.properties[0].value_type = ValueType::Boolean;
     let properties = offer.properties.clone();
-    let mut draft = Draft::new("notes.md".into(), "rev".into(), vec![offer]);
+    let mut draft = Draft::new(
+        "notes.md".into(),
+        "rev".into(),
+        vec![offer],
+        &TagDefinitions::default(),
+    );
     draft.receive(
         create_request("markdown.item"),
         ActionPreview::Outstanding {

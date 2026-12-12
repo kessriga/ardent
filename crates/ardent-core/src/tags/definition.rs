@@ -5,6 +5,8 @@ use std::ops::{Deref, Index};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::actions::ActionParameter;
+
 use super::{DeclaredType, PropertyType, TagDefinitions, ValueType};
 use crate::properties::DeclarationField;
 
@@ -442,6 +444,23 @@ impl TagDefinitions {
 pub struct Members(IndexMap<String, MemberDefinition>);
 
 impl Members {
+    /// Parameters in invocation order, with the type and constraints declared by the action.
+    pub fn action_parameters(&self) -> Vec<ActionParameter> {
+        self.iter()
+            .map(|(name, member)| {
+                let definition = member.property_definition();
+                ActionParameter {
+                    name: name.clone(),
+                    required: definition.required,
+                    description: definition.description,
+                    value_type: member.settings().0,
+                    allowed_values: definition.allowed_values,
+                    constraint: None,
+                }
+            })
+            .collect()
+    }
+
     pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut MemberDefinition> {
         self.0.values_mut()
     }

@@ -5,6 +5,8 @@ mod common;
 mod pty;
 #[path = "common/release.rs"]
 mod release;
+#[path = "browse/rust_lsp.rs"]
+mod rust_lsp;
 #[path = "common/terminal_screen.rs"]
 mod terminal_screen;
 
@@ -809,7 +811,7 @@ fn explains_rust_function_grants_and_available_actions_without_writing() -> io::
         &[
             "@set-property properties",
             "name: set-property",
-            "type: #system.action ",
+            "type: @system.action ",
             "arguments: [property, value]",
         ],
         &[],

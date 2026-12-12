@@ -130,6 +130,8 @@ pub enum ActionPreview {
         node_path: String,
         digest: String,
         replacements: Vec<super::ReviewedReplacement>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        moves: Vec<super::ReviewedMove>,
     },
 }
 

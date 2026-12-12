@@ -184,13 +184,13 @@ fn following_an_action_switches_from_the_tag_border_to_magenta() {
         assert!(
             screen
                 .lines()
-                .any(|line| line.contains("type: #system.action ")),
+                .any(|line| line.contains("type: @system.action ")),
             "{screen}"
         );
         assert!(screen.contains("arguments:"), "{screen}");
         browser.key(Char('t'), 5, false, &load);
         let tag = snapshot(&browser, 90, 32).0.join("\n");
-        assert!(tag.contains("┌─#system.action properties─"), "{tag}");
+        assert!(tag.contains("┌─@system.action properties─"), "{tag}");
         browser.key(Esc, 5, false, &load);
         select(&mut browser, "> ▸ arguments:", &load);
         browser.key(Right, 5, false, &load);

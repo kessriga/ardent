@@ -17,6 +17,8 @@ use ardent_core::theme::Theme;
 use crossterm::event::KeyCode;
 
 mod body;
+mod commands;
+pub use commands::{COMMAND_CATALOG, CommandEntry};
 mod create;
 mod editor;
 mod explorer;
@@ -54,7 +56,7 @@ pub type LoadPropertyCatalog = dyn Fn(&dyn Fn() -> bool) -> io::Result<BTreeMap<
     + Send
     + Sync;
 
-pub type TagChoices = dyn Fn() -> io::Result<Vec<String>> + Send + Sync;
+pub type TagChoices = dyn Fn() -> io::Result<TagDefinitions> + Send + Sync;
 
 /// Tracked source files and project diagnostics from one sync.
 #[derive(Clone, Default)]
@@ -95,6 +97,7 @@ pub enum BrowserUpdate {
     Theme(BrowserTheme),
     /// A background read of the project tag catalog can now be displayed.
     TagCatalogReady,
+    CommandCatalogReady,
 }
 
 impl FileList {
@@ -457,7 +460,7 @@ struct Browser {
     explorer: Explorer,
     /// The reader can move the explorer cursor while keeping another file open.
     opened: Option<OpenFile>,
-    before_catalog: Option<OpenFile>,
+    before_catalog: Option<(Focus, Option<OpenFile>)>,
     pending_catalog: Option<tag_outline::PendingCatalog>,
     focus: Focus,
     last_right: Focus,
@@ -609,6 +612,16 @@ impl Browser {
             BrowserUpdate::Prepared { format, error } => self.format_prepared(&format, error, load),
             BrowserUpdate::Files(files) => self.refresh(files, load),
             BrowserUpdate::TagCatalogReady => return self.tag_catalog_ready(load),
+            BrowserUpdate::CommandCatalogReady => {
+                if self
+                    .opened
+                    .as_ref()
+                    .is_some_and(|f| f.path == COMMAND_CATALOG)
+                    && let Some(file) = self.opened.take()
+                {
+                    self.reload(file, None, load);
+                }
+            }
             BrowserUpdate::Theme(theme) => {
                 if self.theme.diagnostic != theme.diagnostic {
                     self.diagnostic_scroll = 0;
@@ -637,7 +650,7 @@ impl Browser {
             return;
         }
         if let Some(file) = self.opened.take() {
-            if file.path == TAG_CATALOG {
+            if matches!(file.path.as_str(), TAG_CATALOG | COMMAND_CATALOG) {
                 self.reload(file, None, load);
                 return;
             }

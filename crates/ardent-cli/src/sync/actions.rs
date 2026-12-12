@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use ardent_core::actions::{
     ActionChoice, ActionPreview, AvailableActions, CreateSignature, Created, InspectedActions,
-    PreviewRequest, PropertyAction, SourceActions,
+    PreviewRequest, PropertyAction, SourceActions, WorkspaceActionOffer,
 };
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::Outline;
@@ -24,6 +24,8 @@ mod choices;
 mod deletion;
 pub(in crate::sync) mod discovery;
 mod edit_structure;
+pub(crate) mod lsp;
+mod lsp_session;
 mod placement;
 mod preview;
 mod properties;
@@ -46,6 +48,7 @@ use super::{Project, Report, Run, source, source_insertion, views};
 use discovery::ReferenceSources;
 
 pub(crate) struct Selection {
+    language_target: Option<lsp::Target>,
     workspace: WorkspaceActions,
     action_revision: String,
     tags: views::ActionTags,
@@ -549,25 +552,31 @@ impl Project {
             None => CreationOffers::default(),
         };
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
-        Ok((
-            Selection {
-                workspace: self.workspace.clone(),
-                action_revision: disk_revision.clone(),
-                tags,
-                disabled_actions,
-                lock,
-                file,
-                bytes,
-                outline,
-                tag_outline,
-                index,
-                plugin,
-                creations,
-                reference_sources,
-                definitions,
-            },
-            disk_revision,
-        ))
+        let mut selection = Selection {
+            language_target: None,
+            workspace: self.workspace.clone(),
+            action_revision: disk_revision.clone(),
+            tags,
+            disabled_actions,
+            lock,
+            file,
+            bytes,
+            outline,
+            tag_outline,
+            index,
+            plugin,
+            creations,
+            reference_sources,
+            definitions,
+        };
+        if let Some(target) = lsp::Target::for_selection(self, &mut selection) {
+            selection
+                .workspace
+                .registrations
+                .extend(target.registrations());
+            selection.language_target = Some(target);
+        }
+        Ok((selection, disk_revision))
     }
 
     pub(crate) fn set_action_enabled(
@@ -587,7 +596,7 @@ impl Project {
         let index = selected
             .index
             .ok_or_else(|| io::Error::other("The action's target no longer exists."))?;
-        let currently_enabled = selected.offered_action(&target.field)?;
+        let currently_enabled = selected.offered_action(&target.field, active)?;
         if original != currently_enabled {
             return Err(io::Error::other(
                 "Action settings changed. Inspect the action again.",
@@ -740,6 +749,33 @@ impl Selection {
 }
 
 impl SourceActions for Project {
+    fn semantic_rename(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<WorkspaceActionOffer> {
+        self.inspect_browser(node, revision, active, |selection| {
+            let target = selection.lsp_target()?;
+            target.check_rename(active)?;
+            target.rename_offer(selection.workspace_offers(active)?)
+        })
+    }
+
+    fn refactorings(
+        &mut self,
+        node: &str,
+        revision: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<String>> {
+        self.inspect_browser(node, revision, active, |selection| {
+            match &selection.language_target {
+                Some(target) => target.refactorings(&selection.bytes, active),
+                None => Ok(Vec::new()),
+            }
+        })
+    }
+
     fn project_tags(&self) -> Option<Box<dyn TagHost + Send>> {
         Some(Box::new(self.clone()))
     }

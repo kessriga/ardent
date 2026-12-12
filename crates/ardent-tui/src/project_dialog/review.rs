@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use ardent_core::actions::ReviewedReplacement;
+use ardent_core::actions::{ReviewedMove, ReviewedReplacement};
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 use super::review_text;
 use crate::keymap::{Action, Context, Keymap};
 use crate::render::{self, PROPERTY_MARKER, Paging};
+use crate::replacement_review;
 use crate::text_viewer::TextViewer;
 
 /// A validated operation and the arguments the reader can inspect before approval.
@@ -20,6 +21,7 @@ pub struct PlanStep {
     pub initialized_type: Option<String>,
     pub replaces_contents: bool,
     pub replacements: Vec<ReviewedReplacement>,
+    pub moves: Vec<ReviewedMove>,
     /// Field labels paired with the original values in execution order.
     pub arguments: Vec<(String, String)>,
 }
@@ -71,23 +73,33 @@ enum Part {
     Reason,
     Initializer,
     Value(usize),
-    Replacement(usize),
+    Change(usize),
 }
 
 type Node = (usize, Part);
 
-impl PlanStep {
+struct ReviewedStep {
+    plan: PlanStep,
+    changes: Vec<replacement_review::Row>,
+}
+
+impl ReviewedStep {
     fn parent(&self, part: Part) -> Option<Part> {
         match part {
             Part::Step => None,
-            Part::Value(_) if self.initialized_type.is_some() => Some(Part::Initializer),
+            Part::Value(_) if self.plan.initialized_type.is_some() => Some(Part::Initializer),
+            Part::Change(index) => Some(
+                self.changes[index]
+                    .parent()
+                    .map_or(Part::Step, Part::Change),
+            ),
             _ => Some(Part::Step),
         }
     }
 }
 
 pub(super) struct PlanOutline {
-    steps: Vec<PlanStep>,
+    steps: Vec<ReviewedStep>,
     open: BTreeSet<Node>,
     selected: Node,
 }
@@ -134,6 +146,13 @@ fn line_count(lines: usize) -> String {
 
 impl PlanOutline {
     pub(super) fn new(steps: Vec<PlanStep>) -> Self {
+        let steps = steps
+            .into_iter()
+            .map(|plan| {
+                let changes = replacement_review::rows(&plan.replacements, &plan.moves);
+                ReviewedStep { plan, changes }
+            })
+            .collect();
         Self {
             steps,
             open: BTreeSet::new(),
@@ -143,7 +162,8 @@ impl PlanOutline {
 
     pub(super) fn transcript(&self) -> String {
         let mut lines = Vec::new();
-        for step in &self.steps {
+        for reviewed in &self.steps {
+            let step = &reviewed.plan;
             lines.push(step.summary.clone());
             lines.extend(step.details.iter().cloned());
             lines.push(format!("reason: {}", step.reason));
@@ -155,7 +175,12 @@ impl PlanOutline {
                     .iter()
                     .map(|(label, value)| format!("{label}: {value}")),
             );
-            lines.extend(crate::replacement_review::lines(&step.replacements));
+            lines.extend(
+                reviewed
+                    .changes
+                    .iter()
+                    .map(replacement_review::Row::plain_text),
+            );
         }
         lines.join("\n")
     }
@@ -170,7 +195,8 @@ impl PlanOutline {
 
     fn rows(&self, width: usize) -> Rows {
         let mut rows = Rows::default();
-        for (index, step) in self.steps.iter().enumerate() {
+        for (index, reviewed) in self.steps.iter().enumerate() {
+            let step = &reviewed.plan;
             let node = (index, Part::Step);
             let mut label = format!(
                 "{} {} {}",
@@ -194,14 +220,16 @@ impl PlanOutline {
                     .push(((index, Part::Detail(i)), rows.lines.len()));
                 rows.text("  ", &format!("{PROPERTY_MARKER} {detail}"), width);
             }
-            rows.positions
-                .push(((index, Part::Reason), rows.lines.len()));
             let reason = if step.reason.contains('\n') {
                 line_count(step.reason.lines().count())
             } else {
-                step.reason.clone()
+                review_text(&step.reason)
             };
-            rows.text("  ", &format!("{PROPERTY_MARKER} reason: {reason}"), width);
+            rows.header(
+                (index, Part::Reason),
+                &format!("  {PROPERTY_MARKER} reason: {reason}"),
+                width,
+            );
             let fields_visible = if let Some(kind) = &step.initialized_type {
                 let group = (index, Part::Initializer);
                 let header = format!("  {} argument: {kind:?}", self.marker(group));
@@ -216,24 +244,40 @@ impl PlanOutline {
                     self.argument_rows(&mut rows, (index, Part::Value(i)), label, value, width);
                 }
             }
-            for (i, line) in crate::replacement_review::lines(&step.replacements)
-                .into_iter()
-                .enumerate()
-            {
-                rows.positions
-                    .push(((index, Part::Replacement(i)), rows.lines.len()));
-                rows.text("  ", &line, width);
-            }
-            if step.arguments.is_empty() && step.details.is_empty() && step.replacements.is_empty()
-            {
+            self.change_rows(&mut rows, index, width);
+            if step.arguments.is_empty() && step.details.is_empty() && reviewed.changes.is_empty() {
                 rows.text("    ", &step.summary, width);
             }
         }
         rows
     }
 
+    fn change_rows(&self, rows: &mut Rows, index: usize, width: usize) {
+        let mut folded_depth = None;
+        for (i, change) in self.steps[index].changes.iter().enumerate() {
+            let depth = change.depth();
+            if folded_depth.is_some_and(|folded| folded < depth) {
+                continue;
+            }
+            let node = (index, Part::Change(i));
+            let folded = change.is_group() && !self.open.contains(&node);
+            folded_depth = folded.then_some(depth);
+            let marker = if change.is_group() {
+                self.marker(node)
+            } else {
+                PROPERTY_MARKER
+            };
+            rows.positions.push((node, rows.lines.len()));
+            rows.text(
+                &"  ".repeat(depth + 1),
+                &format!("{marker} {}", change.label),
+                width,
+            );
+        }
+    }
+
     fn argument_rows(&self, rows: &mut Rows, node: Node, label: &str, value: &str, width: usize) {
-        let step = &self.steps[node.0];
+        let step = &self.steps[node.0].plan;
         let indent = if step.initialized_type.is_some() {
             "    "
         } else {
@@ -258,7 +302,7 @@ impl PlanOutline {
 
     pub(super) fn selected_text(&self) -> Option<(&str, &str)> {
         let (idx, part) = self.selected;
-        let step = &self.steps[idx];
+        let step = &self.steps[idx].plan;
         match part {
             Part::Reason => Some(("reason", &step.reason)),
             Part::Value(i) => {
@@ -272,9 +316,9 @@ impl PlanOutline {
     pub(super) fn viewer(&self) -> Option<TextViewer> {
         let (label, value) = self.selected_text()?;
         let title = if matches!(self.selected.1, Part::Value(_))
-            && self.steps[self.selected.0].replaces_contents
+            && self.steps[self.selected.0].plan.replaces_contents
         {
-            &self.steps[self.selected.0].summary
+            &self.steps[self.selected.0].plan.summary
         } else {
             label
         };
@@ -341,10 +385,12 @@ impl PlanOutline {
                 }
             }
             Action::Unfold => {
-                if matches!(
-                    self.selected.1,
-                    Part::Detail(_) | Part::Reason | Part::Value(_) | Part::Replacement(_)
-                ) {
+                let group = match self.selected.1 {
+                    Part::Step | Part::Initializer => true,
+                    Part::Change(index) => self.steps[self.selected.0].changes[index].is_group(),
+                    _ => false,
+                };
+                if !group {
                     return true;
                 }
                 if !self.open.insert(self.selected)
@@ -387,12 +433,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn paging_a_wrapped_replacement_keeps_its_cursor_and_folding_preserves_other_targets()
+    -> std::io::Result<()> {
+        let source = [b'x'; 100];
+        let edit = |target, range| {
+            ReviewedReplacement::from_range("f.rs", Some(target), &source, range, "y")
+        };
+        let mut outline = PlanOutline::new(vec![PlanStep {
+            summary: "Rename".into(),
+            reason: "Requested".into(),
+            details: vec![],
+            initialized_type: None,
+            replaces_contents: false,
+            arguments: vec![],
+            moves: vec![],
+            replacements: vec![edit("f.rs#first", 0..90)?, edit("f.rs#second", 99..100)?],
+        }]);
+        let mut scroll = 0;
+        let navigate = |outline: &mut PlanOutline, scroll: &mut usize, action| {
+            let frame = Paging {
+                width: 20,
+                page_height: 2,
+                first_row: Some(*scroll),
+                ..Paging::default()
+            };
+            outline.navigate(action, &frame, scroll);
+        };
+        navigate(&mut outline, &mut scroll, Action::Unfold);
+        navigate(&mut outline, &mut scroll, Action::Next); // reason
+        navigate(&mut outline, &mut scroll, Action::Next); // file
+        navigate(&mut outline, &mut scroll, Action::Unfold);
+        navigate(&mut outline, &mut scroll, Action::Next); // first target
+        navigate(&mut outline, &mut scroll, Action::Next); // second target
+        navigate(&mut outline, &mut scroll, Action::Unfold);
+        navigate(&mut outline, &mut scroll, Action::Previous);
+        navigate(&mut outline, &mut scroll, Action::Unfold);
+        navigate(&mut outline, &mut scroll, Action::Next); // range
+        navigate(&mut outline, &mut scroll, Action::Next); // old
+        let rows = outline.rows(20);
+        let old = outline.selected;
+        assert!(
+            rows.positions
+                .iter()
+                .any(|&(node, line)| node == old && rows.lines[line].contains("old:"))
+        );
+        let start = scroll;
+        navigate(&mut outline, &mut scroll, Action::PageDown);
+        assert!(outline.selected == old && scroll > start);
+        navigate(&mut outline, &mut scroll, Action::Fold);
+        navigate(&mut outline, &mut scroll, Action::Fold);
+        let rows = outline.rows(100).lines.join("\n");
+        assert!(rows.contains("▸ target: f.rs#first"));
+        assert!(!rows.contains("range: 1:1\n"));
+        assert!(rows.contains("▾ target: f.rs#second") && rows.contains("range: 1:100"));
+        Ok(())
+    }
+
+    #[test]
     fn named_multiline_arguments_open_separately_and_keep_the_original_values() {
         let value = "\n\tfirst\n\n\t  second\n";
         let mut outline = PlanOutline::new(vec![PlanStep {
             summary: "Create item".into(),
             reason: "User request".into(),
             initialized_type: Some("example.item".into()),
+            moves: Vec::new(),
             replacements: Vec::new(),
             replaces_contents: false,
             arguments: vec![
@@ -400,7 +504,7 @@ mod tests {
                 ("description".into(), value.into()),
                 ("notes".into(), "a\nb".into()),
             ],
-            details: vec!["action: create-node".into()],
+            details: vec!["action: @create-node".into()],
         }]);
         let original = outline.transcript();
         assert!(original.contains(value));

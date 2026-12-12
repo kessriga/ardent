@@ -1,9 +1,11 @@
 //! Read authorization needs the actual ignore rules. The sync walker tolerates unreadable rule files.
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ardent_core::actions::ReviewedMove;
 use ardent_core::layout::ARDENT_DIR;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
@@ -113,13 +115,10 @@ pub(crate) struct ReadableFiles {
     pub errors: Vec<String>,
 }
 
-pub(crate) fn project_files(
+fn inherited_rules(
     root: &Path,
-    exclude: Gitignore,
-    scope: Option<&str>,
     active: &dyn Fn() -> bool,
-) -> io::Result<ReadableFiles> {
-    check(active)?;
+) -> io::Result<Option<Vec<Arc<Gitignore>>>> {
     let mut inherited = Vec::new();
     let mut ancestors = Vec::new();
     for dir in root.ancestors() {
@@ -128,7 +127,7 @@ pub(crate) fn project_files(
                 enter(dir, &mut inherited, active)?;
                 for &ancestor in ancestors.iter().rev() {
                     if ignored(ancestor, true, &inherited) {
-                        return Ok(ReadableFiles::default());
+                        return Ok(None);
                     }
                     if ancestor != root {
                         enter(ancestor, &mut inherited, active)?;
@@ -139,6 +138,108 @@ pub(crate) fn project_files(
         }
         ancestors.push(dir);
     }
+    Ok(Some(inherited))
+}
+
+/// Check the future names with the same project and Git rules used for existing source files.
+/// A directory carries its own .gitignore with it, so its patterns are rooted at the new location.
+pub(crate) fn check_move_destination(
+    root: &Path,
+    change: &ReviewedMove,
+    exclude: &Gitignore,
+    directories: &BTreeSet<String>,
+    files: &BTreeMap<String, String>,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    let source = Path::new(&change.from);
+    for dest in [source, Path::new(&change.to)] {
+        let denied = |path: &Path| {
+            io::Error::other(format!(
+                "{} is outside the project write policy",
+                path.display()
+            ))
+        };
+        let mut rules = inherited_rules(root, active)?.ok_or_else(|| denied(dest))?;
+        enter(root, &mut rules, active)?;
+        let parent = dest.parent().ok_or_else(|| denied(dest))?;
+        let mut base = root.to_path_buf();
+        for component in parent.components() {
+            base.push(component);
+            let relative = base.strip_prefix(root).map_err(io::Error::other)?;
+            if exclude.matched(relative, true).is_ignore()
+                || ignored(&base, true, &rules)
+                || metadata(&base.join(ARDENT_DIR))?.is_some_and(|m| m.is_dir())
+            {
+                return Err(denied(relative));
+            }
+            enter(&base, &mut rules, active)?;
+        }
+        let mut nested = BTreeMap::from([(parent.to_owned(), rules)]);
+        for (name, is_dir) in directories
+            .iter()
+            .map(|d| (d, true))
+            .chain(files.keys().map(|f| (f, false)))
+        {
+            check(active)?;
+            let Ok(suffix) = Path::new(name).strip_prefix(source) else {
+                continue;
+            };
+            let path = if suffix.as_os_str().is_empty() {
+                dest.to_owned()
+            } else {
+                dest.join(suffix)
+            };
+            let parent = path
+                .parent()
+                .and_then(|p| nested.get(p))
+                .ok_or_else(|| denied(&path))?;
+            if path.components().any(
+                |c| matches!(c, std::path::Component::Normal(v) if v == ".git" || v == ".ardent"),
+            ) {
+                return Err(denied(&path));
+            }
+            if exclude.matched(&path, is_dir).is_ignore()
+                || ignored(&root.join(&path), is_dir, parent)
+            {
+                return Err(denied(&path));
+            }
+            if is_dir {
+                let mut child = parent.clone();
+                add_rules(
+                    &mut child,
+                    &root.join(&path),
+                    &root.join(name).join(".gitignore"),
+                    active,
+                )?;
+                nested.insert(path, child);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn project_files(
+    root: &Path,
+    exclude: Gitignore,
+    scope: Option<&str>,
+    active: &dyn Fn() -> bool,
+) -> io::Result<ReadableFiles> {
+    project_files_with_skips(root, exclude, scope, active, |_, _| {})
+}
+
+/// Report pruned paths without opening ignored files or descending into nested projects.
+pub(crate) fn project_files_with_skips(
+    root: &Path,
+    exclude: Gitignore,
+    scope: Option<&str>,
+    active: &dyn Fn() -> bool,
+    mut skipped: impl FnMut(&Path, bool),
+) -> io::Result<ReadableFiles> {
+    check(active)?;
+    let Some(inherited) = inherited_rules(root, active)? else {
+        skipped(Path::new(""), true);
+        return Ok(ReadableFiles::default());
+    };
     let scope = scope.map(|path| root.join(path));
     let mut pending = vec![(root.to_owned(), inherited)];
     let mut files = ReadableFiles::default();
@@ -171,20 +272,25 @@ pub(crate) fn project_files(
             if exclude.matched(relative, ty.is_dir()).is_ignore()
                 || ignored(&path, ty.is_dir(), &rules)
             {
+                skipped(relative, ty.is_dir() || ty.is_symlink());
                 continue;
             }
             if ty.is_dir() {
                 match fs::metadata(path.join(ARDENT_DIR)) {
-                    Ok(marker) if marker.is_dir() => {}
+                    Ok(marker) if marker.is_dir() => skipped(relative, true),
                     Err(error) if error.kind() != io::ErrorKind::NotFound => {
                         files.errors.push(format!("{}: {error}", path.display()));
                     }
                     _ => pending.push((path, rules.clone())),
                 }
-            } else if ty.is_file()
-                && let Some(file) = super::source_path(relative)
-            {
-                files.paths.push(file);
+            } else if ty.is_symlink() {
+                skipped(relative, true);
+            } else if ty.is_file() {
+                if let Some(file) = super::source_path(relative) {
+                    files.paths.push(file);
+                } else {
+                    skipped(relative, false);
+                }
             }
         }
     }

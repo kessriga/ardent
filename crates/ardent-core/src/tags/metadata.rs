@@ -7,10 +7,10 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::ValueType;
 use super::{
-    ActionVerb, AssignmentError, FormatTag, MemberDefinition, NODE, PropertyExpression, ROOT, TAG,
-    TagDefinitions, builtins,
+    ActionVerb, AssignmentError, FormatTag, MemberDefinition, Members, NODE, PropertyExpression,
+    ROOT, TAG, TagDefinitions, builtins,
 };
-use crate::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::outline::{self, Node};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
@@ -54,6 +54,12 @@ pub struct TagMetadata {
     pub actions: Vec<ActionDeclaration>,
     /// Qualified property declarations in inheritance order.
     pub properties: Vec<String>,
+}
+
+/// Keep the rich signature while resolving the ordinary list value of system.action.arguments.
+enum PrototypeField<'a> {
+    Value(FieldValue),
+    Arguments(&'a Members),
 }
 
 impl TagDefinitions {
@@ -141,6 +147,28 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<FieldValue> {
+        Some(match self.prototype_field(type_tag, tags, key)? {
+            PrototypeField::Value(value) => value,
+            PrototypeField::Arguments(members) => {
+                FieldValue::Texts(members.keys().cloned().collect())
+            }
+        })
+    }
+
+    /// The argument contract that supplied the inspected action's effective arguments.
+    pub fn action_parameters(&self, owner: &str) -> Option<Vec<ActionParameter>> {
+        match self.prototype_field(owner, &[], "system.action.arguments")? {
+            PrototypeField::Arguments(members) => Some(members.action_parameters()),
+            PrototypeField::Value(_) => None,
+        }
+    }
+
+    fn prototype_field(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+        key: &str,
+    ) -> Option<PrototypeField<'_>> {
         if !self.declared_property_definition(key)?.inherit_value {
             return None;
         }
@@ -153,9 +181,20 @@ impl TagDefinitions {
             |owner| {
                 if key == "system.tag.color" {
                     if let Some(tag) = self.custom.get(owner) {
-                        inherited = tag.color.map(|color| FieldValue::Text(color.to_string()));
+                        inherited = tag.color.map(|color| {
+                            PrototypeField::Value(FieldValue::Text(color.to_string()))
+                        });
                     }
                 } else {
+                    if let Some(format) = self.formats.get(owner) {
+                        if key == "system.action.arguments"
+                            && let Some(signature) = &format.arguments
+                        {
+                            inherited = Some(PrototypeField::Arguments(signature));
+                        } else if let Some(value) = format.fields.get(key) {
+                            inherited = Some(PrototypeField::Value(value.value()));
+                        }
+                    }
                     if self
                         .expressions_on(owner)
                         .is_some_and(|rules| rules.contains_key(key))
@@ -166,10 +205,10 @@ impl TagDefinitions {
                         return;
                     };
                     if tag.owned_empty.contains(key) {
-                        inherited =
-                            (key == "system.node.label").then(|| FieldValue::Text(String::new()));
+                        inherited = (key == "system.node.label")
+                            .then(|| PrototypeField::Value(FieldValue::Text(String::new())));
                     } else if let Some(value) = tag.fields.get(key) {
-                        inherited = Some(value.value());
+                        inherited = Some(PrototypeField::Value(value.value()));
                     }
                 }
             },
@@ -239,6 +278,26 @@ impl TagDefinitions {
     pub fn extend_format_metadata(&mut self, formats: BTreeMap<String, FormatTag>) {
         self.deferred_tags.retain(|id| !formats.contains_key(id));
         self.formats.extend(formats);
+    }
+
+    /// Bind the file root to the selected scanner's children and grants, keeping applied view mixins.
+    pub fn bind_document_root(&mut self, package: &str, id: &str, root: &FormatTag) {
+        let Some(resolved) = self.formats.get(id) else {
+            return;
+        };
+        let mut local = root.clone();
+        local.format_plugin = Some(package.to_owned());
+        for edge in &resolved.tags {
+            if self
+                .formats
+                .get(edge.id())
+                .is_some_and(|tag| tag.view_plugin.is_some())
+                && !local.tags.contains(edge)
+            {
+                local.tags.push(edge.clone());
+            }
+        }
+        self.formats.insert(id.to_owned(), local);
     }
 
     /// Reuse the resolved format declarations when comparing project config revisions during a save.

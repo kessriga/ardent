@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -10,6 +11,183 @@ use std::path::Path;
 use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use ardent_core::tags::TagReference;
 use ardent_core::yaml;
+
+#[test]
+fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
+-> Result<(), Box<dyn Error>> {
+    use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
+    use ardent_format::bundled_rust_server;
+
+    let mut rust = common::plugin("rust")?;
+    let server = rust
+        .language_server
+        .as_ref()
+        .ok_or("missing language server")?;
+    assert_eq!(bundled_rust_server().as_deref(), Some("rust-analyzer"));
+    assert_eq!(server.executable, "rust-analyzer");
+    let inputs = ardent_format::patterns::compile(Path::new("."), &server.workspace_files)?;
+    for file in [
+        "Cargo.toml",
+        "crates/app/Cargo.toml",
+        ".cargo/config.toml",
+        "crates/app/.cargo/config",
+        "crates/app/rust-toolchain.toml",
+    ] {
+        assert!(inputs.matched(file, false).is_ignore(), "{file}");
+    }
+    assert!(inputs.matched("README.md", false).is_none());
+    let [rename] = server.commands.as_slice() else {
+        return Err("expected one Rust command".into());
+    };
+    assert_eq!(rename.id, "rust.rename");
+    assert_eq!(rename.prototype, "lsp.rename");
+    assert_eq!(rename.target, "identifier");
+    assert!(rename.parent_types.is_empty());
+    let [argument] = rename.parameters.as_slice() else {
+        return Err("expected one argument".into());
+    };
+    assert_eq!(argument.name, "new-name");
+    assert!(argument.required);
+    assert_eq!(argument.value_type, ValueType::String);
+    let signature = rename.parameters.clone();
+    let mut catalog = TagDefinitions::default();
+    catalog.resolve_formats(rust.tag_definitions()?, Default::default())?;
+    let tag = catalog
+        .inspect_tag("rust.rename")
+        .ok_or("missing Rust command tag")?;
+    assert!(!tag.properties.contains(&"lsp.rename.new-name".into()));
+    for id in ["rust.rename", "lsp.rename"] {
+        assert_eq!(catalog.action_parameters(id).as_ref(), Some(&signature));
+    }
+    assert_eq!(tag.type_tag.as_deref(), Some("lsp.rename"));
+    assert!(tag.tags.is_empty());
+    let shared = catalog
+        .inspect_tag("lsp.rename")
+        .ok_or("missing shared command")?;
+    assert_eq!(shared.type_tag.as_deref(), Some("system.action"));
+    assert!(shared.tags.is_empty());
+    assert!(!tag.properties.contains(&"lsp.rename.granted-by".into()));
+    assert_eq!(
+        catalog
+            .tag_property_value("rust.rename", "system.action.arguments")
+            .as_deref(),
+        Some(r#"["new-name"]"#)
+    );
+    assert_eq!(
+        catalog
+            .tag_property_value("rust.rename", "lsp.rename.target")
+            .as_deref(),
+        Some("identifier")
+    );
+    let source = b"impl A {\n/// reset here\n#[doc(alias = \"reset\")]\npub fn reset(&self) {}\n}";
+    let outline = rust.outline("a.rs", source)?;
+    let index = outline
+        .nodes
+        .iter()
+        .position(|node| node.path == "a.rs#impl A/fn reset")
+        .ok_or("missing method")?;
+    let edit = rust
+        .property_edits(source, index)?
+        .into_iter()
+        .find(|edit| edit.key() == "system.root.name")
+        .ok_or("missing name range")?;
+    assert_eq!(&source[edit.range.start..], b"reset(&self) {}\n}");
+    let declarations = b"mod nest {
+struct Pair { left: u32 } enum State { Ready } union Bits { raw: u32 }
+trait Read { type Output; } const LIMIT: u32 = 0; static COUNT: u32 = 0;
+macro_rules! repeat { () => {} } fn free<T>(value: T) {} }";
+    let outline = rust.outline("a.rs", declarations)?;
+    let mut names = BTreeMap::new();
+    for (index, node) in outline.nodes.iter().enumerate() {
+        for edit in rust.property_edits(declarations, index)? {
+            if edit.key() == "system.root.name" {
+                names.insert(
+                    std::str::from_utf8(&declarations[edit.range])?,
+                    node.type_tag.as_str(),
+                );
+            }
+        }
+    }
+    for (name, kind) in [
+        ("nest", "mod"),
+        ("Pair", "struct"),
+        ("left", "field"),
+        ("State", "enum"),
+        ("Ready", "variant"),
+        ("Bits", "union"),
+        ("Read", "trait"),
+        ("Output", "type"),
+        ("LIMIT", "const"),
+        ("COUNT", "static"),
+        ("repeat", "macro"),
+        ("free", "fn"),
+        ("T", "generic"),
+        ("value", "parameter"),
+    ] {
+        let owner = format!("rust.{kind}");
+        assert_eq!(names.get(name).copied(), Some(owner.as_str()), "{name}");
+        assert!(
+            catalog
+                .action_declarations(&owner, &[])?
+                .iter()
+                .any(|grant| {
+                    grant.verb == ActionVerb::Workspace
+                        && grant.target == "rust.rename"
+                        && grant.granted_by == [owner.as_str()]
+                }),
+            "missing rename grant on {owner}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn semantic_rename_shorthands_use_the_field_or_value_insertion_point() -> Result<(), Box<dyn Error>>
+{
+    use ardent_format::RenameAdjustment::{InsertField, InsertValue, Remove};
+
+    let source = "fn read(arg: u32, pair: Pair) {
+    let _ = Pair { arg, right: arg };
+    let Pair { ref /* keep */ mut arg, right: ref mut other } = pair;
+}";
+    let mut rust = common::plugin("rust")?;
+    let expression = source.find("{ arg,").ok_or("missing shorthand")? + 2;
+    let pattern = source.find("arg, right: ref").ok_or("missing binding")?;
+    let modifier = source.find("ref /*").ok_or("missing modifier")?;
+    let key = source.find("right: arg").ok_or("missing explicit field")?;
+    let value = key + "right: ".len();
+    let renamed = rust.rename_shorthands(source.as_bytes(), "rust.field", "arg")?;
+    assert_eq!(
+        renamed,
+        BTreeMap::from([
+            ((expression, expression + 3), InsertField(expression)),
+            ((pattern, pattern + 3), InsertField(modifier)),
+            ((key, key + 5), Remove(key..value)),
+        ])
+    );
+    let field_pattern = source
+        .find("right: ref")
+        .ok_or("missing explicit pattern")?;
+    let renamed = rust.rename_shorthands(source.as_bytes(), "rust.field", "other")?;
+    assert_eq!(
+        renamed[&(field_pattern, field_pattern + 5)],
+        Remove(field_pattern..field_pattern + 7)
+    );
+    assert_eq!(
+        rust.rename_shorthands(source.as_bytes(), "rust.parameter", "right")?,
+        BTreeMap::from([
+            ((expression, expression + 3), InsertValue(expression + 3)),
+            ((value, value + 3), Remove(key + 5..value + 3)),
+        ])
+    );
+    let mut markdown = common::plugin("markdown")?;
+    assert!(
+        markdown
+            .rename_shorthands(source.as_bytes(), "markdown.field", "other")?
+            .is_empty()
+    );
+    Ok(())
+}
 
 #[test]
 fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {

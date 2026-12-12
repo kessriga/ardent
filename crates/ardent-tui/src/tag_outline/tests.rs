@@ -322,6 +322,7 @@ tag-definitions:
   qa.field: {type: field}
   command: {type: system.action}
   qa.command: {type: command}
+  qa.combined: {type: field, tags: [qa.command]}
   review: {}",
         )
         .map_err(io::Error::other)?
@@ -342,7 +343,7 @@ tag-definitions:
         outline.contains("@command") && outline.contains("⁘field") && outline.contains("#review"),
         "{outline}"
     );
-    for id in ["qa.field", "qa.command"] {
+    for id in ["qa.field", "qa.command", "qa.combined"] {
         let Screen::Outline(page) = &mut browser.opened.as_mut().expect("catalog").screen else {
             unreachable!("expected tag outline")
         };
@@ -353,12 +354,33 @@ tag-definitions:
             page.document.outline.nodes[page.tree.selected].label,
             if id == "qa.field" {
                 "⁘qa.field"
-            } else {
+            } else if id == "qa.command" {
                 "@qa.command"
+            } else {
+                "@qa.combined"
             }
         );
         press(&mut browser, Char('p'));
-        assert!(view(&browser).contains(&format!("{id} properties")));
+        let inspection = view(&browser);
+        if id == "qa.command" {
+            assert!(
+                inspection.contains("@qa.command properties"),
+                "{inspection}"
+            );
+            assert!(inspection.contains("type: @command"), "{inspection}");
+            assert!(inspection.contains("┄ @command"), "{inspection}");
+        } else if id == "qa.combined" {
+            assert!(
+                inspection.contains("@qa.combined properties"),
+                "{inspection}"
+            );
+            assert!(inspection.contains("tags: [@qa.command]"), "{inspection}");
+        } else {
+            assert!(
+                inspection.contains(&format!("{id} properties")),
+                "{inspection}"
+            );
+        }
         press(&mut browser, Esc);
         press(&mut browser, Char('e'));
         assert!(view(&browser).contains(&format!("New tag name: {id}")));
@@ -580,6 +602,48 @@ fn pending_catalog_can_close_and_inline_assignment_replays_typed_input() {
     ready(&mut browser);
     assert!(!browser.reading_tag_choices());
     assert_eq!(*saved.lock().expect("writes"), ["assign reviewer"]);
+}
+
+#[test]
+fn commands_can_replace_loading_tags_and_navigate_immediately() {
+    let (mut browser, _) = browser();
+    let delayed_tags = |path: &str| match path {
+        TAG_CATALOG => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        crate::COMMAND_CATALOG => Ok(Document::command_catalog(
+            catalog().definitions,
+            vec![crate::CommandEntry {
+                plugin: "test".into(),
+                id: "issue".into(),
+                unavailable: None,
+            }],
+        )),
+        _ => load(path),
+    };
+    for c in "TjCjljp".chars() {
+        browser.key(Char(c), 25, false, &delayed_tags);
+    }
+    assert_eq!(browser.open_path(), Some(crate::COMMAND_CATALOG));
+    assert!(view(&browser).contains("#issue properties"));
+    assert!(
+        browser
+            .apply(crate::BrowserUpdate::TagCatalogReady, &load)
+            .is_empty()
+    );
+    assert!(view(&browser).contains("#issue properties"));
+    key(&mut browser, Esc);
+    key(&mut browser, Esc);
+    assert_eq!(browser.open_path(), Some("notes.md"));
+
+    // The same C is text while waiting for an inline tag assignment.
+    for c in "tC".chars() {
+        browser.key(Char(c), 25, false, &delayed_tags);
+    }
+    assert!(browser.reading_tag_choices());
+    let buffered = browser.apply(crate::BrowserUpdate::TagCatalogReady, &load);
+    assert_eq!(buffered.len(), 1);
+    assert_eq!(buffered[0].code, Char('C'));
+    key(&mut browser, buffered[0].code);
+    assert_eq!(browser.open_path(), Some("notes.md"));
 }
 
 #[test]

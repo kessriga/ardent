@@ -54,10 +54,15 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
         }
         for id in tags.keys() {
             let tag = definitions.inspect_tag(id).ok_or("missing tag")?;
-            let is_node = id != "rust.vis-item";
+            let is_node = !matches!(id.as_str(), "rust.vis-item" | "rust.rename" | "lsp.rename");
             assert_eq!(
                 tag.type_tag.as_deref(),
-                Some(if is_node { "system.node" } else { "system.tag" }),
+                Some(match id.as_str() {
+                    "rust.rename" => "lsp.rename",
+                    "lsp.rename" => "system.action",
+                    "rust.vis-item" => "system.tag",
+                    _ => "system.node",
+                }),
                 "{id}"
             );
             for key in [
@@ -94,6 +99,11 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
                             .iter()
                             .map(|p| ("set-property", p.as_str(), owner.as_str())),
                     );
+                    expected.extend(
+                        tag.workspace_actions
+                            .iter()
+                            .map(|action| ("workspace", action.as_str(), owner.as_str())),
+                    );
                 }
             }
             let mut actual = BTreeSet::new();
@@ -103,6 +113,7 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
                     ActionVerb::MoveNode => "move-node",
                     ActionVerb::DeleteNode => "delete-node",
                     ActionVerb::SetProperty => "set-property",
+                    ActionVerb::Workspace => "workspace",
                     _ => continue,
                 };
                 for owner in &action.granted_by {
@@ -236,6 +247,45 @@ fn format_namespace_governs_catalog_outline_and_source_action_revisions() -> Tes
         String::from_utf8_lossy(&updated.stderr)
     );
     assert_eq!(fs::read_to_string(project.path(file))?, "- [x] Submit\n");
+    Ok(())
+}
+
+#[test]
+fn shared_scanner_namespace_checks_implicit_kinds_even_with_package_commands() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    project.install_probe()?;
+    let probe_manifest = ".ardent/plugins/probe/plugin.yaml";
+    let original = fs::read_to_string(project.path(probe_manifest))?;
+    project.write(probe_manifest, &(original +
+        "\nnamespace: markdown\nlanguage-server:\n  language: probe\n  executable: probe-server\n  commands:\n    rename: {prototype: lsp.rename, granted-by: [file]}\n"))?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}, probe: {}}\n",
+    )?;
+    project.write("a.probe", "first")?;
+    project.write("b.probe", "second")?;
+    project.sync()?.assert_success();
+
+    // Model a scanner that declares one structural type and emits a second kind implicitly.
+    let cache_path = project.path(".ardent/cache/verified/tags/probe.yaml");
+    let mut cache: serde_json::Value =
+        ardent_core::yaml::read(&fs::read_to_string(&cache_path)?, 1)?;
+    cache["declarations"]["markdown.declared-only"] =
+        serde_json::to_value(ardent_core::tags::FormatTag::default())?;
+    fs::write(cache_path, ardent_core::yaml::to_string(&cache)?)?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {markdown: {}, probe: {}}\ntag-definitions: {custom: {tags: [markdown.declared-only]}}\n")?;
+    project.sync()?.assert_success();
+
+    let markdown_manifest = ".ardent/plugins/markdown/plugin.yaml";
+    let original = fs::read_to_string(project.path(markdown_manifest))?;
+    project.write(markdown_manifest, &(original +
+        "\nlanguage-server:\n  language: markdown\n  executable: markdown-server\n  commands:\n    text: {prototype: lsp.rename, granted-by: [heading]}\n"))?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    for part in ["markdown.text", "\"markdown\"", "\"probe\""] {
+        assert!(result.stderr().contains(part), "{}", result.stderr());
+    }
     Ok(())
 }
 
@@ -1099,6 +1149,50 @@ tag-definitions:
     assert_eq!(view.entries[0].fields["review.reviewer"], ada);
     project.sync()?.assert_success();
     assert_eq!(fs::read_to_string(project.path(settings))?, saved);
+    Ok(())
+}
+
+#[test]
+fn sync_rebuilds_commands_cached_with_tag_inheritance() -> TestResult {
+    use ardent_core::{structure, yaml};
+    use serde_json::{Value, json};
+    use std::fs;
+
+    let project = Project::new()?;
+    let manifest = ".ardent/plugins/rust/plugin.yaml";
+    let pinned = fs::read_to_string(project.path(manifest))?
+        .replace(r#""type": "lsp.rename""#, r#""prototype": "lsp.rename""#);
+    project.write(manifest, &pinned)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {rust: {}}\ntag-definitions: {custom: {type: rust.rename}}\n",
+    )?;
+    project.sync()?.assert_success();
+
+    let path = project.path(".ardent/cache/verified/tags/rust.yaml");
+    let current: Value = yaml::read(&fs::read_to_string(&path)?, 1)?;
+    assert_eq!(current["declarations"]["rust.rename"]["type"], "lsp.rename");
+    assert_eq!(
+        current["declarations"]["lsp.rename"]["type"],
+        "system.action"
+    );
+    let mut old = current.clone();
+    old["revision_hash"] =
+        structure::content_hash(&fs::read(project.path(".ardent/cache/verified/rust.yaml"))?)
+            .into();
+    for (id, prototype) in [
+        ("rust.rename", "lsp.rename"),
+        ("lsp.rename", "system.action"),
+    ] {
+        let tag = old["declarations"][id]
+            .as_object_mut()
+            .ok_or("missing declaration")?;
+        tag.remove("type");
+        tag.insert("tags".into(), json!([prototype]));
+    }
+    fs::write(&path, yaml::to_string(&old)?)?;
+    project.sync()?.assert_success();
+    assert_eq!(yaml::read::<Value>(&fs::read_to_string(path)?, 1)?, current);
     Ok(())
 }
 

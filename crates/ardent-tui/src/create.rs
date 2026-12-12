@@ -64,13 +64,19 @@ fn create_request(child_type: &str) -> PreviewRequest {
 }
 
 impl Draft {
-    fn new(parent: String, revision: String, types: Vec<CreateSignature>) -> Self {
+    fn new(
+        parent: String,
+        revision: String,
+        types: Vec<CreateSignature>,
+        definitions: &TagDefinitions,
+    ) -> Self {
         let request = create_request(&types[0].child_type);
         let type_choices = ValueChoices::from_values(
             ValueType::Tag,
             types.iter().map(|kind| kind.child_type.clone()).collect(),
             &types[0].child_type,
-        );
+        )
+        .with_declarations(definitions);
         Self {
             parent,
             revision,
@@ -117,9 +123,10 @@ impl Draft {
                 node_path,
                 digest,
                 replacements,
+                moves,
             } => Step::Ready {
                 node_path,
-                review: crate::replacement_review::lines(&replacements).join("\n"),
+                review: crate::replacement_review::lines(&replacements, &moves).join("\n"),
                 digest,
                 row: 0,
             },
@@ -299,10 +306,7 @@ impl Draft {
                                     .then_some(value.as_str())
                                     .map(|value| {
                                         render::dropdown::choice_line(
-                                            choices.kind,
-                                            value,
-                                            focused,
-                                            orphans,
+                                            choices, value, focused, orphans,
                                         )
                                     })
                                     .unwrap_or_default()
@@ -660,7 +664,12 @@ impl Browser {
                 if types.is_empty() {
                     return std::mem::take(&mut pending.input);
                 }
-                let mut draft = Draft::new(pending.parent.clone(), pending.revision.clone(), types);
+                let mut draft = Draft::new(
+                    pending.parent.clone(),
+                    pending.revision.clone(),
+                    types,
+                    &page.document.tag_definitions,
+                );
                 if let Some((request, preview)) = preview {
                     draft.receive(request, preview, &page.document.tag_definitions);
                     page.tree.navigate(Action::Unfold);

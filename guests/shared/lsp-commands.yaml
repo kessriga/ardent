@@ -1,0 +1,20 @@
+schema: 1
+commands:
+  lsp.rename:
+    title: Rename
+    description: Rename the selected declaration and its resolved references.
+    type: system.action
+    target: identifier
+    properties:
+      target:
+        value-type: string
+        allowed-values: [identifier]
+        description: The selection needed to run the command.
+      parent-types:
+        value-type: list<tag>
+        description: The allowed parent types of the selected node.
+    arguments:
+      new-name:
+        value-type: string
+        required: true
+        description: The replacement name for the selected identifier.

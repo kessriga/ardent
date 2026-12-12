@@ -6,7 +6,7 @@ use declaration::Form;
 
 mod declaration;
 mod insertion;
-mod names;
+pub(super) mod names;
 
 pub(super) fn constraint(child: &str, argument: &str) -> Option<&'static str> {
     declaration::constraint(child, argument)

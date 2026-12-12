@@ -23,7 +23,7 @@ pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
     HostedAgent, Speaker,
 };
-use ardent_core::actions::{SourceActions, WorkspaceActionOffer};
+use ardent_core::actions::SourceActions;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -31,6 +31,7 @@ use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 use review::DecisionKeys;
+use workspace::WorkspaceCommand;
 
 type Actions = Arc<Mutex<dyn SourceActions + Send>>;
 
@@ -67,7 +68,7 @@ enum Stage {
     Review(AgentPlan),
     LoadingActions,
     Available(ActionList),
-    WorkspaceInputs(WorkspaceActionOffer),
+    WorkspaceInputs(WorkspaceCommand),
     ConfirmDelete,
     Refresh(String, String),
     Failed(String),
@@ -204,9 +205,12 @@ impl Dialog {
             }
             let (available, choices) =
                 host.action_choices(&target, &revision, &|| feedback.active())?;
-            Ok(Stage::Available(ActionList::new(
-                &target, available, choices,
-            )))
+            let mut list = ActionList::new(&target, available, choices);
+            match host.refactorings(&target, &revision, &|| feedback.active()) {
+                Ok(refactorings) => list.add_refactorings(refactorings),
+                Err(error) => list.add_refactorings(vec![format!("Unavailable: {error}")]),
+            }
+            Ok(Stage::Available(list))
         });
         if self.worker.is_some() {
             self.stage = Stage::LoadingActions;
@@ -411,6 +415,11 @@ impl Browser {
         match command {
             Action::AskAgent if self.agent.is_some() => {
                 Some(Dialog::new(DialogKind::Agent, request))
+            }
+            Action::SemanticRename if self.actions.is_some() => {
+                let mut dialog = Dialog::new(DialogKind::Actions, request);
+                dialog.stage = Stage::WorkspaceInputs(WorkspaceCommand::Rename);
+                Some(dialog)
             }
             Action::ShowActions | Action::Delete => self.actions.clone().map(|actions| {
                 let mut dialog = Dialog::new(DialogKind::Actions, request);
@@ -653,10 +662,10 @@ impl Browser {
                     dialog.unavailable_action();
                 }
             }
-            (Stage::WorkspaceInputs(offer), KeyCode::Enter) => {
+            (Stage::WorkspaceInputs(command), KeyCode::Enter) => {
                 if let Some(actions) = self.actions.clone() {
-                    let offer = offer.clone();
-                    dialog.preview_workspace(offer, actions);
+                    let command = command.clone();
+                    dialog.preview_workspace(command, actions);
                 }
             }
             (Stage::WorkspaceInputs(_), key) => {

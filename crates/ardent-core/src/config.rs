@@ -37,6 +37,9 @@ pub struct Config<Selector = String> {
     /// The enabled view plugins by name.
     #[serde(default)]
     pub views: BTreeMap<String, ViewConfig>,
+    /// Personal preferences for each format package’s language server.
+    #[serde(default, rename = "language-servers")]
+    pub language_servers: BTreeMap<String, LanguageServerSettings>,
     /// Project declarations for custom tags attached to nodes.
     #[serde(default, rename = "tag-definitions")]
     pub tag_definitions: TagDefinitions,
@@ -99,6 +102,23 @@ pub struct FormatConfig {
 #[serde(deny_unknown_fields)]
 pub struct ViewConfig {}
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LanguageServerSettings {
+    pub enabled: bool,
+    /// Omit this to use the default from the trusted package.
+    pub executable: Option<String>,
+}
+
+impl Default for LanguageServerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            executable: None,
+        }
+    }
+}
+
 /// The user configuration can also contain personal browser controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfigScope {
@@ -157,6 +177,7 @@ impl Config {
 
     /// Fill absent project settings for the formats the project enables.
     pub fn inherit(&mut self, user: Self) {
+        self.language_servers = user.language_servers;
         self.exclude = self.exclude.take().or(user.exclude);
         self.compilation_cache = self.compilation_cache.or(user.compilation_cache);
         self.theme = self.theme.take().or(user.theme);
@@ -186,10 +207,10 @@ impl ConfigScope {
     }
 
     /// Validate declarations in the namespaces of the enabled packages.
-    pub fn parse_with_namespaces(
+    pub fn parse_with_namespaces<N: IntoIterator<Item = String>>(
         self,
         text: &str,
-        namespace: &dyn Fn(&str) -> Option<String>,
+        namespace: &dyn Fn(&str) -> N,
     ) -> Result<Config, ConfigError> {
         match Config::read(text, self, namespace) {
             Err(ConfigError::Read(ReadError::Invalid(_)))
@@ -207,10 +228,10 @@ impl ConfigScope {
     }
 
     /// Read scan settings against installed package namespaces while ignoring the theme selector.
-    pub fn browse_with_namespaces(
+    pub fn browse_with_namespaces<N: IntoIterator<Item = String>>(
         self,
         text: &str,
-        namespace: &dyn Fn(&str) -> Option<String>,
+        namespace: &dyn Fn(&str) -> N,
     ) -> Result<Config, ConfigError> {
         let Config {
             schema,
@@ -220,6 +241,7 @@ impl ConfigScope {
             tag_definitions,
             exclude,
             compilation_cache,
+            language_servers,
             ..
         } = Config::<IgnoredAny>::read(text, self, namespace)?;
         Ok(Config {
@@ -230,6 +252,7 @@ impl ConfigScope {
             tag_definitions,
             exclude,
             compilation_cache,
+            language_servers,
             theme: None,
             has_browser_preferences: false,
             tag_extensions: BTreeMap::new(),
@@ -238,16 +261,19 @@ impl ConfigScope {
 }
 
 impl<Selector: DeserializeOwned> Config<Selector> {
-    fn read(
+    fn read<N: IntoIterator<Item = String>>(
         text: &str,
         scope: ConfigScope,
-        namespace: &dyn Fn(&str) -> Option<String>,
+        namespace: &dyn Fn(&str) -> N,
     ) -> Result<Self, ConfigError> {
         let mut config: Self = match scope {
             ConfigScope::User => yaml::read(text, SCHEMA),
             ConfigScope::Project => yaml::read_project_record(text),
         }
         .map_err(ConfigError::Read)?;
+        if scope == ConfigScope::Project {
+            config.language_servers.clear();
+        }
         for name in config.formats.keys().chain(config.views.keys()) {
             check_plugin_name(name)?;
         }
@@ -256,8 +282,14 @@ impl<Selector: DeserializeOwned> Config<Selector> {
             let namespaces = config
                 .formats
                 .keys()
-                .map(|name| namespace(name).unwrap_or_else(|| name.clone()))
-                .chain(config.views.keys().filter_map(|name| namespace(name)));
+                .flat_map(|name| {
+                    let mut namespaces: Vec<_> = namespace(name).into_iter().collect();
+                    if namespaces.is_empty() {
+                        namespaces.push(name.clone());
+                    }
+                    namespaces
+                })
+                .chain(config.views.keys().flat_map(|name| namespace(name)));
             config
                 .tag_definitions
                 .validate(namespaces)
@@ -308,6 +340,34 @@ pub fn check_plugin_name(name: &str) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_user_can_select_a_language_server() -> Result<(), ConfigError> {
+        let text = "schema: 1\nlanguage-servers: {rust: {executable: /personal/server}}";
+        assert!(
+            ConfigScope::Project
+                .parse(text)?
+                .language_servers
+                .is_empty()
+        );
+        let mut project = ConfigScope::Project.browse_settings(text)?;
+        project.inherit(ConfigScope::User.browse_settings("schema: 1")?);
+        assert!(project.language_servers.is_empty());
+        project.inherit(ConfigScope::User.browse_settings(text)?);
+        assert_eq!(
+            project.language_servers["rust"].executable.as_deref(),
+            Some("/personal/server")
+        );
+        let default = ConfigScope::User.parse("schema: 1\nlanguage-servers: {rust: {}}")?;
+        assert!(default.language_servers["rust"].enabled);
+        assert!(default.language_servers["rust"].executable.is_none());
+        let disabled =
+            "schema: 1\nlanguage-servers: {rust: {enabled: false, executable: /personal/server}}";
+        let mut project = ConfigScope::Project.browse_settings(text)?;
+        project.inherit(ConfigScope::User.browse_settings(disabled)?);
+        assert!(!project.language_servers["rust"].enabled);
+        Ok(())
+    }
 
     #[test]
     fn rejects_the_removed_top_level_computed_key_in_both_scopes() {

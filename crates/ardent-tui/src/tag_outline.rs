@@ -57,8 +57,8 @@ impl Document {
             entries.sort_unstable();
             for (kind, id) in entries {
                 let marker = match kind {
-                    CatalogKind::Property => '⁘',
                     CatalogKind::Action => '@',
+                    CatalogKind::Property => '⁘',
                     CatalogKind::Tag => '#',
                 };
                 let tag_path = format!("{path}/{id}");
@@ -97,7 +97,7 @@ fn namespace(id: &str) -> &str {
         .map_or("project", |(namespace, _)| namespace)
 }
 
-fn row(path: String, label: String, kind: &str) -> Node {
+pub(super) fn row(path: String, label: String, kind: &str) -> Node {
     Node {
         path,
         label,
@@ -111,7 +111,7 @@ fn row(path: String, label: String, kind: &str) -> Node {
 
 impl Page {
     pub(super) fn catalog_entry(&self) -> Option<CatalogEntry<'_>> {
-        self.document.is_tag_catalog().then_some(())?;
+        self.document.is_declaration_catalog().then_some(())?;
         let row = self.document.outline.nodes.get(self.tree.selected)?;
         let (_, id) = row.path.rsplit_once('/')?;
         match row.kind.as_str() {
@@ -227,21 +227,25 @@ impl Browser {
         }
     }
 
-    fn toggle_catalog(
+    pub(super) fn toggle_catalog(
         &mut self,
         path: &'static str,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) -> io::Result<()> {
         if self.open_path() == Some(path) {
             self.opened = None;
-            if let Some(opened) = self.before_catalog.take()
+            let (origin, previous) = self
+                .before_catalog
+                .take()
+                .unwrap_or((Focus::Explorer, None));
+            if let Some(opened) = previous
                 && let Some((_, error)) = self.list.file(&opened.path)
             {
                 let error = error.clone();
                 self.reload(opened, error.as_deref(), load);
             }
             self.focus = if self.opened.is_some() {
-                Focus::Outline
+                origin
             } else {
                 Focus::Explorer
             };
@@ -261,8 +265,8 @@ impl Browser {
                 }
                 Err(err) => return Err(err),
             };
-            if self.open_path() != Some(TAG_CATALOG) {
-                self.before_catalog = self.opened.take();
+            if self.before_catalog.is_none() {
+                self.before_catalog = Some((self.focus, self.opened.take()));
             }
             self.opened = Some(OpenFile {
                 path: path.into(),
@@ -338,6 +342,7 @@ impl Browser {
                     action,
                     Some(
                         Action::ShowActions
+                            | Action::SemanticRename
                             | Action::ComposeAgent
                             | Action::AskAgent
                             | Action::MoveSiblingUp

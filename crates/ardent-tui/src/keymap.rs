@@ -78,6 +78,8 @@ pub(crate) enum Action {
     ShowTag,
     BrowseTags,
     BrowseSettings,
+    BrowseCommands,
+    SemanticRename,
     AssignTag,
     ShowActions,
     Edit,
@@ -327,6 +329,7 @@ const COMMANDS: &[Command] = commands! {
     "explorer" {
         "show_tags" => BrowseTags,
         "show_settings" => BrowseSettings,
+        "show_commands" => BrowseCommands,
         "previous" => Previous,
         "next" => Next,
         "left" => Left,
@@ -342,6 +345,7 @@ const COMMANDS: &[Command] = commands! {
     "outline" {
         "show_tags" => BrowseTags,
         "show_settings" => BrowseSettings,
+        "show_commands" => BrowseCommands,
         "assign_tag" => AssignTag,
         "previous" => Previous,
         "next" => Next,
@@ -363,6 +367,7 @@ const COMMANDS: &[Command] = commands! {
         "create_child" => CreateChild,
         "delete" => Delete,
         "show_actions" => ShowActions,
+        "semantic_rename" => SemanticRename,
         "ask_agent" => AskAgent,
         "compose_agent" => ComposeAgent,
         "minimize_neighbor" => MinimizeNeighbor,
