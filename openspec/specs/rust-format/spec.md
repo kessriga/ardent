@@ -577,7 +577,7 @@ generics, where predicates and sibling annotations.
 ### Requirement: Declare Rust semantic rename
 
 The Rust format package SHALL declare `rust-analyzer` as its default server and `rust.rename` as its semantic rename
-action. The type of `rust.rename` SHALL be `lsp.rename`, whose type SHALL be `system.action`. The command SHALL inherit
+action. The base of `rust.rename` SHALL be `lsp.rename`, whose base SHALL be `system.action`. The command SHALL inherit
 its identifier target and required string argument `new-name` from `lsp.rename`. The package SHALL grant rename on named
 declarations and provide the identifier range in the selected source revision. Existing structural name edits SHALL keep
 their local behavior.

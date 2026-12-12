@@ -1,17 +1,17 @@
 ---
 id: TASK-53
 title: Make value types entities and derive property bases
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-12 21:39'
-updated_date: '2026-12-12 22:21'
+updated_date: '2026-12-12 23:00'
 labels: []
 dependencies: []
 references:
   - TASK-32
   - TASK-33
-  - openspec/changes/task-53-type-entities
+  - openspec/changes/archive/2026-12-13-task-53-type-entities
 documentation:
   - AOM.md
 type: feature
@@ -44,8 +44,8 @@ place. This breaking change needs no compatibility aliases or migration.
 <!-- DOD:BEGIN -->
 - [x] #1 Changed Markdown is formatted with rumdl
 - [x] #2 README and specs match the new behavior
-- [ ] #3 OpenSpec change archived in the same PR when the task has one
-- [ ] #4 Record the passing final `just check` after the last fix.
+- [x] #3 OpenSpec change archived in the same PR when the task has one
+- [x] #4 Record the passing final `just check` after the last fix.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -82,4 +82,22 @@ transitive provider namespaces, saved type changes on a standalone property and 
 the Inspector, navigation opened the DateTime entity and a cyclic edit left the configuration unchanged. With the
 previous datetime component, sync diagnosed the mismatch and Markdown action discovery returned the same choices. The
 README and OpenSpec now agree on base, type and host-owned declarations. The maintainer still owns the final gate.
+
+Two parallel runs hit project lock contention in different workspace tests. One also failed the Rust module move
+recovery assertion. All three passed with one Rust test thread. The deadline browser tests now wait for the saved date
+in the view file and on screen. The final run used a temporary XDG_CONFIG_HOME with the usual rumdl.toml so older
+installed plugins could not affect tests and the formatter kept its reflow settings.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Built-in and plugin value types now appear under `#system.type`. Properties derive their base from the selected type. A
+project DateTime and a Markdown deadline both inherit `#datetime.date-property`. Existing projects need updated
+declarations and packages.
+
+The delegated `RUST_TEST_THREADS=1 just check` passed after the last fix on 2026-12-13. Formatting, Clippy, the
+workspace build, 1,257 workspace tests and 11 recipe tests passed. Seven harness helpers run through other tests. The
+guest workspace passed 186 tests and both packaging tests passed. Synced five specs, archived the change and passed
+strict OpenSpec validation.
+<!-- SECTION:FINAL_SUMMARY:END -->

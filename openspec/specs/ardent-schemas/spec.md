@@ -143,7 +143,7 @@ digits.
 ### Requirement: Structure nodes
 
 A structure file SHALL list the source scan’s nodes under `nodes`, in document order, root first. Each node SHALL have
-`path`, `label`, `kind`, `type`, `range`, and `fingerprint`. The immutable `type` names the format tag for that node.
+`path`, `label`, `kind`, `base`, `range`, and `fingerprint`. The immutable `base` names the format tag for that node.
 The label SHALL contain the unescaped display text, including a position for repeated siblings. The file node SHALL
 display the source path. The root node SHALL have the kind `file` and the range of the whole file.
 
@@ -191,49 +191,49 @@ nodes:
   - path: docs/spec.md
     label: docs/spec.md
     kind: file
-    type: markdown.file
+    base: markdown.file
     range: 0..201
     fingerprint: 64d285e69608de32
   - path: docs/spec.md#paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 0..49
     fingerprint: 986a9a5665640a09
   - path: docs/spec.md#Sync rules
     label: Sync rules
     kind: heading
-    type: markdown.heading
+    base: markdown.heading
     range: 50..172
     fingerprint: 6afe874c4163626f
   - path: docs/spec.md#Sync rules/paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 65..99
     fingerprint: c066d35079ec2897
   - path: docs/spec.md#Sync rules/Renames
     label: Renames
     kind: heading
-    type: markdown.heading
+    base: markdown.heading
     range: 100..172
     fingerprint: f2009c466ed1d13a
   - path: docs/spec.md#Sync rules/Renames/paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 113..171
     fingerprint: 0b019916628c0b2b
   - path: docs/spec.md#Example
     label: Example
     kind: heading
-    type: markdown.heading
+    base: markdown.heading
     range: 172..201
     fingerprint: 5547ffff36732ee1
   - path: docs/spec.md#Example/paragraph.1
     label: paragraph
     kind: paragraph
-    type: markdown.paragraph
+    base: markdown.paragraph
     range: 184..201
     fingerprint: 7b8f8a6fa531fab0
 ```
@@ -274,97 +274,97 @@ nodes:
   - path: src/engine.rs
     label: src/engine.rs
     kind: file
-    type: rust.file
+    base: rust.file
     range: 0..188
     fingerprint: 174add0298423e83
   - path: src/engine.rs#struct Engine
     label: struct Engine
     kind: struct
-    type: rust.struct
+    base: rust.struct
     range: 0..45
     fingerprint: 7da00149c93556a9
   - path: src/engine.rs#struct Engine/files
     label: files
     kind: field
-    type: rust.field
+    base: rust.field
     range: 24..42
     fingerprint: 38ab4f7b1d1050e4
   - path: src/engine.rs#impl Engine
     label: impl Engine
     kind: impl
-    type: rust.inherent-impl
+    base: rust.inherent-impl
     range: 47..187
     fingerprint: e756306dadb3fb00
   - path: src/engine.rs#impl Engine/fn run
     label: fn run
     kind: fn
-    type: rust.fn
+    base: rust.fn
     range: 65..124
     fingerprint: a33b27c3382d2785
   - path: src/engine.rs#impl Engine/fn run/generic-params
     label: generic-params
     kind: generic-params
-    type: rust.generic-params
+    base: rust.generic-params
     range: 75..75
     fingerprint: af1349b9f5f9a1a6
   - path: src/engine.rs#impl Engine/fn run/params
     label: params
     kind: params
-    type: rust.params
+    base: rust.params
     range: 75..82
     fingerprint: 9d0ec9efa983c213
   - path: src/engine.rs#impl Engine/fn run/params/self
     label: self
     kind: parameter
-    type: rust.receiver
+    base: rust.receiver
     range: 76..81
     fingerprint: bbc6cff39d3a4de6
   - path: src/engine.rs#impl Engine/fn run/where
     label: where
     kind: where
-    type: rust.where
+    base: rust.where
     range: 91..91
     fingerprint: af1349b9f5f9a1a6
   - path: src/engine.rs#impl Engine/fn run/body
     label: body
     kind: body
-    type: rust.body
+    base: rust.body
     range: 92..124
     fingerprint: 987ed036e1b76613
   - path: src/engine.rs#impl Engine/fn reset
     label: fn reset
     kind: fn
-    type: rust.fn
+    base: rust.fn
     range: 130..185
     fingerprint: 0c3892e426b726a6
   - path: src/engine.rs#impl Engine/fn reset/generic-params
     label: generic-params
     kind: generic-params
-    type: rust.generic-params
+    base: rust.generic-params
     range: 138..138
     fingerprint: af1349b9f5f9a1a6
   - path: src/engine.rs#impl Engine/fn reset/params
     label: params
     kind: params
-    type: rust.params
+    base: rust.params
     range: 138..149
     fingerprint: 2f9c18545a0d2fe5
   - path: src/engine.rs#impl Engine/fn reset/params/self
     label: self
     kind: parameter
-    type: rust.receiver
+    base: rust.receiver
     range: 139..148
     fingerprint: 15df0aa17af27a7f
   - path: src/engine.rs#impl Engine/fn reset/where
     label: where
     kind: where
-    type: rust.where
+    base: rust.where
     range: 149..149
     fingerprint: af1349b9f5f9a1a6
   - path: src/engine.rs#impl Engine/fn reset/body
     label: body
     kind: body
-    type: rust.body
+    base: rust.body
     range: 150..185
     fingerprint: cb3dc2716547454b
 ```
@@ -684,21 +684,21 @@ The backlink index SHALL cover the links of stored entries only. It SHALL NOT li
 
 ### Requirement: Custom tag declarations and stored values
 
-A project tag definition SHALL accept a `type` tag ID, an optional six-digit `#RRGGBB` color and named, typed members.
-Omitting `type` SHALL select `system.tag`. It MAY list contributing prototypes in `tags`. Entries SHALL store tag IDs in
+A project tag definition SHALL accept a `base` tag ID, an optional six-digit `#RRGGBB` color and named, typed members.
+Omitting `base` SHALL select `system.tag`. It MAY list contributing prototypes in `tags`. Entries SHALL store tag IDs in
 `fields.tags` and values under declaration-qualified keys in `fields`. Ardent SHALL validate references and value types
 and preserve invalid data for correction.
 
 #### Scenario: Declare a member
 
 - **WHEN** a project declares a member
-- **THEN** it accepts the type alone or a mapping with `value-type`, optional `description` and optional
-  `allowed-values` containing literals of that type
+- **THEN** it accepts the type alone or a mapping with `type`, optional `description` and optional `allowed-values`
+  containing literals of that type
 - **AND** the optional Boolean fields `inline` and `required` default to false and `show-when-empty` defaults to true
 
 #### Scenario: Store a reference to a tag
 
-- **WHEN** a project member declares `value-type: tag`
+- **WHEN** a project member declares `type: tag`
 - **THEN** its value is a tag ID from the resolved catalog of built-in, project, format plugin and view plugin tags
 - **AND** an explicit `allowed-values` list restricts that choice to the listed tags
 - **AND** an attempt to write an unknown or disallowed tag fails and preserves the stored value
@@ -713,34 +713,34 @@ and preserve invalid data for correction.
 
 #### Scenario: Read existing declarations and write descriptions
 
-- **WHEN** a project uses the earlier `type` and `visible` member keys
-- **THEN** Ardent reads them as `value-type` and `inline`
+- **WHEN** a project uses the `visible` member key
+- **THEN** Ardent reads it as `inline`
 - **AND** tag and member descriptions live with their declarations, while an authored node description lives in its
   per-source entry as `system.root.description`
 
 #### Scenario: An obsolete base key is present
 
-- **WHEN** a project tag definition contains `base`
+- **WHEN** a project tag definition contains `type`
 - **THEN** the configuration reports an invalid field and leaves the authored YAML intact
 
 #### Scenario: Read a required member with fixed options
 
-- **WHEN** a tag declares `state: {value-type: string, required: true, allowed-values: [todo, done]}`
+- **WHEN** a tag declares `state: {type: string, required: true, allowed-values: [todo, done]}`
 - **THEN** a new node carrying that tag requires one of those two strings, and the declaration can be inspected on older
   nodes without rewriting their stored fields
 
 #### Scenario: Round-trip an explicit type beside an older declaration
 
-- **GIVEN** project configuration declares `issue` without `type`
-- **WHEN** a reader creates `bug` with type `#issue`, syncs and reopens the project
-- **THEN** the definition of `bug` records `type: issue`, its inspector shows `#issue`, and the older declaration still
+- **GIVEN** project configuration declares `issue` without `base`
+- **WHEN** a reader creates `bug` with base `#issue`, syncs and reopens the project
+- **THEN** the definition of `bug` records `base: issue`, its inspector shows `#issue`, and the older declaration still
   resolves to `#system.tag`
 - **AND** omitting a color permits the ordinary uncolored presentation
 
 #### Scenario: Store a copy of a built-in declaration
 
-- **WHEN** a reader copies a property with a host type onto a tag or node, including Color, ValueType, NodePath,
-  Property or Dyn
+- **WHEN** a reader copies a property with a host type onto a tag or node, including Color, Type, NodePath, Property or
+  Dyn
 - **THEN** the stored member retains the declared type and settings after reopening
 - **AND** copying a declaration copies its metadata. Its local values use the ordinary member writer.
 
@@ -1157,13 +1157,13 @@ Type checks, ownership and prototype lookup SHALL follow the same rules as on a 
 
 ### Requirement: Store configured integer value types in schema 1
 
-An Integer declaration MAY store a mapping under `value-type` with an `integer` key and optional integer `min` and `max`
+An Integer declaration MAY store a mapping under `type` with an `integer` key and optional integer `min` and `max`
 settings. A List of Integer MAY store the same item descriptor under `list`. Ardent SHALL write an unbounded type as
 `integer` or `list<integer>` and preserve existing scalar and sequence values.
 
 #### Scenario: Reopen a configured list declaration
 
-- **GIVEN** a declaration has `value-type: {list: {integer: {min: 1, max: 5}}}`
+- **GIVEN** a declaration has `type: {list: {integer: {min: 1, max: 5}}}`
 - **WHEN** the reader clears max and reopens the project
 - **THEN** the item type retains min 1 and has no upper bound
 - **WHEN** the reader clears min too
@@ -1177,9 +1177,9 @@ references. An unrestricted reference or list MAY use its existing type name.
 #### Scenario: Round-trip a restricted reference
 
 - **WHEN** the reader saves a reference type with the target tag `review`
-- **THEN** the property stores `value-type: {reference: {target-tag: review}}`
-- **AND** a list stores `value-type: {list: {reference: {target-tag: review}}}`
-- **AND** previously saved declarations with `target-tag` alongside `value-type` retain the same restriction when read
+- **THEN** the property stores `type: {reference: {target-tag: review}}`
+- **AND** a list stores `type: {list: {reference: {target-tag: review}}}`
+- **AND** previously saved declarations with `target-tag` alongside `type` retain the same restriction when read
 
 ### Requirement: Store typed ranges
 
@@ -1223,13 +1223,23 @@ saved configuration.
 
 ### Requirement: Encode a plugin property as a qualified type and a text value
 
-A schema-1 property declaration SHALL accept `value-type: <plugin>.<type>`. A stored plugin value SHALL use the text
-that its provider validates. The property declaration SHALL supply the type on reopen. A date-only `datetime.DateTime`
-SHALL use one `YYYY-MM-DD` string. An unset deadline SHALL have no stored field.
+A schema-1 property declaration SHALL accept `type: <plugin>.<type>`. A stored plugin value SHALL use the text that its
+provider validates. The property declaration SHALL supply the type on reopen. A date-only `datetime.DateTime` SHALL use
+one `YYYY-MM-DD` string. An unset deadline SHALL have no stored field.
 
 #### Scenario: Read a scalar as a composite
 
-- **WHEN** a declaration specifies `value-type: datetime.DateTime` and the supplying view entry has
-  `deadline: "2028-02-29"` under `fields`
+- **WHEN** a declaration specifies `type: datetime.DateTime` and the supplying view entry has `deadline: "2028-02-29"`
+  under `fields`
 - **THEN** the reopened property has date `2028-02-29` and time unset
 - **AND** the view file retains its original bytes
+
+### Requirement: Separate bases from value types
+
+Tag and command declarations SHALL use `base` for direct inheritance. Member declarations SHALL use `type` for their
+value type. Ardent SHALL reject obsolete keys without rewriting the file.
+
+#### Scenario: Declare a date on a derived tag
+
+- **WHEN** a project defines `issue` and `bug: {base: issue, properties: {due: {type: datetime.DateTime}}}`
+- **THEN** reopening the project preserves the base and property type without storing a second base on `due`

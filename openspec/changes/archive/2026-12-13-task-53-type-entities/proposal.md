@@ -20,6 +20,7 @@ prototype once. Separate names for inheritance and stored data let readers disti
 - `ardent-schemas` records bases and property types.
 - `plugin-value-types` describes the property prototype and provider metadata.
 - `outline-browser` lets readers inspect type entities and follow property bases.
+- `rust-format` identifies the base of the Rust rename command.
 
 ## Impact
 

@@ -9,4 +9,4 @@
 
 - [x] 2.1 Refresh examples, packages and guides. Check both a project date and a Markdown deadline.
 - [x] 2.2 Run guest checks, just check-fast, Markdown checks and strict OpenSpec validation. Review the changes.
-- [ ] 2.3 Record the maintainer's final just check and archive the change.
+- [x] 2.3 Run the delegated `just check` and archive the change.
