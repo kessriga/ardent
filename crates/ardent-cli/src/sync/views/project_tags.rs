@@ -188,6 +188,7 @@ impl Project {
                 .iter()
                 .find(|field| &field.declaration == key)
                 .ok_or_else(|| io::Error::other(format!("Unexpected tag creation field {key}")))?;
+            discovery::validate_value(&self.root, field, value)?;
             if field.parse_value(value).is_none() {
                 return Err(io::Error::other(format!("Ineligible value for {key}")));
             }

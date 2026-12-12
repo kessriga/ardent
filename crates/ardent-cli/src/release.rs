@@ -5,48 +5,38 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ardent_core::layout;
-use ardent_format::{FormatPlugin, InstalledPackages, PluginError};
+use ardent_format::{FormatPlugin, InstalledPackages, PackageKind, PluginError};
 
 pub(super) struct ReleasePlugin {
     pub(super) name: &'static str,
-    pub(super) kind: Kind,
+    pub(super) kind: PackageKind,
     required_files: &'static [&'static str],
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum Kind {
-    Format,
-    View,
-}
-
-impl Kind {
-    pub(super) fn as_str(self) -> &'static str {
-        match self {
-            Self::Format => "format",
-            Self::View => "view",
-        }
-    }
 }
 
 pub(super) const RELEASE: &[ReleasePlugin] = &[
     ReleasePlugin {
         name: "markdown",
-        kind: Kind::Format,
+        kind: PackageKind::Format,
         required_files: &["plugin.yaml", "format.wasm"],
     },
     ReleasePlugin {
+        name: "datetime",
+        kind: PackageKind::Value,
+        required_files: &["plugin.yaml", "value.wasm"],
+    },
+    ReleasePlugin {
         name: "markdown-task",
-        kind: Kind::View,
+        kind: PackageKind::View,
         required_files: &["plugin.yaml", "view.wasm"],
     },
     ReleasePlugin {
         name: "rust",
-        kind: Kind::Format,
+        kind: PackageKind::Format,
         required_files: &["plugin.yaml", "format.wasm", "README.md"],
     },
     ReleasePlugin {
         name: "yaml",
-        kind: Kind::Format,
+        kind: PackageKind::Format,
         required_files: &["plugin.yaml", "format.wasm"],
     },
 ];
@@ -93,8 +83,11 @@ pub(super) fn settings_format(
 impl ReleasePlugin {
     pub(super) fn installed(&self, packages: &InstalledPackages<'_>) -> Result<bool, PluginError> {
         match self.kind {
-            Kind::Format => packages.contains_format(self.name),
-            Kind::View => packages.contains_view(self.name),
+            PackageKind::Format => packages.contains_format(self.name),
+            PackageKind::View => packages.contains_view(self.name),
+            PackageKind::Value => Ok(packages
+                .selected_package(self.name)?
+                .is_some_and(|p| p.kind == PackageKind::Value)),
         }
     }
 

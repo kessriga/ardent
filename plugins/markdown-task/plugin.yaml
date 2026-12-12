@@ -3,6 +3,9 @@ name: "markdown-task"
 version: "0.1.0"
 kind: view
 component: view.wasm
+dependencies:
+  "markdown": "format"
+  "datetime": "value"
 namespace: "markdown"
 writable_fields:
   "deadline": "date"
@@ -12,7 +15,7 @@ tags:
     "applies-to": ["markdown.checkbox"]
     "properties":
       "deadline":
-        "value-type": "string"
+        "value-type": "datetime.DateTime"
         "inline": true
         "show-when-empty": true
         "description": "The stored deadline. Edits accept dates in YYYY-MM-DD format."

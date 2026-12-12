@@ -18,7 +18,8 @@ use ardent_core::tags::{ReferenceType, TagDefinitions};
 use ardent_core::view::Reference;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
-    FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ViewPlugin,
+    FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ValuePlugins,
+    ViewPlugin,
 };
 use ignore::gitignore::Gitignore;
 
@@ -90,6 +91,7 @@ pub struct Report {
     pub browse_formats: Vec<FormatPlugin>,
     pub(crate) tracked_files: Vec<tracked::TrackedFile>,
     pub(crate) views: Vec<ViewPlugin>,
+    pub(crate) values: ValuePlugins,
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
     pub(crate) authored_view_nodes: BTreeSet<String>,
@@ -217,18 +219,24 @@ fn run_with_lock(
         Run::Browse { .. } | Run::Edit { .. } => settings::Read::Browse,
     };
     let settings = || {
-        let result = settings::load_snapshot(root, user_dir.as_deref(), parse);
+        let result = settings::resolved_snapshot(root, user_dir.as_deref(), parse);
         project
             .language_servers
-            .reconcile(root, result.as_ref().ok().map(|(config, _)| config));
+            .reconcile(root, result.as_ref().ok().map(|(config, _, _)| config));
         result
     };
     let pattern_error = |source| SyncError::Pattern {
         path: ardent_dir.join(config::FILE_NAME),
         source,
     };
-    let (mut config, mut text) = settings()?;
-    let (mut patterns, mut overrides) = project_patterns(root, &config).map_err(pattern_error)?;
+    // Retire disabled language servers before waiting for a busy action to release the lock.
+    if held_lock.is_none() {
+        let initial = settings();
+        if !ardent_dir.join(CACHE_DIR).exists() {
+            let (config, _, _) = initial?;
+            project_patterns(root, &config).map_err(pattern_error)?;
+        }
+    }
     let project_lock = match held_lock {
         Some(lock) => lock,
         None => lock(&ardent_dir)?,
@@ -243,22 +251,18 @@ fn run_with_lock(
             path: ardent_dir.clone(),
             source,
         })?;
-    // A competing edit or an interrupted reorder can change the config before we acquire the lock.
-    let path = ardent_dir.join(config::FILE_NAME);
-    if fs::read_to_string(&path).map_err(|source| SyncError::Io { path, source })? != text {
-        drop(overrides);
-        (config, text) = settings()?;
-        (patterns, overrides) = project_patterns(root, &config).map_err(pattern_error)?;
-    }
-    let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
+    // Recovery can change implicit dependencies without changing the config text.
     let mut report = Report {
-        config_reference_source: (matches!(mode, Run::Edit { .. })
-            || config_references::has_references(&config))
-        .then_some(text),
         reviewed_tags: track_tags.clone(),
         ..Report::default()
     };
     let blocked = crate::update::recover(&ardent_dir, &mut report.warnings, &mut report.errors);
+    let (config, text, dependencies) = settings()?;
+    let (mut patterns, overrides) = project_patterns(root, &config).map_err(pattern_error)?;
+    let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
+    report.config_reference_source = (matches!(mode, Run::Edit { .. })
+        || config_references::has_references(&config))
+    .then_some(text);
     let packages =
         match InstalledPackages::for_sync(&ardent_dir, user_dir.as_deref(), cache_dir.as_deref()) {
             Ok(packages) => packages,
@@ -277,9 +281,36 @@ fn run_with_lock(
         .iter()
         .map(|name| (*name).to_owned())
         .collect::<HashSet<_>>();
+    let resolved = dependencies.errors.is_empty();
+    for error in &dependencies.errors {
+        report
+            .errors
+            .push(format!("{}: {error}", ardent_dir.join("plugins").display()));
+    }
+    for name in config
+        .value_plugins
+        .keys()
+        .filter(|name| !blocked.contains(name.as_str()))
+    {
+        let chain = dependencies.chain(name);
+        match read_package(root, user_dir.as_deref(), name, &mut invalid_views, || {
+            packages.load_value(name)
+        }) {
+            Ok(Some(provider)) => report.values.insert(provider),
+            Ok(None) => report.errors.push(format!("{chain}: missing value plugin")),
+            Err(error) => report.errors.push(format!("{chain}: {error}")),
+        }
+    }
+    report.errors.extend(
+        report
+            .values
+            .conflicts()
+            .map(|name| format!("conflicting CEL function {name}")),
+    );
     for error in packages.check_other_manifests(|name| {
         config.formats.contains_key(name)
             || config.views.contains_key(name)
+            || config.value_plugins.contains_key(name)
             || blocked.contains(name)
             || crate::update::is_internal_entry(&ardent_dir, name)
     }) {
@@ -308,7 +339,9 @@ fn run_with_lock(
                 .push(format!("view plugin {name} is missing")),
             Err(err) => {
                 invalid_views.insert(name.clone());
-                report.errors.push(format!("view plugin {name}: {err}"));
+                report
+                    .errors
+                    .push(format!("view plugin {}: {err}", dependencies.chain(name)));
             }
         }
     }
@@ -327,6 +360,13 @@ fn run_with_lock(
                     }
                 })
             })
+            .map_err(|error| {
+                if dependencies.required_by.contains_key(name) {
+                    format!("{}: {error}", dependencies.chain(name))
+                } else {
+                    error
+                }
+            })
         },
     );
     if let Some(notify) = startup_status {
@@ -341,7 +381,7 @@ fn run_with_lock(
         .warnings
         .extend(walk.warnings.iter().map(ToString::to_string));
     report.errors.extend(walk.errors.iter().cloned());
-    let stale = if unavailable.is_empty() && walk.errors.is_empty() {
+    let stale = if resolved && unavailable.is_empty() && walk.errors.is_empty() {
         StaleStructures::Remove
     } else {
         StaleStructures::Keep
@@ -518,6 +558,14 @@ fn run_with_lock(
         path: ardent_dir.join(config::FILE_NAME),
         source: ConfigError::InvalidTags(reason),
     })?;
+    let types: BTreeSet<_> = report.values.types().map(|(name, _)| name).collect();
+    for (key, kind) in report.tag_definitions.plugin_properties() {
+        if !types.contains(kind.as_str()) {
+            report
+                .errors
+                .push(format!("{key}: unknown value type {kind}"));
+        }
+    }
     if let Run::Edit {
         target,
         value,

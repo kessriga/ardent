@@ -81,7 +81,7 @@ fn manage(cwd: &Path) -> Result<(), String> {
             && let Some(kind) = release.get(row.name.as_str())
             && installed
                 .get(&row.name)
-                .is_none_or(|package| package.kind == kind.as_str())
+                .is_none_or(|package| package.kind == *kind)
         {
             actions.push(Action::Install(&row.name));
         } else if !row.checked && installed.contains_key(&row.name) {

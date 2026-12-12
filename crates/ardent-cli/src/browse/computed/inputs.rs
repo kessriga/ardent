@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::properties::NodeProperties;
-use ardent_core::tags::{PropertyDefinition, RangeValue, SOURCE_RANGE, ValueType};
+use ardent_core::tags::{PropertyDefinition, RangeValue, SOURCE_RANGE, TagDefinitions, ValueType};
 use ardent_core::view::Fields;
 use ardent_format::{CEL_INPUT_BYTES, FactInputs, FormulaInputs};
 use serde::Serialize;
@@ -43,6 +43,7 @@ impl Encoded {
 
 #[derive(Clone, Copy)]
 pub(super) struct Projected<'a> {
+    pub(super) tags: &'a TagDefinitions,
     pub(super) definitions: &'a BTreeMap<String, PropertyDefinition>,
     pub(super) list_positions: &'a BTreeMap<usize, usize>,
     pub(super) rows: &'a NodeProperties,
@@ -134,10 +135,10 @@ impl DocumentInputs<'_> {
             tail.partition_point(|n| n.path.starts_with(&prefix))
         };
         if let Some(facts) = &needs.node {
-            self.source.check(facts, index..index + 1)?;
+            source.check(facts, index..index + 1)?;
         }
         if let Some(facts) = &needs.descendants {
-            self.source.check(facts, index + 1..index + 1 + length)?;
+            source.check(facts, index + 1..index + 1 + length)?;
         }
         #[derive(Serialize)]
         struct Context<'a> {
@@ -173,15 +174,35 @@ impl DocumentInputs<'_> {
     }
 }
 
-impl Inputs<'_> {
+impl Facts<'_> {
     fn check(&self, facts: &FactInputs, nodes: Range<usize>) -> Result<(), String> {
         if !nodes.is_empty()
             && facts.properties.as_deref() != Some(&[])
-            && let Some(error) = self.source_error
+            && let Some(error) = self.source.source_error
         {
             return Err(format!("source properties unavailable: {error}"));
         }
-        if let Some(error) = self.stored.error(facts.views.as_deref(), nodes) {
+        if let Some(projected) = self.projected
+            && self.source.stored.has_errors()
+        {
+            let check_view = |key: &String| -> Result<(), String> {
+                let key = self.scope.and_then(|scope| scope.get(key)).unwrap_or(key);
+                if let Some(view) = projected.tags.property_view(key)
+                    && let Some(error) = self
+                        .source
+                        .stored
+                        .error(Some(&[view.to_owned()]), nodes.clone())
+                {
+                    return Err(format!("{key}: {error}"));
+                }
+                Ok(())
+            };
+            match &facts.properties {
+                Some(keys) => keys.iter().try_for_each(check_view)?,
+                None => projected.definitions.keys().try_for_each(check_view)?,
+            }
+        }
+        if let Some(error) = self.source.stored.error(facts.views.as_deref(), nodes) {
             return Err(error);
         }
         Ok(())
@@ -291,6 +312,7 @@ struct FieldMap<'a, M> {
     names: Option<&'a [String]>,
     scope: Option<&'a BTreeMap<String, String>>,
     written: Option<BTreeSet<&'a str>>,
+    projected_ids: BTreeMap<&'a str, usize>,
 }
 
 impl<'a, M: SerializeMap> FieldMap<'a, M> {
@@ -299,26 +321,31 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
             .is_none_or(|names| names.binary_search_by(|n| n.as_str().cmp(key)).is_ok())
     }
 
-    fn emit<'v>(
-        &mut self,
-        display: &'a str,
-        id: &'a str,
-        value: impl FnOnce() -> Option<&'v str>,
-    ) -> Result<(), M::Error> {
+    fn requested_keys(&self, display: &'a str, id: &'a str) -> [Option<&'a str>; 2] {
         let local = id.rsplit('.').next().unwrap_or(id);
         let short = match self.scope.and_then(|scope| scope.get(local)) {
             Some(bound) if bound == id => Some(local),
             Some(_) if display == local => None,
             _ => Some(display),
         };
-        let keys = [short, self.scope.map(|_| id)];
-        let mut names = keys.into_iter().flatten().filter(|key| {
-            self.requested(key)
-                && self
-                    .written
+        [short, self.scope.map(|_| id)].map(|key| key.filter(|name| self.requested(name)))
+    }
+
+    fn emit<'v>(
+        &mut self,
+        display: &'a str,
+        id: &'a str,
+        value: impl FnOnce() -> Option<&'v str>,
+    ) -> Result<(), M::Error> {
+        let mut names = self
+            .requested_keys(display, id)
+            .into_iter()
+            .flatten()
+            .filter(|key| {
+                self.written
                     .as_ref()
                     .is_none_or(|written| !written.contains(*key))
-        });
+            });
         let Some(first) = names.next() else {
             return Ok(());
         };
@@ -337,7 +364,18 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
                 None
             };
             for name in Some(first).into_iter().chain(second) {
-                if let Some(range) = &range {
+                if let Some(ValueType::Plugin(kind)) = self
+                    .definitions
+                    .and_then(|defs| defs.get(id))
+                    .and_then(PropertyDefinition::kind)
+                {
+                    let marker = if self.projected_ids.get(id).is_some_and(|count| *count > 1) {
+                        serde_json::json!({"\0ardent-value":[id]})
+                    } else {
+                        serde_json::json!({"\0ardent-value":[id,kind.as_str(),value]})
+                    };
+                    self.map.serialize_entry(name, &marker)?;
+                } else if let Some(range) = &range {
                     self.map.serialize_entry(name, range)?;
                 } else {
                     self.map.serialize_entry(name, value)?;
@@ -359,6 +397,7 @@ impl Serialize for SourceFields<'_> {
             map: serializer.serialize_map(None)?,
             names: self.names,
             scope: self.scope,
+            projected_ids: BTreeMap::new(),
             written: (resolved.is_some() || self.projected.is_some()).then(BTreeSet::new),
         };
         if self.names == Some(&[]) {
@@ -376,28 +415,28 @@ impl Serialize for SourceFields<'_> {
             self.names
                 .is_none_or(|names| names.iter().any(|name| name.rsplit('.').next() == suffix))
         };
-        let mut projected_ids = BTreeSet::new();
         let fallback_content =
             self.direct_child && self.properties.fallback_content.contains(&self.node);
 
         // A row's displayed suffix identifies possible matches without inspecting its declaration or value.
         // The declaration then decides which of two identically named members is in scope.
         if let Some(projected) = self.projected {
-            for (row, field) in projected
+            let fields = projected
                 .rows
                 .get(&self.node)
                 .into_iter()
                 .flatten()
                 .enumerate()
-            {
-                if !candidate(&field.name) {
-                    continue;
-                }
-                let Some(id) = projected.declarations.get(&(self.node, row)) else {
-                    continue;
-                };
-                let id = projected.view_declarations.get(id).unwrap_or(id).as_str();
-                projected_ids.insert(id);
+                .filter(|(_, field)| candidate(&field.name))
+                .filter_map(|(row, field)| {
+                    let key = projected.declarations.get(&(self.node, row))?;
+                    let id = projected.view_declarations.get(key).unwrap_or(key);
+                    Some((row, field, id.as_str()))
+                });
+            for (_, _, id) in fields.clone() {
+                *output.projected_ids.entry(id).or_default() += 1;
+            }
+            for (row, field, id) in fields {
                 if fallback_content && id == "system.node.content" {
                     continue;
                 }
@@ -435,7 +474,7 @@ impl Serialize for SourceFields<'_> {
                 if let Some(written) = &mut output.written {
                     written.insert(&field.name);
                 }
-            } else if !projected_ids.contains(id) {
+            } else if !output.projected_ids.contains_key(id) {
                 output.emit(&field.name, id, || Some(&field.value))?;
             }
         }
@@ -461,7 +500,6 @@ impl Serialize for Children<'_> {
         for &index in self.indices {
             let node = &self.nodes[index];
             self.inputs
-                .source
                 .check(self.needs, index..index + 1)
                 .map_err(serde::ser::Error::custom)?;
             seq.serialize_element(&Fact {
@@ -647,7 +685,9 @@ mod tests {
         ])));
         let positions = BTreeMap::new();
         let definitions = BTreeMap::new();
+        let tags = Default::default();
         inputs.projected = Some(Projected {
+            tags: &tags,
             definitions: &definitions,
             list_positions: &positions,
             rows: &rows,

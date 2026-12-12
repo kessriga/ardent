@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 REPO = Path(__file__).resolve().parents[1]
-COMPONENTS = {"markdown": "format.wasm", "rust": "format.wasm", "markdown-task": "view.wasm", "yaml": "format.wasm"}
+COMPONENTS = {"markdown": "format.wasm", "rust": "format.wasm", "markdown-task": "view.wasm", "yaml": "format.wasm", "datetime": "value.wasm"}
 
 
 class RecipeTests(unittest.TestCase):
@@ -47,7 +47,7 @@ fn main() {
     }
     let args: Vec<_> = env::args().skip(1).collect();
     assert_eq!(args, ["plugin", "refresh-bundled"]);
-    for (name, file) in [("markdown", "format.wasm"), ("rust", "format.wasm"), ("markdown-task", "view.wasm"), ("yaml", "format.wasm")] {
+    for (name, file) in [("markdown", "format.wasm"), ("rust", "format.wasm"), ("markdown-task", "view.wasm"), ("yaml", "format.wasm"), ("datetime","value.wasm")] {
         if name == "rust" && let Some(path) = env::var_os("WAIT_FOR_OTHER_USER") {
             let path = Path::new(&path);
             fs::write(path.with_extension("ready"), "").unwrap();
@@ -339,7 +339,7 @@ exec "$REAL_RM" "$@"
         removal.chmod(0o755)
         move = self.root / "tools/mv"
         move.write_text("""#!/bin/sh
-case "$1" in */plugins/markdown|*/plugins/rust|*/plugins/markdown-task|*/plugins/yaml)
+case "$1" in */plugins/markdown|*/plugins/rust|*/plugins/markdown-task|*/plugins/yaml|*/plugins/datetime)
     test "${1%/*}" = "${2%/*}" || exit 1 ;;
 esac
 exec "$REAL_MV" "$@"

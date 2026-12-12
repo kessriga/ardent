@@ -6,7 +6,7 @@ use std::path::Path;
 use ardent_core::actions::SourceActions;
 use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure, SourceSyncFailure};
 use ardent_core::structure;
-use ardent_core::tags::{TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{TAG_VIEW, TagDefinitions, ValueType};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, ViewPlugin};
 
@@ -231,6 +231,19 @@ pub(in crate::sync) fn commit(
         {
             return Err(stale());
         }
+        let value_type = plugin
+            .property_declaration(&target.row_name)
+            .and_then(|key| report.tag_definitions.property_definition(key))
+            .and_then(|definition| definition.kind());
+        let validate = |text: &str| -> io::Result<()> {
+            if let Some(ValueType::Plugin(name)) = value_type {
+                report.values.parse(&name, text).map_err(io::Error::other)?;
+            }
+            Ok(())
+        };
+        if target.kind.unset_declaration().is_none() {
+            validate(draft)?;
+        }
         stored::apply(
             plugin,
             entry,
@@ -240,6 +253,9 @@ pub(in crate::sync) fn commit(
             &format.namespace,
             &properties,
         )?;
+        if let Some(FieldValue::Text(accepted)) = entry.fields.get(&target.field) {
+            validate(accepted)?;
+        }
     }
     stored.save_checked(root, &path, view, MAX_SOURCE_BYTES, || {
         if !active() {

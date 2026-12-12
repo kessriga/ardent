@@ -453,6 +453,9 @@ struct ProviderErrors {
 }
 
 impl StoredInputs {
+    pub(crate) fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
     pub(crate) fn error(&self, views: Option<&[String]>, nodes: Range<usize>) -> Option<String> {
         if nodes.is_empty() {
             return None;

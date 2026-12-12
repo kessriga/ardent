@@ -114,6 +114,7 @@ fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
                 | ValueType::Property
                 | ValueType::Color
                 | ValueType::Range
+                | ValueType::Plugin(_)
                 | ValueType::TypeReference
         )
         || (kind == ValueType::String && has_fixed_options)
@@ -292,6 +293,24 @@ impl TagDefinitions {
                     .iter()
                     .map(|(owner, tag)| (owner.as_str(), &tag.properties)),
             )
+    }
+
+    /// Include unused declarations so sync can diagnose an unknown type before its first edit.
+    pub fn plugin_properties(&self) -> impl Iterator<Item = (String, String)> {
+        self.project_members()
+            .chain(
+                self.formats
+                    .iter()
+                    .map(|(owner, tag)| (owner.as_str(), &tag.properties)),
+            )
+            .flat_map(|(owner, members)| {
+                members.iter().filter_map(move |(name, member)| {
+                    let ValueType::Plugin(kind) = member.settings().0 else {
+                        return None;
+                    };
+                    Some((format!("{owner}.{name}"), kind.to_string()))
+                })
+            })
     }
 
     /// Qualified project fields whose typed contents keep embedded reference markers literal.

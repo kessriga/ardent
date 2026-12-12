@@ -5,7 +5,7 @@ use crate::sync::views::{Defaults, TagRows, ViewProperties};
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{self, PropertyDefinition};
+use ardent_core::tags::{self, PropertyDefinition, ValueType};
 use ardent_tui::Document;
 use std::sync::Arc;
 
@@ -298,10 +298,12 @@ pub(super) fn finish(
                 }
                 if supplied
                     && row.value.is_empty()
-                    && definitions
-                        .get(&definition_key)
-                        .and_then(PropertyDefinition::kind)
-                        == Some(tags::ValueType::String)
+                    && matches!(
+                        definitions
+                            .get(&definition_key)
+                            .and_then(PropertyDefinition::kind),
+                        Some(ValueType::String | ValueType::Plugin(_))
+                    )
                 {
                     empty_strings.insert(position);
                 }
@@ -483,7 +485,7 @@ tag-definitions:
                     0,
                     [(
                         "last".into(),
-                        tags::MemberDefinition::Type(tags::ValueType::String),
+                        tags::MemberDefinition::Type(ValueType::String),
                     )]
                     .into_iter()
                     .collect(),

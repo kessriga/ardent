@@ -12,10 +12,10 @@ For a byte-for-byte rebuild, use the same checkout, registry and toolchain paths
 so builds in different directories can produce different component bytes.
 
 Use a Python environment with `wasmtime==51.0.0` to package the components. The packager reads the Markdown, Rust and
-YAML format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. Each bundled guest’s
-`package.json` supplies its namespace and any additional declarations for the generated `plugin.yaml`. The packager
-stages all four packages before updating `plugins/`. The Rust package includes the parser-limit documentation from
-`guests/rust/README.md`.
+YAML format plugins’ `describe` exports and the `markdown-task` stored view plugin’s `info` export. It also checks the
+datetime value plugin’s `describe` export. Each bundled guest’s `package.json` supplies its namespace and any additional
+declarations for the generated `plugin.yaml`. The packager stages all five packages before updating `plugins/`. The Rust
+package includes the parser-limit documentation from `guests/rust/README.md`.
 
 A format package can list local type names under `list-items` in its `package.json`. For example, the Markdown guest
 declares `"list-items": ["item", "checkbox"]`. The host attaches `#utils.li` to those structural types and counts them
@@ -140,6 +140,25 @@ before saving it in an anchored entry.
 The host calls `validate` with the field key and the draft text. Return the accepted text or a reason for rejecting it.
 Keep the existing `check` suitable for reading old entries. For example, a reader can open a deadline stored as `Friday`
 and replace it with a calendar date such as `2028-02-29`.
+
+## Value plugins
+
+A `kind: value` package exports `ardent:value/provider@0.1.0` from [value.wit](../wit/value/value.wit). Declare
+dependencies by installed name and kind in `package.json`. For example, `markdown-task` uses
+`"dependencies": {"markdown": "format", "datetime": "value"}`. It owns the view entry and delegates date validation to
+the provider of `datetime.DateTime`.
+
+Return the manifest name and version from `describe`. Each type has a local name, an entry hint, ordered fields with
+required flags and unique operation names. The qualified name, including the package name and dot, fits in 60 bytes.
+Each operation takes and returns one value of its declaring type. Use distinct CEL function names across providers.
+
+Parse a canonical string into the same text and one optional string per field in declaration order. Supply every
+required field. Return an error for invalid input. The host checks both the draft and the text the view will store. For
+example, `datetime` uses Jiff to validate Gregorian dates and step across month and year boundaries. It parses
+`2028-02-29` into a date with no time. Both `nextDate` and `previousDate` preserve any supplied time.
+
+The host instantiates the component with memory and fuel limits and no filesystem imports. It checks operation results
+by parsing their text again. CEL calls also consume the formula's fuel budget.
 
 ## Selecting the scanner world
 

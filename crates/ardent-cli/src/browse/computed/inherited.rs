@@ -66,6 +66,7 @@ impl Plan {
         let mut inputs = source.for_outline(&document.outline);
         if fuel.formulas > 0 {
             inputs.projected = Some(Projected {
+                tags: &document.tag_definitions,
                 definitions: &document.property_definitions,
                 list_positions: &self.positions,
                 rows: &document.properties,
@@ -256,6 +257,7 @@ impl Rules {
                 });
                 engine.as_ref().map_err(Clone::clone).and_then(|engine| {
                     engine
+                        .with_values(self.values.clone())
                         .compile_with_functions(text, &self.signatures)
                         .map_err(|e| e.to_string())
                 })

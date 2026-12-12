@@ -1,20 +1,16 @@
 //! Stored deadlines for Markdown checkbox items.
 
-use ardent_view_guest as guest;
-use guest::editable;
+use ardent_editable_view_guest as guest;
 
-use editable::exports::ardent::plugin::property_edits;
 use guest::ardent::plugin::types::{Field, PluginInfo, Value};
+use guest::exports::ardent::plugin::property_edits;
 use guest::exports::ardent::plugin::{inline_properties, stored};
 use inline_properties::Property;
-use jiff::civil::Date;
 
 pub struct MarkdownTask;
 
 #[cfg(target_arch = "wasm32")]
 guest::export!(MarkdownTask with_types_in guest);
-#[cfg(target_arch = "wasm32")]
-editable::export!(MarkdownTask with_types_in editable);
 
 impl stored::Guest for MarkdownTask {
     fn info() -> PluginInfo {
@@ -87,15 +83,7 @@ impl property_edits::Guest for MarkdownTask {
         if field_name != "deadline" {
             return Err("unknown editable field".into());
         }
-        if draft.len() == 10
-            && draft
-                .parse::<Date>()
-                .is_ok_and(|date| date.to_string() == draft)
-        {
-            Ok(draft)
-        } else {
-            Err("Enter a valid date in YYYY-MM-DD format.".into())
-        }
+        Ok(draft)
     }
 }
 
@@ -103,27 +91,10 @@ impl property_edits::Guest for MarkdownTask {
 mod tests {
     use super::*;
     use inline_properties::Guest as _;
-    use property_edits::Guest as _;
     use stored::Guest as _;
 
     #[test]
-    fn validates_calendar_dates_only_when_editing() -> Result<(), String> {
-        for date in ["2028-02-29", "2000-02-29", "2026-12-04"] {
-            assert_eq!(
-                MarkdownTask::validate("deadline".into(), date.into())?,
-                date
-            );
-        }
-        for invalid in [
-            "1900-02-29",
-            "2026-02-29",
-            "2026-04-31",
-            "2026-2-4",
-            "next Friday",
-            "",
-        ] {
-            assert!(MarkdownTask::validate("deadline".into(), invalid.into()).is_err());
-        }
+    fn legacy_text_is_available_for_correction() -> Result<(), String> {
         let existing = vec![field(Value::Text("next Friday".into()))];
         assert_eq!(
             MarkdownTask::summary(MarkdownTask::check(existing)?),

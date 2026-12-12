@@ -42,7 +42,7 @@ fn two_releases_refresh_the_same_user_under_one_lock() -> io::Result<()> {
     fs::create_dir(&installed)?;
     let user_lock = File::create(installed.join("plugins.lock"))?;
     for (release, id) in [(&first, "first"), (&second, "second")] {
-        for name in ["markdown", "markdown-task", "rust", "yaml"] {
+        for name in ["datetime", "markdown", "markdown-task", "rust", "yaml"] {
             fs::write(
                 release.path().join("plugins").join(name).join("release-id"),
                 id,
@@ -77,7 +77,7 @@ fn two_releases_refresh_the_same_user_under_one_lock() -> io::Result<()> {
     drop(publishing);
     success(first_child.wait_with_output()?);
     success(second_child.wait_with_output()?);
-    for name in ["markdown", "markdown-task", "rust", "yaml"] {
+    for name in ["datetime", "markdown", "markdown-task", "rust", "yaml"] {
         assert_eq!(
             fs::read_to_string(installed.join("plugins").join(name).join("release-id"))?,
             "second"
@@ -104,7 +104,17 @@ fn update_refreshes_a_view_package_and_preserves_stored_entries() -> io::Result<
     fs::write(&stored, entry)?;
     let package = root.join(".ardent/plugins/markdown-task");
     fs::write(package.join("view.wasm"), b"old component")?;
+    let old = snapshot(&package)?;
+    let dependency = release.path().join("plugins/datetime/value.wasm");
+    let bytes = fs::read(&dependency)?;
+    fs::write(&dependency, b"invalid")?;
+    let failed = cmd(&["update"])?;
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("datetime"));
+    assert_eq!(snapshot(&package)?, old);
+    fs::write(&dependency, bytes)?;
     assert!(success(cmd(&["update"])?).contains("markdown-task"));
+    assert!(root.join(".ardent/plugins/datetime/value.wasm").is_file());
     assert_eq!(
         snapshot(&package)?,
         snapshot(&release.path().join("plugins/markdown-task"))?
@@ -345,5 +355,93 @@ fn a_new_project_package_inherits_sharing_with_a_private_umask() -> io::Result<(
             "{relative}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn sync_recovers_user_dependencies_before_tracking_files() -> io::Result<()> {
+    let release = stage_release()?;
+    let project = temp_dir()?;
+    let home = temp_dir()?;
+    let root = project.path();
+    create_project(root, &[])?;
+    let cmd = |args: &[&str]| run(release.executable(), root, home.path(), args);
+    for name in ["markdown", "datetime", "markdown-task"] {
+        success(cmd(&["plugin", "install", name])?);
+    }
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nviews: {markdown-task: {}}\n",
+    )?;
+    fs::write(root.join("notes.md"), "- [ ] Restore\n")?;
+    let plugins = home.path().join("ardent/plugins");
+    success(cmd(&["sync"])?);
+    let structure = root.join(".ardent/cache/files/notes.md/structure.yaml");
+    let before = fs::read(&structure)?;
+    for name in ["markdown-task", "datetime", "markdown"] {
+        let marker = plugins.join(format!(".ardent-update-{name}/ardent-plugin-update-v1"));
+        fs::create_dir_all(&marker)?;
+        fs::rename(plugins.join(name), marker.join("previous"))?;
+        success(cmd(&["sync"])?);
+        assert!(plugins.join(name).join("plugin.yaml").is_file());
+        assert_eq!(fs::read(&structure)?, before);
+    }
+    Ok(())
+}
+
+#[test]
+fn project_refresh_checks_the_entire_graph_before_replacing_a_view() -> io::Result<()> {
+    let release = stage_release()?;
+    let project = temp_dir()?;
+    let home = temp_dir()?;
+    let root = project.path();
+    create_project(root, &["markdown"])?;
+    let cmd = |args: &[&str]| run(release.executable(), root, home.path(), args);
+    let refresh = ["plugin", "install", "markdown-task", "--project"];
+    success(cmd(&refresh)?);
+    let plugins = root.join(".ardent/plugins");
+    let view = plugins.join("markdown-task");
+    let path = view.join("plugin.yaml");
+    let manifest = fs::read_to_string(&path)?;
+    fs::write(&path, manifest.replace("  \"datetime\": \"value\"\n", ""))?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nviews: {markdown-task: {}}\n",
+    )?;
+    let old = snapshot(&view)?;
+    success(cmd(&["plugin", "install", "datetime"])?);
+    let user_manifest = home.path().join("ardent/plugins/datetime/plugin.yaml");
+    let provider = fs::read_to_string(&user_manifest)?;
+    fs::write(
+        &user_manifest,
+        format!("{provider}\ndependencies: {{missing: value}}\n"),
+    )?;
+    for args in [&["update"][..], &refresh] {
+        let failed = cmd(args)?;
+        let error = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            !failed.status.success() && error.contains("markdown-task -> datetime -> missing"),
+            "{error}"
+        );
+        assert_eq!(snapshot(&view)?, old);
+    }
+    success(cmd(&["plugin", "remove", "datetime"])?);
+    success(cmd(&refresh)?);
+    assert!(plugins.join("datetime/value.wasm").is_file());
+    assert_eq!(fs::read_to_string(path)?, manifest);
+
+    let marker = plugins.join(".ardent-update-datetime/ardent-plugin-update-v1");
+    fs::create_dir_all(&marker)?;
+    fs::write(plugins.join("datetime/local"), "preserve")?;
+    fs::rename(plugins.join("datetime"), marker.join("previous"))?;
+    fs::write(view.join("old"), "refresh")?;
+    success(cmd(&refresh)?);
+    assert!(!marker.exists());
+    assert!(!view.join("old").exists());
+    assert_eq!(
+        fs::read_to_string(plugins.join("datetime/local"))?,
+        "preserve"
+    );
+    success(cmd(&["sync"])?);
     Ok(())
 }

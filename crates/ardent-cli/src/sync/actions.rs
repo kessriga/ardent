@@ -48,6 +48,7 @@ use super::{Project, Report, Run, source, source_insertion, views};
 use discovery::ReferenceSources;
 
 pub(crate) struct Selection {
+    root: PathBuf,
     language_target: Option<lsp::Target>,
     workspace: WorkspaceActions,
     action_revision: String,
@@ -553,6 +554,7 @@ impl Project {
         };
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         let mut selection = Selection {
+            root: self.root.clone(),
             language_target: None,
             workspace: self.workspace.clone(),
             action_revision: disk_revision.clone(),

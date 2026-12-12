@@ -1,4 +1,5 @@
 mod check_counter;
+mod datetime;
 mod tag_labels;
 mod yaml_example;
 
@@ -350,6 +351,7 @@ fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
         pending.path, pending.fingerprint
     );
 
+    install(&dir, "datetime", "value.wasm")?;
     install(&dir, "markdown-task", "view.wasm")?;
     let probe = dir.join("plugins/test-view");
     fs::create_dir(&probe)?;
@@ -363,6 +365,10 @@ fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
         probe.join("view.wasm"),
     )?;
     let packages = InstalledPackages::discover(&dir)?;
+    plugins
+        .computed
+        .values
+        .insert(packages.load_value("datetime")?.ok_or("missing datetime")?);
     plugins.views.push(
         packages
             .load_view("markdown-task")?
@@ -577,6 +583,8 @@ fn stored_fields_keep_an_empty_body_visible_without_a_display_row() -> TestResul
     let root = project.path();
     let dir = root.join(ARDENT_DIR);
     install(&dir, "rust", "format.wasm")?;
+    install(&dir, "markdown", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
     install(&dir, "markdown-task", "view.wasm")?;
     fs::write(
         dir.join("config.yaml"),

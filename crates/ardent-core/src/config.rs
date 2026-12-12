@@ -37,6 +37,8 @@ pub struct Config<Selector = String> {
     /// The enabled view plugins by name.
     #[serde(default)]
     pub views: BTreeMap<String, ViewConfig>,
+    #[serde(default)]
+    pub value_plugins: BTreeMap<String, ValuePluginConfig>,
     /// Personal preferences for each format package’s language server.
     #[serde(default, rename = "language-servers")]
     pub language_servers: BTreeMap<String, LanguageServerSettings>,
@@ -101,6 +103,10 @@ pub struct FormatConfig {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ViewConfig {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValuePluginConfig {}
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -237,6 +243,7 @@ impl ConfigScope {
             schema,
             formats,
             views,
+            value_plugins,
             refs,
             tag_definitions,
             exclude,
@@ -248,6 +255,7 @@ impl ConfigScope {
             schema,
             formats,
             views,
+            value_plugins,
             refs,
             tag_definitions,
             exclude,
@@ -274,7 +282,12 @@ impl<Selector: DeserializeOwned> Config<Selector> {
         if scope == ConfigScope::Project {
             config.language_servers.clear();
         }
-        for name in config.formats.keys().chain(config.views.keys()) {
+        for name in config
+            .formats
+            .keys()
+            .chain(config.views.keys())
+            .chain(config.value_plugins.keys())
+        {
             check_plugin_name(name)?;
         }
         config.tag_definitions.extensions = std::mem::take(&mut config.tag_extensions);
@@ -289,7 +302,13 @@ impl<Selector: DeserializeOwned> Config<Selector> {
                     }
                     namespaces
                 })
-                .chain(config.views.keys().flat_map(|name| namespace(name)));
+                .chain(
+                    config
+                        .views
+                        .keys()
+                        .chain(config.value_plugins.keys())
+                        .flat_map(|name| namespace(name)),
+                );
             config
                 .tag_definitions
                 .validate(namespaces)
@@ -452,6 +471,19 @@ exclude: []
         );
         assert_eq!(config.formats["rust"].prefixes, None);
         assert!(config.views.is_empty() && config.exclude == Some(vec![]));
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_value_plugins_survive_both_config_readers() -> Result<(), ConfigError> {
+        let text = "schema: 1\nvalue_plugins: {datetime: {}}";
+        let config = Config::from_yaml(text)?;
+        assert!(config.value_plugins.contains_key("datetime"));
+        assert_eq!(
+            ConfigScope::Project.browse_settings(text)?.value_plugins,
+            config.value_plugins
+        );
+        assert!(Config::from_yaml("schema: 1")?.value_plugins.is_empty());
         Ok(())
     }
 

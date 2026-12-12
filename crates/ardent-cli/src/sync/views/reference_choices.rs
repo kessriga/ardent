@@ -409,6 +409,13 @@ pub(in crate::sync) fn validate(
     definition: &PropertyDefinition,
     draft: &str,
 ) -> io::Result<()> {
+    if let Some(ValueType::Plugin(name)) = definition.kind() {
+        report
+            .values
+            .parse(&name, draft)
+            .map_err(io::Error::other)?;
+        return Ok(());
+    }
     let Some(kind) = definition
         .kind()
         .filter(|kind| kind.choice_kind() == ValueType::Reference)

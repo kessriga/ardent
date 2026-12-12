@@ -11,7 +11,7 @@ interface types {
   variant scalar { integer(s64), boolean(bool), text(string) }
   record signature { name: string, returns: scalar-type }
 
-  enum result-type { scalar, range }
+  variant result-type { scalar, range, plugin(string) }
 
   record fact-inputs {
     /// Whether the node's half-open source byte range is needed.
@@ -36,12 +36,13 @@ interface types {
 
 interface functions {
   use types.{scalar};
+  value-call: func(kind: string, operation: option<string>, text: string) -> result<tuple<string, list<tuple<string, string>>>, string>;
   invoke: func(name: string, node: u32) -> result<scalar, string>;
 }
 
 world computed {
   import functions;
   use types.{inputs, evaluation-error, signature, result-type};
-  export compile: func(expression: string, functions: list<signature>) -> result<inputs, string>;
+  export compile: func(expression: string, functions: list<signature>, operations: list<tuple<string, string>> ) -> result<inputs, string>;
   export evaluate: func(input: string, expected: result-type) -> result<string, evaluation-error>;
 }

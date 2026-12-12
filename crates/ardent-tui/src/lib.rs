@@ -110,6 +110,14 @@ impl FileList {
     }
 }
 
+/// Provider metadata and decoded fields for values visible in this document.
+#[derive(Default)]
+pub struct ValuePresentation {
+    pub hint: String,
+    pub fields: Vec<(String, bool)>,
+    pub values: BTreeMap<String, BTreeMap<String, String>>,
+}
+
 /// A snapshot for browsing one tracked source file.
 pub struct Document {
     /// Revision of the source and owning format used for action discovery and execution.
@@ -140,6 +148,7 @@ pub struct Document {
     pub tag_definitions: TagDefinitions,
     /// Metadata for the declarations used in this document.
     pub property_definitions: BTreeMap<String, PropertyDefinition>,
+    pub value_types: BTreeMap<String, ValuePresentation>,
     /// Supplies live targets when a reference picker opens or its document refreshes.
     pub reference_choices: ReferenceChoices,
     /// Loads tag names from every enabled package when an unrestricted tag picker opens.
@@ -183,6 +192,7 @@ impl Document {
             declarations: Default::default(),
             view_declarations: Default::default(),
             property_definitions: Default::default(),
+            value_types: Default::default(),
             source_unsets: Default::default(),
             orphaned_references: Default::default(),
             diagnostics: Vec::new(),
@@ -971,6 +981,7 @@ mod tests {
             expressions: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
+            value_types: Default::default(),
             reference_choices: Default::default(),
             tag_choices: None,
             property_catalog: None,

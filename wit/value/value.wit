@@ -1,0 +1,31 @@
+package ardent:value@0.1.0;
+
+interface provider {
+    record field {
+        name: string,
+        required: bool,
+    }
+    record declaration {
+        name: string,
+        hint: string,
+        fields: list<field>,
+        operations: list<string>,
+    }
+    record metadata {
+        name: string,
+        version: string,
+        types: list<declaration>,
+    }
+    record instance {
+        text: string,
+        fields: list<option<string>>,
+    }
+    describe: func() -> metadata;
+    parse: func(kind: string, text: string) -> result<instance, string>;
+    /// Each operation takes and returns the same declared type.
+    apply: func(kind: string, operation: string, input: instance) -> result<instance, string>;
+}
+
+world value-plugin {
+    export provider;
+}

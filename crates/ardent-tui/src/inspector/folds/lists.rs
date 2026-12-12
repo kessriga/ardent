@@ -16,7 +16,10 @@ pub(super) fn structured_kind(
         Contents::Scalar => doc.definition(declaration?)?.kind()?,
         _ => return None,
     };
-    (kind.item_type().is_some() || !kind.value_fields().is_empty()).then_some(kind)
+    (matches!(kind, ValueType::Plugin(name) if doc.value_types.contains_key(name.as_str()))
+        || kind.item_type().is_some()
+        || !kind.value_fields().is_empty())
+    .then_some(kind)
 }
 
 pub(super) fn ordinary_fields(

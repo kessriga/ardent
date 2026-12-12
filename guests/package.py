@@ -13,7 +13,9 @@ from wasmtime.component import Component, Linker
 
 
 def describe(engine, linker, component_bytes, kind):
-    if kind == "view":
+    if kind == "value":
+        interface_name, function_name = "ardent:value/provider@0.1.0", "describe"
+    elif kind == "view":
         interface_name, function_name = "ardent:plugin/stored@0.1.0", "info"
     else:
         interface_name, function_name = "ardent:format/scanner@0.1.0", "describe"
@@ -81,9 +83,12 @@ def stage_packages(build_directory, staging):
     for path in Path(__file__).resolve().parent.glob("*/package.json"):
         declarations = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=package_fields)
         kind = declarations.pop("kind")
-        if kind not in {"format", "view"}:
+        if kind not in {"format", "view", "value"}:
             raise ValueError(f"{path}: unknown package kind {kind!r}")
         allowed = {"namespace", "tags", "writable_fields"} if kind == "view" else {"namespace", "list-items", "tags", "language-server"}
+        if kind == "value":
+            allowed = set()
+        allowed.add("dependencies")
         if extra := declarations.keys() - allowed:
             raise ValueError(f"{path}: unknown package fields: {', '.join(sorted(extra))}")
         packages.append((kind, path, declarations))

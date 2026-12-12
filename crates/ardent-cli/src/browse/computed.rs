@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use ardent_format::{CelEngine, Formula, FunctionSignature};
+use ardent_format::{CelEngine, Formula, FunctionSignature, ValuePlugins};
 
 mod inherited;
 mod inputs;
@@ -14,6 +14,7 @@ const DOCUMENT_FUEL: u64 = 240_000_000;
 
 #[derive(Default)]
 pub(super) struct Rules {
+    pub(super) values: ValuePlugins,
     programs: BTreeMap<String, Result<Formula, String>>,
     signatures: Vec<FunctionSignature>,
     engine: Option<Result<CelEngine, String>>,
@@ -21,6 +22,13 @@ pub(super) struct Rules {
 }
 
 impl Rules {
+    pub(super) fn set_values(&mut self, values: ValuePlugins) {
+        if self.values.types().next().is_some() || values.types().next().is_some() {
+            self.programs.clear();
+        }
+        self.values = values;
+    }
+
     pub(super) fn set_cache_dir(&mut self, cache_dir: Option<&Path>) {
         if self.cache_dir.as_deref() != cache_dir {
             self.engine = None;

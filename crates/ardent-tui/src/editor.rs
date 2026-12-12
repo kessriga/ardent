@@ -172,6 +172,7 @@ fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> Valu
 }
 
 pub(super) struct Draft {
+    pub(super) hint: Option<String>,
     pub text: String,
     pub caret: usize,
     mode: Mode,
@@ -204,6 +205,7 @@ impl Draft {
             body,
             caret,
             mode,
+            hint: None,
             target: target.clone(),
             editor: match target.kind {
                 EditKind::Source { editor, .. } => editor,
@@ -666,6 +668,16 @@ impl Page {
     fn property_draft(&self, target: &EditTarget, preset: PropertyEditor) -> io::Result<Draft> {
         let body = self.source_body_for_draft(target);
         let mut draft = Draft::new(target, preset, body);
+        if let Some((key, kind)) = self.choice_declaration(target)
+            && let Some(ValueType::Plugin(name)) =
+                kind.or_else(|| self.document.definition(&key)?.kind())
+        {
+            draft.hint = self
+                .document
+                .value_types
+                .get(name.as_str())
+                .map(|ty| ty.hint.clone());
+        }
         if let EditKind::FixedChoices { member, .. } = &target.kind {
             let uses = self.document.property_uses.load(target)?;
             let def = member.property_definition();

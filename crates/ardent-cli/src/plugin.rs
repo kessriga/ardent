@@ -12,6 +12,8 @@ use crate::release::{self, RELEASE, ReleasePlugin};
 use crate::staging::Stage;
 use crate::{project_root, sync, update, xdg};
 
+pub(crate) mod dependencies;
+
 type Result<T> = std::result::Result<T, String>;
 const USER_LOCK: &str = "plugins.lock";
 
@@ -93,6 +95,40 @@ pub(crate) fn available_for_init(project: Option<&Path>) -> Result<BTreeMap<Stri
     }
 }
 
+/// Keep the user installation stable through publication under the project lock.
+pub(crate) fn verify_for_init(
+    root: &Path,
+    expected: &BTreeMap<String, Package>,
+    selection: &dependencies::Resolution,
+) -> Result<(Vec<String>, Option<File>)> {
+    let user = xdg::config_dir();
+    let inspect = || {
+        let user_packages = match &user {
+            Some(dir) => inventory(dir, &BTreeMap::new())?,
+            None => BTreeMap::new(),
+        };
+        if &inventory(root, &user_packages)? != expected {
+            return Err("installed plugins changed during selection; run init again".into());
+        }
+        let mut errors = Vec::new();
+        let packages =
+            InstalledPackages::for_sync(root, user.as_deref(), None).map_err(|e| e.to_string())?;
+        for name in selection.required_by.keys() {
+            let package = expected
+                .get(name)
+                .ok_or_else(|| format!("missing dependency {name}"))?;
+            if let Err(error) = packages.verify_dependency(name, package.kind) {
+                errors.push(format!("{}: {error}", selection.chain(name)));
+            }
+        }
+        Ok(errors)
+    };
+    match &user {
+        Some(dir) => update::read_guarded(&dir.join(USER_LOCK), inspect),
+        None => Ok((inspect()?, None)),
+    }
+}
+
 fn scoped_inventory(root: &Path, scope: Scope) -> Result<BTreeMap<String, Package>> {
     update::read_locked(&lock_path(root, scope), || {
         inventory(root, &BTreeMap::new())
@@ -154,6 +190,23 @@ fn recover(root: &Path, plugin: &ReleasePlugin) -> Result<()> {
     let result = update::recover_one(root, plugin, &mut warnings);
     report_warnings(warnings);
     result
+}
+
+/// Recover the effective user copy before inspecting its manifest or component.
+pub(crate) fn read_selected<T>(
+    packages: &InstalledPackages<'_>,
+    user: Option<&Path>,
+    name: &str,
+    read: impl Fn() -> Result<T>,
+) -> Result<T> {
+    if let Some(user) = user
+        && packages
+            .allows_user_package(name)
+            .map_err(|e| e.to_string())?
+    {
+        return read_user(user, name, read);
+    }
+    read()
 }
 
 /// Readers of an older installation retry under the lock if its first writer arrived during discovery.

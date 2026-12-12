@@ -4,15 +4,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::plugin::Scope;
+use crate::plugin::{self, Package, Scope, dependencies::Resolution};
 use crate::staging::Stage;
 use ardent_core::layout::{self, ARDENT_DIR, LOCK_FILE};
-use ardent_format::{InstalledPackages, patterns};
+use ardent_format::{InstalledPackages, PackageKind, patterns};
 
 use crate::release::{self, RELEASE, ReleasePlugin};
-use crate::sync;
+use crate::{sync, xdg};
 
 mod transaction;
+pub(crate) use transaction::previous;
 
 #[cfg(unix)]
 mod unix;
@@ -116,6 +117,14 @@ fn validate_project(root: &Path, ardent: &Path) -> Result<()> {
 
 /// Compare under a shared lock when the project already has one. A fresh project needs no cache.
 pub(crate) fn read_locked<T>(path: &Path, inspect: impl Fn() -> Result<T>) -> Result<T> {
+    read_guarded(path, inspect).map(|(value, _)| value)
+}
+
+/// Keep an existing shared lock alive when publication depends on the inspected snapshot.
+pub(crate) fn read_guarded<T>(
+    path: &Path,
+    inspect: impl Fn() -> Result<T>,
+) -> Result<(T, Option<fs::File>)> {
     let existing = || match fs::File::open(path) {
         Ok(file) => Ok(Some(file)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -127,14 +136,14 @@ pub(crate) fn read_locked<T>(path: &Path, inspect: impl Fn() -> Result<T>) -> Re
             let initial = inspect();
             // A writer may have created the lock during the first comparison.
             let Some(file) = existing()? else {
-                return initial;
+                return initial.map(|value| (value, None));
             };
             file
         }
     };
     lock.lock_shared()
         .map_err(|e| path_error((path.to_owned(), e)))?;
-    inspect()
+    inspect().map(|value| (value, Some(lock)))
 }
 
 pub(super) fn available(root: &Path) -> Result<Report> {
@@ -197,7 +206,7 @@ fn apply(
             plugin,
             &ardent,
             release,
-            "cache/tmp",
+            Scope::Project,
             &publish,
             &mut report.warnings,
         ) {
@@ -208,17 +217,84 @@ fn apply(
     Ok(report)
 }
 
+fn supply_dependencies(
+    plugin: &ReleasePlugin,
+    stage: &Path,
+    root: &Path,
+    release: &Path,
+    warnings: &mut Vec<String>,
+) -> Result<()> {
+    let candidate = InstalledPackages::discover(stage)
+        .and_then(|packages| packages.selected_package(plugin.name))
+        .map_err(|e| e.to_string())?
+        .ok_or("missing staged package")?;
+    if candidate.dependencies.is_empty() {
+        return Ok(());
+    }
+    let source = release.parent().ok_or("missing release directory")?;
+    let bundled = InstalledPackages::for_sync(source, None, None).map_err(|e| e.to_string())?;
+    let user = xdg::config_dir();
+    let mut missing = Vec::new();
+    let graph = Resolution::resolve([plugin.name], |name| {
+        if name == plugin.name {
+            return Ok(Some(candidate.clone()));
+        }
+        let dependency = RELEASE.iter().find(|p| p.name == name);
+        if let Some(dependency) = dependency {
+            recover_one(root, dependency, warnings)?;
+        }
+        let installed =
+            InstalledPackages::for_sync(root, user.as_deref(), None).map_err(|e| e.to_string())?;
+        let existing = plugin::read_selected(&installed, user.as_deref(), name, || {
+            verified_package(&installed, name)
+        })?;
+        if existing.is_some() {
+            return Ok(existing);
+        }
+        let Some(dependency) = dependency else {
+            return Ok(None);
+        };
+        missing.push(dependency);
+        verified_package(&bundled, name)
+    });
+    if !graph.errors.is_empty() {
+        return Err(graph.errors.join("\n"));
+    }
+    for dependency in missing.into_iter().rev() {
+        install(dependency, root, release, Scope::Project, warnings)
+            .map_err(|e| format!("{}: {e}", graph.chain(dependency.name)))?;
+    }
+    Ok(())
+}
+
+fn verified_package(packages: &InstalledPackages<'_>, name: &str) -> Result<Option<Package>> {
+    let package = packages.selected_package(name).map_err(|e| e.to_string())?;
+    if let Some(package) = &package {
+        packages
+            .verify_dependency(name, package.kind)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(package)
+}
+
 fn replace(
     plugin: &ReleasePlugin,
     root: &Path,
     release: &Path,
-    stage_dir: &str,
+    scope: Scope,
     publish: &impl Fn(&Path, &Path, &mut Vec<String>) -> io::Result<()>,
     warnings: &mut Vec<String>,
 ) -> Result<()> {
+    let stage_dir = match scope {
+        Scope::Project => "cache/tmp",
+        Scope::User => "plugins",
+    };
     let tmp = layout::create_dir(root, stage_dir).map_err(|e| e.to_string())?;
     let stage = Stage::new(&tmp).map_err(|e| e.to_string())?;
     let result = stage_candidate(plugin, root, release, stage.path()).and_then(|candidate| {
+        if scope == Scope::Project {
+            supply_dependencies(plugin, stage.path(), root, release, warnings)?;
+        }
         let installed = root.join("plugins").join(plugin.name);
         prepare_access(&candidate, &installed)?;
         publish(&candidate, &installed, warnings).map_err(|e| e.to_string())
@@ -247,7 +323,7 @@ pub(crate) fn install(
         .map_err(|e| e.to_string())?
     {
         if plugin.differs(release, root).map_err(path_error)? {
-            replace(plugin, root, release, "plugins", &publish, warnings)?;
+            replace(plugin, root, release, scope, &publish, warnings)?;
         }
         return Ok(());
     }
@@ -345,13 +421,19 @@ fn stage_candidate(
     plugin.install(release, root, stage).map_err(path_error)?;
     let packages = InstalledPackages::for_sync(stage, None, None).map_err(|e| e.to_string())?;
     match plugin.kind {
-        release::Kind::View => {
+        PackageKind::Value => {
+            packages
+                .load_value(plugin.name)
+                .map_err(|e| e.to_string())?
+                .ok_or("missing staged value plugin")?;
+        }
+        PackageKind::View => {
             packages
                 .load_view(plugin.name)
                 .map_err(|e| e.to_string())?
                 .ok_or("missing staged view")?;
         }
-        release::Kind::Format => {
+        PackageKind::Format => {
             let format = packages
                 .load_format(plugin.name)
                 .map_err(|e| e.to_string())?

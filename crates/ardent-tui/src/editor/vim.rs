@@ -91,7 +91,7 @@ impl Draft {
             }
             return;
         }
-        if operator.is_none() && self.multiline_name().is_some() && self.multiline_motion(key) {
+        if operator.is_none() && self.cursor_motion(key) {
             return;
         }
         let KeyCode::Char(command) = key else { return };
@@ -136,13 +136,17 @@ impl Draft {
         }
     }
 
-    fn multiline_motion(&mut self, key: KeyCode) -> bool {
+    fn cursor_motion(&mut self, key: KeyCode) -> bool {
         let line = self.line_at(self.caret);
         match key {
             KeyCode::Char('h') | KeyCode::Left => self.caret = self.previous().max(line.start),
             KeyCode::Char('l') | KeyCode::Right => self.caret = self.next().min(line.end),
-            KeyCode::Char('j') | KeyCode::Down => self.move_on_lines(KeyCode::Down),
-            KeyCode::Char('k') | KeyCode::Up => self.move_on_lines(KeyCode::Up),
+            KeyCode::Char('j') | KeyCode::Down if self.multiline_name().is_some() => {
+                self.move_on_lines(KeyCode::Down)
+            }
+            KeyCode::Char('k') | KeyCode::Up if self.multiline_name().is_some() => {
+                self.move_on_lines(KeyCode::Up)
+            }
             _ => return false,
         }
         let line = self.line_at(self.caret);

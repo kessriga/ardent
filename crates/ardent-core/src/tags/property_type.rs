@@ -133,7 +133,9 @@ impl PropertyType {
 
     pub fn as_str(&self) -> &str {
         match self {
-            Self::Typed(kind) => kind.kind().type_name(),
+            Self::Typed(DeclaredType::Plain(kind)) => kind.type_name(),
+            Self::Typed(DeclaredType::Reference { .. }) => ValueType::Reference.type_name(),
+            Self::Typed(DeclaredType::ReferenceList { .. }) => ValueType::ReferenceList.type_name(),
             Self::Named(name) => name,
         }
     }

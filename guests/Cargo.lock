@@ -79,6 +79,7 @@ dependencies = [
 name = "ardent-core"
 version = "0.0.0"
 dependencies = [
+ "arrayvec",
  "blake3",
  "fastrand",
  "indexmap",
@@ -88,6 +89,21 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "ardent-datetime-component"
+version = "0.1.0"
+dependencies = [
+ "ardent-value-bindings",
+ "jiff",
+]
+
+[[package]]
+name = "ardent-editable-view-guest"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen",
 ]
 
 [[package]]
@@ -115,8 +131,7 @@ dependencies = [
 name = "ardent-markdown-task-component"
 version = "0.1.0"
 dependencies = [
- "ardent-view-guest",
- "jiff",
+ "ardent-editable-view-guest",
 ]
 
 [[package]]
@@ -129,6 +144,13 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-rust",
  "unicode-normalization",
+]
+
+[[package]]
+name = "ardent-value-bindings"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen",
 ]
 
 [[package]]

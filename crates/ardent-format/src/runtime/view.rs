@@ -290,10 +290,8 @@ mod tests {
             Some("deadline"),
         );
         assert_eq!(view.validate_edit("deadline", "2028-02-29")?, "2028-02-29");
-        assert!(matches!(
-            view.validate_edit("deadline", "2026-02-29"),
-            Err(RuntimeError::ViewFields(_))
-        ));
+        let legacy = Fields::from([("deadline".into(), FieldValue::Text("next Friday".into()))]);
+        assert_eq!(view.check(&legacy)?, legacy);
         assert!(view.validate_edit("tags", "2028-02-29").is_err());
         assert_eq!(
             rows,

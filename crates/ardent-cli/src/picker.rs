@@ -1,8 +1,19 @@
+use std::cell::OnceCell;
 use std::io::{self, IsTerminal};
 
 use console::{Key, Term};
 
-use crate::plugin::Scope;
+use crate::plugin::{Package, Scope, dependencies::Resolution};
+use std::collections::BTreeMap;
+
+pub(crate) fn dependencies(rows: &[Row], installed: &BTreeMap<String, Package>) -> Resolution {
+    Resolution::resolve(
+        rows.iter()
+            .filter(|row| row.checked && !row.missing)
+            .map(|row| row.name.as_str()),
+        |name| Ok(installed.get(name).cloned()),
+    )
+}
 
 #[cfg(unix)]
 mod unix_keys;
@@ -14,8 +25,8 @@ pub(crate) struct Row {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Mode {
-    Enable,
+pub(crate) enum Mode<'a> {
+    Enable(&'a BTreeMap<String, Package>),
     Packages,
 }
 
@@ -24,7 +35,8 @@ enum Menu<'a> {
     Checklist {
         rows: &'a mut [Row],
         installed: Vec<bool>,
-        mode: Mode,
+        mode: Mode<'a>,
+        requirements: OnceCell<Resolution>,
     },
 }
 
@@ -50,8 +62,21 @@ impl Menu<'_> {
                 rows,
                 installed,
                 mode,
+                requirements,
             } => {
                 let row = &rows[index];
+                if !row.missing
+                    && let Mode::Enable(packages) = mode
+                    && let Some(parents) = requirements
+                        .get_or_init(|| dependencies(rows, packages))
+                        .required_by
+                        .get(&row.name)
+                {
+                    let explicit = if row.checked { "selected, " } else { "" };
+                    let names = parents.iter().cloned().collect::<Vec<_>>().join(", ");
+                    let label = format!("[x] {} ({explicit}required by {names})", row.name);
+                    return label.chars().take(width.saturating_sub(3)).collect();
+                }
                 let mark = if row.checked { "[x]" } else { "[ ]" };
                 let suffix = if row.missing {
                     " missing"
@@ -73,16 +98,23 @@ impl Menu<'_> {
     }
 
     fn toggle(&mut self, index: usize) {
-        if let Self::Checklist { rows, .. } = self
+        if let Self::Checklist {
+            rows, requirements, ..
+        } = self
             && let Some(row) = rows.get_mut(index)
             && !row.missing
         {
+            requirements.take();
             row.checked = !row.checked;
         }
     }
 
     fn toggle_all(&mut self) {
-        if let Self::Checklist { rows, .. } = self {
+        if let Self::Checklist {
+            rows, requirements, ..
+        } = self
+        {
+            requirements.take();
             let check = rows.iter().any(|row| !row.missing && !row.checked);
             for row in rows.iter_mut().filter(|row| !row.missing) {
                 row.checked = check;
@@ -110,11 +142,12 @@ pub(crate) fn scope() -> Result<Scope, String> {
     })
 }
 
-pub(crate) fn checklist(title: &str, rows: &mut [Row], mode: Mode) -> Result<(), String> {
+pub(crate) fn checklist(title: &str, rows: &mut [Row], mode: Mode<'_>) -> Result<(), String> {
     let installed = rows.iter().map(|row| row.checked).collect();
     choose(
         title,
         Menu::Checklist {
+            requirements: OnceCell::new(),
             rows,
             installed,
             mode,
@@ -264,6 +297,7 @@ mod tests {
             missing: false,
         }];
         let menu = Menu::Checklist {
+            requirements: OnceCell::new(),
             rows: &mut rows,
             installed: vec![true],
             mode: Mode::Packages,
@@ -282,6 +316,7 @@ mod tests {
             missing: false,
         }];
         let menu = Menu::Checklist {
+            requirements: OnceCell::new(),
             rows: &mut rows,
             installed: vec![true],
             mode: Mode::Packages,

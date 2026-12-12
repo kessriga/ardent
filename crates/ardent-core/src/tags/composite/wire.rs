@@ -9,6 +9,8 @@ use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{Integer, IntegerBounds, ValueType};
+use crate::config;
+use arrayvec::ArrayString;
 
 const PLAIN_TYPES: &[(&str, ValueType)] = &[
     ("action", ValueType::Action),
@@ -40,6 +42,19 @@ const PLAIN_TYPES: &[(&str, ValueType)] = &[
 ];
 
 impl ValueType {
+    fn plugin(name: &str) -> Option<Self> {
+        let (package, local) = name.split_once('.')?;
+        config::check_plugin_name(package).ok()?;
+        if !local.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !local
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return None;
+        }
+        ArrayString::from(name).ok().map(Self::Plugin)
+    }
+
     /// Resolve a type selector to a value type accepted by stored member declarations.
     pub fn from_member_type_name(name: &str) -> Option<Self> {
         if name.eq_ignore_ascii_case("TypeReference") {
@@ -49,6 +64,7 @@ impl ValueType {
             .iter()
             .map(|(_, kind)| *kind)
             .find(|kind| kind.type_name().eq_ignore_ascii_case(name))
+            .or_else(|| Self::plugin(name))
     }
 }
 
@@ -114,6 +130,7 @@ impl<'de> Deserialize<'de> for IntegerBounds {
 impl Serialize for ValueType {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let wire = match *self {
+            Self::Plugin(ref name) => return serializer.serialize_str(name),
             Self::BoundedInteger(integer) if integer != IntegerBounds::default() => {
                 TypeWire::Integer(IntegerType { integer })
             }
@@ -150,6 +167,7 @@ impl<'de> Deserialize<'de> for ValueType {
                     .iter()
                     .find(|(spelling, _)| *spelling == name)
                     .map(|&(_, kind)| kind)
+                    .or_else(|| Self::plugin(&name))
                     .ok_or_else(|| D::Error::custom(format!("unknown property type {name:?}")));
             }
             TypeWire::Integer(ty) => (Self::BoundedInteger(ty.integer), ty.integer),
@@ -168,6 +186,22 @@ impl<'de> Deserialize<'de> for ValueType {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn qualified_types_preserve_case_and_identity() -> Result<(), serde_json::Error> {
+        for name in ["string", "boolean", "datetime.DateTime"] {
+            let kind: super::ValueType = serde_json::from_value(json!(name))?;
+            assert_eq!(serde_json::to_value(kind)?, name);
+            assert_eq!(
+                super::ValueType::from_member_type_name(kind.type_name()),
+                Some(kind)
+            );
+        }
+        for name in ["datetime.", ".DateTime", "datetime.a.b"] {
+            assert!(serde_json::from_value::<super::ValueType>(json!(name)).is_err());
+        }
+        Ok(())
+    }
 
     use super::*;
     use crate::tags::CompositeTypeSettings;

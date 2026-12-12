@@ -2,14 +2,14 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::config::Config;
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::tags::{PropertyChoice, TagDefinitions, ValueType};
-use ardent_format::{FormatPlugin, InstalledPackages};
+use ardent_format::{FormatPlugin, InstalledPackages, ValuePlugins};
 
 use crate::sync::views::reference_choices::{self, CreationChoices};
 use crate::sync::{self, Project, Report, settings, source, tag_definitions};
@@ -92,6 +92,43 @@ impl ReferenceSources {
             )),
         }
     }
+}
+
+pub(in crate::sync) fn validate_value(
+    root: &Path,
+    field: &DraftProperty,
+    text: &str,
+) -> io::Result<()> {
+    let ValueType::Plugin(kind) = field.value_type else {
+        return Ok(());
+    };
+    let dir = root.join(ARDENT_DIR);
+    let user = xdg::config_dir();
+    let config = settings::load(root, user.as_deref(), settings::Read::Browse)
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    let (name, _) = kind
+        .split_once('.')
+        .filter(|(name, _)| config.value_plugins.contains_key(*name))
+        .ok_or_else(|| io::Error::other(format!("No enabled provider for {kind}")))?;
+    if update::pending(&dir, name).map_err(io::Error::other)? {
+        return Err(io::Error::other(format!(
+            "{name} has a pending update; run sync first"
+        )));
+    }
+    let cache = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
+    let packages = InstalledPackages::for_sync(&dir, user.as_deref(), cache.as_deref())
+        .map_err(io::Error::other)?;
+    let provider = sync::read_package(root, user.as_deref(), name, &mut HashSet::new(), || {
+        packages.load_value(name)
+    })
+    .map_err(io::Error::other)?
+    .ok_or_else(|| io::Error::other(format!("Missing value plugin {name}")))?;
+    let mut values = ValuePlugins::default();
+    values.insert(provider);
+    values
+        .parse(&kind, text)
+        .map_err(|e| io::Error::other(format!("{}: {e}", field.declaration)))?;
+    Ok(())
 }
 
 struct CatalogInputs {

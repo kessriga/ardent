@@ -1,0 +1,286 @@
+use super::*;
+
+#[test]
+fn typed_deadline_formulas_follow_the_installed_view() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    install(&dir, "markdown-task", "view.wasm")?;
+    let source = include_bytes!("../../../../../examples/notes.md");
+    let stored = include_str!("../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+    fs::write(root.join(FILE), source)?;
+    let config = r#"schema: 1
+views: {markdown-task: {}}
+tag-definitions:
+  schedule:
+    tags: [markdown.task]
+    properties:
+      short: string
+      tomorrow: string
+      present: boolean
+      original: {value-type: datetime.DateTime}
+      count: integer
+    computed:
+      schedule.short: {formula: 'nextDate(node.properties.deadline).date'}
+      schedule.present: {formula: '"markdown.task.deadline" in node.properties'}
+      schedule.tomorrow: {formula: 'nextDate(node.properties["markdown.task.deadline"]).date'}
+      schedule.original: {formula: 'previousDate(nextDate(node.properties["markdown.task.deadline"]))'}
+      schedule.count: {formula: 'node.views["markdown-task"].filter(e, has(e.deadline)).size()'}
+"#;
+    fs::write(dir.join("config.yaml"), config)?;
+    let view = "views/notes.md/markdown-task.yaml";
+    let open = || synced(root, FILE);
+    let assignment = "schema: 1\nentries:\n  - anchor: {path: 'notes.md#list.1/item.2', fingerprint: '9b9ce72d777f1219', status: confirmed}\n    fields: {tags: [schedule]}\n";
+    layout::write_atomic(&dir, "views/notes.md/@tags.yaml", assignment.as_bytes())?;
+    let unset = open()?;
+    assert!(
+        unset
+            .properties
+            .values()
+            .flatten()
+            .any(|row| row.name == "present" && row.value == "false"),
+        "{:?}",
+        unset.diagnostics
+    );
+    let (_, entry) = stored.split_once("entries:\n").ok_or("example entry")?;
+    let duplicate = format!("{stored}{}", entry.replace("4k2m9qx7tb", "m3tz8e5kdp"));
+    layout::write_atomic(&dir, view, duplicate.as_bytes())?;
+    let ambiguous = open()?;
+    assert!(
+        ["schedule.short", "schedule.tomorrow"]
+            .iter()
+            .all(|field| ambiguous
+                .diagnostics
+                .iter()
+                .any(|e| e.contains(field) && e.contains("markdown.task.deadline: ambiguous"))),
+        "{:?}",
+        ambiguous.diagnostics
+    );
+    assert!(
+        ambiguous
+            .properties
+            .values()
+            .flatten()
+            .any(|p| p.name == "count" && p.value == "2")
+    );
+    for (date, next) in [
+        ("2026-12-01", "2026-12-02"),
+        ("2028-02-28", "2028-02-29"),
+        ("2028-02-29", "2028-03-01"),
+        ("", ""),
+        ("next Friday", ""),
+    ] {
+        let bytes = stored.replace("2026-12-01", date);
+        layout::write_atomic(&dir, view, bytes.as_bytes())?;
+        let document = open()?;
+        let rows = document
+            .properties
+            .values()
+            .flatten()
+            .map(|p| (p.name.as_str(), p.value.as_str()))
+            .collect::<Vec<_>>();
+        let has = |name, value| rows.contains(&(name, value));
+        assert!(has("count", "1"), "{rows:?} {:?}", document.diagnostics);
+        if next.is_empty() {
+            assert!(
+                document
+                    .diagnostics
+                    .iter()
+                    .any(|e| e.contains("markdown.task.deadline") && e.contains("invalid stored")),
+                "{:?}",
+                document.diagnostics
+            );
+            assert!(!has("original", date));
+        } else {
+            assert!(
+                document.diagnostics.is_empty(),
+                "{:?}",
+                document.diagnostics
+            );
+            assert!(
+                has("short", next) && has("tomorrow", next) && has("original", date),
+                "{rows:?}"
+            );
+            let fields = &document.value_types["datetime.DateTime"].values[date];
+            assert_eq!(fields["date"], date);
+            assert!(!fields.contains_key("time"));
+        }
+        assert_eq!(fs::read(dir.join(view))?, bytes.as_bytes());
+        assert_eq!(fs::read(root.join(FILE))?, source);
+        assert_eq!(fs::read_to_string(dir.join("config.yaml"))?, config);
+    }
+    fs::rename(
+        dir.join("plugins/datetime/value.wasm"),
+        dir.join("saved.wasm"),
+    )?;
+    let missing = open()?;
+    assert!(
+        !missing
+            .edits
+            .values()
+            .any(|target| target.field == "deadline")
+    );
+    assert!(
+        missing
+            .properties
+            .values()
+            .flatten()
+            .any(|p| p.value == "next Friday")
+    );
+    fs::rename(
+        dir.join("saved.wasm"),
+        dir.join("plugins/datetime/value.wasm"),
+    )?;
+    assert!(
+        open()?
+            .edits
+            .values()
+            .any(|target| target.field == "deadline")
+    );
+    Ok(())
+}
+
+fn synced(root: &Path, path: &str) -> TestResult<Document> {
+    use crate::sync::{self, Project, Run};
+    let project = Project::new(root);
+    let report = sync::run_at(&project, Run::Browse { verify: None }).map_err(|e| e.to_string())?;
+    let mut plugins = DocumentPlugins::new(report.browse_formats);
+    plugins.views = report.views;
+    plugins.computed.values = report.values;
+    plugins.tag_definitions = report.tag_definitions;
+    Ok(load(root, path, &mut plugins, |_| {})?)
+}
+
+#[test]
+fn project_date_and_boolean_reopen_on_the_same_rust_node() -> TestResult {
+    use crate::sync::{Project, views::save_edit};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    fs::write(root.join("lib.rs"), "fn observe() {}\n")?;
+    let config = "schema: 1
+formats: {rust: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  issue:
+    properties:
+      due: {value-type: datetime.DateTime, show-when-empty: true}
+      closed: {value-type: boolean, show-when-empty: true}
+tag-extensions:
+  rust.fn: {tags: [issue]}
+";
+    fs::write(dir.join("config.yaml"), config)?;
+    let project = Project::new(root);
+    let open = || synced(root, "lib.rs");
+    let original = open()?;
+    let index = original
+        .outline
+        .nodes
+        .iter()
+        .position(|n| n.type_tag == "rust.fn")
+        .ok_or("missing Rust function")?;
+    for (field, value) in [("issue.due", "2028-02-29"), ("issue.closed", "true")] {
+        let doc = open()?;
+        let target = doc
+            .edits
+            .values()
+            .find(|t| t.field == field)
+            .ok_or_else(|| format!("{field}: {:?}", doc.diagnostics))?;
+        if field == "issue.due" {
+            assert!(save_edit(&project, target, "2027-02-29", &|| true).is_err());
+        }
+        save_edit(&project, target, value, &|| true)?;
+    }
+    let reopened = open()?;
+    assert_eq!(reopened.outline.nodes[index].type_tag, "rust.fn");
+    assert_eq!(reopened.tags, original.tags);
+    let rows = &reopened.properties[&index];
+    assert!(
+        rows.iter()
+            .any(|p| p.name == "due" && p.value == "2028-02-29"),
+        "{rows:?}"
+    );
+    assert!(rows.iter().any(|p| p.name == "closed" && p.value == "true"));
+    fs::write(
+        dir.join("config.yaml"),
+        config.replace("DateTime", "Datetime"),
+    )?;
+    let unknown = open()?;
+    assert!(
+        unknown
+            .diagnostics
+            .iter()
+            .any(|e| e.contains("issue.due") && e.contains("datetime.Datetime"))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_formula_reads_only_the_requested_child_and_keeps_raw_entries() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    install(&dir, "markdown-task", "view.wasm")?;
+    fs::write(
+        root.join(FILE),
+        include_bytes!("../../../../../examples/notes.md"),
+    )?;
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+views: {markdown-task: {}}
+tag-definitions:
+  schedule:
+    properties:
+      tomorrow: string
+      raw: string
+      present: boolean
+    computed:
+      schedule.tomorrow: {formula: 'nextDate(children[0].properties["markdown.task.deadline"]).date'}
+      schedule.raw: {formula: 'children[1].views["markdown-task"][0].deadline'}
+      schedule.present: {formula: '"markdown.task.deadline" in children[1].properties'}
+"#,
+    )?;
+    layout::write_atomic(&dir, "views/notes.md/@tags.yaml", b"schema: 1\nentries:\n  - anchor: {path: 'notes.md#list.1', fingerprint: '01c5ad1ce7469eb9', status: confirmed}\n    fields: {tags: [schedule]}\n")?;
+    let view = "views/notes.md/markdown-task.yaml";
+    let second = r#"  - id: 4k2m9qx7tb
+    created: 2026-11-29T08:00:00Z
+    anchor: {path: 'notes.md#list.1/item.2', fingerprint: '9b9ce72d777f1219', status: confirmed}
+    fields:
+      deadline: "next Friday"
+      "\u0000ardent-value": [due, datetime.DateTime, "2024-06-14"]
+"#;
+    let first = second
+        .replace("item.2", "item.1")
+        .replace("9b9ce72d777f1219", "40b734f758877b3d")
+        .replace("4k2m9qx7tb", "m3tz8e5kdp")
+        .replace("next Friday", "2028-02-28");
+    for extra in [String::new(), second.replace("4k2m9qx7tb", "k2m9qx7tb4")] {
+        let bytes = format!("schema: 1\nentries:\n{first}{second}{extra}");
+        layout::write_atomic(&dir, view, bytes.as_bytes())?;
+        let document = synced(root, FILE)?;
+        for (name, value) in [
+            ("tomorrow", "2028-02-29"),
+            ("raw", "next Friday"),
+            ("present", "true"),
+        ] {
+            assert!(
+                document
+                    .properties
+                    .values()
+                    .flatten()
+                    .any(|row| row.name == name && row.value == value),
+                "{name}: {:?}",
+                document.diagnostics
+            );
+        }
+        assert_eq!(fs::read(dir.join(view))?, bytes.as_bytes());
+    }
+    Ok(())
+}

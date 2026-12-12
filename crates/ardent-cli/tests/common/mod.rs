@@ -47,8 +47,14 @@ pub fn create_project(project: &Path, names: &[&str]) -> io::Result<()> {
         config.push_str(" {}\n");
     } else {
         config.push('\n');
-        for name in names {
-            config.push_str(&format!("  {name}: {{}}\n"));
+        for name in names
+            .iter()
+            .copied()
+            .chain(names.contains(&"markdown-task").then_some("datetime"))
+        {
+            if name != "datetime" {
+                config.push_str(&format!("  {name}: {{}}\n"));
+            }
             let source = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../plugins")
                 .join(name);

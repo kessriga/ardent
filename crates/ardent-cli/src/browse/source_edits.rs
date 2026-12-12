@@ -249,6 +249,7 @@ mod tests {
             view_declarations: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
+            value_types: Default::default(),
             diagnostics: Vec::new(),
             edits: Default::default(),
             outline: Outline::build(

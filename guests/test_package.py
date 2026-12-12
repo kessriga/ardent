@@ -30,6 +30,7 @@ class PackageTest(unittest.TestCase):
             shutil.copytree(PLUGINS, release)
             for name in ("markdown", "rust", "yaml"):
                 shutil.copyfile(PLUGINS / name / "format.wasm", build / f"ardent_{name}_component.wasm")
+            shutil.copyfile(PLUGINS / "datetime/value.wasm", build / "ardent_datetime_component.wasm")
             shutil.copyfile(PLUGINS / "markdown-task/view.wasm", build / "ardent_markdown_task_component.wasm")
             for file in release.glob("*/*"):
                 file.write_bytes(b"previous release")
@@ -84,6 +85,7 @@ class PackageTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 package(build, release)
             self.assertEqual(file_hashes(release), previous)
+            shutil.copyfile(PLUGINS / "datetime/value.wasm", build / "ardent_datetime_component.wasm")
             shutil.copyfile(PLUGINS / "markdown-task/view.wasm", build / "ardent_markdown_task_component.wasm")
             shutil.copyfile(PLUGINS / "yaml/format.wasm", build / "ardent_yaml_component.wasm")
             package(build, release)
