@@ -1,15 +1,19 @@
 # Ardent agent guide
 
 Ardent is a Rust terminal outliner that derives a tree of nodes from structured source files (Markdown, Rust, HTML) and
-attaches views to those nodes. Read `README.md` for the idea and the glossary. Use the glossary terms exactly: *node*,
-*outline*, *node path*, *fingerprint*, *structure*, *sync*, *view*, *view entry*, *anchor*, *reference*, *backlink*,
-*format plugin*, *view plugin*.
+attaches views to those nodes. Read [AOM.md](AOM.md) for the Ardent Object Model. Use its definitions when discussing
+entities, inheritance, formulas, actions and commands. Check the specs for current behavior where the model differs.
+
+Read `README.md` for the idea and the glossary. Use the glossary terms exactly: *node*, *outline*, *node path*,
+*fingerprint*, *structure*, *sync*, *view*, *view entry*, *anchor*, *reference*, *backlink*, *format plugin*,
+*view plugin*.
 
 ## Sources of truth
 
 | Question                                        | Look in                                    |
 | ----------------------------------------------- | ------------------------------------------ |
-| What is the idea, and what do terms mean?       | `README.md`                                |
+| What are the outliner and view terms?           | `README.md`                                |
+| What do the object model terms mean?            | [AOM.md](AOM.md)                           |
 | What work exists, and what is its status?       | Backlog tasks and milestones (`backlog`)   |
 | What did we decide, and why?                    | Backlog decisions (`backlog decision list`) |
 | What did a spike or research find?              | Backlog docs (`backlog doc list`)          |
