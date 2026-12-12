@@ -17,3 +17,15 @@ Conflicting declarations and invalid identifiers SHALL produce diagnostics.
 
 - **WHEN** a provider omits the property prototype
 - **THEN** its property declarations use `#system.property`
+
+#### Scenario: Refer to an enabled provider in project configuration
+
+- **WHEN** the project enables datetime directly or through markdown-task
+- **THEN** project declarations can use `datetime.date-property` as a base and extend its visibility default
+- **AND** a reference to an unknown prototype in that namespace produces a diagnostic
+
+#### Scenario: Discover unrelated actions when a provider fails
+
+- **WHEN** an enabled value component cannot load
+- **THEN** sync reports the provider error and action discovery still lists independent source actions
+- **AND** edits that need the unavailable provider still require validation before any write

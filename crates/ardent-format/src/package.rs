@@ -157,9 +157,7 @@ impl Manifest {
     }
 
     fn declaration_namespaces(&self) -> Vec<String> {
-        if matches!(self, Self::Value { .. })
-            || matches!(self, Self::View { tags, .. } if tags.is_empty())
-        {
+        if matches!(self, Self::View { tags, .. } if tags.is_empty()) {
             return Vec::new();
         }
         let mut namespaces = vec![self.namespace().to_owned()];

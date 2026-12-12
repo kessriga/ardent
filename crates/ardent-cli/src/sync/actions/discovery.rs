@@ -196,13 +196,12 @@ fn inputs_with_config(
         }
     }
     for name in config.value_plugins.keys() {
-        if let Some(provider) =
-            sync::read_package(root, user.as_deref(), name, &mut invalid, || {
-                packages.load_value(name)
-            })
-            .map_err(io::Error::other)?
-        {
-            report.values.insert(provider);
+        match sync::read_package(root, user.as_deref(), name, &mut invalid, || {
+            packages.load_value(name)
+        }) {
+            Ok(Some(provider)) => report.values.insert(provider),
+            Ok(None) => {}
+            Err(error) => report.errors.push(format!("{name}: {error}")),
         }
     }
     view_declarations

@@ -1596,6 +1596,67 @@ fn sync_resolves_dependencies_after_recovering_an_interrupted_upgrade() -> TestR
 }
 
 #[test]
+fn value_namespaces_are_available_before_validating_project_bases() -> TestResult {
+    let project = Project::new()?;
+    install_task(&project)?;
+    for enabled in [
+        "value_plugins: {datetime: {}}",
+        "views: {markdown-task: {}}",
+    ] {
+        let config = format!(
+            "schema: 1
+{enabled}
+tag-definitions:
+  due: {{base: datetime.date-property}}
+  date: {{base: datetime.DateTime}}
+tag-extensions:
+  datetime.date-property: {{show-when-empty: false}}
+"
+        );
+        project.write(".ardent/config.yaml", &config)?;
+        project.sync()?.assert_success();
+        project.write(
+            ".ardent/config.yaml",
+            &config.replace("base: datetime.DateTime", "base: datetime.Unknown"),
+        )?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1));
+        assert!(
+            result.stderr().contains("datetime.Unknown"),
+            "{}",
+            result.stderr()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_broken_value_component_keeps_unrelated_source_actions_available() -> TestResult {
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\nvalue_plugins: {datetime: {}}\n",
+    )?;
+    project.write("notes.md", "# Heading\n")?;
+    project.write(".ardent/plugins/datetime/value.wasm", "invalid")?;
+    let sync = project.sync()?;
+    assert_eq!(sync.code(), Some(1));
+    assert!(sync.stderr().contains("datetime"), "{}", sync.stderr());
+    let listed = super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .args(["action", "list", "notes.md#Heading"])
+        .current_dir(project.root())
+        .output()?;
+    assert!(
+        listed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    assert!(String::from_utf8(listed.stdout)?.contains("create-node markdown.paragraph"));
+    Ok(())
+}
+
+#[test]
 fn sync_reports_unknown_types_before_a_tag_is_assigned() -> TestResult {
     let project = Project::new()?;
     install_task(&project)?;
