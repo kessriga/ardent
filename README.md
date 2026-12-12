@@ -164,7 +164,7 @@ language-servers:
 To use another compatible server, set `language-servers.rust.executable` to its absolute path in User Settings. Omit
 `enabled` or set it to `true` to use that server. Removing the whole `rust` entry restores the `rust-analyzer` default.
 
-Press `C` in the explorer or outline, expand `rust`, select `@rust.rename` and press `p` to inspect its type,
+Press `C` in the explorer or outline, expand `rust`, select `@rust.rename` and press `p` to inspect its base,
 `@lsp.rename`. Expand `arguments` to inspect the required `new-name` string. The Commands outline works offline. Esc
 closes the inspector, and Esc in Commands returns to your previous selection.
 
