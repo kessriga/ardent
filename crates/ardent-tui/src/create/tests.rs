@@ -171,12 +171,36 @@ fn document(name: Option<&str>) -> Document {
             children: vec![],
         })
         .collect();
-    scanned_document("rust", "notes.md", source.into(), &children)
+    let mut doc = scanned_document("rust", "notes.md", source.into(), &children);
+    doc.tag_definitions.extend_format_metadata(
+        doc.outline
+            .nodes
+            .iter()
+            .map(|node| (node.type_tag.clone(), Default::default()))
+            .collect(),
+    );
+    doc
 }
 
 fn press(browser: &mut Browser, key: KeyCode, load: &impl Fn(&str) -> io::Result<Document>) {
     browser.key(key, 12, false, load);
     browser.finish_action(load);
+}
+
+#[test]
+fn create_shortcut_requires_membership_even_when_the_host_offers_children() {
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![signature("rust.fn", &[])],
+        submissions: Default::default(),
+    })));
+    let load = |_: &str| Ok(scanned_document("rust", "notes.md", "before".into(), &[]));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('o'), &load);
+    assert_eq!(
+        browser.closed_draft_message.as_deref(),
+        Some("Create command unavailable on this node")
+    );
 }
 
 #[test]

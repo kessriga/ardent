@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use ardent_core::actions::WorkspaceActionOffer;
-use ardent_core::tags::{DeclarationValue, FormatTag};
+use ardent_core::tags::{DeclarationValue, FormatTag, TagDefinitions};
 
 use super::*;
 use crate::agent::action_signatures;
@@ -564,13 +564,19 @@ fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -
 
     let (dir, mut project, provider) = project()?;
     let revision = project.agent_outline("a.rs", SOURCE, &|| true)?.1;
-    use ardent_core::commands::{Command as NodeCommand, CommandId};
+    use ardent_core::commands::NodeCommands;
     let (available, _) = project.action_choices(TARGET, &revision, &|| true)?;
-    let members = std::collections::BTreeMap::from([(
-        CommandId::new("fixture.rename").expect("qualified command"),
-        "Rename".into(),
-    )]);
-    let command = NodeCommand::discover(TARGET, available, &members).remove(0);
+    let mut definitions = TagDefinitions::default();
+    definitions.extend_format_metadata(BTreeMap::from([(
+        "fixture.fn".into(),
+        FormatTag {
+            commands: BTreeMap::from([("fixture.rename".into(), "Rename".into())]),
+            ..Default::default()
+        },
+    )]));
+    let command = NodeCommands::new(TARGET, &revision, &definitions, "fixture.fn", &[])
+        .discover(available)
+        .remove(0);
     let request = command.request(&["restart".into()])?;
     let run = command.node_command()?;
     let ActionPreview::Complete { digest, .. } = run.preview(&mut project, &request, &|| true)?

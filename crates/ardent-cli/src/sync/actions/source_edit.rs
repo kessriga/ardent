@@ -51,6 +51,7 @@ pub(crate) fn inspect_single(
         let mut properties = source.available_properties()?;
         properties.retain(|property| property.node_path == node);
         Ok(AvailableActions {
+            node_path: node.to_owned(),
             revision: revision.to_owned(),
             set_property: properties,
             ..Default::default()

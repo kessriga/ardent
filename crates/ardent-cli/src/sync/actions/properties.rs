@@ -336,6 +336,7 @@ impl Selection {
         let set_property = self.available_properties()?;
         let creations = self.create_offers(None, active)?;
         Ok(AvailableActions {
+            node_path: path.to_owned(),
             revision,
             workspace: self.workspace_offers(active)?,
             set_property,

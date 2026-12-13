@@ -59,6 +59,7 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             _: &dyn Fn() -> bool,
         ) -> io::Result<AvailableActions> {
             Ok(AvailableActions {
+                node_path: node.into(),
                 revision: revision.into(),
                 workspace: vec![WorkspaceActionOffer {
                     id: ActionId::Workspace("demo.rename".into()),
@@ -166,6 +167,27 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
     }));
     let mut browser = Browser::new(files(None));
     browser.actions = Some(host.clone());
+    let load = |_: &str| {
+        use ardent_core::tags::FormatTag;
+        use std::collections::BTreeMap;
+        let mut doc = editing_document("tomorrow")?;
+        doc.tag_definitions.extend_format_metadata(
+            doc.outline
+                .nodes
+                .iter()
+                .map(|node| {
+                    (
+                        node.type_tag.clone(),
+                        FormatTag {
+                            commands: BTreeMap::from([("demo.rename".into(), "Rename".into())]),
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+        );
+        Ok(doc)
+    };
     browser.enter(&load);
     {
         let busy = host.lock().expect("host");
@@ -301,10 +323,21 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             );
         }
     }
+    let mut denied = Browser::new(files(None));
+    denied.actions = Some(host.clone());
+    denied.enter(&|_| editing_document("tomorrow"));
+    for key in [Char('r'), Char('x'), Enter] {
+        press(&mut denied, key);
+    }
+    finish(&mut denied);
+    assert!(matches!(
+        denied.dialog.as_ref().map(|d| &d.stage),
+        Some(Stage::Failed(_))
+    ));
     let provider = host.lock().expect("host");
     assert_eq!(
         (provider.rename_lookups, provider.previews, provider.writes),
-        (2, 2, 1)
+        (3, 2, 1)
     );
     Ok(())
 }
@@ -1415,6 +1448,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
     dialog.stage = Stage::Available(ActionList::from_offers(
         target,
         AvailableActions {
+            node_path: target.into(),
             workspace: Vec::new(),
             moves: Vec::new(),
             rejected_creations: Default::default(),
@@ -1497,6 +1531,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
         Stage::Available(ActionList::from_offers(
             path,
             AvailableActions {
+                node_path: path.into(),
                 workspace: Vec::new(),
                 moves: Vec::new(),
                 rejected_creations: Default::default(),

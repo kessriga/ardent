@@ -129,6 +129,7 @@ pub struct NodeEditDeclaration {
 /// Actions offered for the same node and source revision.
 #[derive(Default)]
 pub struct AvailableActions {
+    pub node_path: String,
     pub revision: String,
     pub workspace: Vec<WorkspaceActionOffer>,
     pub create: Vec<CreateSignature>,
@@ -188,6 +189,7 @@ pub trait SourceActions {
         _active: &dyn Fn() -> bool,
     ) -> io::Result<AvailableActions> {
         Ok(AvailableActions {
+            node_path: node.to_owned(),
             revision: revision.to_owned(),
             workspace: Vec::new(),
             delete: None,

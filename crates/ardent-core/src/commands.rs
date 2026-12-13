@@ -1,5 +1,7 @@
 //! Commands bind a selection to the existing action and property writers.
+use std::collections::BTreeMap;
 use std::io;
+
 mod interaction;
 pub use interaction::{Interaction, Question};
 
@@ -8,7 +10,7 @@ use crate::actions::{
     SourceActions, WorkspaceActionOffer,
 };
 use crate::properties::EditTarget;
-use crate::tags::{ActionVerb, ValueType};
+use crate::tags::{ActionVerb, TagDefinitions, ValueType};
 
 pub const CREATE: &str = "system.create";
 
@@ -101,39 +103,105 @@ pub enum Target {
     },
 }
 
-impl Command {
-    pub fn discover(
+/// Inherited membership for a selection, captured before a background lookup or prompt.
+#[derive(Clone)]
+pub struct NodeCommands {
+    node: String,
+    revision: String,
+    members: BTreeMap<CommandId, String>,
+}
+
+impl NodeCommands {
+    pub fn new(
         node: &str,
-        available: AvailableActions,
-        members: &std::collections::BTreeMap<CommandId, String>,
-    ) -> Vec<Self> {
-        let mut commands = Vec::new();
-        for (id, title) in members {
-            let target = if id.as_str() == CREATE && !available.create.is_empty() {
-                Target::Create {
-                    node: node.into(),
-                    choices: available.create.clone(),
-                }
-            } else if let Some(offer) = available.workspace.iter().find(|offer| {
-                offer.id.as_str() == id.as_str()
-                    && offer.node_path == node
-                    && offer.enabled
-                    && !offer.granted_by.is_empty()
-            }) {
-                Target::Workspace(offer.clone())
-            } else {
-                continue;
-            };
-            commands.push(Self {
-                id: id.clone(),
-                title: title.clone(),
-                revision: available.revision.clone(),
-                target,
-            });
+        revision: &str,
+        definitions: &TagDefinitions,
+        base: &str,
+        tags: &[String],
+    ) -> Self {
+        Self {
+            node: node.into(),
+            revision: revision.into(),
+            members: definitions.commands(base, tags),
         }
+    }
+
+    pub fn discover(&self, available: AvailableActions) -> Vec<Command> {
+        if available.node_path != self.node || available.revision != self.revision {
+            return Vec::new();
+        }
+        let mut commands: Vec<_> = self
+            .creation(available.create)
+            .into_iter()
+            .chain(
+                available
+                    .workspace
+                    .into_iter()
+                    .filter_map(|offer| self.workspace(offer)),
+            )
+            .collect();
+        commands.sort_by(|a, b| a.id.cmp(&b.id));
+        commands.dedup_by(|a, b| a.id == b.id);
         commands
     }
 
+    pub fn create(&self, host: &mut dyn SourceActions) -> io::Result<Option<Command>> {
+        if !self.members.keys().any(|id| id.as_str() == CREATE) {
+            return Err(io::Error::other("Create command unavailable on this node"));
+        }
+        Ok(self.creation(host.list(&self.node, &self.revision)?))
+    }
+
+    pub fn semantic_rename(
+        &self,
+        host: &mut dyn SourceActions,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Command> {
+        let offer = host.semantic_rename(&self.node, &self.revision, active)?;
+        if !matches!(offer.arguments.as_slice(), [name] if name.name == "new-name") {
+            return Err(io::Error::other(
+                "Semantic rename requires one new-name argument.",
+            ));
+        }
+        self.workspace(offer)
+            .ok_or_else(|| io::Error::other("Semantic rename is unavailable on this node."))
+    }
+
+    fn creation(&self, choices: Vec<CreateSignature>) -> Option<Command> {
+        if choices.is_empty() {
+            return None;
+        }
+        self.resolve(
+            CommandId::new(CREATE)?,
+            Target::Create {
+                node: self.node.clone(),
+                choices,
+            },
+        )
+    }
+
+    fn workspace(&self, offer: WorkspaceActionOffer) -> Option<Command> {
+        let ActionId::Workspace(id) = &offer.id else {
+            return None;
+        };
+        if offer.node_path != self.node || !offer.enabled || offer.granted_by.is_empty() {
+            return None;
+        }
+        self.resolve(CommandId::new(id)?, Target::Workspace(offer))
+    }
+
+    fn resolve(&self, id: CommandId, target: Target) -> Option<Command> {
+        let title = self.members.get(&id)?.clone();
+        Some(Command {
+            id,
+            title,
+            revision: self.revision.clone(),
+            target,
+        })
+    }
+}
+
+impl Command {
     /// Bind typed arguments, preserving outstanding creation properties for the existing draft editor.
     pub fn request(&self, values: &[String]) -> io::Result<PreviewRequest> {
         let (verb, arguments, initialization) = match &self.target {
@@ -184,9 +252,11 @@ pub struct NodeCommand<'a> {
 impl Command {
     pub fn node_command(&self) -> io::Result<NodeCommand<'_>> {
         match &self.target {
-            Target::Create { node, .. } if self.id.as_str() == CREATE => {
-                Ok(NodeCommand::create(node, &self.revision))
-            }
+            Target::Create { node, .. } if self.id.as_str() == CREATE => Ok(NodeCommand {
+                node,
+                revision: &self.revision,
+                action: &ActionId::CreateNode,
+            }),
             Target::Workspace(offer)
                 if offer.id.as_str() == self.id.as_str()
                     && offer.enabled
@@ -203,24 +273,16 @@ impl Command {
     }
 }
 
-impl<'a> NodeCommand<'a> {
-    pub fn create(node: &'a str, revision: &'a str) -> Self {
-        Self {
-            node,
-            revision,
-            action: &ActionId::CreateNode,
-        }
-    }
-
-    fn verb(self, request: &PreviewRequest) -> io::Result<ActionVerb> {
+impl NodeCommand<'_> {
+    fn validate(self, request: &PreviewRequest) -> io::Result<()> {
         if self.action != &request.verb {
             return Err(io::Error::other("Wrong action for command"));
         }
         match request.verb {
-            ActionId::CreateNode => Ok(ActionVerb::CreateNode),
+            ActionId::CreateNode => Ok(()),
             ActionId::Workspace(_) => {
                 request.workspace_id()?;
-                Ok(ActionVerb::Workspace)
+                Ok(())
             }
             _ => Err(io::Error::other("Unexpected command action")),
         }
@@ -232,7 +294,7 @@ impl<'a> NodeCommand<'a> {
         request: &PreviewRequest,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
-        self.verb(request)?;
+        self.validate(request)?;
         host.preview(self.node, self.revision, request, active)
     }
 
@@ -242,7 +304,7 @@ impl<'a> NodeCommand<'a> {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
-        self.verb(request)?;
+        self.validate(request)?;
         host.execute_preview(self.node, self.revision, request, digest)
     }
 }
@@ -285,16 +347,26 @@ mod tests {
             arguments: vec![],
             result: "workspace".into(),
         };
+        let selection = NodeCommands::new(
+            node,
+            "revision",
+            &definitions,
+            "rust.fn",
+            &["rust.item".into()],
+        );
         let discover = |offer| {
-            Command::discover(
-                node,
-                AvailableActions {
-                    workspace: vec![offer],
-                    ..Default::default()
-                },
-                &members,
-            )
+            selection.discover(AvailableActions {
+                node_path: node.into(),
+                revision: "revision".into(),
+                workspace: vec![offer],
+                ..Default::default()
+            })
         };
+        assert!(
+            NodeCommands::new(node, "revision", &definitions, "system.node", &[])
+                .workspace(offer.clone())
+                .is_none()
+        );
         let mut offered = discover(offer.clone());
         assert_eq!(offered.len(), 1);
         let mut command = offered.remove(0);
@@ -309,14 +381,19 @@ mod tests {
         assert!(discover(denied.clone()).is_empty());
         command.target = Target::Workspace(denied);
         assert!(command.request(&[]).is_err());
-        assert!(Command::discover(node, AvailableActions::default(), &members).is_empty());
+        assert!(selection.discover(AvailableActions::default()).is_empty());
         Ok(())
     }
 
     #[test]
     fn creation_binds_only_permitted_children_and_properties() -> io::Result<()> {
-        let members = TagDefinitions::default().commands("system.node", &[]);
-        let available = AvailableActions {
+        let node = "lib.rs#impl State";
+        let definitions = TagDefinitions::default();
+        let selection =
+            |path, revision, base| NodeCommands::new(path, revision, &definitions, base, &[]);
+        let available = || AvailableActions {
+            node_path: node.into(),
+            revision: "same-file".into(),
             create: vec![CreateSignature {
                 child_type: "rust.fn".into(),
                 nodes: vec![],
@@ -334,7 +411,16 @@ mod tests {
             }],
             ..Default::default()
         };
-        let command = Command::discover("lib.rs#impl State", available, &members).remove(0);
+        for other in [
+            selection("lib.rs#impl State/fn denied", "same-file", "system.node"),
+            selection(node, "old", "system.node"),
+            selection(node, "same-file", "system.tag"),
+        ] {
+            assert!(other.discover(available()).is_empty());
+        }
+        let command = selection(node, "same-file", "system.node")
+            .discover(available())
+            .remove(0);
         assert!(command.request(&[]).is_err());
         assert!(command.request(&["rust.struct".into()]).is_err());
         let request = command.request(&["rust.fn".into(), "reset".into()])?;

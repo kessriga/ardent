@@ -5,8 +5,7 @@ use std::sync::{Weak, mpsc::Receiver};
 use std::task::{Context, Poll, Waker};
 use std::time::Instant;
 
-use ardent_core::actions::AvailableActions;
-use ardent_core::commands::{Command, Interaction, Question, Target};
+use ardent_core::commands::{Command, Interaction, NodeCommands, Question, Target};
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::tags::ValueType;
 use crossterm::event::KeyCode;
@@ -18,16 +17,16 @@ pub type CommandFuture = Pin<Box<dyn Future<Output = io::Result<String>> + Send>
 pub type RunCommand = dyn Fn(String, String, Interaction) -> CommandFuture + Send + Sync;
 
 impl Document {
-    pub fn node_commands(&self, node: usize, available: AvailableActions) -> Vec<Command> {
-        let Some(selected) = self.outline.nodes.get(node) else {
-            return vec![];
-        };
-        if self.action_revision != available.revision {
-            return vec![];
-        }
+    pub fn node_commands(&self, node: usize) -> Option<NodeCommands> {
+        let selected = self.outline.nodes.get(node)?;
         let tags = self.tags.get(&node).map_or(&[][..], Vec::as_slice);
-        let members = self.tag_definitions.commands(&selected.type_tag, tags);
-        Command::discover(&selected.path, available, &members)
+        Some(NodeCommands::new(
+            &selected.path,
+            &self.action_revision,
+            &self.tag_definitions,
+            &selected.type_tag,
+            tags,
+        ))
     }
 
     pub fn property_commands(&self, node: usize, row: usize) -> Vec<Command> {
