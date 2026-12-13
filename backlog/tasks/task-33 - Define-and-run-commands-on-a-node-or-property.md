@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 23:27'
-updated_date: '2026-12-13 08:00'
+updated_date: '2026-12-13 09:22'
 labels: []
 dependencies:
   - TASK-53
@@ -95,4 +95,14 @@ the guest. Declining an edit review cancels it. Packaging now supports interacti
 
 After the fixes, RUST_TEST_THREADS=4 just check-fast passed with a clean user configuration. All 186 native guest tests,
 three packaging tests and 19 OpenSpec checks passed. The final just check remains with the maintainer.
+
+After the second review, only a plain y accepts a property command confirmation or edit review. Date commands recheck
+inherited values and write local overrides. Formula values reject malformed CEL and registered effects. Resolved node
+commands revalidate requests before preview and approval. The Inspector reads command arguments from their own
+declaration. The optional command export accepts typed arguments and leaves existing value providers usable.
+
+RUST_TEST_THREADS=4 just check-fast passed with a clean user configuration after correcting the rename fixture to
+declare its command on rust.fn. The run passed 846 Rust tests and one recipe test, with seven tests marked ignored. All
+186 native guest tests, three packaging tests and 19 OpenSpec checks passed. Sync accepted the datetime component from
+main. The final just check and archival remain pending.
 <!-- SECTION:NOTES:END -->
