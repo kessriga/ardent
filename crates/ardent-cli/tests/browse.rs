@@ -2642,7 +2642,7 @@ fn deadline_command_yields_to_resize_and_sync_until_review() -> io::Result<()> {
     session.wait_status_text("Ada: 2026-12-02")?;
     session.keys(b"\r")?;
     session.wait_status_text("Continue?")?;
-    session.keys(b"n")?;
+    session.keys(b"\x19n")?;
     // Only the resumed guest returns this diagnostic on a negative confirmation.
     session.wait_status_text("Cancelled")?;
     assert_eq!(fs::read_to_string(&stored)?, original);
@@ -2655,7 +2655,7 @@ fn deadline_command_yields_to_resize_and_sync_until_review() -> io::Result<()> {
     session.keys(b"y")?;
     session.wait_status_text("Review")?;
     assert_eq!(fs::read_to_string(&stored)?, original);
-    session.keys(b"n")?;
+    session.keys(b"\x19n")?;
     session.wait_status_text("Command cancelled")?;
     assert_eq!(fs::read_to_string(&stored)?, original);
     session.keys(b"\x03")?;

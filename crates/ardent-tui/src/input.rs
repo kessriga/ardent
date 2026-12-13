@@ -47,7 +47,7 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.command_input(key.code, frame) {
+        if self.command_input(key, frame) {
             return false;
         }
         if self.viewer_key(key, frame)

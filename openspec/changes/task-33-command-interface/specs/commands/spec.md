@@ -56,6 +56,11 @@ Ardent SHALL apply the ordinary permissions and validation of each underlying ac
 SHALL show the exact candidate, recheck the target, grants and revisions on approval and apply only that candidate. A
 plugin SHALL have no direct write access through the command interface.
 
+#### Scenario: Use a modified approval key
+
+- **WHEN** a reader presses Ctrl+Y while a property command awaits confirmation or edit approval
+- **THEN** the question stays open and the property stays unchanged
+
 #### Scenario: Reject an obsolete preview
 
 - **WHEN** a caller changes a referenced file or revokes the grant while a rename preview is open

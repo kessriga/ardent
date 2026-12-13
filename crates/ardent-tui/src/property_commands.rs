@@ -8,7 +8,7 @@ use std::time::Instant;
 use ardent_core::commands::{Command, Interaction, NodeCommands, Question, Target};
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::tags::ValueType;
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::render::Paging;
 use crate::{Browser, Document, Screen};
@@ -192,10 +192,18 @@ impl Browser {
         });
     }
 
-    pub(super) fn command_input(&mut self, key: KeyCode, frame: &Paging) -> bool {
+    pub(super) fn command_input(&mut self, event: KeyEvent, frame: &Paging) -> bool {
         let Some(mut run) = self.property_command.take() else {
             return false;
         };
+        let key = event.code;
+        let plain_press = event.kind == KeyEventKind::Press && event.modifiers.is_empty();
+        if event.kind == KeyEventKind::Release
+            || !(event.modifiers - KeyModifiers::SHIFT).is_empty()
+        {
+            self.property_command = Some(run);
+            return true;
+        }
         if key == KeyCode::Esc {
             run.ui.cancel();
             self.confirmation = Some(("Command cancelled".into(), Instant::now()));
@@ -250,7 +258,7 @@ impl Browser {
                     run.ui.respond(std::mem::take(&mut run.input))
                 }
                 (Some(Question::Confirm(_) | Question::Review(_)), KeyCode::Char('y'))
-                    if !frame.more =>
+                    if plain_press && !frame.more =>
                 {
                     run.ui.respond("yes".into())
                 }
