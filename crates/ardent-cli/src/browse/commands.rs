@@ -130,9 +130,15 @@ mod tests {
                 .inspect_tag(&id)
                 .ok_or("missing command")?;
             assert!(!command.properties.contains(&"lsp.rename.new-name".into()));
+            assert!(
+                catalog
+                    .tag_definitions
+                    .parameters(&id, "system.action.arguments")
+                    .is_none()
+            );
             let parameters = catalog
                 .tag_definitions
-                .action_parameters(&id)
+                .parameters(&id, "system.command.arguments")
                 .ok_or("missing argument contract")?;
             assert_eq!(
                 parameters

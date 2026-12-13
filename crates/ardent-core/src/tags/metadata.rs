@@ -190,9 +190,9 @@ impl TagDefinitions {
         })
     }
 
-    /// The argument contract that supplied the inspected action's effective arguments.
-    pub fn action_parameters(&self, owner: &str) -> Option<Vec<ActionParameter>> {
-        match self.prototype_field(owner, &[], "system.action.arguments")? {
+    /// Resolve the argument contract on the inspected action or command.
+    pub fn parameters(&self, owner: &str, key: &str) -> Option<Vec<ActionParameter>> {
+        match self.prototype_field(owner, &[], key)? {
             PrototypeField::Arguments(members) => Some(members.action_parameters()),
             PrototypeField::Value(_) => None,
         }
@@ -205,6 +205,11 @@ impl TagDefinitions {
         key: &str,
     ) -> Option<PrototypeField<'_>> {
         if !self.declared_property_definition(key)?.inherit_value {
+            return None;
+        }
+        if matches!(key, "system.action.arguments" | "system.command.arguments")
+            && !self.matches_tag(type_tag, tags, key.strip_suffix(".arguments")?)
+        {
             return None;
         }
         let mut inherited = None;

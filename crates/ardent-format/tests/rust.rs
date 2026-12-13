@@ -57,7 +57,10 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
         .ok_or("missing Rust command tag")?;
     assert!(!tag.properties.contains(&"lsp.rename.new-name".into()));
     for id in ["rust.rename", "lsp.rename"] {
-        assert_eq!(catalog.action_parameters(id).as_ref(), Some(&signature));
+        assert_eq!(
+            catalog.parameters(id, "system.action.arguments").as_ref(),
+            Some(&signature)
+        );
     }
     assert_eq!(tag.type_tag.as_deref(), Some("lsp.rename"));
     assert!(tag.tags.is_empty());
