@@ -172,6 +172,8 @@ impl Browser {
             return;
         };
         let choices = doc.property_commands(node, row);
+        self.closed_draft_message = None;
+        self.confirmation = None;
         if choices.is_empty() {
             self.confirmation = Some((
                 "No commands available for this property".into(),
@@ -251,7 +253,8 @@ impl Browser {
                 {
                     run.ui.respond("yes".into())
                 }
-                (Some(Question::Confirm(_) | Question::Review(_)), KeyCode::Char('n')) => {
+                (Some(Question::Confirm(_)), KeyCode::Char('n')) => run.ui.respond("no".into()),
+                (Some(Question::Review(_)), KeyCode::Char('n')) => {
                     run.ui.cancel();
                     self.confirmation = Some(("Command cancelled".into(), Instant::now()));
                     return true;
