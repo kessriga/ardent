@@ -628,8 +628,9 @@ mod tests {
             assert_eq!(properties[2].name, "description");
             assert_eq!(properties[3].name, "show-when-empty");
             assert_eq!(properties[3].value, "true");
-            assert_eq!(properties[4].name, "name");
-            assert_eq!(properties[4].value, document.outline.nodes[index].name());
+            assert_eq!(properties[4].name, "commands");
+            assert_eq!(properties[5].name, "name");
+            assert_eq!(properties[5].value, document.outline.nodes[index].name());
             let declared_value = |key| {
                 let (row, _) = properties
                     .iter()
@@ -674,6 +675,7 @@ mod tests {
                     "tags",
                     "description",
                     "show-when-empty",
+                    "commands",
                     "name",
                     "source-range",
                     "content",

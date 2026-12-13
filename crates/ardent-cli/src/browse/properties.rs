@@ -519,6 +519,7 @@ tag-definitions:
                 ("tags", ""),
                 ("description", ""),
                 ("show-when-empty", "true"),
+                ("commands", ""),
                 ("name", "test.txt"),
                 ("note", ""),
                 ("hint", ""),
