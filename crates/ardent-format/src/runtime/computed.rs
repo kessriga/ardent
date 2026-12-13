@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::node_functions::NodeFunctions;
 use super::value::ValuePlugins;
+use ardent_core::commands::Operation;
 use ardent_core::tags::ValueType;
 use thiserror::Error;
 use wasmtime::component::{InstancePre, Linker};
@@ -163,7 +164,7 @@ impl CelEngine {
             let instance = pre.instantiate(&mut *store)?;
             let bindings = Computed::new(&mut *store, &instance)?;
             let operations = self.1.operations();
-            let effects = ardent_core::commands::Operation::function_names();
+            let effects = Operation::function_names();
             let inputs =
                 bindings.call_compile(store, expression, signatures, &operations, &effects)?;
             Ok((bindings, inputs))

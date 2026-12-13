@@ -430,6 +430,21 @@ mod tests {
     }
 
     #[test]
+    fn formula_values_require_pure_cel_without_evaluating_it() {
+        for invalid in [
+            "",
+            "(((",
+            "deleteNode(arguments)",
+            "true ? 1 : setProperty(arguments)",
+        ] {
+            assert!(ValueType::Formula.parse(invalid).is_none(), "{invalid}");
+        }
+        for pure in ["node.name", "nextDate(node.due)", "'deleteNode(arguments)'"] {
+            assert!(ValueType::Formula.parse(pure).is_some(), "{pure}");
+        }
+    }
+
+    #[test]
     fn only_a_single_registered_effect_can_execute() -> io::Result<()> {
         for text in [
             "setProperty(arguments);deleteNode(arguments)",

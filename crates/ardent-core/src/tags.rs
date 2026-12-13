@@ -3,11 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arrayvec::ArrayString;
+use cel::Program;
 use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::actions::{ActionId, CreateGrant, NodeEditDeclaration};
+use crate::commands::Operation;
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields, ViewEntry};
@@ -566,10 +568,15 @@ impl ValueType {
             Self::Node => (!draft.trim().is_empty()).then(|| FieldValue::Text(draft.to_owned())),
             Self::Command => ActionId::is_workspace_id(draft.strip_prefix('>')?)
                 .then(|| FieldValue::Text(draft.into())),
-            Self::Formula => (!draft.trim().is_empty()).then(|| FieldValue::Text(draft.into())),
-            Self::Operation => {
-                crate::commands::Operation::parse(draft).map(|_| FieldValue::Text(draft.into()))
+            Self::Formula => {
+                let program = Program::compile(draft).ok()?;
+                let references = program.references();
+                (!Operation::function_names()
+                    .iter()
+                    .any(|name| references.has_function(name)))
+                .then(|| FieldValue::Text(draft.into()))
             }
+            Self::Operation => Operation::parse(draft).map(|_| FieldValue::Text(draft.into())),
             Self::Action => {
                 let action = draft.strip_prefix('@')?;
                 let (name, target) = action.split_once(' ').unwrap_or((action, ""));

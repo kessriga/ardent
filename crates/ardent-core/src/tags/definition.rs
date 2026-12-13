@@ -107,6 +107,9 @@ fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
             kind.choice_kind(),
             ValueType::Dyn
                 | ValueType::Value
+                | ValueType::Command
+                | ValueType::Operation
+                | ValueType::Formula
                 | ValueType::Action
                 | ValueType::Argument
                 | ValueType::Node
