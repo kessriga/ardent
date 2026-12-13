@@ -7,13 +7,14 @@ use ardent_core::actions::ActionId;
 use ardent_core::actions::{
     ActionPreview, CreateSignature, Created, PreviewRequest, SiblingPlacement, SourceActions,
 };
+use ardent_core::commands::{NodeCommands, Target};
 use crossterm::event::KeyEvent;
 
 use super::Pick;
 use crate::tree::OpenRows;
 
 pub(super) enum Operation {
-    List,
+    List(NodeCommands),
     Move(SiblingPlacement, OpenRows),
     Pick(Pick),
     Refresh {
@@ -72,7 +73,7 @@ impl Pending {
         operation: Operation,
     ) -> io::Result<Self> {
         let activity = match &operation {
-            Operation::List => Activity::List,
+            Operation::List(_) => Activity::List,
             Operation::Move(..) => Activity::Move,
             Operation::Pick(_) => Activity::Pick,
             Operation::Preview(_) => Activity::Preview,
@@ -94,17 +95,28 @@ impl Pending {
                     .map_err(|_| io::Error::other("source action cancelled"))?;
                 let still_active = || active.load(Ordering::Acquire) != CANCELLED;
                 match operation {
-                    Operation::List => {
-                        let types = service.list(&target, &hash)?;
-                        let preview = if let [only] = types.as_slice() {
-                            let request = super::create_request(&only.child_type);
-                            let result =
-                                service.preview(&target, &hash, &request, &still_active)?;
+                    Operation::List(commands) => {
+                        let Some(command) = commands.create(&mut *service)? else {
+                            return Ok(Response::Types(Vec::new(), None));
+                        };
+                        let preview = if let Target::Create { choices, .. } = command.target()
+                            && let [only] = choices.as_slice()
+                        {
+                            let request =
+                                command.request(std::slice::from_ref(&only.child_type))?;
+                            let result = command.node_command()?.preview(
+                                &mut *service,
+                                &request,
+                                &still_active,
+                            )?;
                             Some((request, result))
                         } else {
                             None
                         };
-                        Ok(Response::Types(types, preview))
+                        let Target::Create { choices, .. } = command.into_target() else {
+                            return Err(io::Error::other("Expected a creation command"));
+                        };
+                        Ok(Response::Types(choices, preview))
                     }
                     Operation::Pick(Pick::ChildType(child_type)) => {
                         let signature = service

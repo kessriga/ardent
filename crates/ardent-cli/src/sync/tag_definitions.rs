@@ -72,13 +72,18 @@ impl ViewDeclarations {
                 {
                     self.check(base, package)?;
                 }
-                self.tags.entry(base.clone()).or_insert_with(|| FormatTag {
+                let prototype = self.tags.entry(base.clone()).or_insert_with(|| FormatTag {
                     type_tag: Some("system.property".into()),
                     value_plugin: Some(package.to_owned()),
                     is_node: false,
                     is_final: false,
                     ..FormatTag::default()
                 });
+                for cmd in values.commands(&id) {
+                    prototype
+                        .commands
+                        .insert(format!("{package}.{}", cmd.name), cmd.title.clone());
+                }
             }
             let fields = ty
                 .fields

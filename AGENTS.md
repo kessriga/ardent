@@ -51,11 +51,15 @@ stop and ask me. Do not settle a core design question inside implementation code
 ## Property and action declarations
 
 Define host-owned property and action values only on `#system.root`, `#system.node`, `#system.action`,
-`#system.property`, `#system.argument`, `#system.type` and `#system.tag`. Plugins and project configuration supply all
-other domain values. Resolve each entity through its `base` and every entry in `tags`, transitively. Derive a property's
-base from the `property-base` of its `type` entity. Keep provider-specific behavior in the plugin. Render the resolved
-declarations and values in the inspector. Never synthesize per-type values there. Keep defaults, action membership and
-permitted child types in their owner's declarations.
+`#system.command`, `#system.property`, `#system.argument`, `#system.type` and `#system.tag`. Plugins and project
+configuration supply all other domain values. Resolve each entity through its `base` and every entry in `tags`,
+transitively. Derive a property's base from the `property-base` of its `type` entity. Keep provider-specific behavior in
+the plugin. Render the resolved declarations and values in the inspector. Never synthesize per-type values there. Keep
+defaults, action membership and permitted child types in their owner's declarations.
+
+Declare commands on the provider's prototype through `⁘system.root.commands`. Keep command references (`>`) separate
+from action grants (`@`). Recheck the underlying action before writing. Use `Formula` for pure CEL and `Operation` for a
+single action call. See [the guest guide](guests/README.md) for the interaction contract.
 
 ## Verification gate
 

@@ -7,6 +7,9 @@ use ardent_core::config;
 use ardent_core::tags::ValueType;
 use wasmtime::{CacheConfig, Store, component::InstancePre};
 
+mod command;
+pub use command::ValueCommand;
+
 mod bindings {
     wasmtime::component::bindgen!({path: "../../wit/value", world: "value-plugin"});
 }
@@ -18,6 +21,8 @@ const FUEL: u64 = 4_000_000;
 pub struct ValuePlugin {
     compiled: InstancePre<HostState>,
     metadata: Metadata,
+    commands: BTreeMap<String, Vec<ValueCommand>>,
+    revision: String,
 }
 
 #[derive(Clone, Default)]
@@ -79,7 +84,13 @@ impl ValuePlugin {
         let (mut store, bindings) = instantiate(&compiled, FUEL)?;
         let metadata = bindings.ardent_value_provider().call_describe(&mut store)?;
         validate(&metadata, name, version)?;
-        Ok(Self { compiled, metadata })
+        let commands = command::describe(&compiled, &metadata)?;
+        Ok(Self {
+            commands,
+            compiled,
+            metadata,
+            revision: ardent_core::structure::content_hash(bytes),
+        })
     }
 }
 
@@ -123,6 +134,22 @@ impl ValuePlugins {
                 .iter()
                 .map(move |d| (format!("{name}.{}", d.name), d))
         })
+    }
+
+    pub fn commands(&self, kind: &str) -> &[ValueCommand] {
+        self.resolve(kind)
+            .ok()
+            .and_then(|(plugin, ty)| plugin.commands.get(&ty.name))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub fn command_revision(&self, kind: &str, id: &str) -> Option<&str> {
+        let (plugin, _) = self.resolve(kind).ok()?;
+        let name = id.strip_prefix(&plugin.metadata.name)?.strip_prefix('.')?;
+        self.commands(kind)
+            .iter()
+            .any(|cmd| cmd.name == name)
+            .then_some(plugin.revision.as_str())
     }
 
     fn resolve(&self, kind: &str) -> Result<(&ValuePlugin, &Declaration), RuntimeError> {
@@ -209,6 +236,15 @@ fn check(ty: &Declaration, value: &Instance) -> Result<(), RuntimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CelEngine;
+
+    #[test]
+    fn formulas_cannot_call_actions() -> Result<(), RuntimeError> {
+        let engine = CelEngine::new(None)?;
+        assert!(engine.compile("1 + 1").is_ok());
+        assert!(engine.compile("setProperty('new date')").is_err());
+        Ok(())
+    }
 
     #[test]
     fn datetime_checks_identity_shape_and_limits() -> Result<(), RuntimeError> {
@@ -225,6 +261,7 @@ mod tests {
             assert!(validate(&plugin.metadata, "datetime", "0.1.0").is_err());
         }
         plugin.metadata.types[0].property_base = None;
+        plugin.commands.clear();
         validate(&plugin.metadata, "datetime", "0.1.0")?;
         assert!(
             check(

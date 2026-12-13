@@ -537,7 +537,10 @@ impl Browser {
         };
         let parent = page.document.outline.nodes[page.tree.selected].path.clone();
         let revision = page.document.action_revision.clone();
-        self.start_action(parent, revision, Operation::List);
+        let Some(commands) = page.document.node_commands(page.tree.selected) else {
+            return;
+        };
+        self.start_action(parent, revision, Operation::List(commands));
     }
 
     pub(super) fn create_key(&mut self, event: KeyEvent, frame: &render::Paging) -> bool {

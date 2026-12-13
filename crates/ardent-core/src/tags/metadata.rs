@@ -11,6 +11,7 @@ use super::{
     ROOT, TAG, TagDefinitions, builtins,
 };
 use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+use crate::commands::{CommandId, Operation};
 use crate::outline::{self, Node};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
@@ -63,6 +64,34 @@ enum PrototypeField<'a> {
 }
 
 impl TagDefinitions {
+    /// Membership follows the same graph as declarations. A grant is checked separately.
+    pub fn commands(&self, base: &str, tags: &[String]) -> BTreeMap<CommandId, String> {
+        let mut result = BTreeMap::new();
+        let roots = std::iter::once(base).chain(tags.iter().map(String::as_str));
+        if self
+            .visit_prototypes(roots, |owner| {
+                if owner == NODE {
+                    result.extend(
+                        builtins::NODE_COMMANDS
+                            .iter()
+                            .filter_map(|(id, title)| Some((CommandId::new(id)?, (*title).into()))),
+                    );
+                }
+                if let Some(tag) = self.formats.get(owner) {
+                    for (key, title) in &tag.commands {
+                        if let Some(id) = CommandId::new(key) {
+                            result.insert(id, title.clone());
+                        }
+                    }
+                }
+            })
+            .is_err()
+        {
+            result.clear();
+        }
+        result
+    }
+
     /// A tag can inspect its own field even when instances may not inherit its value.
     pub fn tag_property_value(&self, owner: &str, key: &str) -> Option<String> {
         if self
@@ -147,6 +176,14 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<FieldValue> {
+        if key == "system.root.commands" {
+            let ids = self
+                .commands(type_tag, tags)
+                .keys()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            return (!ids.is_empty()).then_some(FieldValue::Texts(ids));
+        }
         Some(match self.prototype_field(type_tag, tags, key)? {
             PrototypeField::Value(value) => value,
             PrototypeField::Arguments(members) => {
@@ -155,9 +192,9 @@ impl TagDefinitions {
         })
     }
 
-    /// The argument contract that supplied the inspected action's effective arguments.
-    pub fn action_parameters(&self, owner: &str) -> Option<Vec<ActionParameter>> {
-        match self.prototype_field(owner, &[], "system.action.arguments")? {
+    /// Resolve the argument contract on the inspected action or command.
+    pub fn parameters(&self, owner: &str, key: &str) -> Option<Vec<ActionParameter>> {
+        match self.prototype_field(owner, &[], key)? {
             PrototypeField::Arguments(members) => Some(members.action_parameters()),
             PrototypeField::Value(_) => None,
         }
@@ -170,6 +207,11 @@ impl TagDefinitions {
         key: &str,
     ) -> Option<PrototypeField<'_>> {
         if !self.declared_property_definition(key)?.inherit_value {
+            return None;
+        }
+        if matches!(key, "system.action.arguments" | "system.command.arguments")
+            && !self.matches_tag(type_tag, tags, key.strip_suffix(".arguments")?)
+        {
             return None;
         }
         let mut inherited = None;
@@ -191,7 +233,7 @@ impl TagDefinitions {
                         .get(owner)
                         .or_else(|| super::type_entities::BUILTINS.get(owner))
                     {
-                        if key == "system.action.arguments"
+                        if matches!(key, "system.action.arguments" | "system.command.arguments")
                             && let Some(signature) = &format.arguments
                         {
                             inherited = Some(PrototypeField::Arguments(signature));
@@ -441,6 +483,21 @@ impl TagDefinitions {
             .chars()
             .filter(|ch| !ch.is_whitespace())
             .eq(spelling.chars())
+    }
+
+    /// Named actions inherit their call. Direct grants of host actions use the built-in definitions.
+    pub fn action_call(&self, verb: ActionVerb, target: &str) -> Option<Operation> {
+        if verb == ActionVerb::Workspace {
+            if !self.matches_tag(target, &[], super::ACTION) {
+                return None;
+            }
+            let call = self.tag_property_value(target, "system.action.call")?;
+            return Operation::parse(&call).filter(|op| op.implements(verb));
+        }
+        builtins::ACTION_CALLS
+            .iter()
+            .copied()
+            .find(|op| op.implements(verb))
     }
 
     /// Action-list members inherited by this type and its assigned tags, in contribution order.

@@ -103,6 +103,7 @@ impl Guest for Formula {
         expression: String,
         functions: Vec<PluginSignature>,
         operations: Vec<(String, String)>,
+        effects: Vec<String>,
     ) -> Result<Inputs, String> {
         PROGRAM.with_borrow_mut(|slot| {
             *slot = None;
@@ -110,8 +111,11 @@ impl Guest for Formula {
             let (env, conflicts) = environment(&functions, operations)?;
             let env = Arc::new(env);
             let program = env.compile(&expression).map_err(|e| e.to_string())?;
-            if !conflicts.is_empty() {
+            if !conflicts.is_empty() || !effects.is_empty() {
                 let refs = program.references();
+                if let Some(name) = effects.iter().find(|name| refs.has_function(name)) {
+                    return Err(format!("Action call {name} is unavailable in formulas"));
+                }
                 if let Some(name) = conflicts.iter().find(|name| refs.has_function(name)) {
                     return Err(format!(
                         "value operation conflicts with CEL function {name}"
@@ -264,13 +268,13 @@ mod tests {
             ("children[1].properties.size()", "1"),
             ("children[1].properties == children[1].properties", "true"),
         ] {
-            Formula::compile(expr.into(), vec![], vec![])?;
+            Formula::compile(expr.into(), vec![], vec![], vec![])?;
             assert_eq!(
                 Formula::evaluate(input.into(), ResultType::Scalar)?,
                 expected
             );
         }
-        Formula::compile("children[1].properties.due".into(), vec![], vec![])?;
+        Formula::compile("children[1].properties.due".into(), vec![], vec![], vec![])?;
         let error = Formula::evaluate(input.into(), ResultType::Scalar).expect_err("ambiguous");
         assert!(
             error.to_string().contains("issue.due: ambiguous property"),
@@ -279,7 +283,7 @@ mod tests {
 
         let raw =
             r#"{"node":{"views":{"test":[{"\u0000ardent-value":["issue.due"],"due":"raw"}]}}}"#;
-        Formula::compile("node.views.test[0].due".into(), vec![], vec![])?;
+        Formula::compile("node.views.test[0].due".into(), vec![], vec![], vec![])?;
         assert_eq!(Formula::evaluate(raw.into(), ResultType::Scalar)?, "raw");
         Ok(())
     }
@@ -287,20 +291,25 @@ mod tests {
     #[test]
     fn conflicting_operations_only_affect_formulas_using_them() -> Result<(), String> {
         let ops = vec![("size".into(), "test.Type".into())];
-        let error =
-            Formula::compile("size(children)".into(), vec![], ops.clone()).expect_err("collision");
+        let error = Formula::compile("size(children)".into(), vec![], ops.clone(), vec![])
+            .expect_err("collision");
         assert!(
             error.contains("conflicts with CEL function size"),
             "{error}"
         );
-        Formula::compile("true".into(), vec![], ops)?;
+        Formula::compile("true".into(), vec![], ops, vec![])?;
         Ok(())
     }
 
     #[test]
     fn list_position_reads_only_the_requested_nodes_position()
     -> Result<(), Box<dyn std::error::Error>> {
-        let inputs = Formula::compile("listPosition(children[1]) + 1".into(), vec![], vec![])?;
+        let inputs = Formula::compile(
+            "listPosition(children[1]) + 1".into(),
+            vec![],
+            vec![],
+            vec![],
+        )?;
         let child = inputs.children.expect("child input");
         assert!(child.list_position);
         assert!(child.properties.is_some_and(|p| p.is_empty()));
@@ -326,15 +335,16 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let input =
             r#"{"children":[{"kind":"file","source_range":{"start":0,"end":0}},{"kind":"node"}]}"#;
-        let inputs = Formula::compile("sourceRange(children[0])".into(), vec![], vec![])?;
+        let inputs = Formula::compile("sourceRange(children[0])".into(), vec![], vec![], vec![])?;
         let facts = inputs.children.expect("requested child facts");
         assert!(facts.source_range);
         assert!(facts.properties.is_some_and(|p| p.is_empty()));
         assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "0..0");
-        Formula::compile("sourceRange(children[1])".into(), vec![], vec![])?;
+        Formula::compile("sourceRange(children[1])".into(), vec![], vec![], vec![])?;
         assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "");
         Formula::compile(
             "sourceRange(children[1]) == null && sourceRange(children[0]).end == 0".into(),
+            vec![],
             vec![],
             vec![],
         )?;
@@ -343,7 +353,7 @@ mod tests {
             "sourceRange({}) == null",
             "sourceRange({'kind':'file', 'source_range':42}) + 1",
         ] {
-            Formula::compile(expr.into(), vec![], vec![])?;
+            Formula::compile(expr.into(), vec![], vec![], vec![])?;
             assert!(Formula::evaluate("{}".into(), ResultType::Scalar).is_err());
         }
         for invalid in [
@@ -351,7 +361,7 @@ mod tests {
             "{'start':27,'end':12}",
             "{'start':12,'end':27,'extra':true}",
         ] {
-            Formula::compile(invalid.into(), vec![], vec![])?;
+            Formula::compile(invalid.into(), vec![], vec![], vec![])?;
             assert!(Formula::evaluate("{}".into(), ResultType::Range).is_err());
         }
         Ok(())
@@ -361,9 +371,19 @@ mod tests {
     fn stored_integers_support_signed_and_unsigned_arithmetic()
     -> Result<(), Box<dyn std::error::Error>> {
         let input = r#"{"node":{"views":{"test":[{"signed":4,"unsigned":18446744073709551614}]}}}"#;
-        Formula::compile("node.views.test[0].signed + 1".into(), vec![], vec![])?;
+        Formula::compile(
+            "node.views.test[0].signed + 1".into(),
+            vec![],
+            vec![],
+            vec![],
+        )?;
         assert_eq!(Formula::evaluate(input.into(), ResultType::Scalar)?, "5");
-        Formula::compile("node.views.test[0].unsigned + 1u".into(), vec![], vec![])?;
+        Formula::compile(
+            "node.views.test[0].unsigned + 1u".into(),
+            vec![],
+            vec![],
+            vec![],
+        )?;
         assert_eq!(
             Formula::evaluate(input.into(), ResultType::Scalar)?,
             "18446744073709551615"

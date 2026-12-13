@@ -124,7 +124,7 @@ mod tests {
                 return tests::editing_document("tomorrow");
             }
             let definitions = ardent_core::config::Config::from_yaml(
-                "schema: 1\ntag-definitions:\n  lsp.rename: {base: system.action}\n  rust.rename: {base: lsp.rename}\n",
+                "schema: 1\ntag-definitions:\n  lsp.rename: {base: system.command}\n  rust.rename: {base: lsp.rename}\n",
             ).map_err(io::Error::other)?.tag_definitions;
             Ok(Document::command_catalog(
                 definitions,
@@ -150,7 +150,7 @@ mod tests {
                     .reveal(&page.document.outline, "Commands#Rust/rust.rename")
             );
             let screen = |b: &Browser| render::snapshot(b, 120, 35).0.join("\n");
-            assert!(screen(&browser).contains("@rust.rename (server offline)"));
+            assert!(screen(&browser).contains(">rust.rename (server offline)"));
             for key in ['e', 'o', 'd', 'r', 'A'] {
                 browser.key(KeyCode::Char(key), 25, false, &load);
             }
@@ -158,10 +158,10 @@ mod tests {
             assert!(browser.dialog.is_none());
             browser.key(KeyCode::Char('p'), 25, false, &load);
             let inspected = screen(&browser);
-            assert!(inspected.contains("@rust.rename properties"), "{inspected}");
-            assert!(inspected.contains("@lsp.rename"), "{inspected}");
+            assert!(inspected.contains(">rust.rename properties"), "{inspected}");
+            assert!(inspected.contains(">lsp.rename"), "{inspected}");
             assert!(
-                !inspected.contains("│@rust.rename (server offline)"),
+                !inspected.contains("│>rust.rename (server offline)"),
                 "{inspected}"
             );
             browser.key(KeyCode::Esc, 25, false, &load);

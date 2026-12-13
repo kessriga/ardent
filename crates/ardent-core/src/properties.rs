@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
 use crate::actions::ArgumentEditor;
+use crate::commands::CommandId;
 use crate::tags::{MemberDefinition, ReferenceType, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
@@ -118,6 +119,15 @@ pub struct ChoiceChanges {
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    /// Verify a provider command against the live declaration inside the ordinary edit lock.
+    Command {
+        id: CommandId,
+        revision: String,
+        provider: String,
+        declaration: String,
+        kind: ValueType,
+        writer: Box<EditKind>,
+    },
     DeleteProperty {
         member: MemberDefinition,
     },
@@ -209,7 +219,8 @@ pub enum EditKind {
 impl EditKind {
     pub fn writer(&self) -> &Self {
         match self {
-            Self::ResetValue { writer, .. }
+            Self::Command { writer, .. }
+            | Self::ResetValue { writer, .. }
             | Self::UnsetValue { writer, .. }
             | Self::ChangeInheritance { writer, .. } => writer,
             kind => kind,

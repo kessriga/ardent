@@ -7,6 +7,9 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+interactive-test = ["ardent-value-bindings/interactive-test"]
+
 [dependencies]
 jiff = { version = "1.0.1", default-features = false }
 ardent-value-bindings = { path = "bindings" }

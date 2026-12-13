@@ -8,6 +8,8 @@ use ardent_core::tags::{self, ActionDeclaration, ActionVerb, TagDefinitions};
 use super::{ActionOwner, Contents, Field, Items, instance_fields, property};
 use crate::instance_actions::InspectorAction;
 
+const ACTION_ARGUMENTS: &str = "system.action.arguments";
+
 struct Grant<'a> {
     verb: ActionVerb,
     target: &'a str,
@@ -92,7 +94,7 @@ impl<'a> Grant<'a> {
             .cloned()
             .unwrap_or_else(|| ActionParameter::property_value(None));
         value.resolve_property(self.target, definitions);
-        arguments(vec![argument(&value, None, definitions)])
+        arguments(vec![argument(&value, None, definitions)], ACTION_ARGUMENTS)
     }
 
     fn choice(&self, label: &str, definitions: &TagDefinitions) -> Field {
@@ -199,7 +201,7 @@ fn group(
             tags.push(tag.clone());
         }
     }
-    let mut fields = action_values(name, verb.description());
+    let mut fields = action_values(name, verb, definitions);
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
     let keys: BTreeSet<_> = choices.iter().map(|g| g.target).collect();
@@ -228,7 +230,7 @@ fn group(
                 definitions,
             ));
         }
-        fields.push(arguments(entries));
+        fields.push(arguments(entries, ACTION_ARGUMENTS));
     }
     (
         name.into(),
@@ -251,7 +253,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };
-    let mut fields = action_values(name, grant.verb.description());
+    let mut fields = action_values(name, grant.verb, definitions);
     if grant.verb == ActionVerb::AddProperty
         && let ActionOwner::Tag(tag) = owner
     {
@@ -261,15 +263,22 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         fields.extend(grant.details());
     }
     let inputs = match (grant.verb, grant.instance) {
-        (ActionVerb::Workspace, Some(instance)) => parameter_list(&instance.arguments, definitions),
+        (ActionVerb::Workspace, Some(instance)) => {
+            parameter_list(&instance.arguments, definitions, ACTION_ARGUMENTS)
+        }
         (ActionVerb::Workspace, None) => parameter_list(
             &definitions
-                .action_parameters(grant.target)
+                .parameters(grant.target, ACTION_ARGUMENTS)
                 .unwrap_or_default(),
             definitions,
+            ACTION_ARGUMENTS,
         ),
-        (ActionVerb::MoveNode, _) => parameter_list(&SiblingPlacement::parameters(), definitions),
-        _ => arguments(Vec::new()),
+        (ActionVerb::MoveNode, _) => parameter_list(
+            &SiblingPlacement::parameters(),
+            definitions,
+            ACTION_ARGUMENTS,
+        ),
+        _ => arguments(Vec::new(), ACTION_ARGUMENTS),
     };
     fields.push(inputs);
     let label = grant.instance.map_or(name, |a| a.label.as_str());
@@ -293,11 +302,19 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
     )
 }
 
-fn action_values(name: &str, description: &str) -> Vec<Field> {
-    vec![
+fn action_values(name: &str, verb: ActionVerb, definitions: &TagDefinitions) -> Vec<Field> {
+    let mut fields = vec![
         scalar("name", name, Some("system.root.name")),
-        scalar("description", description, Some("system.root.description")),
-    ]
+        scalar(
+            "description",
+            verb.description(),
+            Some("system.root.description"),
+        ),
+    ];
+    if let Some(call) = definitions.action_call(verb, name) {
+        fields.push(scalar("call", call.call(), Some("system.action.call")));
+    }
+    fields
 }
 
 fn enabled(value: bool, instance: Option<&InspectorAction>) -> Field {
@@ -345,22 +362,24 @@ fn list(name: &str, declaration: Option<&str>, entries: Vec<Field>) -> Field {
 pub(super) fn parameter_list(
     parameters: &[ActionParameter],
     definitions: &TagDefinitions,
+    key: &str,
 ) -> Field {
     arguments(
         parameters
             .iter()
             .map(|parameter| argument(parameter, None, definitions))
             .collect(),
+        key,
     )
 }
 
-fn arguments(entries: Vec<Field>) -> Field {
+fn arguments(entries: Vec<Field>, key: &str) -> Field {
     let names = entries
         .iter()
         .map(|f| f.0.as_str())
         .collect::<Vec<_>>()
         .join(", ");
-    let mut field = list("arguments", Some("system.action.arguments"), entries);
+    let mut field = list("arguments", Some(key), entries);
     field.1.value = names;
     field
 }

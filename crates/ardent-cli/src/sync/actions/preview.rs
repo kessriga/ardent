@@ -6,6 +6,7 @@ use ardent_core::actions::{
     ActionPreview, CreateSignature, Created, DraftProperty, Initialization, PreviewRequest,
     PropertyBinding,
 };
+use ardent_core::tags::ActionVerb;
 use ardent_core::{outline::Outline, structure};
 
 use crate::sync::{creation_store, views::Defaults};
@@ -416,10 +417,24 @@ impl Project {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
-        self.select_browser_action(path, revision, &|| true)?
-            .commit(self, |selected| {
-                selected.confirmed_action(path, request, digest, &|| true)
-            })
-            .map(|(created, _, _)| created)
+        let selected = self.select_browser_action(path, revision, &|| true)?;
+        let verb = match request.verb {
+            ActionId::CreateNode => ActionVerb::CreateNode,
+            ActionId::SetProperty => ActionVerb::SetProperty,
+            ActionId::MoveNode => ActionVerb::MoveNode,
+            ActionId::DeleteNode => ActionVerb::DeleteNode,
+            ActionId::Workspace(_) => return Err(io::Error::other("Expected a source action")),
+        };
+        let call = selected
+            .definitions
+            .action_call(verb, request.verb.as_str())
+            .ok_or_else(|| io::Error::other("Missing source action call"))?;
+        call.execute(verb, || {
+            selected
+                .commit(self, |selected| {
+                    selected.confirmed_action(path, request, digest, &|| true)
+                })
+                .map(|(created, _, _)| created)
+        })
     }
 }

@@ -471,12 +471,46 @@ fn assemble(
 }
 
 fn present_values(document: &mut Document, providers: &ValuePlugins) {
+    use ardent_core::commands::PropertyCommand;
+    use ardent_format::RuntimeError;
     use ardent_tui::ValuePresentation;
 
     for (name, ty) in providers.types() {
+        let provider = providers.clone();
+        let kind = name.clone();
+        let commands = providers
+            .commands(&name)
+            .iter()
+            .filter_map(|command| {
+                let (plugin, _) = name.split_once('.')?;
+                let id = format!("{plugin}.{}", command.name);
+                let revision = providers.command_revision(&name, &id)?.to_owned();
+                Some((
+                    id,
+                    PropertyCommand {
+                        revision,
+                        arguments: command.arguments.action_parameters(),
+                    },
+                ))
+            })
+            .collect();
         document.value_types.insert(
             name,
             ValuePresentation {
+                commands,
+                run_command: Some(Arc::new(move |id, text, arguments, ui| {
+                    let provider = provider.clone();
+                    let kind = kind.clone();
+                    Box::pin(async move {
+                        provider
+                            .run_command(&kind, &id, &text, &arguments, ui)
+                            .await
+                            .map_err(|err| match err {
+                                RuntimeError::Command(error) => error,
+                                _ => io::Error::other(err).into(),
+                            })
+                    })
+                })),
                 hint: ty.hint.clone(),
                 fields: ty
                     .fields
@@ -594,8 +628,9 @@ mod tests {
             assert_eq!(properties[2].name, "description");
             assert_eq!(properties[3].name, "show-when-empty");
             assert_eq!(properties[3].value, "true");
-            assert_eq!(properties[4].name, "name");
-            assert_eq!(properties[4].value, document.outline.nodes[index].name());
+            assert_eq!(properties[4].name, "commands");
+            assert_eq!(properties[5].name, "name");
+            assert_eq!(properties[5].value, document.outline.nodes[index].name());
             let declared_value = |key| {
                 let (row, _) = properties
                     .iter()
@@ -640,6 +675,7 @@ mod tests {
                     "tags",
                     "description",
                     "show-when-empty",
+                    "commands",
                     "name",
                     "source-range",
                     "content",

@@ -1,7 +1,7 @@
 //! Own the terminal modes for a browser session and dispatch input to its navigation state.
 
 use std::io::{self, IsTerminal, Write};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -118,6 +118,18 @@ fn event_loop(
     save: Arc<Save>,
     interrupted: &mut dyn FnMut() -> Option<Exit>,
 ) -> io::Result<Exit> {
+    let submit = |target: &EditTarget, draft: &str, lifetime: Weak<()>| {
+        let (tx, rx) = mpsc::channel();
+        let save = Arc::clone(&save);
+        let target = target.clone();
+        let draft = draft.to_owned();
+        thread::Builder::new()
+            .name("property-save".into())
+            .spawn(move || {
+                let _ = tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
+            })?;
+        Ok(rx)
+    };
     let dispatch = |browser: &mut Browser, key: crossterm::event::KeyEvent, frame: &Paging| {
         let action = browser
             .keymap
@@ -135,18 +147,7 @@ fn event_loop(
         } else {
             Exit::Quit
         };
-        let done = browser.handle_key(key, frame, &load, |target, draft, lifetime| {
-            let (tx, rx) = mpsc::channel();
-            let save = Arc::clone(&save);
-            let target = target.clone();
-            let draft = draft.to_owned();
-            thread::Builder::new()
-                .name("property-save".into())
-                .spawn(move || {
-                    let _ = tx.send(save(&target, &draft, &|| lifetime.strong_count() != 0));
-                })?;
-            Ok(rx)
-        });
+        let done = browser.handle_key(key, frame, &load, submit);
         done.then_some(exit)
     };
     let mut frame = paint(terminal, bar, browser)?;
@@ -211,7 +212,8 @@ fn event_loop(
             frame = paint(terminal, bar, browser)?;
         }
         let expired = browser.expire_confirmation(Instant::now());
-        let saved = browser.poll_save(&load);
+        let command = browser.poll_command(submit);
+        let saved = browser.poll_save(&load) || command;
         let dialog_updated = browser.poll_dialog(&load);
         let actions_updated = browser.poll_instance_actions();
         let properties = browser.poll_property_catalog();
@@ -240,7 +242,10 @@ fn event_loop(
             frame = paint(terminal, bar, browser)?;
         }
         // A completed action can repaint only after the terminal input wait returns.
-        let wait_ms = if browser.pending_action.is_some() || browser.startup.is_some() {
+        let wait_ms = if browser.property_command.is_some()
+            || browser.pending_action.is_some()
+            || browser.startup.is_some()
+        {
             16
         } else {
             75

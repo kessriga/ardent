@@ -82,7 +82,7 @@ impl Dialog {
         let compact_approval;
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
-            Stage::WorkspaceInputs(WorkspaceCommand::Rename) => "Enter preview · Esc cancel",
+            Stage::WorkspaceInputs(WorkspaceCommand::Rename(_)) => "Enter preview · Esc cancel",
             Stage::WorkspaceInputs(_) => "Tab next argument · Enter preview · Esc cancel",
             Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Ctrl+G cancel request · Esc hide",
@@ -202,7 +202,7 @@ impl Dialog {
             | Stage::Answer(_)
             | Stage::Clarify { .. }
             | Stage::ConfirmDelete
-            | Stage::WorkspaceInputs(WorkspaceCommand::Rename) => {}
+            | Stage::WorkspaceInputs(WorkspaceCommand::Rename(_)) => {}
         }
         let editing = matches!(
             self.stage,
@@ -216,7 +216,7 @@ impl Dialog {
                 Stage::WorkspaceInputs(WorkspaceCommand::Offered(offer)) => {
                     format!("{}: ", review_text(&offer.arguments[self.input.focus].name))
                 }
-                Stage::WorkspaceInputs(WorkspaceCommand::Rename) => "new-name: ".into(),
+                Stage::WorkspaceInputs(WorkspaceCommand::Rename(_)) => "new-name: ".into(),
                 _ => "> ".to_owned(),
             };
             frame.render_widget(super::input_line(&self.input, &prefix, input.width), input);

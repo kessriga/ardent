@@ -568,6 +568,7 @@ mod tests {
     fn folds_actions_and_shortens_only_descendant_targets() {
         let target = "engine.rs#fn reset";
         let actions = AvailableActions {
+            node_path: target.into(),
             workspace: Vec::new(),
             moves: Vec::new(),
             rejected_creations: Default::default(),
@@ -650,6 +651,7 @@ mod tests {
     fn follows_selection_and_pages_long_arguments_in_a_short_viewport() {
         let target = "engine.rs";
         let actions = AvailableActions {
+            node_path: target.into(),
             workspace: Vec::new(),
             moves: Vec::new(),
             rejected_creations: Default::default(),

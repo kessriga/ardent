@@ -418,7 +418,9 @@ impl Browser {
             }
             Action::SemanticRename if self.actions.is_some() => {
                 let mut dialog = Dialog::new(DialogKind::Actions, request);
-                dialog.stage = Stage::WorkspaceInputs(WorkspaceCommand::Rename);
+                dialog.stage = Stage::WorkspaceInputs(WorkspaceCommand::Rename(
+                    page.document.node_commands(page.tree.selected)?,
+                ));
                 Some(dialog)
             }
             Action::ShowActions | Action::Delete => self.actions.clone().map(|actions| {

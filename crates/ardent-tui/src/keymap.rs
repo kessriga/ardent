@@ -69,6 +69,7 @@ pub(crate) enum Action {
     CreateChild,
     AddProperty,
     AppendListItem,
+    RunCommand,
     DeleteProperty,
     UnsetValue,
     Delete,
@@ -391,6 +392,7 @@ const COMMANDS: &[Command] = commands! {
         "view_text" => ViewText,
         "unset_value" => UnsetValue,
         "append_list_item" => AppendListItem,
+        "run_command" => RunCommand,
         "add_property" => AddProperty,
         "delete_property" => DeleteProperty,
         "show_tag" => ShowTag,
@@ -726,6 +728,7 @@ mod tests {
         for (letter, action, property_action) in [
             ('A', Some(ShowActions), None),
             ('a', None, Some(AppendListItem)),
+            ('>', None, Some(RunCommand)),
             ('o', Some(CreateChild), Some(AddProperty)),
             ('d', Some(Delete), Some(DeleteProperty)),
         ] {

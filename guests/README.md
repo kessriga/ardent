@@ -41,11 +41,12 @@ To offer a language-server command, declare its local name, shared prototype and
 }
 ```
 
-The Rust command `rust.rename` has base `lsp.rename`, which has base `system.action`. The package’s `granted-by` list
-names the selected node types that grant the action. Ardent qualifies them with the scanner namespace and shows them in
-`system.action.granted-by`. An optional `parent-types` list restricts the selected node’s immediate parent. Rust rename
-has no parent restriction. The shared command declares the identifier target and defines `new-name` in its ordered
-argument list as a required string. Ardent uses that argument for each invocation. See
+The command `>rust.rename` inherits from `#system.command` through `>lsp.rename`. The action `@rust.rename` inherits
+from `#system.action` through `@lsp.rename`, which declares `applyWorkspace(arguments)` as its `call`. The package’s
+`granted-by` list names the selected node types that grant the action. Ardent qualifies them with the scanner namespace
+and shows them in `system.action.granted-by`. An optional `parent-types` list restricts the selected node’s immediate
+parent. Rust rename has no parent restriction. The shared command declares the identifier target and defines `new-name`
+in its ordered argument list as a required string. Ardent uses that argument for each invocation. See
 [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
 executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
 
@@ -168,6 +169,43 @@ example, `datetime` uses Jiff to validate Gregorian dates and step across month 
 
 The host instantiates the component with memory and fuel limits and no filesystem imports. It checks operation results
 by parsing their text again. CEL calls also consume the formula's fuel budget.
+
+## Property commands
+
+Use the `command-plugin` world in [value.wit](../wit/value/value.wit) to add the optional `ardent:value/commands@0.1.0`
+export. Providers that only implement `value-plugin` keep working. Run `ardent update` in a project with an older
+bundled datetime package to install its commands.
+
+Return one record per command from `describe-commands`. Give the local type name in `kind`, a command name unique within
+the package, a title and the ordered list of arguments. Declare a `property-base` on the type. Ardent adds the qualified
+command name to that prototype. For example, `datetime` declares `nextDate` on `DateTime` with no arguments. A writable
+property that inherits a date can use the command to set a local value.
+
+Give each argument a unique name and a type of `text`, `integer` or `boolean`. All arguments are required. The browser
+prompts in declaration order. Direct callers supply the same values in that order. Ardent checks the count and types
+before calling `run-command` with the local command name, local type name, current text and typed arguments. Integers
+beyond the signed 64-bit range use the `unsigned` case. Return the proposed text for the selected property or an error.
+Keep `provider.apply` pure for CEL callers.
+
+Use the `interactive-plugin` world to call `prompt`, `show-result`, `confirm` and `review-edit`. Write sequential guest
+code. Wasmtime suspends the call while the host waits. Only command invocations can use these imports. The packager
+rejects calls to them during metadata inspection. Answering no to `confirm` resumes the guest with `false`. Declining an
+edit review or pressing Esc cancels the invocation. Ardent checks the exact candidate after review and asks for review
+itself if an interactive guest skips that step. Only a plain `y` approves a review. Confirmation of a message grants no
+write access. Ardent validates the result and checks the selection, provider and permissions before saving through the
+property editor.
+
+The action's `call` is one registered operation, such as `setProperty(arguments)`. The host binds `arguments` to the
+action signature. Nested effects and sequences are invalid. A successful operation may return no value.
+
+Build the interactive test fixture separately from the release package. From the repository root run
+
+```sh
+cargo build --manifest-path guests/Cargo.toml --target-dir target/command-test --target wasm32-wasip2 \
+  --release --locked -p ardent-datetime-component --features interactive-test
+cp target/command-test/wasm32-wasip2/release/ardent_datetime_component.wasm \
+  crates/ardent-format/tests/components/test-command.wasm
+```
 
 ## Selecting the scanner world
 

@@ -3,16 +3,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arrayvec::ArrayString;
+use cel::Program;
 use indexmap::{IndexMap, IndexSet};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::actions::{ActionId, CreateGrant, NodeEditDeclaration};
+use crate::commands::Operation;
 use crate::config::valid_property_name;
 use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields, ViewEntry};
 
 mod builtins;
+pub(crate) use builtins::ACTION_CALLS;
+pub use builtins::NODE_COMMANDS;
 mod child_defaults;
 mod choice_edit;
 pub use choice_edit::{ChoiceEdit, ChoiceRemapError};
@@ -90,6 +94,7 @@ pub const NODE: &str = "system.node";
 pub const SOURCE_RANGE: &str = "system.node.source-range";
 const PROPERTY: &str = "system.property";
 const ARGUMENT: &str = "system.argument";
+pub const COMMAND: &str = "system.command";
 const ACTION: &str = "system.action";
 const SHOW_WHEN_EMPTY: MemberDefinition = MemberDefinition::Type(ValueType::Boolean);
 const DESCRIPTION: MemberDefinition = MemberDefinition::Type(ValueType::String);
@@ -153,6 +158,9 @@ pub struct FormatTag {
     /// Stable workspace actions the format grants to nodes of this type.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_actions: Vec<String>,
+    /// Verified provider commands, keyed by qualified ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commands: BTreeMap<String, String>,
     /// Ordered argument definitions when this declaration supplies an action signature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arguments: Option<Members>,
@@ -229,6 +237,7 @@ impl Default for FormatTag {
             edit_action: None,
             actions: Vec::new(),
             workspace_actions: Vec::new(),
+            commands: BTreeMap::new(),
             arguments: None,
             show_when_empty: None,
             empty_spelling: None,
@@ -382,6 +391,10 @@ pub enum ValueType {
     NumberList,
     TagList,
     ReferenceList,
+    CommandList,
+    Command,
+    Formula,
+    Operation,
     ActionList,
     ArgumentList,
     NodeList,
@@ -411,6 +424,10 @@ impl ValueType {
         "Reference",
         "Property",
         "NodePath",
+        "Command",
+        "List<Command>",
+        "Formula",
+        "Operation",
         "Action",
         "Argument",
         "Node",
@@ -442,6 +459,9 @@ impl ValueType {
                 | Self::NodePath
                 | Self::Color
                 | Self::Action
+                | Self::Command
+                | Self::Formula
+                | Self::Operation
                 | Self::Argument
                 | Self::Node,
                 FieldValue::Text(v),
@@ -547,6 +567,17 @@ impl ValueType {
                 valid_property_name(draft).then(|| FieldValue::Text(draft.to_owned()))
             }
             Self::Node => (!draft.trim().is_empty()).then(|| FieldValue::Text(draft.to_owned())),
+            Self::Command => ActionId::is_workspace_id(draft.strip_prefix('>')?)
+                .then(|| FieldValue::Text(draft.into())),
+            Self::Formula => {
+                let program = Program::compile(draft).ok()?;
+                let references = program.references();
+                (!Operation::function_names()
+                    .iter()
+                    .any(|name| references.has_function(name)))
+                .then(|| FieldValue::Text(draft.into()))
+            }
+            Self::Operation => Operation::parse(draft).map(|_| FieldValue::Text(draft.into())),
             Self::Action => {
                 let action = draft.strip_prefix('@')?;
                 let (name, target) = action.split_once(' ').unwrap_or((action, ""));
@@ -582,6 +613,7 @@ impl ValueType {
             | Self::NumberList
             | Self::TagList
             | Self::ReferenceList
+            | Self::CommandList
             | Self::ActionList
             | Self::ArgumentList
             | Self::NodeList
@@ -873,7 +905,9 @@ impl TagDefinitions {
 
     /// The reference marker for a declaration, including inherited action types.
     pub fn declaration_marker(&self, id: &str) -> char {
-        if self.catalog_kind(id) == CatalogKind::Action {
+        if id != COMMAND && self.matches_tag(id, &[], COMMAND) {
+            '>'
+        } else if self.catalog_kind(id) == CatalogKind::Action {
             '@'
         } else {
             '#'
@@ -919,7 +953,7 @@ impl TagDefinitions {
 
     /// The tag references available in the resolved project catalog.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
-        [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION, TYPE]
+        [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION, COMMAND, TYPE]
             .into_iter()
             .chain(type_entities::BUILTINS.keys().map(String::as_str))
             .chain(

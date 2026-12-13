@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
+use ardent_core::tags::{COMMAND, FormatTag, Members, NODE_COMMANDS};
 use ardent_format::LanguageServer;
 use ardent_tui::{CommandEntry, Document};
 
@@ -29,7 +30,46 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
         }
     }
     LanguageServer::include_shared_tags(&mut declarations).map_err(io::Error::other)?;
-    declarations.retain(|id, _| !definitions.contains_tag(id));
+    // The source document keeps its action declarations and grants. This catalog
+    // resolves the same qualified names in the command namespace.
+    for (id, declaration) in &mut declarations {
+        if LanguageServer::is_shared_tag(id) {
+            declaration.type_tag = Some(COMMAND.into());
+            declaration.fields.remove("system.action.call");
+        }
+    }
+    let mut register = |provider: &str, id: String, title: &str, arguments: Option<Members>| {
+        declarations.insert(
+            id.clone(),
+            FormatTag {
+                type_tag: Some(COMMAND.into()),
+                is_node: false,
+                description: Some(title.into()),
+                arguments,
+                ..Default::default()
+            },
+        );
+        commands.push(CommandEntry {
+            plugin: provider.into(),
+            id,
+            unavailable: None,
+        });
+    };
+    for &(id, title) in NODE_COMMANDS {
+        register("system", id.into(), title, None);
+    }
+    for (kind, _) in plugins.computed.values.types() {
+        if let Some((provider, _)) = kind.split_once('.') {
+            for command in plugins.computed.values.commands(&kind) {
+                register(
+                    provider,
+                    format!("{provider}.{}", command.name),
+                    &command.title,
+                    Some(command.arguments.clone()),
+                );
+            }
+        }
+    }
     definitions.extend_format_metadata(declarations);
     Ok(Document::command_catalog(definitions, commands))
 }
@@ -93,9 +133,15 @@ mod tests {
                 .inspect_tag(&id)
                 .ok_or("missing command")?;
             assert!(!command.properties.contains(&"lsp.rename.new-name".into()));
+            assert!(
+                catalog
+                    .tag_definitions
+                    .parameters(&id, "system.action.arguments")
+                    .is_none()
+            );
             let parameters = catalog
                 .tag_definitions
-                .action_parameters(&id)
+                .parameters(&id, "system.command.arguments")
                 .ok_or("missing argument contract")?;
             assert_eq!(
                 parameters
@@ -188,12 +234,16 @@ mod tests {
         let shared = definitions
             .inspect_tag("lsp.rename")
             .ok_or("missing shared command")?;
-        assert_eq!(shared.type_tag.as_deref(), Some("system.action"));
+        assert_eq!(shared.type_tag.as_deref(), Some("system.command"));
         assert!(shared.tags.is_empty());
+        assert_eq!(
+            definitions.tag_property_value("rust.rename", "system.action.call"),
+            None
+        );
         assert!(!command.properties.contains(&"lsp.rename.granted-by".into()));
         assert_eq!(
             definitions
-                .tag_property_value("rust.rename", "system.action.arguments")
+                .tag_property_value("rust.rename", "system.command.arguments")
                 .as_deref(),
             Some(r#"["new-name"]"#)
         );

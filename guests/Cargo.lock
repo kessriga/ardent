@@ -81,6 +81,7 @@ version = "0.0.0"
 dependencies = [
  "arrayvec",
  "blake3",
+ "cel",
  "fastrand",
  "indexmap",
  "jiff",
@@ -89,6 +90,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]

@@ -408,6 +408,7 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
     for (key, kind) in [
         ("system.root.name", "String"),
         ("system.action.enabled", "Boolean"),
+        ("system.action.call", "Operation"),
         ("system.action.arguments", "List<Argument>"),
         ("system.action.granted-by", "List<Tag>"),
     ] {
@@ -500,8 +501,12 @@ fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
         serde_saphyr::from_str::<NodeEditDeclaration>(&legacy_edit)?,
         edit
     );
-    let tag = FormatTag::default();
+    let tag = FormatTag {
+        commands: BTreeMap::from([("demo.rename".into(), "Rename".into())]),
+        ..Default::default()
+    };
     let cached = serde_saphyr::from_str(&yaml::to_string(&tag)?)?;
+    assert_eq!(tag, cached);
     let mut defs = Config::from_yaml(
         "schema: 1\nformats: {demo: {}}\ntag-definitions: {entry: {tags: [demo.item], color: '#123456'}}",
     )?.tag_definitions;
@@ -1631,6 +1636,7 @@ fn inspector_resolves_base_members_and_project_extensions_in_order() -> Result<(
             "system.root.tags",
             "system.root.description",
             "system.root.show-when-empty",
+            "system.root.commands",
             "system.root.name"
         ]
     );

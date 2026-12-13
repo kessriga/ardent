@@ -13,6 +13,10 @@ use crate::config;
 use arrayvec::ArrayString;
 
 const PLAIN_TYPES: &[(&str, ValueType)] = &[
+    ("command", ValueType::Command),
+    ("list<command>", ValueType::CommandList),
+    ("formula", ValueType::Formula),
+    ("operation", ValueType::Operation),
     ("action", ValueType::Action),
     ("argument", ValueType::Argument),
     ("node", ValueType::Node),

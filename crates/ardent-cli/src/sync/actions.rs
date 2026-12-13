@@ -521,6 +521,8 @@ impl Project {
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
         super::tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline)
             .map_err(io::Error::other)?;
+        #[cfg(test)]
+        definitions.extend_format_metadata(self.workspace.declarations.clone());
         let conflicts = self
             .browse_conflicts
             .read()

@@ -71,6 +71,7 @@ browser:
       view_text: v
       unset_value: x
       append_list_item: a
+      run_command: ">"
       add_property: o
       delete_property: d
       show_tag: t

@@ -1674,10 +1674,14 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("system.root.name"),
         Contents::Scalar,
     );
-    if keys.iter().any(|key| key == "system.action.arguments")
-        && let Some(parameters) = definitions.action_parameters(owner)
+    if let Some(key) = keys.iter().find(|key| {
+        matches!(
+            key.as_str(),
+            "system.action.arguments" | "system.command.arguments"
+        )
+    }) && let Some(parameters) = definitions.parameters(owner, key)
     {
-        fields.push(actions::parameter_list(&parameters, definitions));
+        fields.push(actions::parameter_list(&parameters, definitions, key));
     }
     entity_fields(type_tag.as_deref(), &tag_ids, &keys, fields, |key| {
         let value = definitions.tag_property_value(owner, key);

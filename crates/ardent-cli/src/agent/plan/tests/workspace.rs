@@ -6,6 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use ardent_core::actions::WorkspaceActionOffer;
+use ardent_core::tags::{DeclarationValue, FormatTag, TagDefinitions};
 
 use super::*;
 use crate::agent::action_signatures;
@@ -52,6 +53,23 @@ fn run_live_rust_case(module: &str, case: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn register_rename(project: &mut Project, provider: Arc<RenameProvider>) {
+    let registration = rename_registration(provider);
+    project.workspace.declarations.insert(
+        registration.id.clone(),
+        FormatTag {
+            is_node: false,
+            type_tag: Some("system.action".into()),
+            fields: BTreeMap::from([(
+                "system.action.call".into(),
+                DeclarationValue::Text("applyWorkspace(arguments)".into()),
+            )]),
+            ..Default::default()
+        },
+    );
+    project.workspace.registrations.push(registration);
+}
+
 fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
     let (dir, mut project) = rust_project(SOURCE)?;
     fs::write(
@@ -59,10 +77,7 @@ fn project() -> io::Result<(tempfile::TempDir, Project, Arc<RenameProvider>)> {
         "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  renamable: {actions: [[workspace, fixture.rename]]}\ntag-extensions:\n  rust.fn: {tags: [renamable]}\n",
     )?;
     let provider = Arc::new(RenameProvider::default());
-    project
-        .workspace
-        .registrations
-        .push(rename_registration(provider.clone()));
+    register_rename(&mut project, provider.clone());
     fs::write(dir.path().join("caller.txt"), CALLER)?;
     Ok((dir, project, provider))
 }
@@ -112,10 +127,7 @@ fn interrupted_project(
     drop(project);
     let mut restarted = Project::new(dir.path());
     let provider = Arc::new(RenameProvider::default());
-    restarted
-        .workspace
-        .registrations
-        .push(rename_registration(provider.clone()));
+    register_rename(&mut restarted, provider.clone());
     Ok((dir, restarted, provider))
 }
 
@@ -509,14 +521,72 @@ fn outline_and_agent_review_the_same_concrete_replacements() -> io::Result<()> {
 }
 
 #[test]
+fn workspace_approval_requires_the_declared_operation() -> io::Result<()> {
+    for call in [Some("createNode(arguments)"), None] {
+        let (dir, mut project, _) = project()?;
+        let revision = project.agent_outline("a.rs", SOURCE, &|| true)?.1;
+        let request = rename_request(&["restart".into()]);
+        let ActionPreview::Complete { digest, .. } =
+            project.preview(TARGET, &revision, &request, &|| true)?
+        else {
+            return Err(io::Error::other("expected rename preview"));
+        };
+        let action = project
+            .workspace
+            .declarations
+            .get_mut("fixture.rename")
+            .expect("registered action");
+        action.fields.clear();
+        if let Some(text) = call {
+            action.fields.insert(
+                "system.action.call".into(),
+                DeclarationValue::Text(text.into()),
+            );
+        }
+        assert_eq!(
+            fixture_rename_enabled(&project.available(TARGET, &revision, &|| true)?.workspace),
+            Some(false)
+        );
+        assert!(
+            project
+                .execute_preview(TARGET, &revision, &request, &digest)
+                .is_err()
+        );
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+        assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
+    }
+    Ok(())
+}
+
+#[test]
 fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -> io::Result<()> {
+    use ardent_core::commands::NodeCommands;
     use ardent_core::properties::{EditKind, EditTarget};
 
     let (dir, mut project, provider) = project()?;
-    let revision = project.agent_outline("a.rs", SOURCE, &|| true)?.1;
-    let request = rename_request(&["restart".into()]);
-    let ActionPreview::Complete { digest, .. } =
-        project.preview(TARGET, &revision, &request, &|| true)?
+    let (outline, revision) = project.agent_outline("a.rs", SOURCE, &|| true)?;
+    let (available, _) = project.action_choices(TARGET, &revision, &|| true)?;
+    let mut definitions = TagDefinitions::default();
+    definitions.extend_format_metadata(BTreeMap::from([(
+        "rust.fn".into(),
+        FormatTag {
+            commands: BTreeMap::from([("fixture.rename".into(), "Rename".into())]),
+            ..Default::default()
+        },
+    )]));
+    let node = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == TARGET)
+        .expect("selected function");
+    let command = NodeCommands::for_node(node, &revision, &definitions, &[])
+        .discover(available)
+        .into_iter()
+        .find(|command| command.id().as_str() == "fixture.rename")
+        .expect("fixture command on the selected function");
+    let request = command.request(&["restart".into()])?;
+    let run = command.node_command()?;
+    let ActionPreview::Complete { digest, .. } = run.preview(&mut project, &request, &|| true)?
     else {
         return Err(io::Error::other("expected rename preview"));
     };
@@ -537,11 +607,7 @@ fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -
         fixture_rename_enabled(&project.agent_action_choices(TARGET, &|| true)?.0.workspace),
         Some(false)
     );
-    assert!(
-        project
-            .execute_preview(TARGET, &revision, &request, &digest)
-            .is_err()
-    );
+    assert!(run.approve(&mut project, &request, &digest).is_err());
     toggle.original = "false".into();
     project.set_action_enabled(&toggle, &revision, "true", &|| true)?;
     let ActionPreview::Complete { digest, .. } =

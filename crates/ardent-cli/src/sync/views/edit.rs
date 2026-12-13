@@ -33,6 +33,14 @@ pub(crate) fn save_edit_with_result(
     active: &dyn Fn() -> bool,
     saved_definitions: impl FnOnce(TagDefinitions),
 ) -> io::Result<Option<String>> {
+    if matches!(target.kind, EditKind::Command { .. })
+        && !matches!(
+            target.kind.writer(),
+            EditKind::Tag { .. } | EditKind::UnsetTag { .. } | EditKind::Stored
+        )
+    {
+        return Err(stale());
+    }
     if target.kind.unset_declaration().is_some()
         && !matches!(
             target.kind.writer(),
@@ -108,6 +116,71 @@ fn stale() -> io::Error {
     )
 }
 
+fn check_command(
+    report: &Report,
+    plugins: &[ViewPlugin],
+    target: &EditTarget,
+    draft: &str,
+) -> io::Result<()> {
+    let EditKind::Command {
+        id,
+        provider,
+        declaration,
+        kind,
+        writer,
+        ..
+    } = &target.kind
+    else {
+        return Err(stale());
+    };
+    let ValueType::Plugin(name) = kind else {
+        return Err(stale());
+    };
+    let definitions = &report.tag_definitions;
+    let same_property = match writer.as_ref() {
+        EditKind::Tag {
+            declaration: ty, ..
+        }
+        | EditKind::UnsetTag {
+            declaration: ty, ..
+        } if target.plugin == TAG_VIEW && ty == kind => {
+            let key = target
+                .field
+                .strip_prefix("@self.")
+                .map(|field| format!("@self:{}.{field}", target.entry));
+            key.as_deref().unwrap_or(&target.field) == declaration
+        }
+        EditKind::Stored => {
+            plugins
+                .iter()
+                .find(|p| p.name == target.plugin)
+                .and_then(|p| p.property_declaration(&target.row_name))
+                == Some(declaration.as_str())
+                && definitions
+                    .property_definition(declaration)
+                    .and_then(|d| d.kind())
+                    == Some(*kind)
+        }
+        _ => false,
+    };
+    if !same_property
+        || target.original.is_empty()
+        || !definitions
+            .commands(definitions.property_base(Some(*kind)), &[])
+            .contains_key(id)
+        || report.values.command_revision(name.as_str(), id.as_str()) != Some(provider.as_str())
+    {
+        return Err(stale());
+    }
+    for value in [target.original.as_str(), draft] {
+        report
+            .values
+            .parse(name.as_str(), value)
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 pub(in crate::sync) fn commit(
     root: &Path,
     report: &Report,
@@ -127,6 +200,14 @@ pub(in crate::sync) fn commit(
     let hash = structure::content_hash(&bytes);
     if context.source_hashes.get(&target.file) != Some(&hash) {
         return Err(stale());
+    }
+    if let EditKind::Command { revision, .. } = &target.kind {
+        let positions =
+            identity::positions(root, &files, &report.tag_definitions)?.remove(&target.file);
+        if identity::with_suffix(actions::action_revision(format, &hash), positions) != *revision {
+            return Err(stale());
+        }
+        check_command(report, plugins, target, draft)?;
     }
     if target.entry.is_empty() && matches!(target.kind, EditKind::AddProperty { .. }) {
         let revision = actions::action_revision(format, &hash);
@@ -253,6 +334,11 @@ pub(in crate::sync) fn commit(
             &format.namespace,
             &properties,
         )?;
+        if matches!(target.kind, EditKind::Command { .. })
+            && !matches!(entry.fields.get(&target.field),Some(FieldValue::Text(accepted)) if accepted==draft)
+        {
+            return Err(stale());
+        }
         if let Some(FieldValue::Text(accepted)) = entry.fields.get(&target.field) {
             validate(accepted)?;
         }
@@ -264,7 +350,9 @@ pub(in crate::sync) fn commit(
                 "The edit closed.",
             ));
         }
-        if (first_save || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
+        if (first_save
+            || matches!(target.kind, EditKind::Command { .. })
+            || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
             && read_regular(project, Path::new(&target.file))? != bytes
         {
             return Err(stale());

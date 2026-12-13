@@ -1,5 +1,13 @@
+#[cfg(not(feature = "interactive-test"))]
 wit_bindgen::generate!({
     path: "../../../wit/value",
-    world: "value-plugin",
+    world: "command-plugin",
+    pub_export_macro: true,
+});
+
+#[cfg(feature = "interactive-test")]
+wit_bindgen::generate!({
+    path: "../../../wit/value",
+    world: "interactive-plugin",
     pub_export_macro: true,
 });

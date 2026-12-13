@@ -47,6 +47,9 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
+        if self.command_input(key, frame) {
+            return false;
+        }
         if self.viewer_key(key, frame)
             || self.queue_property_lookup_key(key)
             || self.dialog_key(key, frame, load)
@@ -167,6 +170,12 @@ impl Browser {
             }
         }
         let cursor = self.property_cursor();
+        if action == Some(Action::RunCommand)
+            && cursor.is_some_and(|c| c.draft.is_none() && c.inspections.is_empty())
+        {
+            self.choose_property_command();
+            return false;
+        }
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
         let list_modal = inspecting
             || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_change());

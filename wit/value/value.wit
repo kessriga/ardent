@@ -30,3 +30,34 @@ interface provider {
 world value-plugin {
     export provider;
 }
+
+interface commands {
+    enum argument-type { text, integer, boolean }
+    record argument {
+        name: string,
+        kind: argument-type,
+    }
+    record command {
+        kind: string,
+        name: string,
+        title: string,
+        arguments: list<argument>,
+    }
+    variant argument-value { text(string), integer(s64), unsigned(u64), boolean(bool) }
+    describe-commands: func() -> list<command>;
+    /// Return a candidate for the selected property. Only the host can save it.
+    run-command: func(name: string, kind: string, value: string, arguments: list<argument-value>) -> result<string, string>;
+}
+
+world command-plugin {
+    include value-plugin;
+    export commands;
+}
+
+world interactive-plugin {
+    include command-plugin;
+    import prompt: func(label: string) -> string;
+    import show-result: func(message: string);
+    import confirm: func(message: string) -> bool;
+    import review-edit: func(candidate: string) -> bool;
+}

@@ -1,5 +1,49 @@
 use super::*;
 
+use ardent_core::commands::{Interaction, Target};
+use ardent_core::properties::{EditKind, EditTarget};
+use std::task::{Context, Poll, Waker};
+
+fn prepare_date(doc: &Document, field: &str, id: &str) -> TestResult<(EditTarget, String)> {
+    let (&position, _) = doc
+        .edits
+        .iter()
+        .find(|(_, t)| {
+            t.field == field
+                && matches!(
+                    t.kind,
+                    EditKind::Stored | EditKind::Tag { .. } | EditKind::UnsetTag { .. }
+                )
+        })
+        .ok_or("missing edit")?;
+    let commands = doc.property_commands(position.0, position.1);
+    assert_eq!(
+        commands.len(),
+        2,
+        "{:?} {:?}",
+        doc.edits[&position],
+        doc.diagnostics
+    );
+    let command = commands
+        .iter()
+        .find(|c| c.id().as_str() == id)
+        .ok_or("missing command")?;
+    let Target::Property { edit, .. } = command.target() else {
+        return Err("wrong target".into());
+    };
+    let mut future =
+        doc.prepare_property_command(position, command, &[], Interaction::default())?;
+    for _ in 0..100 {
+        if let Poll::Ready(value) = future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            return Ok((*edit.clone(), value?));
+        }
+    }
+    Err("unexpected interaction".into())
+}
+
 fn assert_date_property(document: &Document, key: &str) {
     let definitions = &document.tag_definitions;
     let kind = definitions
@@ -130,6 +174,21 @@ tag-definitions:
             .collect::<Vec<_>>();
         let has = |name, value| rows.contains(&(name, value));
         assert!(has("count", "1"), "{rows:?} {:?}", document.diagnostics);
+        let mut eligible = 0;
+        for &(node, row) in document.declarations.keys() {
+            let commands = document.property_commands(node, row);
+            let declaration = document.property_definition(node, row).map(|(key, _)| key);
+            if !next.is_empty()
+                && declaration == Some("markdown.task.deadline")
+                && document.properties[&node][row].value == date
+            {
+                assert_eq!(commands.len(), 2);
+                eligible += 1;
+            } else {
+                assert!(commands.is_empty(), "{commands:?}");
+            }
+        }
+        assert_eq!(eligible, usize::from(!next.is_empty()));
         if next.is_empty() {
             assert!(
                 document
@@ -158,6 +217,26 @@ tag-definitions:
         assert_eq!(fs::read(root.join(FILE))?, source);
         assert_eq!(fs::read_to_string(dir.join("config.yaml"))?, config);
     }
+    let bytes = stored.replace("2026-12-01", "2029-01-01");
+    layout::write_atomic(&dir, view, bytes.as_bytes())?;
+    let document = open()?;
+    let (edit, candidate) = prepare_date(&document, "deadline", "datetime.previousDate")?;
+    assert_eq!(candidate, "2028-12-31");
+    crate::sync::views::save_edit(&crate::sync::Project::new(root), &edit, &candidate, &|| {
+        true
+    })?;
+    assert!(
+        open()?
+            .edits
+            .values()
+            .any(|e| e.field == "deadline" && e.original == candidate)
+    );
+    assert_eq!(fs::read(root.join(FILE))?, source);
+    layout::write_atomic(
+        &dir,
+        view,
+        stored.replace("2026-12-01", "next Friday").as_bytes(),
+    )?;
     fs::rename(
         dir.join("plugins/datetime/value.wasm"),
         dir.join("saved.wasm"),
@@ -194,6 +273,7 @@ fn synced(root: &Path, path: &str) -> TestResult<Document> {
     let project = Project::new(root);
     let report = sync::run_at(&project, Run::Browse { verify: None }).map_err(|e| e.to_string())?;
     let mut plugins = DocumentPlugins::new(report.browse_formats);
+    plugins.positions = project.positions.clone();
     plugins.views = report.views;
     plugins.computed.values = report.values;
     plugins.tag_definitions = report.tag_definitions;
@@ -204,7 +284,6 @@ fn synced(root: &Path, path: &str) -> TestResult<Document> {
 fn standalone_property_recomputes_its_base_after_a_saved_type_edit() -> TestResult {
     use crate::sync::{Project, views};
     use ardent_core::project_tags::TagHost;
-    use ardent_core::properties::{EditKind, EditTarget};
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -265,6 +344,42 @@ tag-extensions:
 }
 
 #[test]
+fn inherited_date_command_rechecks_the_default_then_writes_only_the_local_value() -> TestResult {
+    use crate::sync::{Project, views::save_edit};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    fs::write(root.join("lib.rs"), "fn observe() {}\n")?;
+    let config = "schema: 1
+formats: {rust: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  issue:
+    properties: {due: {type: datetime.DateTime, inline: true}}
+    fields: {issue.due: '2028-02-28'}
+tag-extensions:
+  rust.fn: {tags: [issue]}
+";
+    let file = dir.join("config.yaml");
+    fs::write(&file, config)?;
+    let project = Project::new(root);
+    let prepare = || prepare_date(&synced(root, "lib.rs")?, "issue.due", "datetime.nextDate");
+    let (target, leap) = prepare()?;
+    assert_eq!(leap, "2028-02-29");
+    fs::write(&file, config.replace("02-28", "02-27"))?;
+    assert!(save_edit(&project, &target, &leap, &|| true).is_err());
+    assert_eq!(prepare()?.0.original, "2028-02-27");
+    fs::write(&file, config)?;
+    let (target, leap) = prepare()?;
+    save_edit(&project, &target, &leap, &|| true)?;
+    assert_eq!(prepare()?.0.original, leap);
+    assert_eq!(fs::read_to_string(file)?, config);
+    Ok(())
+}
+
+#[test]
 fn project_date_and_boolean_reopen_on_the_same_rust_node() -> TestResult {
     use crate::sync::{Project, views::save_edit};
     let temp = tempfile::tempdir()?;
@@ -317,6 +432,77 @@ tag-extensions:
         "{rows:?}"
     );
     assert!(rows.iter().any(|p| p.name == "closed" && p.value == "true"));
+    let (previous, day) = prepare_date(&reopened, "issue.due", "datetime.previousDate")?;
+    assert_eq!(day, "2028-02-28");
+    save_edit(&project, &previous, &day, &|| true)?;
+    assert!(save_edit(&project, &previous, &day, &|| true).is_err());
+    let (next, leap) = prepare_date(&open()?, "issue.due", "datetime.nextDate")?;
+    assert_eq!(next.original, day);
+    assert_eq!(leap, "2028-02-29");
+    save_edit(&project, &next, &leap, &|| true)?;
+    let mut current = open()?;
+    let (edit, _) = prepare_date(&current, "issue.due", "datetime.nextDate")?;
+    assert_eq!(edit.original, leap);
+    let pos = *current
+        .edits
+        .iter()
+        .find(|(_, e)| e.field == "issue.due")
+        .ok_or("missing date")?
+        .0;
+    let command = current.property_commands(pos.0, pos.1).remove(0);
+    assert!(
+        current
+            .prepare_property_command(
+                pos,
+                &command,
+                &["unexpected".into()],
+                Interaction::default()
+            )
+            .is_err()
+    );
+    let writable = current.edits.remove(&pos).ok_or("missing date")?;
+    assert!(current.property_commands(pos.0, pos.1).is_empty());
+    assert!(
+        current
+            .prepare_property_command(pos, &command, &[], Interaction::default())
+            .is_err()
+    );
+    for (limit, id) in [
+        ("9999-12-31", "datetime.nextDate"),
+        ("0000-01-01", "datetime.previousDate"),
+    ] {
+        let doc = open()?;
+        save_edit(&project, &doc.edits[&pos], limit, &|| true)?;
+        assert!(prepare_date(&open()?, "issue.due", id).is_err());
+        assert_eq!(open()?.edits[&pos].original, limit);
+    }
+    assert_eq!(
+        fs::read_to_string(root.join("lib.rs"))?,
+        "fn observe() {}\n"
+    );
+    assert_eq!(writable.original, leap);
+    let second=config.replace("tag-extensions:", "  review:\n    properties:\n      due: {type: datetime.DateTime, show-when-empty: true}\ntag-extensions:").replace("tags: [issue]","tags: [issue, review]");
+    fs::write(dir.join("config.yaml"), &second)?;
+    let two = open()?;
+    let other = two
+        .edits
+        .values()
+        .find(|e| e.field == "review.due")
+        .ok_or("missing second date")?;
+    save_edit(&project, other, "2029-01-01", &|| true)?;
+    let both = open()?;
+    let (issue, candidate) = prepare_date(&both, "issue.due", "datetime.nextDate")?;
+    save_edit(&project, &issue, &candidate, &|| true)?;
+    let saved = open()?;
+    let (review, _) = prepare_date(&saved, "review.due", "datetime.previousDate")?;
+    assert_eq!(review.original, "2029-01-01");
+    let (due, proposal) = prepare_date(&saved, "issue.due", "datetime.nextDate")?;
+    assert_eq!(due.original, "0000-01-02");
+    fs::write(
+        dir.join("config.yaml"),
+        second.replacen("datetime.DateTime", "String", 1),
+    )?;
+    assert!(save_edit(&project, &due, &proposal, &|| true).is_err());
     fs::write(
         dir.join("config.yaml"),
         config.replace("DateTime", "Datetime"),

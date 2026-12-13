@@ -43,6 +43,6 @@ interface functions {
 world computed {
   import functions;
   use types.{inputs, evaluation-error, signature, result-type};
-  export compile: func(expression: string, functions: list<signature>, operations: list<tuple<string, string>> ) -> result<inputs, string>;
+  export compile: func(expression: string, functions: list<signature>, operations: list<tuple<string, string>>, effects: list<string>) -> result<inputs, string>;
   export evaluate: func(input: string, expected: result-type) -> result<string, evaluation-error>;
 }

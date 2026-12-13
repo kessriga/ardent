@@ -1163,6 +1163,10 @@ fn sync_rebuilds_commands_cached_with_tag_inheritance() -> TestResult {
     let current: Value = yaml::read(&fs::read_to_string(&path)?, 1)?;
     assert_eq!(current["declarations"]["rust.rename"]["base"], "lsp.rename");
     assert_eq!(
+        current["declarations"]["rust.fn"]["commands"]["rust.rename"],
+        "Rename"
+    );
+    assert_eq!(
         current["declarations"]["lsp.rename"]["base"],
         "system.action"
     );

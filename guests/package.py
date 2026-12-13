@@ -75,10 +75,19 @@ def package_fields(pairs):
     return fields
 
 
+def reject_interaction(*args):
+    raise ValueError("command interaction is unavailable during package inspection")
+
+
 def stage_packages(build_directory, staging):
     engine = Engine()
     linker = Linker(engine)
     linker.add_wasip2()
+    values = Linker(engine)
+    values.add_wasip2()
+    with values.root() as root:
+        for name in ("prompt", "show-result", "confirm", "review-edit"):
+            root.add_func(name, reject_interaction)
     packages = []
     for path in Path(__file__).resolve().parent.glob("*/package.json"):
         declarations = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=package_fields)
@@ -96,7 +105,7 @@ def stage_packages(build_directory, staging):
         name = path.parent.name
         artifact = f"ardent_{name.replace('-', '_')}_component.wasm"
         component_bytes = (build_directory / artifact).read_bytes()
-        metadata = describe(engine, linker, component_bytes, kind)
+        metadata = describe(engine, values if kind == "value" else linker, component_bytes, kind)
         if metadata.name != name:
             raise ValueError(f"{name} component declared its name as {metadata.name!r}")
         directory = staging / name
