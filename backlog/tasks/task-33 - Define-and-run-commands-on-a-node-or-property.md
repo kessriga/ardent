@@ -1,11 +1,11 @@
 ---
 id: TASK-33
 title: Define and run commands on a node or property
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-11-30 23:27'
-updated_date: '2026-12-13 15:49'
+updated_date: '2026-12-13 19:47'
 labels: []
 dependencies:
   - TASK-53
@@ -14,7 +14,7 @@ references:
   - TASK-32
   - TASK-52
   - AOM.md
-  - openspec/changes/task-33-command-interface
+  - openspec/changes/archive/2026-12-13-task-33-command-interface
 type: feature
 ordinal: 33000
 ---
@@ -46,9 +46,9 @@ remains available to formulas.
 <!-- DOD:BEGIN -->
 - [x] #1 Changed Markdown is formatted with rumdl
 - [x] #2 README and specs match the new behavior
-- [ ] #3 OpenSpec change archived in the same PR when the task has one
-- [ ] #4 For code or input changes, record the maintainer’s passing just check after the last fix.
-- [ ] #5 For prose or planning changes alone, the documentation checks pass.
+- [x] #3 OpenSpec change archived in the same PR when the task has one
+- [x] #4 For code or input changes, record the maintainer’s passing just check after the last fix.
+- [x] #5 For prose or planning changes alone, the documentation checks pass.
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -112,3 +112,22 @@ regression to just check-fast. It passed with 847 Rust tests and one recipe test
 in the user account, compared all five installed packages with the release and synced the examples using the user
 packages.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Ardent and plugins can offer commands for the selected node or property. Creation and semantic rename use the existing
+action grants and approval checks. The datetime plugin changes only populated, writable dates. Plugin commands can wait
+for interaction without blocking the terminal. The installer can refresh bundled plugins that use the old declaration
+syntax.
+
+The delegated final `RUST_TEST_THREADS=2 just check` passed after the last fix. Formatting, Clippy and the build passed,
+along with 1,269 Rust tests and all 11 recipe tests. Seven Rust tests are subprocess entry points. A plugin refresh
+subprocess failed without diagnostics in one four-thread run and passed on rerun.
+
+`just check-fast`, all 186 native guest tests and three packaging tests passed. Rebuilt the release plugins and embedded
+evaluator with WASI SDK 34 and verified the packaged files.
+
+Synced the four specifications and archived the command interface. Markdown formatting and all 19 strict OpenSpec checks
+passed.
+<!-- SECTION:FINAL_SUMMARY:END -->

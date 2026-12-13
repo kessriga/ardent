@@ -31,7 +31,7 @@
 
 - [x] 4.1 Run guest and packaging checks, rebuild changed bundles and run `just check-fast` after the last fix.
 - [x] 4.2 Format changed Markdown, read back TASK-33 and run `openspec validate --all --strict`.
-- [ ] 4.3 After review, record the maintainer's or delegated final `just check` result in TASK-33.
+- [x] 4.3 After review, record the maintainer's or delegated final `just check` result in TASK-33.
 
 ## Workflow follow-up
 

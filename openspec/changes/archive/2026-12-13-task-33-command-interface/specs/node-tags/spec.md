@@ -2,11 +2,11 @@
 
 ### Requirement: Built-in tag hierarchy
 
-`#system.root` SHALL have no base and SHALL declare `commands` as a list of command references. Its direct descendant is
-`#system.tag`, which declares `system.tag.color`, `system.tag.actions` and `system.tag.children`. Format mixins,
-`#system.node`, `#system.action`, `#system.command`, `#system.argument`, `#system.type` and `#system.property` have base
-`#system.tag`. Structural format types, including file types, have base `#system.node`. Resolution SHALL follow the base
-and all contributing `tags`. Every inheritance path SHALL end at `#system.root`.
+`#system.root` SHALL have no base and declare `commands` as a list of command references. `#system.tag` has base
+`#system.root` and declares `color`, `actions` and `children`. Format mixins, `#system.node`, `#system.action`,
+`#system.command`, `#system.argument`, `#system.type` and `#system.property` have base `#system.tag`. Structural format
+types, including file types, have base `#system.node`. Resolution SHALL follow `base` and all `tags`. Every path SHALL
+end at `#system.root`.
 
 #### Scenario: Validate a project tag declaration
 

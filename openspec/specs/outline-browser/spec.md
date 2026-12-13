@@ -2128,14 +2128,14 @@ type, owning property and available edit action.
 
 ### Requirement: Browse LSP commands by plugin
 
-From the explorer or outline, `C` SHALL open read-only Commands grouped by plugin. Rows SHALL show qualified action IDs
-and any reason a command is unavailable. Pressing `p` SHALL inspect resolved properties, inherited tags and their
-owners. Catalog rows and inspector references SHALL mark declarations that inherit `system.action` with `@`. Browsing
-and selecting commands SHALL never execute them.
+From the explorer or outline, `C` SHALL open read-only Commands grouped by provider. Rows SHALL show qualified command
+IDs prefixed by `>` and any reason a command is unavailable. Pressing `p` SHALL inspect resolved properties, inherited
+tags and their owners. Catalog rows and inspector references SHALL mark declarations that inherit `system.action` with
+`@`. Browsing and selecting commands SHALL never execute them.
 
 #### Scenario: Inspect Rust rename offline
 
-- **WHEN** a reader presses `C` from the explorer, expands Rust, selects `@rust.rename` and presses `p` while the server
+- **WHEN** a reader presses `C` from the explorer, expands Rust, selects `>rust.rename` and presses `p` while the server
   is offline
 - **THEN** the Commands row shows the unavailable reason and the standard property inspector shows the inherited LSP
   contract
@@ -2149,9 +2149,10 @@ and selecting commands SHALL never execute them.
 
 ### Requirement: Preview a semantic rename from the source outline
 
-The default `r` binding on a source outline node SHALL open the new-name field before contacting the action host or
-server. Submitting a name SHALL resolve the effective grant and prepare the rename for review. Approval SHALL apply the
-reviewed edits through the shared action host. Canceling the prompt or preview SHALL leave all files untouched.
+The default `r` binding on a source outline node SHALL start the semantic rename command and open the new-name field
+before contacting the action host or server. Submitting a name SHALL resolve the effective grant and prepare the rename
+for review. Approval SHALL apply the reviewed edits through the shared action host. Canceling the prompt or preview
+SHALL leave all files untouched.
 
 #### Scenario: Request and cancel a rename
 
