@@ -63,6 +63,7 @@ struct CommandDeclaration {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SharedCommand {
+    call: String,
     title: String,
     description: String,
     target: String,
@@ -218,10 +219,16 @@ impl LanguageServer {
                     type_tag: Some(command.type_tag.clone()),
                     properties: command.properties.clone(),
                     arguments: Some(command.arguments.clone()),
-                    fields: BTreeMap::from([(
-                        format!("{id}.target"),
-                        DeclarationValue::Text(command.target.clone()),
-                    )]),
+                    fields: BTreeMap::from([
+                        (
+                            format!("{id}.target"),
+                            DeclarationValue::Text(command.target.clone()),
+                        ),
+                        (
+                            "system.action.call".into(),
+                            DeclarationValue::Text(command.call.clone()),
+                        ),
+                    ]),
                     description: Some(command.description.clone()),
                     ..Default::default()
                 };
@@ -287,6 +294,18 @@ mod tests {
                 Some(format!(r#"["shared.{package}"]"#))
             );
             assert!(catalog.matches_tag(&id, &[], "system.action"));
+            assert_eq!(
+                catalog
+                    .action_call(ActionVerb::Workspace, &id)
+                    .map(|call| call.call()),
+                Some("applyWorkspace(arguments)")
+            );
+            assert!(
+                catalog
+                    .commands(&format!("shared.{package}"), &[])
+                    .keys()
+                    .any(|key| key.as_str() == id)
+            );
         }
         Ok(())
     }

@@ -1,9 +1,23 @@
 use std::sync::LazyLock;
 
 use super::{
-    ACTION, ARGUMENT, COMMAND, MemberDefinition, NODE, PROPERTY, PROPERTY_BASE, PropertyDefinition,
-    PropertyExpression, ROOT, SOURCE_RANGE, TAG, TYPE, TagExpressions, ValueType, type_entities,
+    ACTION, ARGUMENT, ActionVerb, COMMAND, MemberDefinition, NODE, PROPERTY, PROPERTY_BASE,
+    PropertyDefinition, PropertyExpression, ROOT, SOURCE_RANGE, TAG, TYPE, TagExpressions,
+    ValueType, type_entities,
 };
+use crate::commands::Operation;
+
+pub(crate) const ACTION_CALLS: &[Operation] = &[
+    Operation::new(ActionVerb::Workspace, "applyWorkspace(arguments)"),
+    Operation::new(ActionVerb::CreateNode, "createNode(arguments)"),
+    Operation::new(ActionVerb::SetProperty, "setProperty(arguments)"),
+    Operation::new(ActionVerb::AddProperty, "addProperty(arguments)"),
+    Operation::new(ActionVerb::AppendListItem, "appendListItem(arguments)"),
+    Operation::new(ActionVerb::UnsetValue, "unsetValue(arguments)"),
+    Operation::new(ActionVerb::DeleteProperty, "deleteProperty(arguments)"),
+    Operation::new(ActionVerb::DeleteNode, "deleteNode(arguments)"),
+    Operation::new(ActionVerb::MoveNode, "moveNode(arguments)"),
+];
 
 /// Root identity and tag color have dedicated storage. These inherited values belong to the node.
 pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefinition)] {

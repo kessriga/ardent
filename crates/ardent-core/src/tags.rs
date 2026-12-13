@@ -13,6 +13,7 @@ use crate::theme::Rgb;
 use crate::view::{FieldValue, Fields, ViewEntry};
 
 mod builtins;
+pub(crate) use builtins::ACTION_CALLS;
 mod child_defaults;
 mod choice_edit;
 pub use choice_edit::{ChoiceEdit, ChoiceRemapError};

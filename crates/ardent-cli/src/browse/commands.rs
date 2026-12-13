@@ -36,6 +36,7 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
     for (id, declaration) in &mut declarations {
         if LanguageServer::is_shared_tag(id) {
             declaration.type_tag = Some(COMMAND.into());
+            declaration.fields.remove("system.action.call");
         }
     }
     let mut register = |provider: &str, id: String, title: &str| {
@@ -226,6 +227,10 @@ mod tests {
             .ok_or("missing shared command")?;
         assert_eq!(shared.type_tag.as_deref(), Some("system.command"));
         assert!(shared.tags.is_empty());
+        assert_eq!(
+            definitions.tag_property_value("rust.rename", "system.action.call"),
+            None
+        );
         assert!(!command.properties.contains(&"lsp.rename.granted-by".into()));
         assert_eq!(
             definitions

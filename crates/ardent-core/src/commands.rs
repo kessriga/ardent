@@ -34,42 +34,26 @@ impl std::fmt::Display for CommandId {
 
 /// Only registered functions can consume the arguments bound by an action signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Operation(ActionVerb);
+pub struct Operation {
+    verb: ActionVerb,
+    call: &'static str,
+}
 
 impl Operation {
-    pub fn new(verb: ActionVerb) -> Self {
-        Self(verb)
+    pub(crate) const fn new(verb: ActionVerb, call: &'static str) -> Self {
+        Self { verb, call }
     }
 
     pub fn call(self) -> &'static str {
-        match self.0 {
-            ActionVerb::Workspace => "applyWorkspace(arguments)",
-            ActionVerb::CreateNode => "createNode(arguments)",
-            ActionVerb::SetProperty => "setProperty(arguments)",
-            ActionVerb::AddProperty => "addProperty(arguments)",
-            ActionVerb::AppendListItem => "appendListItem(arguments)",
-            ActionVerb::UnsetValue => "unsetValue(arguments)",
-            ActionVerb::DeleteProperty => "deleteProperty(arguments)",
-            ActionVerb::DeleteNode => "deleteNode(arguments)",
-            ActionVerb::MoveNode => "moveNode(arguments)",
-        }
+        self.call
     }
 
     fn registered() -> impl Iterator<Item = Self> {
-        use ActionVerb::*;
-        [
-            Workspace,
-            CreateNode,
-            SetProperty,
-            AddProperty,
-            AppendListItem,
-            UnsetValue,
-            DeleteProperty,
-            DeleteNode,
-            MoveNode,
-        ]
-        .into_iter()
-        .map(Self)
+        crate::tags::ACTION_CALLS.iter().copied()
+    }
+
+    pub(crate) fn implements(self, verb: ActionVerb) -> bool {
+        self.verb == verb
     }
 
     pub fn function_names() -> Vec<String> {
@@ -87,7 +71,7 @@ impl Operation {
         expected: ActionVerb,
         run: impl FnOnce() -> io::Result<T>,
     ) -> io::Result<T> {
-        if self.0 != expected {
+        if !self.implements(expected) {
             return Err(io::Error::other("Action call does not match its grant"));
         }
         run()
@@ -258,14 +242,8 @@ impl<'a> NodeCommand<'a> {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
-        let call = match self.action {
-            ActionId::CreateNode => Operation::new(ActionVerb::CreateNode),
-            ActionId::Workspace(_) => Operation::new(ActionVerb::Workspace),
-            _ => return Err(io::Error::other("Unexpected command action")),
-        };
-        call.execute(self.verb(request)?, || {
-            host.execute_preview(self.node, self.revision, request, digest)
-        })
+        self.verb(request)?;
+        host.execute_preview(self.node, self.revision, request, digest)
     }
 }
 

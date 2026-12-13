@@ -4,6 +4,7 @@ commands:
     title: Rename
     description: Rename the selected declaration and its resolved references.
     base: system.action
+    call: applyWorkspace(arguments)
     target: identifier
     properties:
       target:

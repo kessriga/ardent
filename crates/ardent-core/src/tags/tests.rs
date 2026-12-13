@@ -408,6 +408,7 @@ fn action_tag_exposes_common_and_verb_specific_declarations() -> Result<(), Box<
     for (key, kind) in [
         ("system.root.name", "String"),
         ("system.action.enabled", "Boolean"),
+        ("system.action.call", "Operation"),
         ("system.action.arguments", "List<Argument>"),
         ("system.action.granted-by", "List<Tag>"),
     ] {

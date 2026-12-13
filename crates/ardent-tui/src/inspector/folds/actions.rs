@@ -199,7 +199,7 @@ fn group(
             tags.push(tag.clone());
         }
     }
-    let mut fields = action_values(name, verb);
+    let mut fields = action_values(name, verb, definitions);
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
     let keys: BTreeSet<_> = choices.iter().map(|g| g.target).collect();
@@ -251,7 +251,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };
-    let mut fields = action_values(name, grant.verb);
+    let mut fields = action_values(name, grant.verb, definitions);
     if grant.verb == ActionVerb::AddProperty
         && let ActionOwner::Tag(tag) = owner
     {
@@ -293,17 +293,19 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
     )
 }
 
-fn action_values(name: &str, verb: ActionVerb) -> Vec<Field> {
-    let description = verb.description();
-    vec![
+fn action_values(name: &str, verb: ActionVerb, definitions: &TagDefinitions) -> Vec<Field> {
+    let mut fields = vec![
         scalar("name", name, Some("system.root.name")),
-        scalar("description", description, Some("system.root.description")),
         scalar(
-            "call",
-            ardent_core::commands::Operation::new(verb).call(),
-            Some("system.action.call"),
+            "description",
+            verb.description(),
+            Some("system.root.description"),
         ),
-    ]
+    ];
+    if let Some(call) = definitions.action_call(verb, name) {
+        fields.push(scalar("call", call.call(), Some("system.action.call")));
+    }
+    fields
 }
 
 fn enabled(value: bool, instance: Option<&InspectorAction>) -> Field {

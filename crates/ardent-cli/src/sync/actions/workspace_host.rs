@@ -21,6 +21,8 @@ use crate::sync::views;
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceActions {
+    #[cfg(test)]
+    pub(crate) declarations: BTreeMap<String, ardent_core::tags::FormatTag>,
     pub(crate) registrations: Vec<WorkspaceRegistration>,
     preview: Arc<Mutex<Option<(String, WorkspaceRequest)>>>,
 }
@@ -80,7 +82,11 @@ impl Selection {
             else {
                 continue;
             };
-            let enabled = action.provider.supports(node, active)
+            let enabled = self
+                .definitions
+                .action_call(grant.verb, &grant.target)
+                .is_some()
+                && action.provider.supports(node, active)
                 && self
                     .disabled_actions
                     .get(&node.path)
@@ -198,6 +204,22 @@ impl Selection {
         if !offers.contains(&request.offer) {
             return Err(stale());
         }
+        let call = self
+            .definitions
+            .action_call(ActionVerb::Workspace, &request.id)
+            .ok_or_else(|| io::Error::other("Missing workspace action call"))?;
+        call.execute(ActionVerb::Workspace, || {
+            self.publish_workspace(project, request, tag_revisions, active)
+        })
+    }
+
+    fn publish_workspace(
+        self,
+        project: &Project,
+        request: &WorkspaceRequest,
+        tag_revisions: &mut TagRevisions,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(Created, String, BTreeSet<String>)> {
         let action = self.registration(&request.id)?;
         let current = WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;

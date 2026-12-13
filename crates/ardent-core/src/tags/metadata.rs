@@ -11,7 +11,7 @@ use super::{
     ROOT, TAG, TagDefinitions, builtins,
 };
 use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
-use crate::commands::{self, CommandId};
+use crate::commands::{self, CommandId, Operation};
 use crate::outline::{self, Node};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
@@ -476,6 +476,21 @@ impl TagDefinitions {
             .chars()
             .filter(|ch| !ch.is_whitespace())
             .eq(spelling.chars())
+    }
+
+    /// Named actions inherit their call. Direct grants of host actions use the built-in definitions.
+    pub fn action_call(&self, verb: ActionVerb, target: &str) -> Option<Operation> {
+        if verb == ActionVerb::Workspace {
+            if !self.matches_tag(target, &[], super::ACTION) {
+                return None;
+            }
+            let call = self.tag_property_value(target, "system.action.call")?;
+            return Operation::parse(&call).filter(|op| op.implements(verb));
+        }
+        builtins::ACTION_CALLS
+            .iter()
+            .copied()
+            .find(|op| op.implements(verb))
     }
 
     /// Action-list members inherited by this type and its assigned tags, in contribution order.
