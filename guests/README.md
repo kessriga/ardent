@@ -41,11 +41,12 @@ To offer a language-server command, declare its local name, shared prototype and
 }
 ```
 
-The Rust command `rust.rename` has base `lsp.rename`, which has base `system.action`. The package’s `granted-by` list
-names the selected node types that grant the action. Ardent qualifies them with the scanner namespace and shows them in
-`system.action.granted-by`. An optional `parent-types` list restricts the selected node’s immediate parent. Rust rename
-has no parent restriction. The shared command declares the identifier target and defines `new-name` in its ordered
-argument list as a required string. Ardent uses that argument for each invocation. See
+The command `>rust.rename` inherits from `#system.command` through `>lsp.rename`. The action `@rust.rename` inherits
+from `#system.action` through `@lsp.rename`, which declares `applyWorkspace(arguments)` as its `call`. The package’s
+`granted-by` list names the selected node types that grant the action. Ardent qualifies them with the scanner namespace
+and shows them in `system.action.granted-by`. An optional `parent-types` list restricts the selected node’s immediate
+parent. Rust rename has no parent restriction. The shared command declares the identifier target and defines `new-name`
+in its ordered argument list as a required string. Ardent uses that argument for each invocation. See
 [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
 executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
 
@@ -177,10 +178,11 @@ prototype. Implement `commands.run-command` to return the proposed text for the 
 commands returns an empty list and rejects unknown commands. Keep `provider.apply` pure for CEL callers.
 
 Use the `interactive-plugin` world to call `prompt`, `show-result`, `confirm` and `review-edit`. Write sequential guest
-code. Wasmtime suspends the call while the host waits. Only command invocations have access to these imports. Esc
-cancels the invocation. Ardent checks the exact candidate after review and asks for review itself if an interactive
-guest skips that step. Confirmation of a message grants no write access. Ardent validates the result and checks the
-selection, provider and permissions before saving through the property editor.
+code. Wasmtime suspends the call while the host waits. Only command invocations can use these imports. The packager
+rejects calls to them during metadata inspection. Answering no to `confirm` resumes the guest with `false`. Declining an
+edit review or pressing Esc cancels the invocation. Ardent checks the exact candidate after review and asks for review
+itself if an interactive guest skips that step. Confirmation of a message grants no write access. Ardent validates the
+result and checks the selection, provider and permissions before saving through the property editor.
 
 The action's `call` is one registered operation, such as `setProperty(arguments)`. The host binds `arguments` to the
 action signature. Nested effects and sequences are invalid. A successful operation may return no value.

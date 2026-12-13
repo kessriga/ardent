@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 23:27'
-updated_date: '2026-12-12 23:56'
+updated_date: '2026-12-13 08:00'
 labels: []
 dependencies:
   - TASK-53
@@ -88,4 +88,11 @@ RUST_TEST_THREADS=4 just check-fast passed with a clean user configuration. A pr
 preparing a live Rust rename. The native guest workspace and both package tests passed. Built the changed datetime and
 CEL components directly for wasm32-wasip2 because the local WASI SDK lacks stdbool.h. The maintainer’s final just check
 and archival remain pending.
+
+Fixed the review findings. Create and Rename check inherited membership on the selected node. Discovery rejects offers
+for another node or revision. The Inspector and action host resolve the same operation. A negative confirmation resumes
+the guest. Declining an edit review cancels it. Packaging now supports interactive providers.
+
+After the fixes, RUST_TEST_THREADS=4 just check-fast passed with a clean user configuration. All 186 native guest tests,
+three packaging tests and 19 OpenSpec checks passed. The final just check remains with the maintainer.
 <!-- SECTION:NOTES:END -->
