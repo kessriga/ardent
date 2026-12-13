@@ -165,6 +165,7 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

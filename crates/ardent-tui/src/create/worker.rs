@@ -99,7 +99,7 @@ impl Pending {
                         let Some(command) = commands.create(&mut *service)? else {
                             return Ok(Response::Types(Vec::new(), None));
                         };
-                        let preview = if let Target::Create { choices, .. } = &command.target
+                        let preview = if let Target::Create { choices, .. } = command.target()
                             && let [only] = choices.as_slice()
                         {
                             let request =
@@ -113,7 +113,7 @@ impl Pending {
                         } else {
                             None
                         };
-                        let Target::Create { choices, .. } = command.target else {
+                        let Target::Create { choices, .. } = command.into_target() else {
                             return Err(io::Error::other("Expected a creation command"));
                         };
                         Ok(Response::Types(choices, preview))

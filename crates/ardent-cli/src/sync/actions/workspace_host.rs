@@ -8,6 +8,8 @@ use ardent_core::actions::{
 };
 use ardent_core::structure;
 use ardent_core::tags::ActionVerb;
+#[cfg(test)]
+use ardent_core::tags::FormatTag;
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{
@@ -22,7 +24,7 @@ use crate::sync::views;
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceActions {
     #[cfg(test)]
-    pub(crate) declarations: BTreeMap<String, ardent_core::tags::FormatTag>,
+    pub(crate) declarations: BTreeMap<String, FormatTag>,
     pub(crate) registrations: Vec<WorkspaceRegistration>,
     preview: Arc<Mutex<Option<(String, WorkspaceRequest)>>>,
 }

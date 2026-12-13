@@ -1,7 +1,8 @@
 use jiff::civil::Date;
 
+use ardent_value_bindings::exports::ardent::value::commands::{self, ArgumentValue, Command};
 use ardent_value_bindings::exports::ardent::value::provider::{
-    Command, Declaration, Field, Guest, Instance, Metadata,
+    Declaration, Field, Guest, Instance, Metadata,
 };
 
 struct Datetime;
@@ -30,8 +31,42 @@ fn value(text: String, time: Option<String>) -> Instance {
     }
 }
 
-impl ardent_value_bindings::exports::ardent::value::commands::Guest for Datetime {
-    fn run_command(name: String, kind: String, value: String) -> Result<String, String> {
+impl commands::Guest for Datetime {
+    fn describe_commands() -> Vec<Command> {
+        [("nextDate", "Next date"), ("previousDate", "Previous date")]
+            .map(|(name, title)| Command {
+                kind: TYPE.into(),
+                name: name.into(),
+                title: title.into(),
+                #[cfg(feature = "interactive-test")]
+                arguments: if name == "previousDate" {
+                    vec![commands::Argument {
+                        name: "days".into(),
+                        kind: commands::ArgumentType::Integer,
+                    }]
+                } else {
+                    vec![]
+                },
+                #[cfg(not(feature = "interactive-test"))]
+                arguments: vec![],
+            })
+            .into()
+    }
+
+    fn run_command(
+        name: String,
+        kind: String,
+        value: String,
+        arguments: Vec<ArgumentValue>,
+    ) -> Result<String, String> {
+        match (name.as_str(), arguments.as_slice()) {
+            #[cfg(feature = "interactive-test")]
+            ("previousDate", [ArgumentValue::Integer(1)]) => (),
+            #[cfg(feature = "interactive-test")]
+            ("previousDate", _) => return Err("Expected one day".into()),
+            (_, []) => (),
+            _ => return Err("Unexpected arguments".into()),
+        }
         let input = Self::parse(kind.clone(), value)?;
         let candidate = Self::apply(kind, name, input)?.text;
         #[cfg(all(feature = "interactive-test", target_arch = "wasm32"))]
@@ -70,12 +105,6 @@ impl Guest for Datetime {
                     },
                 ],
                 operations: vec!["nextDate".into(), "previousDate".into()],
-                commands: [("nextDate", "Next date"), ("previousDate", "Previous date")]
-                    .map(|(name, title)| Command {
-                        name: name.into(),
-                        title: title.into(),
-                    })
-                    .into(),
             }],
         }
     }

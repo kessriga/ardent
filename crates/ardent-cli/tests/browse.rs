@@ -2658,6 +2658,13 @@ fn deadline_command_yields_to_resize_and_sync_until_review() -> io::Result<()> {
     session.keys(b"\x19n")?;
     session.wait_status_text("Command cancelled")?;
     assert_eq!(fs::read_to_string(&stored)?, original);
+    session.keys(b">\x1b[B\r")?;
+    session.wait_status_text("days (Integer)")?;
+    session.keys(b"1\r")?;
+    session.wait_status_text("Name")?;
+    session.keys(b"\x1b")?;
+    session.wait_status_text("Command cancelled")?;
+    assert_eq!(fs::read_to_string(&stored)?, original);
     session.keys(b"\x03")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());

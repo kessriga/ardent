@@ -36,7 +36,7 @@ impl Dialog {
                 WorkspaceCommand::Rename(commands) => {
                     let rename = commands.semantic_rename(&mut *actions, &active)?;
                     let request = rename.request(&values)?;
-                    let Target::Workspace(offer) = rename.target else {
+                    let Target::Workspace(offer) = rename.into_target() else {
                         return Err(io::Error::other("Expected a workspace command"));
                     };
                     (offer, request)

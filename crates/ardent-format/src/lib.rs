@@ -15,7 +15,7 @@ pub use runtime::computed::{
     Signature as FunctionSignature,
 };
 pub use runtime::node_functions::NodeFunctions;
-pub use runtime::value::{ValuePlugin, ValuePlugins};
+pub use runtime::value::{ValueCommand, ValuePlugin, ValuePlugins};
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
 

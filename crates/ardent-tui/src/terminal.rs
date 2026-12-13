@@ -1,7 +1,7 @@
 //! Own the terminal modes for a browser session and dispatch input to its navigation state.
 
 use std::io::{self, IsTerminal, Write};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Weak, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -118,7 +118,7 @@ fn event_loop(
     save: Arc<Save>,
     interrupted: &mut dyn FnMut() -> Option<Exit>,
 ) -> io::Result<Exit> {
-    let submit = |target: &EditTarget, draft: &str, lifetime: std::sync::Weak<()>| {
+    let submit = |target: &EditTarget, draft: &str, lifetime: Weak<()>| {
         let (tx, rx) = mpsc::channel();
         let save = Arc::clone(&save);
         let target = target.clone();

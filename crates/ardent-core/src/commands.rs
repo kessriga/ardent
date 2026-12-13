@@ -2,15 +2,42 @@
 use std::collections::BTreeMap;
 use std::io;
 
+use thiserror::Error;
+
 mod interaction;
-pub use interaction::{Interaction, Question};
+pub use interaction::{Interaction, Question, Response};
 
 use crate::actions::{
-    ActionId, ActionPreview, AvailableActions, CreateSignature, Created, PreviewRequest,
-    SourceActions, WorkspaceActionOffer,
+    ActionId, ActionParameter, ActionPreview, AvailableActions, CreateSignature, Created,
+    PreviewRequest, SourceActions, WorkspaceActionOffer,
 };
-use crate::properties::EditTarget;
+use crate::outline::Node;
+use crate::properties::{EditKind, EditTarget};
 use crate::tags::{ActionVerb, TagDefinitions, ValueType};
+
+#[derive(Debug, Error)]
+pub enum CommandError {
+    #[error("Command cancelled")]
+    Cancelled,
+    #[error("{0}")]
+    Unavailable(&'static str),
+    #[error("{0}")]
+    Arguments(String),
+    #[error("Invalid command interaction")]
+    Interaction,
+    #[error(transparent)]
+    Host(#[from] io::Error),
+}
+
+impl From<CommandError> for io::Error {
+    fn from(error: CommandError) -> Self {
+        match error {
+            CommandError::Host(error) => error,
+            CommandError::Cancelled => io::Error::new(io::ErrorKind::Interrupted, error),
+            _ => io::Error::other(error),
+        }
+    }
+}
 
 pub const CREATE: &str = "system.create";
 
@@ -74,19 +101,25 @@ impl Operation {
         run: impl FnOnce() -> io::Result<T>,
     ) -> io::Result<T> {
         if !self.implements(expected) {
-            return Err(io::Error::other("Action call does not match its grant"));
+            return Err(CommandError::Unavailable("Action call does not match its grant").into());
         }
         run()
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropertyCommand {
+    pub revision: String,
+    pub arguments: Vec<ActionParameter>,
+}
+
 /// A resolved command for one revision. The host rechecks permissions at publication.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
-    pub id: CommandId,
-    pub title: String,
-    pub revision: String,
-    pub target: Target,
+    id: CommandId,
+    title: String,
+    revision: String,
+    target: Target,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +130,7 @@ pub enum Target {
     },
     Workspace(WorkspaceActionOffer),
     Property {
+        arguments: Vec<ActionParameter>,
         declaration: String,
         kind: ValueType,
         edit: Box<EditTarget>,
@@ -112,7 +146,16 @@ pub struct NodeCommands {
 }
 
 impl NodeCommands {
-    pub fn new(
+    pub fn for_node(
+        node: &Node,
+        revision: &str,
+        definitions: &TagDefinitions,
+        tags: &[String],
+    ) -> Self {
+        Self::new(&node.path, revision, definitions, &node.type_tag, tags)
+    }
+
+    fn new(
         node: &str,
         revision: &str,
         definitions: &TagDefinitions,
@@ -145,9 +188,11 @@ impl NodeCommands {
         commands
     }
 
-    pub fn create(&self, host: &mut dyn SourceActions) -> io::Result<Option<Command>> {
+    pub fn create(&self, host: &mut dyn SourceActions) -> Result<Option<Command>, CommandError> {
         if !self.members.keys().any(|id| id.as_str() == CREATE) {
-            return Err(io::Error::other("Create command unavailable on this node"));
+            return Err(CommandError::Unavailable(
+                "Create command unavailable on this node",
+            ));
         }
         Ok(self.creation(host.list(&self.node, &self.revision)?))
     }
@@ -156,15 +201,16 @@ impl NodeCommands {
         &self,
         host: &mut dyn SourceActions,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Command> {
+    ) -> Result<Command, CommandError> {
         let offer = host.semantic_rename(&self.node, &self.revision, active)?;
         if !matches!(offer.arguments.as_slice(), [name] if name.name == "new-name") {
-            return Err(io::Error::other(
+            return Err(CommandError::Unavailable(
                 "Semantic rename requires one new-name argument.",
             ));
         }
-        self.workspace(offer)
-            .ok_or_else(|| io::Error::other("Semantic rename is unavailable on this node."))
+        self.workspace(offer).ok_or(CommandError::Unavailable(
+            "Semantic rename is unavailable on this node.",
+        ))
     }
 
     fn creation(&self, choices: Vec<CreateSignature>) -> Option<Command> {
@@ -202,42 +248,83 @@ impl NodeCommands {
 }
 
 impl Command {
+    pub fn id(&self) -> &CommandId {
+        &self.id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+
+    pub fn into_target(self) -> Target {
+        self.target
+    }
+
+    pub fn property(
+        id: CommandId,
+        title: String,
+        revision: &str,
+        provider: &PropertyCommand,
+        declaration: &str,
+        kind: ValueType,
+        mut edit: EditTarget,
+    ) -> Self {
+        edit.kind = EditKind::Command {
+            id: id.clone(),
+            revision: revision.into(),
+            provider: provider.revision.clone(),
+            declaration: declaration.into(),
+            kind,
+            writer: Box::new(edit.kind),
+        };
+        Self {
+            id,
+            title,
+            revision: revision.into(),
+            target: Target::Property {
+                arguments: provider.arguments.clone(),
+                declaration: declaration.into(),
+                kind,
+                edit: Box::new(edit),
+            },
+        }
+    }
+
     /// Bind typed arguments, preserving outstanding creation properties for the existing draft editor.
-    pub fn request(&self, values: &[String]) -> io::Result<PreviewRequest> {
+    pub fn request(&self, values: &[String]) -> Result<PreviewRequest, CommandError> {
         let (verb, arguments, initialization) = match &self.target {
             Target::Create { choices, .. } if self.id.as_str() == CREATE => {
                 let (child, values) = values
                     .split_first()
-                    .ok_or_else(|| io::Error::other("Missing child type"))?;
+                    .ok_or_else(|| CommandError::Arguments("Missing child type".into()))?;
                 let signature = choices
                     .iter()
                     .find(|s| s.child_type == *child)
-                    .ok_or_else(|| io::Error::other("Child type is unavailable"))?;
+                    .ok_or(CommandError::Unavailable("Child type is unavailable"))?;
                 let bindings = signature
                     .bind_positional(values)
-                    .map_err(io::Error::other)?;
-                signature
-                    .resolve_values(&bindings)
-                    .map_err(io::Error::other)?;
+                    .map_err(CommandError::Arguments)?;
                 (ActionId::CreateNode, vec![child.clone()], bindings)
             }
-            Target::Workspace(offer) => {
-                WorkspaceActionOffer::authorize(
-                    std::slice::from_ref(offer),
-                    self.id.as_str(),
-                    &offer.node_path,
-                    values,
-                )?;
-                (offer.id.clone(), values.to_vec(), vec![])
+            Target::Workspace(offer) => (offer.id.clone(), values.to_vec(), vec![]),
+            _ => {
+                return Err(CommandError::Unavailable(
+                    "Command needs a different target",
+                ));
             }
-            _ => return Err(io::Error::other("Command needs a different target")),
         };
-        Ok(PreviewRequest {
+        let request = PreviewRequest {
             verb,
             arguments,
             initialization,
             scope: None,
-        })
+        };
+        self.node_command()?.validate(&request)?;
+        Ok(request)
     }
 }
 
@@ -245,47 +332,54 @@ impl Command {
 #[derive(Clone, Copy)]
 pub struct NodeCommand<'a> {
     node: &'a str,
-    revision: &'a str,
-    action: &'a ActionId,
+    command: &'a Command,
 }
 
 impl Command {
-    pub fn node_command(&self) -> io::Result<NodeCommand<'_>> {
-        match &self.target {
-            Target::Create { node, .. } if self.id.as_str() == CREATE => Ok(NodeCommand {
-                node,
-                revision: &self.revision,
-                action: &ActionId::CreateNode,
-            }),
-            Target::Workspace(offer)
-                if offer.id.as_str() == self.id.as_str()
-                    && offer.enabled
-                    && !offer.granted_by.is_empty() =>
-            {
-                Ok(NodeCommand {
-                    node: &offer.node_path,
-                    revision: &self.revision,
-                    action: &offer.id,
-                })
+    pub fn node_command(&self) -> Result<NodeCommand<'_>, CommandError> {
+        let node = match &self.target {
+            Target::Create { node, .. } => node,
+            Target::Workspace(offer) => &offer.node_path,
+            Target::Property { .. } => {
+                return Err(CommandError::Unavailable("Node command unavailable"));
             }
-            _ => Err(io::Error::other("Node command unavailable")),
-        }
+        };
+        Ok(NodeCommand {
+            node,
+            command: self,
+        })
     }
 }
 
 impl NodeCommand<'_> {
-    fn validate(self, request: &PreviewRequest) -> io::Result<()> {
-        if self.action != &request.verb {
-            return Err(io::Error::other("Wrong action for command"));
-        }
-        match request.verb {
-            ActionId::CreateNode => Ok(()),
-            ActionId::Workspace(_) => {
-                request.workspace_id()?;
-                Ok(())
+    fn validate(self, request: &PreviewRequest) -> Result<(), CommandError> {
+        match &self.command.target {
+            Target::Create { choices, .. }
+                if request.verb == ActionId::CreateNode && request.scope.is_none() =>
+            {
+                let [child] = request.arguments.as_slice() else {
+                    return Err(CommandError::Arguments("Expected one child type".into()));
+                };
+                choices
+                    .iter()
+                    .find(|s| s.child_type == *child)
+                    .ok_or(CommandError::Unavailable("Child type is unavailable"))?
+                    .resolve_values(&request.initialization)
+                    .map_err(CommandError::Arguments)?;
             }
-            _ => Err(io::Error::other("Unexpected command action")),
+            Target::Workspace(offer) if request.verb == offer.id => {
+                request.workspace_id()?;
+                WorkspaceActionOffer::authorize(
+                    std::slice::from_ref(offer),
+                    self.command.id.as_str(),
+                    self.node,
+                    &request.arguments,
+                )
+                .map_err(|e| CommandError::Arguments(e.to_string()))?;
+            }
+            _ => return Err(CommandError::Unavailable("Wrong action for command")),
         }
+        Ok(())
     }
 
     pub fn preview(
@@ -293,9 +387,9 @@ impl NodeCommand<'_> {
         host: &mut dyn SourceActions,
         request: &PreviewRequest,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<ActionPreview> {
+    ) -> Result<ActionPreview, CommandError> {
         self.validate(request)?;
-        host.preview(self.node, self.revision, request, active)
+        Ok(host.preview(self.node, self.command.revision.as_str(), request, active)?)
     }
 
     pub fn approve(
@@ -303,9 +397,9 @@ impl NodeCommand<'_> {
         host: &mut dyn SourceActions,
         request: &PreviewRequest,
         digest: &str,
-    ) -> io::Result<Created> {
+    ) -> Result<Created, CommandError> {
         self.validate(request)?;
-        host.execute_preview(self.node, self.revision, request, digest)
+        Ok(host.execute_preview(self.node, self.command.revision.as_str(), request, digest)?)
     }
 }
 
@@ -374,6 +468,9 @@ mod tests {
         assert_eq!(definitions.declaration_label(id), "@rust.rename");
         assert_eq!(command.request(&[])?.verb, offer.id);
         assert!(command.request(&["unexpected".into()]).is_err());
+        let mut forged = command.request(&[])?;
+        forged.arguments.push("extra".into());
+        assert!(command.node_command()?.validate(&forged).is_err());
         let denied = WorkspaceActionOffer {
             enabled: false,
             ..offer
@@ -426,6 +523,14 @@ mod tests {
         let request = command.request(&["rust.fn".into(), "reset".into()])?;
         assert_eq!(request.verb, ActionId::CreateNode);
         assert_eq!(request.initialization[0].value, "reset");
+        let run = command.node_command()?;
+        run.validate(&request)?;
+        let mut altered = request;
+        altered.initialization[0].value.clear();
+        assert!(run.validate(&altered).is_err());
+        altered.arguments[0] = "rust.struct".into();
+        altered.initialization.clear();
+        assert!(run.validate(&altered).is_err());
         Ok(())
     }
 

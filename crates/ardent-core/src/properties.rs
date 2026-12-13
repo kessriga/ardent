@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::{error::Error, fmt};
 
 use crate::actions::ArgumentEditor;
+use crate::commands::CommandId;
 use crate::tags::{MemberDefinition, ReferenceType, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
@@ -120,7 +121,7 @@ pub struct ChoiceChanges {
 pub enum EditKind {
     /// Verify a provider command against the live declaration inside the ordinary edit lock.
     Command {
-        id: crate::commands::CommandId,
+        id: CommandId,
         revision: String,
         provider: String,
         declaration: String,

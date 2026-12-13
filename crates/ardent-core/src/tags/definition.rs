@@ -204,6 +204,14 @@ impl MemberDefinition {
         )
     }
 
+    pub fn required_argument(kind: ValueType) -> Self {
+        let mut member = Self::detailed(kind.into(), None);
+        if let Self::Detailed { required, .. } = &mut member {
+            *required = true;
+        }
+        member
+    }
+
     pub fn draft(
         kind: impl Into<DeclaredType>,
         allowed_values: Option<Vec<super::DeclarationValue>>,

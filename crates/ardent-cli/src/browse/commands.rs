@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::tags::{COMMAND, FormatTag, NODE_COMMANDS};
+use ardent_core::tags::{COMMAND, FormatTag, Members, NODE_COMMANDS};
 use ardent_format::LanguageServer;
 use ardent_tui::{CommandEntry, Document};
 
@@ -38,13 +38,14 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
             declaration.fields.remove("system.action.call");
         }
     }
-    let mut register = |provider: &str, id: String, title: &str| {
+    let mut register = |provider: &str, id: String, title: &str, arguments: Option<Members>| {
         declarations.insert(
             id.clone(),
             FormatTag {
                 type_tag: Some(COMMAND.into()),
                 is_node: false,
                 description: Some(title.into()),
+                arguments,
                 ..Default::default()
             },
         );
@@ -55,15 +56,16 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
         });
     };
     for &(id, title) in NODE_COMMANDS {
-        register("system", id.into(), title);
+        register("system", id.into(), title, None);
     }
-    for (kind, ty) in plugins.computed.values.types() {
+    for (kind, _) in plugins.computed.values.types() {
         if let Some((provider, _)) = kind.split_once('.') {
-            for command in &ty.commands {
+            for command in plugins.computed.values.commands(&kind) {
                 register(
                     provider,
                     format!("{provider}.{}", command.name),
                     &command.title,
+                    Some(command.arguments.clone()),
                 );
             }
         }

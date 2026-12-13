@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ardent_core::actions::SourceActions;
+use ardent_core::commands::PropertyCommand;
 use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
@@ -115,7 +116,7 @@ impl FileList {
 /// Provider metadata and decoded fields for values visible in this document.
 #[derive(Default)]
 pub struct ValuePresentation {
-    pub commands: BTreeMap<String, String>,
+    pub commands: BTreeMap<String, PropertyCommand>,
     pub run_command: Option<Arc<RunCommand>>,
     pub hint: String,
     pub fields: Vec<(String, bool)>,

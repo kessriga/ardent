@@ -20,6 +20,14 @@ cancellation or a diagnostic.
 - **THEN** discovery uses the selected property's declarations and edit permissions
 - **AND** changing the selection while a command waits cannot redirect the edit to the other property
 
+#### Scenario: Supply typed arguments to a property command
+
+- **GIVEN** a provider declares a required Integer argument
+- **WHEN** a caller discovers the command
+- **THEN** discovery includes the argument name and type without prompting
+- **AND** the browser prompts for the argument when the reader runs the command
+- **AND** a direct request with missing, extra or invalid arguments fails before the guest runs
+
 #### Scenario: Create a permitted child
 
 - **WHEN** a caller runs the create command on a Rust impl that permits `rust.fn` and supplies the name `reset`

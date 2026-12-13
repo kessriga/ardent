@@ -172,17 +172,28 @@ by parsing their text again. CEL calls also consume the formula's fuel budget.
 
 ## Property commands
 
-Declare a local command name and title in the type's `commands` list in [value.wit](../wit/value/value.wit). Supply a
-`property-base` for that type. The host qualifies each command name with the package name and places it on that
-prototype. Implement `commands.run-command` to return the proposed text for the selected property. A provider without
-commands returns an empty list and rejects unknown commands. Keep `provider.apply` pure for CEL callers.
+Use the `command-plugin` world in [value.wit](../wit/value/value.wit) to add the optional `ardent:value/commands@0.1.0`
+export. Providers that only implement `value-plugin` keep working. Run `ardent update` in a project with an older
+bundled datetime package to install its commands.
+
+Return one record per command from `describe-commands`. Give the local type name in `kind`, a command name unique within
+the package, a title and the ordered list of arguments. Declare a `property-base` on the type. Ardent adds the qualified
+command name to that prototype. For example, `datetime` declares `nextDate` on `DateTime` with no arguments. A writable
+property that inherits a date can use the command to set a local value.
+
+Give each argument a unique name and a type of `text`, `integer` or `boolean`. All arguments are required. The browser
+prompts in declaration order. Direct callers supply the same values in that order. Ardent checks the count and types
+before calling `run-command` with the local command name, local type name, current text and typed arguments. Integers
+beyond the signed 64-bit range use the `unsigned` case. Return the proposed text for the selected property or an error.
+Keep `provider.apply` pure for CEL callers.
 
 Use the `interactive-plugin` world to call `prompt`, `show-result`, `confirm` and `review-edit`. Write sequential guest
 code. Wasmtime suspends the call while the host waits. Only command invocations can use these imports. The packager
 rejects calls to them during metadata inspection. Answering no to `confirm` resumes the guest with `false`. Declining an
 edit review or pressing Esc cancels the invocation. Ardent checks the exact candidate after review and asks for review
-itself if an interactive guest skips that step. Confirmation of a message grants no write access. Ardent validates the
-result and checks the selection, provider and permissions before saving through the property editor.
+itself if an interactive guest skips that step. Only a plain `y` approves a review. Confirmation of a message grants no
+write access. Ardent validates the result and checks the selection, provider and permissions before saving through the
+property editor.
 
 The action's `call` is one registered operation, such as `setProperty(arguments)`. The host binds `arguments` to the
 action signature. Nested effects and sequences are invalid. A successful operation may return no value.

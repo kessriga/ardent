@@ -8,6 +8,7 @@ use ardent_core::tags::ValueType;
 use wasmtime::{CacheConfig, Store, component::InstancePre};
 
 mod command;
+pub use command::ValueCommand;
 
 mod bindings {
     wasmtime::component::bindgen!({path: "../../wit/value", world: "value-plugin"});
@@ -20,6 +21,7 @@ const FUEL: u64 = 4_000_000;
 pub struct ValuePlugin {
     compiled: InstancePre<HostState>,
     metadata: Metadata,
+    commands: BTreeMap<String, Vec<ValueCommand>>,
     revision: String,
 }
 
@@ -32,7 +34,6 @@ fn validate(info: &Metadata, name: &str, version: &str) -> Result<(), RuntimeErr
     }
     let mut types = BTreeSet::new();
     let mut operations = BTreeSet::new();
-    let mut commands = BTreeSet::new();
     for ty in &info.types {
         let mut fields = BTreeSet::new();
         if !matches!(
@@ -42,13 +43,6 @@ fn validate(info: &Metadata, name: &str, version: &str) -> Result<(), RuntimeErr
             || ty.property_base.as_deref().is_some_and(|base| {
                 !config::valid_property_name(base)
                     || info.types.iter().any(|other| base == other.name)
-            })
-            || (!ty.commands.is_empty() && ty.property_base.is_none())
-            || ty.commands.iter().any(|cmd| {
-                !config::valid_property_name(&cmd.name)
-                    || cmd.title.trim().is_empty()
-                    || cmd.title.chars().any(char::is_control)
-                    || !commands.insert(&cmd.name)
             })
             || ty.fields.is_empty()
             || ty.hint.chars().any(char::is_control)
@@ -90,7 +84,9 @@ impl ValuePlugin {
         let (mut store, bindings) = instantiate(&compiled, FUEL)?;
         let metadata = bindings.ardent_value_provider().call_describe(&mut store)?;
         validate(&metadata, name, version)?;
+        let commands = command::describe(&compiled, &metadata)?;
         Ok(Self {
+            commands,
             compiled,
             metadata,
             revision: ardent_core::structure::content_hash(bytes),
@@ -140,10 +136,17 @@ impl ValuePlugins {
         })
     }
 
+    pub fn commands(&self, kind: &str) -> &[ValueCommand] {
+        self.resolve(kind)
+            .ok()
+            .and_then(|(plugin, ty)| plugin.commands.get(&ty.name))
+            .map_or(&[], Vec::as_slice)
+    }
+
     pub fn command_revision(&self, kind: &str, id: &str) -> Option<&str> {
-        let (plugin, ty) = self.resolve(kind).ok()?;
+        let (plugin, _) = self.resolve(kind).ok()?;
         let name = id.strip_prefix(&plugin.metadata.name)?.strip_prefix('.')?;
-        ty.commands
+        self.commands(kind)
             .iter()
             .any(|cmd| cmd.name == name)
             .then_some(plugin.revision.as_str())
@@ -233,10 +236,11 @@ fn check(ty: &Declaration, value: &Instance) -> Result<(), RuntimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CelEngine;
 
     #[test]
     fn formulas_cannot_call_actions() -> Result<(), RuntimeError> {
-        let engine = crate::runtime::computed::CelEngine::new(None)?;
+        let engine = CelEngine::new(None)?;
         assert!(engine.compile("1 + 1").is_ok());
         assert!(engine.compile("setProperty('new date')").is_err());
         Ok(())
@@ -257,7 +261,7 @@ mod tests {
             assert!(validate(&plugin.metadata, "datetime", "0.1.0").is_err());
         }
         plugin.metadata.types[0].property_base = None;
-        plugin.metadata.types[0].commands.clear();
+        plugin.commands.clear();
         validate(&plugin.metadata, "datetime", "0.1.0")?;
         assert!(
             check(

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use ardent_core::commands::CommandError;
 use ardent_core::outline::ScannedNode;
 use thiserror::Error;
 use wasmtime::component::{Component, InstancePre, Linker, TypedFunc};
@@ -52,6 +53,8 @@ fn source_node_index(source: &[u8], index: usize) -> Result<Option<u32>, Runtime
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
+    #[error(transparent)]
+    Command(#[from] CommandError),
     #[error("component runtime: {}", diagnostic::runtime(.0))]
     Runtime(wasmtime::Error),
     #[error("syntax error at line {line}, column {column}")]

@@ -471,33 +471,44 @@ fn assemble(
 }
 
 fn present_values(document: &mut Document, providers: &ValuePlugins) {
+    use ardent_core::commands::PropertyCommand;
+    use ardent_format::RuntimeError;
     use ardent_tui::ValuePresentation;
 
     for (name, ty) in providers.types() {
         let provider = providers.clone();
         let kind = name.clone();
-        let commands = ty
-            .commands
+        let commands = providers
+            .commands(&name)
             .iter()
             .filter_map(|command| {
                 let (plugin, _) = name.split_once('.')?;
                 let id = format!("{plugin}.{}", command.name);
                 let revision = providers.command_revision(&name, &id)?.to_owned();
-                Some((id, revision))
+                Some((
+                    id,
+                    PropertyCommand {
+                        revision,
+                        arguments: command.arguments.action_parameters(),
+                    },
+                ))
             })
             .collect();
         document.value_types.insert(
             name,
             ValuePresentation {
                 commands,
-                run_command: Some(std::sync::Arc::new(move |id, text, ui| {
+                run_command: Some(Arc::new(move |id, text, arguments, ui| {
                     let provider = provider.clone();
                     let kind = kind.clone();
                     Box::pin(async move {
                         provider
-                            .run_command(&kind, &id, &text, ui)
+                            .run_command(&kind, &id, &text, &arguments, ui)
                             .await
-                            .map_err(io::Error::other)
+                            .map_err(|err| match err {
+                                RuntimeError::Command(error) => error,
+                                _ => io::Error::other(err).into(),
+                            })
                     })
                 })),
                 hint: ty.hint.clone(),

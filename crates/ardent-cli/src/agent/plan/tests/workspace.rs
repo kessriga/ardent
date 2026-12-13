@@ -560,23 +560,30 @@ fn workspace_approval_requires_the_declared_operation() -> io::Result<()> {
 
 #[test]
 fn workspace_action_requires_a_declared_grant_and_respects_the_node_override() -> io::Result<()> {
+    use ardent_core::commands::NodeCommands;
     use ardent_core::properties::{EditKind, EditTarget};
 
     let (dir, mut project, provider) = project()?;
-    let revision = project.agent_outline("a.rs", SOURCE, &|| true)?.1;
-    use ardent_core::commands::NodeCommands;
+    let (outline, revision) = project.agent_outline("a.rs", SOURCE, &|| true)?;
     let (available, _) = project.action_choices(TARGET, &revision, &|| true)?;
     let mut definitions = TagDefinitions::default();
     definitions.extend_format_metadata(BTreeMap::from([(
-        "fixture.fn".into(),
+        "rust.fn".into(),
         FormatTag {
             commands: BTreeMap::from([("fixture.rename".into(), "Rename".into())]),
             ..Default::default()
         },
     )]));
-    let command = NodeCommands::new(TARGET, &revision, &definitions, "fixture.fn", &[])
+    let node = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == TARGET)
+        .expect("selected function");
+    let command = NodeCommands::for_node(node, &revision, &definitions, &[])
         .discover(available)
-        .remove(0);
+        .into_iter()
+        .find(|command| command.id().as_str() == "fixture.rename")
+        .expect("fixture command on the selected function");
     let request = command.request(&["restart".into()])?;
     let run = command.node_command()?;
     let ActionPreview::Complete { digest, .. } = run.preview(&mut project, &request, &|| true)?

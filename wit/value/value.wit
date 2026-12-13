@@ -5,17 +5,12 @@ interface provider {
         name: string,
         required: bool,
     }
-    record command {
-        name: string,
-        title: string,
-    }
     record declaration {
         name: string,
         hint: string,
         property-base: option<string>,
         fields: list<field>,
         operations: list<string>,
-        commands: list<command>,
     }
     record metadata {
         name: string,
@@ -32,18 +27,35 @@ interface provider {
     apply: func(kind: string, operation: string, input: instance) -> result<instance, string>;
 }
 
-interface commands {
-    /// Return a candidate for the selected property. Only the host can save it.
-    run-command: func(name: string, kind: string, value: string) -> result<string, string>;
-}
-
 world value-plugin {
     export provider;
+}
+
+interface commands {
+    enum argument-type { text, integer, boolean }
+    record argument {
+        name: string,
+        kind: argument-type,
+    }
+    record command {
+        kind: string,
+        name: string,
+        title: string,
+        arguments: list<argument>,
+    }
+    variant argument-value { text(string), integer(s64), unsigned(u64), boolean(bool) }
+    describe-commands: func() -> list<command>;
+    /// Return a candidate for the selected property. Only the host can save it.
+    run-command: func(name: string, kind: string, value: string, arguments: list<argument-value>) -> result<string, string>;
+}
+
+world command-plugin {
+    include value-plugin;
     export commands;
 }
 
 world interactive-plugin {
-    include value-plugin;
+    include command-plugin;
     import prompt: func(label: string) -> string;
     import show-result: func(message: string);
     import confirm: func(message: string) -> bool;

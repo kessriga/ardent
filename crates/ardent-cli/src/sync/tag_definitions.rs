@@ -79,7 +79,7 @@ impl ViewDeclarations {
                     is_final: false,
                     ..FormatTag::default()
                 });
-                for cmd in &ty.commands {
+                for cmd in values.commands(&id) {
                     prototype
                         .commands
                         .insert(format!("{package}.{}", cmd.name), cmd.title.clone());

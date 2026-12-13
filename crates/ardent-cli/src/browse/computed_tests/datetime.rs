@@ -26,12 +26,13 @@ fn prepare_date(doc: &Document, field: &str, id: &str) -> TestResult<(EditTarget
     );
     let command = commands
         .iter()
-        .find(|c| c.id.as_str() == id)
+        .find(|c| c.id().as_str() == id)
         .ok_or("missing command")?;
-    let Target::Property { edit, .. } = &command.target else {
+    let Target::Property { edit, .. } = command.target() else {
         return Err("wrong target".into());
     };
-    let mut future = doc.prepare_property_command(position, command, Interaction::default())?;
+    let mut future =
+        doc.prepare_property_command(position, command, &[], Interaction::default())?;
     for _ in 0..100 {
         if let Poll::Ready(value) = future
             .as_mut()
@@ -449,11 +450,21 @@ tag-extensions:
         .ok_or("missing date")?
         .0;
     let command = current.property_commands(pos.0, pos.1).remove(0);
+    assert!(
+        current
+            .prepare_property_command(
+                pos,
+                &command,
+                &["unexpected".into()],
+                Interaction::default()
+            )
+            .is_err()
+    );
     let writable = current.edits.remove(&pos).ok_or("missing date")?;
     assert!(current.property_commands(pos.0, pos.1).is_empty());
     assert!(
         current
-            .prepare_property_command(pos, &command, Interaction::default())
+            .prepare_property_command(pos, &command, &[], Interaction::default())
             .is_err()
     );
     for (limit, id) in [
