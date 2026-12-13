@@ -11,7 +11,7 @@ use super::{
     ROOT, TAG, TagDefinitions, builtins,
 };
 use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
-use crate::commands::{self, CommandId, Operation};
+use crate::commands::{CommandId, Operation};
 use crate::outline::{self, Node};
 use crate::theme::Rgb;
 use crate::view::FieldValue;
@@ -70,10 +70,12 @@ impl TagDefinitions {
         let roots = std::iter::once(base).chain(tags.iter().map(String::as_str));
         if self
             .visit_prototypes(roots, |owner| {
-                if owner == super::NODE
-                    && let Some(id) = CommandId::new(commands::CREATE)
-                {
-                    result.insert(id, "Create".into());
+                if owner == NODE {
+                    result.extend(
+                        builtins::NODE_COMMANDS
+                            .iter()
+                            .filter_map(|(id, title)| Some((CommandId::new(id)?, (*title).into()))),
+                    );
                 }
                 if let Some(tag) = self.formats.get(owner) {
                     for (key, title) in &tag.commands {

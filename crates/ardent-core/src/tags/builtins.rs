@@ -5,7 +5,9 @@ use super::{
     PropertyDefinition, PropertyExpression, ROOT, SOURCE_RANGE, TAG, TYPE, TagExpressions,
     ValueType, type_entities,
 };
-use crate::commands::Operation;
+use crate::commands::{CREATE, Operation};
+
+pub const NODE_COMMANDS: &[(&str, &str)] = &[(CREATE, "Create")];
 
 pub(crate) const ACTION_CALLS: &[Operation] = &[
     Operation::new(ActionVerb::Workspace, "applyWorkspace(arguments)"),

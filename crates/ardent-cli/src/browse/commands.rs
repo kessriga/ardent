@@ -2,8 +2,7 @@
 use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::commands::CREATE;
-use ardent_core::tags::{COMMAND, FormatTag};
+use ardent_core::tags::{COMMAND, FormatTag, NODE_COMMANDS};
 use ardent_format::LanguageServer;
 use ardent_tui::{CommandEntry, Document};
 
@@ -55,7 +54,9 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
             unavailable: None,
         });
     };
-    register("system", CREATE.into(), "Create");
+    for &(id, title) in NODE_COMMANDS {
+        register("system", id.into(), title);
+    }
     for (kind, ty) in plugins.computed.values.types() {
         if let Some((provider, _)) = kind.split_once('.') {
             for command in &ty.commands {
