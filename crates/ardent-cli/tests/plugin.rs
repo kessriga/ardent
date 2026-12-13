@@ -87,6 +87,59 @@ fn two_releases_refresh_the_same_user_under_one_lock() -> io::Result<()> {
 }
 
 #[test]
+fn refresh_bundled_replaces_older_declarations_but_checks_package_identity() -> io::Result<()> {
+    let release = stage_release()?;
+    let user = temp_dir()?;
+    let plugins = user.path().join("ardent/plugins");
+    let bundled = release.path().join("plugins");
+    let refresh = || {
+        run(
+            release.executable(),
+            user.path(),
+            user.path(),
+            &["plugin", "refresh-bundled"],
+        )
+    };
+    success(refresh()?);
+    for (name, current, old) in [
+        (
+            "markdown-task",
+            r#""type": "datetime.DateTime""#,
+            r#""value-type": "datetime.DateTime""#,
+        ),
+        ("rust", r#""base": "lsp.rename""#, r#""type": "lsp.rename""#),
+    ] {
+        let path = plugins.join(name).join("plugin.yaml");
+        let manifest = fs::read_to_string(&path)?;
+        assert!(manifest.contains(current));
+        fs::write(path, manifest.replace(current, old))?;
+    }
+    let installed = plugins.join("markdown-task");
+    let original = snapshot(&installed)?;
+    let replacement = bundled.join("markdown-task/plugin.yaml");
+    let manifest = fs::read_to_string(&replacement)?;
+    fs::write(&replacement, "invalid")?;
+    assert!(!refresh()?.status.success());
+    assert_eq!(snapshot(&installed)?, original);
+    fs::write(&replacement, &manifest)?;
+    success(refresh()?);
+    assert_eq!(snapshot(&plugins)?, snapshot(&bundled)?);
+
+    let path = installed.join("plugin.yaml");
+    for wrong in [
+        manifest.replace("kind: view", "kind: format"),
+        manifest.replace("name: \"markdown-task\"", "name: other"),
+        manifest.replace("schema: 1", "schema: 2"),
+    ] {
+        assert_ne!(wrong, manifest);
+        fs::write(&path, &wrong)?;
+        assert!(!refresh()?.status.success());
+        assert_eq!(fs::read_to_string(&path)?, wrong);
+    }
+    Ok(())
+}
+
+#[test]
 fn update_refreshes_a_view_package_and_preserves_stored_entries() -> io::Result<()> {
     let release = stage_release()?;
     let project = temp_dir()?;

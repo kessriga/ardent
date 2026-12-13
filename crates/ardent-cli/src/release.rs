@@ -82,13 +82,7 @@ pub(super) fn settings_format(
 
 impl ReleasePlugin {
     pub(super) fn installed(&self, packages: &InstalledPackages<'_>) -> Result<bool, PluginError> {
-        match self.kind {
-            PackageKind::Format => packages.contains_format(self.name),
-            PackageKind::View => packages.contains_view(self.name),
-            PackageKind::Value => Ok(packages
-                .selected_package(self.name)?
-                .is_some_and(|p| p.kind == PackageKind::Value)),
-        }
+        Ok(packages.replacement_kind(self.name)? == Some(self.kind))
     }
 
     pub(super) fn install(

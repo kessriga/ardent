@@ -29,6 +29,7 @@ use ardent_core::tags::{FormatTag, TagDefinitions, TagExpressions, TagReference}
 use ardent_core::view::{FieldValue, Fields};
 use ardent_core::yaml::{self, ReadError};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use thiserror::Error;
 use wasmtime::CacheConfig;
 
@@ -209,12 +210,7 @@ impl Manifest {
     }
 
     fn read(path: &Path, directory_name: &str) -> Result<(Self, Vec<u8>), PluginError> {
-        let bytes = read_file(path, MAX_MANIFEST_BYTES)?;
-        let text = str::from_utf8(&bytes).map_err(|err| invalid(path, err.to_string()))?;
-        let manifest: Self = yaml::read(text, 1).map_err(|source| PluginError::Manifest {
-            path: path.to_owned(),
-            source,
-        })?;
+        let (manifest, bytes) = read_manifest::<Self>(path)?;
         let (name, component) = match &manifest {
             Self::Format(format) => (&format.name, &format.component),
             Self::Value {
@@ -236,20 +232,35 @@ impl Manifest {
         if let Self::View { tags, .. } = &manifest {
             view_tags::validate(tags).map_err(|message| invalid(path, message))?;
         }
-        // Path::components removes trailing separators and "/.", which require a directory.
-        let last_part = component.rsplit(std::path::is_separator).next();
-        if matches!(last_part, Some("" | "."))
-            || !Path::new(component)
-                .components()
-                .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
-        {
-            return Err(invalid(
-                path,
-                format!("component path {component:?} must name a file inside the package"),
-            ));
-        }
+        check_component_path(path, component)?;
         Ok((manifest, bytes))
     }
+}
+
+fn read_manifest<T: DeserializeOwned>(path: &Path) -> Result<(T, Vec<u8>), PluginError> {
+    let bytes = read_file(path, MAX_MANIFEST_BYTES)?;
+    let text = str::from_utf8(&bytes).map_err(|err| invalid(path, err.to_string()))?;
+    let manifest: T = yaml::read(text, 1).map_err(|source| PluginError::Manifest {
+        path: path.to_owned(),
+        source,
+    })?;
+    Ok((manifest, bytes))
+}
+
+fn check_component_path(path: &Path, component: &str) -> Result<(), PluginError> {
+    // Path::components removes trailing separators and "/.", which require a directory.
+    let last_part = component.rsplit(std::path::is_separator).next();
+    if matches!(last_part, Some("" | "."))
+        || !Path::new(component)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(invalid(
+            path,
+            format!("component path {component:?} must name a file inside the package"),
+        ));
+    }
+    Ok(())
 }
 
 fn check_manifest_name(path: &Path, declared: &str, directory: &str) -> Result<(), PluginError> {
@@ -597,14 +608,26 @@ impl<'a> InstalledPackages<'a> {
             .transpose()
     }
 
-    /// Reports whether the installed manifest identifies a format with this exact name.
-    pub fn contains_format(&self, name: &str) -> Result<bool, PluginError> {
-        Ok(matches!(self.manifest(name)?, Some(Manifest::Format(_))))
-    }
+    /// Check the installed package before replacement. Its declarations may use an older syntax.
+    /// Loading and validating the staged replacement still require the full manifest.
+    pub fn replacement_kind(&self, name: &str) -> Result<Option<PackageKind>, PluginError> {
+        #[derive(Deserialize)]
+        struct Identity {
+            name: String,
+            kind: PackageKind,
+            #[serde(rename = "version")]
+            _version: String,
+            component: String,
+        }
 
-    /// Reports whether the installed manifest identifies a view with this exact name.
-    pub fn contains_view(&self, name: &str) -> Result<bool, PluginError> {
-        Ok(matches!(self.manifest(name)?, Some(Manifest::View { .. })))
+        let Some(dir) = self.directory(name)? else {
+            return Ok(None);
+        };
+        let path = package_file(&dir, Path::new("plugin.yaml"))?;
+        let (identity, _) = read_manifest::<Identity>(&path)?;
+        check_manifest_name(&path, &identity.name, name)?;
+        check_component_path(&path, &identity.component)?;
+        Ok(Some(identity.kind))
     }
 
     /// Check the identity of a single installed package before removing its directory.

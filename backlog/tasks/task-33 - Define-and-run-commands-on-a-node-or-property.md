@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-11-30 23:27'
-updated_date: '2026-12-13 09:22'
+updated_date: '2026-12-13 15:49'
 labels: []
 dependencies:
   - TASK-53
@@ -105,4 +105,10 @@ RUST_TEST_THREADS=4 just check-fast passed with a clean user configuration after
 declare its command on rust.fn. The run passed 846 Rust tests and one recipe test, with seven tests marked ignored. All
 186 native guest tests, three packaging tests and 19 OpenSpec checks passed. Sync accepted the datetime component from
 main. The final just check and archival remain pending.
+
+Reproduced the install failure with pre-TASK-53 markdown-task and Rust manifests. Refresh now checks the installed
+package identity and component path before replacing it. The staged package still has to pass full validation. Added a
+regression to just check-fast. It passed with 847 Rust tests and one recipe test. Verified just install in isolation and
+in the user account, compared all five installed packages with the release and synced the examples using the user
+packages.
 <!-- SECTION:NOTES:END -->
