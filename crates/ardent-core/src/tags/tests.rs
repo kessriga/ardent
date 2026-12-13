@@ -500,8 +500,12 @@ fn cached_types_inherit_name_from_root_and_structural_actions_from_node()
         serde_saphyr::from_str::<NodeEditDeclaration>(&legacy_edit)?,
         edit
     );
-    let tag = FormatTag::default();
+    let tag = FormatTag {
+        commands: BTreeMap::from([("demo.rename".into(), "Rename".into())]),
+        ..Default::default()
+    };
     let cached = serde_saphyr::from_str(&yaml::to_string(&tag)?)?;
+    assert_eq!(tag, cached);
     let mut defs = Config::from_yaml(
         "schema: 1\nformats: {demo: {}}\ntag-definitions: {entry: {tags: [demo.item], color: '#123456'}}",
     )?.tag_definitions;

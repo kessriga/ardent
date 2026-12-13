@@ -155,7 +155,7 @@ pub struct FormatTag {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workspace_actions: Vec<String>,
     /// Verified provider commands, keyed by qualified ID.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub commands: BTreeMap<String, String>,
     /// Ordered argument definitions when this declaration supplies an action signature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
