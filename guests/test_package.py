@@ -22,6 +22,17 @@ def file_hashes(directory):
 
 
 class PackageTest(unittest.TestCase):
+    def test_interactive_value_provider_can_be_packaged(self):
+        fixture = PLUGINS.parent / "crates/ardent-format/tests/components/test-command.wasm"
+        with tempfile.TemporaryDirectory() as temp:
+            build = Path(temp)
+            for name in ("markdown", "rust", "yaml", "markdown-task", "datetime"):
+                source = fixture if name == "datetime" else next((PLUGINS / name).glob("*.wasm"))
+                shutil.copyfile(source, build / f"ardent_{name.replace('-', '_')}_component.wasm")
+            release = build / "release"
+            package(build, release)
+            self.assertEqual((release / "datetime/value.wasm").read_bytes(), fixture.read_bytes())
+
     def test_failed_file_replacement_restores_the_release_and_allows_retry(self):
         with tempfile.TemporaryDirectory() as temp:
             build = Path(temp) / "build"
