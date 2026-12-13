@@ -9,7 +9,11 @@ fn prepare_date(doc: &Document, field: &str, id: &str) -> TestResult<(EditTarget
         .edits
         .iter()
         .find(|(_, t)| {
-            t.field == field && matches!(t.kind, EditKind::Stored | EditKind::Tag { .. })
+            t.field == field
+                && matches!(
+                    t.kind,
+                    EditKind::Stored | EditKind::Tag { .. } | EditKind::UnsetTag { .. }
+                )
         })
         .ok_or("missing edit")?;
     let commands = doc.property_commands(position.0, position.1);
@@ -335,6 +339,42 @@ tag-extensions:
     change("String", "datetime.DateTime")?;
     check("datetime.date-property", false)?;
     assert!(!fs::read_to_string(path)?.contains("base: datetime.date-property"));
+    Ok(())
+}
+
+#[test]
+fn inherited_date_command_rechecks_the_default_then_writes_only_the_local_value() -> TestResult {
+    use crate::sync::{Project, views::save_edit};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    fs::write(root.join("lib.rs"), "fn observe() {}\n")?;
+    let config = "schema: 1
+formats: {rust: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  issue:
+    properties: {due: {type: datetime.DateTime, inline: true}}
+    fields: {issue.due: '2028-02-28'}
+tag-extensions:
+  rust.fn: {tags: [issue]}
+";
+    let file = dir.join("config.yaml");
+    fs::write(&file, config)?;
+    let project = Project::new(root);
+    let prepare = || prepare_date(&synced(root, "lib.rs")?, "issue.due", "datetime.nextDate");
+    let (target, leap) = prepare()?;
+    assert_eq!(leap, "2028-02-29");
+    fs::write(&file, config.replace("02-28", "02-27"))?;
+    assert!(save_edit(&project, &target, &leap, &|| true).is_err());
+    assert_eq!(prepare()?.0.original, "2028-02-27");
+    fs::write(&file, config)?;
+    let (target, leap) = prepare()?;
+    save_edit(&project, &target, &leap, &|| true)?;
+    assert_eq!(prepare()?.0.original, leap);
+    assert_eq!(fs::read_to_string(file)?, config);
     Ok(())
 }
 

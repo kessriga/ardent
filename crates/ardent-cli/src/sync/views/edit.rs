@@ -36,7 +36,7 @@ pub(crate) fn save_edit_with_result(
     if matches!(target.kind, EditKind::Command { .. })
         && !matches!(
             target.kind.writer(),
-            EditKind::Tag { .. } | EditKind::Stored
+            EditKind::Tag { .. } | EditKind::UnsetTag { .. } | EditKind::Stored
         )
     {
         return Err(stale());
@@ -139,6 +139,9 @@ fn check_command(
     let definitions = &report.tag_definitions;
     let same_property = match writer.as_ref() {
         EditKind::Tag {
+            declaration: ty, ..
+        }
+        | EditKind::UnsetTag {
             declaration: ty, ..
         } if target.plugin == TAG_VIEW && ty == kind => {
             let key = target

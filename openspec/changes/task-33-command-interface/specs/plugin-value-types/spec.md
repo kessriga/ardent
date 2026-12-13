@@ -7,6 +7,13 @@ on `#datetime.date-property`. Each command SHALL use the corresponding pure func
 of the selected property. A command SHALL report success only after the edit succeeds. Neither command SHALL offer a
 display-only fallback. Calling the functions from CEL SHALL remain side-effect free.
 
+#### Scenario: Override an inherited date
+
+- **GIVEN** a node inherits a writable date from a tag
+- **WHEN** the reader runs Next date
+- **THEN** Ardent saves the new date on the node and preserves the tag's value
+- **AND** if the inherited date changed before saving, Ardent rejects the edit
+
 #### Scenario: Change a project date
 
 - **GIVEN** a writable `⁘issue.due` holds `2028-02-28` and has type `#datetime.DateTime`

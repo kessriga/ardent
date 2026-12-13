@@ -34,8 +34,10 @@ impl Document {
         let Some(edit) = self.edits.get(&position) else {
             return vec![];
         };
-        if !matches!(edit.kind, EditKind::Tag { .. } | EditKind::Stored)
-            || edit.original.is_empty()
+        if !matches!(
+            edit.kind,
+            EditKind::Tag { .. } | EditKind::UnsetTag { .. } | EditKind::Stored
+        ) || edit.original.is_empty()
             || self.expressions.contains_key(&position)
         {
             return vec![];
