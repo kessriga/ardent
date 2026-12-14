@@ -93,11 +93,11 @@ pub(crate) fn save_edit_with_result(
     }
     sync::run_at(
         project,
-        Run::Edit {
+        Run::Edit(sync::Edit {
             target,
             value,
             active,
-        },
+        }),
     )
     .map(|report| {
         saved_definitions(report.tag_definitions);
