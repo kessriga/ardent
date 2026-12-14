@@ -31,12 +31,12 @@ use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::body::BodyText;
 use crate::inspector::{Folds, Inspection};
 use crate::keymap::Action;
 use crate::render::PropertyValue;
 use crate::value_choices::ValueChoices;
 use crate::{Browser, Document, Focus, Page, Screen};
+use ardent_core::source::BodyText;
 use vim::{Mode, Operator};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

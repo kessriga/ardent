@@ -16,13 +16,13 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
+use ardent_core::source::BodyText;
 use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
 use ardent_core::theme::Theme;
 use ardent_execution::Job;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
-mod body;
 mod command_menu;
 use command_menu::Menu;
 mod commands;
@@ -58,7 +58,6 @@ pub use project_dialog::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
     HostedAgent, PlanStep, Speaker,
 };
-pub use render::source::{format_agent_body, source_content};
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::{OpenRows, Tree};
@@ -246,7 +245,7 @@ struct Page {
     saved_selection: Option<SavedSelection>,
     added_property: Option<EditTarget>,
     reading: render::source::ReadingCursor,
-    body_preview: Option<body::BodyText>,
+    body_preview: Option<BodyText>,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
 }

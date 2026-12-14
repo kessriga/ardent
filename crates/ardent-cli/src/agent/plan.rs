@@ -299,10 +299,11 @@ impl Plan {
                 action.initialization = request.initialization;
                 action.scope = request.scope;
             }
-            let replaces_body = action.sets_content() && selected.is_rust_body();
-            if replaces_body && let [_, value] = action.arguments.as_mut_slice() {
-                selected.format_agent_contents(value);
-            }
+            let replaces_body = action.sets_content()
+                && action
+                    .arguments
+                    .get_mut(1)
+                    .is_some_and(|value| selected.format_agent_contents(value));
             let (edit, hash) = action.prepare(&mut selected, &path, active)?;
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));

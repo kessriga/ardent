@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ardent_core::outline::Node;
 use ardent_core::properties::{NodeProperties, Property};
+use ardent_core::source;
 use ardent_core::tags::{self, TagDefinitions};
 use ardent_format::SourceRows;
 
@@ -52,7 +53,7 @@ impl SourceInputs {
             .range((index, 0)..=(index, usize::MAX))
             .any(|(_, key)| key == "system.node.content");
         if !supplied
-            && let Some(content) = ardent_tui::source_content(node, bytes)
+            && let Some(content) = source::content(node, bytes, schema)
             && !content.is_empty()
         {
             self.add_field(index, node, "system.node.content", content.into_owned());

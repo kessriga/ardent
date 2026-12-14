@@ -5,6 +5,7 @@ use std::ops::Range;
 use ardent_core::actions::ActionId;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
+use ardent_core::source;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_format::{ContentEdit, SourceRows};
 
@@ -203,25 +204,15 @@ pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
 }
 
 impl Selection {
-    pub(crate) fn is_rust_body(&self) -> bool {
-        self.index.is_some_and(|index| {
-            super::bundled_declaration(
-                &self.plugin,
-                &self.outline.nodes[index].type_tag,
-                "rust",
-                "body",
-            )
-        })
-    }
-
-    pub(crate) fn format_agent_contents(&self, value: &mut String) {
-        if self.is_rust_body()
-            && let Some(index) = self.index
-            && let Some(formatted) =
-                ardent_tui::format_agent_body(&self.outline.nodes[index], &self.bytes, value)
-        {
-            *value = formatted;
-        }
+    pub(crate) fn format_agent_contents(&self, value: &mut String) -> bool {
+        let Some(node) = self.index.map(|index| &self.outline.nodes[index]) else {
+            return false;
+        };
+        let Some(body) = source::body_text(node, &self.bytes, &self.definitions) else {
+            return false;
+        };
+        body.format_agent_code(value);
+        true
     }
 }
 

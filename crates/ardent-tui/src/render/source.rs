@@ -6,14 +6,13 @@ mod rows;
 use std::borrow::Cow;
 
 use ardent_core::highlight::{Category, Highlight};
-use ardent_core::outline::Node;
+use ardent_core::source::{self, BodyText};
 use ardent_core::theme::Theme;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 
 use super::{Paging, page};
-use crate::body::BodyText;
 use crate::{Document, Page};
 pub(crate) use cursor::{Motion, ReadingCursor};
 pub(crate) use rows::RowIndex;
@@ -22,64 +21,12 @@ pub(super) use rows::{indexed_page, styled_rows, visible_rows};
 impl Document {
     /// The body shown in the source pane and the body editor, including when edits are disabled.
     pub(crate) fn body_text(&self, index: usize) -> Option<BodyText> {
-        body_text(self.outline.nodes.get(index)?, &self.bytes)
+        source::body_text(
+            self.outline.nodes.get(index)?,
+            &self.bytes,
+            &self.tag_definitions,
+        )
     }
-}
-
-fn body_text(node: &Node, bytes: &[u8]) -> Option<BodyText> {
-    if node.type_tag != "rust.body" {
-        return None;
-    }
-    rust_body(node, bytes)
-}
-
-fn rust_body(node: &Node, bytes: &[u8]) -> Option<BodyText> {
-    if node.range.len() < 2 {
-        return None;
-    }
-    BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
-}
-
-/// Supply the surrounding Rust layout for bare proposed code. Explicit body interiors keep their bytes.
-pub fn format_agent_body(node: &Node, source: &[u8], value: &str) -> Option<String> {
-    let spacing = [' ', '\t', '\r', '\n'];
-    if value.is_empty() || (value.starts_with(spacing) && value.ends_with(spacing)) {
-        return None;
-    }
-    Some(rust_body(node, source)?.format_agent_code(value))
-}
-
-/// The unwrapped passage displayed in Source, with the surrounding source indentation removed.
-pub fn source_content<'a>(node: &Node, bytes: &'a [u8]) -> Option<Cow<'a, str>> {
-    let range = node.source_range()?;
-    let passage = bytes.get(range.clone())?;
-    if let Some(body) = body_text(node, bytes) {
-        return Some(Cow::Owned(body.text().to_owned()));
-    }
-    let text = String::from_utf8_lossy(passage);
-    if !text.contains('\n') {
-        return Some(text);
-    }
-    let indent = passage_indent(bytes, range.start, passage);
-    if indent == 0 {
-        return Some(text);
-    }
-    let mut lines = text.split_inclusive('\n');
-    let mut content = String::from(lines.next().unwrap_or_default());
-    for line in lines {
-        content.push_str(&line[leading_indent(line.as_bytes()).min(indent)..]);
-    }
-    Some(Cow::Owned(content))
-}
-
-fn passage_indent(bytes: &[u8], start: usize, passage: &[u8]) -> usize {
-    if passage.is_empty() || passage.len() == bytes.len() {
-        return 0;
-    }
-    closing_indent(passage).unwrap_or_else(|| {
-        let before = &bytes[..start];
-        leading_indent(before.rsplit(|&b| b == b'\n').next().unwrap_or_default())
-    })
 }
 
 impl Page {
@@ -93,7 +40,7 @@ impl Page {
                 self.document
                     .bytes
                     .get(range.clone())
-                    .map(|p| passage_indent(&self.document.bytes, range.start, p))
+                    .map(|p| source::passage_indent(&self.document.bytes, range.start, p))
             })
             .unwrap_or_default()
     }
@@ -129,26 +76,6 @@ impl Page {
 }
 
 // A group can open on a deeper continuation line than its contents. Its standalone closer gives the base.
-fn closing_indent(passage: &[u8]) -> Option<usize> {
-    let closer = match passage.first()? {
-        b'{' => b'}',
-        b'[' => b']',
-        b'(' => b')',
-        _ => return None,
-    };
-    let before_closer = passage.trim_ascii_end().strip_suffix(&[closer])?;
-    let newline = before_closer.iter().rposition(|&b| b == b'\n')?;
-    let closing_line = &before_closer[newline + 1..];
-    let indent = leading_indent(closing_line);
-    (indent == closing_line.len()).then_some(indent)
-}
-
-fn leading_indent(line: &[u8]) -> usize {
-    line.iter()
-        .take_while(|b| matches!(b, b' ' | b'\t'))
-        .count()
-}
-
 fn passage_text<'a>(bytes: &'a [u8], body: Option<&'a BodyText>) -> Cow<'a, str> {
     match body {
         Some(body) => Cow::Borrowed(body.text()),
@@ -502,28 +429,16 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(displayed, lines, "{format}.{kind}");
             assert_eq!(
-                super::source_content(&page.document.outline.nodes[1], text.as_bytes()).as_deref(),
+                super::source::content(
+                    &page.document.outline.nodes[1],
+                    text.as_bytes(),
+                    &page.document.tag_definitions
+                )
+                .as_deref(),
                 Some(lines.join("\n").as_str())
             );
         }
         Ok(())
-    }
-
-    #[test]
-    fn closing_indent_requires_a_matching_delimiter_on_its_own_line() {
-        for (passage, expected) in [
-            ("(\r\n    value\r\n  )\r\n", Some(2)),
-            ("{\n  }", Some(2)),
-            ("[\n  }", None),
-            ("(\n  value)", None),
-            ("[]", None),
-        ] {
-            assert_eq!(
-                super::closing_indent(passage.as_bytes()),
-                expected,
-                "{passage:?}"
-            );
-        }
     }
 
     #[test]
