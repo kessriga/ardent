@@ -432,6 +432,8 @@ fn recovery_files_prevent_resubmission_of_an_uncertain_edit() {
 
 #[test]
 fn retry_after_a_committed_source_edit_runs_only_the_failed_step() {
+    let directory = ardent_core::layout::PublishedDirectory::capture(std::path::Path::new("."))
+        .expect("current directory");
     use ardent_core::properties::{EditKind, SaveError};
     for (outcome, retry, operation) in [
         (
@@ -454,11 +456,11 @@ fn retry_after_a_committed_source_edit_runs_only_the_failed_step() {
             SaveError::DirectorySync {
                 node_path: Some("notes.md#renamed".into()),
                 error: ardent_core::layout::DirectorySync {
-                    directory: "notes".into(),
+                    directory: directory.clone(),
                     source: io::Error::other("busy"),
                 },
             },
-            EditKind::SyncDirectory("notes".into()),
+            EditKind::SyncDirectory(directory),
             "directory sync",
         ),
     ] {

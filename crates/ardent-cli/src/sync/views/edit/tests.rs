@@ -930,9 +930,9 @@ fn deadline_target(root: &Path) -> Result<EditTarget, Box<dyn Error>> {
 }
 
 #[test]
-fn first_stored_edit_is_rejected_if_an_older_write_fails_recovery() {
+fn first_stored_edit_is_rejected_if_an_older_write_fails_recovery() -> io::Result<()> {
     let source = layout::DirectorySync {
-        directory: "older-write".into(),
+        directory: layout::PublishedDirectory::capture(std::path::Path::new("."))?,
         source: io::Error::other("cannot flush an earlier view"),
     };
     let outcome = save_error(sync::SyncError::Io {
@@ -941,6 +941,30 @@ fn first_stored_edit_is_rejected_if_an_older_write_fails_recovery() {
     });
     assert!(matches!(outcome, SaveError::Rejected(_)));
     assert!(outcome.to_string().contains("earlier view"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn first_stored_edit_retry_refuses_a_replacement_directory() -> Result<(), Box<dyn Error>> {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join("views");
+    let original = root.join("original");
+    fs::create_dir(&dir)?;
+    let saved = layout::PublishedDirectory::capture(&dir)?;
+    fs::rename(&dir, &original)?;
+    fs::create_dir(&dir)?;
+    let failure = sync::source::retry_directory(root, &saved, None).expect_err("replacement");
+    let SaveError::DirectorySync { error, .. } = failure else {
+        return Err(format!("expected a retryable failure, got {failure}").into());
+    };
+    assert_eq!(error.directory, saved);
+    assert!(error.source.to_string().contains("replaced"));
+    fs::remove_dir(&dir)?;
+    fs::rename(original, dir)?;
+    sync::source::retry_directory(root, &error.directory, None)?;
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -968,7 +992,7 @@ fn first_stored_edit_retries_only_the_unflushed_directory() -> Result<(), Box<dy
     let SaveError::DirectorySync { error, .. } = outcome else {
         return Err(format!("expected a published edit, got {outcome}").into());
     };
-    assert_eq!(error.directory, parent);
+    assert_eq!(error.directory.path(), parent);
     target.kind = EditKind::SyncDirectory(error.directory);
     fs::write(&path, "later edit")?;
     save_edit_with_result(

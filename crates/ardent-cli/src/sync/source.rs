@@ -4,7 +4,7 @@ use std::path::{Component, Path};
 
 use super::actions::PreparedEdit;
 use super::source_insertion::{Directory, FileIdentity, Target};
-use ardent_core::layout::{self, DirectorySync};
+use ardent_core::layout::{DirectorySync, PublishedDirectory};
 use ardent_core::properties::SaveError;
 
 pub(crate) fn file_revision(file: &File, digest: &str) -> io::Result<String> {
@@ -59,9 +59,10 @@ pub(crate) fn replace_opened(
         return target.verify(original).map_err(Into::into);
     }
     let staged = target.stage(&edit.bytes)?;
+    let parent = target.publication_directory()?;
     staged.publish_checked(&target, original, before_write)?;
     target
-        .sync_published_parent()
+        .sync_published_parent(parent)
         .map_err(|error| SaveError::DirectorySync {
             node_path: Some(edit.path.clone()),
             error,
@@ -71,11 +72,12 @@ pub(crate) fn replace_opened(
 /// Pin the directory again after the original replacement handle has been released.
 pub(crate) fn retry_directory(
     root: &Path,
-    directory: &Path,
+    directory: &PublishedDirectory,
     node: Option<&str>,
 ) -> Result<(), SaveError> {
     let flush = || {
         let relative = directory
+            .path()
             .strip_prefix(root)
             .ok()
             .filter(|path| {
@@ -84,12 +86,12 @@ pub(crate) fn retry_directory(
             })
             .ok_or_else(|| io::Error::other("The saved directory is outside this project."))?;
         let parent = Directory::open(root, relative)?;
-        layout::sync_dir(&parent.pinned_path()?)
+        directory.sync_at(&parent.pinned_path()?)
     };
     flush().map_err(|source| SaveError::DirectorySync {
         node_path: node.map(str::to_owned),
         error: DirectorySync {
-            directory: directory.to_owned(),
+            directory: directory.clone(),
             source,
         },
     })

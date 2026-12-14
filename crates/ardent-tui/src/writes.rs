@@ -56,17 +56,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn closing_after_a_directory_sync_failure_warns_about_durability() {
+    fn closing_after_a_directory_sync_failure_warns_about_durability() -> io::Result<()> {
         let message = diagnostic(SaveError::DirectorySync {
             node_path: Some("file.rs#fn renamed".into()),
             error: ardent_core::layout::DirectorySync {
-                directory: "src".into(),
+                directory: ardent_core::layout::PublishedDirectory::capture(std::path::Path::new(
+                    "src",
+                ))?,
                 source: io::Error::other("busy"),
             },
         })
         .to_string();
         assert!(message.contains("src") && message.contains("crash"));
         assert!(!message.contains("Reopen"));
+        Ok(())
     }
 
     #[test]

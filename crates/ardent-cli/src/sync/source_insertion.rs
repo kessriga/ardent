@@ -6,7 +6,7 @@ use std::io::{self, Seek, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
-use ardent_core::layout;
+use ardent_core::layout::{self, DirectorySync, PublishedDirectory};
 use ardent_core::outline::{self, Node, Outline};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use same_file::Handle;
@@ -271,16 +271,25 @@ impl<'a> Target<'a> {
         before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         let staged = self.stage(candidate)?;
+        let parent = self.publication_directory()?;
         before_write()?;
         staged.publish(self, original)?;
-        self.sync_published_parent().map_err(Into::into)
+        self.sync_published_parent(parent).map_err(Into::into)
     }
 
-    pub(super) fn sync_published_parent(&self) -> Result<(), layout::DirectorySync> {
-        self.sync_parent().map_err(|source| layout::DirectorySync {
-            directory: self.root.join(self.relative_dir),
-            source,
-        })
+    pub(super) fn publication_directory(&self) -> io::Result<PublishedDirectory> {
+        PublishedDirectory::from_metadata(
+            &self.root.join(self.relative_dir),
+            &self.directory.identity()?.as_file().metadata()?,
+        )
+    }
+
+    pub(super) fn sync_published_parent(
+        &self,
+        directory: PublishedDirectory,
+    ) -> Result<(), DirectorySync> {
+        self.sync_parent()
+            .map_err(|source| DirectorySync { directory, source })
     }
 
     pub(super) fn sync_parent(&self) -> io::Result<()> {

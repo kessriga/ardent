@@ -2,9 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
 
-use crate::layout::{DirectorySync, RecoveryRequired};
+use crate::layout::{DirectorySync, PublishedDirectory, RecoveryRequired};
 
 use crate::actions::ArgumentEditor;
 use crate::commands::CommandId;
@@ -192,7 +191,7 @@ pub enum EditKind {
     /// A source edit reached disk. Retrying this target only refreshes the outline.
     RefreshSource,
     /// Retry the flush of an already published edit before refreshing its document.
-    SyncDirectory(PathBuf),
+    SyncDirectory(PublishedDirectory),
     /// The entry names the project config section. Keep its local value to distinguish an override from inheritance.
     Declaration {
         field: DeclarationField,

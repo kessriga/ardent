@@ -249,6 +249,7 @@ pub(in crate::sync) fn publish(
     let mut journal = NamedTempFile::new_in(stage.path())?;
     journal.write_all(text.as_bytes())?;
     journal.as_file().sync_all()?;
+    let parent = layout::PublishedDirectory::capture(dir)?;
     receipt.originals(dir)?;
     validate_inputs()?;
     restrict_if_cancelled(active)?;
@@ -263,7 +264,7 @@ pub(in crate::sync) fn publish(
                 dir.join(RECORD).display()
             )))
         })?;
-    layout::sync_published_dir(dir).map_err(Into::into)
+    parent.sync().map_err(Into::into)
 }
 
 #[cfg(test)]

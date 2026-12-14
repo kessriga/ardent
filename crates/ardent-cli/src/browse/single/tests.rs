@@ -70,7 +70,9 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> Result<(), S
     let mut refresh_only = edit.clone();
     refresh_only.node = saved.clone();
     for kind in [
-        EditKind::SyncDirectory(directory.path().to_owned()),
+        EditKind::SyncDirectory(ardent_core::layout::PublishedDirectory::capture(
+            directory.path(),
+        )?),
         EditKind::RefreshSource,
     ] {
         refresh_only.kind = kind;
