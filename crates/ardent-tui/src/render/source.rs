@@ -75,7 +75,6 @@ impl Page {
     }
 }
 
-// A group can open on a deeper continuation line than its contents. Its standalone closer gives the base.
 fn passage_text<'a>(bytes: &'a [u8], body: Option<&'a BodyText>) -> Cow<'a, str> {
     match body {
         Some(body) => Cow::Borrowed(body.text()),

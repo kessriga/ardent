@@ -13,12 +13,12 @@ pub fn body_text(node: &Node, bytes: &[u8], definitions: &TagDefinitions) -> Opt
     if kind != "body" || node.range.len() < 2 {
         return None;
     }
-    if namespace != "rust"
-        && !matches!(
-            definitions.tag_source(&node.type_tag),
-            Some(TagSource::Format("rust"))
-        )
-    {
+    let rust = match definitions.tag_source(&node.type_tag) {
+        Some(TagSource::Format(name)) => name == "rust",
+        None => namespace == "rust",
+        _ => false,
+    };
+    if !rust {
         return None;
     }
     BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
@@ -61,6 +61,7 @@ pub fn passage_indent(bytes: &[u8], start: usize, passage: &[u8]) -> usize {
     })
 }
 
+// A closing delimiter on its own line gives the base indent even if the group opens on a continuation line.
 fn closing_indent(passage: &[u8]) -> Option<usize> {
     let closer = match passage.first()? {
         b'{' => b'}',
@@ -98,13 +99,22 @@ mod tests {
             label_ranges: vec![],
             children: vec![],
         };
-        let outline = Outline::build("syntax", "a.rs", bytes, &[node]);
+        let outline = Outline::build("syntax", "a.rs", bytes, std::slice::from_ref(&node));
+        let canonical = Outline::build("rust", "a.rs", bytes, &[node]);
         let node = &outline.nodes[1];
         let mut definitions = TagDefinitions::default();
         assert_eq!(
             content(node, bytes, &definitions).as_deref(),
             Some("{ work(); }")
         );
+        let foreign = FormatTag {
+            format_plugin: Some("company-parser".into()),
+            ..Default::default()
+        };
+        let other = &canonical.nodes[1];
+        assert!(body_text(other, bytes, &definitions).is_some());
+        definitions.extend_format_metadata([("rust.body".into(), foreign)].into());
+        assert!(body_text(other, bytes, &definitions).is_none());
         let tag = FormatTag {
             format_plugin: Some("rust".into()),
             ..Default::default()
