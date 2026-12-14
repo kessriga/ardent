@@ -3,7 +3,7 @@ use std::borrow::Cow;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Style};
+use ratatui::style::{Color, Style, Stylize};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
@@ -16,6 +16,17 @@ pub(super) fn draw(
     screen: Rect,
     browser: &Browser,
 ) -> (Rect, Option<Paging>) {
+    if let Some(menu) = &browser.command_menu {
+        let [panes, bar] =
+            Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(screen);
+        frame.render_widget(
+            menu.status(screen.width.into())
+                .bg(Color::DarkGray)
+                .fg(Color::White),
+            bar,
+        );
+        return (panes, None);
+    }
     if let Some(run) = &browser.property_command {
         let (panes, paging) = paged_help(frame, screen, &run.status(), run.scroll, wrapped_page);
         return (panes, Some(paging));

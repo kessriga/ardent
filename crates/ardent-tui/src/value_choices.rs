@@ -255,6 +255,10 @@ impl ValueChoices {
             .map(|&(index, _)| self.values[index].as_str())
     }
 
+    pub(crate) fn matching_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.matches.iter().map(|&(index, _)| index)
+    }
+
     pub fn selected(&self) -> Option<usize> {
         self.selected
     }

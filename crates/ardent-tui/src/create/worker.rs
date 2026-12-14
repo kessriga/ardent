@@ -5,24 +5,38 @@ use std::sync::{Arc, Mutex};
 
 use ardent_core::actions::ActionId;
 use ardent_core::actions::{
-    ActionPreview, CreateSignature, Created, PreviewRequest, SiblingPlacement, SourceActions,
+    ActionPreview, CreateSignature, Created, DraftProperty, PreviewRequest, SiblingPlacement,
+    SourceActions,
 };
-use ardent_core::commands::{NodeCommands, Target};
+use ardent_core::commands::{Command, CommandError, NodeCommand, NodeCommands, Target};
 use ardent_core::properties::NodeSourceSyncFailure;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
 use crate::tree::OpenRows;
 
+pub(super) struct DraftCommand {
+    pub command: Arc<Command>,
+    pub fields: Vec<DraftProperty>,
+}
+
+impl DraftCommand {
+    fn bound(&self) -> Result<NodeCommand<'_>, CommandError> {
+        Ok(self.command.node_command()?.with_draft_fields(&self.fields))
+    }
+}
+
 pub(super) enum Operation {
     List(NodeCommands),
+    Selected(Box<Command>),
     Move(SiblingPlacement, OpenRows),
     Pick(Pick),
     Refresh {
         selected: Option<String>,
     },
-    Preview(PreviewRequest),
+    Preview(PreviewRequest, Option<DraftCommand>),
     Create {
+        command: Option<DraftCommand>,
         request: PreviewRequest,
         digest: String,
     },
@@ -32,6 +46,7 @@ pub(super) enum Response {
     Types(
         Vec<CreateSignature>,
         Option<(PreviewRequest, ActionPreview)>,
+        Option<Arc<Command>>,
     ),
     Preview(PreviewRequest, ActionPreview),
     Property(String),
@@ -65,6 +80,32 @@ const QUEUED: u8 = 0;
 const STARTED: u8 = 1;
 const CANCELLED: u8 = 2;
 
+fn creation_types(
+    service: &mut dyn SourceActions,
+    command: Command,
+    still_active: &dyn Fn() -> bool,
+) -> io::Result<Response> {
+    let preview = if let Target::Create { choices, .. } = command.target()
+        && let [only] = choices.as_slice()
+    {
+        let request = command.request(std::slice::from_ref(&only.child_type))?;
+        let result = command
+            .node_command()?
+            .preview(service, &request, still_active)?;
+        Some((request, result))
+    } else {
+        None
+    };
+    let Target::Create { choices, .. } = command.target() else {
+        return Err(io::Error::other("Expected a creation command"));
+    };
+    Ok(Response::Types(
+        choices.clone(),
+        preview,
+        Some(Arc::new(command)),
+    ))
+}
+
 impl Pending {
     pub(super) fn start(
         service: Arc<Mutex<dyn SourceActions + Send>>,
@@ -74,10 +115,10 @@ impl Pending {
         operation: Operation,
     ) -> io::Result<Self> {
         let activity = match &operation {
-            Operation::List(_) => Activity::List,
+            Operation::List(_) | Operation::Selected(_) => Activity::List,
             Operation::Move(..) => Activity::Move,
             Operation::Pick(_) => Activity::Pick,
-            Operation::Preview(_) => Activity::Preview,
+            Operation::Preview(..) => Activity::Preview,
             Operation::Create { .. } => Activity::Create,
             Operation::Refresh { .. } => Activity::Refresh,
         };
@@ -94,25 +135,12 @@ impl Pending {
             match operation {
                 Operation::List(commands) => {
                     let Some(command) = commands.create(&mut *service)? else {
-                        return Ok(Response::Types(Vec::new(), None));
+                        return Ok(Response::Types(Vec::new(), None, None));
                     };
-                    let preview = if let Target::Create { choices, .. } = command.target()
-                        && let [only] = choices.as_slice()
-                    {
-                        let request = command.request(std::slice::from_ref(&only.child_type))?;
-                        let result = command.node_command()?.preview(
-                            &mut *service,
-                            &request,
-                            &still_active,
-                        )?;
-                        Some((request, result))
-                    } else {
-                        None
-                    };
-                    let Target::Create { choices, .. } = command.into_target() else {
-                        return Err(io::Error::other("Expected a creation command"));
-                    };
-                    Ok(Response::Types(choices, preview))
+                    creation_types(&mut *service, command, &still_active)
+                }
+                Operation::Selected(command) => {
+                    creation_types(&mut *service, *command, &still_active)
                 }
                 Operation::Pick(Pick::ChildType(child_type)) => {
                     let signature = service
@@ -126,7 +154,11 @@ impl Pending {
                         })?;
                     let request = super::create_request(&child_type);
                     let preview = service.preview(&target, &hash, &request, &still_active)?;
-                    Ok(Response::Types(vec![signature], Some((request, preview))))
+                    Ok(Response::Types(
+                        vec![signature],
+                        Some((request, preview)),
+                        None,
+                    ))
                 }
                 Operation::Pick(Pick::Property(declaration)) => {
                     let available = service.available(&target, &hash, &still_active)?;
@@ -163,13 +195,27 @@ impl Pending {
                 Operation::Refresh { selected } => service
                     .refresh(&target)
                     .map(|()| Response::Refreshed { selected }),
-                Operation::Preview(request) => {
-                    let result = service.preview(&target, &hash, &request, &still_active)?;
+                Operation::Preview(request, command) => {
+                    let result = match command {
+                        Some(cmd) => {
+                            cmd.bound()?
+                                .preview(&mut *service, &request, &still_active)?
+                        }
+                        None => service.preview(&target, &hash, &request, &still_active)?,
+                    };
                     Ok(Response::Preview(request, result))
                 }
-                Operation::Create { request, digest } => service
-                    .execute_preview(&target, &hash, &request, &digest)
-                    .map(|result| Response::Created(result, None)),
+                Operation::Create {
+                    command,
+                    request,
+                    digest,
+                } => {
+                    let created = match command {
+                        Some(cmd) => cmd.bound()?.approve(&mut *service, &request, &digest)?,
+                        None => service.execute_preview(&target, &hash, &request, &digest)?,
+                    };
+                    Ok(Response::Created(created, None))
+                }
             }
         })?;
         Ok(Self {

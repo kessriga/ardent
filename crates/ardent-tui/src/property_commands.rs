@@ -159,17 +159,16 @@ impl Wake for CommandWake {
 
 pub(super) struct Running {
     ready: Arc<CommandWake>,
-    choices: Vec<Command>,
-    selected: usize,
+    command: Command,
     ui: Interaction,
-    future: Option<CommandFuture>,
+    future: CommandFuture,
     input: String,
     pub scroll: usize,
 }
 
 impl Running {
     pub fn status(&self) -> String {
-        let command = &self.choices[self.selected];
+        let command = &self.command;
         let label = format!("{} {}", command.id(), command.title());
         let text = match self.ui.pending() {
             Some(Question::Prompt(prompt)) => format!("{prompt:?}  {}▏ · Enter submit", self.input),
@@ -187,11 +186,6 @@ impl Running {
                     edit.node, edit.original
                 )
             }
-            None if self.future.is_none() => format!(
-                "↑/↓ choose ({}/{}) · Enter run",
-                self.selected + 1,
-                self.choices.len()
-            ),
             None => "Running…".into(),
         };
         format!("{label} · {text} · Esc cancel")
@@ -199,7 +193,7 @@ impl Running {
 }
 
 impl Browser {
-    fn command_row(&self) -> Option<(&Document, (usize, usize))> {
+    pub(super) fn command_row(&self) -> Option<(&Document, (usize, usize))> {
         let Screen::Outline(page) = self.screen()? else {
             return None;
         };
@@ -213,29 +207,21 @@ impl Browser {
         ))
     }
 
-    pub(super) fn choose_property_command(&mut self) {
-        let Some((doc, (node, row))) = self.command_row() else {
-            return;
-        };
-        let choices = doc.property_commands(node, row);
-        self.closed_draft_message = None;
-        self.confirmation = None;
-        if choices.is_empty() {
-            self.confirmation = Some((
-                "No commands available for this property".into(),
-                Instant::now(),
-            ));
-            return;
-        }
+    pub(super) fn run_property_command(&mut self, command: Command) -> Result<(), CommandError> {
+        let (doc, position) = self
+            .command_row()
+            .ok_or(CommandError::Unavailable("Selection changed"))?;
+        let ui = Interaction::default();
+        let future = doc.start_property_command(position, &command, None, ui.clone())?;
         self.property_command = Some(Running {
             ready: Arc::new(CommandWake(AtomicBool::new(true))),
-            choices,
-            selected: 0,
-            ui: Interaction::default(),
-            future: None,
+            command,
+            ui,
+            future,
             input: String::new(),
             scroll: 0,
         });
+        Ok(())
     }
 
     pub(super) fn command_input(&mut self, event: KeyEvent, frame: &Paging) -> bool {
@@ -264,33 +250,6 @@ impl Browser {
             } else {
                 first
             };
-        } else if run.future.is_none() {
-            match key {
-                KeyCode::Up => run.selected = run.selected.saturating_sub(1),
-                KeyCode::Down => run.selected = (run.selected + 1).min(run.choices.len() - 1),
-                KeyCode::Enter if !frame.more => {
-                    let result = self
-                        .command_row()
-                        .ok_or(CommandError::Unavailable("Selection changed"))
-                        .and_then(|(doc, pos)| {
-                            doc.start_property_command(
-                                pos,
-                                &run.choices[run.selected],
-                                None,
-                                run.ui.clone(),
-                            )
-                        });
-                    match result {
-                        Ok(future) => run.future = Some(future),
-                        Err(error) => {
-                            self.closed_draft_message = Some(error.to_string());
-                            return true;
-                        }
-                    }
-                }
-                _ => {}
-            }
-            run.scroll = 0;
         } else {
             match (run.ui.pending(), key) {
                 (Some(Question::Prompt(_)), KeyCode::Char(c)) if !c.is_control() => {
@@ -338,19 +297,17 @@ impl Browser {
         let Some(run) = self.property_command.as_mut() else {
             return false;
         };
-        let Some(future) = &mut run.future else {
-            return false;
-        };
         if run.ui.waiting() || !run.ready.0.swap(false, Ordering::AcqRel) {
             return false;
         }
-        let Poll::Ready(result) = future
+        let Poll::Ready(result) = run
+            .future
             .as_mut()
             .poll(&mut Context::from_waker(&Waker::from(run.ready.clone())))
         else {
             return run.ui.waiting();
         };
-        let command = run.choices[run.selected].clone();
+        let command = run.command.clone();
         self.property_command = None;
         let result = result.map_err(io::Error::from).and_then(|candidate| {
             if !self.command_row().is_some_and(|(doc, (node, row))| {

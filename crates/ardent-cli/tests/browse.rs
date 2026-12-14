@@ -652,7 +652,17 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.resize(&slave, 42, 110)?;
         session.wait_for(file)?;
         session.open_selected_file()?;
-        session.keys(b"jA")?;
+        session.keys(b"j>")?;
+        session.wait_for(">system.create")?;
+        session.keys(b"create\r")?;
+        session.wait_until("open the creation draft", |screen| {
+            let text = screen.contents();
+            text.contains("child-type:") || text.contains("⚬ name:") || text.contains("⚬ content:")
+        })?;
+        session.keys(b"\x1b")?;
+        session.wait_screen(&["Outline"], &["child-type:", "⚬ name:", "⚬ content:"])?;
+        assert_eq!(fs::read_to_string(&path)?, source);
+        session.keys(b"A")?;
         session.select_lower_property_row("▸", "▸ @create-node")?;
         session.keys(b"l")?;
         session.select_lower_property_row("▾ @create-node", &format!("▸ {child}"))?;
@@ -2646,10 +2656,12 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
     session.select_lower_property_row("▸ base: #markdown.checkbox", "⚬ deadline:")?;
     session.keys(b"p")?;
     session.wait_for("markdown.task.deadline properties")?;
-    session.keys(b"\x1b")?;
+    session.keys(b">\x1b")?;
     session.wait_selected_property("⚬ deadline:")?;
     let stored = root.join(".ardent/views/notes.md/markdown-task.yaml");
     assert!(!stored.exists());
+    session.keys(b">")?;
+    session.wait_status_text("No commands available for this property")?;
     session.keys(b"e")?;
     session.wait_status_text("YYYY-MM-DD")?;
     session.keys(b"invalid\r")?;
@@ -2681,6 +2693,52 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
 }
 
 #[test]
+fn deadline_menu_keeps_the_selected_modal_property_and_its_owner() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust", "datetime"])?;
+    let source = "fn observe() {}\n";
+    fs::write(root.join("lib.rs"), source)?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1
+formats: {rust: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  issue:
+    properties: {due: {type: datetime.DateTime, inline: false}}
+    fields: {issue.due: '2028-02-28'}
+  review:
+    properties: {due: {type: datetime.DateTime, inline: false}}
+    fields: {review.due: '2029-01-01'}
+tag-extensions:
+  rust.fn: {tags: [issue, review]}
+",
+    )?;
+    let (master, slave) = pty::open_terminal(60)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("lib.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"jp")?;
+    session.wait_screen(&["fn observe properties", "review.due: 2029-01-01"], &[])?;
+    session.select_lower_property_row("▸ base: #rust.fn", "▸ issue.due:")?;
+    session.keys(b">prev")?;
+    session.wait_screen(&["Previous date", "fn observe properties"], &["Next date"])?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["> ▸ issue.due: 2028-02-28"], &["Filter:"])?;
+    session.keys(b">datetime.next\r")?;
+    session.wait_screen(
+        &["> ▸ issue.due: 2028-02-29", "review.due: 2029-01-01"],
+        &["Saving…"],
+    )?;
+    assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
+    session.keys(b"\x03")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn deadline_command_yields_to_resize_and_sync_until_review() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -2708,7 +2766,7 @@ fn deadline_command_yields_to_resize_and_sync_until_review() -> io::Result<()> {
     session.open_selected_file()?;
     session.keys(b"\x1b[C\x1b[C\x1b[C\x1b[B")?;
     session.wait_for("Send the report")?;
-    session.keys(b"\t\x1b[B>\r")?;
+    session.keys(b"\t\x1b[B>datetime.next\r")?;
     session.wait_status_text("Name")?;
     session.resize(&slave, 42, 110)?;
     session.keys(b"Ada")?;
@@ -2809,11 +2867,23 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     let mut reopened = open()?;
     reopened.wait_for("deadline: 2028-02-29")?;
     reopened.keys(b"\x1b[B>")?;
-    reopened.wait_status_text(">datetime.nextDate")?;
+    reopened.wait_screen(
+        &[
+            "Next date      >datetime.nextDate",
+            "Previous date  >datetime.previousDate",
+        ],
+        &[],
+    )?;
+    reopened.keys(b"jk\r")?;
+    reopened.wait_screen(&["Filter: jk", "No matches"], &["Saving…"])?;
+    reopened.keys(b"\x1b")?;
+    reopened.wait_screen(&["deadline: 2028-02-29"], &["Filter:", "No matches"])?;
+    reopened.keys(b">")?;
+    reopened.wait_for(">datetime.nextDate")?;
     reopened.keys(b"\x1b[B\r")?;
     reopened.wait_saved_deadline(&stored, "2028-02-28")?;
     reopened.wait_screen(&["deadline: 2028-02-28"], &["Saving…"])?;
-    reopened.keys(b">\r")?;
+    reopened.keys(b">NEXT DATE\r")?;
     reopened.wait_saved_deadline(&stored, "2028-02-29")?;
     reopened.wait_screen(&["deadline: 2028-02-29"], &["Saving…"])?;
     reopened.keys(b"e\x1b[F\x7f8")?;

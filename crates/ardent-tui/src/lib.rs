@@ -23,6 +23,8 @@ use ardent_execution::Job;
 use crossterm::event::KeyCode;
 
 mod body;
+mod command_menu;
+use command_menu::Menu;
 mod commands;
 mod property_commands;
 pub use commands::{COMMAND_CATALOG, CommandEntry};
@@ -481,6 +483,7 @@ enum Focus {
 
 struct Browser {
     loader: Option<Arc<terminal::Loader>>,
+    command_menu: Option<Menu>,
     property_command: Option<property_commands::Running>,
     inspect_source: Option<Arc<single_file::Inspect>>,
     pending_file: Option<single_file::EmbeddedFile>,
@@ -526,6 +529,7 @@ struct Browser {
 impl Browser {
     fn new(list: FileList) -> Self {
         Self {
+            command_menu: None,
             property_command: None,
             loader: None,
             inspect_source: None,
@@ -586,6 +590,7 @@ impl Browser {
     }
 
     fn close(&mut self) {
+        self.dismiss_menu();
         self.cancel_pending_open();
         self.diagnostic_scroll = 0;
         self.opened = None;
@@ -726,6 +731,7 @@ impl Browser {
         error: Option<&str>,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) {
+        self.dismiss_menu();
         let previous_diagnostics = if self.diagnostic_scroll > 0 {
             Some(file.screen.diagnostics().to_vec())
         } else {

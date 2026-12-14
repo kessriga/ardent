@@ -11,6 +11,7 @@ pub(super) struct RowActions {
     pub can_add_property: bool,
     pub can_delete_property: bool,
     pub can_edit: bool,
+    pub can_run_command: bool,
     pub can_view_text: bool,
 }
 
@@ -41,6 +42,9 @@ pub(super) fn draw(
         ];
         if row.can_view_text {
             actions.insert(0, (Action::ViewText, "view"));
+        }
+        if row.can_run_command {
+            actions.push((Action::RunCommand, "menu"));
         }
         if row.can_add_property {
             actions.push((Action::AddProperty, "add property"));

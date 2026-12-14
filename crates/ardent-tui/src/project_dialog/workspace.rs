@@ -1,27 +1,66 @@
 use std::io;
 
-use ardent_core::actions::{ActionPreview, PreviewRequest, WorkspaceActionOffer};
-use ardent_core::commands::{NodeCommands, Target};
+use ardent_core::actions::{
+    ActionPreview, Created, PreviewRequest, SourceActions, WorkspaceActionOffer,
+};
+use ardent_core::commands::{Command, CommandError, NodeCommands, Target};
 
-use super::{Actions, AgentPlan, Arguments, CommittedAgentEdit, Dialog, PlanStep, Stage};
+use super::{
+    Actions, AgentPlan, Arguments, CommittedAgentEdit, Dialog, DialogKind, PlanStep, Stage,
+};
+use crate::Browser;
 
 #[derive(Clone)]
 pub(super) enum WorkspaceCommand {
     Rename(NodeCommands),
     Offered(WorkspaceActionOffer),
+    Selected(Box<Command>),
+}
+
+impl WorkspaceCommand {
+    pub(super) fn offer(&self) -> Option<&WorkspaceActionOffer> {
+        match self {
+            Self::Rename(_) => None,
+            Self::Offered(offer) => Some(offer),
+            Self::Selected(command) => match command.target() {
+                Target::Workspace(offer) => Some(offer),
+                _ => None,
+            },
+        }
+    }
+}
+
+impl Browser {
+    pub(crate) fn workspace_from_menu(&mut self, command: Command) -> Result<(), CommandError> {
+        let unavailable = CommandError::Unavailable("Workspace command unavailable");
+        let Some(actions) = self.actions.clone() else {
+            return Err(unavailable);
+        };
+        let request = self.dialog_request().ok_or(unavailable)?;
+        if self.background_dialog.is_some() && self.dialog.is_some() {
+            return Err(CommandError::Unavailable(
+                "Finish the pending action before starting another command",
+            ));
+        }
+        let mut dialog = Dialog::new(DialogKind::Actions, request);
+        dialog.start_workspace(WorkspaceCommand::Selected(Box::new(command)), actions);
+        self.background_dialog = self.dialog.replace(dialog);
+        Ok(())
+    }
 }
 
 impl Dialog {
-    pub(super) fn start_workspace(&mut self, offer: WorkspaceActionOffer, host: Actions) {
+    pub(super) fn start_workspace(&mut self, command: WorkspaceCommand, host: Actions) {
+        let Some(offer) = command.offer() else { return };
         self.input = Arguments::text_field();
         self.input
             .values
             .resize(offer.arguments.len(), String::new());
         self.reset_scroll();
         if offer.arguments.is_empty() {
-            self.preview_workspace(WorkspaceCommand::Offered(offer), host);
+            self.preview_workspace(command, host);
         } else {
-            self.stage = Stage::WorkspaceInputs(WorkspaceCommand::Offered(offer));
+            self.stage = Stage::WorkspaceInputs(command);
         }
     }
 
@@ -32,94 +71,138 @@ impl Dialog {
         self.work(false, "Preparing workspace edit…", move |feedback| {
             let active = || feedback.active();
             let mut actions = super::read_actions(&host, feedback)?;
-            let (offer, request) = match command {
+            let command = match command {
                 WorkspaceCommand::Rename(commands) => {
-                    let rename = commands.semantic_rename(&mut *actions, &active)?;
-                    let request = rename.request(&values)?;
-                    let Target::Workspace(offer) = rename.into_target() else {
-                        return Err(io::Error::other("Expected a workspace command"));
-                    };
-                    (offer, request)
+                    commands.semantic_rename(&mut *actions, &active)?
                 }
+                WorkspaceCommand::Selected(command) => *command,
                 WorkspaceCommand::Offered(offer) => {
-                    let count = offer
-                        .arguments
-                        .iter()
-                        .zip(&values)
-                        .rposition(|(parameter, value)| parameter.required || !value.is_empty())
-                        .map_or(0, |i| i + 1);
-                    let arguments = values[..count].to_vec();
-                    WorkspaceActionOffer::authorize(
-                        std::slice::from_ref(&offer),
-                        offer.id.as_str(),
-                        &target,
-                        &arguments,
-                    )?;
-                    let request = PreviewRequest {
-                        verb: offer.id.clone(),
-                        arguments,
-                        initialization: vec![],
-                        scope: None,
-                    };
-                    (offer, request)
+                    let request = action_request(&offer, &target, &values)?;
+                    let preview = actions.preview(&target, &revision, &request, &active)?;
+                    drop(actions);
+                    return review_workspace(
+                        host,
+                        offer,
+                        request,
+                        preview,
+                        move |service, request, digest| {
+                            service.execute_preview(&target, &revision, request, digest)
+                        },
+                    );
                 }
             };
-            let preview = actions.preview(&target, &revision, &request, &active)?;
+            let Target::Workspace(offer) = command.target() else {
+                return Err(io::Error::other("Expected a workspace command"));
+            };
+            let request = command.request(arguments(offer, &values))?;
+            let preview = command
+                .node_command()?
+                .preview(&mut *actions, &request, &active)?;
             drop(actions);
-            let ActionPreview::Complete {
-                node_path,
-                digest,
-                replacements,
-                moves,
-            } = preview
-            else {
-                return Err(io::Error::other("Workspace action requires more input."));
-            };
-            let locations: Vec<_> = replacements
-                .iter()
-                .map(|edit| format!("Applied {}:{}:{}", edit.file, edit.line, edit.column))
-                .chain(
-                    moves
-                        .iter()
-                        .map(|m| format!("Moved {:?} → {:?}", m.from, m.to)),
-                )
-                .collect();
-            let step = PlanStep {
-                summary: format!("@{} on {}", offer.id, offer.node_path),
-                reason: "Requested from the outline".into(),
-                details: vec![format!("result: {node_path}")],
-                initialized_type: None,
-                replaces_contents: false,
-                arguments: offer
-                    .arguments
-                    .iter()
-                    .zip(&request.arguments)
-                    .map(|(parameter, value)| (parameter.name.clone(), value.clone()))
-                    .collect(),
-                replacements,
-                moves,
-            };
-            AgentPlan::reviewed(vec![step], move |feedback| {
-                let mut host = ardent_execution::acquire(&*host)?;
-                let result = host.execute_preview(&target, &revision, &request, &digest)?;
-                drop(host);
-                for location in locations {
-                    feedback.status(location);
-                }
-                if let Some(error) = result.refresh_error {
-                    return Err(io::Error::other(CommittedAgentEdit {
-                        step: 1,
-                        node_path: result.node_path,
-                        error,
-                    }));
-                }
-                feedback.report(
-                    format!("Applied {} to {}", offer.id, result.node_path),
-                    Some(&result.node_path),
-                );
-                Ok(())
-            })
-            .map(Stage::Review)
+            review_workspace(
+                host,
+                offer.clone(),
+                request,
+                preview,
+                move |service, request, digest| {
+                    Ok(command.node_command()?.approve(service, request, digest)?)
+                },
+            )
         });
     }
+}
+
+fn arguments<'a>(offer: &WorkspaceActionOffer, values: &'a [String]) -> &'a [String] {
+    let count = offer
+        .arguments
+        .iter()
+        .zip(values)
+        .rposition(|(parameter, value)| parameter.required || !value.is_empty())
+        .map_or(0, |i| i + 1);
+    &values[..count]
+}
+
+fn action_request(
+    offer: &WorkspaceActionOffer,
+    target: &str,
+    values: &[String],
+) -> io::Result<PreviewRequest> {
+    let arguments = arguments(offer, values);
+    WorkspaceActionOffer::authorize(
+        std::slice::from_ref(offer),
+        offer.id.as_str(),
+        target,
+        arguments,
+    )?;
+    Ok(PreviewRequest {
+        verb: offer.id.clone(),
+        arguments: arguments.to_vec(),
+        initialization: vec![],
+        scope: None,
+    })
+}
+
+fn review_workspace(
+    host: Actions,
+    offer: WorkspaceActionOffer,
+    request: PreviewRequest,
+    preview: ActionPreview,
+    approve: impl FnOnce(&mut dyn SourceActions, &PreviewRequest, &str) -> io::Result<Created>
+    + Send
+    + 'static,
+) -> io::Result<Stage> {
+    let ActionPreview::Complete {
+        node_path,
+        digest,
+        replacements,
+        moves,
+    } = preview
+    else {
+        return Err(io::Error::other("Workspace action requires more input."));
+    };
+    let locations: Vec<_> = replacements
+        .iter()
+        .map(|edit| format!("Applied {}:{}:{}", edit.file, edit.line, edit.column))
+        .chain(
+            moves
+                .iter()
+                .map(|m| format!("Moved {:?} → {:?}", m.from, m.to)),
+        )
+        .collect();
+    let step = PlanStep {
+        summary: format!("@{} on {}", offer.id, offer.node_path),
+        reason: "Requested from the outline".into(),
+        details: vec![format!("result: {node_path}")],
+        initialized_type: None,
+        replaces_contents: false,
+        arguments: offer
+            .arguments
+            .iter()
+            .zip(&request.arguments)
+            .map(|(parameter, value)| (parameter.name.clone(), value.clone()))
+            .collect(),
+        replacements,
+        moves,
+    };
+    AgentPlan::reviewed(vec![step], move |feedback| {
+        let mut host = ardent_execution::acquire(&*host)?;
+        let result = approve(&mut *host, &request, &digest)?;
+        drop(host);
+        for location in locations {
+            feedback.status(location);
+        }
+        if let Some(error) = result.refresh_error {
+            return Err(io::Error::other(CommittedAgentEdit {
+                step: 1,
+                node_path: result.node_path,
+                error,
+            }));
+        }
+        feedback.report(
+            format!("Applied {} to {}", offer.id, result.node_path),
+            Some(&result.node_path),
+        );
+        Ok(())
+    })
+    .map(Stage::Review)
 }

@@ -26,6 +26,7 @@ use ratatui::widgets::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::command_menu::Menu;
 use crate::editor::{Draft, PropertyCursor, PropertyList};
 use crate::keymap::{Action, Context};
 use crate::{Browser, Focus, Page, Screen};
@@ -378,6 +379,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             &browser.theme.colors,
             None,
             browser.dropdown_visible_rows,
+            browser.command_menu.as_ref(),
         );
         return Paging::default();
     }
@@ -432,6 +434,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             &browser.theme.colors,
             outline_cursor,
             browser.dropdown_visible_rows,
+            browser.command_menu.as_ref(),
         );
         return Paging::default();
     }
@@ -466,6 +469,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             &browser.theme.colors,
             outline_cursor,
             browser.dropdown_visible_rows,
+            browser.command_menu.as_ref(),
         );
     }
     if minimized == Some(Focus::Source) {
@@ -505,6 +509,7 @@ fn outline_rows(
     theme: &Theme,
     outline_cursor: Option<&PropertyCursor>,
     dropdown_visible_rows: u16,
+    menu: Option<&Menu>,
 ) {
     let selected = open.tree.selected;
     let inline = open
@@ -677,6 +682,16 @@ fn outline_rows(
     };
     let visible = rows().skip(start).take(height).map(line);
     selected_list(frame, nodes, visible, position - start);
+    if let Some(menu) = menu.filter(|_| open.cursor.is_none() || inline.is_some()) {
+        let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
+        menu.draw(
+            frame,
+            nodes,
+            position - start,
+            indent + 2,
+            dropdown_visible_rows,
+        );
+    }
     if let Some(values) = outline_cursor.and_then(|cursor| cursor.draft.as_ref()?.value_choices()) {
         let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
         let column = open
@@ -1253,7 +1268,7 @@ mod tests {
         let mut theme = Theme::default();
         theme.outline.insert("paragraph".into(), Rgb(1, 2, 3));
         let mut terminal = Terminal::new(TestBackend::new(40, 2))?;
-        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None, 7))?;
+        terminal.draw(|frame| outline_rows(frame, frame.area(), &page, &theme, None, 7, None))?;
         let buffer = terminal.backend().buffer();
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(!line(0).contains('#'));
@@ -1676,6 +1691,7 @@ mod tests {
                 &Theme::default(),
                 None,
                 7,
+                None,
             );
             source::draw(
                 frame,
@@ -1712,6 +1728,7 @@ mod tests {
                 &Theme::default(),
                 None,
                 7,
+                None,
             );
             source::draw(
                 frame,
@@ -1740,6 +1757,7 @@ mod tests {
                 &Theme::default(),
                 None,
                 7,
+                None,
             );
             source::draw(
                 frame,

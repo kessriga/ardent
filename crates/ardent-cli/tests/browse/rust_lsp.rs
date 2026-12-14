@@ -427,8 +427,12 @@ fn rust_lsp_rename_across_files() -> io::Result<()> {
     session.open_selected_file()?;
     session.keys(b"jljp")?;
     session.wait_for("fn reset properties")?;
-    session.keys(b"q")?;
-    session.keys(b"r")?;
+    session.keys(b"q>rust.rename")?;
+    session.wait_screen(
+        &["Filter: rust.rename", ">rust.rename"],
+        &["fn reset properties"],
+    )?;
+    session.keys(b"\r")?;
     session.wait_for("new-name:")?;
     session.keys(b"restart\r")?;
     session.wait_for("calls.rs is outside the project's source scope")?;

@@ -47,6 +47,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
             (&[MinimizeNeighbor], "resize"),
             (&[Edit], "edit"),
             (&[ShowActions], "actions"),
+            (&[RunCommand], "menu"),
             (&[AskAgent], "agent"),
             (&[ComposeAgent], "ask"),
             (&[CreateChild], "child"),
@@ -74,6 +75,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
                 (&[ShowProperties], "property"),
                 (&[ShowTag], "tag"),
                 (&[Edit], "edit"),
+                (&[RunCommand], "menu"),
                 (&[AddProperty], "add property"),
                 (&[AppendListItem], "append item"),
                 (&[DeleteProperty], "delete property"),
@@ -87,6 +89,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [AddProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().is_some_and(|cursor| open.can_add_property(cursor))) => None,
         [AppendListItem] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.list_for_append(cursor)).is_some()) => None,
         [DeleteProperty] if !matches!(browser.screen(), Some(Screen::Outline(open)) if open.cursor.as_ref().and_then(|cursor| open.inline_owned_property(cursor)).is_some()) => None,
+        [RunCommand] if browser.is_single_file()
+            || (context == Context::Outline && browser.actions.is_none())
+            || (context == Context::Properties && browser.command_row().is_none()) => None,
         [BrowseCommands | SemanticRename] if browser.actions.is_none() => None,
         [BrowseSettings] if browser.open_settings.is_none() => None,
         [BrowseTags | AssignTag] if browser.tag_host.is_none() => None,

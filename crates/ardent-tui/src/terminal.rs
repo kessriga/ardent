@@ -77,6 +77,7 @@ pub(super) fn run(
             *terminal.into_inner().backend_mut() = CrosstermBackend::new(&mut sink);
             result
         })();
+        browser.dismiss_menu();
         execution::stop_waiting();
         // Attempt both restorations even if the screen write fails. Deliver a pending signal after cleanup.
         let style = if bar {
@@ -528,6 +529,7 @@ fn poll_editors(
     save: &Arc<Save>,
     queued: &mut Vec<KeyEvent>,
 ) -> bool {
+    let menu_updated = browser.poll_menu();
     let expired = browser.expire_confirmation(Instant::now());
     let command =
         browser.poll_command(|target, text, lifetime| submit(save, target, text, lifetime));
@@ -539,7 +541,7 @@ fn poll_editors(
     let changed = completed.is_some() || properties.is_some();
     queued.extend(properties.into_iter().flatten());
     queued.extend(completed.into_iter().flatten());
-    saved || expired || dialog_updated || actions_updated || changed
+    menu_updated || saved || expired || dialog_updated || actions_updated || changed
 }
 
 pub(super) fn replay(

@@ -49,6 +49,7 @@ browser:
       create_child: o
       delete: d
       show_actions: A
+      run_command: ">"
       semantic_rename: r
       ask_agent: G
       compose_agent: ":"

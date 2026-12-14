@@ -417,10 +417,12 @@ as `due: {type: datetime.DateTime}` on a project tag. Press `p` on the property 
 and `type: #datetime.DateTime`. Press `t` on the type to inspect its fields, functions and `property-base`. Ardent
 derives the base whenever it resolves the property. Store only the type in the member declaration.
 
-Select a populated date in the property list or inline properties and press `>`. Use ↑ and ↓ to choose **Next date** or
-**Previous date**, then Enter to run it. Esc cancels. On `⁘issue.due`, Next date changes `2028-02-28` to `2028-02-29` in
-the project tag view. Previous date restores `2028-02-28`. On `⁘markdown.task.deadline`, Previous date changes
-`2029-01-01` to `2028-12-31` in the Markdown task view. Both edits preserve the source file.
+Select a populated date in the property list or inline properties and press `>`. Type `next` or `datetime.next` to find
+**Next date**. Press Enter to run it. Press Esc to close the menu and keep the property selected.
+
+On `⁘issue.due`, Next date changes `2028-02-28` to `2028-02-29` in the project tag view. Previous date restores
+`2028-02-28`. On `⁘markdown.task.deadline`, Previous date changes `2029-01-01` to `2028-12-31` in the Markdown task
+view. Both edits preserve the source file.
 
 An empty, invalid or read-only date offers neither edit. A missing provider also disables both commands. If the property
 changes while the command runs, reopen the property and try again. The pure formula
@@ -810,7 +812,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `A` | Browse the source actions available on this node. |
 | Explorer or outline | `C` | Inspect commands grouped by provider. |
-| Property list or inline properties | `>` | Choose a command for the selected property. |
+| Outline node, inline property or property list | `>` | Open the command menu for the selected node or property. |
 | Source outline | `r` | Preview a semantic rename on a granted identifier. |
 | Outline node | `:` | Type a question about this node in the bottom message bar. |
 | Outline node | `G` | Open or resume the Ask agent modal. |
@@ -829,6 +831,15 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Property rows or navigation | Esc | Leave property rows, or close the document and return to Explorer. |
 | Property navigation | `q` | Close all inspection levels and return to the selected node. |
 | Explorer, Source or outline node | `q` | Quit Ardent. Ctrl+c quits from any context, including during a save. |
+
+Press `>` to see which commands apply to the selection. For example, on a Rust impl that permits new functions, choose
+**Create** (`>system.create`) to start an inline draft. On a declaration that supports semantic rename, choose
+`>rust.rename` to enter a name and review the edits. If no commands apply, the message bar tells you.
+
+Type parts of the title or qualified ID to filter the menu. The search ignores case. Plain `j` and `k` enter text. Move
+with Ctrl+j/Ctrl+k or Down/Up, erase with Backspace and run the highlighted command with Enter. Esc closes only the
+menu, leaving the same row selected. To change the opening key, set `outline.run_command` or `properties.run_command`
+under `browser.keymap`.
 
 Shortcut hints start hidden each time you launch the browser. Press `?` while navigating to show or hide them for the
 session. The focused Outline or Source pane, the property viewer and the action list show hints on their last content
@@ -886,12 +897,14 @@ outline selects the new function and the bottom bar confirms creation for one se
 function, select `impl Entry` under `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows
 progress and errors. If the name already exists in this block, the bar shows the reason, Source stays visible, and the
 name stays selected for correction. If the function was written but sync failed, fix the reported problem and press the
-Create child key again to retry sync. When a plugin offers several child types, type part of the full tag name in the
-dropdown and press Enter to see which properties need values. The Rust plugin offers this action on inline modules and
-inherent implementations. An external declaration such as `mod morning;` has no body to edit. The two implementation
-types, `rust.inherent-impl` and `rust.trait-impl`, inherit from `rust.impl` and keep the structural kind `impl`.
-Inherent implementations and trait declarations offer functions, associated constants and associated types. On a trait
-implementation, creation adds an outer attribute or a doc comment.
+Create child key again to retry sync. Until the retry succeeds, the command menu hides Create for that file.
+
+When a plugin offers several child types, type part of the full tag name in the dropdown and press Enter to see which
+properties need values. The Rust plugin offers this action on inline modules and inherent implementations. An external
+declaration such as `mod morning;` has no body to edit. The two implementation types, `rust.inherent-impl` and
+`rust.trait-impl`, inherit from `rust.impl` and keep the structural kind `impl`. Inherent implementations and trait
+declarations offer functions, associated constants and associated types. On a trait implementation, creation adds an
+outer attribute or a doc comment.
 
 Scripts and agents can discover and run the same action in the example project:
 
