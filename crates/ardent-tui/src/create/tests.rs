@@ -196,10 +196,103 @@ fn create_shortcut_requires_membership_even_when_the_host_offers_children() {
     })));
     let load = |_: &str| Ok(scanned_document("rust", "notes.md", "before".into(), &[]));
     press(&mut browser, Enter, &load);
+    press(&mut browser, Char('>'), &load);
+    browser.wait_for_menu();
+    assert!(browser.command_menu.is_none());
+    assert!(
+        snapshot(&browser, 110, 30)
+            .0
+            .join("\n")
+            .contains("No commands available for this node")
+    );
     press(&mut browser, Char('o'), &load);
     assert_eq!(
         browser.closed_draft_message.as_deref(),
         Some("Create command unavailable on this node")
+    );
+}
+
+#[test]
+fn command_menu_starts_creation_on_the_original_parent() {
+    let mut browser = Browser::new(files(None));
+    let submissions = Arc::new(Mutex::new(Vec::new()));
+    let host = Arc::new(Mutex::new(Fixture {
+        types: vec![signature("rust.fn", &[("name", true)])],
+        submissions: submissions.clone(),
+    }));
+    browser.actions = Some(host.clone());
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    {
+        let _busy = host.lock().expect("hold service during lookup");
+        browser.key(Char('>'), 5, false, &load);
+        assert!(
+            snapshot(&browser, 100, 24)
+                .0
+                .join("\n")
+                .contains("Loading commands")
+        );
+        browser.key(Esc, 5, false, &load);
+        assert!(browser.command_menu.is_none());
+        browser.key(Char('>'), 5, false, &load);
+        browser.key(Char('c'), 5, false, &load);
+    }
+    browser.wait_for_menu();
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains("Filter: c")
+    );
+    assert!(
+        snapshot(&browser, 100, 24)
+            .0
+            .join("\n")
+            .contains(">system.create")
+    );
+    press(&mut browser, Enter, &load);
+    assert!(snapshot(&browser, 100, 24).0.join("\n").contains("⚬ name:"));
+    assert!(submissions.lock().expect("submissions").is_empty());
+    for key in [Char('x'), Enter, Enter] {
+        press(&mut browser, key, &load);
+    }
+    assert_eq!(
+        submissions.lock().expect("submissions").as_slice(),
+        &[vec![String::from("x")]]
+    );
+}
+
+#[test]
+fn menu_creation_keeps_the_chosen_command_through_type_selection_and_review() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![
+            signature("rust.mod", &[]),
+            signature("rust.fn", &[("name", true)]),
+        ],
+        submissions: calls.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('>'), &load);
+    browser.wait_for_menu();
+    for key in [Enter, Down, Enter, Char('x'), Enter] {
+        press(&mut browser, key, &load);
+    }
+    let review = snapshot(&browser, 110, 30).0.join("\n");
+    assert!(review.contains("Enter to create"), "{review}");
+    assert!(calls.lock().expect("submissions").is_empty());
+    let Some(Screen::Outline(page)) = browser.screen() else {
+        unreachable!()
+    };
+    let draft = page.create.as_ref().expect("draft");
+    assert_eq!(draft.request.arguments, ["rust.fn"]);
+    assert!(draft.command.is_some());
+    press(&mut browser, Enter, &load);
+    assert_eq!(
+        calls.lock().expect("submissions").as_slice(),
+        &[vec![String::from("x")]]
     );
 }
 
@@ -506,6 +599,7 @@ fn cancel_a_queued_submission_before_the_service_can_take_it() -> io::Result<()>
         "notes.md".into(),
         structure::content_hash(b"before"),
         Operation::Create {
+            command: None,
             request: create_request("rust.fn"),
             digest: "candidate".into(),
         },
@@ -644,7 +738,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
         &TagDefinitions::default(),
     );
     draft.key(Char('U').into());
-    let Some(Operation::Preview(first)) = draft.key(Enter.into()) else {
+    let Some(Operation::Preview(first, _)) = draft.key(Enter.into()) else {
         unreachable!()
     };
     draft.receive(
@@ -659,7 +753,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     draft.key(KeyEvent::new(Enter, KeyModifiers::ALT));
     draft.key(Char('b').into());
     draft.correct_fields(&TagDefinitions::default());
-    let Some(Operation::Preview(unchanged)) = draft.key(Enter.into()) else {
+    let Some(Operation::Preview(unchanged, _)) = draft.key(Enter.into()) else {
         unreachable!()
     };
     assert_eq!(unchanged.scope.as_deref(), Some("generated"));
@@ -670,7 +764,7 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     if let Step::Fields(properties, _) = &mut draft.step {
         properties[1].allowed_values = Some(Vec::new());
     }
-    let Some(Operation::Preview(changed)) = draft.key(Enter.into()) else {
+    let Some(Operation::Preview(changed, _)) = draft.key(Enter.into()) else {
         unreachable!()
     };
     assert_eq!(changed.scope.as_deref(), Some("source"));
@@ -849,6 +943,10 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
             .contains("refresh is busy")
     );
     browser.refresh(files(None), &load);
+    press(&mut browser, Char('>'), &load);
+    browser.wait_for_menu();
+    assert!(browser.command_menu.is_none());
+    assert_eq!(calls.lock().expect("submissions").len(), 2);
     press(&mut browser, Char('o'), &load);
     assert!(browser.refresh_failures.is_empty());
     assert_eq!(
@@ -951,7 +1049,7 @@ fn creating_a_required_boolean_uses_the_selected_option_in_preview() {
         draft.value_choices().expect("Boolean dropdown").selected(),
         Some(1)
     );
-    let Some(Operation::Preview(request)) = draft.key(Enter.into()) else {
+    let Some(Operation::Preview(request, _)) = draft.key(Enter.into()) else {
         unreachable!()
     };
     assert_eq!(request.initialization[0].value, "true");

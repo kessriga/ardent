@@ -213,8 +213,13 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         assert!(browser.dialog.is_none());
         assert_eq!(busy.rename_lookups, 0);
     }
-    for decision in [None, Some('n'), Some('y')] {
-        if decision.is_none() {
+    for (shortcut, decision) in [
+        ('A', None),
+        ('r', Some('n')),
+        ('>', Some('n')),
+        ('r', Some('y')),
+    ] {
+        if shortcut == 'A' {
             press(&mut browser, Char('A'));
             finish(&mut browser);
             // The server's contextual titles can be inspected without invoking them.
@@ -237,6 +242,25 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             press(&mut browser, Char('A'));
             finish(&mut browser);
             press(&mut browser, Enter);
+        } else if shortcut == '>' {
+            press(&mut browser, Char('>'));
+            browser.wait_for_menu();
+            assert!(
+                snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains(">demo.rename")
+            );
+            for ch in "rename".chars() {
+                press(&mut browser, Char(ch));
+            }
+            press(&mut browser, Enter);
+            assert!(
+                snapshot(&browser, 110, 30)
+                    .0
+                    .join("\n")
+                    .contains("new-name:")
+            );
         } else {
             press(&mut browser, Char('r'));
             assert!(
@@ -337,7 +361,7 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
     let provider = host.lock().expect("host");
     assert_eq!(
         (provider.rename_lookups, provider.previews, provider.writes),
-        (3, 2, 1)
+        (3, 3, 1)
     );
     Ok(())
 }

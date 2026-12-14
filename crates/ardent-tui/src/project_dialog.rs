@@ -423,11 +423,11 @@ impl Browser {
         }
     }
 
-    fn new_dialog(&self, command: Action) -> Option<Dialog> {
+    fn dialog_request(&self) -> Option<AgentRequest> {
         let Screen::Outline(page) = self.screen()? else {
             return None;
         };
-        let request = AgentRequest {
+        Some(AgentRequest {
             file: self.open_path().unwrap_or_default().to_owned(),
             node_path: page.document.outline.nodes[page.tree.selected].path.clone(),
             revision: page.document.action_revision.clone(),
@@ -435,12 +435,19 @@ impl Browser {
             history: Vec::new(),
             clarifications: Vec::new(),
             observed_revisions: Default::default(),
-        };
+        })
+    }
+
+    fn new_dialog(&self, command: Action) -> Option<Dialog> {
+        let request = self.dialog_request()?;
         match command {
             Action::AskAgent if self.agent.is_some() => {
                 Some(Dialog::new(DialogKind::Agent, request))
             }
             Action::SemanticRename if self.actions.is_some() => {
+                let Screen::Outline(page) = self.screen()? else {
+                    return None;
+                };
                 let mut dialog = Dialog::new(DialogKind::Actions, request);
                 dialog.stage = Stage::WorkspaceInputs(WorkspaceCommand::Rename(
                     page.document.node_commands(page.tree.selected)?,
@@ -633,7 +640,7 @@ impl Browser {
                 let (node, choice) = match invocation {
                     Invocation::Workspace(offer) => {
                         if let Some(actions) = self.actions.clone() {
-                            dialog.start_workspace(offer, actions);
+                            dialog.start_workspace(WorkspaceCommand::Offered(offer), actions);
                         }
                         return true;
                     }

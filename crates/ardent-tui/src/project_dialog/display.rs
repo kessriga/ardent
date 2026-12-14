@@ -189,20 +189,18 @@ impl Dialog {
                 }
             }
             Stage::Available(list) => return list.draw(frame, content, scroll),
-            Stage::WorkspaceInputs(WorkspaceCommand::Offered(offer)) => {
-                lines.push(format!("@{} on {}", offer.id, offer.node_path));
-                for (parameter, value) in offer.arguments.iter().zip(&self.input.values) {
-                    lines.push(format!(
-                        "{} ({}): {:?}",
-                        parameter.name, parameter.value_type, value
-                    ));
+            Stage::WorkspaceInputs(command) => {
+                if let Some(offer) = command.offer() {
+                    lines.push(format!("@{} on {}", offer.id, offer.node_path));
+                    for (parameter, value) in offer.arguments.iter().zip(&self.input.values) {
+                        lines.push(format!(
+                            "{} ({}): {:?}",
+                            parameter.name, parameter.value_type, value
+                        ));
+                    }
                 }
             }
-            Stage::Prompt
-            | Stage::Answer(_)
-            | Stage::Clarify { .. }
-            | Stage::ConfirmDelete
-            | Stage::WorkspaceInputs(WorkspaceCommand::Rename(_)) => {}
+            Stage::Prompt | Stage::Answer(_) | Stage::Clarify { .. } | Stage::ConfirmDelete => {}
         }
         let editing = matches!(
             self.stage,
@@ -213,10 +211,10 @@ impl Dialog {
                 .areas(content);
         if editing {
             let prefix = match &self.stage {
-                Stage::WorkspaceInputs(WorkspaceCommand::Offered(offer)) => {
-                    format!("{}: ", review_text(&offer.arguments[self.input.focus].name))
-                }
-                Stage::WorkspaceInputs(WorkspaceCommand::Rename(_)) => "new-name: ".into(),
+                Stage::WorkspaceInputs(command) => command.offer().map_or_else(
+                    || "new-name: ".into(),
+                    |offer| format!("{}: ", review_text(&offer.arguments[self.input.focus].name)),
+                ),
                 _ => "> ".to_owned(),
             };
             frame.render_widget(super::input_line(&self.input, &prefix, input.width), input);

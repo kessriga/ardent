@@ -126,6 +126,12 @@ pub(super) fn draw(
             controls::RowActions {
                 list: open.list_controls(&rows, selected),
                 can_add_property: open.can_add_property(cursor),
+                can_run_command: inspection.is_none()
+                    && !browser.is_single_file()
+                    && !open.document.is_declaration_catalog()
+                    && rows
+                        .get(selected)
+                        .is_some_and(|row| row.node_property.is_some()),
                 can_delete_property: !open.source_only
                     && rows.get(selected).is_some_and(|row| {
                         row.deletable_property(&open.document, inspection).is_some()
@@ -287,6 +293,15 @@ pub(super) fn draw(
                 }
             });
         selected_list(frame, list, items, selected.saturating_sub(start));
+        if let Some(menu) = &browser.command_menu {
+            menu.draw(
+                frame,
+                list,
+                selected.saturating_sub(start),
+                2,
+                browser.dropdown_visible_rows,
+            );
+        }
         if !list.is_empty()
             && let Some(choices) = cursor
                 .draft

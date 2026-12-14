@@ -9,7 +9,7 @@ pub use interaction::{Interaction, Question, Response};
 
 use crate::actions::{
     ActionId, ActionParameter, ActionPreview, AvailableActions, CreateSignature, Created,
-    PreviewRequest, SourceActions, WorkspaceActionOffer,
+    DraftProperty, PreviewRequest, SourceActions, WorkspaceActionOffer,
 };
 use crate::outline::Node;
 use crate::properties::{EditKind, EditTarget};
@@ -333,6 +333,7 @@ impl Command {
 pub struct NodeCommand<'a> {
     node: &'a str,
     command: &'a Command,
+    draft_fields: Option<&'a [DraftProperty]>,
 }
 
 impl Command {
@@ -347,23 +348,45 @@ impl Command {
         Ok(NodeCommand {
             node,
             command: self,
+            draft_fields: None,
         })
     }
 }
 
-impl NodeCommand<'_> {
+impl<'a> NodeCommand<'a> {
+    /// Include fields returned by earlier creation previews. The host checks the candidate scope.
+    pub fn with_draft_fields(mut self, fields: &'a [DraftProperty]) -> Self {
+        self.draft_fields = Some(fields);
+        self
+    }
+
     fn validate(self, request: &PreviewRequest) -> Result<(), CommandError> {
         match &self.command.target {
-            Target::Create { choices, .. }
-                if request.verb == ActionId::CreateNode && request.scope.is_none() =>
-            {
+            Target::Create { choices, .. } if request.verb == ActionId::CreateNode => {
                 let [child] = request.arguments.as_slice() else {
                     return Err(CommandError::Arguments("Expected one child type".into()));
                 };
-                choices
+                let signature = choices
                     .iter()
                     .find(|s| s.child_type == *child)
-                    .ok_or(CommandError::Unavailable("Child type is unavailable"))?
+                    .ok_or(CommandError::Unavailable("Child type is unavailable"))?;
+                let mut extended;
+                let signature = if request.scope.is_some() {
+                    let fields = self.draft_fields.ok_or(CommandError::Interaction)?;
+                    extended = signature.clone();
+                    for field in fields {
+                        if !signature.properties.iter().any(|original| {
+                            original.owner == field.owner
+                                && original.declaration == field.declaration
+                        }) {
+                            extended.properties.push(field.clone());
+                        }
+                    }
+                    &extended
+                } else {
+                    signature
+                };
+                signature
                     .resolve_values(&request.initialization)
                     .map_err(CommandError::Arguments)?;
             }
@@ -406,7 +429,6 @@ impl NodeCommand<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actions::DraftProperty;
     use crate::tags::{FormatTag, TagDefinitions};
     use std::collections::BTreeMap;
 
@@ -525,6 +547,17 @@ mod tests {
         assert_eq!(request.initialization[0].value, "reset");
         let run = command.node_command()?;
         run.validate(&request)?;
+        let mut scoped = request.clone();
+        scoped.scope = Some("candidate".into());
+        let mut field = available().create[0].properties[0].clone();
+        field.owner = "child".into();
+        field.stored = true;
+        let mut binding = scoped.initialization[0].clone();
+        binding.owner = field.owner.clone();
+        scoped.initialization.push(binding);
+        assert!(run.validate(&scoped).is_err());
+        assert!(run.with_draft_fields(&[]).validate(&scoped).is_err());
+        run.with_draft_fields(&[field]).validate(&scoped)?;
         let mut altered = request;
         altered.initialization[0].value.clear();
         assert!(run.validate(&altered).is_err());

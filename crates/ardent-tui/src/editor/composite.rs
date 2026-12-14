@@ -307,6 +307,14 @@ mod tests {
                 if field == "end" {
                     browser.key(Down, 5, false, &load);
                 }
+                if inline {
+                    browser.show_key_hints = true;
+                    let hints = render::snapshot(&browser, 110, 30).0.join("\n");
+                    assert!(!hints.contains("> menu"), "{hints}");
+                    browser.key(Char('>'), 5, false, &load);
+                    assert!(browser.command_menu.is_none());
+                    browser.show_key_hints = false;
+                }
                 browser.key(Char('e'), 5, false, &load);
                 let choices = browser
                     .property_cursor()

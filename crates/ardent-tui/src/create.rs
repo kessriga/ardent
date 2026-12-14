@@ -2,12 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::sync::Arc;
 use std::time::Instant;
 
 use ardent_core::actions::{
     ActionId, ActionPreview, CreateSignature, DraftProperty, MoveDirection, PreviewRequest,
     PropertyBinding, SiblingPlacement,
 };
+use ardent_core::commands::{Command, Target};
 use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -16,7 +18,7 @@ pub(super) mod arguments;
 mod worker;
 use arguments::Arguments;
 pub(super) use worker::Pending;
-use worker::{Operation, Response};
+use worker::{DraftCommand, Operation, Response};
 
 use crate::tree::OpenRows;
 use crate::value_choices::{self, ValueChoices};
@@ -33,6 +35,7 @@ pub(super) struct RefreshFailure {
 pub(super) struct Draft {
     parent: String,
     revision: String,
+    command: Option<Arc<Command>>,
     types: Vec<CreateSignature>,
     chosen: usize,
     step: Step,
@@ -81,6 +84,7 @@ impl Draft {
             parent,
             revision,
             types,
+            command: None,
             chosen: 0,
             step: Step::Type(type_choices),
             request,
@@ -329,6 +333,13 @@ impl Draft {
         }
     }
 
+    fn draft_command(&self) -> Option<DraftCommand> {
+        self.command.as_ref().map(|command| DraftCommand {
+            command: command.clone(),
+            fields: self.seen_properties.clone(),
+        })
+    }
+
     fn key(&mut self, event: KeyEvent) -> Option<Operation> {
         let event = if self.value_choices().is_some() {
             value_choices::navigation_key(event).map_or(event, KeyEvent::from)
@@ -362,7 +373,18 @@ impl Draft {
             Step::Type(choices) => match event.code {
                 KeyCode::Enter | KeyCode::Right => {
                     self.chosen = choices.selected_value_index()?;
-                    return Some(Operation::Preview(create_request(choices.value()?)));
+                    let child = choices.value()?;
+                    let request = match &self.command {
+                        Some(command) => match command.request(&[child.to_owned()]) {
+                            Ok(request) => request,
+                            Err(error) => {
+                                self.error = Some(error.to_string());
+                                return None;
+                            }
+                        },
+                        None => create_request(child),
+                    };
+                    return Some(Operation::Preview(request, self.draft_command()));
                 }
                 KeyCode::Tab => {
                     choices.navigate(KeyCode::Down);
@@ -387,8 +409,9 @@ impl Draft {
                 }
                 KeyCode::Enter => {
                     return Some(Operation::Create {
-                        request: self.request.clone(),
                         digest: digest.clone(),
+                        request: self.request.clone(),
+                        command: self.draft_command(),
                     });
                 }
                 _ => {}
@@ -435,7 +458,7 @@ impl Draft {
                             });
                         }
                         request.initialization.extend(values);
-                        return Some(Operation::Preview(request));
+                        return Some(Operation::Preview(request, self.draft_command()));
                     }
                     Err(message) => {
                         self.error = Some(message);
@@ -526,6 +549,20 @@ impl Browser {
             return true;
         }
         false
+    }
+
+    pub(super) fn create_from_menu(&mut self, command: Command) {
+        let Some(Screen::Outline(page)) = self.screen() else {
+            return;
+        };
+        let Target::Create { node, .. } = command.target() else {
+            return;
+        };
+        self.start_action(
+            node.clone(),
+            page.document.action_revision.clone(),
+            Operation::Selected(Box::new(command)),
+        );
     }
 
     pub(super) fn start_create(&mut self) {
@@ -660,7 +697,7 @@ impl Browser {
                     && page.document.action_revision == pending.revision
             });
         match outcome {
-            Ok(Response::Types(types, preview)) => {
+            Ok(Response::Types(types, preview, command)) => {
                 let Some(page) = page.filter(|_| same_target) else {
                     return Vec::new();
                 };
@@ -673,6 +710,7 @@ impl Browser {
                     types,
                     &page.document.tag_definitions,
                 );
+                draft.command = command;
                 if let Some((request, preview)) = preview {
                     draft.receive(request, preview, &page.document.tag_definitions);
                     page.tree.navigate(Action::Unfold);

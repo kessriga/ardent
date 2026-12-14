@@ -368,6 +368,7 @@ const COMMANDS: &[Command] = commands! {
         "create_child" => CreateChild,
         "delete" => Delete,
         "show_actions" => ShowActions,
+        "run_command" => RunCommand,
         "semantic_rename" => SemanticRename,
         "ask_agent" => AskAgent,
         "compose_agent" => ComposeAgent,
@@ -490,7 +491,8 @@ impl Keymap {
         }
         // Adding a default shortcut must preserve existing personal bindings in overlapping contexts.
         for binding in &mut self.bindings {
-            if matches!(binding.command.action, AskAgent | ComposeAgent | ViewText)
+            if (matches!(binding.command.action, AskAgent | ComposeAgent | ViewText)
+                || (binding.command.group == "outline" && binding.command.action == RunCommand))
                 && !preferences
                     .keymap
                     .get(binding.command.group)
@@ -723,12 +725,38 @@ mod tests {
     }
 
     #[test]
+    fn menu_bindings_preserve_personal_keys_and_follow_the_target() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "edit", ">");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(map.resolve(Context::Outline, Char('>').into()), Some(Edit));
+        assert!(map.keys(Context::Outline, RunCommand).is_empty());
+        assert_eq!(map.keys(Context::Properties, RunCommand), ">");
+        remap(&mut prefs, "outline", "run_command", "M");
+        remap(&mut prefs, "properties", "run_command", "U");
+        let map = Keymap::new(&prefs)?;
+        for (context, key) in [
+            (Context::Outline, 'M'),
+            (Context::Properties, 'U'),
+            (Context::Inspector, 'U'),
+        ] {
+            assert_eq!(map.resolve(context, Char(key).into()), Some(RunCommand));
+            assert_eq!(
+                map.hint(context, &[RunCommand], "menu"),
+                Some(format!("{key} menu"))
+            );
+        }
+        assert_eq!(map.resolve(Context::Editor, Char('>').into()), None);
+        Ok(())
+    }
+
+    #[test]
     fn source_actions_and_creation_belong_to_outline_nodes() -> Result<(), BindingError> {
         let map = Keymap::default();
         for (letter, action, property_action) in [
             ('A', Some(ShowActions), None),
             ('a', None, Some(AppendListItem)),
-            ('>', None, Some(RunCommand)),
+            ('>', Some(RunCommand), Some(RunCommand)),
             ('o', Some(CreateChild), Some(AddProperty)),
             ('d', Some(Delete), Some(DeleteProperty)),
         ] {
