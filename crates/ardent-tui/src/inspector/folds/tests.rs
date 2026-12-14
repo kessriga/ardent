@@ -526,7 +526,7 @@ fn delete_properties_explain_the_subtree_once() {
         summary,
         "Deletes the node and its descendants from the source file."
     );
-    assert_eq!(value("system.root.description"), Some(""));
+    assert_eq!(value("system.root.description"), Some(summary.as_str()));
     assert_eq!(value("system.action.arguments"), Some(""));
     assert_eq!(value("signature"), None);
     assert_eq!(value("scope"), None);

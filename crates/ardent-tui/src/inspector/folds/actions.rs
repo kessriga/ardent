@@ -310,6 +310,13 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
 
 fn action_values(name: &str, action: &tags::ActionMetadata<'_>) -> Vec<Field> {
     let mut fields = vec![scalar("name", name, Some("system.root.name"))];
+    if let Some(description) = action.description {
+        fields.push(scalar(
+            "description",
+            description,
+            Some("system.root.description"),
+        ));
+    }
     if let Some(call) = &action.call {
         fields.push(scalar("call", call.call(), Some("system.action.call")));
     }

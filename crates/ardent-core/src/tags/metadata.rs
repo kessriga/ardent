@@ -43,6 +43,7 @@ pub struct ActionDeclaration {
 pub struct ActionMetadata<'a> {
     pub prototype: &'a str,
     pub summary: &'a str,
+    pub description: Option<&'a str>,
     pub call: Option<Operation>,
 }
 
@@ -503,6 +504,7 @@ impl TagDefinitions {
         ActionMetadata {
             prototype,
             summary: summary.unwrap_or_else(|| verb.description()),
+            description: (verb != ActionVerb::Workspace).then(|| verb.description()),
             call: self.action_call(verb, name),
         }
     }
