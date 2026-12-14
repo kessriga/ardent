@@ -151,7 +151,8 @@ the project file. The `exclude: []` written by init explicitly clears the list.
 With the Rust format enabled in your project and `rust-analyzer` on your `PATH`, semantic rename works without a User
 Settings entry. The interactive project browser starts the server in the background when it loads the Rust plugin, so
 indexing can run while you navigate. If Ardent opens a project inside a larger Cargo workspace, the first rename
-refreshes the index to include changes in sibling crates. Closing the browser stops its server.
+refreshes the index to include changes in sibling crates. Closing the browser stops its server. If you disable the
+server in User Settings, Ardent stops it even while sync waits for the project lock.
 
 To turn it off, set `enabled: false` in **User Settings** (`$XDG_CONFIG_HOME/ardent/config.yaml`):
 
@@ -264,7 +265,8 @@ Run `ardent` in an interactive terminal anywhere inside the project to open the 
 `ardent browse`. Run `ardent --help` to list the commands. The browser shows the explorer while it syncs. The bottom
 status bar names each format as Ardent verifies it. During preparation it shows the current format and how many of the
 project’s formats are ready. If you open a file while its format loads, the browser opens it when ready. You can move to
-another file or quit at any time.
+another file or quit while Ardent waits for a plugin update to finish. If you open another file first, the earlier
+result cannot replace it. The browser checks that the outline matches the source bytes before it displays either one.
 
 The explorer on the left groups tracked files by directory. Directories start collapsed. Press Space to open one, then
 Enter on a file to open its outline. The open file is cyan. When the Explorer cursor moves away, its new row is yellow.
@@ -840,6 +842,27 @@ runs sync in the background. You can navigate or quit while it waits for the pro
 path, the message bar shows a warning and other files stay available. Changes to Git ignore rules also update the file
 list. If the project loses its `.ardent/` directory, the browser exits and reports the missing project file.
 
+You can start typing a question with `G` while the outline loads. If a property picker is still loading choices, it
+shows the keys you type and applies them when the choices arrive. Press Esc to cancel the lookup and discard those keys,
+or Ctrl+C to quit. When opening a single file with `ardent browse <file>`, press `q` or Esc to quit during loading, even
+after typing navigation keys.
+
+After you press `S`, Ardent holds input for the requested settings file while it loads. Esc cancels the request and
+discards that input. If an edit needs confirmation, wait for the warning and press Enter to confirm. Ardent ignores
+confirmation keys typed while it counts affected entries.
+
+Ardent runs terminal input and subprocess I/O on one Tokio runtime. A bounded group of workers reads files, compiles
+plugins, scans source and computes highlights and properties. A request waiting for the project lock, a busy scanner or
+a reply lets its worker run another request. A format plugin handles one call at a time, so two requests for the same
+format can still delay each other.
+
+On quit, Ardent restores the terminal before it waits for cleanup. It can interrupt a running WebAssembly scan without
+discarding the last good structure. Native compilation and filesystem calls already in progress can delay process exit.
+Ardent stops and waits for the language servers and agent subprocesses it started. If you quit during a save and the
+source reaches disk but sync fails, Ardent reports the failure after restoring the terminal and exits with an error. Fix
+the reported problem and run `ardent sync` without repeating the edit. If you quit with a minimized dialog, Ardent also
+reports any write failure you have yet to see, including which files changed in a partial workspace edit.
+
 The bottom message bar reports errors, including errors from open dialogs. After a property edit, the viewer keeps the
 node’s action list visible while Ardent checks which actions are available.
 
@@ -893,9 +916,10 @@ ardent action run --revision TOKEN 'notes.md#list.1/item.2' move-node before 'no
 
 The move prints the resulting node path and revision. Use `after` to place the subtree immediately after its sibling. In
 Outline, use Alt+j or Alt+k for an adjacent sibling, or expand `@move-node` in the action list and press Enter on a
-placement. Deadlines, tags, restrictions and references stay with their nodes when positions change. An earlier revision
-or preview expires if the move exchanges numbered paths with different saved entries or incoming references, even when
-the source bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
+placement. You can press Alt+j or Alt+k repeatedly. Ardent uses the new position of the moved node for each step.
+Deadlines, tags, restrictions and references stay with their nodes when positions change. An earlier revision or preview
+expires if the move exchanges numbered paths with different saved entries or incoming references, even when the source
+bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
 The CLI also accepts `create` and `delete`. To edit source content in scripts, use `set-property system.node.content`.
 
@@ -997,6 +1021,9 @@ draft in the bar and shows the pending target. During planning, `q` cancels the 
 your answer for later and Ctrl+G cancels the request. After an edit finishes, `q` dismisses the outcome. Reopening the
 conversation lets you type a follow-up.
 
+If Ardent cannot finish sending a message to the local Codex process within 30 seconds, it stops that request and
+reports the error. This limit applies to sending each message. The agent can take longer to answer.
+
 The agent previews an action with its arguments. If the host requests a property, it returns the declaration and the
 node that needs it. For `create-node`, the only action argument is `child-type`. The new function's name belongs to
 `system.root.name` on that function. After the agent supplies the outstanding values, it can propose the verified edit.
@@ -1019,6 +1046,10 @@ function key for approval. Ardent writes and syncs each approved step and rechec
 current project rules. Pressing `q` during execution returns to the outline while the edit finishes. Press `G` to see
 its outcome. If a later step fails, the modal identifies the completed edits. In the reset example, the second step uses
 the function created by the first, producing `fn reset() -> u32 {}`. A third step can use that result to set visibility.
+
+Cancelling a plan stops any remaining steps. It leaves completed edits in place. If publication stops between files,
+check the reported paths and run `ardent sync` to recover the pending edit. If the edit committed and only sync failed,
+fix the reported problem and retry sync. Repeating the action would request another edit.
 
 For a sibling move, the agent plan names the selected subtree and the sibling it will go before or after. Approval
 executes that exact placement. A later step can use the move result to edit the same node at its new path.
