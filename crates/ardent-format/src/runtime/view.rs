@@ -224,6 +224,17 @@ fn guest_properties(source: &[Property]) -> Vec<inline_properties::Property> {
         .collect()
 }
 
+fn guest_integer(name: &str, integer: i128) -> Result<Value, RuntimeError> {
+    let number = integer as f64;
+    // A cast back to i64 or u64 would saturate at the maximum and hide rounding.
+    if number as i128 != integer {
+        return Err(RuntimeError::ViewFields(format!(
+            "field {name} contains an integer the view plugin cannot represent exactly"
+        )));
+    }
+    Ok(Value::Number(number))
+}
+
 fn guest_fields(fields: &Fields) -> Result<Vec<Field>, RuntimeError> {
     fields
         .iter()
@@ -232,8 +243,8 @@ fn guest_fields(fields: &Fields) -> Result<Vec<Field>, RuntimeError> {
                 name: name.clone(),
                 value: match value {
                     FieldValue::Text(text) => Value::Text(text.clone()),
-                    FieldValue::Integer(number) => Value::Number(*number as f64),
-                    FieldValue::Unsigned(number) => Value::Number(*number as f64),
+                    FieldValue::Integer(number) => guest_integer(name, i128::from(*number))?,
+                    FieldValue::Unsigned(number) => guest_integer(name, i128::from(*number))?,
                     FieldValue::Number(number) => Value::Number(*number),
                     FieldValue::Flag(flag) => Value::Flag(*flag),
                     FieldValue::Texts(texts) => Value::Texts(texts.clone()),
@@ -259,6 +270,28 @@ mod tests {
 
     fn release() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown-task")
+    }
+
+    #[test]
+    fn stored_view_integers_must_cross_the_guest_boundary_exactly() {
+        let convert = |value| guest_fields(&Fields::from([("counter".into(), value)]));
+        for value in [
+            FieldValue::Integer((1 << 53) + 1),
+            FieldValue::Integer(-((1 << 53) + 1)),
+            FieldValue::Integer(i64::MAX),
+            FieldValue::Unsigned(u64::MAX),
+        ] {
+            assert!(
+                matches!(convert(value), Err(RuntimeError::ViewFields(message)) if message.contains("counter"))
+            );
+        }
+        for value in [
+            FieldValue::Integer(1 << 53),
+            FieldValue::Integer(i64::MIN),
+            FieldValue::Unsigned(1 << 63),
+        ] {
+            assert!(convert(value).is_ok());
+        }
     }
 
     #[test]
