@@ -43,7 +43,7 @@ use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
-pub use definition::{MemberDefinition, Members, PropertyDefinition};
+pub use definition::{ChoiceSource, MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
@@ -1014,18 +1014,22 @@ impl TagDefinitions {
 
     pub fn resolve_member_choices(&self, mut definition: PropertyDefinition) -> PropertyDefinition {
         if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag) {
-            match &mut definition.allowed_values {
-                Some(choices) => {
-                    choices.retain(|v| matches!(v, FieldValue::Text(tag) if self.contains_tag(tag)))
-                }
-                None => {
-                    definition.allowed_values = Some(
-                        self.tag_names()
-                            .map(|tag| FieldValue::Text(tag.into()))
-                            .collect(),
+            let declared = definition.declared_choices();
+            let choices = match declared {
+                None | Some([]) => self
+                    .tag_names()
+                    .map(|tag| FieldValue::Text(tag.into()))
+                    .collect(),
+                Some(choices) => choices
+                    .iter()
+                    .filter(
+                        |value| matches!(value, FieldValue::Text(tag) if self.contains_tag(tag)),
                     )
-                }
-            }
+                    .cloned()
+                    .collect(),
+            };
+            definition.choice_source = ChoiceSource::ResolvedTags(declared.map(<[_]>::to_vec));
+            definition.allowed_values = Some(choices);
         }
         definition
     }

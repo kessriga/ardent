@@ -34,15 +34,15 @@ fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition,
         )
     })?;
     let allowed_values = definition
-        .allowed_values
+        .declared_choices()
         .map(|values| {
             values
-                .into_iter()
+                .iter()
+                .cloned()
                 .map(DeclarationValue::try_from)
                 .collect::<Result<Vec<_>, _>>()
         })
-        .transpose()?
-        .or_else(|| definition.declared_empty_choices.then(Vec::new));
+        .transpose()?;
     Ok(MemberDefinition::Detailed {
         kind: kind.clone(),
         allowed_values,

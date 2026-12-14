@@ -9,6 +9,7 @@ use crate::actions::ActionParameter;
 
 use super::{DeclaredType, PropertyType, TagDefinitions, ValueType};
 use crate::properties::DeclarationField;
+use crate::view::FieldValue;
 
 impl std::fmt::Display for ValueType {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,13 +29,21 @@ impl std::fmt::Display for ValueType {
     }
 }
 
+/// Where to find the authored constraint when copying a property from a live picker.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ChoiceSource {
+    #[default]
+    Declared,
+    ExplicitlyEmpty,
+    ResolvedTags(Option<Vec<FieldValue>>),
+}
+
 /// Metadata displayed when inspecting a property declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertyDefinition {
     pub value_type: PropertyType,
-    pub allowed_values: Option<Vec<crate::view::FieldValue>>,
-    /// An explicit empty list leaves input unrestricted but still marks String values as literal.
-    pub declared_empty_choices: bool,
+    pub allowed_values: Option<Vec<FieldValue>>,
+    pub choice_source: ChoiceSource,
     pub inherit_value: bool,
     pub inline: bool,
     pub required: bool,
@@ -86,12 +95,16 @@ impl PropertyDefinition {
 
     /// Whether marker-shaped text in this property's value is literal data.
     pub fn keeps_reference_markers_literal(&self) -> bool {
-        self.kind().is_some_and(|kind| {
-            literal_reference_markers(
-                kind,
-                self.declared_empty_choices || self.allowed_values.is_some(),
-            )
-        })
+        self.kind()
+            .is_some_and(|kind| literal_reference_markers(kind, self.declared_choices().is_some()))
+    }
+
+    pub(super) fn declared_choices(&self) -> Option<&[FieldValue]> {
+        match &self.choice_source {
+            ChoiceSource::Declared => self.allowed_values.as_deref(),
+            ChoiceSource::ExplicitlyEmpty => Some(&[]),
+            ChoiceSource::ResolvedTags(values) => values.as_deref(),
+        }
     }
 
     pub fn new(value_type: impl Into<PropertyType>, inline: bool) -> Self {
@@ -101,7 +114,7 @@ impl PropertyDefinition {
             inherit_value: true,
             required: false,
             allowed_values: None,
-            declared_empty_choices: false,
+            choice_source: ChoiceSource::Declared,
             show_when_empty: None,
             description: None,
         }
@@ -290,7 +303,9 @@ impl MemberDefinition {
             ..
         } = self
         {
-            definition.declared_empty_choices = allowed_values.as_ref().is_some_and(Vec::is_empty);
+            if allowed_values.as_ref().is_some_and(Vec::is_empty) {
+                definition.choice_source = ChoiceSource::ExplicitlyEmpty;
+            }
             definition.required = *required;
             definition.inherit_value = *inherit_value;
             definition.allowed_values = self

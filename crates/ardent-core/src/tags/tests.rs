@@ -1101,7 +1101,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
             inline: true,
             show_when_empty: None,
             allowed_values: None,
-            declared_empty_choices: false,
+            choice_source: Default::default(),
             description: Some("Priority of the issue.".into())
         })
     );
@@ -1906,6 +1906,45 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
             }
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn copying_a_resolved_tag_picker_keeps_the_authored_choices() -> Result<(), Box<dyn Error>> {
+    let schema = |extra: &str| {
+        Config::from_yaml(&format!(
+            "schema: 1
+tag-definitions:
+  review:
+    properties:
+      open: tag
+      empty: {{type: tag, allowed-values: []}}
+      fixed: {{type: tag, allowed-values: [review]}}
+{extra}"
+        ))
+        .map(|config| config.tag_definitions)
+    };
+    let initial = schema("")?;
+    let later = schema("  future: {}")?;
+    for name in ["open", "empty", "fixed"] {
+        let key = format!("review.{name}");
+        let resolved = initial
+            .property_definition(&key)
+            .ok_or("missing tag property")?;
+        let copy = PropertyChoice::from_definition(name, resolved.clone()).member?;
+        let saved = serde_json::to_string(&copy)?;
+        let reopened: MemberDefinition = serde_json::from_str(&saved)?;
+        let declared = reopened.property_definition();
+        assert_eq!(
+            Some(&declared),
+            initial.declared_property_definition(&key).as_ref()
+        );
+        for definition in [declared, resolved] {
+            let choices = later.resolve_member_choices(definition);
+            assert!(choices.parse("review").is_some());
+            assert_eq!(choices.parse("future").is_some(), name != "fixed", "{name}");
+        }
+    }
     Ok(())
 }
 
