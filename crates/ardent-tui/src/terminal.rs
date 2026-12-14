@@ -548,11 +548,7 @@ pub(super) fn replay(
 ) -> io::Result<Option<Exit>> {
     for (index, key) in queued.into_iter().enumerate() {
         // An approval needs fresh input after the reader sees its effects.
-        if browser
-            .property_cursor()
-            .is_some_and(|cursor| cursor.confirming_change())
-            || matches!(browser.screen(), Some(crate::Screen::Outline(page))
-                if page.tag_input.as_ref().is_some_and(|input| input.deleting()))
+        if browser.confirmation_target().is_some()
             || browser
                 .dialog
                 .as_ref()

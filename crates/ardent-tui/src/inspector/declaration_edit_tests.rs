@@ -1931,6 +1931,14 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
     assert!(title > 0 && title < 15);
     assert!(rows[title + 1].contains("│ Delete property words and its saved values?"));
     assert!(rows[title + 3].contains("│ Enter confirm · Esc cancel"));
+    let (_, first) = snapshot(&browser, 16, 4);
+    assert!(first.more);
+    browser.handle_key(Enter.into(), &first, &load, |_, _, _| {
+        unreachable!("cannot confirm before the last page")
+    });
+    browser.key(KeyCode::PageDown, first.page_height, first.more, &load);
+    let (_, next) = snapshot(&browser, 16, 4);
+    assert!(next.first_row > first.first_row);
     assert!(
         !rows
             .last()
