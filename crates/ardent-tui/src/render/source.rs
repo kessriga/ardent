@@ -27,7 +27,14 @@ impl Document {
 }
 
 fn body_text(node: &Node, bytes: &[u8]) -> Option<BodyText> {
-    if node.type_tag != "rust.body" || node.range.len() < 2 {
+    if node.type_tag != "rust.body" {
+        return None;
+    }
+    rust_body(node, bytes)
+}
+
+fn rust_body(node: &Node, bytes: &[u8]) -> Option<BodyText> {
+    if node.range.len() < 2 {
         return None;
     }
     BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
@@ -39,7 +46,7 @@ pub fn format_agent_body(node: &Node, source: &[u8], value: &str) -> Option<Stri
     if value.is_empty() || (value.starts_with(spacing) && value.ends_with(spacing)) {
         return None;
     }
-    Some(body_text(node, source)?.format_agent_code(value))
+    Some(rust_body(node, source)?.format_agent_code(value))
 }
 
 /// The unwrapped passage displayed in Source, with the surrounding source indentation removed.

@@ -38,7 +38,7 @@ impl Granted {
     ) -> io::Result<(usize, BTreeSet<String>)> {
         let original = &before.outline.nodes[self.target];
         if self.content.is_some() {
-            edit_structure::verify_structure(
+            let displaced = edit_structure::verify_structure(
                 before.outline,
                 self.target,
                 self.edit.range.clone(),
@@ -69,7 +69,7 @@ impl Granted {
                     "edit did not produce the requested content on its target",
                 ));
             }
-            return Ok((self.target, BTreeSet::new()));
+            return Ok((self.target, displaced));
         }
         if self.edit.property == "system.root.name" {
             let projected = before
@@ -204,12 +204,19 @@ pub(crate) fn unambiguous(grants: &[Granted]) -> bool {
 
 impl Selection {
     pub(crate) fn is_rust_body(&self) -> bool {
-        self.index
-            .is_some_and(|index| self.outline.nodes[index].type_tag == "rust.body")
+        self.index.is_some_and(|index| {
+            super::bundled_declaration(
+                &self.plugin,
+                &self.outline.nodes[index].type_tag,
+                "rust",
+                "body",
+            )
+        })
     }
 
     pub(crate) fn format_agent_contents(&self, value: &mut String) {
-        if let Some(index) = self.index
+        if self.is_rust_body()
+            && let Some(index) = self.index
             && let Some(formatted) =
                 ardent_tui::format_agent_body(&self.outline.nodes[index], &self.bytes, value)
         {

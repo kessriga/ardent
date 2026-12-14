@@ -9,7 +9,6 @@ use ardent_core::actions::{
     ActionId, PreviewRequest, PropertyAction, PropertyBinding, ReviewedMove, ReviewedReplacement,
     SiblingPlacement,
 };
-use ardent_core::outline;
 use ardent_core::project_tags::TagHost;
 use ardent_core::view;
 use ardent_tui::CommittedAgentEdit;
@@ -55,35 +54,16 @@ struct Step {
     arguments: Vec<String>,
 }
 
-enum Displaced {
-    Paths(BTreeSet<String>),
-    Contents(String),
-}
-
 #[derive(Default)]
-struct ChangedTargets(Vec<(usize, Displaced)>);
+struct ChangedTargets(BTreeMap<String, usize>);
 
 impl ChangedTargets {
-    fn record(&mut self, index: usize, replaces_body: bool, path: &str, paths: BTreeSet<String>) {
-        if replaces_body {
-            self.0.push((index, Displaced::Contents(path.to_owned())));
-        } else if !paths.is_empty() {
-            self.0.push((index, Displaced::Paths(paths)));
-        }
+    fn record(&mut self, index: usize, paths: impl IntoIterator<Item = String>) {
+        self.0.extend(paths.into_iter().map(|path| (path, index)));
     }
 
     fn includes(&self, since: usize, path: &str) -> bool {
-        self.0
-            .iter()
-            .rev()
-            .take_while(|(step, _)| *step >= since)
-            .any(|(_, changed)| match changed {
-                Displaced::Paths(paths) => paths.contains(path),
-                Displaced::Contents(target) => {
-                    std::iter::successors(outline::parent_path(path), |p| outline::parent_path(p))
-                        .any(|p| p == target)
-                }
-            })
+        self.0.get(path).is_some_and(|step| *step >= since)
     }
 }
 
@@ -287,7 +267,7 @@ impl Plan {
                 review.stage(&mut selected, Arc::make_mut(&mut staged));
                 selected.finish_review()?;
                 let result = request.edit.result_path.clone();
-                rewritten.record(index, false, &path, BTreeSet::from([path.clone()]));
+                rewritten.record(index, [path.clone()]);
                 results.push(result.clone());
                 reviewed.push(ReviewedStep {
                     replacements: request.edit.replacements.clone(),
@@ -343,7 +323,7 @@ impl Plan {
                 &edit.remapped,
                 edit.deleted.as_deref(),
             );
-            rewritten.record(index, replaces_body, &path, edit.displaced);
+            rewritten.record(index, edit.displaced);
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
                 replacements,
@@ -584,7 +564,7 @@ impl ReviewedPlan {
                     .then_some(changed.node_path.as_str()),
             );
             revisions.insert(actions::source_file(&target), new_revision);
-            rewritten.record(index, reviewed.replaces_body, &target, displaced);
+            rewritten.record(index, displaced);
             results.push(changed.node_path);
         }
         Ok(())
