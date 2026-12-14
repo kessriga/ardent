@@ -17,24 +17,6 @@ struct Target<'a> {
     index: usize,
 }
 
-impl Target<'_> {
-    fn same_source(&self, path: &str) -> bool {
-        path.strip_prefix(self.root)
-            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('#'))
-    }
-
-    fn rank(&self, path: &str) -> (bool, usize) {
-        let prefix = self
-            .node
-            .path
-            .bytes()
-            .zip(path.bytes())
-            .take_while(|(a, b)| a == b)
-            .count();
-        (self.same_source(path), prefix)
-    }
-}
-
 fn fixed_string_field(project: Option<&BTreeSet<String>>, local: &Members, key: &str) -> bool {
     let Some(project) = project else { return false };
     match key.strip_prefix("@self.") {
@@ -120,7 +102,7 @@ impl<'a> AnchorIndex<'a> {
         if link.status.is_orphan() {
             return None;
         }
-        let local = |target: &&Target<'_>| target.file == file && target.same_source(&link.path);
+        let local = |target: &&Target<'_>| target.file == file && link.same_source(target.root);
         self.paths
             .get(link.path.as_str())
             .filter(local)
@@ -130,7 +112,7 @@ impl<'a> AnchorIndex<'a> {
                     .iter()
                     .rev()
                     .filter(local)
-                    .max_by_key(|target| target.rank(&link.path))
+                    .max_by_key(|target| link.shared_prefix(target.node))
             })
             .map(|target| target.index)
     }
@@ -231,10 +213,12 @@ impl<'a> AnchorIndex<'a> {
             link.was = None;
             return None;
         };
-        let target = matches
-            .iter()
-            .rev()
-            .max_by_key(|target| target.rank(&link.path))?;
+        let target = matches.iter().rev().max_by_key(|target| {
+            (
+                link.same_source(target.root),
+                link.shared_prefix(target.node),
+            )
+        })?;
         if matches.len() > 1 && link.status != Status::Unconfirmed {
             link.was = Some(link.path.clone());
             link.status = Status::Unconfirmed;

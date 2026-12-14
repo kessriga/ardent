@@ -228,6 +228,20 @@ pub struct Reference {
 }
 
 impl Reference {
+    fn same_source(&self, root: &str) -> bool {
+        self.path
+            .strip_prefix(root)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('#'))
+    }
+
+    fn shared_prefix(&self, node: &Node) -> usize {
+        node.path
+            .bytes()
+            .zip(self.path.bytes())
+            .take_while(|(a, b)| a == b)
+            .count()
+    }
+
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.path.is_empty() {
             return Err("empty node path");
@@ -352,10 +366,25 @@ impl Anchor {
         Ok(())
     }
 
-    /// Looks up the display target in this source file. A surviving path takes precedence over the fingerprint.
+    /// Look up a single anchor without allocating an index. For a view use [`AnchorIndex::display_target`].
     pub fn target(&self, outline: &Outline) -> Option<usize> {
-        let file = &outline.nodes.first()?.label;
-        AnchorIndex::new([(file.as_str(), outline)]).display_target(file, self)
+        let link = &self.link;
+        if link.status.is_orphan() || !link.same_source(&outline.nodes.first()?.path) {
+            return None;
+        }
+        let nodes = &outline.nodes;
+        nodes
+            .iter()
+            .position(|node| node.path == link.path)
+            .or_else(|| {
+                nodes
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|(_, node)| node.fingerprint == link.fingerprint)
+                    .max_by_key(|(_, node)| link.shared_prefix(node))
+                    .map(|(index, _)| index)
+            })
     }
 }
 
@@ -396,6 +425,7 @@ mod tests {
         let mut other = outline(&[("other.md#list.1/item.2", print)]);
         other.nodes[0].path = "other.md".into();
         let index = AnchorIndex::new([("notes.md", &local), ("other.md", &other)]);
+        assert_eq!(anchor.target(&local), Some(2));
         assert_eq!(index.display_target("notes.md", &anchor), Some(2));
         assert_eq!(index.display_target("other.md", &anchor), None);
         anchor.link.status = Status::Orphan;
