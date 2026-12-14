@@ -9,6 +9,8 @@ use list::ListDraft;
 #[cfg(test)]
 mod node_tests;
 mod preview;
+mod save;
+use save::PendingSave;
 #[cfg(test)]
 mod tests;
 mod vim;
@@ -18,14 +20,13 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 use std::ops::Range;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Weak};
 
 use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
 use ardent_core::properties::{
-    ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, Property, SaveError,
-    SaveResult,
+    ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, Property, SaveResult,
 };
 use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode;
@@ -167,30 +168,6 @@ fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> Valu
         _ => {
             old.entry == new.entry
                 && std::mem::discriminant(&old.kind) == std::mem::discriminant(&new.kind)
-        }
-    }
-}
-
-#[derive(Default)]
-struct PendingSave(Option<Receiver<SaveResult>>);
-
-impl Drop for PendingSave {
-    fn drop(&mut self) {
-        if let Some(result) = self.0.take() {
-            crate::writes::retain(move || {
-                match result
-                    .recv()
-                    .map_err(|_| io::Error::other("The save worker stopped."))?
-                {
-                    Ok(_) => Ok(()),
-                    Err(SaveError::Rejected(error))
-                        if error.kind() == io::ErrorKind::Interrupted =>
-                    {
-                        Ok(())
-                    }
-                    Err(error) => Err(crate::writes::diagnostic(error)),
-                }
-            });
         }
     }
 }
@@ -388,10 +365,6 @@ impl Draft {
         matches!(self.mode, Mode::Insert)
     }
 
-    pub(super) fn saving(&self) -> bool {
-        self.pending.0.is_some()
-    }
-
     pub(super) fn confirmation_question(&self) -> Option<&str> {
         self.confirmation.as_deref()
     }
@@ -402,13 +375,6 @@ impl Draft {
             EditKind::ChangeInheritance { .. } => " Confirm inheritance change ",
             _ => " Confirm replacement ",
         }
-    }
-
-    fn retry_refresh(&mut self, node_path: String, operation: &str, error: &str) -> String {
-        self.target.node = node_path;
-        self.target.kind = EditKind::RefreshSource;
-        self.picker = None;
-        format!("Source saved. Press Enter to retry {operation}. {error}")
     }
 
     pub(super) fn replacement_review(&self) -> Option<&str> {
@@ -1486,103 +1452,6 @@ impl Browser {
         }
     }
 
-    pub(super) fn submit_command(
-        &mut self,
-        target: &EditTarget,
-        candidate: String,
-        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
-    ) -> io::Result<()> {
-        let cursor = self
-            .opened
-            .as_mut()
-            .and_then(|file| file.screen.editor_page_mut())
-            .and_then(|page| page.cursor.as_mut())
-            .ok_or_else(|| io::Error::other("Selection changed"))?;
-        let mut draft = Draft::new(target, self.property_editor, None);
-        draft.pending.0 = Some(submit(target, &candidate, Arc::downgrade(&draft.lifetime))?);
-        draft.text = candidate;
-        draft.caret = draft.text.len();
-        cursor.start_draft(Ok(draft));
-        Ok(())
-    }
-
-    pub(super) fn poll_save(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
-        let Some(file) = &mut self.opened else {
-            return false;
-        };
-        let Some(page) = file.screen.editor_page_mut() else {
-            return false;
-        };
-        let Some(cursor) = &mut page.cursor else {
-            return false;
-        };
-        let Some(draft) = &mut cursor.draft else {
-            return false;
-        };
-        if let Some(result) = draft.picker.as_mut().and_then(PickerPreview::poll) {
-            cursor.error = result.err().map(|error| error.to_string());
-            cursor.error_scroll = 0;
-            return true;
-        }
-        let Some(pending) = &draft.pending.0 else {
-            return false;
-        };
-        let result = match pending.try_recv() {
-            Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => {
-                Err(io::Error::other("The save worker stopped.").into())
-            }
-            Ok(result) => result,
-        };
-        draft.pending.0 = None;
-        if let Err(error) = result {
-            cursor.error = Some(match error {
-                SaveError::Rejected(error) => {
-                    if matches!(draft.target.kind, EditKind::Command { .. }) {
-                        cursor.draft = None;
-                    }
-                    error.to_string()
-                }
-                SaveError::Sync { node_path, error } => {
-                    draft.retry_refresh(node_path, "sync", &error)
-                }
-                SaveError::Reload { node_path, error } => {
-                    draft.retry_refresh(node_path, "reload", &error)
-                }
-            });
-            cursor.error_scroll = 0;
-        } else {
-            if matches!(draft.target.kind, EditKind::RenameProperty { .. })
-                && let Some((owner, _)) = draft.target.row_name.rsplit_once('.')
-            {
-                cursor.saved_declaration = Some(SavedDeclaration::Renamed(
-                    draft.target.row_name.clone(),
-                    format!("{owner}.{}", draft.text),
-                ));
-            } else if matches!(draft.target.kind, EditKind::DeleteProperty { .. }) {
-                cursor.saved_declaration = Some(SavedDeclaration::Deleted);
-            }
-            let added = draft.add_property.as_ref().map(|_| draft.target.clone());
-            let saved = result.ok().flatten().map(|node| super::SavedSelection {
-                node,
-                moved_rows: None,
-                property: (cursor.list != PropertyList::Node)
-                    .then(|| (cursor.list, draft.target.row_name.clone())),
-            });
-            cursor.draft = None;
-            cursor.error = None;
-            if cursor.list == PropertyList::Node || saved.is_some() {
-                page.saved_selection = saved;
-                page.cursor = None;
-            }
-            page.added_property = added;
-            if let Some(opened) = self.opened.take() {
-                self.reload(opened, None, load);
-            }
-        }
-        true
-    }
-
     pub(super) fn edit_key(
         &mut self,
         key: KeyCode,
@@ -1785,7 +1654,7 @@ impl Browser {
                     }
                     match submit(&target, &value, Arc::downgrade(&draft.lifetime)) {
                         Ok(pending) => {
-                            draft.pending.0 = Some(pending);
+                            draft.start_save(pending);
                             cursor.error = None;
                         }
                         Err(error) => {
@@ -1883,7 +1752,7 @@ impl Browser {
                                     Arc::downgrade(&draft.lifetime),
                                 ) {
                                     Ok(pending) => {
-                                        draft.pending.0 = Some(pending);
+                                        draft.start_save(pending);
                                         cursor.draft = Some(draft);
                                     }
                                     Err(err) => cursor.error = Some(err.to_string()),
