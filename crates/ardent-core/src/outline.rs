@@ -201,6 +201,12 @@ pub fn parent_path(path: &str) -> Option<&str> {
     Some(&path[..end])
 }
 
+fn is_sibling_position(position: &str) -> bool {
+    !position.is_empty()
+        && !position.starts_with('0')
+        && position.bytes().all(|c| c.is_ascii_digit())
+}
+
 /// Whether this node or an ancestor is identified by its sibling position.
 pub fn has_numbered_segment(path: &str) -> bool {
     delimiters(path).any(|(i, ch)| {
@@ -209,7 +215,7 @@ pub fn has_numbered_segment(path: &str) -> bool {
         }
         let suffix = &path[i + 1..];
         let digits = suffix.split_once('/').map_or(suffix, |(part, _)| part);
-        !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
+        is_sibling_position(digits)
     })
 }
 
@@ -336,6 +342,8 @@ impl Engine {
         }
         for path in [
             r"dir.1/a.2",
+            r"a.md#Install.0",
+            r"a.md#Install.01/child",
             r"a\#b.1#Title",
             r"a.md#Install\.1",
             r"a.md#Install\.1/child",
