@@ -216,7 +216,7 @@ fn group(
     let mut seen = HashSet::new();
     let references: Vec<_> = choices
         .iter()
-        .filter(|g| seen.insert(g.target))
+        .filter(|g| seen.insert((g.target, g.instance.map(|action| &action.node_path))))
         .map(|g| g.choice(labels[g.target], definitions))
         .collect();
     if let Some(selector) =
@@ -263,10 +263,12 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         fields.extend(grant.details());
     }
     let inputs = match (grant.verb, grant.instance) {
-        (ActionVerb::Workspace, Some(instance)) => {
+        (ActionVerb::Workspace, Some(instance))
+            if instance.supported || !instance.arguments.is_empty() =>
+        {
             parameter_list(&instance.arguments, definitions, ACTION_ARGUMENTS)
         }
-        (ActionVerb::Workspace, None) => parameter_list(
+        (ActionVerb::Workspace, _) => parameter_list(
             &definitions
                 .parameters(grant.target, ACTION_ARGUMENTS)
                 .unwrap_or_default(),
@@ -281,6 +283,11 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         _ => arguments(Vec::new(), ACTION_ARGUMENTS),
     };
     fields.push(inputs);
+    let prototype = if grant.verb == ActionVerb::Workspace && definitions.contains_tag(name) {
+        name
+    } else {
+        "system.action"
+    };
     let label = grant.instance.map_or(name, |a| a.label.as_str());
     let mut key = if grant.target.is_empty() || grant.verb == ActionVerb::Workspace {
         name.to_owned()
@@ -297,19 +304,21 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         None,
         Contents::Action(
             owner.clone(),
-            instance_fields(definitions, "system.action", fields),
+            instance_fields(definitions, prototype, fields),
         ),
     )
 }
 
 fn action_values(name: &str, verb: ActionVerb, definitions: &TagDefinitions) -> Vec<Field> {
+    let description = match verb {
+        ActionVerb::Workspace => definitions
+            .tag_description(name)
+            .unwrap_or_else(|| verb.description()),
+        _ => verb.description(),
+    };
     let mut fields = vec![
         scalar("name", name, Some("system.root.name")),
-        scalar(
-            "description",
-            verb.description(),
-            Some("system.root.description"),
-        ),
+        scalar("description", description, Some("system.root.description")),
     ];
     if let Some(call) = definitions.action_call(verb, name) {
         fields.push(scalar("call", call.call(), Some("system.action.call")));

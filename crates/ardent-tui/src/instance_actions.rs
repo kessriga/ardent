@@ -51,14 +51,16 @@ impl InspectorAction {
             .collect();
         let actions = snapshot.supported;
         for offer in actions.workspace {
-            if offer.enabled {
-                entries.push(Self::offer(
-                    target,
-                    &offer.node_path,
-                    offer.id.to_string(),
-                    offer.arguments,
-                ));
-            }
+            let mut action = Self::offer(
+                target,
+                &offer.node_path,
+                offer.id.to_string(),
+                offer.arguments,
+            );
+            action.enabled = offer.enabled;
+            action.supported = offer.enabled;
+            action.can_change_enabled &= offer.enabled;
+            entries.push(action);
         }
         if !actions.moves.is_empty() {
             entries.push(Self::offer(target, target, "move-node".into(), Vec::new()));
@@ -238,10 +240,12 @@ fn describe_instance(
     let mut descendants = Vec::new();
     for mut action in InspectorAction::explain(path, snapshot.supported) {
         action.contributors = vec![selected.type_tag.clone()];
-        action.enabled = snapshot
+        let overridden = snapshot
             .disabled
             .get(&action.node_path)
-            .is_none_or(|keys| !keys.contains(&action.key));
+            .is_some_and(|keys| keys.contains(&action.key));
+        action.enabled &= !overridden;
+        action.can_change_enabled |= overridden && action.node_path == *path;
         if action.node_path == *path {
             own.insert(action.key.clone(), action);
         } else {

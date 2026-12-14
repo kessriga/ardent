@@ -228,6 +228,123 @@ tag-extensions:
 }
 
 #[test]
+fn the_same_property_on_two_nodes_keeps_both_targets_and_their_states() {
+    use crate::instance_actions::InspectorAction;
+    use ardent_core::actions::{AvailableActions, PropertyAction};
+
+    let paths = ["notes.md", "notes.md#Task"];
+    let mut offered = InspectorAction::explain(
+        paths[0],
+        AvailableActions {
+            set_property: paths
+                .map(|path| PropertyAction {
+                    node_path: path.into(),
+                    declaration: "demo.deadline".into(),
+                    property: "deadline".into(),
+                    constraint: "date".into(),
+                })
+                .into(),
+            ..Default::default()
+        },
+    );
+    offered[1].enabled = false;
+    let rows = actions::instances(
+        ActionOwner::Instance {
+            node: paths[0].into(),
+            tag: "demo.task".into(),
+        },
+        offered.iter(),
+        &[],
+        &TagDefinitions::default(),
+    );
+    let Contents::Action(_, fields) = &rows[0].3 else {
+        unreachable!()
+    };
+    fn children<'a>(rows: &'a [Field], key: &str) -> &'a [Field] {
+        let field = rows.iter().find(|f| f.0 == key).expect("list");
+        let Contents::Fields(items) = &field.3 else {
+            unreachable!()
+        };
+        items
+    }
+    let arguments = children(fields, "system.action.arguments");
+    let Contents::Argument(_, selector) = &arguments[0].3 else {
+        unreachable!()
+    };
+    let choices = children(selector, "system.argument.allowed-values");
+    assert_eq!(choices.len(), 2);
+    for (choice, path) in choices.iter().zip(paths) {
+        let Contents::Fields(details) = &choice.3 else {
+            unreachable!()
+        };
+        assert!(
+            details
+                .iter()
+                .any(|f| f.0 == "node-path" && f.1.value == path)
+        );
+        assert!(
+            details
+                .iter()
+                .any(|f| f.0 == "enabled" && f.1.value == (path == paths[0]).to_string())
+        );
+    }
+}
+
+#[test]
+fn unavailable_workspace_actions_keep_their_signature_and_prototype() -> Result<(), String> {
+    use crate::instance_actions::InspectorAction;
+    use ardent_core::actions::{ActionId, ActionParameter, AvailableActions, WorkspaceActionOffer};
+
+    let mut definitions = TagDefinitions::default();
+    let action = FormatTag {
+        type_tag: Some("system.action".into()),
+        is_node: false,
+        description: Some("Rename the selected item.".into()),
+        ..Default::default()
+    };
+    definitions.resolve_formats([("demo.rename".into(), action)].into(), Default::default())?;
+    let offered = InspectorAction::explain(
+        "a.rs",
+        AvailableActions {
+            workspace: vec![WorkspaceActionOffer {
+                id: ActionId::Workspace("demo.rename".into()),
+                node_path: "a.rs".into(),
+                granted_by: vec!["demo.file".into()],
+                arguments: vec![ActionParameter::required("new-name", None)],
+                result: String::new(),
+                enabled: false,
+            }],
+            ..Default::default()
+        },
+    );
+    let rows = actions::instances(
+        ActionOwner::Instance {
+            node: "a.rs".into(),
+            tag: "demo.file".into(),
+        },
+        offered.iter(),
+        &[],
+        &definitions,
+    );
+    let Contents::Action(_, fields) = &rows[0].3 else {
+        unreachable!()
+    };
+    for (key, value) in [
+        ("system.root.base", "demo.rename"),
+        ("system.root.description", "Rename the selected item."),
+        ("system.action.arguments", "new-name"),
+        ("system.action.enabled", "false"),
+    ] {
+        assert!(
+            fields.iter().any(|f| f.0 == key && f.1.value == value),
+            "{key}"
+        );
+    }
+    assert!(!offered[0].can_change_enabled);
+    Ok(())
+}
+
+#[test]
 fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     use crate::instance_actions::InspectorAction;
     use ardent_core::actions::{AvailableActions, MoveDirection, SiblingPlacement};
