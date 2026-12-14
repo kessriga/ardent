@@ -16,6 +16,7 @@ base64 = "0.22.1"
 blake3 = "1.8.7"
 getrandom = "0.4.3"
 ardent-core.workspace = true
+ardent-source.workspace = true
 ardent-tui = { path = "../ardent-tui" }
 notify = "9"
 ardent-format.workspace = true

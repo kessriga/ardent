@@ -12,7 +12,6 @@ pub mod project_tags;
 pub mod properties;
 #[cfg(test)]
 mod property_ownership_tests;
-pub mod source;
 pub mod structure;
 pub mod tags;
 pub mod theme;

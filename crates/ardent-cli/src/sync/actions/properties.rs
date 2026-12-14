@@ -5,9 +5,9 @@ use std::ops::Range;
 use ardent_core::actions::ActionId;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
-use ardent_core::source;
 use ardent_core::tags::{PropertyDefinition, TagDefinitions};
 use ardent_format::{ContentEdit, SourceRows};
+use ardent_source as source;
 
 use ardent_core::actions::{
     AvailableActions, Created, PreviewRequest, PropertyAction, PropertyEdit,

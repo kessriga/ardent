@@ -28,7 +28,7 @@ test-recipes:
 # Run the fast checks after each fix.
 check-fast: fmt-check
     cargo test --locked -p ardent-execution --lib
-    cargo test --locked -p ardent-core -p ardent-tui --lib
+    cargo test --locked -p ardent-core -p ardent-source -p ardent-tui --lib
     cargo test --locked -p ardent-format --lib -- stored_view_integers_must_cross_the_guest_boundary_exactly shared_scanner_waiters only_verified_identical_bytes unchanged_view_package_waits_for_its_first_call interrupted_scanner cold_and_warm_query a_session_reuses bounds_execution runtime::value:: runtime::rename_shorthands::tests:: scanner_namespace_qualifies_fallback_types_and_changes_the_revision published_namespace_preserves_existing_guest_edit_and_creation_bindings packages_sharing_a_protocol_command_keep_distinct_grants
     cargo test --locked -p ardent-cli --test init -- fresh_init_starts_unchecked_and_uses_selected_user_packages split_arrow_sequences repeat_init_preserves_a_format_shadowed repeat_init_rechecks_packages
     cargo test --locked -p ardent-cli --test plugin -- refresh_bundled_ sync_recovers_ project_refresh_checks_ update_refreshes_a_view_package two_releases_refresh_the_same_user

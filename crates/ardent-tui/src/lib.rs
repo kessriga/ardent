@@ -16,10 +16,10 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property, SaveResult};
-use ardent_core::source::BodyText;
 use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
 use ardent_core::theme::Theme;
 use ardent_execution::Job;
+use ardent_source::BodyText;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 

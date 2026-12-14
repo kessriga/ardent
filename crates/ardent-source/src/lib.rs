@@ -1,28 +1,11 @@
 //! Source passages shared by formula evaluation, preview and editing.
 use std::borrow::Cow;
 
-use crate::outline::Node;
-use crate::tags::{TagDefinitions, TagSource};
+use ardent_core::outline::Node;
+use ardent_core::tags::TagDefinitions;
 
-mod body;
-pub use body::BodyText;
-
-/// Resolve a written Rust body through its format package even when the namespace was changed.
-pub fn body_text(node: &Node, bytes: &[u8], definitions: &TagDefinitions) -> Option<BodyText> {
-    let (namespace, kind) = node.type_tag.split_once('.')?;
-    if kind != "body" || node.range.len() < 2 {
-        return None;
-    }
-    let rust = match definitions.tag_source(&node.type_tag) {
-        Some(TagSource::Format(name)) => name == "rust",
-        None => namespace == "rust",
-        _ => false,
-    };
-    if !rust {
-        return None;
-    }
-    BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
-}
+mod rust;
+pub use rust::{BodyText, body_text};
 
 /// The unwrapped passage displayed in Source, with the surrounding source indentation removed.
 pub fn content<'a>(
@@ -85,8 +68,8 @@ fn leading_indent(line: &[u8]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::outline::{Outline, ScannedNode};
-    use crate::tags::FormatTag;
+    use ardent_core::outline::{Outline, ScannedNode};
+    use ardent_core::tags::FormatTag;
 
     #[test]
     fn only_a_rust_provider_unwraps_a_namespaced_body() {
@@ -112,7 +95,7 @@ mod tests {
             ..Default::default()
         };
         let other = &canonical.nodes[1];
-        assert!(body_text(other, bytes, &definitions).is_some());
+        assert!(body_text(other, bytes, &definitions).is_none());
         definitions.extend_format_metadata([("rust.body".into(), foreign)].into());
         assert!(body_text(other, bytes, &definitions).is_none());
         let tag = FormatTag {

@@ -6,8 +6,8 @@ mod rows;
 use std::borrow::Cow;
 
 use ardent_core::highlight::{Category, Highlight};
-use ardent_core::source::{self, BodyText};
 use ardent_core::theme::Theme;
+use ardent_source::{self as source, BodyText};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -276,6 +276,16 @@ mod tests {
                 }],
             };
             let mut document = scanned_document("rust", "f.rs", text.into(), &[function]);
+            document.tag_definitions.extend_format_metadata(
+                [(
+                    "rust.body".into(),
+                    ardent_core::tags::FormatTag {
+                        format_plugin: Some("rust".into()),
+                        ..Default::default()
+                    },
+                )]
+                .into(),
+            );
             document.highlights = [
                 Highlight {
                     range: call..call + 4,

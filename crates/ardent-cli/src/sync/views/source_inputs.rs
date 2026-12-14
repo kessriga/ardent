@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use ardent_core::outline::Node;
 use ardent_core::properties::{NodeProperties, Property};
-use ardent_core::source;
 use ardent_core::tags::{self, TagDefinitions};
 use ardent_format::SourceRows;
+use ardent_source as source;
 
 /// Source values shared with computed rules and stored views. Only the canonical rows are displayed.
 #[derive(Default)]

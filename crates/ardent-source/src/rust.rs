@@ -2,7 +2,21 @@
 
 use std::ops::Range;
 
+use ardent_core::outline::Node;
+use ardent_core::tags::{TagDefinitions, TagSource};
 use rustc_lexer::{FrontmatterAllowed, TokenKind};
+
+/// Match the provider, since projects can assign a namespace to a different format plugin.
+pub fn body_text(node: &Node, bytes: &[u8], definitions: &TagDefinitions) -> Option<BodyText> {
+    let (_, kind) = node.type_tag.split_once('.')?;
+    if kind != "body"
+        || node.range.len() < 2
+        || definitions.tag_source(&node.type_tag) != Some(TagSource::Format("rust"))
+    {
+        return None;
+    }
+    BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
+}
 
 #[derive(Debug)]
 pub struct BodyText {
@@ -30,7 +44,7 @@ enum BodyEdit {
 
 impl BodyText {
     /// The interior must be the exact source range between the two block delimiters.
-    pub(super) fn from_source(source: &[u8], interior: Range<usize>) -> Option<Self> {
+    fn from_source(source: &[u8], interior: Range<usize>) -> Option<Self> {
         let open = interior.start.checked_sub(1)?;
         if source.get(open) != Some(&b'{') || source.get(interior.end) != Some(&b'}') {
             return None;
