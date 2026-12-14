@@ -581,7 +581,7 @@ impl ValueType {
             Self::Action => {
                 let action = draft.strip_prefix('@')?;
                 let (name, target) = action.split_once(' ').unwrap_or((action, ""));
-                (valid_property_name(name)
+                ((valid_property_name(name) || ActionId::is_workspace_id(action))
                     && !draft.ends_with(' ')
                     && !target.contains(['\n', '\r']))
                 .then(|| FieldValue::Text(draft.to_owned()))

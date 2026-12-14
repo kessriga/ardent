@@ -7,6 +7,30 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn action_properties_round_trip_qualified_and_targeted_grants() {
+    for (kind, draft) in [
+        (ValueType::Action, "@rust.rename"),
+        (ValueType::Action, "@set-property system.node.content"),
+        (
+            ValueType::ActionList,
+            r#"["@rust.rename","@set-property system.node.content"]"#,
+        ),
+    ] {
+        let value = kind.parse(draft).expect("valid action reference");
+        assert_eq!(kind.display(&value).as_deref(), Some(draft));
+    }
+    for invalid in [
+        ">rust.rename",
+        "@rust..rename",
+        "@rust.",
+        "@rust.rename extra",
+        "@rust.rename\n",
+    ] {
+        assert!(ValueType::Action.parse(invalid).is_none(), "{invalid:?}");
+    }
+}
+
+#[test]
 fn tag_and_node_local_range_choices_compare_endpoints() -> Result<(), Box<dyn Error>> {
     let source = "schema: 1
 tag-definitions:
