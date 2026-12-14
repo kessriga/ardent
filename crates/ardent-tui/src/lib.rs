@@ -830,12 +830,14 @@ pub fn run(
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
 ) -> io::Result<()> {
     run_with_edits(list, theme, load, refresh, |_, _, _| {
-        Err(io::Error::other("property editing unavailable"))
+        Err(io::Error::other("property editing unavailable").into())
     })
 }
 
 /// Runs the save callback on a worker while the terminal handles input and refreshes. The callback's
 /// last argument tells it whether the draft is still active. Check it while waiting and before publishing.
+/// Return the new node path if it changed. After publication, report the failed step so the browser
+/// can retry it without submitting the edit again.
 ///
 /// # Errors
 ///
@@ -846,7 +848,7 @@ pub fn run_with_edits(
     theme: BrowserTheme,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
 ) -> io::Result<()> {
     run_configured(
         list,
@@ -870,18 +872,9 @@ pub fn run_configured(
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
 ) -> io::Result<()> {
-    terminal::run(
-        configured(list, theme, preferences),
-        load,
-        refresh,
-        move |target, text, active| {
-            save(target, text, active)
-                .map(|()| None)
-                .map_err(Into::into)
-        },
-    )
+    terminal::run(configured(list, theme, preferences), load, refresh, save)
 }
 
 /// Opens the configured browser with source actions. Pass `None` while the first sync is in progress.
@@ -896,15 +889,11 @@ pub fn run_with_actions(
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
     actions: impl SourceActions + Send + 'static,
 ) -> io::Result<()> {
     let browser = action_browser(list.into(), theme, preferences, actions);
-    terminal::run(browser, load, refresh, move |target, text, active| {
-        save(target, text, active)
-            .map(|()| None)
-            .map_err(Into::into)
-    })
+    terminal::run(browser, load, refresh, save)
 }
 
 /// Opens the project browser with a hosted agent and the same actions used by the outline.
