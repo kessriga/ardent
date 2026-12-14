@@ -2632,11 +2632,11 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
         "schema: 1\nviews: {markdown-task: {}}\ntag-definitions: {schedule: {tags: [markdown.task]}}\n",
     )?;
     let source = "- [ ] First\n- [x] Second\n";
-    fs::write(root.join("notes.md"), source)?;
+    fs::write(root.join("C#[notes].md"), source)?;
     let open = || -> io::Result<Session> {
         let (master, slave) = pty::open_terminal(40)?;
         let mut session = Session::open(root, &slave, master)?;
-        session.wait_for("notes.md")?;
+        session.wait_for("C#[notes].md")?;
         session.open_selected_file()?;
         session.keys(b"\x1b[C\x1b[C\x1b[C")?;
         session.wait_for("item.1")?;
@@ -2658,7 +2658,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
     session.wait_for("markdown.task.deadline properties")?;
     session.keys(b">\x1b")?;
     session.wait_selected_property("⚬ deadline:")?;
-    let stored = root.join(".ardent/views/notes.md/markdown-task.yaml");
+    let stored = root.join(".ardent/views/C#[notes].md/markdown-task.yaml");
     assert!(!stored.exists());
     session.keys(b">")?;
     session.wait_status_text("No commands available for this property")?;
@@ -2672,7 +2672,7 @@ fn the_task_plugin_supplies_the_checkbox_tag_and_saves_its_first_deadline() -> i
     session.keys(b"e2028-02-29\r")?;
     session.wait_saved_deadline(&stored, "2028-02-29")?;
     let original = fs::read(&stored)?;
-    assert_eq!(fs::read_to_string(root.join("notes.md"))?, source);
+    assert_eq!(fs::read_to_string(root.join("C#[notes].md"))?, source);
     session.keys(b"\x03")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());

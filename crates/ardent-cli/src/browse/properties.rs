@@ -184,7 +184,7 @@ pub(super) fn finish(
             };
             if let Some(target) =
                 view.unset
-                    .target(key, node, item, &structure.outline.nodes[0].path)
+                    .target(key, node, item, &structure.outline.nodes[0].label)
             {
                 edits.insert((node, rows.len()), target);
             }
