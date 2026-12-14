@@ -3,6 +3,8 @@ use std::io;
 use std::sync::{Arc, mpsc};
 
 use ardent_core::config::Config;
+use ardent_core::layout::{DirectorySync, PublishedDirectory};
+use ardent_core::properties::SaveError;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property, PropertyOwner};
 use ardent_core::tags::{DeclaredType, MemberDefinition, ReferenceType, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
@@ -624,6 +626,34 @@ tag-definitions:
     Ok(())
 }
 
+fn unflushed_edit() -> SaveError {
+    SaveError::DirectorySync {
+        node_path: None,
+        error: DirectorySync {
+            directory: PublishedDirectory::capture(std::path::Path::new(".")).expect("directory"),
+            source: io::Error::other("busy"),
+        },
+    }
+}
+
+fn retry_directory_sync(browser: &mut Browser, load: &impl Fn(&str) -> io::Result<Document>) {
+    assert!(browser.poll_save(load));
+    browser.key(Char('!'), 5, false, load);
+    browser.handle_key(
+        Enter.into(),
+        &Paging::default(),
+        load,
+        |target, value, _| {
+            assert!(matches!(target.kind, EditKind::SyncDirectory(_)));
+            assert!(value.is_empty());
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(load));
+}
+
 #[test]
 fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
     let saved = Cell::new(false);
@@ -707,10 +737,10 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
         assert!(matches!(member, MemberDefinition::Detailed { kind, allowed_values: Some(values), .. } if kind.kind() == ValueType::Integer && values.len() == 1));
         saved.set(true);
         let (sender, pending) = mpsc::channel();
-        sender.send(Ok(None)).expect("live receiver");
+        sender.send(Err(unflushed_edit())).expect("live receiver");
         Ok(pending)
     });
-    assert!(browser.poll_save(&load));
+    retry_directory_sync(&mut browser, &load);
     let cursor = browser.property_cursor().expect("viewer");
     assert_eq!(cursor.folds.selected, ["@self:abc.priority"]);
     let after = snapshot(&browser, 110, 50).0.join("\n");
@@ -1814,11 +1844,11 @@ fn rename_a_project_or_local_declaration_from_its_name_row() {
                 }
                 saved.set(true);
                 let (sender, pending) = mpsc::channel();
-                sender.send(Ok(None)).expect("live receiver");
+                sender.send(Err(unflushed_edit())).expect("live receiver");
                 Ok(pending)
             },
         );
-        assert!(browser.poll_save(&load));
+        retry_directory_sync(&mut browser, &load);
         assert!(saved.get());
         let screen = snapshot(&browser, 100, 40).0.join("\n");
         assert!(screen.contains("> ⚬ name: status"), "{screen}");
@@ -1986,10 +2016,10 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
         );
         deleted.set(true);
         let (sender, pending) = mpsc::channel();
-        sender.send(Ok(None)).expect("live receiver");
+        sender.send(Err(unflushed_edit())).expect("live receiver");
         Ok(pending)
     });
-    assert!(browser.poll_save(&load));
+    retry_directory_sync(&mut browser, &load);
     assert!(deleted.get());
     assert!(
         !snapshot(&browser, 100, 30)

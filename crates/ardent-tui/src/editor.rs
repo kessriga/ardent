@@ -192,6 +192,7 @@ pub(super) struct Draft {
     picker: Option<PickerPreview>,
     choices: Option<ValueChoices>,
     pending: PendingSave,
+    retry: Option<save::Retry>,
 }
 
 impl Draft {
@@ -224,6 +225,7 @@ impl Draft {
             picker: None,
             choices: None,
             pending: PendingSave::default(),
+            retry: None,
         }
     }
 
@@ -333,7 +335,7 @@ impl Draft {
 
     pub(crate) fn value_choices(&self) -> Option<&ValueChoices> {
         if self.saving()
-            || self.target.kind.is_refresh()
+            || self.retry.is_some()
             || matches!(
                 self.picker,
                 Some(PickerPreview::Pending(_) | PickerPreview::Ready { .. })
@@ -560,8 +562,7 @@ impl Draft {
 impl PropertyCursor {
     pub(super) fn saving_name(&self) -> bool {
         self.draft.as_ref().is_some_and(|draft| {
-            draft.target.row_name == "system.root.name"
-                && (draft.saving() || draft.target.kind.is_refresh())
+            draft.target.row_name == "system.root.name" && (draft.saving() || draft.retry.is_some())
         })
     }
 }
@@ -1026,7 +1027,8 @@ impl Page {
             return;
         };
         if cursor.draft.as_ref().is_some_and(|draft| {
-            draft.saving() && matches!(draft.kind(), EditKind::DeleteProperty { .. })
+            draft.retry.is_some()
+                || (draft.saving() && matches!(draft.kind(), EditKind::DeleteProperty { .. }))
         }) {
             self.cursor = Some(cursor);
             return;
@@ -1044,7 +1046,6 @@ impl Page {
             && !draft.saving()
             && draft.list.is_none()
             && draft.confirmation.is_none()
-            && !draft.target.kind.is_refresh()
         {
             let error = match self.edit_choices(&draft.target) {
                 Err(error) => Some(error.to_string()),
@@ -1415,7 +1416,7 @@ impl Page {
             .as_ref()
             .and_then(|c| c.draft.as_ref())
             .is_some_and(|draft| {
-                draft.target.kind.is_refresh()
+                draft.retry.is_some()
                     || (matches!(draft.target.kind, EditKind::Source { .. }) && draft.saving())
             })
     }
@@ -1496,6 +1497,26 @@ impl Browser {
         if cursor.error.is_some() && matches!(key, KeyCode::PageUp | KeyCode::PageDown) {
             page.cursor = Some(cursor);
             return false;
+        }
+        if let Some(draft) = &mut cursor.draft
+            && let Some(retry) = &draft.retry
+        {
+            match key {
+                _ if draft.saving() => {}
+                KeyCode::Enter => {
+                    let target = retry.target(&draft.target);
+                    let result = submit(&target, "", Arc::downgrade(&draft.lifetime));
+                    cursor.submitted(result);
+                }
+                KeyCode::Esc if cursor.list == PropertyList::Node => return true,
+                KeyCode::Esc => {
+                    cursor.draft = None;
+                    cursor.error = None;
+                }
+                _ => {}
+            }
+            page.cursor = Some(cursor);
+            return true;
         }
         let restriction = match (key, &cursor.draft) {
             (KeyCode::Enter, Some(draft))
@@ -1652,20 +1673,11 @@ impl Browser {
                         }
                         _ => {}
                     }
-                    match submit(&target, &value, Arc::downgrade(&draft.lifetime)) {
-                        Ok(pending) => {
-                            draft.start_save(pending);
-                            cursor.error = None;
-                        }
-                        Err(error) => {
-                            cursor.error_scroll = 0;
-                            cursor.error = Some(error.to_string());
-                        }
-                    }
+                    let result = submit(&target, &value, Arc::downgrade(&draft.lifetime));
+                    cursor.submitted(result);
                 }
                 KeyCode::Esc
-                    if draft.target.kind.is_refresh()
-                        || draft.confirmation.is_some()
+                    if draft.confirmation.is_some()
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {
@@ -1676,7 +1688,6 @@ impl Browser {
                     cursor.error = None;
                 }
                 KeyCode::Esc => {}
-                _ if draft.target.kind.is_refresh() => {}
                 key if draft.editing_property_name() => {
                     draft.edit_property_name(key, &page.document);
                     cursor.error = None;

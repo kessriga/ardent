@@ -4,7 +4,7 @@ use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
-use ardent_core::layout::RecoveryRequired;
+use ardent_core::layout::{PublishedDirectory, RecoveryRequired};
 use ardent_core::properties::{EditKind, EditTarget, SaveError, SaveResult};
 
 use super::{Draft, PickerPreview, PropertyCursor, PropertyList, SavedDeclaration};
@@ -48,6 +48,33 @@ impl PendingSave {
     }
 }
 
+pub(super) enum Retry {
+    Directory(PublishedDirectory),
+    Sync,
+    Reload,
+}
+
+impl Retry {
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Directory(_) => "directory sync",
+            Self::Sync => "sync",
+            Self::Reload => "reload",
+        }
+    }
+
+    pub(super) fn target(&self, original: &EditTarget) -> EditTarget {
+        let kind = match self {
+            Self::Directory(directory) => EditKind::SyncDirectory(directory.clone()),
+            Self::Sync | Self::Reload => EditKind::RefreshSource,
+        };
+        EditTarget {
+            kind,
+            ..original.clone()
+        }
+    }
+}
+
 impl Draft {
     pub(super) fn start_save(&mut self, receiver: Receiver<SaveResult>) {
         self.pending.0 = Some(receiver);
@@ -57,29 +84,35 @@ impl Draft {
         self.pending.0.is_some()
     }
 
-    fn retry_refresh(
-        &mut self,
-        kind: EditKind,
-        node_path: Option<String>,
-        operation: &str,
-        error: &str,
-    ) -> String {
+    fn retry_refresh(&mut self, retry: Retry, node_path: Option<String>, error: &str) -> String {
         if let Some(node_path) = node_path {
             self.target.node = node_path;
         }
-        self.target.kind = kind;
+        let operation = retry.operation();
+        self.retry = Some(retry);
         self.picker = None;
         self.choices = None;
         self.list = None;
         self.composite = None;
         self.ordinary_list = None;
-        self.add_property = None;
         self.confirmation = None;
         format!("Saved. Press Enter to retry {operation}. {error}")
     }
 }
 
 impl PropertyCursor {
+    pub(super) fn submitted(&mut self, result: io::Result<Receiver<SaveResult>>) {
+        let Some(draft) = &mut self.draft else { return };
+        self.error_scroll = 0;
+        self.error = match result {
+            Ok(pending) => {
+                draft.start_save(pending);
+                None
+            }
+            Err(error) => Some(error.to_string()),
+        };
+    }
+
     fn save_failed(&mut self, error: SaveError) {
         let Some(draft) = &mut self.draft else { return };
         self.error = Some(match error {
@@ -94,16 +127,15 @@ impl PropertyCursor {
                 error.to_string()
             }
             SaveError::DirectorySync { node_path, error } => draft.retry_refresh(
-                EditKind::SyncDirectory(error.directory),
+                Retry::Directory(error.directory),
                 node_path,
-                "directory sync",
                 &error.source.to_string(),
             ),
             SaveError::Sync { node_path, error } => {
-                draft.retry_refresh(EditKind::RefreshSource, Some(node_path), "sync", &error)
+                draft.retry_refresh(Retry::Sync, Some(node_path), &error)
             }
             SaveError::Reload { node_path, error } => {
-                draft.retry_refresh(EditKind::RefreshSource, Some(node_path), "reload", &error)
+                draft.retry_refresh(Retry::Reload, Some(node_path), &error)
             }
         });
         self.error_scroll = 0;

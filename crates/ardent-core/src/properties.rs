@@ -221,10 +221,6 @@ pub enum EditKind {
 }
 
 impl EditKind {
-    pub fn is_refresh(&self) -> bool {
-        matches!(self, Self::RefreshSource | Self::SyncDirectory(_))
-    }
-
     pub fn writer(&self) -> &Self {
         match self {
             Self::Command { writer, .. }
