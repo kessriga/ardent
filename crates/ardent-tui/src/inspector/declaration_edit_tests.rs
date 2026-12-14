@@ -1870,6 +1870,10 @@ fn confirming_inheritance_renders_the_saved_boolean_while_the_edit_is_pending() 
             .join("\n")
             .contains("Unlink 1 entity")
     );
+    crate::terminal::replay(&mut browser, vec![KeyEvent::from(Enter)], |_, _| {
+        Err(io::Error::other("buffered key reached the confirmation"))
+    })
+    .expect("inheritance needs a fresh confirmation");
     let (_sender, pending) = mpsc::channel();
     browser.handle_key(
         KeyEvent::from(Enter),

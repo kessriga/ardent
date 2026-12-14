@@ -1,19 +1,18 @@
 //! Connect the terminal browser to project discovery, sync, and the source files on disk.
 
-use std::cell::{Cell, RefCell};
+use ardent_core::project_tags::TagHost;
 use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
-use std::rc::Rc;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
 use ardent_core::tags::{TagDefinitions, ValueType};
 use ardent_format::{MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins};
-use ardent_tui::{BrowserUpdate, Document};
+use ardent_tui::{BrowserTheme, BrowserUpdate, Document};
 
 use crate::sync;
 
@@ -27,79 +26,76 @@ mod refresh;
 mod settings;
 pub(crate) mod single;
 mod source_edits;
+#[cfg(test)]
 mod tag_catalog;
 mod theme;
 mod watch;
 
 use crate::sync::source;
-use details::DocumentPlugins;
+use details::{DocumentPlugins, Documents};
 use refresh::{Preview, Refresh, Revision};
 use theme::ThemeWatcher;
 
 pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
     ardent_tui::require_terminal()?;
     let root = sync::find_root(working_dir).map_err(|err| io::Error::other(err.to_string()))?;
-    let (themes, palette) = ThemeWatcher::start(Some(&root))?;
     let project = sync::Project::new(root.clone());
+    let mut themes = ThemeWatcher::start(Some(&project))?;
     let mut refresh = Refresh::start(project.clone())?;
     let mut invalid_selector = false;
     let mut failed = false;
-    let plugins = Rc::new(RefCell::new(DocumentPlugins::with_positions(
-        project.positions.clone(),
-    )));
-    let settings_plugins = Rc::clone(&plugins);
+    let settings_cache = Arc::new(Mutex::new(None));
+    let settings_plugins = settings_cache.clone();
     let settings_root = root.clone();
-    let settings_yaml = RefCell::new(None);
-    let observed = Cell::new(None);
+    let settings_yaml = Mutex::new(None);
+    let (observed, previews) = mpsc::channel();
     let save_project = project.clone();
     let catalog_project = project.clone();
-    let catalog_read = RefCell::new(tag_catalog::CatalogRead::default());
     let (saved_definitions, after_save) = mpsc::channel();
+    let documents = Arc::new(Documents::new(
+        DocumentPlugins::with_positions(project.positions.clone()),
+        after_save,
+    ));
+    let current = documents.clone();
     let mut actions = project.clone();
     actions.saved_tag_definitions = Some(saved_definitions.clone());
     actions.tag_edit_lock = sync::TagEditLock::Try;
     let browse_conflicts = project.browse_conflicts.clone();
     ardent_tui::run_with_agent(
         None,
-        palette,
+        BrowserTheme::default(),
         user_preferences(crate::xdg::config_dir().as_deref()),
-        |path| {
-            let mut plugins = plugins.borrow_mut();
-            if let Some(definitions) = after_save.try_iter().last() {
-                plugins.tag_definitions = definitions;
-            }
-            let mut document = if path == ardent_tui::COMMAND_CATALOG {
-                commands::open(&catalog_project, &plugins)?
-            } else if path == ardent_tui::TAG_CATALOG {
-                let catalog = catalog_read.borrow_mut().load(&catalog_project)?;
-                let (references, uses) = property_services(&root, &plugins, &catalog.definitions);
-                Document::tag_catalog(catalog, references, uses)
-            } else {
-                let mut document = open_document(&root, path, &mut plugins, |preview| {
-                    observed.set(Some(preview))
-                })?;
+        move |path| {
+            current.open(|plugins| {
+                let mut document = if path == ardent_tui::COMMAND_CATALOG {
+                    commands::open(&catalog_project, plugins)?
+                } else if path == ardent_tui::TAG_CATALOG {
+                    let catalog = catalog_project.catalog(&|| !ardent_execution::cancelled())?;
+                    let (references, uses) =
+                        property_services(&root, plugins, &catalog.definitions);
+                    Document::tag_catalog(catalog, references, uses)
+                } else {
+                    let mut document = open_document(&root, path, plugins, |preview| {
+                        if !ardent_execution::cancelled() {
+                            let _ = observed.send(preview);
+                        }
+                    })?;
+                    let project = catalog_project.clone();
+                    document.tag_choices = Some(Arc::new(move || project.tag_choices()));
+                    document
+                };
                 let project = catalog_project.clone();
-                document.tag_choices = Some(Arc::new(move || project.tag_choices()));
-                document
-            };
-            let project = catalog_project.clone();
-            document.property_catalog =
-                Some(Arc::new(move |active| project.property_catalog(active)));
-            Ok(document)
+                document.property_catalog =
+                    Some(Arc::new(move |active| project.property_catalog(active)));
+                Ok(document)
+            })
         },
         |open_path| {
             if refresh.servers_ready() && open_path == Some(ardent_tui::COMMAND_CATALOG) {
                 return Ok(Some(BrowserUpdate::CommandCatalogReady));
             }
-            if open_path == Some(ardent_tui::TAG_CATALOG) {
-                if catalog_read.borrow_mut().poll() {
-                    return Ok(Some(BrowserUpdate::TagCatalogReady));
-                }
-            } else {
-                catalog_read.borrow_mut().cancel();
-            }
             if open_path.is_none() {
-                plugins.borrow_mut().clear();
+                documents.clear();
             }
             if let Some(update) = themes.ready()? {
                 invalid_selector = update.invalid_selector;
@@ -110,7 +106,7 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                     open_path.filter(|path| {
                         !matches!(*path, ardent_tui::TAG_CATALOG | ardent_tui::COMMAND_CATALOG)
                     }),
-                    observed.take(),
+                    previews.try_iter().last(),
                 )?
                 .map(|event| {
                     let (update, startup) = match event {
@@ -123,27 +119,18 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
                         }
                     };
                     failed = update.failed;
-                    let mut plugins = plugins.borrow_mut();
-                    plugins.sources = update.files.files.clone().into();
-                    plugins.formats = update.formats;
-                    plugins.views = update.views;
-                    plugins.computed.set_values(update.values);
                     browse_conflicts
                         .write()
                         .unwrap_or_else(|e| e.into_inner())
                         .clone_from(&update.conflicting_tag_nodes);
-                    plugins.conflicting_tag_nodes = update.conflicting_tag_nodes;
-                    plugins.authored_view_nodes = update.authored_view_nodes;
-                    plugins.orphaned_references = update.orphaned_references.into();
-                    plugins.tag_definitions = update.tag_definitions;
-                    plugins.compilation_dir = update.compilation_dir;
+                    *settings_cache.lock().unwrap_or_else(|e| e.into_inner()) =
+                        update.compilation_dir.clone();
+                    let files = update.files.clone();
+                    documents.update(update);
                     themes.recheck();
                     match startup {
-                        Some(formats) => BrowserUpdate::Startup {
-                            files: update.files,
-                            formats,
-                        },
-                        None => BrowserUpdate::Files(update.files),
+                        Some(formats) => BrowserUpdate::Startup { files, formats },
+                        None => BrowserUpdate::Files(files),
                     }
                 }))
         },
@@ -159,12 +146,16 @@ pub(crate) fn run(working_dir: &Path) -> io::Result<ExitCode> {
             )
         },
         (actions, project, move |scope| {
-            let mut yaml = settings_yaml.borrow_mut();
+            let cache_dir = settings_plugins
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let mut yaml = ardent_execution::acquire(&settings_yaml)?;
             let yaml = match &mut *yaml {
                 Some(format) => format,
                 slot => slot.insert(crate::release::settings_format(
                     &settings_root.join(ARDENT_DIR),
-                    settings_plugins.borrow().compilation_dir.as_deref(),
+                    cache_dir.as_deref(),
                 )?),
             };
             settings::open(&settings_root, scope, yaml)
@@ -564,7 +555,40 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::sync::Arc;
-    use std::time::SystemTime;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn another_open_can_finish_before_a_stalled_open_without_losing_its_snapshot() -> io::Result<()>
+    {
+        let (_, saved) = mpsc::channel();
+        let docs = Arc::new(Documents::new(DocumentPlugins::default(), saved));
+        let other = docs.clone();
+        let (started, waiting) = mpsc::channel();
+        let (release, stalled) = mpsc::channel();
+        let slow = ardent_execution::spawn(move || {
+            other.open(|plugins| {
+                started.send(()).expect("announce open");
+                stalled
+                    .recv_timeout(Duration::from_secs(3))
+                    .map_err(io::Error::other)?;
+                plugins.compilation_dir = Some("old".into());
+                Ok(())
+            })
+        })?;
+        waiting
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(io::Error::other)?;
+        docs.open(|plugins| {
+            plugins.compilation_dir = Some("new".into());
+            Ok(())
+        })?;
+        release.send(()).expect("first open still waiting");
+        slow.join()??;
+        docs.open(|plugins| {
+            assert_eq!(plugins.compilation_dir.as_deref(), Some(Path::new("new")));
+            Ok(())
+        })
+    }
 
     #[test]
     fn refresh_reuses_details_only_for_matching_source_and_verified_format()

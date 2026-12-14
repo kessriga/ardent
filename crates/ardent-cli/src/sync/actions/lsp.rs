@@ -16,7 +16,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
-use std::{thread, time::Duration};
+use std::time::Duration;
 
 use ardent_core::actions::{ActionParameter, WorkspaceActionOffer};
 use ardent_core::config::{self, ConfigScope, LanguageServerSettings};
@@ -63,6 +63,13 @@ impl Connections {
         });
     }
 
+    pub(crate) fn reconcile_user(&self, root: &Path, path: &Path) {
+        self.retain(|name, connection| {
+            user_executable(Some(path), name, root)
+                .is_ok_and(|executable| executable == connection.executable)
+        });
+    }
+
     fn retain(&self, keep: impl Fn(&str, &Connection) -> bool) {
         let retired = self.0.lock().map(|mut connections| {
             connections
@@ -83,12 +90,14 @@ impl Connections {
 impl Connection {
     fn lock(&self, active: &dyn Fn() -> bool) -> io::Result<MutexGuard<'_, Option<Documents>>> {
         loop {
-            if !active() {
+            if !active() || ardent_execution::stopping() || ardent_execution::cancelled() {
                 return Err(lsp_session::interrupted());
             }
             match self.documents.try_lock() {
                 Ok(documents) => return Ok(documents),
-                Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(25)),
+                Err(TryLockError::WouldBlock) => {
+                    ardent_execution::sleep(Duration::from_millis(25))?
+                }
                 Err(TryLockError::Poisoned(_)) => {
                     return Err(error("Language server session unavailable"));
                 }

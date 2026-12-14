@@ -50,14 +50,18 @@ impl PropertyUses {
         &self,
         target: &crate::EditTarget,
     ) -> io::Result<ardent_core::properties::ChoiceUses> {
-        (self.uses)(target)
+        let uses = self.uses.clone();
+        let target = target.clone();
+        crate::terminal::lookup(move || uses(&target))
     }
 
     pub(crate) fn inheritance(
         &self,
         target: &crate::EditTarget,
     ) -> io::Result<ardent_core::properties::InheritanceEffects> {
-        (self.inheritance)(target)
+        let inheritance = self.inheritance.clone();
+        let target = target.clone();
+        crate::terminal::lookup(move || inheritance(&target))
     }
 }
 
@@ -79,7 +83,9 @@ impl ReferenceChoices {
     }
 
     pub(crate) fn load(&self, definition: &PropertyDefinition) -> io::Result<Vec<FieldValue>> {
-        (self.0)(definition)
+        let load = self.0.clone();
+        let definition = definition.clone();
+        crate::terminal::lookup(move || load(&definition))
     }
 }
 
@@ -107,6 +113,11 @@ pub(crate) struct ValueChoices {
     create_row: CreateRow,
 }
 
+fn load_tags(load: &Arc<crate::TagChoices>) -> io::Result<TagDefinitions> {
+    let load = load.clone();
+    crate::terminal::lookup(move || load())
+}
+
 impl crate::Document {
     pub(crate) fn resolve_edit_definition(
         &self,
@@ -116,7 +127,7 @@ impl crate::Document {
             && definition.allowed_values.is_none()
             && let Some(load) = &self.tag_choices
         {
-            return Ok(load()?.resolve_member_choices(definition));
+            return Ok(load_tags(load)?.resolve_member_choices(definition));
         }
         Ok(self.tag_definitions.resolve_member_choices(definition))
     }
@@ -129,10 +140,10 @@ impl crate::Document {
         current: &str,
     ) -> io::Result<Option<ValueChoices>> {
         let catalog = match (kind, allowed, &self.tag_choices) {
-            (ValueType::Tag, None, Some(load)) => Some(load()?),
+            (ValueType::Tag, None, Some(load)) => Some(load_tags(load)?),
             (ValueType::Tag, Some(options), Some(load)) if options.iter().any(|value|
                 matches!(value, FieldValue::Text(id) if !id.is_empty() && !self.tag_definitions.contains_tag(id))
-            ) => load().ok(),
+            ) => load_tags(load).ok(),
             _ => None,
         };
         Ok(ValueChoices::new(

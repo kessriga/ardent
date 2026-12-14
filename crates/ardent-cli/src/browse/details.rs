@@ -2,9 +2,8 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 
-use crate::sync::tag_definitions::ViewDeclarations;
 use ardent_core::actions::PropertyEdit;
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
@@ -13,6 +12,9 @@ use ardent_core::structure::Stamp;
 use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
 use ardent_format::{ContentEdit, FormatPlugin, ViewPlugin};
 use ardent_tui::Document;
+
+use super::refresh::Update;
+use crate::sync::tag_definitions::ViewDeclarations;
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
@@ -28,6 +30,68 @@ pub(super) struct DocumentPlugins {
     pub(super) conflicting_tag_nodes: BTreeSet<String>,
     format_metadata: BTreeMap<(String, String), BTreeMap<String, FormatTag>>,
     cached: Option<Cached>,
+}
+
+pub(super) struct Documents {
+    current: Mutex<OpenState>,
+    pending: Mutex<Option<Box<Update>>>,
+}
+
+struct OpenState {
+    generation: u64,
+    plugins: DocumentPlugins,
+    saved: mpsc::Receiver<TagDefinitions>,
+}
+
+impl Documents {
+    pub fn new(plugins: DocumentPlugins, saved: mpsc::Receiver<TagDefinitions>) -> Self {
+        Self {
+            current: Mutex::new(OpenState {
+                generation: 0,
+                plugins,
+                saved,
+            }),
+            pending: Mutex::default(),
+        }
+    }
+
+    pub fn update(&self, update: Box<Update>) {
+        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(update);
+    }
+
+    pub fn clear(&self) {
+        if let Ok(mut current) = self.current.try_lock() {
+            current.plugins.clear();
+        }
+    }
+
+    pub fn open<T>(
+        &self,
+        load: impl FnOnce(&mut DocumentPlugins) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let (generation, mut local) = {
+            let mut current = ardent_execution::acquire(&self.current)?;
+            let update = self
+                .pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+            if let Some(update) = update {
+                current.plugins.apply(*update);
+            }
+            if let Some(definitions) = current.saved.try_iter().last() {
+                current.plugins.tag_definitions = definitions;
+            }
+            current.generation += 1;
+            (current.generation, current.plugins.take_for_open())
+        };
+        let result = load(&mut local);
+        let mut current = ardent_execution::acquire(&self.current)?;
+        if current.generation == generation {
+            current.plugins = local;
+        }
+        result
+    }
 }
 
 pub(super) enum EditableProperties {
@@ -95,6 +159,36 @@ impl Details {
 }
 
 impl DocumentPlugins {
+    fn apply(&mut self, update: Update) {
+        self.sources = update.files.files.into();
+        self.formats = update.formats;
+        self.views = update.views;
+        self.computed.set_values(update.values);
+        self.conflicting_tag_nodes = update.conflicting_tag_nodes;
+        self.authored_view_nodes = update.authored_view_nodes;
+        self.orphaned_references = update.orphaned_references.into();
+        self.tag_definitions = update.tag_definitions;
+        self.compilation_dir = update.compilation_dir;
+    }
+
+    // Lend the warm caches to this open. A concurrent open can start with the same verified inputs.
+    fn take_for_open(&mut self) -> Self {
+        let mut next = Self {
+            sources: self.sources.clone(),
+            formats: self.formats.clone(),
+            views: self.views.clone(),
+            compilation_dir: self.compilation_dir.clone(),
+            tag_definitions: self.tag_definitions.clone(),
+            positions: self.positions.clone(),
+            authored_view_nodes: self.authored_view_nodes.clone(),
+            orphaned_references: self.orphaned_references.clone(),
+            conflicting_tag_nodes: self.conflicting_tag_nodes.clone(),
+            ..Self::default()
+        };
+        next.computed.set_values(self.computed.values.clone());
+        std::mem::replace(self, next)
+    }
+
     pub(super) fn with_positions(positions: crate::sync::views::identity::Snapshot) -> Self {
         Self {
             positions,
@@ -184,7 +278,7 @@ impl DocumentPlugins {
         )
     }
 
-    pub(super) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.cached = None;
     }
 

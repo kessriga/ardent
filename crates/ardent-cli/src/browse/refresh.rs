@@ -1,13 +1,16 @@
 //! Run sync and the filesystem checks on a worker so a slow project cannot hold up terminal input.
 
+use ardent_execution as execution;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
+use tokio::sync::{
+    mpsc::{self, Receiver, Sender, error::TryRecvError},
+    watch,
+};
 
 use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, ValuePlugins, ViewPlugin};
@@ -19,6 +22,7 @@ use crate::update;
 
 /// The source currently on screen, including a file whose scan failed.
 /// Record its revision before verifying it, so a second edit during sync is still detectable.
+#[derive(Clone)]
 pub(super) struct Preview {
     path: String,
     revision: Option<Revision>,
@@ -56,7 +60,7 @@ impl Preview {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Revision {
     #[cfg(unix)]
     identity: (u64, u64, i64, i64),
@@ -136,17 +140,18 @@ pub(super) enum Event {
 pub(super) struct Refresh {
     servers: Arc<Mutex<Option<BrowserServers>>>,
     updates: Receiver<io::Result<Event>>,
-    previews: mpsc::Sender<Option<Preview>>,
+    previews: watch::Sender<Option<Preview>>,
+    watcher: execution::Job<()>,
     displayed: Option<String>,
 }
 
 impl Refresh {
     pub(super) fn start(project: sync::Project) -> io::Result<Self> {
-        let (sender, updates) = mpsc::sync_channel(1);
-        let (previews, opened) = mpsc::channel();
+        let (sender, updates) = mpsc::channel(1);
+        let (previews, opened) = watch::channel(None);
         let servers = Arc::new(Mutex::new(Some(BrowserServers::new(project.clone()))));
         let background = servers.clone();
-        thread::Builder::new().spawn(move || {
+        let watcher = execution::spawn(move || {
             let configure = |formats: &[FormatPlugin]| {
                 if let Some(servers) = background
                     .lock()
@@ -157,11 +162,12 @@ impl Refresh {
                 }
             };
             if let Err(error) = watch(&project, &sender, opened, &configure) {
-                let _ = sender.send(Err(error));
+                let _ = deliver(&sender, Err(error));
             }
         })?;
         Ok(Self {
             servers,
+            watcher,
             updates,
             previews,
             displayed: None,
@@ -200,6 +206,7 @@ impl Refresh {
 
 impl Drop for Refresh {
     fn drop(&mut self) {
+        self.watcher.cancel();
         // The watcher may still be scanning. Take ownership so it cannot enqueue another startup after exit.
         let servers = self
             .servers
@@ -210,10 +217,16 @@ impl Drop for Refresh {
     }
 }
 
+fn deliver(updates: &Sender<io::Result<Event>>, event: io::Result<Event>) -> io::Result<()> {
+    execution::wait(updates.send(event))?.map_err(|_| io::ErrorKind::BrokenPipe)?;
+    execution::wake();
+    Ok(())
+}
+
 fn watch(
     project: &sync::Project,
-    updates: &SyncSender<io::Result<Event>>,
-    opened: Receiver<Option<Preview>>,
+    updates: &Sender<io::Result<Event>>,
+    mut opened: watch::Receiver<Option<Preview>>,
     configure_servers: &dyn Fn(&[FormatPlugin]),
 ) -> io::Result<()> {
     let root = project.root.as_path();
@@ -225,6 +238,9 @@ fn watch(
     let mut available = Ok(update::Report::default());
     let mut checked = Instant::now();
     loop {
+        if execution::cancelled() {
+            return Ok(());
+        }
         let startup = initial;
         let batch = if initial {
             initial = false;
@@ -233,10 +249,12 @@ fn watch(
                 check_plugins: true,
             })
         } else {
-            match opened.recv_timeout(Duration::from_millis(75)) {
-                Ok(latest) => preview = opened.try_iter().last().unwrap_or(latest),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            match execution::wait(async {
+                tokio::time::timeout(Duration::from_millis(75), opened.changed()).await
+            })? {
+                Ok(Ok(())) => preview = opened.borrow_and_update().clone(),
+                Ok(Err(_)) => return Ok(()),
+                Err(_) => {}
             }
             changes.ready()?
         };
@@ -258,7 +276,7 @@ fn watch(
         let report = if startup {
             sync::initial_browse(project, &|event| match event {
                 sync::StartupEvent::Status(message) => {
-                    let _ = updates.send(Ok(Event::StartupStatus(message)));
+                    let _ = deliver(updates, Ok(Event::StartupStatus(message)));
                 }
                 sync::StartupEvent::VerifiedFormats(formats) => configure_servers(formats),
             })
@@ -332,8 +350,9 @@ fn watch(
             messages,
             update_notice,
         };
-        if updates
-            .send(Ok(Event::Files(
+        if deliver(
+            updates,
+            Ok(Event::Files(
                 Box::new(Update {
                     files: list,
                     failed,
@@ -347,19 +366,22 @@ fn watch(
                     tag_definitions: report.tag_definitions,
                 }),
                 startup_files,
-            )))
-            .is_err()
+            )),
+        )
+        .is_err()
         {
             return Ok(());
         }
         for plugin in warmup {
             let error = plugin.warm_up().err().map(|error| error.to_string());
-            if updates
-                .send(Ok(Event::Prepared {
+            if deliver(
+                updates,
+                Ok(Event::Prepared {
                     format: plugin.name,
                     error,
-                }))
-                .is_err()
+                }),
+            )
+            .is_err()
             {
                 return Ok(());
             }

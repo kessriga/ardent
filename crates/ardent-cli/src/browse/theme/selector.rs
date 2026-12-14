@@ -31,25 +31,19 @@ impl Selectors {
         }
     }
 
-    pub(super) fn read(&mut self) -> Result<Selection, SyncError> {
+    pub(super) fn read(&mut self, user_changed: impl Fn(&Path)) -> Result<Selection, SyncError> {
+        let user = self
+            .user
+            .as_mut()
+            .map(|file| file.read(ConfigScope::User, user_changed))
+            .transpose()?
+            .unwrap_or_default();
         let project = self
             .project
             .as_mut()
-            .map(|file| file.read(ConfigScope::Project))
+            .map(|file| file.read(ConfigScope::Project, |_| {}))
             .transpose()?
             .unwrap_or_default();
-        let user = match self
-            .user
-            .as_mut()
-            .map(|file| file.read(ConfigScope::User))
-            .transpose()
-        {
-            Ok(name) => name.unwrap_or_default(),
-            Err(SyncError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                Selection::Inherit
-            }
-            Err(err) => return Err(err),
-        };
         Ok(match (project, user) {
             (Selection::Inherit, user) | (_, user @ Selection::Invalid(_)) => user,
             (project, _) => project,
@@ -72,12 +66,28 @@ impl SelectorFile {
         }
     }
 
-    fn read(&mut self, scope: ConfigScope) -> Result<Selection, SyncError> {
-        let text = fs::read_to_string(&self.path).map_err(|source| SyncError::Io {
-            path: self.path.clone(),
-            source,
-        })?;
+    fn read(
+        &mut self,
+        scope: ConfigScope,
+        changed: impl FnOnce(&Path),
+    ) -> Result<Selection, SyncError> {
+        let text = match fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if scope == ConfigScope::User && error.kind() == io::ErrorKind::NotFound => {
+                if self.text.take().is_some() {
+                    changed(&self.path);
+                }
+                return Ok(Selection::Inherit);
+            }
+            Err(source) => {
+                return Err(SyncError::Io {
+                    path: self.path.clone(),
+                    source,
+                });
+            }
+        };
         if self.text.as_ref() != Some(&text) {
+            changed(&self.path);
             let parsed = match scope {
                 ConfigScope::Project => {
                     settings::startup_project(self.path.parent().unwrap_or(&self.path), &text)

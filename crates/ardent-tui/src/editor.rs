@@ -171,6 +171,26 @@ fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> Valu
     }
 }
 
+#[derive(Default)]
+struct PendingSave(Option<Receiver<io::Result<Option<String>>>>);
+
+impl Drop for PendingSave {
+    fn drop(&mut self) {
+        if let Some(result) = self.0.take() {
+            crate::writes::retain(move || {
+                match result
+                    .recv()
+                    .map_err(|_| io::Error::other("The save worker stopped."))?
+                {
+                    Ok(_) => Ok(()),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(()),
+                    Err(error) => Err(error),
+                }
+            });
+        }
+    }
+}
+
 pub(super) struct Draft {
     pub(super) hint: Option<String>,
     pub text: String,
@@ -190,7 +210,7 @@ pub(super) struct Draft {
     lifetime: Arc<()>,
     picker: Option<PickerPreview>,
     choices: Option<ValueChoices>,
-    pending: Option<Receiver<io::Result<Option<String>>>>,
+    pending: PendingSave,
 }
 
 impl Draft {
@@ -222,7 +242,7 @@ impl Draft {
             confirmation: None,
             picker: None,
             choices: None,
-            pending: None,
+            pending: PendingSave::default(),
         }
     }
 
@@ -365,7 +385,7 @@ impl Draft {
     }
 
     pub(super) fn saving(&self) -> bool {
-        self.pending.is_some()
+        self.pending.0.is_some()
     }
 
     pub(super) fn confirmation_question(&self) -> Option<&str> {
@@ -1472,7 +1492,7 @@ impl Browser {
             .and_then(|page| page.cursor.as_mut())
             .ok_or_else(|| io::Error::other("Selection changed"))?;
         let mut draft = Draft::new(target, self.property_editor, None);
-        draft.pending = Some(submit(target, &candidate, Arc::downgrade(&draft.lifetime))?);
+        draft.pending.0 = Some(submit(target, &candidate, Arc::downgrade(&draft.lifetime))?);
         draft.text = candidate;
         draft.caret = draft.text.len();
         cursor.start_draft(Ok(draft));
@@ -1497,7 +1517,7 @@ impl Browser {
             cursor.error_scroll = 0;
             return true;
         }
-        let Some(pending) = &draft.pending else {
+        let Some(pending) = &draft.pending.0 else {
             return false;
         };
         let result = match pending.try_recv() {
@@ -1505,7 +1525,7 @@ impl Browser {
             Err(TryRecvError::Disconnected) => Err(io::Error::other("The save worker stopped.")),
             Ok(result) => result,
         };
-        draft.pending = None;
+        draft.pending.0 = None;
         if let Err(error) = result {
             if matches!(draft.target.kind, EditKind::Command { .. }) {
                 cursor.draft = None;
@@ -1538,6 +1558,7 @@ impl Browser {
             let added = draft.add_property.as_ref().map(|_| draft.target.clone());
             let saved = result.ok().flatten().map(|node| super::SavedSelection {
                 node,
+                moved_rows: None,
                 property: (cursor.list != PropertyList::Node)
                     .then(|| (cursor.list, draft.target.row_name.clone())),
             });
@@ -1732,12 +1753,7 @@ impl Browser {
                                     io::Error::other("source action service unavailable")
                                 })
                                 .and_then(|host| {
-                                    PickerPreview::start(
-                                        &target,
-                                        value.into_owned(),
-                                        host,
-                                        Arc::downgrade(&draft.lifetime),
-                                    )
+                                    PickerPreview::start(&target, value.into_owned(), host)
                                 });
                             match result {
                                 Ok(preview) => {
@@ -1766,7 +1782,7 @@ impl Browser {
                     }
                     match submit(&target, &value, Arc::downgrade(&draft.lifetime)) {
                         Ok(pending) => {
-                            draft.pending = Some(pending);
+                            draft.pending.0 = Some(pending);
                             cursor.error = None;
                         }
                         Err(error) => {
@@ -1864,7 +1880,7 @@ impl Browser {
                                     Arc::downgrade(&draft.lifetime),
                                 ) {
                                     Ok(pending) => {
-                                        draft.pending = Some(pending);
+                                        draft.pending.0 = Some(pending);
                                         cursor.draft = Some(draft);
                                     }
                                     Err(err) => cursor.error = Some(err.to_string()),

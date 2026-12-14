@@ -1,6 +1,6 @@
 //! Start each verified format's configured server while the project browser is open.
+use ardent_execution::Job;
 use std::sync::atomic::Ordering;
-use std::thread::{self, JoinHandle};
 
 use ardent_format::FormatPlugin;
 
@@ -8,7 +8,7 @@ use super::{Project, Server};
 
 pub(crate) struct BrowserServers {
     project: Project,
-    workers: Vec<JoinHandle<()>>,
+    workers: Vec<Job<()>>,
 }
 
 impl BrowserServers {
@@ -41,22 +41,20 @@ impl BrowserServers {
                 continue;
             }
             let worker_connection = connection.clone();
-            let worker = thread::Builder::new()
-                .name(format!("ardent-lsp-{}", format.name))
-                .spawn(move || {
-                    let active = || !worker_connection.retired.load(Ordering::Acquire);
-                    let Ok(mut documents) = worker_connection.lock(&active) else {
-                        return;
-                    };
-                    if documents.is_none() {
-                        match server.start(None, &active, worker_connection.retired.clone()) {
-                            Ok(session) => *documents = Some(session),
-                            Err(error) => {
-                                let _ = worker_connection.warmup_error.set(error.to_string());
-                            }
+            let worker = ardent_execution::spawn(move || {
+                let active = || !worker_connection.retired.load(Ordering::Acquire);
+                let Ok(mut documents) = worker_connection.lock(&active) else {
+                    return;
+                };
+                if documents.is_none() {
+                    match server.start(None, &active, worker_connection.retired.clone()) {
+                        Ok(session) => *documents = Some(session),
+                        Err(error) => {
+                            let _ = worker_connection.warmup_error.set(error.to_string());
                         }
                     }
-                });
+                }
+            });
             match worker {
                 Ok(worker) => self.workers.push(worker),
                 Err(error) => {
@@ -79,8 +77,8 @@ impl BrowserServers {
 impl Drop for BrowserServers {
     fn drop(&mut self) {
         self.project.language_servers.retain(|_, _| false);
-        for worker in self.workers.drain(..) {
-            let _ = worker.join();
+        for worker in &self.workers {
+            worker.cancel();
         }
     }
 }

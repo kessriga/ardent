@@ -197,6 +197,9 @@ fn problem(browser: &Browser) -> Option<(Cow<'_, str>, usize, bool)> {
             )
         });
     }
+    if browser.pending_tag.is_some() {
+        return Some(("Checking tag…".into(), 0, false));
+    }
     if browser.reading_tag_choices() {
         return Some(("Loading tag choices… Esc cancels.".into(), 0, false));
     }

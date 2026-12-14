@@ -121,8 +121,7 @@ impl Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<BTreeMap<String, PropertyChoice>> {
         let dir = self.root.join(ARDENT_DIR);
-        let _lock =
-            sync::edit_lock(&dir, active).map_err(|error| io::Error::other(error.to_string()))?;
+        let _lock = sync::edit_lock(&dir, active)?;
         let mut choices = discovery::full_property_catalog(self, active)?;
         // Keep separate declarations on duplicate or detached anchors distinguishable.
         for (_, stored) in super::rename::inventory(&dir)? {
@@ -161,7 +160,7 @@ impl Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<(String, Vec<DraftProperty>)> {
         let dir = self.root.join(ARDENT_DIR);
-        let _lock = sync::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?;
+        let _lock = sync::edit_lock(&dir, active)?;
         let mut report = discovery::full_catalog(self, active)?;
         let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
         let revision = revision(&report.tag_definitions, &config);
@@ -206,9 +205,7 @@ impl Project {
         let dir = self.root.join(ARDENT_DIR);
         let _lock = match self.tag_edit_lock {
             TagEditLock::Try => actions::try_project_lock(&dir)?,
-            TagEditLock::Wait => {
-                sync::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?
-            }
+            TagEditLock::Wait => sync::edit_lock(&dir, active)?,
         };
         sync::recover_interrupted_edits(&self.root)?;
         let mut report = discovery::full_catalog(self, active)?;
@@ -262,7 +259,7 @@ impl Project {
 impl TagHost for Project {
     fn catalog(&self, active: &dyn Fn() -> bool) -> io::Result<TagCatalog> {
         let dir = self.root.join(ARDENT_DIR);
-        let _lock = sync::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?;
+        let _lock = sync::edit_lock(&dir, active)?;
         let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
         let definitions = discovery::full_catalog(self, active)?.tag_definitions;
         Ok(TagCatalog {

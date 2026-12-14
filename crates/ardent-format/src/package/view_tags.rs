@@ -16,6 +16,7 @@ pub(super) struct ViewTag {
 }
 
 /// Mixins published by one view package and the structural types that inherit them.
+#[derive(Clone)]
 pub struct ViewTags {
     pub definitions: BTreeMap<String, FormatTag>,
     pub applications: BTreeMap<String, Vec<String>>,

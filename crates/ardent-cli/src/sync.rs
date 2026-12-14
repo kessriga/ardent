@@ -44,6 +44,8 @@ use crate::tracked::{self, Patterns, TrackedFile};
 
 /// Why a sync did not run. Nothing in `.ardent/` changed, except that the lock file may exist.
 pub enum SyncError {
+    /// The caller withdrew the edit before it acquired the publication lock.
+    EditCancelled,
     NoProject(PathBuf),
     Io {
         path: PathBuf,
@@ -64,6 +66,7 @@ pub enum SyncError {
 impl fmt::Display for SyncError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::EditCancelled => f.write_str("The edit closed."),
             Self::NoProject(dir) => write!(
                 f,
                 "{} is not inside an Ardent project; run `ardent init` in the project root first",
@@ -73,6 +76,15 @@ impl fmt::Display for SyncError {
             Self::CreateDir(source) => write!(f, "{source}"),
             Self::Config { path, source } => write!(f, "{}: {source}", path.display()),
             Self::Pattern { path, source } => write!(f, "{}: {source}", path.display()),
+        }
+    }
+}
+
+impl From<SyncError> for io::Error {
+    fn from(error: SyncError) -> Self {
+        match error {
+            SyncError::EditCancelled => Self::new(io::ErrorKind::Interrupted, error.to_string()),
+            _ => Self::other(error.to_string()),
         }
     }
 }
@@ -394,6 +406,13 @@ fn run_with_lock(
         _ => None,
     };
     for file in &walk.files {
+        if ardent_execution::cancelled() {
+            return Err(SyncError::Io {
+                path: root.to_owned(),
+                source: io::ErrorKind::Interrupted.into(),
+            });
+        }
+        ardent_execution::yield_work();
         let plugin = &mut plugins[file.format];
         let verify = match mode {
             Run::Browse { verify } => verify,
@@ -801,8 +820,7 @@ fn load_plugins<'a>(
 /// Takes the lock of the spec `ardent-layout`, which the operating system releases when the process ends.
 pub(crate) fn lock(ardent_dir: &Path) -> Result<File, SyncError> {
     let (path, file) = open_project_lock(ardent_dir)?;
-    file.lock()
-        .map_err(|source| SyncError::Io { path, source })?;
+    crate::execution::lock(|| file.try_lock()).map_err(|source| SyncError::Io { path, source })?;
     Ok(file)
 }
 
@@ -818,24 +836,15 @@ fn open_project_lock(ardent_dir: &Path) -> Result<(PathBuf, File), SyncError> {
 
 fn edit_lock(ardent_dir: &Path, active: &dyn Fn() -> bool) -> Result<File, SyncError> {
     let (path, file) = open_project_lock(ardent_dir)?;
-    while active() {
-        match file.try_lock() {
-            Ok(()) => {
-                return settled_edit_lock(ardent_dir, file)
-                    .map_err(|source| SyncError::Io { path, source });
-            }
-            Err(std::fs::TryLockError::WouldBlock) => {
-                std::thread::sleep(std::time::Duration::from_millis(50))
-            }
-            Err(std::fs::TryLockError::Error(source)) => {
-                return Err(SyncError::Io { path, source });
-            }
+    if !crate::execution::lock_while(|| file.try_lock(), active).map_err(|source| {
+        SyncError::Io {
+            path: path.clone(),
+            source,
         }
+    })? {
+        return Err(SyncError::EditCancelled);
     }
-    Err(SyncError::Io {
-        path,
-        source: io::Error::new(io::ErrorKind::Interrupted, "The edit closed."),
-    })
+    settled_edit_lock(ardent_dir, file).map_err(|source| SyncError::Io { path, source })
 }
 
 /// Only sync may resume a pending workspace action. Ordinary edits must wait for its outcome.
@@ -921,6 +930,9 @@ fn sync_file(
         }
     };
     let yaml = Structure::new(stamp, outline).to_yaml()?;
+    if ardent_execution::cancelled() {
+        return Err(ardent_format::RuntimeError::Cancelled.into());
+    }
     layout::write_atomic(ardent_dir, &structure_path, yaml.as_bytes())?;
     Ok((outcome, blake3::hash(yaml.as_bytes())))
 }
@@ -1088,12 +1100,36 @@ mod tests {
         let mut text = fs::read(&cache)?;
         assert_eq!(digest, blake3::hash(&text));
         text.extend_from_slice(b"# a valid change to the cached YAML\n");
-        fs::write(cache, &text)?;
+        fs::write(&cache, &text)?;
         for check in [SourceCheck::Stamp, SourceCheck::Content] {
             let (outcome, digest) = scan(check)?;
             assert!(matches!(outcome, Outcome::Unchanged));
             assert_eq!(digest, blake3::hash(&text));
         }
+
+        fs::write(&path, "# Second\n")?;
+        let root = root.to_owned();
+        let job = ardent_execution::spawn(move || {
+            ardent_execution::wait(ardent_execution::cancellation()).expect("worker can suspend");
+            let error = sync_file(
+                File::open(&path).expect("source"),
+                &root,
+                "notes.probe",
+                &mut plugin,
+                &HashSet::new(),
+                SourceCheck::Content,
+                None,
+            )
+            .err()
+            .expect("cancelled scan");
+            matches!(
+                error.downcast_ref::<ardent_format::RuntimeError>(),
+                Some(ardent_format::RuntimeError::Cancelled)
+            )
+        })?;
+        job.cancel();
+        assert!(job.join()?);
+        assert_eq!(fs::read(cache)?, text);
         Ok(())
     }
 }

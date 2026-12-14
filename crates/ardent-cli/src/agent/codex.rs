@@ -4,8 +4,9 @@ mod transport;
 use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver};
+use std::process::Stdio;
+use tokio::process::{Child, Command};
+use tokio::sync::oneshot::{self, Receiver};
 use transport::Server;
 
 pub(super) trait Tools {
@@ -189,14 +190,14 @@ fn sign_in(server: &mut Server, tools: &mut impl Tools, project: &Path) -> io::R
     }
     let login_id = string(&login, "/loginId")?;
     let fallback = || format!("Open this address to sign in with ChatGPT: {url}");
-    let browser_failure = open_browser(url, project, server.cwd());
+    let mut browser_failure = open_browser(url, project, server.cwd());
     match &browser_failure {
         Ok(_) => tools.status("Complete Sign in with ChatGPT in your browser. Press q to cancel."),
         Err(_) => tools.status(&fallback()),
     }
     loop {
         if browser_failure
-            .as_ref()
+            .as_mut()
             .is_ok_and(|failure| failure.try_recv().is_ok())
         {
             tools.status(&fallback());
@@ -237,27 +238,31 @@ fn open_browser(url: &str, project: &Path, scratch: &Path) -> io::Result<Receive
     };
     #[cfg(not(any(windows, target_os = "macos")))]
     let mut command = Command::new(transport::external_program("xdg-open", &search, project)?);
-    let child = command
-        .arg(url)
-        .current_dir(scratch)
-        .env("PATH", search)
-        .env_remove("BROWSER")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let child = ardent_execution::wait(async {
+        command
+            .kill_on_drop(true)
+            .arg(url)
+            .current_dir(scratch)
+            .env("PATH", search)
+            .env_remove("BROWSER")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    })??;
     report_launch_failure(child)
 }
 
 fn report_launch_failure(mut child: Child) -> io::Result<Receiver<()>> {
-    let (failed, result) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("ardent-sign-in-browser".into())
-        .spawn(move || {
-            if !child.wait().is_ok_and(|status| status.success()) {
-                let _ = failed.send(());
+    let (mut failed, result) = oneshot::channel();
+    ardent_execution::background(async move {
+        tokio::select! {
+            status=child.wait()=> {
+                if !status.is_ok_and(|status|status.success()){let _=failed.send(());}
             }
-        })?;
+            _=failed.closed()=>{let _=child.kill().await;}
+        }
+    })?;
     Ok(result)
 }
 
@@ -418,10 +423,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn browser_launch_failure_reaches_the_sign_in_loop() -> std::io::Result<()> {
-        let child = std::process::Command::new("/usr/bin/false").spawn()?;
+        let child = ardent_execution::wait(async {
+            tokio::process::Command::new("/usr/bin/false").spawn()
+        })??;
         let result = super::report_launch_failure(child)?;
-        result
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .map_err(std::io::Error::other)
+        ardent_execution::wait(async {
+            tokio::time::timeout(std::time::Duration::from_secs(5), result).await
+        })?
+        .map_err(std::io::Error::other)?
+        .map_err(std::io::Error::other)
     }
 }

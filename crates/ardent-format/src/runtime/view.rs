@@ -30,6 +30,15 @@ pub(crate) struct ViewRuntime {
     active: Option<Instance>,
 }
 
+impl Clone for ViewRuntime {
+    fn clone(&self) -> Self {
+        Self {
+            compiled: self.compiled.clone(),
+            active: None,
+        }
+    }
+}
+
 struct Instance {
     store: Store<HostState>,
     stored: stored::Guest,

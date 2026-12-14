@@ -399,6 +399,19 @@ fn single_file_reports_missing_and_ambiguous_format_matches() -> io::Result<()> 
 }
 
 #[test]
+fn typing_a_question_while_opening_a_file_preserves_the_prompt() -> io::Result<()> {
+    let dir = common::temp_dir()?;
+    common::create_project(dir.path(), &["markdown"])?;
+    fs::write(dir.path().join("notes.md"), "# Notes\n")?;
+    let (master, slave) = pty::open_terminal(32)?;
+    let mut session = Session::open(dir.path(), &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.keys(b"\rGquestion")?;
+    session.wait_screen(&["Ask agent: notes.md", "question"], &[])?;
+    Ok(())
+}
+
+#[test]
 fn packaged_agent_conversation_keeps_follow_ups_and_target_changes() -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1131,6 +1144,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.wait_for("⚬ declared-type: u32")?;
     session.keys(b"e\x7f\x7f64\r")?;
     session.wait_screen(&["⚬ declared-type: u64"], &["Editing", "Saving…"])?;
+    session.wait_selected_property("⚬ declared-type: u64")?;
     session.keys(b"qkkp")?;
     session.wait_for("fn reset properties")?;
     session.select_lower_property_row("> ▸ base:", "▸ children:")?;
@@ -1957,6 +1971,42 @@ fn browser_can_quit_while_initial_sync_waits_for_the_project_lock() -> io::Resul
 }
 
 #[test]
+fn single_file_quits_after_navigation_while_waiting_for_user_plugins() -> io::Result<()> {
+    quit_during_plugin_update(&["browse", "notes.md"], "Loading", b"jq")
+}
+
+#[test]
+fn browser_can_quit_while_initial_sync_waits_for_user_plugins() -> io::Result<()> {
+    quit_during_plugin_update(&[], "Finding project files", b"q")
+}
+
+fn quit_during_plugin_update(args: &[&str], status: &str, keys: &[u8]) -> io::Result<()> {
+    let dir = common::temp_dir()?;
+    let home = common::temp_dir()?;
+    common::create_project(dir.path(), &["markdown"])?;
+    fs::write(dir.path().join("notes.md"), "# Heading\n")?;
+    let user = home.path().join("ardent");
+    fs::create_dir(&user)?;
+    fs::rename(dir.path().join(".ardent/plugins"), user.join("plugins"))?;
+    let lock = File::create(user.join("plugins.lock"))?;
+    lock.lock()?;
+    let (master, slave) = pty::open_terminal(24)?;
+    let mut command = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+    command.env("XDG_CONFIG_HOME", home.path()).args(args);
+    let mut session = Session::open_command(command, dir.path(), &slave, master)?;
+    session.wait_for(status)?;
+    session.keys(keys)?;
+    session.wait_restored()?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.child.try_wait()?.is_none() {
+        assert!(Instant::now() < deadline, "still waiting for plugins.lock");
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
 fn terminal_disconnect_exits_an_idle_browser() -> io::Result<()> {
     let project = common::temp_dir()?;
     common::create_project(project.path(), &[])?;
@@ -1975,6 +2025,45 @@ fn terminal_disconnect_exits_an_idle_browser() -> io::Result<()> {
         thread::sleep(Duration::from_millis(15));
     }
     assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn terminal_disconnect_on_output_restores_the_input_mode() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    common::create_project(project.path(), &[])?;
+    let (mut input, stdin) = pty::open_terminal(12)?;
+    let (output, stdout) = pty::open_terminal(12)?;
+    let original = termios::tcgetattr(&stdin)?.local_modes;
+    let mut terminal = Parser::default();
+    set_terminal_size(&mut terminal, &stdout)?;
+    let child = pty::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .current_dir(project.path())
+        .stdin(stdin.try_clone()?)
+        .stdout(stdout)
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    let mut session = Session {
+        child,
+        master: output,
+        terminal,
+    };
+    session.wait_for("No tracked source files")?;
+    assert_ne!(termios::tcgetattr(&stdin)?.local_modes, original);
+    drop(std::mem::replace(
+        &mut session.master,
+        File::open("/dev/null")?,
+    ));
+    input.write_all(b"q")?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while session.child.try_wait()?.is_none() {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other("browser survived output failure"));
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(!session.child.wait()?.success());
+    assert_eq!(termios::tcgetattr(&stdin)?.local_modes, original);
     Ok(())
 }
 
@@ -2013,6 +2102,8 @@ fn quit_during_refresh_restores_terminal_before_the_sync_lock_is_released() -> i
     // Allow the polling backend's one-second interval and the event batch deadline to elapse.
     thread::sleep(Duration::from_secs(2));
     session.keys(b"j\r")?;
+    session.wait_for("# Ready")?;
+    session.resize(&slave, 18, 85)?;
     session.wait_for("# Ready")?;
     session.keys(b"q")?;
     session.wait_restored()?;
@@ -2197,7 +2288,8 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     let mut session = Session::open_command(command, root, &slave, master)?;
     session.wait_for("caller.md")?;
     session.open_selected_file()?;
-    session.keys(b"jS")?;
+    // Navigation belongs to the source before S, and to settings afterwards.
+    session.keys(b"jSj")?;
     session.wait_screen(
         &[
             "Project Settings",
@@ -2210,7 +2302,7 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     )?;
     fs::write(root.join("next.md"), "# Switched file\n")?;
     session.wait_screen(&["Project Settings", "Explorer", "next.md"], &[])?;
-    session.keys(b"jljljp")?;
+    session.keys(b"ljljp")?;
     session.wait_screen(
         &[
             "properties",

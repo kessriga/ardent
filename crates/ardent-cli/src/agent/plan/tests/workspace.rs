@@ -947,3 +947,95 @@ fn retrying_sync_after_rename_preserves_the_published_source() -> io::Result<()>
     assert_eq!(provider.calls(), 1);
     Ok(())
 }
+
+#[test]
+fn final_rename_check_revalidates_permissions_and_callers_after_suspension() -> io::Result<()> {
+    for revoke in [true, false] {
+        let (dir, project, provider) = project()?;
+        let (ready, entered) = std::sync::mpsc::channel();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let resume = release.clone();
+        assert!(
+            provider
+                .verify
+                .set(Box::new(move || {
+                    ready.send(()).expect("announce verification");
+                    ardent_execution::wait(resume.notified()).expect("worker can suspend");
+                }))
+                .is_ok()
+        );
+        let plan: Plan = serde_json::from_value(json!({"steps":[rename()]}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(SOURCE))]);
+        let reviewed = plan.review(&project, &mut revisions, &|| true)?;
+        let write = ardent_execution::spawn(move || {
+            reviewed.execute(&project, revisions, &|| true, &|_, _| {})
+        })?;
+        entered
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .map_err(io::Error::other)?;
+        let lock = ardent_core::layout::open_lock(&dir.path().join(".ardent/cache/lock"))?;
+        assert!(matches!(
+            lock.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        let caller = dir.path().join("caller.txt");
+        if revoke {
+            fs::write(
+                dir.path().join(".ardent/config.yaml"),
+                "schema: 1\nformats: {rust: {}}\n",
+            )?;
+        } else {
+            fs::write(&caller, "external change")?;
+        }
+        release.notify_one();
+        assert!(write.join()?.is_err());
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+        assert_eq!(
+            fs::read_to_string(caller)?,
+            if revoke { CALLER } else { "external change" }
+        );
+        assert!(!dir.path().join(RECEIPT).exists());
+        assert_eq!(provider.calls(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn simultaneous_approvals_publish_only_one_reviewed_revision() -> io::Result<()> {
+    let (dir, project, _) = project()?;
+    let start = Arc::new(tokio::sync::Barrier::new(2));
+    let mut jobs = Vec::new();
+    for name in ["restart", "clear"] {
+        let mut step = rename();
+        step["arguments"] = json!([name]);
+        let plan: Plan = serde_json::from_value(json!({"steps":[step]}))?;
+        let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(SOURCE))]);
+        let reviewed = plan.review(&project, &mut revisions, &|| true)?;
+        let project = project.clone();
+        let start = start.clone();
+        jobs.push(ardent_execution::spawn(move || {
+            ardent_execution::wait(start.wait()).expect("worker can suspend");
+            reviewed
+                .execute(&project, revisions, &|| true, &|_, _| {})
+                .map(|_| name)
+        })?);
+    }
+    let mut published = Vec::new();
+    for job in jobs {
+        if let Ok(name) = job.join()? {
+            published.push(name);
+        }
+    }
+    assert_eq!(published.len(), 1);
+    assert_eq!(
+        fs::read_to_string(dir.path().join("caller.txt"))?,
+        CALLER.replacen("reset", published[0], 1)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("a.rs"))?,
+        std::str::from_utf8(SOURCE)
+            .expect("source")
+            .replace("reset", published[0])
+    );
+    Ok(())
+}

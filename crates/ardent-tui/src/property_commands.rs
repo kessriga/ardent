@@ -1,8 +1,12 @@
 //! Resolve commands on concrete property rows. The editor owns publication and refresh.
 use std::io;
 use std::pin::Pin;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::sync::{Weak, mpsc::Receiver};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Instant;
 
 use ardent_core::commands::{
@@ -145,7 +149,16 @@ impl Document {
     }
 }
 
+struct CommandWake(AtomicBool);
+impl Wake for CommandWake {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Release);
+        ardent_execution::wake();
+    }
+}
+
 pub(super) struct Running {
+    ready: Arc<CommandWake>,
     choices: Vec<Command>,
     selected: usize,
     ui: Interaction,
@@ -215,6 +228,7 @@ impl Browser {
             return;
         }
         self.property_command = Some(Running {
+            ready: Arc::new(CommandWake(AtomicBool::new(true))),
             choices,
             selected: 0,
             ui: Interaction::default(),
@@ -327,12 +341,12 @@ impl Browser {
         let Some(future) = &mut run.future else {
             return false;
         };
-        if run.ui.waiting() {
+        if run.ui.waiting() || !run.ready.0.swap(false, Ordering::AcqRel) {
             return false;
         }
         let Poll::Ready(result) = future
             .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
+            .poll(&mut Context::from_waker(&Waker::from(run.ready.clone())))
         else {
             return run.ui.waiting();
         };
@@ -353,5 +367,40 @@ impl Browser {
             self.closed_draft_message = Some(error.to_string());
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_invocation_does_not_wake_or_answer_the_next_prompt() {
+        let old = Interaction::default();
+        let current = Interaction::default();
+        let a = Arc::new(CommandWake(AtomicBool::new(false)));
+        let b = Arc::new(CommandWake(AtomicBool::new(false)));
+        let mut first = std::pin::pin!(old.prompt("first".into()));
+        let mut second = std::pin::pin!(current.prompt("second".into()));
+        fn poll(
+            ready: &Arc<CommandWake>,
+            question: Pin<&mut impl Future<Output = Result<String, CommandError>>>,
+        ) -> Poll<Result<String, CommandError>> {
+            question.poll(&mut Context::from_waker(&Waker::from(ready.clone())))
+        }
+        assert!(poll(&a, first.as_mut()).is_pending());
+        old.cancel();
+        assert!(a.0.load(Ordering::Acquire));
+        assert!(poll(&b, second.as_mut()).is_pending());
+        old.respond(Response::Input("late".into()));
+        assert!(matches!(
+            poll(&a, first.as_mut()),
+            Poll::Ready(Err(CommandError::Cancelled))
+        ));
+        assert!(!b.0.load(Ordering::Acquire));
+        assert!(current.waiting());
+        current.respond(Response::Input("answer".into()));
+        assert!(b.0.load(Ordering::Acquire));
+        assert!(matches!(poll(&b,second.as_mut()),Poll::Ready(Ok(text)) if text=="answer"));
     }
 }

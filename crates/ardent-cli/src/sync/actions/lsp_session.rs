@@ -1,13 +1,17 @@
 //! A project-owned LSP connection. Server requests never grant filesystem access.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use ardent_execution as execution;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread;
 use std::time::{Duration, Instant};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::mpsc::{self, Receiver};
 
 use serde_json::{Value, json};
 
@@ -200,8 +204,8 @@ pub(crate) fn uri_path(uri: &str) -> io::Result<PathBuf> {
 
 pub(crate) struct Session {
     retired: Arc<AtomicBool>,
-    child: Child,
-    input: Sender<(Value, Sender<io::Result<()>>)>,
+    child: Option<Child>,
+    input: ChildStdin,
     output: Receiver<io::Result<Value>>,
     next_id: u64,
     pub(crate) capabilities: Value,
@@ -210,7 +214,9 @@ pub(crate) struct Session {
 
 impl Session {
     pub(crate) fn is_running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 
     pub(super) fn start(
@@ -232,7 +238,7 @@ impl Session {
             ));
         }
         let uri = file_uri(root)?;
-        let mut session = Self::spawn(executable, retired)?;
+        let mut session = execution::wait(async { Self::spawn(executable, retired) })??;
         session.initialize(root, &uri, indexing, active)?;
         Ok(session)
     }
@@ -245,6 +251,7 @@ impl Session {
                     .parent()
                     .ok_or_else(|| invalid("Missing executable directory"))?,
             )
+            .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -257,48 +264,34 @@ impl Session {
             .stdout
             .take()
             .ok_or_else(|| invalid("Missing language server stdout"))?;
-        let (send, incoming) = mpsc::sync_channel(4);
-        let (outgoing, receive) = mpsc::channel::<(Value, Sender<io::Result<()>>)>();
-        let session = Self {
+        let (send, incoming) = mpsc::channel(4);
+        execution::background(async move {
+            let mut reader = BufReader::new(output);
+            loop {
+                let message = tokio::select! {
+                    _ = send.closed()=>return,
+                    msg=read_message(&mut reader)=>msg,
+                };
+                if message.as_ref().is_ok_and(|value| {
+                    value.get("id").is_none() && value["method"] != "experimental/serverStatus"
+                }) {
+                    continue;
+                }
+                let failed = message.is_err();
+                if send.send(message).await.is_err() || failed {
+                    return;
+                }
+            }
+        })?;
+        Ok(Self {
             retired,
-            child,
-            input: outgoing,
+            child: Some(child),
+            input,
             output: incoming,
             next_id: 0,
             capabilities: Value::Null,
             encoding: Encoding::Utf16,
-        };
-        thread::Builder::new()
-            .name("ardent-lsp-output".into())
-            .spawn(move || {
-                let mut reader = BufReader::new(output);
-                loop {
-                    let message = read_message(&mut reader);
-                    // Diagnostics and other notifications have no consumer in the command browser.
-                    if message.as_ref().is_ok_and(|value| {
-                        value.get("id").is_none() && value["method"] != "experimental/serverStatus"
-                    }) {
-                        continue;
-                    }
-                    let failed = message.is_err();
-                    if send.send(message).is_err() || failed {
-                        break;
-                    }
-                }
-            })?;
-        thread::Builder::new()
-            .name("ardent-lsp-input".into())
-            .spawn(move || {
-                let mut input = input;
-                for (message, ack) in receive {
-                    let sent = write_message(&mut input, &message);
-                    let failed = sent.is_err();
-                    if ack.send(sent).is_err() || failed {
-                        break;
-                    }
-                }
-            })?;
-        Ok(session)
+        })
     }
 
     fn initialize(
@@ -368,7 +361,11 @@ impl Session {
 
     fn receive(&mut self, active: &dyn Fn() -> bool, deadline: Instant) -> io::Result<Value> {
         wait(
-            &self.output,
+            async {
+                self.output.recv().await.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::BrokenPipe, "Language server disconnected")
+                })?
+            },
             &|| active() && !self.retired.load(Ordering::Acquire),
             deadline,
         )
@@ -381,21 +378,12 @@ impl Session {
         active: &dyn Fn() -> bool,
         deadline: Instant,
     ) -> io::Result<()> {
-        if !active() || self.retired.load(Ordering::Acquire) {
-            return Err(interrupted());
-        }
-        let (ack, result) = mpsc::channel();
-        self.input
-            .send((message, ack))
-            .map_err(|_| invalid("Language server input closed"))
-            .and_then(|()| {
-                wait(
-                    &result,
-                    &|| active() && !self.retired.load(Ordering::Acquire),
-                    deadline,
-                )
-            })
-            .inspect_err(|_| self.stop())
+        wait(
+            write_message(&mut self.input, &message),
+            &|| active() && !self.retired.load(Ordering::Acquire),
+            deadline,
+        )
+        .inspect_err(|_| self.stop())
     }
 
     pub(crate) fn notify(
@@ -477,8 +465,12 @@ impl Session {
     }
 
     fn stop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(mut child) = self.child.take() {
+            let _ = child.start_kill();
+            let _ = execution::background(async move {
+                let _ = child.wait().await;
+            });
+        }
     }
 }
 
@@ -500,41 +492,39 @@ fn invalid(message: impl std::fmt::Display) -> io::Error {
 }
 
 fn wait<T>(
-    messages: &Receiver<io::Result<T>>,
+    operation: impl Future<Output = io::Result<T>>,
     active: &dyn Fn() -> bool,
     deadline: Instant,
 ) -> io::Result<T> {
-    loop {
-        if !active() {
-            return Err(interrupted());
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Language server timed out",
-            ));
-        }
-        match messages.recv_timeout(remaining.min(Duration::from_millis(50))) {
-            Ok(result) => return result,
-            Err(RecvTimeoutError::Disconnected) => {
+    execution::wait(async {
+        tokio::pin!(operation);
+        loop {
+            if !active() || execution::cancelled() || execution::stopping() {
+                return Err(interrupted());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 return Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "Language server disconnected",
+                    io::ErrorKind::TimedOut,
+                    "Language server timed out",
                 ));
             }
-            Err(RecvTimeoutError::Timeout) => (),
+            tokio::select! {
+                _=execution::cancellation()=>return Err(interrupted()),
+                result=&mut operation=>return result,
+                _=tokio::time::sleep(remaining.min(Duration::from_millis(50)))=>(),
+            }
         }
-    }
+    })?
 }
 
-fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
+async fn read_message(reader: &mut (impl AsyncBufRead + Unpin)) -> io::Result<Value> {
     let mut headers = reader.take(8192);
     let mut line = String::new();
     let mut length: Option<usize> = None;
     loop {
         line.clear();
-        if headers.read_line(&mut line)? == 0 {
+        if headers.read_line(&mut line).await? == 0 {
             return Err(invalid(
                 "Language server closed its output or exceeded the header limit",
             ));
@@ -556,7 +546,7 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
         .filter(|n| *n <= MAX_MESSAGE)
         .ok_or_else(|| invalid("Missing or excessive language server Content-Length"))?;
     let mut bytes = vec![0; length];
-    reader.read_exact(&mut bytes)?;
+    reader.read_exact(&mut bytes).await?;
     let message: Value = serde_json::from_slice(&bytes)?;
     if message["jsonrpc"] != "2.0" {
         return Err(invalid("Expected a JSON-RPC 2.0 message"));
@@ -564,11 +554,13 @@ fn read_message(reader: &mut impl BufRead) -> io::Result<Value> {
     Ok(message)
 }
 
-fn write_message(writer: &mut impl Write, message: &Value) -> io::Result<()> {
+async fn write_message(writer: &mut (impl AsyncWrite + Unpin), message: &Value) -> io::Result<()> {
     let body = serde_json::to_vec(message)?;
-    write!(writer, "Content-Length: {}\r\n\r\n", body.len())?;
-    writer.write_all(&body)?;
-    writer.flush()
+    writer
+        .write_all(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes())
+        .await?;
+    writer.write_all(&body).await?;
+    writer.flush().await
 }
 
 #[cfg(test)]
@@ -607,13 +599,42 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn frame_round_trip_and_invalid_length() -> io::Result<()> {
+    #[tokio::test]
+    async fn frame_round_trip_and_invalid_length() -> io::Result<()> {
         let message = json!({"jsonrpc":"2.0","id":1,"result":"é"});
         let mut frame = Vec::new();
-        write_message(&mut frame, &message)?;
-        assert_eq!(read_message(&mut frame.as_slice())?, message);
-        assert!(read_message(&mut b"Content-Length: 80000000\r\n\r\n".as_slice()).is_err());
+        write_message(&mut frame, &message).await?;
+        assert_eq!(read_message(&mut frame.as_slice()).await?, message);
+        assert!(
+            read_message(&mut b"Content-Length: 80000000\r\n\r\n".as_slice())
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn truncated_and_fragmented_replies_cannot_change_request_boundaries() -> io::Result<()> {
+        let (mut writer, stream) = tokio::io::duplex(4);
+        let mut reader = BufReader::new(stream);
+        let message = json!({"jsonrpc":"2.0","id":9,"result":true});
+        let send = async {
+            write_message(&mut writer, &message).await?;
+            writer.write_all(b"Content-Length: 21\r\n\r\n{").await?;
+            writer.shutdown().await
+        };
+        let read = async {
+            assert_eq!(read_message(&mut reader).await?, message);
+            assert_eq!(
+                read_message(&mut reader)
+                    .await
+                    .expect_err("partial body")
+                    .kind(),
+                io::ErrorKind::UnexpectedEof
+            );
+            Ok::<_, io::Error>(())
+        };
+        tokio::try_join!(send, read)?;
         Ok(())
     }
 

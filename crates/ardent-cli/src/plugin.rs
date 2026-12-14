@@ -170,8 +170,7 @@ fn lock(root: &Path, scope: Scope) -> Result<File> {
     }
     let path = root.join(USER_LOCK);
     let lock = layout::open_lock(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    lock.lock()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::execution::lock(|| lock.try_lock()).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(lock)
 }
 

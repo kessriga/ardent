@@ -32,7 +32,7 @@ fn picker_footer_follows_the_preview() {
     let mut draft = draft("12");
     draft.picker = Some(PickerPreview::Editing);
     assert!(draft.edit_status(80).contains("Enter preview"));
-    draft.picker = Some(PickerPreview::Pending(mpsc::channel().1));
+    draft.picker = Some(PickerPreview::Pending(None));
     assert!(!draft.edit_status(80).contains("Enter"));
     draft.picker = Some(PickerPreview::Ready {
         digest: "digest".into(),

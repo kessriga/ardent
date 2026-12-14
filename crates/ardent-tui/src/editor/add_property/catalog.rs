@@ -3,7 +3,6 @@ use std::{
     collections::{BTreeMap, btree_map::Entry},
     io,
     sync::{Arc, mpsc},
-    thread,
 };
 
 use super::{DeclarationForm, member_name};
@@ -68,11 +67,9 @@ impl DeclarationForm {
         let choices = if let Some(load) = doc.property_catalog.clone() {
             let lifetime = Arc::downgrade(&draft.lifetime);
             let (send, receive) = mpsc::channel();
-            thread::Builder::new()
-                .name("property-catalog".into())
-                .spawn(move || {
-                    let _ = send.send(load(&|| lifetime.strong_count() > 0));
-                })?;
+            ardent_execution::spawn(move || {
+                let _ = send.send(load(&|| lifetime.strong_count() > 0));
+            })?;
             self.loading = Some(receive);
             ValueChoices::from_values(ValueType::Property, Vec::new(), "")
         } else {

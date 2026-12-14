@@ -417,8 +417,8 @@ impl Project {
         revision: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
-        let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let lock =
+            crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
         selection
             .commit(self, |selected| {
@@ -434,8 +434,8 @@ impl Project {
         value: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
-        let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let lock =
+            crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
         target
             .kind
@@ -466,8 +466,8 @@ impl Project {
         digest: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
-        let lock = crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)
-            .map_err(|error| io::Error::other(error.to_string()))?;
+        let lock =
+            crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
         selection
             .commit(self, |selected| {

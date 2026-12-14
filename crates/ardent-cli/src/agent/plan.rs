@@ -285,6 +285,7 @@ impl Plan {
                 let request = &review.request;
                 moves.extend_from_slice(&request.edit.moves);
                 review.stage(&mut selected, Arc::make_mut(&mut staged));
+                selected.finish_review()?;
                 let result = request.edit.result_path.clone();
                 rewritten.record(index, false, &path, BTreeSet::from([path.clone()]));
                 results.push(result.clone());
@@ -354,7 +355,7 @@ impl Plan {
                 hash,
                 deletion_id: edit.deleted.map(|d| d.id),
             });
-            drop(selected);
+            selected.finish_review()?;
             Arc::make_mut(&mut staged).insert(file, stage);
         }
         Ok(ReviewedPlan {
@@ -405,6 +406,7 @@ impl ReviewedStep {
         if let Some(review) = &self.workspace {
             review.verify_base(project, &selected, staged, active)?;
             review.stage(&mut selected, Arc::make_mut(staged));
+            selected.finish_review()?;
         } else {
             let (view, revision) = selected.tag_revision();
             if tags.get(view).is_some_and(|expected| expected != revision) {
@@ -419,7 +421,7 @@ impl ReviewedStep {
                 &edit.remapped,
                 edit.deleted.as_deref(),
             );
-            drop(selected);
+            selected.finish_review()?;
             Arc::make_mut(staged).insert(actions::source_file(path), stage);
         }
         Ok(())

@@ -1,12 +1,14 @@
+use ardent_execution as execution;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, BufRead, BufReader, Seek, Write};
+use std::io::{self, Seek};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::thread;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::mpsc;
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -31,17 +33,32 @@ pub(super) const DISABLED: &[&str] = &[
     "goals",
 ];
 
-struct Outgoing {
-    message: Value,
-    written: mpsc::Sender<io::Result<()>>,
-}
-
 pub(super) struct Server {
-    process: Child,
-    input: mpsc::Sender<Outgoing>,
-    output: Receiver<io::Result<Value>>,
+    process: Option<Child>,
+    input: ChildStdin,
+    output: mpsc::Receiver<io::Result<String>>,
     scratch: TempDir,
     next_id: u64,
+}
+
+// Keep draining notifications while a large tool result fills the other pipe.
+fn read_output(stdout: ChildStdout) -> io::Result<mpsc::Receiver<io::Result<String>>> {
+    let (sender, receiver) = mpsc::channel(16);
+    execution::background(async move {
+        let mut lines = BufReader::new(stdout).lines();
+        loop {
+            let line = tokio::select! {
+                _ = sender.closed() => return,
+                result = lines.next_line() => result.transpose(),
+            };
+            let Some(line) = line else { return };
+            let failed = line.is_err();
+            if sender.send(line).await.is_err() || failed {
+                return;
+            }
+        }
+    })?;
+    Ok(receiver)
 }
 
 impl Server {
@@ -71,19 +88,26 @@ impl Server {
                 io::Error::other("Codex app-server did not report managed requirements at startup")
             })?;
         super::check_managed_requirements(requirements)?;
-        let mut process = command()?
-            .args(["--listen", "stdio://"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("Cannot start Codex App Server: {error}"),
-                )
-            })?;
-        let mut stdin = process
+        let process = execution::wait(async {
+            command()?
+                .kill_on_drop(true)
+                .args(["--listen", "stdio://"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        })?
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Cannot start Codex App Server: {error}"),
+            )
+        })?;
+        Self::from_child(process, scratch)
+    }
+
+    fn from_child(mut process: Child, scratch: TempDir) -> io::Result<Self> {
+        let stdin = process
             .stdin
             .take()
             .ok_or_else(|| io::Error::other("Codex stdin unavailable"))?;
@@ -91,43 +115,10 @@ impl Server {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("Codex stdout unavailable"))?;
-        let (sender, output) = mpsc::sync_channel(16);
-        let reader = thread::Builder::new()
-            .name("ardent-codex-output".into())
-            .spawn(move || {
-                for line in BufReader::new(stdout).lines() {
-                    let message =
-                        line.and_then(|s| serde_json::from_str(&s).map_err(io::Error::other));
-                    if sender.send(message).is_err() {
-                        break;
-                    }
-                }
-            });
-        let (input, outgoing) = mpsc::channel::<Outgoing>();
-        let workers = reader.and_then(|_| {
-            thread::Builder::new()
-                .name("ardent-codex-input".into())
-                .spawn(move || {
-                    for request in outgoing {
-                        let sent = serde_json::to_writer(&mut stdin, &request.message)
-                            .map_err(io::Error::from)
-                            .and_then(|()| stdin.write_all(b"\n"))
-                            .and_then(|()| stdin.flush());
-                        if request.written.send(sent).is_err() {
-                            break;
-                        }
-                    }
-                })
-        });
-        if let Err(error) = workers {
-            let _ = process.kill();
-            let _ = process.wait();
-            return Err(error);
-        }
         Ok(Self {
-            process,
-            input,
-            output,
+            process: Some(process),
+            input: stdin,
+            output: read_output(stdout)?,
             scratch,
             next_id: 0,
         })
@@ -137,19 +128,25 @@ impl Server {
         self.scratch.path()
     }
 
-    pub(super) fn send(&self, message: Value, tools: &impl Tools) -> io::Result<()> {
-        let (written, result) = mpsc::channel();
-        self.input
-            .send(Outgoing { message, written })
-            .map_err(|_| io::Error::other("Codex input closed"))?;
-        loop {
-            if let Some(()) = poll(&result, tools)? {
-                return Ok(());
+    pub(super) fn send(&mut self, message: Value, tools: &impl Tools) -> io::Result<()> {
+        let mut bytes = serde_json::to_vec(&message)?;
+        bytes.push(b'\n');
+        execution::wait(async {
+            let write = tokio::time::timeout(Duration::from_secs(30), self.input.write_all(&bytes));
+            tokio::pin!(write);
+            loop {
+                check(tools)?;
+                tokio::select! {
+                    result = &mut write => return result.map_err(|_| {
+                        io::Error::new(io::ErrorKind::TimedOut, "Codex stopped reading its input")
+                    })?,
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => (),
+                }
             }
-        }
+        })?
     }
 
-    pub(super) fn receive(&self, tools: &impl Tools) -> io::Result<Value> {
+    pub(super) fn receive(&mut self, tools: &impl Tools) -> io::Result<Value> {
         loop {
             if let Some(message) = self.poll(tools)? {
                 return Ok(message);
@@ -157,8 +154,19 @@ impl Server {
         }
     }
 
-    pub(super) fn poll(&self, tools: &impl Tools) -> io::Result<Option<Value>> {
-        poll(&self.output, tools)
+    pub(super) fn poll(&mut self, tools: &impl Tools) -> io::Result<Option<Value>> {
+        check(tools)?;
+        let result = execution::wait(async {
+            tokio::time::timeout(Duration::from_millis(100), self.output.recv()).await
+        })?;
+        check(tools)?;
+        match result {
+            Err(_) => Ok(None),
+            Ok(Some(line)) => serde_json::from_str(&line?)
+                .map(Some)
+                .map_err(io::Error::other),
+            Ok(None) => Err(io::Error::other("Codex App Server closed the session")),
+        }
     }
 
     pub(super) fn request(
@@ -192,53 +200,55 @@ impl Server {
     }
 }
 
-fn poll<T>(receiver: &Receiver<io::Result<T>>, tools: &impl Tools) -> io::Result<Option<T>> {
-    if tools.cancelled() {
+fn check(tools: &impl Tools) -> io::Result<()> {
+    if tools.cancelled() || execution::cancelled() {
         return Err(io::Error::new(
             io::ErrorKind::Interrupted,
             "Agent request cancelled",
         ));
     }
-    match receiver.recv_timeout(Duration::from_millis(100)) {
-        Ok(message) => message.map(Some),
-        Err(RecvTimeoutError::Disconnected) => {
-            Err(io::Error::other("Codex App Server closed the session"))
-        }
-        Err(RecvTimeoutError::Timeout) => Ok(None),
-    }
+    Ok(())
 }
 
 fn startup_config(mut command: Command, cancelled: impl Fn() -> bool) -> io::Result<Value> {
     let mut output = tempfile::tempfile()?;
-    let mut child = command
-        .arg("--print-startup-config")
-        .stdin(Stdio::null())
-        .stdout(output.try_clone()?)
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut child = execution::wait(async {
+        command
+            .kill_on_drop(true)
+            .arg("--print-startup-config")
+            .stdin(Stdio::null())
+            .stdout(output.try_clone()?)
+            .stderr(Stdio::null())
+            .spawn()
+    })??;
     let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => {
-                return Err(io::Error::other(
-                    "Codex app-server could not verify Ardent’s isolated settings with --print-startup-config",
+    let result = execution::wait(async {
+        loop {
+            if cancelled() || execution::cancelled() {
+                break Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "Planning cancelled",
                 ));
             }
-            Ok(None) if !cancelled() && Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(50))
+            if Instant::now() >= deadline {
+                break Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Codex startup check timed out",
+                ));
             }
-            result => {
-                let _ = child.kill();
-                let _ = child.wait();
-                result?;
-                return Err(if cancelled() {
-                    io::Error::new(io::ErrorKind::Interrupted, "Planning cancelled")
-                } else {
-                    io::Error::new(io::ErrorKind::TimedOut, "Codex startup check timed out")
-                });
+            tokio::select! {
+                status=child.wait()=>break status,
+                _=tokio::time::sleep(Duration::from_millis(50))=>(),
             }
         }
+    })?;
+    let status = result.inspect_err(|_| {
+        let _ = execution::wait(child.kill());
+    })?;
+    if !status.success() {
+        return Err(io::Error::other(
+            "Codex app-server could not verify Ardent’s isolated settings with --print-startup-config",
+        ));
     }
     output.rewind()?;
     serde_json::from_reader(output).map_err(io::Error::other)
@@ -246,8 +256,10 @@ fn startup_config(mut command: Command, cancelled: impl Fn() -> bool) -> io::Res
 
 impl Drop for Server {
     fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
+        if let Some(mut child) = self.process.take() {
+            let _ = child.start_kill();
+            let _ = execution::wait(child.wait());
+        }
     }
 }
 
@@ -349,6 +361,90 @@ fn server_command(
 #[cfg(all(test, unix))]
 mod startup_tests {
     use super::*;
+    struct Stalled(std::cell::Cell<u8>);
+    impl Tools for Stalled {
+        fn call(&mut self, _: &str, _: Value) -> io::Result<Value> {
+            Err(io::Error::other("unexpected tool"))
+        }
+        fn status(&mut self, _: &str) {}
+        fn cancelled(&self) -> bool {
+            let checks = self.0.get();
+            self.0.set(checks + 1);
+            checks > 0
+        }
+    }
+
+    #[test]
+    fn drains_a_notification_while_sending_a_large_tool_result() -> io::Result<()> {
+        struct Deadline(Instant);
+        impl Tools for Deadline {
+            fn call(&mut self, _: &str, _: Value) -> io::Result<Value> {
+                Err(io::Error::other("unexpected tool"))
+            }
+            fn status(&mut self, _: &str) {}
+            fn cancelled(&self) -> bool {
+                Instant::now() >= self.0
+            }
+        }
+        let child = execution::wait(async {
+            Command::new("python3")
+                .args([
+                    "-c",
+                    r#"
+import json, sys
+print(json.dumps({"notice": "n" * 300000}), flush=True)
+print(json.dumps({"length": len(json.loads(sys.stdin.readline())["text"])}), flush=True)
+"#,
+                ])
+                .kill_on_drop(true)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+        })??;
+        let mut server = Server::from_child(child, tempfile::tempdir()?)?;
+        let tools = Deadline(Instant::now() + Duration::from_secs(5));
+        server.send(json!({"text":"x".repeat(300000)}), &tools)?;
+        assert_eq!(
+            server.receive(&tools)?["notice"].as_str().map(str::len),
+            Some(300000)
+        );
+        assert_eq!(server.receive(&tools)?["length"], 300000);
+        Ok(())
+    }
+
+    #[test]
+    fn cancellation_closes_stalled_agent_pipes_and_reaps_the_process() -> io::Result<()> {
+        use rustix::process::{self, Pid};
+        for write in [false, true] {
+            let child = execution::wait(async {
+                Command::new("sh")
+                    .args(["-c", "printf '{'; exec sleep 30"])
+                    .kill_on_drop(true)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .spawn()
+            })??;
+            let pid = Pid::from_raw(child.id().expect("started") as i32).expect("positive pid");
+            let mut server = Server::from_child(child, tempfile::tempdir()?)?;
+            let tools = Stalled(std::cell::Cell::new(0));
+            let result = if write {
+                server.send(json!({"text":"x".repeat(4<<20)}), &tools)
+            } else {
+                server.receive(&tools).map(drop)
+            };
+            assert_eq!(
+                result.expect_err("cancelled").kind(),
+                io::ErrorKind::Interrupted
+            );
+            drop(server);
+            assert_eq!(
+                process::test_kill_process(pid),
+                Err(rustix::io::Errno::SRCH)
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn cancels_an_unresponsive_startup_probe() {
         let mut command = Command::new("sh");

@@ -11,34 +11,28 @@ use crate::create::arguments::Arguments;
 use crate::keymap::{Action, Context};
 use crate::{Browser, Document, OpenFile, render};
 
+fn missing_target() -> io::Error {
+    io::Error::other("The target is no longer available. Select a node and submit a new request.")
+}
+
+fn loaded_revision(doc: Document, path: &str) -> io::Result<String> {
+    super::document_revision(&doc, path).ok_or_else(missing_target)?;
+    Ok(doc.action_revision)
+}
+
 impl Dialog {
     fn submission_revision(
         &self,
         opened: Option<&OpenFile>,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) -> io::Result<String> {
-        let missing = || {
-            io::Error::other(
-                "The target is no longer available. Select a node and submit a new request.",
-            )
-        };
         if opened.is_some_and(|file| file.path == self.request.file) {
             return self
                 .target_revision(opened)
                 .map(str::to_owned)
-                .ok_or_else(missing);
+                .ok_or_else(missing_target);
         }
-        let doc = load(&self.request.file)?;
-        if doc
-            .outline
-            .nodes
-            .iter()
-            .any(|node| node.path == self.request.node_path)
-        {
-            Ok(doc.action_revision)
-        } else {
-            Err(missing())
-        }
+        loaded_revision(load(&self.request.file)?, &self.request.node_path)
     }
 
     pub(super) fn plan(
@@ -46,16 +40,25 @@ impl Dialog {
         agent: Arc<dyn HostedAgent>,
         opened: Option<&OpenFile>,
         history: &mut Vec<ConversationTurn>,
+        loader: Option<Arc<crate::terminal::Loader>>,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) {
         let answer = &self.input.values[0];
+        let background = loader.filter(|_| {
+            matches!(self.stage, Stage::Prompt)
+                && opened.is_none_or(|file| file.path != self.request.file)
+        });
         match &mut self.stage {
             Stage::Prompt => {
-                let revision = match self.submission_revision(opened, load) {
-                    Ok(revision) => revision,
-                    Err(error) => {
-                        self.stage = Stage::Failed(error.to_string());
-                        return;
+                let revision = if background.is_some() {
+                    self.request.revision.clone()
+                } else {
+                    match self.submission_revision(opened, load) {
+                        Ok(revision) => revision,
+                        Err(error) => {
+                            self.stage = Stage::Failed(error.to_string());
+                            return;
+                        }
                     }
                 };
                 self.request.clarifications.clear();
@@ -64,9 +67,11 @@ impl Dialog {
                 self.request.prompt.clone_from(answer);
             }
             Stage::Clarify {
+                revision,
                 question,
                 observed_revisions,
             } => {
+                self.request.revision = std::mem::take(revision);
                 self.request.observed_revisions = std::mem::take(observed_revisions);
                 self.request
                     .clarifications
@@ -83,6 +88,10 @@ impl Dialog {
         });
         self.input.caret = 0;
         self.work(false, "Asking agent…", move |feedback| {
+            if let Some(load) = background {
+                request.revision = loaded_revision(load(&request.file)?, &request.node_path)?;
+            }
+            let revision = request.revision.clone();
             match agent.plan(request, feedback)? {
                 AgentReply::Answer(answer) => Ok(Stage::Answer(answer)),
                 AgentReply::Plan(plan) => Ok(Stage::Review(plan)),
@@ -90,6 +99,7 @@ impl Dialog {
                     question,
                     observed_revisions,
                 } => Ok(Stage::Clarify {
+                    revision,
                     question,
                     observed_revisions,
                 }),
@@ -176,6 +186,7 @@ impl Browser {
             agent.clone(),
             self.opened.as_ref(),
             &mut self.conversation,
+            self.loader.clone(),
             load,
         );
         if let Some(previous) = self.dialog.replace(next)
@@ -189,7 +200,7 @@ impl Browser {
         if self.agent_draft_input().is_some()
             && let Some(dialog) = self.pending_agent()
         {
-            let status = if dialog.unread {
+            let status = if dialog.unread.is_some() {
                 "Agent request ready"
             } else {
                 "Pending request"
