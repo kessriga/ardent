@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak, mpsc};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditTarget, SaveResult};
 use crossterm::cursor::{Hide, SetCursorStyle, Show};
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::terminal::{self, Clear, ClearType, EnterAlternateScreen, LeaveAlternateScreen};
@@ -41,10 +41,7 @@ pub(super) fn run(
     mut browser: Browser,
     load: impl Fn(&str) -> io::Result<Document>,
     mut refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
-    + Send
-    + Sync
-    + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
 ) -> io::Result<()> {
     require_terminal()?;
     crate::writes::run(move || {
@@ -388,7 +385,7 @@ fn submit(
     target: &EditTarget,
     draft: &str,
     lifetime: Weak<()>,
-) -> io::Result<mpsc::Receiver<io::Result<Option<String>>>> {
+) -> io::Result<mpsc::Receiver<SaveResult>> {
     let (tx, rx) = mpsc::channel();
     let save = Arc::clone(save);
     let target = target.clone();
@@ -881,7 +878,7 @@ mod tests {
                 Arc::new(|name| Ok(scanned_document("markdown", name, String::new(), &[]))),
             )
         };
-        let save: Arc<Save> = Arc::new(|_, _, _| Err(io::Error::other("unexpected save")));
+        let save: Arc<Save> = Arc::new(|_, _, _| Err(io::Error::other("unexpected save").into()));
         let mut browser = Browser::new(files(None));
         browser.enter(&load);
         for key in [KeyCode::Char('j'), KeyCode::BackTab, KeyCode::BackTab] {
@@ -906,7 +903,7 @@ mod tests {
         browser.enter(&load);
         browser.open_settings = Some(Arc::new(|_| Ok(SettingsFile::Missing("settings".into()))));
         let docs = RefCell::new(Documents::default());
-        let save: Arc<Save> = Arc::new(|_, _, _| Err(io::Error::other("unexpected save")));
+        let save: Arc<Save> = Arc::new(|_, _, _| Err(io::Error::other("unexpected save").into()));
         let keys = "SjeX".chars().map(KeyCode::Char).chain([KeyCode::Enter]);
         for key in keys {
             assert!(
@@ -974,7 +971,7 @@ mod tests {
             )
         };
         assert!(browser.poll_save(&load));
-        let save: Arc<Save> = Arc::new(|_, _, _| Err(io::Error::other("unexpected save")));
+        let save: Arc<Save> = Arc::new(|_, _, _| Err(io::Error::other("unexpected save").into()));
         let close = KeyEvent::from(Char('q'));
         assert!(dispatch(&mut browser, close, &Paging::default(), &docs, &load, &save).is_none());
         let start = Instant::now();

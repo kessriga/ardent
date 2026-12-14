@@ -15,7 +15,7 @@ use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::project_tags::TagHost;
-use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
+use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property, SaveResult};
 use ardent_core::source::BodyText;
 use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
 use ardent_core::theme::Theme;
@@ -876,7 +876,11 @@ pub fn run_configured(
         configured(list, theme, preferences),
         load,
         refresh,
-        move |target, text, active| save(target, text, active).map(|()| None),
+        move |target, text, active| {
+            save(target, text, active)
+                .map(|()| None)
+                .map_err(Into::into)
+        },
     )
 }
 
@@ -897,7 +901,9 @@ pub fn run_with_actions(
 ) -> io::Result<()> {
     let browser = action_browser(list.into(), theme, preferences, actions);
     terminal::run(browser, load, refresh, move |target, text, active| {
-        save(target, text, active).map(|()| None)
+        save(target, text, active)
+            .map(|()| None)
+            .map_err(Into::into)
     })
 }
 
@@ -913,10 +919,7 @@ pub fn run_with_agent(
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document> + Send + Sync + 'static,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
-    + Send
-    + Sync
-    + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
     services: (
         impl SourceActions + Send + 'static,
         impl HostedAgent + 'static,
@@ -1091,7 +1094,7 @@ mod tests {
     ) -> bool {
         let handled = browser.edit_key(key, |target, draft, _| {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(save(target, draft).map(|()| None))
+            tx.send(save(target, draft).map(|()| None).map_err(Into::into))
                 .expect("receiver is still open");
             Ok(rx)
         });
@@ -1103,7 +1106,7 @@ mod tests {
     fn closing_a_draft_retains_the_save_result_until_after_terminal_cleanup() {
         use crate::render::Paging;
         use KeyCode::{Char, Down, Enter, Tab};
-        use ardent_core::properties::NodeSourceSyncFailure;
+        use ardent_core::properties::SaveError;
 
         let result = crate::writes::run(|| {
             let load = |_: &str| editing_document("original");
@@ -1118,10 +1121,10 @@ mod tests {
             });
             drop(browser);
             sender
-                .send(Err(io::Error::other(NodeSourceSyncFailure {
+                .send(Err(SaveError::Sync {
                     node_path: "notes.md#saved".into(),
                     error: "disk full".into(),
-                })))
+                }))
                 .expect("session still owns the result");
             Ok(())
         });

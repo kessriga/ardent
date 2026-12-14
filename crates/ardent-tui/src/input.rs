@@ -4,7 +4,7 @@ use std::io;
 use std::sync::{Weak, mpsc::Receiver};
 
 use ardent_core::actions::MoveDirection;
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditTarget, SaveResult};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::editor::PropertyList;
@@ -35,11 +35,7 @@ impl Browser {
         event: KeyEvent,
         frame: &Paging,
         load: &impl Fn(&str) -> io::Result<Document>,
-        submit: impl FnOnce(
-            &EditTarget,
-            &str,
-            Weak<()>,
-        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
+        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
     ) -> bool {
         let key = keymap::normalize_event(event);
         let context = self.context();

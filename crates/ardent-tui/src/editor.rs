@@ -24,8 +24,8 @@ use std::sync::{Arc, Weak};
 use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
 use ardent_core::properties::{
-    ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, NodeSourceSyncFailure,
-    Property, SourceSyncFailure,
+    ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, Property, SaveError,
+    SaveResult,
 };
 use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode;
@@ -172,7 +172,7 @@ fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> Valu
 }
 
 #[derive(Default)]
-struct PendingSave(Option<Receiver<io::Result<Option<String>>>>);
+struct PendingSave(Option<Receiver<SaveResult>>);
 
 impl Drop for PendingSave {
     fn drop(&mut self) {
@@ -183,8 +183,12 @@ impl Drop for PendingSave {
                     .map_err(|_| io::Error::other("The save worker stopped."))?
                 {
                     Ok(_) => Ok(()),
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(()),
-                    Err(error) => Err(error),
+                    Err(SaveError::Rejected(error))
+                        if error.kind() == io::ErrorKind::Interrupted =>
+                    {
+                        Ok(())
+                    }
+                    Err(error) => Err(crate::writes::diagnostic(error)),
                 }
             });
         }
@@ -398,6 +402,13 @@ impl Draft {
             EditKind::ChangeInheritance { .. } => " Confirm inheritance change ",
             _ => " Confirm replacement ",
         }
+    }
+
+    fn retry_refresh(&mut self, node_path: String, operation: &str, error: &str) -> String {
+        self.target.node = node_path;
+        self.target.kind = EditKind::RefreshSource;
+        self.picker = None;
+        format!("Source saved. Press Enter to retry {operation}. {error}")
     }
 
     pub(super) fn replacement_review(&self) -> Option<&str> {
@@ -1479,11 +1490,7 @@ impl Browser {
         &mut self,
         target: &EditTarget,
         candidate: String,
-        submit: impl FnOnce(
-            &EditTarget,
-            &str,
-            Weak<()>,
-        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
+        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
     ) -> io::Result<()> {
         let cursor = self
             .opened
@@ -1522,27 +1529,27 @@ impl Browser {
         };
         let result = match pending.try_recv() {
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err(io::Error::other("The save worker stopped.")),
+            Err(TryRecvError::Disconnected) => {
+                Err(io::Error::other("The save worker stopped.").into())
+            }
             Ok(result) => result,
         };
         draft.pending.0 = None;
         if let Err(error) = result {
-            if matches!(draft.target.kind, EditKind::Command { .. }) {
-                cursor.draft = None;
-                cursor.error = Some(error.to_string());
-                cursor.error_scroll = 0;
-                return true;
-            }
-            if let Some(saved) = error
-                .get_ref()
-                .and_then(|e| e.downcast_ref::<NodeSourceSyncFailure>())
-            {
-                draft.target.node.clone_from(&saved.node_path);
-                draft.target.kind = EditKind::RefreshSource;
-            } else if error.get_ref().is_some_and(|e| e.is::<SourceSyncFailure>()) {
-                draft.target.kind = EditKind::RefreshSource;
-            }
-            cursor.error = Some(error.to_string());
+            cursor.error = Some(match error {
+                SaveError::Rejected(error) => {
+                    if matches!(draft.target.kind, EditKind::Command { .. }) {
+                        cursor.draft = None;
+                    }
+                    error.to_string()
+                }
+                SaveError::Sync { node_path, error } => {
+                    draft.retry_refresh(node_path, "sync", &error)
+                }
+                SaveError::Reload { node_path, error } => {
+                    draft.retry_refresh(node_path, "reload", &error)
+                }
+            });
             cursor.error_scroll = 0;
         } else {
             if matches!(draft.target.kind, EditKind::RenameProperty { .. })
@@ -1579,11 +1586,7 @@ impl Browser {
     pub(super) fn edit_key(
         &mut self,
         key: KeyCode,
-        submit: impl FnOnce(
-            &EditTarget,
-            &str,
-            Weak<()>,
-        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
+        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
     ) -> bool {
         if (self.focus != Focus::Outline && self.property_cursor().is_none())
             || key == KeyCode::BackTab

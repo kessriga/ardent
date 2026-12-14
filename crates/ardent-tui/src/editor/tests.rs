@@ -183,7 +183,7 @@ fn both_presets_share_row_selection_validation_save_and_cancel() {
                         value.clone_into(&mut stored.borrow_mut());
                         Ok(())
                     } else {
-                        Err(io::Error::other("missing marker"))
+                        Err(io::Error::other("missing marker").into())
                     };
                     send.send(result.map(|()| None)).expect("live receiver");
                     Ok(receive)
@@ -404,7 +404,7 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
 
 #[test]
 fn retry_after_a_committed_source_edit_only_syncs() {
-    use ardent_core::properties::{EditKind, SourceSyncFailure};
+    use ardent_core::properties::{EditKind, SaveError};
     let load = |_: &str| {
         let mut document = editing_document("old")?;
         for edit in document.edits.values_mut() {
@@ -425,8 +425,12 @@ fn retry_after_a_committed_source_edit_only_syncs() {
         browser.handle_key(key.into(), &Paging::default(), &load, |target, _, _| {
             let (send, receive) = mpsc::channel();
             let result = if matches!(target.kind, EditKind::Source { .. }) {
-                Err(io::Error::other(SourceSyncFailure("busy".into())))
+                Err(SaveError::Sync {
+                    node_path: "notes.md#renamed".into(),
+                    error: "busy".into(),
+                })
             } else {
+                assert_eq!(target.node, "notes.md#renamed");
                 Ok(())
             };
             attempts.borrow_mut().push(target.kind.clone());

@@ -9,7 +9,7 @@ use ardent_core::actions::{
     SourceActions,
 };
 use ardent_core::commands::{Command, CommandError, NodeCommand, NodeCommands, Target};
-use ardent_core::properties::NodeSourceSyncFailure;
+use ardent_core::properties::SaveError;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
@@ -306,7 +306,7 @@ impl Drop for Pending {
                 if let Response::Created(created, _) = handle.join()??
                     && let Some(error) = created.refresh_error
                 {
-                    return Err(io::Error::other(NodeSourceSyncFailure {
+                    return Err(crate::writes::diagnostic(SaveError::Sync {
                         node_path: created.node_path,
                         error,
                     }));

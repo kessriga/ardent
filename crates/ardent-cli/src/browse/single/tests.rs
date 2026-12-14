@@ -30,7 +30,7 @@ fn name_edit(document: &Document, name: &str) -> EditTarget {
 }
 
 #[test]
-fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<()> {
+fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> Result<(), SaveError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("one#file.rs");
     let original = "fn first() {}\nfn second() {}\n";
@@ -58,6 +58,7 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<(
             Err(io::Error::other("invalid for this scope"))
         })
         .expect_err("calling view rejects these bytes");
+    assert!(matches!(rejected, SaveError::Rejected(_)));
     assert_eq!(rejected.to_string(), "invalid for this scope");
     assert_eq!(fs::read_to_string(&path)?, original);
     let saved = session
@@ -116,7 +117,7 @@ fn markdown_list_counts_follow_standalone_file_refresh() -> io::Result<()> {
 }
 
 #[test]
-fn standalone_content_edits_preserve_rust_and_yaml_source() -> io::Result<()> {
+fn standalone_content_edits_preserve_rust_and_yaml_source() -> Result<(), SaveError> {
     let dir = tempfile::tempdir()?;
     for (file, format, source, node, value, expected) in [
         (

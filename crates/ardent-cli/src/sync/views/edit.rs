@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::SourceActions;
-use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure, SourceSyncFailure};
+use ardent_core::properties::{EditKind, EditTarget, SaveError, SaveResult};
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions, ValueType};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
@@ -23,7 +23,9 @@ pub(crate) fn save_edit(
     value: &str,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    save_edit_with_result(project, target, value, active, |_| {}).map(|_| ())
+    save_edit_with_result(project, target, value, active, |_| {})
+        .map(|_| ())
+        .map_err(io::Error::other)
 }
 
 pub(crate) fn save_edit_with_result(
@@ -32,14 +34,14 @@ pub(crate) fn save_edit_with_result(
     value: &str,
     active: &dyn Fn() -> bool,
     saved_definitions: impl FnOnce(TagDefinitions),
-) -> io::Result<Option<String>> {
+) -> SaveResult {
     if matches!(target.kind, EditKind::Command { .. })
         && !matches!(
             target.kind.writer(),
             EditKind::Tag { .. } | EditKind::UnsetTag { .. } | EditKind::Stored
         )
     {
-        return Err(stale());
+        return Err(stale().into());
     }
     if target.kind.unset_declaration().is_some()
         && !matches!(
@@ -56,7 +58,7 @@ pub(crate) fn save_edit_with_result(
                 | EditKind::ChildDefault { .. }
         )
     {
-        return Err(stale());
+        return Err(stale().into());
     }
     match target.kind.writer() {
         EditKind::ActionEnabled { revision } => {
@@ -72,13 +74,10 @@ pub(crate) fn save_edit_with_result(
                 project.set_source_field(target, revision, value, active)?
             };
             return match changed.refresh_error {
-                Some(error) if changed.node_path != target.node => {
-                    Err(io::Error::other(NodeSourceSyncFailure {
-                        node_path: changed.node_path,
-                        error,
-                    }))
-                }
-                Some(error) => Err(io::Error::other(SourceSyncFailure(error))),
+                Some(error) => Err(SaveError::Sync {
+                    node_path: changed.node_path,
+                    error,
+                }),
                 None => Ok((changed.node_path != target.node).then_some(changed.node_path)),
             };
         }
@@ -87,11 +86,14 @@ pub(crate) fn save_edit_with_result(
                 .clone()
                 .refresh(&target.node)
                 .map(|()| Some(target.node.clone()))
-                .map_err(|error| io::Error::other(SourceSyncFailure(error.to_string())));
+                .map_err(|error| SaveError::Sync {
+                    node_path: target.node.clone(),
+                    error: error.to_string(),
+                });
         }
         _ => {}
     }
-    sync::run_at(
+    let report = sync::run_at(
         project,
         Run::Edit(sync::Edit {
             target,
@@ -99,11 +101,9 @@ pub(crate) fn save_edit_with_result(
             active,
         }),
     )
-    .map(|report| {
-        saved_definitions(report.tag_definitions);
-        None
-    })
-    .map_err(io::Error::from)
+    .map_err(io::Error::from)?;
+    saved_definitions(report.tag_definitions);
+    Ok(None)
 }
 
 mod local_declaration;

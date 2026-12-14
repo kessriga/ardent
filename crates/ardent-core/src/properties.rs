@@ -1,7 +1,7 @@
 //! Properties supplied for the current revision of an outline.
 
 use std::collections::BTreeMap;
-use std::{error::Error, fmt};
+use std::io;
 
 use crate::actions::ArgumentEditor;
 use crate::commands::CommandId;
@@ -253,31 +253,19 @@ impl EditKind {
     }
 }
 
-#[derive(Debug)]
-pub struct SourceSyncFailure(pub String);
+/// A successful edit can select a new node path.
+pub type SaveResult = Result<Option<String>, SaveError>;
 
-impl fmt::Display for SourceSyncFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Source saved. Press Enter to retry sync. {}", self.0)
-    }
+/// Only a rejected edit may be submitted again. After publication retry the refresh alone.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error(transparent)]
+    Rejected(#[from] io::Error),
+    #[error("Saved {node_path}. Sync failed. {error}")]
+    Sync { node_path: String, error: String },
+    #[error("Saved {node_path}. Reload failed. {error}")]
+    Reload { node_path: String, error: String },
 }
-
-impl Error for SourceSyncFailure {}
-
-/// A node edit reached disk at this path, but the subsequent sync failed.
-#[derive(Debug)]
-pub struct NodeSourceSyncFailure {
-    pub node_path: String,
-    pub error: String,
-}
-
-impl fmt::Display for NodeSourceSyncFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Source saved. Press Enter to retry sync. {}", self.error)
-    }
-}
-
-impl Error for NodeSourceSyncFailure {}
 
 /// Identifies a writable field and the value the reader saw before starting an edit.
 #[derive(Clone, Debug, PartialEq)]
