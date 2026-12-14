@@ -9,6 +9,8 @@ name = "ardent"
 path = "src/main.rs"
 
 [dependencies]
+ardent-execution.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
 tempfile.workspace = true
 base64 = "0.22.1"
 blake3 = "1.8.7"

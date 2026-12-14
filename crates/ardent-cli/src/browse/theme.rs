@@ -1,15 +1,15 @@
-//! Poll only the selected user palette. Keep the last usable colors during an incomplete save.
+//! Observe user settings independently of sync. Keep the last usable colors during an incomplete save.
 
+use ardent_execution as execution;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
-use std::thread;
 use std::time::Duration;
+use tokio::sync::mpsc::{self, Receiver, Sender, error::TryRecvError};
 
 use ardent_core::theme::Theme;
 use ardent_tui::BrowserTheme;
 
-use crate::sync::source;
+use crate::sync::{Project, source};
 
 mod selector;
 use selector::{Selection, Selectors};
@@ -17,7 +17,7 @@ use selector::{Selection, Selectors};
 const MAX_THEME_BYTES: u64 = 1 << 20;
 
 pub(super) struct ThemeWatcher {
-    recheck: SyncSender<()>,
+    recheck: Sender<()>,
     updates: Receiver<io::Result<Appearance>>,
 }
 
@@ -27,51 +27,56 @@ pub(super) struct Appearance {
 }
 
 impl ThemeWatcher {
-    pub fn start(root: Option<&Path>) -> io::Result<(Self, BrowserTheme)> {
+    pub fn start(project: Option<&Project>) -> io::Result<Self> {
         let user_dir = crate::xdg::config_dir();
-        let mut selectors = Selectors::new(root, user_dir.as_deref());
-        let mut poll = move || {
-            selectors
-                .read()
-                .map(|selection| Input::from_selection(user_dir.as_deref(), selection))
-                .map_err(|err| io::Error::other(err.to_string()))
-        };
-        let first = poll()?;
-        if let Input::InvalidSelector(error) = first {
-            return Err(io::Error::other(error));
-        }
-        let mut active = ActiveTheme::default();
-        let initial = active.apply(first).map(|a| a.palette).unwrap_or_default();
-        let (recheck, requests) = mpsc::sync_channel(1);
-        let (sender, updates) = mpsc::sync_channel(1);
-        thread::Builder::new().spawn(move || {
+        let mut selectors = Selectors::new(project.map(|p| p.root.as_path()), user_dir.as_deref());
+        let servers = project.map(|p| (p.language_servers.clone(), p.root.clone()));
+        let (recheck, mut requests) = mpsc::channel(1);
+        let (sender, updates) = mpsc::channel(1);
+        execution::spawn(move || {
+            let mut active = ActiveTheme::default();
+            let mut first = true;
             loop {
-                match requests.recv_timeout(Duration::from_secs(1)) {
-                    Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-                    Err(RecvTimeoutError::Disconnected) => return,
-                }
-                let input = match poll() {
-                    Ok(input) => input,
-                    Err(err) => {
-                        let _ = sender.send(Err(err));
+                let input = selectors
+                    .read(|path| {
+                        if let Some((connections, root)) = &servers {
+                            connections.reconcile_user(root, path);
+                        }
+                    })
+                    .map(|selection| Input::from_selection(user_dir.as_deref(), selection));
+                let update = match input {
+                    Err(err) => Some(Err(io::Error::other(err.to_string()))),
+                    Ok(Input::InvalidSelector(error)) if first => {
+                        Some(Err(io::Error::other(error)))
+                    }
+                    Ok(input) => active.apply(input).map(Ok),
+                };
+                first = false;
+                if let Some(update) = update {
+                    let failed = update.is_err();
+                    if !matches!(execution::wait(sender.send(update)), Ok(Ok(()))) {
                         return;
                     }
-                };
-                if let Some(appearance) = active.apply(input)
-                    && sender.send(Ok(appearance)).is_err()
-                {
+                    execution::wake();
+                    if failed {
+                        return;
+                    }
+                }
+                if let Err(_) | Ok(Ok(None)) = execution::wait(async {
+                    tokio::time::timeout(Duration::from_secs(1), requests.recv()).await
+                }) {
                     return;
                 }
             }
         })?;
-        Ok((Self { recheck, updates }, initial))
+        Ok(Self { recheck, updates })
     }
 
     pub fn recheck(&self) {
         let _ = self.recheck.try_send(());
     }
 
-    pub fn ready(&self) -> io::Result<Option<Appearance>> {
+    pub fn ready(&mut self) -> io::Result<Option<Appearance>> {
         match self.updates.try_recv() {
             Ok(update) => update.map(Some),
             Err(TryRecvError::Empty) => Ok(None),

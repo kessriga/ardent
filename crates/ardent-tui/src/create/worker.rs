@@ -1,13 +1,14 @@
+use ardent_execution::Job;
 use std::io;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
 
 use ardent_core::actions::ActionId;
 use ardent_core::actions::{
     ActionPreview, CreateSignature, Created, PreviewRequest, SiblingPlacement, SourceActions,
 };
 use ardent_core::commands::{NodeCommands, Target};
+use ardent_core::properties::NodeSourceSyncFailure;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
@@ -57,7 +58,7 @@ pub(crate) struct Pending {
     pub(super) input: Vec<KeyEvent>,
     activity: Activity,
     state: Arc<AtomicU8>,
-    handle: Option<JoinHandle<io::Result<Response>>>,
+    handle: Option<Job<io::Result<Response>>>,
 }
 
 const QUEUED: u8 = 0;
@@ -84,98 +85,93 @@ impl Pending {
         let active = state.clone();
         let target = parent.clone();
         let hash = revision.clone();
-        let handle = thread::Builder::new()
-            .name("source-action".into())
-            .spawn(move || {
-                let mut service = service
-                    .lock()
-                    .map_err(|_| io::Error::other("source action service unavailable"))?;
-                active
-                    .compare_exchange(QUEUED, STARTED, Ordering::AcqRel, Ordering::Acquire)
-                    .map_err(|_| io::Error::other("source action cancelled"))?;
-                let still_active = || active.load(Ordering::Acquire) != CANCELLED;
-                match operation {
-                    Operation::List(commands) => {
-                        let Some(command) = commands.create(&mut *service)? else {
-                            return Ok(Response::Types(Vec::new(), None));
-                        };
-                        let preview = if let Target::Create { choices, .. } = command.target()
-                            && let [only] = choices.as_slice()
-                        {
-                            let request =
-                                command.request(std::slice::from_ref(&only.child_type))?;
-                            let result = command.node_command()?.preview(
-                                &mut *service,
-                                &request,
-                                &still_active,
-                            )?;
-                            Some((request, result))
-                        } else {
-                            None
-                        };
-                        let Target::Create { choices, .. } = command.into_target() else {
-                            return Err(io::Error::other("Expected a creation command"));
-                        };
-                        Ok(Response::Types(choices, preview))
-                    }
-                    Operation::Pick(Pick::ChildType(child_type)) => {
-                        let signature = service
-                            .list(&target, &hash)?
-                            .into_iter()
-                            .find(|signature| signature.child_type == child_type)
-                            .ok_or_else(|| {
-                                io::Error::other(format!(
-                                    "@create-node {child_type} is no longer available on {target}"
-                                ))
-                            })?;
-                        let request = super::create_request(&child_type);
-                        let preview = service.preview(&target, &hash, &request, &still_active)?;
-                        Ok(Response::Types(vec![signature], Some((request, preview))))
-                    }
-                    Operation::Pick(Pick::Property(declaration)) => {
-                        let available = service.available(&target, &hash, &still_active)?;
-                        if available.revision != hash
-                            || !available.set_property.iter().any(|offer| {
-                                offer.node_path == target && offer.declaration == declaration
-                            })
-                        {
-                            return Err(io::Error::other(format!(
-                                "@set-property {declaration} is no longer available on {target}"
-                            )));
-                        }
-                        Ok(Response::Property(declaration))
-                    }
-                    Operation::Move(placement, open) => {
-                        let request = PreviewRequest {
-                            verb: ActionId::MoveNode,
-                            arguments: vec![placement.direction.as_str().into(), placement.sibling],
-                            initialization: Vec::new(),
-                            scope: None,
-                        };
-                        let ActionPreview::Complete { digest, .. } =
-                            service.preview(&target, &hash, &request, &still_active)?
-                        else {
-                            return Err(io::Error::other("Incomplete sibling move"));
-                        };
-                        service
-                            .execute_preview(&target, &hash, &request, &digest)
-                            .map(|result| {
-                                let rows = open.remap(&result.remapped);
-                                Response::Created(result, Some(rows))
-                            })
-                    }
-                    Operation::Refresh { selected } => service
-                        .refresh(&target)
-                        .map(|()| Response::Refreshed { selected }),
-                    Operation::Preview(request) => {
-                        let result = service.preview(&target, &hash, &request, &still_active)?;
-                        Ok(Response::Preview(request, result))
-                    }
-                    Operation::Create { request, digest } => service
-                        .execute_preview(&target, &hash, &request, &digest)
-                        .map(|result| Response::Created(result, None)),
+        let handle = ardent_execution::spawn(move || {
+            let mut service = ardent_execution::acquire(&*service)?;
+            active
+                .compare_exchange(QUEUED, STARTED, Ordering::AcqRel, Ordering::Acquire)
+                .map_err(|_| io::Error::other("source action cancelled"))?;
+            let still_active = || active.load(Ordering::Acquire) != CANCELLED;
+            match operation {
+                Operation::List(commands) => {
+                    let Some(command) = commands.create(&mut *service)? else {
+                        return Ok(Response::Types(Vec::new(), None));
+                    };
+                    let preview = if let Target::Create { choices, .. } = command.target()
+                        && let [only] = choices.as_slice()
+                    {
+                        let request = command.request(std::slice::from_ref(&only.child_type))?;
+                        let result = command.node_command()?.preview(
+                            &mut *service,
+                            &request,
+                            &still_active,
+                        )?;
+                        Some((request, result))
+                    } else {
+                        None
+                    };
+                    let Target::Create { choices, .. } = command.into_target() else {
+                        return Err(io::Error::other("Expected a creation command"));
+                    };
+                    Ok(Response::Types(choices, preview))
                 }
-            })?;
+                Operation::Pick(Pick::ChildType(child_type)) => {
+                    let signature = service
+                        .list(&target, &hash)?
+                        .into_iter()
+                        .find(|signature| signature.child_type == child_type)
+                        .ok_or_else(|| {
+                            io::Error::other(format!(
+                                "@create-node {child_type} is no longer available on {target}"
+                            ))
+                        })?;
+                    let request = super::create_request(&child_type);
+                    let preview = service.preview(&target, &hash, &request, &still_active)?;
+                    Ok(Response::Types(vec![signature], Some((request, preview))))
+                }
+                Operation::Pick(Pick::Property(declaration)) => {
+                    let available = service.available(&target, &hash, &still_active)?;
+                    if available.revision != hash
+                        || !available.set_property.iter().any(|offer| {
+                            offer.node_path == target && offer.declaration == declaration
+                        })
+                    {
+                        return Err(io::Error::other(format!(
+                            "@set-property {declaration} is no longer available on {target}"
+                        )));
+                    }
+                    Ok(Response::Property(declaration))
+                }
+                Operation::Move(placement, open) => {
+                    let request = PreviewRequest {
+                        verb: ActionId::MoveNode,
+                        arguments: vec![placement.direction.as_str().into(), placement.sibling],
+                        initialization: Vec::new(),
+                        scope: None,
+                    };
+                    let ActionPreview::Complete { digest, .. } =
+                        service.preview(&target, &hash, &request, &still_active)?
+                    else {
+                        return Err(io::Error::other("Incomplete sibling move"));
+                    };
+                    service
+                        .execute_preview(&target, &hash, &request, &digest)
+                        .map(|result| {
+                            let rows = open.remap(&result.remapped);
+                            Response::Created(result, Some(rows))
+                        })
+                }
+                Operation::Refresh { selected } => service
+                    .refresh(&target)
+                    .map(|()| Response::Refreshed { selected }),
+                Operation::Preview(request) => {
+                    let result = service.preview(&target, &hash, &request, &still_active)?;
+                    Ok(Response::Preview(request, result))
+                }
+                Operation::Create { request, digest } => service
+                    .execute_preview(&target, &hash, &request, &digest)
+                    .map(|result| Response::Created(result, None)),
+            }
+        })?;
         Ok(Self {
             parent,
             revision,
@@ -229,6 +225,9 @@ impl Pending {
     pub(super) fn cancel(&self) -> bool {
         if self.listing() {
             self.state.store(CANCELLED, Ordering::Release);
+            if let Some(handle) = &self.handle {
+                handle.cancel();
+            }
             true
         } else {
             self.state
@@ -238,7 +237,7 @@ impl Pending {
     }
 
     pub(super) fn finished(&self) -> bool {
-        self.handle.as_ref().is_none_or(JoinHandle::is_finished)
+        self.handle.as_ref().is_none_or(Job::is_finished)
     }
 
     pub(super) fn join(&mut self) -> io::Result<Response> {
@@ -253,12 +252,21 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         self.cancel();
-        // Only a confirmed write that has started needs to hold the terminal open.
         if matches!(self.activity, Activity::Create | Activity::Move)
             && self.state.load(Ordering::Acquire) == STARTED
             && let Some(handle) = self.handle.take()
         {
-            let _ = handle.join();
+            crate::writes::retain(move || {
+                if let Response::Created(created, _) = handle.join()??
+                    && let Some(error) = created.refresh_error
+                {
+                    return Err(io::Error::other(NodeSourceSyncFailure {
+                        node_path: created.node_path,
+                        error,
+                    }));
+                }
+                Ok(())
+            });
         }
     }
 }
@@ -267,6 +275,7 @@ impl Drop for Pending {
 mod tests {
     use super::*;
     use std::sync::mpsc;
+    use std::thread;
     use std::time::Duration;
 
     #[test]
@@ -278,10 +287,18 @@ mod tests {
             Activity::Move,
         ] {
             let (release, wait) = mpsc::channel();
-            let handle = thread::spawn(move || {
+            let handle = ardent_execution::spawn(move || {
                 wait.recv().expect("release worker");
-                Ok(Response::Types(Vec::new(), None))
-            });
+                Ok(Response::Created(
+                    Created {
+                        node_path: "file.rs#item".into(),
+                        refresh_error: Some("disk full".into()),
+                        remapped: Default::default(),
+                    },
+                    None,
+                ))
+            })
+            .expect("submit");
             let pending = Pending {
                 file: String::new(),
                 parent: String::new(),
@@ -295,7 +312,20 @@ mod tests {
             let (finished, dropped) = mpsc::channel();
             let shutdown = thread::spawn(move || {
                 starting.send(()).expect("announce shutdown");
-                drop(pending);
+                let result = crate::writes::run(move || {
+                    drop(pending);
+                    Ok(())
+                });
+                if matches!(activity, Activity::Create | Activity::Move) {
+                    assert!(
+                        result
+                            .expect_err("committed edit")
+                            .to_string()
+                            .contains("disk full")
+                    );
+                } else {
+                    result.expect("no pending writes");
+                }
                 finished.send(()).expect("report shutdown");
             });
             dropping.recv().expect("shutdown has started");

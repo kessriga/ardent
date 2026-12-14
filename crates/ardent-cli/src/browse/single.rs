@@ -20,13 +20,12 @@ mod tests;
 pub(crate) fn run(path: &Path) -> io::Result<()> {
     ardent_tui::require_terminal()?;
     let result = (|| {
-        let format = select_format(path)?;
-        let file = open(path, format, |_| Ok(()))?;
-        let (themes, palette) = super::ThemeWatcher::start(None)?;
+        let path = path.to_owned();
+        let mut themes = super::ThemeWatcher::start(None)?;
         let mut invalid_selector = false;
-        ardent_tui::run_single_file(
-            file,
-            palette,
+        ardent_tui::load_single_file(
+            move || open(&path, select_format(&path)?, |_| Ok(())),
+            Default::default(),
             super::user_preferences(xdg::config_dir().as_deref()),
             || {
                 Ok(themes.ready()?.map(|update| {
@@ -109,9 +108,7 @@ pub(crate) fn open(
     Ok(SingleFile::new(
         document,
         move || {
-            let mut session = loader
-                .lock()
-                .map_err(|_| io::Error::other("File session stopped"))?;
+            let mut session = ardent_execution::acquire(&*loader)?;
             match session.refreshed.take() {
                 Some(document) => Ok(document),
                 None => session.reload(),
@@ -128,10 +125,7 @@ pub(crate) fn open(
             )
         },
         move |target, value, active| {
-            session
-                .lock()
-                .map_err(|_| io::Error::other("File session stopped"))?
-                .save(target, value, active, &validate)
+            ardent_execution::acquire(&*session)?.save(target, value, active, &validate)
         },
     ))
 }

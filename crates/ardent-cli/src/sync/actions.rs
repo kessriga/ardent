@@ -119,6 +119,11 @@ impl PreparedEdit {
 }
 
 impl Selection {
+    pub(crate) fn finish_review(self) -> io::Result<()> {
+        // The next step tries the lock immediately. A duplicated descriptor can outlive close.
+        self.lock.unlock()
+    }
+
     pub(crate) fn stage(
         &mut self,
         bytes: Vec<u8>,
@@ -387,7 +392,7 @@ impl Project {
         let dir = self.root.join(ARDENT_DIR);
         let lock = if let Some(active) = hosted {
             // Sync can take the lock between approved steps. Recheck the revision after acquiring it.
-            super::edit_lock(&dir, active).map_err(|error| io::Error::other(error.to_string()))?
+            super::edit_lock(&dir, active)?
         } else {
             project_lock(&dir, revision)?
         };
@@ -415,7 +420,7 @@ impl Project {
                     if error.kind() == io::ErrorKind::WouldBlock
                         && start.elapsed() < Duration::from_secs(2) =>
                 {
-                    std::thread::sleep(Duration::from_millis(50));
+                    ardent_execution::sleep(Duration::from_millis(50))?;
                 }
                 result => break result?,
             }
@@ -434,9 +439,7 @@ impl Project {
             path,
             Some(revision),
             None,
-            |dir| {
-                super::edit_lock(dir, active).map_err(|error| io::Error::other(error.to_string()))
-            },
+            |dir| super::edit_lock(dir, active).map_err(io::Error::from),
             inspect,
         )
     }
@@ -479,7 +482,7 @@ impl Project {
     ) -> io::Result<(Selection, String)> {
         let dir = self.root.join(ARDENT_DIR);
         let lock = if revision.is_some() {
-            super::edit_lock(&dir, active).map_err(|error| io::Error::other(error.to_string()))?
+            super::edit_lock(&dir, active)?
         } else {
             try_project_lock(&dir)?
         };
@@ -595,7 +598,7 @@ impl Project {
             .map_err(|_| io::Error::other("enabled must be true or false"))?;
         let original = target.original.parse::<bool>().map_err(io::Error::other)?;
         let dir = self.root.join(ARDENT_DIR);
-        let lock = super::edit_lock(&dir, active).map_err(|e| io::Error::other(e.to_string()))?;
+        let lock = super::edit_lock(&dir, active)?;
         let mut selected = self.select_locked(&target.node, Some(revision), None, lock)?;
         let index = selected
             .index

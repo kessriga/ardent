@@ -25,6 +25,24 @@ pub(super) enum CatalogEntry<'a> {
     Property(&'a str),
 }
 
+type TagResult = io::Result<(Box<TagInput>, io::Result<bool>)>;
+
+pub(super) struct PendingTag {
+    job: Option<ardent_execution::Job<TagResult>>,
+    pub(super) keys: Vec<KeyEvent>,
+}
+
+impl Drop for PendingTag {
+    fn drop(&mut self) {
+        if let Some(job) = self.job.take() {
+            crate::writes::retain(move || {
+                let (_, outcome) = job.join()??;
+                outcome.map(|_| ())
+            });
+        }
+    }
+}
+
 pub(super) struct PendingCatalog {
     target: Option<EditTarget>,
     keys: Vec<KeyEvent>,
@@ -156,6 +174,33 @@ impl Page {
         true
     }
 
+    fn tag_draft(&self) -> Box<TagInput> {
+        let snapshot = TagCatalog {
+            definitions: self.document.tag_definitions.clone(),
+            revision: self.document.action_revision.clone(),
+        };
+        Box::new(TagInput::new(snapshot, None))
+    }
+
+    fn edit_tag_draft(&mut self, event: KeyEvent) -> bool {
+        let Some(input) = &mut self.tag_input else {
+            return false;
+        };
+        if event.code == KeyCode::Esc {
+            self.tag_input = None;
+        } else if let Some(key) = navigation_key(event) {
+            input.error = None;
+            input.edit(key);
+        } else if (event.modifiers - KeyModifiers::SHIFT).is_empty() {
+            input.error = None;
+            if event.code == KeyCode::Enter {
+                return false;
+            }
+            input.edit(event.code);
+        }
+        true
+    }
+
     fn assign_from(&mut self, doc: Document, target: EditTarget) {
         let catalog = TagCatalog {
             definitions: doc.tag_definitions,
@@ -232,6 +277,8 @@ impl Browser {
         path: &'static str,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) -> io::Result<()> {
+        self.cancel_settings();
+        self.cancel_pending_open();
         if self.open_path() == Some(path) {
             self.opened = None;
             let (origin, previous) = self
@@ -252,8 +299,8 @@ impl Browser {
         } else {
             let screen = match load(path) {
                 Ok(doc) => Screen::Outline(Page::new(doc)?),
-                Err(err) if path == TAG_CATALOG && err.kind() == io::ErrorKind::WouldBlock => {
-                    self.pending_catalog = Some(PendingCatalog {
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    self.pending_catalog = (path == TAG_CATALOG).then_some(PendingCatalog {
                         target: None,
                         keys: Vec::new(),
                     });
@@ -351,63 +398,127 @@ impl Browser {
                     )
                 );
         }
-        if editing && event.code == KeyCode::Esc {
-            page.tag_input = None;
+        if page.edit_tag_draft(event) {
             return true;
         }
-        if let Some(input) = &mut page.tag_input {
-            if let Some(key) = navigation_key(event) {
-                input.error = None;
-                input.edit(key);
-                return true;
-            }
-            if !(event.modifiers - KeyModifiers::SHIFT).is_empty() {
-                return true;
-            }
-            input.error = None;
-            if event.code != KeyCode::Enter {
-                input.edit(event.code);
-                return true;
-            }
-        }
-        let Some(host) = self.tag_host.as_deref() else {
-            return true;
-        };
-        let result = (|| -> io::Result<bool> {
-            if let Some(input) = page.tag_input.as_mut() {
-                return input.confirm(&page.document, host);
-            }
-            if !catalog {
-                let target = page.assignment_target()?;
-                match load(TAG_CATALOG) {
-                    Ok(doc) => page.assign_from(doc, target),
-                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                        self.pending_catalog = Some(PendingCatalog {
-                            target: Some(target),
-                            keys: Vec::new(),
-                        });
-                    }
-                    Err(err) => return Err(err),
-                }
-                return Ok(false);
-            }
-            let snapshot = TagCatalog {
-                definitions: page.document.tag_definitions.clone(),
-                revision: page.document.action_revision.clone(),
-            };
-            let mut input = TagInput::new(snapshot, None);
-            if let Some(edit @ (Action::Edit | Action::Delete)) = action {
-                let name = page
-                    .catalog_tag()
-                    .ok_or_else(|| io::Error::other("Select a project tag."))?;
-                input.edit_definition(name, edit, host)?;
-            } else {
-                page.tree.reveal(&page.document.outline, PROJECT_GROUP);
-                page.tree.navigate(Action::Unfold);
-            }
-            page.tag_input = Some(Box::new(input));
+        let result = if !editing && action == Some(Action::CreateChild) {
+            page.tree.reveal(&page.document.outline, PROJECT_GROUP);
+            page.tree.navigate(Action::Unfold);
+            page.tag_input = Some(page.tag_draft());
             Ok(false)
-        })();
+        } else if !editing && !catalog {
+            self.start_assignment(load)
+        } else {
+            self.submit_tag(action)
+        };
+        self.finish_tag(result, load);
+        true
+    }
+
+    fn start_assignment(
+        &mut self,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> io::Result<bool> {
+        let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen) else {
+            return Ok(false);
+        };
+        let target = page.assignment_target()?;
+        match load(TAG_CATALOG) {
+            Ok(doc) => page.assign_from(doc, target),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                self.pending_catalog = Some(PendingCatalog {
+                    target: Some(target),
+                    keys: Vec::new(),
+                });
+            }
+            Err(err) => return Err(err),
+        }
+        Ok(false)
+    }
+
+    fn submit_tag(&mut self, action: Option<Action>) -> io::Result<bool> {
+        let Some(host) = self.tag_host.clone() else {
+            return Ok(false);
+        };
+        let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen) else {
+            return Ok(false);
+        };
+        let admission = self
+            .loader
+            .as_ref()
+            .map(|_| ardent_execution::reserve())
+            .transpose()?;
+        let references = page.document.reference_choices.clone();
+        let (mut input, edit) = if let Some(input) = page.tag_input.take() {
+            (input, None)
+        } else {
+            let Some(edit @ (Action::Edit | Action::Delete)) = action else {
+                return Ok(false);
+            };
+            let name = page
+                .catalog_tag()
+                .ok_or_else(|| io::Error::other("Select a project tag."))?;
+            (page.tag_draft(), Some((name.to_owned(), edit)))
+        };
+        let run = move || {
+            let host = ardent_execution::acquire(&host)?;
+            let result = if let Some((name, edit)) = edit {
+                input.edit_definition(&name, edit, host.as_ref())?;
+                Ok(false)
+            } else {
+                input.confirm(&references, host.as_ref())
+            };
+            Ok((input, result))
+        };
+        if let Some(admission) = admission {
+            self.pending_tag = Some(PendingTag {
+                job: Some(admission.spawn(run)),
+                keys: Vec::new(),
+            });
+            return Ok(false);
+        }
+        let (input, result) = run()?;
+        page.tag_input = Some(input);
+        result
+    }
+
+    pub(super) fn poll_tag(
+        &mut self,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) -> Option<Vec<KeyEvent>> {
+        if !self.pending_tag.as_ref()?.job.as_ref()?.is_finished() {
+            return None;
+        }
+        let mut pending = self.pending_tag.take()?;
+        let result = pending
+            .job
+            .take()?
+            .join()
+            .and_then(|r| r)
+            .and_then(|(input, result)| {
+                if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen) {
+                    page.tag_input = Some(input);
+                }
+                result
+            });
+        let replay = result.is_ok();
+        self.finish_tag(result, load);
+        Some(if replay {
+            std::mem::take(&mut pending.keys)
+        } else {
+            Vec::new()
+        })
+    }
+
+    fn finish_tag(
+        &mut self,
+        result: io::Result<bool>,
+        load: &impl Fn(&str) -> io::Result<Document>,
+    ) {
+        let catalog = self.open_path() == Some(TAG_CATALOG);
+        let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen) else {
+            return;
+        };
         match result {
             Ok(true) => {
                 let submitted = page.tag_input.take().map(|input| input.submitted_name());
@@ -427,9 +538,8 @@ impl Browser {
             }
             Ok(false) => {}
         }
-        true
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

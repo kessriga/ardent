@@ -12,10 +12,12 @@ pub use review::PlanStep;
 #[cfg(test)]
 mod tests;
 
+use ardent_execution::Job;
 use std::cell::RefCell;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError, mpsc};
-use std::thread::{self, JoinHandle};
+#[cfg(test)]
+use std::thread;
 use std::time::Duration;
 
 use action_list::{ActionList, Invocation};
@@ -42,7 +44,7 @@ fn read_actions<'a>(
     while feedback.active() {
         match host.try_lock() {
             Ok(actions) => return Ok(actions),
-            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(25)),
+            Err(TryLockError::WouldBlock) => ardent_execution::sleep(Duration::from_millis(25))?,
             Err(TryLockError::Poisoned(_)) => {
                 return Err(io::Error::other("Source actions unavailable"));
             }
@@ -53,7 +55,7 @@ fn read_actions<'a>(
 
 struct Worker {
     status: mpsc::Receiver<agent::Progress>,
-    result: JoinHandle<io::Result<Stage>>,
+    result: Job<io::Result<Stage>>,
     writing: bool,
 }
 
@@ -61,6 +63,7 @@ enum Stage {
     Prompt,
     Answer(String),
     Clarify {
+        revision: String,
         question: String,
         observed_revisions: std::collections::BTreeMap<String, String>,
     },
@@ -82,6 +85,11 @@ enum DialogKind {
     Actions,
 }
 
+enum Unread {
+    Reply,
+    Write,
+}
+
 pub(super) struct Dialog {
     kind: DialogKind,
     request: AgentRequest,
@@ -92,12 +100,24 @@ pub(super) struct Dialog {
     pub(super) scroll: usize,
     pub(super) error_scroll: usize,
     pub(super) minimized: bool,
-    unread: bool,
+    unread: Option<Unread>,
     worker: Option<Worker>,
     lifetime: Option<Arc<()>>,
 }
 
+fn document_revision<'a>(doc: &'a Document, path: &str) -> Option<&'a str> {
+    doc.outline
+        .nodes
+        .iter()
+        .any(|node| node.path == path)
+        .then_some(doc.action_revision.as_str())
+}
+
 impl Dialog {
+    pub(super) fn prompting(&self) -> bool {
+        matches!(self.stage, Stage::Prompt)
+    }
+
     pub(super) fn problem(&self) -> Option<(&str, usize)> {
         let message = match &self.stage {
             Stage::Failed(error) | Stage::Refresh(_, error) => error,
@@ -126,7 +146,7 @@ impl Dialog {
     }
 
     pub(super) fn ready_command(&self) -> Option<Action> {
-        (self.minimized && self.unread).then(|| self.command())
+        (self.minimized && self.unread.is_some()).then(|| self.command())
     }
 
     fn new(kind: DialogKind, request: AgentRequest) -> Self {
@@ -135,7 +155,7 @@ impl Dialog {
             request,
             stage: Stage::Prompt,
             input: Arguments::text_field(),
-            unread: false,
+            unread: None,
             log: Vec::new(),
             transcript_rows: RefCell::default(),
             scroll: 0,
@@ -169,14 +189,12 @@ impl Dialog {
         if self.kind == DialogKind::Agent && writing {
             self.scroll = usize::MAX;
         }
-        match thread::Builder::new()
-            .name("outline-dialog".into())
-            .spawn(move || {
-                if !feedback.active() {
-                    return Err(io::Error::other("Cancelled"));
-                }
-                job(&feedback)
-            }) {
+        match ardent_execution::spawn(move || {
+            if !feedback.active() {
+                return Err(io::Error::other("Cancelled"));
+            }
+            job(&feedback)
+        }) {
             Ok(result) => {
                 self.worker = Some(Worker {
                     status: rx,
@@ -229,20 +247,12 @@ impl Dialog {
         let Screen::Outline(page) = &file.screen else {
             return None;
         };
-        page.document
-            .outline
-            .nodes
-            .iter()
-            .any(|node| node.path == self.request.node_path)
-            .then_some(page.document.action_revision.as_str())
+        document_revision(&page.document, &self.request.node_path)
     }
 
     fn refresh(&mut self, actions: Actions, path: String) {
         self.work(true, "Retrying sync…", move |feedback| {
-            let result = actions
-                .lock()
-                .map_err(|_| io::Error::other("Source actions unavailable"))?
-                .refresh(&path);
+            let result = ardent_execution::acquire(&*actions)?.refresh(&path);
             match result {
                 Ok(()) => {
                     feedback.status(format!("Synced {path}"));
@@ -257,10 +267,7 @@ impl Dialog {
         let target = self.request.node_path.clone();
         let revision = self.request.revision.clone();
         self.work(true, "Deleting subtree…", move |feedback| {
-            let result = actions
-                .lock()
-                .map_err(|_| io::Error::other("Source actions unavailable"))?
-                .delete(&target, &revision)?;
+            let result = ardent_execution::acquire(&*actions)?.delete(&target, &revision)?;
             if let Some(error) = result.refresh_error {
                 return Ok(Stage::Refresh(
                     result.node_path,
@@ -314,7 +321,11 @@ impl Dialog {
                 }
             }
         };
-        self.unread = self.minimized;
+        self.unread = self.minimized.then_some(if worker.writing {
+            Unread::Write
+        } else {
+            Unread::Reply
+        });
         if self.kind == DialogKind::Agent {
             let text = match &self.stage {
                 Stage::Answer(answer) => Some(answer.clone()),
@@ -343,7 +354,7 @@ impl Dialog {
 
 // Esc releases the dialog immediately. The browser owns cancelled jobs until their cleanup finishes.
 #[derive(Default)]
-pub(super) struct CancelledWorkers(Vec<JoinHandle<io::Result<Stage>>>);
+pub(super) struct CancelledWorkers(Vec<Job<io::Result<Stage>>>);
 
 impl Drop for CancelledWorkers {
     fn drop(&mut self) {
@@ -357,7 +368,20 @@ impl Drop for Dialog {
     fn drop(&mut self) {
         self.lifetime.take();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.result.join();
+            if worker.writing {
+                crate::writes::retain(move || match worker.result.join()?? {
+                    Stage::Refresh(_, error) | Stage::Failed(error) => Err(io::Error::other(error)),
+                    _ => Ok(()),
+                });
+            } else {
+                worker.result.cancel();
+                let _ = worker.result.join();
+            }
+        } else if matches!(self.unread, Some(Unread::Write))
+            && let Stage::Refresh(_, error) | Stage::Failed(error) = &mut self.stage
+        {
+            let error = std::mem::take(error);
+            crate::writes::retain(move || Err(io::Error::other(error)));
         }
     }
 }
@@ -390,7 +414,7 @@ impl Browser {
                 }
             } else {
                 dialog.minimized = false;
-                dialog.unread = false;
+                dialog.unread = None;
             }
             return;
         }
@@ -446,18 +470,17 @@ impl Browser {
             }
         }
         if wrote && let Some(file) = self.opened.take() {
+            let path = file.path.clone();
             self.reload(file, None, load);
             if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen)
-                && let Some(path) = selections.into_iter().rev().find(|path| {
-                    page.document
-                        .outline
-                        .nodes
-                        .iter()
-                        .any(|node| node.path == *path)
+                && let Some(target) = selections.into_iter().rev().find(|node| {
+                    node == &path
+                        || node
+                            .strip_prefix(&path)
+                            .is_some_and(|suffix| suffix.starts_with('#'))
                 })
             {
-                page.tree.show_hidden_target(&page.document.outline, &path);
-                page.select_created(path);
+                page.select_created(target);
             }
         }
         changed
@@ -546,6 +569,7 @@ impl Browser {
             if quit && dialog.worker.as_ref().is_some_and(|worker| !worker.writing) {
                 dialog.lifetime = Some(Arc::new(()));
                 if let Some(worker) = dialog.worker.take() {
+                    worker.result.cancel();
                     self.cancelled_dialogs.0.push(worker.result);
                 }
                 dialog.resume_prompt();
@@ -569,6 +593,7 @@ impl Browser {
                 }
             } else {
                 if let Some(worker) = dialog.worker.take() {
+                    worker.result.cancel();
                     self.cancelled_dialogs.0.push(worker.result);
                 }
                 self.dialog = self.background_dialog.take();
@@ -688,6 +713,7 @@ impl Browser {
                         agent.clone(),
                         self.opened.as_ref(),
                         &mut self.conversation,
+                        self.loader.clone(),
                         load,
                     );
                 }

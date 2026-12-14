@@ -1,18 +1,24 @@
 use std::io;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::{Arc, Mutex, Weak};
-use std::thread;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ardent_core::actions::ActionId;
-use ardent_core::actions::{ActionPreview, PreviewRequest, SourceActions};
+use ardent_core::actions::{ActionId, ActionPreview, PreviewRequest, SourceActions};
 use ardent_core::properties::{EditKind, EditTarget};
+use ardent_execution::{self as execution, Job};
 
 /// A property chosen in the picker keeps its editor open while the host verifies the edit.
 pub(super) enum PickerPreview {
     Editing,
-    Pending(Receiver<io::Result<(String, String)>>),
+    Pending(Option<Job<io::Result<(String, String)>>>),
     Ready { digest: String, review: String },
+}
+
+impl Drop for PickerPreview {
+    fn drop(&mut self) {
+        if let Self::Pending(Some(job)) = self {
+            job.cancel();
+        }
+    }
 }
 
 impl PickerPreview {
@@ -20,7 +26,6 @@ impl PickerPreview {
         target: &EditTarget,
         value: String,
         service: Arc<Mutex<dyn SourceActions + Send>>,
-        lifetime: Weak<()>,
     ) -> io::Result<Self> {
         let EditKind::Source { revision, .. } = &target.kind else {
             return Err(io::Error::other("A source property is required"));
@@ -33,44 +38,35 @@ impl PickerPreview {
             initialization: Vec::new(),
             scope: None,
         };
-        let (sender, receiver) = mpsc::channel();
-        thread::Builder::new()
-            .name("property-preview".into())
-            .spawn(move || {
-                let result = preview_when_available(&lifetime, || {
-                    service
-                        .lock()
-                        .map_err(|_| io::Error::other("source action service unavailable"))?
-                        .preview(&node, &revision, &request, &|| lifetime.strong_count() > 0)
-                })
-                .and_then(|preview| match preview {
-                    ActionPreview::Complete {
-                        digest,
-                        replacements,
-                        moves,
-                        ..
-                    } => Ok((
-                        digest,
-                        crate::replacement_review::lines(&replacements, &moves).join("\n"),
-                    )),
-                    ActionPreview::Outstanding { .. } => {
-                        Err(io::Error::other("Property edit has unresolved inputs"))
-                    }
-                });
-                let _ = sender.send(result);
-            })?;
-        Ok(Self::Pending(receiver))
+        let job = execution::spawn(move || {
+            preview_when_available(|| {
+                execution::acquire(&*service)?
+                    .preview(&node, &revision, &request, &|| !execution::cancelled())
+            })
+            .and_then(|preview| match preview {
+                ActionPreview::Complete {
+                    digest,
+                    replacements,
+                    moves,
+                    ..
+                } => Ok((
+                    digest,
+                    crate::replacement_review::lines(&replacements, &moves).join("\n"),
+                )),
+                ActionPreview::Outstanding { .. } => {
+                    Err(io::Error::other("Property edit has unresolved inputs"))
+                }
+            })
+        })?;
+        Ok(Self::Pending(Some(job)))
     }
 
     pub(super) fn poll(&mut self) -> Option<io::Result<()>> {
-        let Self::Pending(receiver) = self else {
+        let Self::Pending(pending) = self else {
             return None;
         };
-        let result = match receiver.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => Err(io::Error::other("The preview worker stopped")),
-        };
+        let job = pending.take_if(|job| job.is_finished())?;
+        let result = job.join().and_then(|result| result);
         *self = Self::Editing;
         Some(result.map(|(digest, review)| *self = Self::Ready { digest, review }))
     }
@@ -78,16 +74,15 @@ impl PickerPreview {
 
 // Refresh can briefly hold the project lock after creating the node being edited.
 fn preview_when_available(
-    lifetime: &Weak<()>,
     mut preview: impl FnMut() -> io::Result<ActionPreview>,
 ) -> io::Result<ActionPreview> {
     let deadline = Instant::now() + Duration::from_secs(2);
-    while lifetime.strong_count() > 0 {
+    while !execution::cancelled() {
         match preview() {
             Err(error)
                 if error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline =>
             {
-                thread::sleep(Duration::from_millis(50));
+                execution::sleep(Duration::from_millis(50))?;
             }
             result => return result,
         }
@@ -100,10 +95,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replacing_a_preview_stops_its_lock_retries() -> io::Result<()> {
+        use std::sync::mpsc;
+        let (started, waiting) = mpsc::channel();
+        let (done, result) = mpsc::channel();
+        let job = execution::spawn(move || {
+            let error = preview_when_available(|| {
+                let _ = started.send(());
+                Err(io::ErrorKind::WouldBlock.into())
+            })
+            .expect_err("interrupted");
+            let _ = done.send(error.kind());
+            Ok((String::new(), String::new()))
+        })?;
+        let preview = PickerPreview::Pending(Some(job));
+        waiting
+            .recv_timeout(Duration::from_secs(3))
+            .map_err(io::Error::other)?;
+        drop(preview);
+        assert_eq!(
+            result
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(io::Error::other)?,
+            io::ErrorKind::Interrupted
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_refresh_can_release_the_project_lock_before_preview_retries() -> io::Result<()> {
-        let lifetime = Arc::new(());
         let mut calls = 0;
-        let preview = preview_when_available(&Arc::downgrade(&lifetime), || {
+        let preview = preview_when_available(|| {
             calls += 1;
             if calls == 1 {
                 return Err(io::ErrorKind::WouldBlock.into());

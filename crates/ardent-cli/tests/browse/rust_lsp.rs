@@ -198,6 +198,7 @@ fn rust_lsp_starts_only_the_user_selected_executable() -> io::Result<()> {
 fn rust_lsp_disabling_stops_an_idle_server_while_browsing_commands() -> io::Result<()> {
     use rustix::io::Errno;
     use rustix::process::{self, Pid};
+    use std::{thread, time::Duration};
 
     let dir = project()?;
     let user = personal_rust_settings()?;
@@ -226,10 +227,19 @@ fn rust_lsp_disabling_stops_an_idle_server_while_browsing_commands() -> io::Resu
     let pid = Pid::from_raw(raw.parse().map_err(io::Error::other)?)
         .ok_or_else(|| io::Error::other("invalid server PID"))?;
     process::test_kill_process(pid)?;
+    let lock = fs::File::options()
+        .write(true)
+        .open(dir.path().join(".ardent/cache/lock"))?;
+    lock.lock()?;
+    // Park a refresh before changing settings, so its initial reconciliation sees the enabled server.
+    fs::write(dir.path().join("calls.rs"), format!("{CALLERS}\n"))?;
+    thread::sleep(Duration::from_millis(600));
     fs::write(settings, DISABLED)?;
-    session.wait_until("stop the disabled server without a new command", |_| {
-        process::test_kill_process(pid) == Err(Errno::SRCH)
-    })?;
+    session.wait_until(
+        "stop the disabled server while refresh waits for the lock",
+        |_| process::test_kill_process(pid) == Err(Errno::SRCH),
+    )?;
+    drop(lock);
     session.keys(b"\x1b")?;
     session.wait_focused_pane("Explorer")?;
     session.keys(b"q")?;

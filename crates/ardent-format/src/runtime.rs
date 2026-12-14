@@ -53,6 +53,8 @@ fn source_node_index(source: &[u8], index: usize) -> Result<Option<u32>, Runtime
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
+    #[error("format request cancelled")]
+    Cancelled,
     #[error(transparent)]
     Command(#[from] CommandError),
     #[error("component runtime: {}", diagnostic::runtime(.0))]
@@ -109,7 +111,15 @@ fn compile_component(
     cache: Option<CacheConfig>,
     link_host: impl FnOnce(&mut Linker<HostState>) -> wasmtime::Result<()>,
 ) -> wasmtime::Result<InstancePre<HostState>> {
-    let mut config = Config::new();
+    compile_with_config(bytes, cache, link_host, Config::new())
+}
+
+fn compile_with_config(
+    bytes: &[u8],
+    cache: Option<CacheConfig>,
+    link_host: impl FnOnce(&mut Linker<HostState>) -> wasmtime::Result<()>,
+    mut config: Config,
+) -> wasmtime::Result<InstancePre<HostState>> {
     config
         .consume_fuel(true)
         .relaxed_simd_deterministic(true)
@@ -164,7 +174,9 @@ impl Runtime {
     }
 
     pub fn compile_using(bytes: &[u8], cache: Option<CacheConfig>) -> Result<Self, RuntimeError> {
-        let compiled = compile_component(bytes, cache, |_| Ok(()))?;
+        let mut config = Config::new();
+        config.epoch_interruption(true);
+        let compiled = compile_with_config(bytes, cache, |_| Ok(()), config)?;
         if !exports_interface(&compiled, INTERFACE) {
             return Err(RuntimeError::Invalid(
                 "missing ardent:format/scanner@0.1.0 export",
@@ -185,7 +197,27 @@ impl Runtime {
             Some(instance) => instance,
             None => Instance::new(&self.compiled)?,
         };
-        let value = run(&mut instance)?;
+        instance.store.set_epoch_deadline(1);
+        let engine = instance.store.engine().clone();
+        let value = ardent_execution::interruptible(
+            move || engine.increment_epoch(),
+            || run(&mut instance),
+        )
+        .ok_or(RuntimeError::Cancelled)?
+        .map_err(|error| {
+            if matches!(
+                error.downcast_ref::<wasmtime::Trap>(),
+                Some(wasmtime::Trap::Interrupt)
+            ) && ardent_execution::cancelled()
+            {
+                RuntimeError::Cancelled
+            } else {
+                RuntimeError::Runtime(error)
+            }
+        })?;
+        if ardent_execution::cancelled() {
+            return Err(RuntimeError::Cancelled);
+        }
         // A trap poisons the instance. Only a completed call puts it back into service.
         self.active = Some(instance);
         Ok(value)
@@ -277,6 +309,7 @@ impl Instance {
 
     fn new(compiled: &FormatPluginPre<HostState>) -> wasmtime::Result<Self> {
         let mut store = limited_store(compiled.engine())?;
+        store.set_epoch_deadline(1);
         let instance = compiled.instance_pre().instantiate(&mut store)?;
         let bindings = FormatPlugin::new(&mut store, &instance)?;
         let prepare_query = instance
@@ -309,6 +342,64 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../ardent-cli/tests/components/test-scanner.wasm"),
         )
+    }
+
+    #[test]
+    fn interrupted_scanner_discards_only_the_armed_instance() -> TestResult {
+        use std::sync::{Mutex, mpsc};
+        use std::time::Duration;
+        use wasmtime::{CallHook, Trap};
+
+        let mut runtime = Runtime::compile(&probe_bytes()?)?;
+        let expected = runtime.scan("file", b"next")?;
+        let (ready, entered) = mpsc::channel();
+        let (resume, paused) = mpsc::channel();
+        let timeout = Duration::from_secs(10);
+        let job = ardent_execution::spawn(move || {
+            let result = runtime.call(|i| {
+                // The deterministic probe calls the host clock from inside scan.
+                let mut pause = Some(Mutex::new(paused));
+                i.store.call_hook(move |_, event| {
+                    if matches!(event, CallHook::CallingHost)
+                        && let Some(paused) = pause.take()
+                    {
+                        ready.send(()).expect("announce guest call");
+                        paused
+                            .into_inner()
+                            .expect("receiver")
+                            .recv_timeout(timeout)
+                            .expect("resume guest");
+                    }
+                    Ok(())
+                });
+                let scan = i
+                    .bindings
+                    .ardent_format_scanner()
+                    .call_scan(&mut i.store, b"deterministic");
+                assert!(
+                    matches!(
+                        scan.as_ref().err().and_then(|e| e.downcast_ref::<Trap>()),
+                        Some(Trap::Interrupt)
+                    ),
+                    "guest must trap before the cancellation check"
+                );
+                scan
+            });
+            assert!(matches!(result, Err(RuntimeError::Cancelled)));
+            assert!(runtime.active.is_none());
+            runtime
+        })?;
+        entered.recv_timeout(timeout)?;
+        job.cancel();
+        resume.send(())?;
+        let mut runtime = job.join()?;
+        assert_eq!(runtime.scan("file", b"next")?, expected);
+        assert!(!matches!(
+            runtime.scan_with_fuel("file", b"next", 0),
+            Err(RuntimeError::Cancelled)
+        ));
+        assert_eq!(runtime.scan("file", b"next")?, expected);
+        Ok(())
     }
 
     #[test]

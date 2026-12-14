@@ -151,7 +151,7 @@ fn read_release<T>(packages: &Path, read: impl FnOnce() -> PackageResult<T>) -> 
     let lock = bin.join(".ardent-release.lock");
     let guard = match fs::File::open(&lock) {
         Ok(file) => {
-            file.lock_shared().map_err(|err| (lock.clone(), err))?;
+            crate::execution::lock(|| file.try_lock_shared()).map_err(|err| (lock.clone(), err))?;
             Some(file)
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => None,

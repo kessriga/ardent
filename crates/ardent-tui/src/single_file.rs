@@ -7,7 +7,10 @@ use std::sync::Arc;
 use ardent_core::actions::AvailableActions;
 use ardent_core::config::BrowserPreferences;
 use ardent_core::properties::{EditKind, EditTarget};
+use ardent_execution::Job;
+use crossterm::event::{KeyCode, KeyEvent};
 
+use crate::keymap::Action;
 use crate::{
     Browser, BrowserTheme, Document, FileList, Focus, OpenFile, Page, Screen, configured, terminal,
 };
@@ -25,12 +28,18 @@ pub enum SettingsFile {
     Missing(PathBuf),
 }
 
-pub(super) type OpenSettings = dyn Fn(SettingsScope) -> io::Result<SettingsFile>;
+pub(super) type OpenSettings = dyn Fn(SettingsScope) -> io::Result<SettingsFile> + Send + Sync;
 type Reload = dyn Fn() -> io::Result<Document> + Send + Sync;
+
+pub(super) struct OpeningSettings {
+    scope: SettingsScope,
+    job: Job<io::Result<SettingsFile>>,
+    keys: Vec<KeyEvent>,
+}
 
 pub(super) enum EmbeddedFile {
     Source(Box<SingleFile>),
-    Settings(SettingsScope, SettingsFile),
+    Settings(SettingsScope, SettingsFile, Vec<KeyEvent>),
 }
 
 pub(super) struct EmbeddedSession {
@@ -97,25 +106,73 @@ impl Browser {
         Ok(())
     }
 
-    pub(super) fn cycle_settings(&mut self) -> bool {
-        let Some(open) = &self.open_settings else {
+    pub(super) fn cancel_settings(&mut self) -> Option<SettingsScope> {
+        self.opening_settings.take().map(|opening| {
+            opening.job.cancel();
+            opening.scope
+        })
+    }
+
+    pub(super) fn queue_settings_key(&mut self, key: KeyEvent, action: Option<Action>) -> bool {
+        let Some(opening) = &mut self.opening_settings else {
             return false;
         };
-        let scope = match self.settings_scope {
-            None => SettingsScope::Project,
-            Some(SettingsScope::Project) => SettingsScope::User,
-            Some(SettingsScope::User) => return true,
-        };
-        match open(scope) {
-            Ok(file) => {
-                self.pending_file = Some(EmbeddedFile::Settings(scope, file));
-                self.settings_scope.is_some()
+        if key.code == KeyCode::Esc {
+            self.cancel_settings();
+            return true;
+        }
+        if opening.keys.is_empty() {
+            if matches!(action, Some(Action::FocusExplorer | Action::SwitchFocus)) {
+                self.cancel_settings();
+                return false;
             }
-            Err(error) => {
-                self.closed_draft_message = Some(error.to_string());
-                false
+            if action == Some(Action::BrowseSettings)
+                || (self.focus == Focus::Explorer && action == Some(Action::Open))
+                || (key.code == KeyCode::Char('q') && key.modifiers.is_empty())
+            {
+                return false;
             }
         }
+        opening.keys.push(key);
+        true
+    }
+
+    pub(super) fn cycle_settings(&mut self) -> bool {
+        let Some(open) = self.open_settings.clone() else {
+            return false;
+        };
+        self.cancel_pending_open();
+        let current = self.cancel_settings().or(self.settings_scope);
+        let scope = match current {
+            None => SettingsScope::Project,
+            Some(SettingsScope::Project) => SettingsScope::User,
+            Some(SettingsScope::User) => return self.settings_scope.is_some(),
+        };
+        match ardent_execution::spawn(move || open(scope)) {
+            Ok(job) => {
+                self.opening_settings = Some(OpeningSettings {
+                    scope,
+                    job,
+                    keys: Vec::new(),
+                })
+            }
+            Err(error) => self.closed_draft_message = Some(error.to_string()),
+        }
+        false
+    }
+
+    pub(super) fn settings_ready(&mut self) -> bool {
+        let Some(OpeningSettings { scope, job, keys }) = self
+            .opening_settings
+            .take_if(|opening| opening.job.is_finished())
+        else {
+            return false;
+        };
+        match job.join().and_then(|file| file) {
+            Ok(file) => self.pending_file = Some(EmbeddedFile::Settings(scope, file, keys)),
+            Err(error) => self.closed_draft_message = Some(error.to_string()),
+        }
+        true
     }
 
     pub(super) fn embedded_session(&self, file: EmbeddedFile) -> io::Result<EmbeddedSession> {
@@ -129,7 +186,7 @@ impl Browser {
         browser.show_key_hints = self.show_key_hints;
         let file = match file {
             EmbeddedFile::Source(file) => file,
-            EmbeddedFile::Settings(scope, file) => {
+            EmbeddedFile::Settings(scope, file, _) => {
                 browser.settings_scope = Some(scope);
                 browser.explorer = self.explorer.clone();
                 browser.list = self.list.clone();
@@ -175,12 +232,34 @@ impl Page {
     }
 }
 
+/// Open a file while accepting terminal events during format selection and preparation.
+///
+/// # Errors
+///
+/// Returns opening errors and the same terminal, refresh and write errors as [`run_single_file`].
+pub fn load_single_file(
+    open: impl FnOnce() -> io::Result<SingleFile> + Send + 'static,
+    theme: BrowserTheme,
+    preferences: Result<BrowserPreferences, String>,
+    mut refresh_theme: impl FnMut() -> io::Result<Option<BrowserTheme>>,
+) -> io::Result<()> {
+    let mut browser = configured(FileList::default(), theme, preferences);
+    browser.opening_file = Some(ardent_execution::spawn(open)?);
+    terminal::run(
+        browser,
+        |_| Err(io::Error::other("File not loaded")),
+        |_| Ok(refresh_theme()?.map(crate::BrowserUpdate::Theme)),
+        |_, _, _| Err(io::Error::other("File not loaded")),
+    )
+}
+
 /// Browse a source file in a new terminal session. Existing views can open it with
 /// [`crate::BrowserUpdate::OpenSingleFile`].
 ///
 /// # Errors
 ///
-/// Returns an error for an invalid outline or an unavailable terminal.
+/// Returns an error for an invalid outline, an unavailable terminal or a failed theme refresh.
+/// After restoring the terminal, reports unread write errors, including sync failures after a committed edit.
 pub fn run_single_file(
     file: SingleFile,
     theme: BrowserTheme,
@@ -189,9 +268,10 @@ pub fn run_single_file(
 ) -> io::Result<()> {
     let mut browser = configured(FileList::default(), theme, preferences);
     browser.open_single_document(file.document, file.inspect)?;
+    browser.loader = Some(Arc::new(move |_| (file.reload)()));
     terminal::run(
         browser,
-        move |_| (file.reload)(),
+        |_| Err(io::Error::other("File not loaded")),
         |_| Ok(refresh_theme()?.map(crate::BrowserUpdate::Theme)),
         move |target, text, active| (file.save)(target, text, active),
     )
@@ -239,9 +319,27 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_project_file_supersedes_pending_settings() {
+        let mut browser = Browser::new(files(None));
+        browser.open_settings = Some(Arc::new(|_| Ok(SettingsFile::Missing("settings".into()))));
+        browser.cycle_settings();
+        assert!(browser.opening_settings.is_some());
+        browser.enter(&|_| editing_document("file"));
+        assert!(browser.opening_settings.is_none());
+        assert!(!browser.settings_ready());
+        assert_eq!(browser.open_path(), Some("notes.md"));
+    }
+
+    #[test]
     fn settings_cycle_through_both_scopes_and_keep_the_parent_selection() -> io::Result<()> {
         use crossterm::event::KeyCode::{Char, Down, Esc};
-        use std::rc::Rc;
+        let wait = |browser: &mut Browser| {
+            let start = std::time::Instant::now();
+            while !browser.settings_ready() {
+                assert!(start.elapsed() < std::time::Duration::from_secs(3));
+                std::thread::yield_now();
+            }
+        };
 
         let load = |_: &str| editing_document("parent");
         let press = |browser: &mut Browser, key: KeyCode| {
@@ -252,7 +350,7 @@ mod tests {
         let mut parent = Browser::new(files(None));
         parent.enter(&load);
         press(&mut parent, Down);
-        parent.open_settings = Some(Rc::new(|scope| match scope {
+        parent.open_settings = Some(Arc::new(|scope| match scope {
             SettingsScope::Project => Ok(SettingsFile::File(Box::new(SingleFile::new(
                 file_document("project")?,
                 || file_document("project"),
@@ -262,6 +360,7 @@ mod tests {
             SettingsScope::User => Ok(SettingsFile::Missing("user/config.yaml".into())),
         }));
         assert!(!press(&mut parent, Char('S')));
+        wait(&mut parent);
         let file = parent.pending_file.take().expect("project request");
         let mut project = parent.embedded_session(file)?.browser;
         let frame = snapshot(&project, 110, 30).0.join("\n");
@@ -270,7 +369,8 @@ mod tests {
             "{frame}"
         );
         assert!(press(&mut project, Esc));
-        assert!(press(&mut project, Char('S')));
+        assert!(!press(&mut project, Char('S')));
+        wait(&mut project);
         let file = project.pending_file.take().expect("user request");
         let mut user = parent.embedded_session(file)?.browser;
         let frame = snapshot(&user, 110, 30).0.join("\n");

@@ -7,6 +7,8 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use std::time::{Duration, Instant};
+
 use crate::render::snapshot;
 use crate::tests::{files, scanned_document};
 
@@ -88,7 +90,7 @@ impl TagHost for Host {
     }
 }
 
-fn load(path: &str) -> io::Result<Document> {
+pub(crate) fn load(path: &str) -> io::Result<Document> {
     if path == TAG_CATALOG {
         return Ok(Document::tag_catalog(
             catalog(),
@@ -118,12 +120,12 @@ fn load(path: &str) -> io::Result<Document> {
     Ok(doc)
 }
 
-fn browser() -> (Browser, Arc<Mutex<Vec<String>>>) {
+pub(crate) fn browser() -> (Browser, Arc<Mutex<Vec<String>>>) {
     let host = Host::default();
     host.uses.store(3, Ordering::Relaxed);
     let saved = host.saved.clone();
     let mut browser = Browser::new(files(None));
-    browser.tag_host = Some(Box::new(host));
+    browser.tag_host = Some(Arc::new(Mutex::new(Box::new(host))));
     key(&mut browser, Enter);
     (browser, saved)
 }
@@ -140,6 +142,33 @@ fn type_text(browser: &mut Browser, text: &str) {
 
 fn view(browser: &Browser) -> String {
     snapshot(browser, 140, 38).0.join("\n")
+}
+
+#[test]
+fn assignment_runs_once_and_returns_queued_input_to_the_same_page() -> io::Result<()> {
+    let (mut browser, saved) = browser();
+    type_text(&mut browser, "t#reviewer");
+    browser.loader = Some(Arc::new(load));
+    key(&mut browser, Enter);
+    let next = KeyEvent::from(Char('j'));
+    browser
+        .pending_tag
+        .as_mut()
+        .expect("pending assignment")
+        .keys
+        .push(next);
+    let start = Instant::now();
+    loop {
+        if let Some(keys) = browser.poll_tag(&load) {
+            assert_eq!(keys, [next]);
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::yield_now();
+    }
+    assert!(browser.poll_tag(&load).is_none());
+    assert_eq!(*saved.lock().expect("assignment"), ["assign reviewer"]);
+    Ok(())
 }
 
 #[test]
@@ -523,7 +552,7 @@ fn delete_tag_modal_retains_focus_and_requires_the_updated_use_count() {
         ..Default::default()
     };
     let uses = host.uses.clone();
-    browser.tag_host = Some(Box::new(host));
+    browser.tag_host = Some(Arc::new(Mutex::new(Box::new(host))));
     key(&mut browser, Char('T'));
     let page = browser
         .opened
@@ -543,7 +572,28 @@ fn delete_tag_modal_retains_focus_and_requires_the_updated_use_count() {
         .path
         .clone();
     page.tree.reveal(&page.document.outline, &target);
+    browser.loader = Some(Arc::new(load));
     key(&mut browser, Char('d'));
+    let pending = browser.pending_tag.as_mut().expect("counting uses");
+    pending
+        .keys
+        .extend([KeyEvent::from(Enter), KeyEvent::from(Esc)]);
+    let start = Instant::now();
+    let queued = loop {
+        if let Some(keys) = browser.poll_tag(&load) {
+            break keys;
+        }
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::yield_now();
+    };
+    crate::terminal::replay(&mut browser, queued, |browser, event| {
+        key(browser, event.code);
+        Ok(None)
+    })
+    .expect("replay");
+    assert!(browser.pending_tag.is_none());
+    assert!(saved.lock().expect("writes").is_empty());
+    browser.loader = None;
     let question = "Delete #issue? Used in 0 places.";
     assert!(view(&browser).contains("Confirm deletion"));
     assert_eq!(view(&browser).matches(question).count(), 1);

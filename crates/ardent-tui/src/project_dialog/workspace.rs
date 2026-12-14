@@ -100,9 +100,7 @@ impl Dialog {
                 moves,
             };
             AgentPlan::reviewed(vec![step], move |feedback| {
-                let mut host = host
-                    .lock()
-                    .map_err(|_| io::Error::other("Source actions unavailable"))?;
+                let mut host = ardent_execution::acquire(&*host)?;
                 let result = host.execute_preview(&target, &revision, &request, &digest)?;
                 drop(host);
                 for location in locations {

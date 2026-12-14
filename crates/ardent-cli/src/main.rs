@@ -2,6 +2,7 @@ mod action_command;
 mod agent;
 mod browse;
 mod config_edit;
+mod execution;
 mod init;
 mod picker;
 mod plugin;
@@ -64,6 +65,21 @@ fn main() -> ExitCode {
         Ok(dir) => dir,
         Err(err) => return fail(format_args!("cannot read the working directory: {err}")),
     };
+    let session = match ardent_execution::session() {
+        Ok(session) => session,
+        Err(error) => return fail(error),
+    };
+    let status = if matches!(command, Command::Browse { .. }) {
+        dispatch(command, working_dir)
+    } else {
+        ardent_execution::spawn(move || dispatch(command, working_dir))
+            .and_then(ardent_execution::Job::join)
+            .unwrap_or_else(fail)
+    };
+    session.shutdown().map_or_else(fail, |()| status)
+}
+
+fn dispatch(command: Command, working_dir: PathBuf) -> ExitCode {
     match command {
         Command::Action { command } => status(action_command::run(&working_dir, command)),
         Command::Init => status(init::run(&working_dir)),

@@ -6,17 +6,18 @@ use ardent_core::tags::ValueType;
 
 use super::*;
 
-struct RenameResolver;
+struct RenameResolver(Arc<RenameProvider>);
 
 pub(crate) fn rename_registration(provider: Arc<RenameProvider>) -> WorkspaceRegistration {
     WorkspaceRegistration {
         id: "fixture.rename".into(),
-        resolver: Arc::new(RenameResolver),
+        resolver: Arc::new(RenameResolver(provider.clone())),
         provider,
     }
 }
 
 pub(crate) struct RenameProvider {
+    pub(crate) verify: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
     extra: Option<SourceReplacement>,
     calls: AtomicUsize,
     withdrawn: AtomicBool,
@@ -26,6 +27,7 @@ pub(crate) struct RenameProvider {
 impl Default for RenameProvider {
     fn default() -> Self {
         Self {
+            verify: Default::default(),
             calls: AtomicUsize::new(0),
             withdrawn: AtomicBool::new(false),
             projected: true,
@@ -109,6 +111,21 @@ impl WorkspaceProvider for RenameProvider {
 }
 
 impl WorkspaceResolver for RenameResolver {
+    fn fresh_reference_scope(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        node: &Node,
+        arguments: &[FieldValue],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Option<WorkspaceScope>> {
+        let Some(verify) = self.0.verify.get() else {
+            return Ok(None);
+        };
+        let scope = self.resolve_write_scope(snapshot, node, arguments, active)?;
+        verify();
+        Ok(Some(scope))
+    }
+
     fn revision(&self, _: &BTreeMap<String, String>, _: &dyn Fn() -> bool) -> io::Result<String> {
         Ok("fixture-1".into())
     }

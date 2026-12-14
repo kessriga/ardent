@@ -141,7 +141,7 @@ pub(crate) fn read_guarded<T>(
             file
         }
     };
-    lock.lock_shared()
+    crate::execution::lock(|| lock.try_lock_shared())
         .map_err(|e| path_error((path.to_owned(), e)))?;
     inspect().map(|value| (value, Some(lock)))
 }

@@ -1,4 +1,8 @@
 //! Keyboard navigation and terminal display for the outline browser.
+//!
+//! The application owns the execution session. After the browser returns, even on failure,
+//! call [`ardent_execution::Session::shutdown`] on the main thread. It waits for cleanup
+//! and delivers any deferred termination signal. Report shutdown errors to the caller.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -14,6 +18,7 @@ use ardent_core::project_tags::TagHost;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
 use ardent_core::theme::Theme;
+use ardent_execution::Job;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
@@ -33,7 +38,7 @@ mod project_dialog;
 mod render;
 mod replacement_review;
 mod single_file;
-pub use single_file::{SettingsFile, SettingsScope, SingleFile, run_single_file};
+pub use single_file::{SettingsFile, SettingsScope, SingleFile, load_single_file, run_single_file};
 mod settings;
 mod startup;
 mod tag_outline;
@@ -42,6 +47,7 @@ mod text_viewer;
 mod tree;
 pub use tag_outline::TAG_CATALOG;
 mod value_choices;
+mod writes;
 
 use editor::{PropertyCursor, PropertyList};
 use explorer::Explorer;
@@ -53,7 +59,7 @@ pub use project_dialog::{
 pub use render::source::{format_agent_body, source_content};
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
-use tree::Tree;
+use tree::{OpenRows, Tree};
 pub use value_choices::{PropertyUses, ReferenceChoices};
 pub type LoadPropertyCatalog = dyn Fn(&dyn Fn() -> bool) -> io::Result<BTreeMap<String, ardent_core::tags::PropertyChoice>>
     + Send
@@ -223,6 +229,7 @@ impl Document {
 
 struct SavedSelection {
     node: String,
+    moved_rows: Option<OpenRows>,
     property: Option<(PropertyList, String)>,
 }
 
@@ -363,11 +370,19 @@ impl Page {
     fn select_created(&mut self, path: String) {
         self.select_saved(SavedSelection {
             node: path,
+            moved_rows: None,
             property: None,
         });
     }
 
     fn select_saved(&mut self, saved: SavedSelection) {
+        if let Some(rows) = &saved.moved_rows {
+            rows.apply(&mut self.tree, &self.document.outline);
+        }
+        if saved.property.is_none() {
+            self.tree
+                .show_hidden_target(&self.document.outline, &saved.node);
+        }
         if !self.tree.reveal(&self.document.outline, &saved.node) {
             self.saved_selection = Some(saved);
             return;
@@ -413,7 +428,7 @@ impl Screen {
         let result = match error {
             Some(message) => Err(message.to_owned()),
             None => match load(path) {
-                Err(err) if path == TAG_CATALOG && err.kind() == io::ErrorKind::WouldBlock => {
+                Err(err) if terminal::loading(&err) => {
                     return previous.unwrap_or_else(|| Screen::Unavailable {
                         message: err.to_string(),
                         scroll: 0,
@@ -465,11 +480,14 @@ enum Focus {
 }
 
 struct Browser {
+    loader: Option<Arc<terminal::Loader>>,
     property_command: Option<property_commands::Running>,
     inspect_source: Option<Arc<single_file::Inspect>>,
     pending_file: Option<single_file::EmbeddedFile>,
     settings_scope: Option<SettingsScope>,
-    open_settings: Option<std::rc::Rc<single_file::OpenSettings>>,
+    open_settings: Option<Arc<single_file::OpenSettings>>,
+    opening_settings: Option<single_file::OpeningSettings>,
+    opening_file: Option<Job<io::Result<SingleFile>>>,
     theme: BrowserTheme,
     list: FileList,
     startup: Option<FormatWarmup>,
@@ -489,7 +507,8 @@ struct Browser {
     dropdown_visible_rows: u16,
     confirmation: Option<(String, Instant)>,
     closed_draft_message: Option<String>,
-    tag_host: Option<Box<dyn TagHost + Send>>,
+    tag_host: Option<Arc<Mutex<Box<dyn TagHost + Send>>>>,
+    pending_tag: Option<tag_outline::PendingTag>,
     actions: Option<Arc<Mutex<dyn SourceActions + Send>>>,
     agent: Option<Arc<dyn HostedAgent>>,
     dialog: Option<project_dialog::Dialog>,
@@ -508,10 +527,13 @@ impl Browser {
     fn new(list: FileList) -> Self {
         Self {
             property_command: None,
+            loader: None,
             inspect_source: None,
             pending_file: None,
             settings_scope: None,
             open_settings: None,
+            opening_settings: None,
+            opening_file: None,
             theme: BrowserTheme::default(),
             explorer: Explorer::new(&list.files),
             list,
@@ -531,6 +553,7 @@ impl Browser {
             confirmation: None,
             closed_draft_message: None,
             tag_host: None,
+            pending_tag: None,
             actions: None,
             agent: None,
             dialog: None,
@@ -615,6 +638,7 @@ impl Browser {
     ) -> Vec<crossterm::event::KeyEvent> {
         match update {
             BrowserUpdate::OpenSingleFile(file) => {
+                self.cancel_settings();
                 self.pending_file = Some(single_file::EmbeddedFile::Source(file))
             }
             BrowserUpdate::StartupStatus(message) => {
@@ -734,7 +758,9 @@ impl Browser {
             self.explorer.navigate(Action::Open);
             return;
         }
-        if let Some((path, error)) = self.list.file(&entry.path) {
+        let selected = entry.path.clone();
+        self.cancel_settings();
+        if let Some((path, error)) = self.list.file(&selected) {
             if error.is_none()
                 && self
                     .startup
@@ -808,7 +834,8 @@ pub fn run(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Save errors appear in the message bar.
+/// Returns terminal and refresh errors as in [`run`]. The browser shows save errors in the message bar.
+/// After restoring the terminal, it returns any unread write errors. A failed sync can follow a committed edit.
 pub fn run_with_edits(
     list: FileList,
     theme: BrowserTheme,
@@ -831,7 +858,7 @@ pub fn run_with_edits(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`].
+/// Returns terminal, refresh and unread write errors as in [`run_with_edits`].
 pub fn run_configured(
     list: FileList,
     theme: BrowserTheme,
@@ -852,7 +879,8 @@ pub fn run_configured(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. The message bar reports rejected insertions.
+/// Returns terminal, refresh and unread write errors as in [`run_with_edits`].
+/// The message bar reports rejected insertions.
 pub fn run_with_actions(
     list: impl Into<Option<FileList>>,
     theme: BrowserTheme,
@@ -872,12 +900,13 @@ pub fn run_with_actions(
 ///
 /// # Errors
 ///
-/// Returns terminal and refresh errors as in [`run`]. Session errors appear in the message bar.
+/// Returns terminal, refresh and unread write errors as in [`run_with_edits`].
+/// An approved plan can complete some steps before a later step fails.
 pub fn run_with_agent(
     list: impl Into<Option<FileList>>,
     theme: BrowserTheme,
     preferences: Result<BrowserPreferences, String>,
-    load: impl Fn(&str) -> io::Result<Document>,
+    load: impl Fn(&str) -> io::Result<Document> + Send + Sync + 'static,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
     save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
     + Send
@@ -886,14 +915,16 @@ pub fn run_with_agent(
     services: (
         impl SourceActions + Send + 'static,
         impl HostedAgent + 'static,
-        impl Fn(SettingsScope) -> io::Result<SettingsFile> + 'static,
+        impl Fn(SettingsScope) -> io::Result<SettingsFile> + Send + Sync + 'static,
     ),
 ) -> io::Result<()> {
     let (actions, agent, open_settings) = services;
     let mut browser = action_browser(list.into(), theme, preferences, actions);
     browser.agent = Some(Arc::new(agent));
-    browser.open_settings = Some(std::rc::Rc::new(open_settings));
-    terminal::run(browser, load, refresh, save)
+    browser.open_settings = Some(Arc::new(open_settings));
+    let load = Arc::new(load);
+    browser.loader = Some(load.clone());
+    terminal::run(browser, move |path| load(path), refresh, save)
 }
 
 fn action_browser(
@@ -907,7 +938,9 @@ fn action_browser(
     if discovering {
         browser.startup = Some(FormatWarmup::default());
     }
-    browser.tag_host = actions.project_tags();
+    browser.tag_host = actions
+        .project_tags()
+        .map(|host| Arc::new(Mutex::new(host)));
     browser.actions = Some(Arc::new(Mutex::new(actions)));
     browser
 }
@@ -1059,6 +1092,37 @@ mod tests {
         });
         browser.poll_save(load);
         handled
+    }
+
+    #[test]
+    fn closing_a_draft_retains_the_save_result_until_after_terminal_cleanup() {
+        use crate::render::Paging;
+        use KeyCode::{Char, Down, Enter, Tab};
+        use ardent_core::properties::NodeSourceSyncFailure;
+
+        let result = crate::writes::run(|| {
+            let load = |_: &str| editing_document("original");
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            for key in [Down, Tab, Down, Char('e')] {
+                browser.key(key, 4, false, &load);
+            }
+            let (sender, receiver) = std::sync::mpsc::channel();
+            browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
+                Ok(receiver)
+            });
+            drop(browser);
+            sender
+                .send(Err(io::Error::other(NodeSourceSyncFailure {
+                    node_path: "notes.md#saved".into(),
+                    error: "disk full".into(),
+                })))
+                .expect("session still owns the result");
+            Ok(())
+        });
+        let message = result.expect_err("failed sync").to_string();
+        assert!(message.contains("notes.md#saved") && message.contains("disk full"));
+        assert!(message.contains("ardent sync") && !message.contains("Press Enter"));
     }
 
     #[test]

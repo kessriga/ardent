@@ -103,7 +103,7 @@ pub(crate) fn save_edit_with_result(
         saved_definitions(report.tag_definitions);
         None
     })
-    .map_err(|err| io::Error::other(err.to_string()))
+    .map_err(io::Error::from)
 }
 
 mod local_declaration;

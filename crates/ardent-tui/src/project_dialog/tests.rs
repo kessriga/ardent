@@ -384,6 +384,35 @@ impl HostedAgent for Agent {
 }
 
 #[test]
+fn replay_enters_a_new_prompt_but_cannot_approve_a_plan() -> io::Result<()> {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(Agent(writes.clone())));
+    browser.enter(&load);
+    let queued = "Greset"
+        .chars()
+        .map(Char)
+        .chain([Enter, Char('y')])
+        .map(KeyEvent::from)
+        .collect();
+    let handle = |browser: &mut Browser, key: KeyEvent| {
+        press(browser, key.code);
+        finish(browser);
+        Ok(None)
+    };
+    crate::terminal::replay(&mut browser, queued, handle)?;
+    assert!(matches!(
+        browser.dialog.as_ref().map(|d| &d.stage),
+        Some(Stage::Review(_))
+    ));
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    press(&mut browser, Char('y'));
+    finish(&mut browser);
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[test]
 fn the_modal_requires_explicit_approval_of_the_displayed_plan_once() {
     let writes = Arc::new(AtomicUsize::new(0));
     let mut browser = Browser::new(files(None));
@@ -594,6 +623,86 @@ fn both_review_windows_page_multiline_replacements_before_dismissal() -> io::Res
         );
     }
     Ok(())
+}
+
+#[test]
+fn closing_the_session_collects_an_approved_write_failure() {
+    for (committed, minimized) in [(false, false), (true, false), (true, true)] {
+        let result = crate::writes::run(|| {
+            let mut browser = Browser::new(files(None));
+            browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+            browser.enter(&load);
+            press(&mut browser, Char('G'));
+            let (started, ready) = mpsc::channel();
+            browser
+                .dialog
+                .as_mut()
+                .expect("agent")
+                .work(true, "Executing", move |_| {
+                    started.send(()).expect("started");
+                    if committed {
+                        Err(io::Error::other(CommittedAgentEdit {
+                            step: 1,
+                            node_path: "notes.md".into(),
+                            error: "disk full".into(),
+                        }))
+                    } else {
+                        Ok(Stage::Refresh(
+                            "notes.md".into(),
+                            "Deleted notes.md. Sync failed: disk full".into(),
+                        ))
+                    }
+                });
+            ready
+                .recv_timeout(Duration::from_secs(3))
+                .map_err(io::Error::other)?;
+            if minimized {
+                press(&mut browser, Esc);
+                finish(&mut browser);
+            }
+            Ok(())
+        });
+        let message = result.expect_err("unclaimed write").to_string();
+        assert!(
+            message.contains("notes.md") && message.contains("disk full"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn closing_reports_only_unread_write_failures_after_polling() {
+    for (writing, reopen) in [(true, false), (true, true), (false, false)] {
+        let result = crate::writes::run(|| {
+            let mut browser = Browser::new(files(None));
+            browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+            browser.enter(&load);
+            press(&mut browser, Char('G'));
+            browser
+                .dialog
+                .as_mut()
+                .expect("agent")
+                .work(writing, "Working", |_| {
+                    Err(io::Error::other(
+                        "Applied a.rs\nFailed b.rs\nRun ardent sync",
+                    ))
+                });
+            press(&mut browser, Esc);
+            finish(&mut browser);
+            if reopen {
+                press(&mut browser, Char('G'));
+            }
+            Ok(())
+        });
+        if writing && !reopen {
+            assert_eq!(
+                result.expect_err("partial write").to_string(),
+                "Applied a.rs\nFailed b.rs\nRun ardent sync"
+            );
+        } else {
+            result.expect("no unread write");
+        }
+    }
 }
 
 #[test]
@@ -1216,6 +1325,32 @@ impl HostedAgent for ClarifyingAgent {
 }
 
 #[test]
+fn clarification_keeps_the_revision_loaded_for_a_parked_target() {
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(ClarifyingAgent));
+    browser.enter(&load);
+    press(&mut browser, Char('G'));
+    browser.opened.as_mut().expect("file").path = "other.md".into();
+    browser.loader = Some(Arc::new(|path| {
+        assert_eq!(path, "notes.md");
+        let mut doc = load(path)?;
+        doc.action_revision = "at submission".into();
+        Ok(doc)
+    }));
+    for answer in ["[reset]", "q"] {
+        for c in answer.chars() {
+            press(&mut browser, Char(c));
+        }
+        press(&mut browser, Enter);
+        finish(&mut browser);
+    }
+    assert!(matches!(
+        browser.dialog.expect("dialog").stage,
+        Stage::Review(_)
+    ));
+}
+
+#[test]
 fn answers_a_question_before_reviewing_and_accepts_altgr_text() {
     let mut browser = Browser::new(files(None));
     browser.agent = Some(Arc::new(ClarifyingAgent));
@@ -1731,6 +1866,7 @@ fn cancel_clarification_and_submit_the_parked_draft_on_another_node() {
     browser.enter(&load);
     press(&mut browser, Char('G'));
     browser.dialog.as_mut().expect("dialog").stage = Stage::Clarify {
+        revision: "initial".into(),
         question: "Which property?".into(),
         observed_revisions: Default::default(),
     };

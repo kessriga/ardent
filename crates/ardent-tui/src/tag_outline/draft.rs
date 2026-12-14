@@ -12,7 +12,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::Action;
 use crate::value_choices::ValueChoices;
-use crate::{Document, render};
+use crate::{ReferenceChoices, render};
 
 enum Field {
     Assign(ValueChoices),
@@ -238,7 +238,11 @@ impl TagInput {
         Ok(false)
     }
 
-    pub(super) fn confirm(&mut self, doc: &Document, host: &dyn TagHost) -> io::Result<bool> {
+    pub(super) fn confirm(
+        &mut self,
+        references: &ReferenceChoices,
+        host: &dyn TagHost,
+    ) -> io::Result<bool> {
         match &self.field {
             Field::Assign(choices) => {
                 if let Some(name) = choices.selected_creation() {
@@ -329,7 +333,7 @@ impl TagInput {
                     .definitions
                     .property_definition(&field.declaration)
                     .ok_or_else(|| io::Error::other("Missing declaration"))?;
-                field.allowed_values = Some(doc.reference_choices.load(&def)?);
+                field.allowed_values = Some(references.load(&def)?);
             }
             let choices = ValueChoices::for_creation_field(&field, &self.catalog.definitions, "");
             self.field = Field::Property {

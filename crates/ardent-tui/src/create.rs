@@ -20,7 +20,7 @@ use worker::{Operation, Response};
 
 use crate::tree::OpenRows;
 use crate::value_choices::{self, ValueChoices};
-use crate::{Action, Browser, Document, Screen, render};
+use crate::{Action, Browser, Document, SavedSelection, Screen, render};
 
 pub(super) struct RefreshFailure {
     open: Option<OpenRows>,
@@ -789,9 +789,21 @@ impl Browser {
         open: Option<OpenRows>,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) {
-        let Some(file) = self.opened.take() else {
+        let Some(mut file) = self.opened.take() else {
             return;
         };
+        let page = match &mut file.screen {
+            Screen::Outline(page) => Some(page),
+            Screen::Unavailable { previous, .. } => previous.as_mut(),
+        };
+        if let Some(page) = page {
+            // The resulting node path and expanded rows belong to the new revision.
+            page.saved_selection = Some(SavedSelection {
+                node: path.clone(),
+                property: None,
+                moved_rows: open,
+            });
+        }
         self.reload(file, None, load);
         if !self.message_hold.is_zero() {
             let label = if verb == ActionVerb::MoveNode {
@@ -800,19 +812,6 @@ impl Browser {
                 "Created"
             };
             self.confirmation = Some((format!("{label} {path}"), Instant::now()));
-        }
-        if let Some(file) = &mut self.opened {
-            let page = match &mut file.screen {
-                Screen::Outline(page) => Some(page),
-                Screen::Unavailable { previous, .. } => previous.as_mut(),
-            };
-            if let Some(page) = page {
-                if let Some(open) = open {
-                    open.apply(&mut page.tree, &page.document.outline);
-                }
-                page.tree.show_hidden_target(&page.document.outline, &path);
-                page.select_created(path);
-            }
         }
     }
 }

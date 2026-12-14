@@ -7,7 +7,8 @@ use std::io::{self, Read};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::str;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 mod language_server;
 mod session;
@@ -103,7 +104,7 @@ enum Manifest {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum EditType {
     Date,
@@ -657,8 +658,9 @@ impl<'a> InstalledPackages<'a> {
     }
 }
 
+#[derive(Clone)]
 enum Loaded<R> {
-    Verified(Vec<u8>, Option<Box<CacheConfig>>),
+    Verified(Arc<[u8]>, Option<Box<CacheConfig>>),
     Active(Box<R>),
 }
 
@@ -1009,14 +1011,27 @@ impl FormatPlugin {
         &self,
         call: impl FnOnce(&mut Runtime) -> Result<T, RuntimeError>,
     ) -> Result<T, RuntimeError> {
-        self.scanner
-            .lock()
-            .map_err(|_| RuntimeError::Invalid("format runtime lock poisoned"))?
-            .with_runtime(Runtime::compile_using, call)
+        if ardent_execution::cancelled() {
+            return Err(RuntimeError::Cancelled);
+        }
+        let mut scanner = match self.scanner.try_lock() {
+            Ok(scanner) => scanner,
+            Err(_) => ardent_execution::wait(async {
+                tokio::select! {
+                    biased;
+                    _ = ardent_execution::cancellation() => Err(RuntimeError::Cancelled),
+                    guard = self.scanner.lock() => Ok(guard),
+                }
+            })
+            .map_err(|e| RuntimeError::Failure(e.to_string()))??,
+        };
+        scanner.with_runtime(Runtime::compile_using, call)
     }
 }
 
 /// An enabled stored view package. Its field validation and display calls use the verified component bytes.
+/// Clones share verified code and start with independent guest state.
+#[derive(Clone)]
 pub struct ViewPlugin {
     pub name: String,
     pub namespace: String,
@@ -1178,7 +1193,7 @@ fn verified_package<R>(
     let filename = format!("{name}.yaml");
     let record_path = cache_dir.join(&filename);
     let loaded = if record_matches(&record_path, &record)? {
-        Loaded::Verified(bytes, cache.map(Box::new))
+        Loaded::Verified(bytes.into(), cache.map(Box::new))
     } else {
         let runtime = verify(&bytes, cache)?;
         layout::write_atomic(
@@ -1788,7 +1803,7 @@ mod tests {
             fs::rename(dir.join(actual), dir.join(expected))?;
         }
         assert!(matches!(
-            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
+            *load_rust(ardent.path())?.scanner.blocking_lock(),
             Loaded::Verified(..)
         ));
         Ok(())
@@ -1892,6 +1907,10 @@ mod tests {
             structure::content_hash(&fs::read(&component)?)
         );
         fs::write(component, b"broken replacement")?;
+        let mut concurrent = cached.clone();
+        assert!(concurrent.check(&Fields::new())?.is_empty());
+        assert!(matches!(cached.runtime, Loaded::Verified(..)));
+        assert!(first.clone().check(&Fields::new())?.is_empty());
         assert!(cached.check(&Fields::new())?.is_empty());
         assert!(matches!(cached.runtime, Loaded::Active(_)));
         assert!(load().is_err());
@@ -1939,17 +1958,69 @@ mod tests {
     }
 
     #[test]
+    fn shared_scanner_waiters_inside_another_runtime_return_an_error() -> TestResult {
+        let ardent = tempfile::tempdir()?;
+        install_rust(ardent.path())?;
+        let mut plugin = load_rust(ardent.path())?;
+        let shared = plugin.clone();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(async {
+            plugin.scan("file.rs", b"fn run() {}")?;
+            let _busy = shared.scanner.lock().await;
+            assert!(matches!(
+                plugin.scan("file.rs", b"fn run() {}"),
+                Err(RuntimeError::Failure(_))
+            ));
+            Ok(())
+        })
+    }
+
+    #[test]
+    fn shared_scanner_waiters_release_workers_and_cancel_individually() -> TestResult {
+        use std::{sync::mpsc, time::Duration};
+        let ardent = tempfile::tempdir()?;
+        install_rust(ardent.path())?;
+        let mut plugin = load_rust(ardent.path())?;
+        let expected = plugin.scan("file.rs", b"fn run() {}")?;
+        let busy = plugin.scanner.blocking_lock();
+        let (ready, entered) = mpsc::channel();
+        let mut requests = Vec::new();
+        for _ in 0..32 {
+            let mut plugin = plugin.clone();
+            let ready = ready.clone();
+            requests.push(ardent_execution::spawn(move || {
+                ready.send(()).expect("ready");
+                plugin.scan("file.rs", b"fn run() {}")
+            })?);
+        }
+        for _ in &requests {
+            entered.recv_timeout(Duration::from_secs(3))?;
+        }
+        let last = requests.pop().expect("remaining scan");
+        for request in &requests {
+            request.cancel();
+        }
+        for request in requests {
+            assert!(matches!(request.join()?, Err(RuntimeError::Cancelled)));
+        }
+        assert!(!last.is_finished());
+        drop(busy);
+        assert_eq!(last.join()??, expected);
+        assert_eq!(plugin.scan("file.rs", b"fn run() {}")?, expected);
+        Ok(())
+    }
+
+    #[test]
     fn only_verified_identical_bytes_skip_runtime_startup() -> TestResult {
         let ardent = tempfile::tempdir()?;
         let dir = install_rust(ardent.path())?;
         let first = load_rust(ardent.path())?;
-        assert!(matches!(
-            *first.scanner.lock().expect("scanner"),
-            Loaded::Active(_)
-        ));
+        assert!(matches!(*first.scanner.blocking_lock(), Loaded::Active(_)));
         let mut cached = load_rust(ardent.path())?;
         assert!(matches!(
-            *cached.scanner.lock().expect("scanner"),
+            *cached.scanner.blocking_lock(),
             Loaded::Verified(..)
         ));
 
@@ -1966,7 +2037,7 @@ mod tests {
         fs::write(&component, &rebuilt)?;
         let updated = load_rust(ardent.path())?;
         assert!(matches!(
-            *updated.scanner.lock().expect("scanner"),
+            *updated.scanner.blocking_lock(),
             Loaded::Active(_)
         ));
         assert_eq!(updated.version, first.version);
@@ -1978,11 +2049,11 @@ mod tests {
             .open(&manifest)?
             .write_all(b"\n# repackaged\n")?;
         assert!(matches!(
-            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
+            *load_rust(ardent.path())?.scanner.blocking_lock(),
             Loaded::Active(_)
         ));
         assert!(matches!(
-            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
+            *load_rust(ardent.path())?.scanner.blocking_lock(),
             Loaded::Verified(..)
         ));
 
@@ -1992,12 +2063,12 @@ mod tests {
             fs::read_to_string(&record)?.replace(INTERFACE, "ardent:format/scanner@9.9.9"),
         )?;
         assert!(matches!(
-            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
+            *load_rust(ardent.path())?.scanner.blocking_lock(),
             Loaded::Active(_)
         ));
         fs::remove_file(record)?;
         assert!(matches!(
-            *load_rust(ardent.path())?.scanner.lock().expect("scanner"),
+            *load_rust(ardent.path())?.scanner.blocking_lock(),
             Loaded::Active(_)
         ));
         Ok(())

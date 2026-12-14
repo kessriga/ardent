@@ -3,10 +3,10 @@
 #[cfg(test)]
 mod projection_tests;
 
+use ardent_execution::Job;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::sync::{Arc, Weak};
-use std::thread::{self, JoinHandle};
 
 use ardent_core::actions::{ActionParameter, AvailableActions, InspectedActions};
 use ardent_core::tags::{ActionDeclaration, ActionVerb};
@@ -364,7 +364,7 @@ fn inherited_grants(doc: &Document, node: usize) -> Vec<(Vec<String>, String, Ac
 pub(super) struct Discovery {
     node: usize,
     page: Weak<()>,
-    result: JoinHandle<io::Result<InspectedActions>>,
+    result: Job<io::Result<InspectedActions>>,
 }
 
 impl Discovery {
@@ -378,9 +378,9 @@ impl Discovery {
         let path = page.document.outline.nodes[node].path.clone();
         let revision = page.document.action_revision.clone();
         let lifetime = Arc::downgrade(&page.inspected_actions.lifetime);
-        let result = thread::Builder::new()
-            .name("inspect-actions".into())
-            .spawn(move || inspect(&path, &revision, &|| lifetime.strong_count() > 0))?;
+        let result = ardent_execution::spawn(move || {
+            inspect(&path, &revision, &|| lifetime.strong_count() > 0)
+        })?;
         Ok(Self {
             node,
             page: Arc::downgrade(&page.inspected_actions.lifetime),
@@ -466,9 +466,7 @@ impl Browser {
             })
         } else if let Some(host) = self.actions.clone() {
             Discovery::start(page, node, move |path, revision, active| {
-                host.lock()
-                    .map_err(|_| io::Error::other("Source actions unavailable"))?
-                    .inspect_actions(path, revision, active)
+                ardent_execution::acquire(&*host)?.inspect_actions(path, revision, active)
             })
         } else {
             page.inspected_actions.previous.remove(path);

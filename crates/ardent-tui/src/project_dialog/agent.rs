@@ -51,6 +51,7 @@ impl AgentFeedback {
             message,
             selection: selection.map(str::to_owned),
         });
+        ardent_execution::wake();
     }
 
     pub fn active(&self) -> bool {
