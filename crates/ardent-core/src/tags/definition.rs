@@ -33,6 +33,8 @@ impl std::fmt::Display for ValueType {
 pub struct PropertyDefinition {
     pub value_type: PropertyType,
     pub allowed_values: Option<Vec<crate::view::FieldValue>>,
+    /// An explicit empty list leaves input unrestricted but still marks String values as literal.
+    pub declared_empty_choices: bool,
     pub inherit_value: bool,
     pub inline: bool,
     pub required: bool,
@@ -84,8 +86,12 @@ impl PropertyDefinition {
 
     /// Whether marker-shaped text in this property's value is literal data.
     pub fn keeps_reference_markers_literal(&self) -> bool {
-        self.kind()
-            .is_some_and(|kind| literal_reference_markers(kind, self.allowed_values.is_some()))
+        self.kind().is_some_and(|kind| {
+            literal_reference_markers(
+                kind,
+                self.declared_empty_choices || self.allowed_values.is_some(),
+            )
+        })
     }
 
     pub fn new(value_type: impl Into<PropertyType>, inline: bool) -> Self {
@@ -95,6 +101,7 @@ impl PropertyDefinition {
             inherit_value: true,
             required: false,
             allowed_values: None,
+            declared_empty_choices: false,
             show_when_empty: None,
             description: None,
         }
@@ -279,9 +286,11 @@ impl MemberDefinition {
             required,
             inherit_value,
             show_when_empty,
+            allowed_values,
             ..
         } = self
         {
+            definition.declared_empty_choices = allowed_values.as_ref().is_some_and(Vec::is_empty);
             definition.required = *required;
             definition.inherit_value = *inherit_value;
             definition.allowed_values = self

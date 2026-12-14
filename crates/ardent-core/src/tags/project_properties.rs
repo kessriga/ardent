@@ -41,7 +41,8 @@ fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition,
                 .map(DeclarationValue::try_from)
                 .collect::<Result<Vec<_>, _>>()
         })
-        .transpose()?;
+        .transpose()?
+        .or_else(|| definition.declared_empty_choices.then(Vec::new));
     Ok(MemberDefinition::Detailed {
         kind: kind.clone(),
         allowed_values,

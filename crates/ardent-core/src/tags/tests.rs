@@ -1101,6 +1101,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
             inline: true,
             show_when_empty: None,
             allowed_values: None,
+            declared_empty_choices: false,
             description: Some("Priority of the issue.".into())
         })
     );
@@ -1926,7 +1927,14 @@ fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<
         (ValueType::Reference, "@[notes.md]"),
     ] {
         let declaration = MemberDefinition::draft(kind, Some(vec![]));
-        assert!(declaration.property_definition().parse(input).is_some());
+        let projected = declaration.property_definition();
+        assert!(projected.parse(input).is_some());
+        let copied = PropertyChoice::from_definition("local", projected.clone()).member?;
+        assert_eq!(copied.property_definition(), projected);
+        assert_eq!(
+            projected.keeps_reference_markers_literal(),
+            declaration.keeps_reference_markers_literal()
+        );
         assert_eq!(
             declaration.keeps_reference_markers_literal(),
             kind == ValueType::String
