@@ -81,6 +81,10 @@ pub(crate) fn save_edit_with_result(
                 None => Ok((changed.node_path != target.node).then_some(changed.node_path)),
             };
         }
+        EditKind::SyncDirectory(directory) => {
+            sync::source::retry_directory(&project.root, directory, None)?;
+            return Ok(None);
+        }
         EditKind::RefreshSource => {
             return project
                 .clone()
@@ -101,9 +105,21 @@ pub(crate) fn save_edit_with_result(
             active,
         }),
     )
-    .map_err(io::Error::from)?;
+    .map_err(save_error)?;
     saved_definitions(report.tag_definitions);
     Ok(None)
+}
+
+fn save_error(error: sync::SyncError) -> SaveError {
+    match error {
+        sync::SyncError::Io { path, source } => match SaveError::from(source) {
+            SaveError::Rejected(source) => {
+                SaveError::Rejected(sync::SyncError::Io { path, source }.into())
+            }
+            outcome => outcome,
+        },
+        other => SaveError::Rejected(other.into()),
+    }
 }
 
 mod local_declaration;

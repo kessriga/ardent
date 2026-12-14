@@ -20,7 +20,8 @@ mod windows_metadata;
 
 use super::{actions::PreparedEdit, source};
 use crate::{staging::Stage, update};
-pub(super) use replacement::{RecoveryRequired, Replacement};
+pub(super) use ardent_core::layout::RecoveryRequired;
+pub(super) use replacement::Replacement;
 
 pub(super) struct Insertion {
     pub edit: PreparedEdit,
@@ -272,7 +273,14 @@ impl<'a> Target<'a> {
         let staged = self.stage(candidate)?;
         before_write()?;
         staged.publish(self, original)?;
-        self.sync_parent()
+        self.sync_published_parent().map_err(Into::into)
+    }
+
+    pub(super) fn sync_published_parent(&self) -> Result<(), layout::DirectorySync> {
+        self.sync_parent().map_err(|source| layout::DirectorySync {
+            directory: self.root.join(self.relative_dir),
+            source,
+        })
     }
 
     pub(super) fn sync_parent(&self) -> io::Result<()> {

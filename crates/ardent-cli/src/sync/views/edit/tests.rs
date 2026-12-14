@@ -929,6 +929,45 @@ fn deadline_target(root: &Path) -> Result<EditTarget, Box<dyn Error>> {
     })
 }
 
+#[cfg(unix)]
+#[test]
+fn first_stored_edit_retries_only_the_unflushed_directory() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = project()?;
+    let root = project.path();
+    let mut target = deadline_target(root)?;
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join(VIEW_PATH);
+    let parent = path.parent().expect("view directory");
+    fs::create_dir_all(parent)?;
+    let permissions = fs::metadata(parent)?.permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o300))?;
+    let result = layout::write_atomic(&dir, VIEW_PATH, VIEW.as_bytes());
+    fs::set_permissions(parent, permissions)?;
+    assert_eq!(fs::read_to_string(&path)?, VIEW);
+    let Err(source) = result else {
+        // Privileged users can still open a write-only directory.
+        return Ok(());
+    };
+    let outcome = save_error(sync::SyncError::Io { path: dir, source });
+    let SaveError::DirectorySync { error, .. } = outcome else {
+        return Err(format!("expected a published edit, got {outcome}").into());
+    };
+    assert_eq!(error.directory, parent);
+    target.kind = EditKind::SyncDirectory(error.directory);
+    fs::write(&path, "later edit")?;
+    save_edit_with_result(
+        &sync::Project::new(root),
+        &target,
+        "unused",
+        &|| true,
+        |_| {},
+    )?;
+    assert_eq!(fs::read_to_string(path)?, "later edit");
+    Ok(())
+}
+
 #[test]
 fn first_stored_edit_validates_then_creates_one_anchored_entry() -> Result<(), Box<dyn Error>> {
     let project = project()?;

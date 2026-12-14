@@ -1,28 +1,16 @@
 //! Preserve the file actually displaced by publication until its revision has been verified.
-use std::fmt;
 #[cfg(windows)]
 use std::fs;
 use std::fs::File;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
-use ardent_core::layout;
+use ardent_core::layout::{self, RecoveryRequired};
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Directory, FileIdentity, Stage, Target, source, stale};
 
 const CANDIDATE: &str = "candidate";
-
-#[derive(Debug)]
-pub(in crate::sync) struct RecoveryRequired(String);
-
-impl fmt::Display for RecoveryRequired {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for RecoveryRequired {}
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Access {
@@ -240,7 +228,9 @@ impl Replacement {
         {
             return Err(self.retain(target, stale()));
         }
-        target.sync_parent()?;
+        if let Err(error) = target.sync_parent() {
+            return Err(self.retain(target, error));
+        }
         Err(stale())
     }
 
@@ -669,6 +659,14 @@ mod tests {
             error
                 .get_ref()
                 .is_some_and(|cause| cause.is::<RecoveryRequired>())
+        );
+        use ardent_core::properties::SaveError;
+        let outcome = SaveError::from(error);
+        assert!(matches!(outcome, SaveError::RecoveryRequired(_)));
+        assert!(
+            outcome
+                .to_string()
+                .contains(&*recovery.display().to_string())
         );
         assert_eq!(fs::read_to_string(path)?, "second editor");
         assert_eq!(fs::read_to_string(retained)?, "first editor");

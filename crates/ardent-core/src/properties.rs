@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
+
+use crate::layout::{DirectorySync, RecoveryRequired};
 
 use crate::actions::ArgumentEditor;
 use crate::commands::CommandId;
@@ -188,6 +191,8 @@ pub enum EditKind {
     },
     /// A source edit reached disk. Retrying this target only refreshes the outline.
     RefreshSource,
+    /// Retry the flush of an already published edit before refreshing its document.
+    SyncDirectory(PathBuf),
     /// The entry names the project config section. Keep its local value to distinguish an override from inheritance.
     Declaration {
         field: DeclarationField,
@@ -217,6 +222,10 @@ pub enum EditKind {
 }
 
 impl EditKind {
+    pub fn is_refresh(&self) -> bool {
+        matches!(self, Self::RefreshSource | Self::SyncDirectory(_))
+    }
+
     pub fn writer(&self) -> &Self {
         match self {
             Self::Command { writer, .. }
@@ -260,11 +269,37 @@ pub type SaveResult = Result<Option<String>, SaveError>;
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     #[error(transparent)]
-    Rejected(#[from] io::Error),
+    Rejected(io::Error),
+    #[error("Check the files before editing again. {0}")]
+    RecoveryRequired(#[source] RecoveryRequired),
+    #[error("The file changed on disk. {error}")]
+    DirectorySync {
+        node_path: Option<String>,
+        #[source]
+        error: DirectorySync,
+    },
     #[error("Saved {node_path}. Sync failed. {error}")]
     Sync { node_path: String, error: String },
     #[error("Saved {node_path}. Reload failed. {error}")]
     Reload { node_path: String, error: String },
+}
+
+impl From<io::Error> for SaveError {
+    fn from(error: io::Error) -> Self {
+        let error = match error.downcast::<DirectorySync>() {
+            Ok(error) => {
+                return Self::DirectorySync {
+                    node_path: None,
+                    error,
+                };
+            }
+            Err(error) => error,
+        };
+        match error.downcast::<RecoveryRequired>() {
+            Ok(error) => Self::RecoveryRequired(error),
+            Err(error) => Self::Rejected(error),
+        }
+    }
 }
 
 /// Identifies a writable field and the value the reader saw before starting an edit.

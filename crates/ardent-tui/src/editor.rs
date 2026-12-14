@@ -333,7 +333,7 @@ impl Draft {
 
     pub(crate) fn value_choices(&self) -> Option<&ValueChoices> {
         if self.saving()
-            || self.target.kind == EditKind::RefreshSource
+            || self.target.kind.is_refresh()
             || matches!(
                 self.picker,
                 Some(PickerPreview::Pending(_) | PickerPreview::Ready { .. })
@@ -561,7 +561,7 @@ impl PropertyCursor {
     pub(super) fn saving_name(&self) -> bool {
         self.draft.as_ref().is_some_and(|draft| {
             draft.target.row_name == "system.root.name"
-                && (draft.saving() || draft.target.kind == EditKind::RefreshSource)
+                && (draft.saving() || draft.target.kind.is_refresh())
         })
     }
 }
@@ -1044,7 +1044,7 @@ impl Page {
             && !draft.saving()
             && draft.list.is_none()
             && draft.confirmation.is_none()
-            && draft.target.kind != EditKind::RefreshSource
+            && !draft.target.kind.is_refresh()
         {
             let error = match self.edit_choices(&draft.target) {
                 Err(error) => Some(error.to_string()),
@@ -1415,7 +1415,7 @@ impl Page {
             .as_ref()
             .and_then(|c| c.draft.as_ref())
             .is_some_and(|draft| {
-                draft.target.kind == EditKind::RefreshSource
+                draft.target.kind.is_refresh()
                     || (matches!(draft.target.kind, EditKind::Source { .. }) && draft.saving())
             })
     }
@@ -1664,7 +1664,7 @@ impl Browser {
                     }
                 }
                 KeyCode::Esc
-                    if draft.target.kind == EditKind::RefreshSource
+                    if draft.target.kind.is_refresh()
                         || draft.confirmation.is_some()
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
@@ -1676,7 +1676,7 @@ impl Browser {
                     cursor.error = None;
                 }
                 KeyCode::Esc => {}
-                _ if draft.target.kind == EditKind::RefreshSource => {}
+                _ if draft.target.kind.is_refresh() => {}
                 key if draft.editing_property_name() => {
                     draft.edit_property_name(key, &page.document);
                     cursor.error = None;

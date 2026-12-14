@@ -35,6 +35,13 @@ pub(super) fn run(session: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
 pub(super) fn diagnostic(error: SaveError) -> io::Error {
     match error {
         SaveError::Rejected(error) => error,
+        SaveError::RecoveryRequired(_) => io::Error::other(error),
+        SaveError::DirectorySync { node_path, error } => {
+            let item = node_path.as_deref().unwrap_or("the edit");
+            io::Error::other(format!(
+                "Saved {item}. {error} The change may be lost after a crash. Check the directory and sync it before shutting down."
+            ))
+        }
         SaveError::Sync { node_path, error } => io::Error::other(format!(
             "Saved {node_path}. Sync failed. Retry with ardent sync. {error}"
         )),
@@ -47,6 +54,20 @@ pub(super) fn diagnostic(error: SaveError) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_after_a_directory_sync_failure_warns_about_durability() {
+        let message = diagnostic(SaveError::DirectorySync {
+            node_path: Some("file.rs#fn renamed".into()),
+            error: ardent_core::layout::DirectorySync {
+                directory: "src".into(),
+                source: io::Error::other("busy"),
+            },
+        })
+        .to_string();
+        assert!(message.contains("src") && message.contains("crash"));
+        assert!(!message.contains("Reopen"));
+    }
 
     #[test]
     fn closing_a_standalone_file_after_a_failed_reload_suggests_reopening_it() {

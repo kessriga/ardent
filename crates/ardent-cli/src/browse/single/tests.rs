@@ -69,11 +69,17 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> Result<(), S
     assert_eq!(name_edit(&refreshed, "renamed").node, saved);
     let mut refresh_only = edit.clone();
     refresh_only.node = saved.clone();
-    refresh_only.kind = EditKind::RefreshSource;
-    let retry = session.save(&refresh_only, "unused", &|| true, &|_| {
-        Err(io::Error::other("a refresh must not prepare a write"))
-    })?;
-    assert_eq!(retry, Some(saved));
+    for kind in [
+        EditKind::SyncDirectory(directory.path().to_owned()),
+        EditKind::RefreshSource,
+    ] {
+        refresh_only.kind = kind;
+        let retry = session.save(&refresh_only, "unused", &|| true, &|_| {
+            Err(io::Error::other("a refresh must not prepare a write"))
+        })?;
+        assert_eq!(retry.as_ref(), Some(&saved));
+        assert_eq!(fs::read_to_string(&path)?, expected);
+    }
     let refreshed_target = name_edit(&refreshed, "first");
     let replace = directory.path().join("replacement.rs");
     fs::write(&replace, expected)?;

@@ -123,6 +123,7 @@ impl Edit<'_> {
             | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }
             | EditKind::ActionEnabled { .. }
+            | EditKind::SyncDirectory(_)
             | EditKind::RefreshSource => Err(io::Error::other(
                 "Source properties require a source action",
             )),

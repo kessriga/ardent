@@ -238,17 +238,15 @@ impl Session {
                 })?;
                 edit.path
             }
-            EditKind::RefreshSource => {
-                if let Some(directory) = self.path.parent() {
-                    ardent_core::layout::sync_dir(directory).map_err(|error| {
-                        SaveError::Reload {
-                            node_path: target.node.clone(),
-                            error: error.to_string(),
-                        }
-                    })?;
-                }
+            EditKind::SyncDirectory(directory) => {
+                let parent = self
+                    .path
+                    .parent()
+                    .ok_or_else(|| io::Error::other("Missing source directory"))?;
+                source::retry_directory(parent, directory, Some(&target.node))?;
                 target.node.clone()
             }
+            EditKind::RefreshSource => target.node.clone(),
             _ => return Err(io::Error::other("This edit requires a project.").into()),
         };
         self.refreshed = Some(self.reload().map_err(|error| SaveError::Reload {

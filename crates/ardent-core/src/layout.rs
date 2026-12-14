@@ -34,6 +34,26 @@ pub fn structure_path(source_path: &str) -> String {
     format!("{FILES_DIR}/{source_path}/{STRUCTURE_FILE}")
 }
 
+/// The change is visible, but the filesystem has not confirmed that it will survive a crash.
+#[derive(Debug, thiserror::Error)]
+#[error("Could not sync directory {}. {source}", directory.display())]
+pub struct DirectorySync {
+    pub directory: PathBuf,
+    #[source]
+    pub source: io::Error,
+}
+
+impl From<DirectorySync> for io::Error {
+    fn from(error: DirectorySync) -> Self {
+        Self::new(error.source.kind(), error)
+    }
+}
+
+/// A replacement could not safely restore the displaced file.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct RecoveryRequired(pub String);
+
 /// Writes `contents` to `relative_path` inside `ardent_dir` through a temporary file in `cache/tmp/`, so that the
 /// target file has either its old or its new content, even after a crash or a power loss. Creates `cache/tmp/` and the
 /// parent directories of the target when they are missing. The file gets the permissions that `fs::write` gives a new
@@ -86,7 +106,7 @@ pub fn write_atomic_checked(
     check_revision()?;
     file.persist(&target).map_err(|err| err.error)?;
     if let Some(parent) = target.parent() {
-        sync_dir(parent)?;
+        sync_published_dir(parent)?;
     }
     Ok(())
 }
@@ -176,6 +196,14 @@ fn create_temp_file(tmp_dir: &Path) -> io::Result<NamedTempFile> {
 #[cfg(not(unix))]
 fn create_temp_file(tmp_dir: &Path) -> io::Result<NamedTempFile> {
     NamedTempFile::new_in(tmp_dir)
+}
+
+/// Use only after the caller has published the change.
+pub fn sync_published_dir(directory: &Path) -> Result<(), DirectorySync> {
+    sync_dir(directory).map_err(|source| DirectorySync {
+        directory: directory.to_owned(),
+        source,
+    })
 }
 
 /// Makes a rename or removal in `dir` survive a power loss.

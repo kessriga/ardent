@@ -403,61 +403,123 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
 }
 
 #[test]
-fn retry_after_a_committed_source_edit_only_syncs() {
-    use ardent_core::properties::{EditKind, SaveError};
-    let load = |_: &str| {
-        let mut document = editing_document("old")?;
-        for edit in document.edits.values_mut() {
-            edit.kind = EditKind::Source {
-                editor: ardent_core::actions::ArgumentEditor::SingleLine,
-                revision: "r1".into(),
-            };
-        }
-        Ok(document)
-    };
+fn recovery_files_prevent_resubmission_of_an_uncertain_edit() {
+    use ardent_core::layout::RecoveryRequired;
+
+    let load = |_: &str| editing_document("old");
     let mut browser = Browser::new(files(None));
     browser.property_editor = PropertyEditor::Standard;
     for key in [Enter, Down, KeyCode::Tab, Char('j'), Char('e')] {
         browser.key(key, 5, false, &load);
     }
-    let attempts = RefCell::new(Vec::new());
-    for key in [Enter, Char('!'), Enter] {
-        browser.handle_key(key.into(), &Paging::default(), &load, |target, _, _| {
+    let attempts = std::cell::Cell::new(0);
+    for _ in 0..2 {
+        browser.handle_key(Enter.into(), &Paging::default(), &load, |_, _, _| {
             let (send, receive) = mpsc::channel();
-            let result = if matches!(target.kind, EditKind::Source { .. }) {
-                Err(SaveError::Sync {
-                    node_path: "notes.md#renamed".into(),
-                    error: "busy".into(),
-                })
-            } else {
-                assert_eq!(target.node, "notes.md#renamed");
-                Ok(())
-            };
-            attempts.borrow_mut().push(target.kind.clone());
-            send.send(result.map(|()| None)).expect("live receiver");
+            attempts.set(attempts.get() + 1);
+            let error = io::Error::other(RecoveryRequired("retained at /recovery".into()));
+            send.send(Err(error.into())).expect("live receiver");
             Ok(receive)
         });
-        let first = attempts.borrow().len() == 1 && key == Enter;
-        if first {
-            browser.refresh(files(None), &|_| {
-                Err(io::Error::other("Source changed before sync."))
-            });
-        }
-        browser.poll_save(&load);
-        if first {
+        if browser.poll_save(&load) {
+            assert!(!browser.typing());
             let frame = crate::render::snapshot(&browser, 90, 20).0.join("\n");
-            assert!(frame.contains("Press Enter to retry sync"), "{frame}");
+            assert!(frame.contains("/recovery"), "{frame}");
         }
     }
-    assert_eq!(
-        *attempts.borrow(),
-        [
-            EditKind::Source {
-                editor: ardent_core::actions::ArgumentEditor::SingleLine,
-                revision: "r1".into()
+    assert_eq!(attempts.get(), 1);
+}
+
+#[test]
+fn retry_after_a_committed_source_edit_runs_only_the_failed_step() {
+    use ardent_core::properties::{EditKind, SaveError};
+    for (outcome, retry, operation) in [
+        (
+            SaveError::Sync {
+                node_path: "notes.md#renamed".into(),
+                error: "busy".into(),
             },
-            EditKind::RefreshSource
-        ]
-    );
-    assert!(!browser.typing());
+            EditKind::RefreshSource,
+            "sync",
+        ),
+        (
+            SaveError::Reload {
+                node_path: "notes.md#renamed".into(),
+                error: "busy".into(),
+            },
+            EditKind::RefreshSource,
+            "reload",
+        ),
+        (
+            SaveError::DirectorySync {
+                node_path: Some("notes.md#renamed".into()),
+                error: ardent_core::layout::DirectorySync {
+                    directory: "notes".into(),
+                    source: io::Error::other("busy"),
+                },
+            },
+            EditKind::SyncDirectory("notes".into()),
+            "directory sync",
+        ),
+    ] {
+        let outcome = RefCell::new(Some(outcome));
+        let load = |_: &str| {
+            let mut document = editing_document("old")?;
+            for edit in document.edits.values_mut() {
+                edit.kind = EditKind::Source {
+                    editor: ardent_core::actions::ArgumentEditor::SingleLine,
+                    revision: "r1".into(),
+                };
+            }
+            Ok(document)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.property_editor = PropertyEditor::Standard;
+        for key in [Enter, Down, KeyCode::Tab, Char('j'), Char('e')] {
+            browser.key(key, 5, false, &load);
+        }
+        let attempts = RefCell::new(Vec::new());
+        for key in [Enter, Char('!'), Enter] {
+            browser.handle_key(key.into(), &Paging::default(), &load, |target, _, _| {
+                let (send, receive) = mpsc::channel();
+                let result = if matches!(target.kind, EditKind::Source { .. }) {
+                    Err(outcome
+                        .borrow_mut()
+                        .take()
+                        .expect("only submit the edit once"))
+                } else {
+                    assert_eq!(target.node, "notes.md#renamed");
+                    Ok(())
+                };
+                attempts.borrow_mut().push(target.kind.clone());
+                send.send(result.map(|()| None)).expect("live receiver");
+                Ok(receive)
+            });
+            let first = attempts.borrow().len() == 1 && key == Enter;
+            if first {
+                browser.refresh(files(None), &|_| {
+                    Err(io::Error::other("Source changed before sync."))
+                });
+            }
+            browser.poll_save(&load);
+            if first {
+                let frame = crate::render::snapshot(&browser, 90, 20).0.join("\n");
+                assert!(
+                    frame.contains(&format!("Press Enter to retry {operation}")),
+                    "{frame}"
+                );
+            }
+        }
+        assert_eq!(
+            *attempts.borrow(),
+            [
+                EditKind::Source {
+                    editor: ardent_core::actions::ArgumentEditor::SingleLine,
+                    revision: "r1".into()
+                },
+                retry
+            ]
+        );
+        assert!(!browser.typing());
+    }
 }

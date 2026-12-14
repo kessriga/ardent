@@ -1,9 +1,10 @@
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use super::actions::PreparedEdit;
-use super::source_insertion::{FileIdentity, Target};
+use super::source_insertion::{Directory, FileIdentity, Target};
+use ardent_core::layout::{self, DirectorySync};
 use ardent_core::properties::SaveError;
 
 pub(crate) fn file_revision(file: &File, digest: &str) -> io::Result<String> {
@@ -59,9 +60,38 @@ pub(crate) fn replace_opened(
     }
     let staged = target.stage(&edit.bytes)?;
     staged.publish_checked(&target, original, before_write)?;
-    target.sync_parent().map_err(|error| SaveError::Reload {
-        node_path: edit.path.clone(),
-        error: error.to_string(),
+    target
+        .sync_published_parent()
+        .map_err(|error| SaveError::DirectorySync {
+            node_path: Some(edit.path.clone()),
+            error,
+        })
+}
+
+/// Pin the directory again after the original replacement handle has been released.
+pub(crate) fn retry_directory(
+    root: &Path,
+    directory: &Path,
+    node: Option<&str>,
+) -> Result<(), SaveError> {
+    let flush = || {
+        let relative = directory
+            .strip_prefix(root)
+            .ok()
+            .filter(|path| {
+                path.components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+            })
+            .ok_or_else(|| io::Error::other("The saved directory is outside this project."))?;
+        let parent = Directory::open(root, relative)?;
+        layout::sync_dir(&parent.pinned_path()?)
+    };
+    flush().map_err(|source| SaveError::DirectorySync {
+        node_path: node.map(str::to_owned),
+        error: DirectorySync {
+            directory: directory.to_owned(),
+            source,
+        },
     })
 }
 

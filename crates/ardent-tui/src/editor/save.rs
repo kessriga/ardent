@@ -4,9 +4,10 @@ use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
+use ardent_core::layout::RecoveryRequired;
 use ardent_core::properties::{EditKind, EditTarget, SaveError, SaveResult};
 
-use super::{Draft, PickerPreview, PropertyList, SavedDeclaration};
+use super::{Draft, PickerPreview, PropertyCursor, PropertyList, SavedDeclaration};
 use crate::{Browser, Document, SavedSelection};
 
 #[derive(Default)]
@@ -37,9 +38,9 @@ impl PendingSave {
     fn poll(&mut self) -> Option<SaveResult> {
         let result = match self.0.as_ref()?.try_recv() {
             Err(TryRecvError::Empty) => return None,
-            Err(TryRecvError::Disconnected) => {
-                Err(io::Error::other("The save worker stopped.").into())
-            }
+            Err(TryRecvError::Disconnected) => Err(SaveError::RecoveryRequired(RecoveryRequired(
+                "The save worker stopped before reporting the outcome.".into(),
+            ))),
             Ok(result) => result,
         };
         self.0 = None;
@@ -56,11 +57,56 @@ impl Draft {
         self.pending.0.is_some()
     }
 
-    fn retry_refresh(&mut self, node_path: String, operation: &str, error: &str) -> String {
-        self.target.node = node_path;
-        self.target.kind = EditKind::RefreshSource;
+    fn retry_refresh(
+        &mut self,
+        kind: EditKind,
+        node_path: Option<String>,
+        operation: &str,
+        error: &str,
+    ) -> String {
+        if let Some(node_path) = node_path {
+            self.target.node = node_path;
+        }
+        self.target.kind = kind;
         self.picker = None;
-        format!("Source saved. Press Enter to retry {operation}. {error}")
+        self.choices = None;
+        self.list = None;
+        self.composite = None;
+        self.ordinary_list = None;
+        self.add_property = None;
+        self.confirmation = None;
+        format!("Saved. Press Enter to retry {operation}. {error}")
+    }
+}
+
+impl PropertyCursor {
+    fn save_failed(&mut self, error: SaveError) {
+        let Some(draft) = &mut self.draft else { return };
+        self.error = Some(match error {
+            SaveError::Rejected(error) => {
+                if matches!(draft.target.kind, EditKind::Command { .. }) {
+                    self.draft = None;
+                }
+                error.to_string()
+            }
+            SaveError::RecoveryRequired(_) => {
+                self.draft = None;
+                error.to_string()
+            }
+            SaveError::DirectorySync { node_path, error } => draft.retry_refresh(
+                EditKind::SyncDirectory(error.directory),
+                node_path,
+                "directory sync",
+                &error.source.to_string(),
+            ),
+            SaveError::Sync { node_path, error } => {
+                draft.retry_refresh(EditKind::RefreshSource, Some(node_path), "sync", &error)
+            }
+            SaveError::Reload { node_path, error } => {
+                draft.retry_refresh(EditKind::RefreshSource, Some(node_path), "reload", &error)
+            }
+        });
+        self.error_scroll = 0;
     }
 }
 
@@ -109,21 +155,7 @@ impl Browser {
         let selected = match result {
             Ok(selected) => selected,
             Err(error) => {
-                cursor.error = Some(match error {
-                    SaveError::Rejected(error) => {
-                        if matches!(draft.target.kind, EditKind::Command { .. }) {
-                            cursor.draft = None;
-                        }
-                        error.to_string()
-                    }
-                    SaveError::Sync { node_path, error } => {
-                        draft.retry_refresh(node_path, "sync", &error)
-                    }
-                    SaveError::Reload { node_path, error } => {
-                        draft.retry_refresh(node_path, "reload", &error)
-                    }
-                });
-                cursor.error_scroll = 0;
+                cursor.save_failed(error);
                 return true;
             }
         };

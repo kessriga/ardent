@@ -236,14 +236,20 @@ impl Stored {
                 fs::remove_file(root.join(path))?;
                 let mut parent = path.parent();
                 while let Some(dir) = parent.filter(|p| *p != Path::new("views")) {
-                    layout::sync_dir(&root.join(dir))?;
+                    layout::sync_published_dir(&root.join(dir))?;
                     match fs::remove_dir(root.join(dir)) {
                         Ok(()) => parent = dir.parent(),
                         Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => break,
-                        Err(err) => return Err(err),
+                        Err(err) => {
+                            return Err(io::Error::other(layout::RecoveryRequired(format!(
+                                "Removed {}. Could not clean up {}. {err}",
+                                path.display(),
+                                dir.display()
+                            ))));
+                        }
                     }
                 }
-                layout::sync_dir(&root.join("views"))?;
+                layout::sync_published_dir(&root.join("views"))?;
             }
             self.digest = None;
         } else if let Some(expected) = &self.digest {

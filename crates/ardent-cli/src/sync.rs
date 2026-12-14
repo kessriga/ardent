@@ -43,7 +43,7 @@ pub(crate) use views::creation_store;
 use crate::project_root;
 use crate::tracked::{self, Patterns, TrackedFile};
 
-/// Why a sync did not run. Nothing in `.ardent/` changed, except that the lock file may exist.
+/// A sync can fail before the edit or while publishing its changes.
 pub enum SyncError {
     /// The caller withdrew the edit before it acquired the publication lock.
     EditCancelled,
