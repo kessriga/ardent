@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::structure::Structure;
 use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
 use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
 
@@ -226,13 +225,13 @@ impl TagRows {
 
 pub(crate) fn tag_properties(
     root: &Path,
-    path: &str,
-    structure: &Structure,
+    document: &super::ViewSource<'_>,
     (definitions, conflicts): (&TagDefinitions, &BTreeSet<String>),
     properties: &mut Arc<NodeProperties>,
     edits: &mut EditTargets,
     declarations: &mut BTreeMap<(usize, usize), String>,
 ) -> TagRows {
+    let (path, structure) = (document.path, document.structure);
     let relative = view_path(path, TAG_VIEW);
     let file = match read_regular(root, &relative).and_then(|bytes| parse(&bytes)) {
         Ok(file) => file,
@@ -246,7 +245,7 @@ pub(crate) fn tag_properties(
     };
     let mut assignments = BTreeMap::<usize, Vec<ViewEntry>>::new();
     for entry in file.entries {
-        if let Some(node) = entry.anchor.target(&structure.outline) {
+        if let Some(node) = document.target(&entry.anchor) {
             assignments.entry(node).or_default().push(entry);
         }
     }

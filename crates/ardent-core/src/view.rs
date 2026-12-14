@@ -354,34 +354,8 @@ impl Anchor {
 
     /// Looks up the display target in this source file. A surviving path takes precedence over the fingerprint.
     pub fn target(&self, outline: &Outline) -> Option<usize> {
-        if self.link.status.is_orphan() {
-            return None;
-        }
-        let root = &outline.nodes.first()?.path;
-        let suffix = self.link.path.strip_prefix(root)?;
-        if !suffix.is_empty() && !suffix.starts_with('#') {
-            return None;
-        }
-        outline
-            .nodes
-            .iter()
-            .position(|node| node.path == self.link.path)
-            .or_else(|| {
-                outline
-                    .nodes
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|(_, node)| node.fingerprint == self.link.fingerprint)
-                    .max_by_key(|(_, node)| {
-                        node.path
-                            .bytes()
-                            .zip(self.link.path.bytes())
-                            .take_while(|(a, b)| a == b)
-                            .count()
-                    })
-                    .map(|(index, _)| index)
-            })
+        let file = &outline.nodes.first()?.label;
+        AnchorIndex::new([(file.as_str(), outline)]).display_target(file, self)
     }
 }
 
@@ -407,6 +381,26 @@ mod tests {
             })
             .collect();
         Outline { nodes }
+    }
+
+    #[test]
+    fn indexed_display_stays_in_the_source_and_breaks_fingerprint_ties_in_outline_order()
+    -> Result<(), ReadError> {
+        let mut anchor = ViewFile::from_yaml(FIXTURE)?.entries.remove(0).anchor;
+        let print = anchor.link.fingerprint.as_str();
+        let local = outline(&[
+            ("notes.md#other", print),
+            ("notes.md#list.1/item.3", print),
+            ("notes.md#list.1/item.4", print),
+        ]);
+        let mut other = outline(&[("other.md#list.1/item.2", print)]);
+        other.nodes[0].path = "other.md".into();
+        let index = AnchorIndex::new([("notes.md", &local), ("other.md", &other)]);
+        assert_eq!(index.display_target("notes.md", &anchor), Some(2));
+        assert_eq!(index.display_target("other.md", &anchor), None);
+        anchor.link.status = Status::Orphan;
+        assert_eq!(index.display_target("notes.md", &anchor), None);
+        Ok(())
     }
 
     #[test]

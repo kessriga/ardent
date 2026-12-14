@@ -262,9 +262,8 @@ pub(in crate::sync) fn commit(
             .find(|entry| entry.id.as_deref() == Some(&target.entry))
             .ok_or_else(stale)?
     };
-    let node = entry
-        .anchor
-        .target(outline)
+    let node = index
+        .display_target(&target.file, &entry.anchor)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
     if matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }) {

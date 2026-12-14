@@ -80,8 +80,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
     let mut edits = Default::default();
     let tag_rows = views::tag_properties(
         &dir,
-        "notes.md",
-        &structure,
+        &views::ViewSource::new("notes.md", &structure),
         (&report.tag_definitions, &report.conflicting_tag_nodes),
         &mut Arc::default(),
         &mut edits,
@@ -254,8 +253,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     let mut declarations = Default::default();
     let tag_rows = views::tag_properties(
         &dir,
-        "notes.md",
-        &structure,
+        &views::ViewSource::new("notes.md", &structure),
         (&report.tag_definitions, &report.conflicting_tag_nodes),
         &mut rows,
         &mut edits,
@@ -479,8 +477,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     } = views::properties(
         &mut report.views,
         &ardent,
-        "notes.md",
-        &structure,
+        &views::ViewSource::new("notes.md", &structure),
         &views::SourceInputs::from(source),
         None,
     );

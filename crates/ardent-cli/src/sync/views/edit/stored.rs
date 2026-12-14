@@ -82,9 +82,8 @@ pub(super) fn candidate(
             let resolved = resolve::anchor(&index, &mut link, report.outlines_complete);
             let resolves_here = resolved == Some(target.file.as_str()) && link.path == target.node;
             let displays_here = stored_path == &path
-                && entry
-                    .anchor
-                    .target(outline)
+                && index
+                    .display_target(&target.file, &entry.anchor)
                     .is_some_and(|i| outline.nodes[i].path == target.node);
             if !resolves_here && !displays_here {
                 continue;
