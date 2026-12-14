@@ -46,7 +46,9 @@ pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
 pub use definition::{ChoiceSource, MemberDefinition, Members, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
-pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
+pub use metadata::{
+    ActionDeclaration, ActionMetadata, DeclarationSource, ShowWhenEmpty, TagMetadata,
+};
 pub use project_properties::PropertyChoice;
 pub use references::TagReference;
 pub use type_entities::{PROPERTY_BASE, TYPE};

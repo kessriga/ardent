@@ -175,7 +175,7 @@ tag-extensions:
         .iter()
         .find(|f| f.0 == "set-property")
         .expect("set property");
-    let Contents::Action(_, fields) = &set.3 else {
+    let Contents::Action(_, fields, _) = &set.3 else {
         unreachable!()
     };
     let assert_fields = |fields: &[Field]| {
@@ -257,7 +257,7 @@ fn the_same_property_on_two_nodes_keeps_both_targets_and_their_states() {
         &[],
         &TagDefinitions::default(),
     );
-    let Contents::Action(_, fields) = &rows[0].3 else {
+    let Contents::Action(_, fields, _) = &rows[0].3 else {
         unreachable!()
     };
     fn children<'a>(rows: &'a [Field], key: &str) -> &'a [Field] {
@@ -326,12 +326,13 @@ fn unavailable_workspace_actions_keep_their_signature_and_prototype() -> Result<
         &[],
         &definitions,
     );
-    let Contents::Action(_, fields) = &rows[0].3 else {
+    let Contents::Action(_, fields, summary) = &rows[0].3 else {
         unreachable!()
     };
+    assert_eq!(summary, "Rename the selected item.");
     for (key, value) in [
         ("system.root.base", "demo.rename"),
-        ("system.root.description", "Rename the selected item."),
+        ("system.root.description", ""),
         ("system.action.arguments", "new-name"),
         ("system.action.enabled", "false"),
     ] {
@@ -369,7 +370,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
         &[],
         &TagDefinitions::default(),
     );
-    let Contents::Action(_, fields) = &rows[0].3 else {
+    let Contents::Action(_, fields, _) = &rows[0].3 else {
         unreachable!()
     };
     let field = |key| fields.iter().find(|f| f.0 == key).expect("action field");
@@ -433,7 +434,7 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
         &[],
         &TagDefinitions::default(),
     );
-    let Contents::Action(_, fields) = &actions[0].3 else {
+    let Contents::Action(_, fields, _) = &actions[0].3 else {
         unreachable!()
     };
     let load = |_: &str| Ok(function_document(false));
@@ -512,7 +513,7 @@ fn delete_properties_explain_the_subtree_once() {
         &[],
         &TagDefinitions::default(),
     );
-    let Contents::Action(_, fields) = &rows[0].3 else {
+    let Contents::Action(_, fields, summary) = &rows[0].3 else {
         unreachable!()
     };
     let value = |name: &str| {
@@ -522,9 +523,10 @@ fn delete_properties_explain_the_subtree_once() {
             .map(|f| f.1.value.as_str())
     };
     assert_eq!(
-        value("system.root.description"),
-        Some("Deletes the node and its descendants from the source file.")
+        summary,
+        "Deletes the node and its descendants from the source file."
     );
+    assert_eq!(value("system.root.description"), Some(""));
     assert_eq!(value("system.action.arguments"), Some(""));
     assert_eq!(value("signature"), None);
     assert_eq!(value("scope"), None);
@@ -594,7 +596,7 @@ fn structural_create_choices_match_plugin_grants_and_can_be_empty() {
             .iter()
             .find(|f| f.0 == "create-node")
             .expect("create-node");
-        let Contents::Action(_, properties) = &create.3 else {
+        let Contents::Action(_, properties, _) = &create.3 else {
             unreachable!()
         };
         let inputs = properties
@@ -1820,7 +1822,7 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
         &[],
         &page.document.tag_definitions,
     );
-    let Contents::Action(_, fields) = &groups[0].3 else {
+    let Contents::Action(_, fields, _) = &groups[0].3 else {
         return Err(io::Error::other("expected delete action"));
     };
     let inspected = InspectionRows::Action("@delete-node", fields);

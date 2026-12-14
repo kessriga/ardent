@@ -201,7 +201,8 @@ fn group(
             tags.push(tag.clone());
         }
     }
-    let (prototype, mut fields) = action_values(name, verb, definitions);
+    let action = definitions.action_metadata(verb, name);
+    let mut fields = action_values(name, &action);
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
     let keys: BTreeSet<_> = choices.iter().map(|g| g.target).collect();
@@ -238,7 +239,8 @@ fn group(
         None,
         Contents::Action(
             owner.clone(),
-            instance_fields(definitions, prototype, fields),
+            instance_fields(definitions, action.prototype, fields),
+            action.summary.to_owned(),
         ),
     )
 }
@@ -253,7 +255,8 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         ActionVerb::MoveNode => "move-node",
         _ => "delete-node",
     };
-    let (prototype, mut fields) = action_values(name, grant.verb, definitions);
+    let action = definitions.action_metadata(grant.verb, name);
+    let mut fields = action_values(name, &action);
     if grant.verb == ActionVerb::AddProperty
         && let ActionOwner::Tag(tag) = owner
     {
@@ -270,7 +273,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         }
         (ActionVerb::Workspace, _) => parameter_list(
             &definitions
-                .parameters(prototype, ACTION_ARGUMENTS)
+                .parameters(action.prototype, ACTION_ARGUMENTS)
                 .unwrap_or_default(),
             definitions,
             ACTION_ARGUMENTS,
@@ -299,35 +302,18 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
         None,
         Contents::Action(
             owner.clone(),
-            instance_fields(definitions, prototype, fields),
+            instance_fields(definitions, action.prototype, fields),
+            action.summary.to_owned(),
         ),
     )
 }
 
-fn action_values<'a>(
-    name: &'a str,
-    verb: ActionVerb,
-    definitions: &TagDefinitions,
-) -> (&'a str, Vec<Field>) {
-    let (prototype, description) =
-        if verb == ActionVerb::Workspace && definitions.matches_tag(name, &[], "system.action") {
-            (
-                name,
-                definitions
-                    .tag_description(name)
-                    .unwrap_or_else(|| verb.description()),
-            )
-        } else {
-            ("system.action", verb.description())
-        };
-    let mut fields = vec![
-        scalar("name", name, Some("system.root.name")),
-        scalar("description", description, Some("system.root.description")),
-    ];
-    if let Some(call) = definitions.action_call(verb, name) {
+fn action_values(name: &str, action: &tags::ActionMetadata<'_>) -> Vec<Field> {
+    let mut fields = vec![scalar("name", name, Some("system.root.name"))];
+    if let Some(call) = &action.call {
         fields.push(scalar("call", call.call(), Some("system.action.call")));
     }
-    (prototype, fields)
+    fields
 }
 
 fn enabled(value: bool, instance: Option<&InspectorAction>) -> Field {
