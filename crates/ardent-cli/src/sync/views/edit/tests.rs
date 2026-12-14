@@ -929,6 +929,20 @@ fn deadline_target(root: &Path) -> Result<EditTarget, Box<dyn Error>> {
     })
 }
 
+#[test]
+fn first_stored_edit_is_rejected_if_an_older_write_fails_recovery() {
+    let source = layout::DirectorySync {
+        directory: "older-write".into(),
+        source: io::Error::other("cannot flush an earlier view"),
+    };
+    let outcome = save_error(sync::SyncError::Io {
+        path: layout::ARDENT_DIR.into(),
+        source: source.into(),
+    });
+    assert!(matches!(outcome, SaveError::Rejected(_)));
+    assert!(outcome.to_string().contains("earlier view"));
+}
+
 #[cfg(unix)]
 #[test]
 fn first_stored_edit_retries_only_the_unflushed_directory() -> Result<(), Box<dyn Error>> {
@@ -950,7 +964,7 @@ fn first_stored_edit_retries_only_the_unflushed_directory() -> Result<(), Box<dy
         // Privileged users can still open a write-only directory.
         return Ok(());
     };
-    let outcome = save_error(sync::SyncError::Io { path: dir, source });
+    let outcome = save_error(sync::SyncError::Edit(source.into()));
     let SaveError::DirectorySync { error, .. } = outcome else {
         return Err(format!("expected a published edit, got {outcome}").into());
     };

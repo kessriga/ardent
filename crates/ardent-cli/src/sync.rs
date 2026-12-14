@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
+use ardent_core::properties::SaveError;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::TagDefinitions;
 use ardent_core::view::Reference;
@@ -47,6 +48,8 @@ use crate::tracked::{self, Patterns, TrackedFile};
 pub enum SyncError {
     /// The caller withdrew the edit before it acquired the publication lock.
     EditCancelled,
+    /// Only the requested edit can report a committed write to its caller.
+    Edit(SaveError),
     NoProject(PathBuf),
     Io {
         path: PathBuf,
@@ -67,6 +70,7 @@ pub enum SyncError {
 impl fmt::Display for SyncError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Edit(error) => error.fmt(f),
             Self::EditCancelled => f.write_str("The edit closed."),
             Self::NoProject(dir) => write!(
                 f,
@@ -442,10 +446,7 @@ fn run_with_lock(
     }
     if let Run::Edit(edit) = mode {
         edit.commit(&ardent_dir, &report, &walk.files, &mut plugins, &mut views)
-            .map_err(|source| SyncError::Io {
-                path: ardent_dir,
-                source,
-            })?;
+            .map_err(|error| SyncError::Edit(error.into()))?;
         return Ok(report);
     }
     if let Err(err) = views::sync(

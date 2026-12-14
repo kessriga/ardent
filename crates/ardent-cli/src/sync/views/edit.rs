@@ -112,12 +112,7 @@ pub(crate) fn save_edit_with_result(
 
 fn save_error(error: sync::SyncError) -> SaveError {
     match error {
-        sync::SyncError::Io { path, source } => match SaveError::from(source) {
-            SaveError::Rejected(source) => {
-                SaveError::Rejected(sync::SyncError::Io { path, source }.into())
-            }
-            outcome => outcome,
-        },
+        sync::SyncError::Edit(outcome) => outcome,
         other => SaveError::Rejected(other.into()),
     }
 }
