@@ -343,7 +343,7 @@ fn assert_project_references(project: &Project, first: &str, second: &str) -> Te
         .property_definition("review.target")
         .ok_or("missing review.target")?;
     assert_eq!(
-        declaration.allowed_values,
+        declaration.choices.into_allowed(),
         Some(vec![
             FieldValue::Text(format!("@[{first}]")),
             FieldValue::Text(format!("@[{second}]"))

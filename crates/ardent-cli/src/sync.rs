@@ -12,9 +12,9 @@ use std::time::SystemTime;
 
 use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
-use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
+use ardent_core::properties::SaveError;
 use ardent_core::structure::{self, Stamp, Structure};
-use ardent_core::tags::{ReferenceType, TagDefinitions};
+use ardent_core::tags::TagDefinitions;
 use ardent_core::view::Reference;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
@@ -27,6 +27,8 @@ pub(crate) mod actions;
 mod cache_names;
 mod config_references;
 mod definition_edit;
+mod edit;
+use edit::Edit;
 mod project_reads;
 pub(crate) use project_reads::SourceSnapshots;
 pub(crate) mod settings;
@@ -42,10 +44,12 @@ pub(crate) use views::creation_store;
 use crate::project_root;
 use crate::tracked::{self, Patterns, TrackedFile};
 
-/// Why a sync did not run. Nothing in `.ardent/` changed, except that the lock file may exist.
+/// A sync can fail before the edit or while publishing its changes.
 pub enum SyncError {
     /// The caller withdrew the edit before it acquired the publication lock.
     EditCancelled,
+    /// Only the requested edit can report a committed write to its caller.
+    Edit(SaveError),
     NoProject(PathBuf),
     Io {
         path: PathBuf,
@@ -66,6 +70,7 @@ pub enum SyncError {
 impl fmt::Display for SyncError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Edit(error) => error.fmt(f),
             Self::EditCancelled => f.write_str("The edit closed."),
             Self::NoProject(dir) => write!(
                 f,
@@ -173,14 +178,8 @@ pub fn run(working_dir: &Path) -> Result<Report, SyncError> {
 
 pub(crate) enum Run<'a> {
     Once,
-    Browse {
-        verify: Option<&'a str>,
-    },
-    Edit {
-        target: &'a EditTarget,
-        value: &'a str,
-        active: &'a dyn Fn() -> bool,
-    },
+    Browse { verify: Option<&'a str> },
+    Edit(Edit<'a>),
 }
 
 /// Sync this project even if an enclosing directory is also a project. A browser can request a
@@ -189,7 +188,7 @@ pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> 
     let ardent_dir = project.root.join(ARDENT_DIR);
     // Saving rechecks ownership and enablement after any competing project write.
     let edit_lock = match mode {
-        Run::Edit { active, .. } => Some(edit_lock(&ardent_dir, active)?),
+        Run::Edit(edit) => Some(edit_lock(&ardent_dir, edit.active)?),
         _ => None,
     };
     run_with_lock(project, mode, edit_lock, None, &BTreeMap::new())
@@ -228,7 +227,7 @@ fn run_with_lock(
     let user_dir = crate::xdg::config_dir();
     let parse = match mode {
         Run::Once => settings::Read::Full,
-        Run::Browse { .. } | Run::Edit { .. } => settings::Read::Browse,
+        Run::Browse { .. } | Run::Edit(_) => settings::Read::Browse,
     };
     let settings = || {
         let result = settings::resolved_snapshot(root, user_dir.as_deref(), parse);
@@ -254,7 +253,7 @@ fn run_with_lock(
         None => lock(&ardent_dir)?,
     };
     let active: &dyn Fn() -> bool = match mode {
-        Run::Edit { active, .. } => active,
+        Run::Edit(edit) => edit.active,
         _ => &|| true,
     };
     actions::recover_workspace(project, &project_lock, active)
@@ -272,13 +271,13 @@ fn run_with_lock(
     let (config, text, dependencies) = settings()?;
     let (mut patterns, overrides) = project_patterns(root, &config).map_err(pattern_error)?;
     let cache_dir = settings::compilation_dir(root, config.compilation_cache.unwrap_or_default());
-    report.config_reference_source = (matches!(mode, Run::Edit { .. })
+    report.config_reference_source = (matches!(mode, Run::Edit(_))
         || config_references::has_references(&config))
     .then_some(text);
     let packages =
         match InstalledPackages::for_sync(&ardent_dir, user_dir.as_deref(), cache_dir.as_deref()) {
             Ok(packages) => packages,
-            Err(err) if matches!(mode, Run::Edit { .. }) => {
+            Err(err) if matches!(mode, Run::Edit(_)) => {
                 return Err(SyncError::Io {
                     path: ardent_dir,
                     source: io::Error::other(err),
@@ -401,164 +400,25 @@ fn run_with_lock(
     report.removed = reconcile_cache(&files_dir, &walk.files, stale, &mut report.errors);
     let mut preparation =
         startup_status.map(|status| startup::Preparation::new(&walk.files, &plugins, status));
-    let reference_file = match mode {
-        Run::Edit { value, .. } => Reference::path_in_text(value).map(actions::source_file),
-        _ => None,
-    };
-    for file in &walk.files {
-        if ardent_execution::cancelled() {
-            return Err(SyncError::Io {
-                path: root.to_owned(),
-                source: io::ErrorKind::Interrupted.into(),
-            });
-        }
-        ardent_execution::yield_work();
-        let plugin = &mut plugins[file.format];
-        let verify = match mode {
-            Run::Browse { verify } => verify,
-            Run::Edit { target, .. } => Some(target.file.as_str()),
-            Run::Once => None,
-        };
-        let same_file = Some(file.path.as_str());
-        let check = if verify == same_file || reference_file.as_deref() == same_file {
-            SourceCheck::Content
-        } else {
-            SourceCheck::Stamp
-        };
-        let outcome = match source::open_regular(&root.join(&file.path)) {
-            Ok(source) => sync_file(
-                source,
-                &ardent_dir,
-                &file.path,
-                plugin,
-                &unavailable,
-                check,
-                preparation.as_mut(),
-            ),
-            Err(error) => {
-                if error.kind() == io::ErrorKind::PermissionDenied {
-                    report.read_denied.push(file.path.clone());
-                }
-                Err(error.into())
-            }
-        };
-        let error = match outcome {
-            Ok((outcome, digest)) => {
-                report.scanned += usize::from(matches!(outcome, Outcome::Scanned));
-                hash_part(&mut report.structure_inputs, file.path.as_bytes());
-                report.structure_inputs.update(digest.as_bytes());
-                None
-            }
-            Err(err) => Some(format!("{err} (format {})", plugin.name)),
-        };
-        report.files.push((file.path.clone(), error));
-    }
+    scan_files(
+        root,
+        &walk.files,
+        &mut plugins,
+        &unavailable,
+        &mode,
+        preparation.as_mut(),
+        &mut report,
+    )?;
     report.outlines_complete =
         stale == StaleStructures::Remove && report.files.iter().all(|(_, error)| error.is_none());
     report.tag_definitions = config.tag_definitions;
-    // A first visibility override can target a format tag the project has never referenced.
-    let stored_node_type = match mode {
-        Run::Edit { target, .. } if matches!(target.kind, EditKind::UnsetStored { .. }) => walk
-            .files
-            .iter()
-            .find(|file| file.path == target.file)
-            .and_then(|file| {
-                let (text, _) =
-                    read_structure_text(&ardent_dir.join(layout::structure_path(&file.path)))?;
-                let structure = Structure::from_yaml(&text).ok()?;
-                structure
-                    .outline
-                    .nodes
-                    .into_iter()
-                    .find(|node| node.path == target.node)
-                    .map(|node| node.type_tag)
-            }),
-        _ => None,
+    let catalog = match mode {
+        Run::Edit(edit) => edit.catalog(&ardent_dir, &walk.files, &report.tag_definitions),
+        _ => tag_definitions::Catalog::Referenced(None),
     };
-    let edited_format_tag = match &mode {
-        Run::Edit { target, .. } if let EditKind::AddProperty { owner, .. } = &target.kind => {
-            Some(match owner {
-                PropertyOwner::Tag(id) => id.as_str(),
-                PropertyOwner::Node { type_tag, .. } => type_tag.as_str(),
-            })
-        }
-        Run::Edit { target, .. }
-            if let EditKind::UnsetTag { type_tag, .. }
-            | EditKind::AssignedTags { type_tag, .. } = target.kind.writer() =>
-        {
-            Some(type_tag.as_str()).filter(|id| id.contains('.'))
-        }
-        Run::Edit { target, .. } if matches!(target.kind, EditKind::UnsetStored { .. }) => {
-            stored_node_type.as_deref()
-        }
-        Run::Edit { target, .. } if let EditKind::ChildDefault { owner, .. } = &target.kind => {
-            Some(owner.as_str())
-        }
-        Run::Edit { target, .. }
-            if target.entry == "property-overrides"
-                && matches!(
-                    target.kind,
-                    EditKind::Declaration {
-                        field: DeclarationField::PropertyShowWhenEmpty,
-                        ..
-                    }
-                ) =>
-        {
-            target.field.rsplit_once('.').map(|(owner, _)| owner)
-        }
-
-        Run::Edit { target, .. }
-            if matches!(
-                target.kind,
-                EditKind::Declaration {
-                    field: DeclarationField::TagShowWhenEmpty,
-                    ..
-                }
-            ) =>
-        {
-            Some(target.field.as_str())
-        }
-        _ => None,
-    }
-    .filter(|id| !report.tag_definitions.contains_tag(id));
     tag_definitions::resolve(
         &mut report.tag_definitions,
-        match &mode {
-            Run::Edit { target, .. }
-                if matches!(
-                    target.kind.writer(),
-                    EditKind::AssignedTags { .. } | EditKind::AppendDeclaredTag { .. }
-                ) =>
-            {
-                tag_definitions::Catalog::All
-            }
-            Run::Edit { target, .. }
-                if matches!(
-                    target.kind,
-                    EditKind::FixedChoices { .. }
-                        | EditKind::RenameProperty { .. }
-                        | EditKind::DeleteProperty { .. }
-                        | EditKind::AddProperty { .. }
-                        | EditKind::Declaration {
-                            field: DeclarationField::ValueTypeSetting {
-                                setting: ReferenceType::TARGET_TAG,
-                                ..
-                            },
-                            ..
-                        }
-                        | EditKind::LocalDeclaration {
-                            field: DeclarationField::ValueTypeSetting {
-                                setting: ReferenceType::TARGET_TAG,
-                                ..
-                            },
-                            ..
-                        }
-                ) =>
-            {
-                tag_definitions::Catalog::All
-            }
-            _ => tag_definitions::Catalog::Referenced(edited_format_tag),
-        },
+        catalog,
         tag_definitions::Packages {
             formats: &mut plugins,
             views: tag_definitions::ViewDeclarations::from_plugins(&views, &report.values)
@@ -584,80 +444,9 @@ fn run_with_lock(
                 .push(format!("{key}: unknown value type {kind}"));
         }
     }
-    if let Run::Edit {
-        target,
-        value,
-        active,
-    } = mode
-    {
-        let tracked = walk.files.iter().find(|file| file.path == target.file);
-        let format = tracked.and_then(|file| plugins.get_mut(file.format));
-        match target.kind.writer() {
-            EditKind::Declaration {
-                field: DeclarationField::PropertyInheritValue,
-                ..
-            } if target.original != value => {
-                views::inheritance::commit(&ardent_dir, &report, target, value, active)
-            }
-            EditKind::ChangeInheritance { .. } => {
-                Err(io::Error::other("Invalid nested inheritance edit"))
-            }
-            EditKind::RenameProperty { .. } | EditKind::DeleteProperty { .. } => {
-                views::rename::commit(&ardent_dir, &report, target, value, active)
-            }
-            EditKind::FixedChoices { .. } => {
-                views::choice_edit::commit(&ardent_dir, &report, target, active)
-            }
-            EditKind::Command { .. }
-            | EditKind::ResetValue { .. }
-            | EditKind::UnsetValue { .. }
-            | EditKind::Source { .. }
-            | EditKind::ReviewedSource { .. }
-            | EditKind::ActionEnabled { .. }
-            | EditKind::RefreshSource => Err(io::Error::other(
-                "Source properties require a source action",
-            )),
-            EditKind::Stored
-            | EditKind::UnsetStored { .. }
-            | EditKind::AssignedTags { .. }
-            | EditKind::Tag { .. }
-            | EditKind::UnsetTag { .. }
-            | EditKind::LocalDeclaration { .. }
-            | EditKind::AddProperty {
-                owner: PropertyOwner::Node { .. },
-                ..
-            } => views::commit(
-                &ardent_dir,
-                &report,
-                format,
-                &mut views,
-                target,
-                value,
-                active,
-            ),
-            EditKind::ChildDefault { .. } | EditKind::TagField { .. } => {
-                let definition = report.tag_definitions.property_definition(&target.field);
-                let check = match definition.filter(|_| !value.is_empty()) {
-                    Some(definition) => {
-                        views::reference_choices::validate(&ardent_dir, &report, &definition, value)
-                    }
-                    None => Ok(()),
-                };
-                check.and_then(|()| {
-                    definition_edit::commit(&ardent_dir, target, value, active, &report)
-                })
-            }
-            EditKind::Declaration { .. }
-            | EditKind::AppendDeclaredTag { .. }
-            | EditKind::AddProperty {
-                owner: PropertyOwner::Tag(_),
-                ..
-            } => definition_edit::commit(&ardent_dir, target, value, active, &report),
-        }
-        .map_err(|source| SyncError::Io {
-            path: ardent_dir,
-            source,
-        })?;
+    if let Run::Edit(edit) = mode {
+        edit.commit(&ardent_dir, &report, &walk.files, &mut plugins, &mut views)
+            .map_err(|error| SyncError::Edit(error.into()))?;
         return Ok(report);
     }
     if let Err(err) = views::sync(
@@ -679,6 +468,71 @@ fn run_with_lock(
         report.compilation_dir = cache_dir;
     }
     Ok(report)
+}
+
+fn scan_files(
+    root: &Path,
+    files: &[TrackedFile],
+    plugins: &mut [FormatPlugin],
+    unavailable: &HashSet<&str>,
+    mode: &Run<'_>,
+    mut preparation: Option<&mut startup::Preparation<'_>>,
+    report: &mut Report,
+) -> Result<(), SyncError> {
+    let ardent_dir = root.join(ARDENT_DIR);
+    let reference_file = match mode {
+        Run::Edit(edit) => Reference::path_in_text(edit.value).map(actions::source_file),
+        _ => None,
+    };
+    let verify = match mode {
+        Run::Browse { verify } => *verify,
+        Run::Edit(edit) => Some(edit.target.file.as_str()),
+        Run::Once => None,
+    };
+    for file in files {
+        if ardent_execution::cancelled() {
+            return Err(SyncError::Io {
+                path: root.to_owned(),
+                source: io::ErrorKind::Interrupted.into(),
+            });
+        }
+        ardent_execution::yield_work();
+        let plugin = &mut plugins[file.format];
+        let same_file = Some(file.path.as_str());
+        let check = if verify == same_file || reference_file.as_deref() == same_file {
+            SourceCheck::Content
+        } else {
+            SourceCheck::Stamp
+        };
+        let outcome = match source::open_regular(&root.join(&file.path)) {
+            Ok(source) => sync_file(
+                source,
+                &ardent_dir,
+                &file.path,
+                plugin,
+                unavailable,
+                check,
+                preparation.as_deref_mut(),
+            ),
+            Err(error) => {
+                if error.kind() == io::ErrorKind::PermissionDenied {
+                    report.read_denied.push(file.path.clone());
+                }
+                Err(error.into())
+            }
+        };
+        let error = match outcome {
+            Ok((outcome, digest)) => {
+                report.scanned += usize::from(matches!(outcome, Outcome::Scanned));
+                hash_part(&mut report.structure_inputs, file.path.as_bytes());
+                report.structure_inputs.update(digest.as_bytes());
+                None
+            }
+            Err(err) => Some(format!("{err} (format {})", plugin.name)),
+        };
+        report.files.push((file.path.clone(), error));
+    }
+    Ok(())
 }
 
 pub(crate) fn find_root(working_dir: &Path) -> Result<PathBuf, SyncError> {

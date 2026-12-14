@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use indexmap::IndexMap;
 
 use super::{
-    DeletedSubtree, FieldValue, Reference, Status, ViewEntry, ViewFile, deleted,
+    Anchor, DeletedSubtree, FieldValue, Reference, Status, ViewEntry, ViewFile, deleted,
     deleted_original_path,
 };
 use crate::outline::{self, Node, Outline};
@@ -14,6 +14,7 @@ struct Target<'a> {
     file: &'a str,
     root: &'a str,
     node: &'a Node,
+    index: usize,
 }
 
 fn fixed_string_field(project: Option<&BTreeSet<String>>, local: &Members, key: &str) -> bool {
@@ -73,8 +74,9 @@ impl<'a> AnchorIndex<'a> {
             let Some(root) = outline.nodes.first() else {
                 continue;
             };
-            for node in &outline.nodes {
+            for (index, node) in outline.nodes.iter().enumerate() {
                 let target = Target {
+                    index,
                     file,
                     root: &root.path,
                     node,
@@ -92,6 +94,27 @@ impl<'a> AnchorIndex<'a> {
             moved_parents: None,
             deferred_fingerprint: None,
         }
+    }
+
+    /// Find a display row in this file without moving the anchor or reviving an orphan.
+    pub fn display_target(&self, file: &str, anchor: &Anchor) -> Option<usize> {
+        let link = &anchor.link;
+        if link.status.is_orphan() {
+            return None;
+        }
+        let local = |target: &&Target<'_>| target.file == file && link.same_source(target.root);
+        self.paths
+            .get(link.path.as_str())
+            .filter(local)
+            .or_else(|| {
+                self.fingerprints
+                    .get(link.fingerprint.as_str())?
+                    .iter()
+                    .rev()
+                    .filter(local)
+                    .max_by_key(|target| link.shared_prefix(target.node))
+            })
+            .map(|target| target.index)
     }
 
     /// Reuse source parent relocations for project children, which all have the fingerprint of empty content.
@@ -191,18 +214,10 @@ impl<'a> AnchorIndex<'a> {
             return None;
         };
         let target = matches.iter().rev().max_by_key(|target| {
-            let same_file = link
-                .path
-                .strip_prefix(target.root)
-                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('#'));
-            let prefix = target
-                .node
-                .path
-                .bytes()
-                .zip(link.path.bytes())
-                .take_while(|(a, b)| a == b)
-                .count();
-            (same_file, prefix)
+            (
+                link.same_source(target.root),
+                link.shared_prefix(target.node),
+            )
         })?;
         if matches.len() > 1 && link.status != Status::Unconfirmed {
             link.was = Some(link.path.clone());

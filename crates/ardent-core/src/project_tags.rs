@@ -76,7 +76,7 @@ impl TagDraft {
                 declaration: key,
                 value_type: kind,
                 description: def.description,
-                allowed_values: def.allowed_values,
+                allowed_values: def.choices.into_allowed(),
                 required: true,
                 default_value: None,
                 constraint: None,

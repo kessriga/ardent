@@ -37,7 +37,9 @@ impl Page {
         };
         let mut definition = doc.resolve_edit_definition(definition)?;
         if item_kind == ValueType::Reference {
-            definition.allowed_values = Some(doc.reference_choices.load(&definition)?);
+            definition
+                .choices
+                .resolve(doc.reference_choices.load(&definition)?);
         }
         let items = if target.original.is_empty() {
             Vec::new()
@@ -66,7 +68,7 @@ impl Draft {
             .kind()
             .and_then(ValueType::item_type)
             .ok_or_else(|| io::Error::other("Unknown list item type."))?;
-        doc.edit_value_choices(kind, definition.allowed_values.as_deref(), false, text)
+        doc.edit_value_choices(kind, definition.choices.allowed(), false, text)
     }
 
     pub(super) fn ordinary_list_value(&self) -> Result<String, String> {
@@ -156,7 +158,9 @@ mod tests {
         definition.required = true;
         let pair = FieldValue::Text("one,two".into());
         let blank = FieldValue::Text(String::new());
-        definition.allowed_values = Some(vec![blank.clone(), pair.clone()]);
+        definition
+            .choices
+            .resolve(vec![blank.clone(), pair.clone()]);
         draft.ordinary_list = Some(definition);
 
         draft.list =

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use ardent_core::config::CompilationCache;
-use ardent_core::properties::{EditKind, EditTarget, NodeSourceSyncFailure};
+use ardent_core::properties::{EditKind, EditTarget, SaveError, SaveResult};
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PackageKind, patterns};
 use ardent_tui::{Document, SingleFile};
@@ -216,7 +216,7 @@ impl Session {
         value: &str,
         active: &dyn Fn() -> bool,
         validate: &dyn Fn(&[u8]) -> io::Result<()>,
-    ) -> io::Result<Option<String>> {
+    ) -> SaveResult {
         let node = match target.kind.writer() {
             EditKind::Source { revision, .. } => {
                 let bytes = read_revision(&self.path, &self.plugin, revision)?;
@@ -238,19 +238,20 @@ impl Session {
                 })?;
                 edit.path
             }
-            EditKind::RefreshSource => {
-                if let Some(directory) = self.path.parent() {
-                    ardent_core::layout::sync_dir(directory)?;
-                }
+            EditKind::SyncDirectory(directory) => {
+                let parent = self
+                    .path
+                    .parent()
+                    .ok_or_else(|| io::Error::other("Missing source directory"))?;
+                source::retry_directory(parent, directory, Some(&target.node))?;
                 target.node.clone()
             }
-            _ => return Err(io::Error::other("This edit requires a project.")),
+            EditKind::RefreshSource => target.node.clone(),
+            _ => return Err(io::Error::other("This edit requires a project.").into()),
         };
-        self.refreshed = Some(self.reload().map_err(|error| {
-            io::Error::other(NodeSourceSyncFailure {
-                node_path: node.clone(),
-                error: error.to_string(),
-            })
+        self.refreshed = Some(self.reload().map_err(|error| SaveError::Reload {
+            node_path: node.clone(),
+            error: error.to_string(),
         })?);
         Ok(Some(node))
     }

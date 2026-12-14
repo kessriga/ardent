@@ -76,7 +76,7 @@ impl TagDefinitions {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
                     let kind = member.settings().0.choice_kind();
-                    if let Some(choices) = definition.allowed_values
+                    if let Some(choices) = definition.choices.allowed()
                         && let Some(value) =
                             choices.iter().find(|value| kind.display(value).is_none())
                     {
@@ -307,7 +307,7 @@ impl TagDefinitions {
             declaration: key.into(),
             description: definition.description,
             value_type: kind,
-            allowed_values: definition.allowed_values,
+            allowed_values: definition.choices.into_allowed(),
             constraint: None,
             default_value,
             required: true,
@@ -347,7 +347,7 @@ impl TagDefinitions {
         {
             choices.retain(|choice| kind.choice_kind().display(choice).is_some());
         }
-        if let Some(restriction) = definition.allowed_values {
+        if let Some(restriction) = definition.choices.into_allowed() {
             if let Some(choices) = &mut field.allowed_values {
                 choices.retain(|choice| {
                     kind.choice_kind()

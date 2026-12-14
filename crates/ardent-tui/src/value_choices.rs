@@ -124,7 +124,7 @@ impl crate::Document {
         definition: PropertyDefinition,
     ) -> io::Result<PropertyDefinition> {
         if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
-            && definition.allowed_values.is_none()
+            && definition.choices.allowed().is_none()
             && let Some(load) = &self.tag_choices
         {
             return Ok(load_tags(load)?.resolve_member_choices(definition));
@@ -448,7 +448,8 @@ mod tests {
             let definition = doc.resolve_edit_definition(PropertyDefinition::new(kind, false))?;
             assert!(
                 definition
-                    .allowed_values
+                    .choices
+                    .allowed()
                     .is_some_and(|values| values.contains(&FieldValue::Text("custom".into())))
             );
         }

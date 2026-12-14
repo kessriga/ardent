@@ -930,13 +930,8 @@ mod tests {
             doc.property_definitions.insert(
                 "task.deadline".into(),
                 PropertyDefinition {
-                    value_type: "String".into(),
-                    inherit_value: true,
-                    required: false,
-                    inline: true,
-                    show_when_empty: None,
                     description: Some("When the task is due.".into()),
-                    allowed_values: None,
+                    ..PropertyDefinition::new("String", true)
                 },
             );
             Ok(doc)

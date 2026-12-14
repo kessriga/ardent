@@ -1,10 +1,11 @@
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use super::actions::PreparedEdit;
-use super::source_insertion::{FileIdentity, Target};
-use ardent_core::properties::NodeSourceSyncFailure;
+use super::source_insertion::{Directory, FileIdentity, Target};
+use ardent_core::layout::{DirectorySync, PublishedDirectory};
+use ardent_core::properties::SaveError;
 
 pub(crate) fn file_revision(file: &File, digest: &str) -> io::Result<String> {
     Ok(FileIdentity::read(file)?.revision(digest))
@@ -42,7 +43,7 @@ pub(crate) fn replace_opened(
     original: &[u8],
     edit: &PreparedEdit,
     before_write: impl FnOnce() -> io::Result<()>,
-) -> io::Result<()> {
+) -> Result<(), SaveError> {
     let root = path
         .parent()
         .ok_or_else(|| io::Error::other("missing source directory"))?;
@@ -51,21 +52,48 @@ pub(crate) fn replace_opened(
         .ok_or_else(|| io::Error::other("missing source name"))?;
     let target = Target::open(root, Path::new(name), original)?;
     if target.identity()? != FileIdentity::read(file)? {
-        return Err(io::Error::other(
-            "The source file was replaced. Reopen the file.",
-        ));
+        return Err(io::Error::other("The source file was replaced. Reopen the file.").into());
     }
     if original == edit.bytes {
         before_write()?;
-        return target.verify(original);
+        return target.verify(original).map_err(Into::into);
     }
     let staged = target.stage(&edit.bytes)?;
+    let parent = target.publication_directory()?;
     staged.publish_checked(&target, original, before_write)?;
-    target.sync_parent().map_err(|error| {
-        io::Error::other(NodeSourceSyncFailure {
-            node_path: edit.path.clone(),
-            error: error.to_string(),
+    target
+        .sync_published_parent(parent)
+        .map_err(|error| SaveError::DirectorySync {
+            node_path: Some(edit.path.clone()),
+            error,
         })
+}
+
+/// Pin the directory again after the original replacement handle has been released.
+pub(crate) fn retry_directory(
+    root: &Path,
+    directory: &PublishedDirectory,
+    node: Option<&str>,
+) -> Result<(), SaveError> {
+    let flush = || {
+        let relative = directory
+            .path()
+            .strip_prefix(root)
+            .ok()
+            .filter(|path| {
+                path.components()
+                    .all(|part| matches!(part, Component::Normal(_)))
+            })
+            .ok_or_else(|| io::Error::other("The saved directory is outside this project."))?;
+        let parent = Directory::open(root, relative)?;
+        directory.sync_at(&parent.pinned_path()?)
+    };
+    flush().map_err(|source| SaveError::DirectorySync {
+        node_path: node.map(str::to_owned),
+        error: DirectorySync {
+            directory: directory.clone(),
+            source,
+        },
     })
 }
 

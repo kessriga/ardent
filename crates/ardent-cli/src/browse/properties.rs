@@ -55,6 +55,28 @@ pub(super) struct PropertyProjection {
     pub empty_strings: BTreeSet<(usize, usize)>,
 }
 
+struct DisplayRow {
+    property: Property,
+    key: Option<String>,
+    edit: Option<EditTarget>,
+    supplied: bool,
+}
+
+impl DisplayRow {
+    fn intrinsic(key: &str, value: String) -> Self {
+        Self {
+            property: Property {
+                name: key.rsplit('.').next().unwrap_or(key).into(),
+                value,
+                inline: false,
+            },
+            key: Some(key.into()),
+            edit: None,
+            supplied: true,
+        }
+    }
+}
+
 pub(super) fn finish(
     structure: &Structure,
     details: &Details,
@@ -137,38 +159,44 @@ pub(super) fn finish(
         for key in tag_rows.members.get(&node).into_iter().flatten() {
             include(key);
         }
-        declarations.insert((node, rows.len()), "system.root.base".into());
-        rows.push(Property {
-            name: "base".into(),
-            value: item.type_tag.clone(),
-            inline: false,
-        });
-
-        let has_visibility = declarations
-            .range((node, 0)..=(node, usize::MAX))
-            .any(|(_, key)| key == "system.root.show-when-empty");
-        if !has_visibility {
-            declarations.insert((node, rows.len()), "system.root.show-when-empty".into());
-            rows.push(Property {
-                name: "show-when-empty".into(),
-                value: if tag_rows
-                    .owned_empty
-                    .get(&node)
-                    .is_some_and(|keys| keys.contains("system.root.show-when-empty"))
-                {
-                    String::new()
-                } else {
-                    defaults.show_when_empty(node, &item.type_tag).to_string()
-                },
-                inline: false,
-            });
+        let mut entries: Vec<_> = rows
+            .drain(..)
+            .enumerate()
+            .map(|(index, property)| {
+                let position = (node, index);
+                DisplayRow {
+                    property,
+                    key: declarations.remove(&position),
+                    edit: edits.remove(&position),
+                    supplied: true,
+                }
+            })
+            .collect();
+        entries.push(DisplayRow::intrinsic(
+            "system.root.base",
+            item.type_tag.clone(),
+        ));
+        let visibility = "system.root.show-when-empty";
+        if !entries
+            .iter()
+            .any(|entry| entry.key.as_deref() == Some(visibility))
+        {
+            let value = if tag_rows
+                .owned_empty
+                .get(&node)
+                .is_some_and(|keys| keys.contains(visibility))
+            {
+                String::new()
+            } else {
+                defaults.show_when_empty(node, &item.type_tag).to_string()
+            };
+            entries.push(DisplayRow::intrinsic(visibility, value));
         }
 
         // Placeholders exist only in the display document. Views and formulas consume the supplied values.
-        let mut missing = BTreeSet::new();
         let mut present = BTreeSet::new();
         let mut repeated = BTreeSet::new();
-        for (_, id) in declarations.range((node, 0)..=(node, usize::MAX)) {
+        for id in entries.iter().filter_map(|row| row.key.as_ref()) {
             let key = declared(id);
             if !present.insert(key.clone()) {
                 repeated.insert(key);
@@ -182,13 +210,6 @@ pub(super) fn finish(
             let Some(definition) = definition_for(key) else {
                 continue;
             };
-            if let Some(target) =
-                view.unset
-                    .target(key, node, item, &structure.outline.nodes[0].path)
-            {
-                edits.insert((node, rows.len()), target);
-            }
-            declarations.insert((node, rows.len()), key.clone());
             let value = if tag_rows
                 .owned_empty
                 .get(&node)
@@ -211,41 +232,39 @@ pub(super) fn finish(
                     )
                 })
             };
-            if value.is_none() {
-                missing.insert(rows.len());
-            }
-            rows.push(Property {
-                name: key.clone(),
-                value: value.unwrap_or_default(),
-                inline: definition.inline,
+            entries.push(DisplayRow {
+                key: Some(key.clone()),
+                supplied: value.is_some(),
+                edit: view
+                    .unset
+                    .target(key, node, item, &structure.outline.nodes[0].label),
+                property: Property {
+                    name: key.clone(),
+                    value: value.unwrap_or_default(),
+                    inline: definition.inline,
+                },
             });
         }
 
-        let mut entries = Vec::with_capacity(rows.len());
-        for (index, row) in rows.drain(..).enumerate() {
-            let position = (node, index);
-            let key = declarations.remove(&position);
-            let declaration = key.as_ref().map(&declared);
-            let rank = declaration.as_ref().and_then(|key| order.get(key)).copied();
-            let from_view = declaration
-                .as_ref()
-                .is_some_and(|key| schema.property_view(key).is_some());
-            if let Some(key) = &key
-                && (rank.is_none() || repeated.contains(&declared(key)))
-            {
-                local_names.insert(key.clone(), row.name.clone());
+        for entry in &entries {
+            if let Some(key) = &entry.key {
+                let declaration = declared(key);
+                if !order.contains_key(&declaration) || repeated.contains(&declaration) {
+                    local_names.insert(key.clone(), entry.property.name.clone());
+                }
             }
-            let node_owned = declaration
-                .as_deref()
-                .is_some_and(|key| key.starts_with("@self."));
-            entries.push((
-                (node_owned, from_view, rank.unwrap_or(usize::MAX)),
-                row,
-                key,
-                edits.remove(&position),
-                !missing.contains(&index),
-            ));
         }
+        entries.sort_by_cached_key(|entry| {
+            let Some(key) = &entry.key else {
+                return (false, false, usize::MAX);
+            };
+            let declaration = declared(key);
+            (
+                declaration.starts_with("@self."),
+                schema.property_view(&declaration).is_some(),
+                order.get(&declaration).copied().unwrap_or(usize::MAX),
+            )
+        });
         for key in order.keys() {
             local_names
                 .entry(key.clone())
@@ -256,8 +275,13 @@ pub(super) fn finish(
                 .iter()
                 .map(|(key, local)| (key.as_str(), local.as_str())),
         );
-        entries.sort_by_key(|(rank, ..)| *rank);
-        for (_, mut row, key, edit, supplied) in entries {
+        for DisplayRow {
+            property: mut row,
+            key,
+            edit,
+            supplied,
+        } in entries
+        {
             let position = (node, rows.len());
             if let Some(key) = key {
                 let declaration = declared(&key);
@@ -476,6 +500,17 @@ tag-definitions:
             declarations,
             view_declarations: Default::default(),
         };
+        let edit = EditTarget {
+            kind: EditKind::Stored,
+            file: "test.txt".into(),
+            node: "test.txt".into(),
+            plugin: "review".into(),
+            entry: "example".into(),
+            field: "done".into(),
+            row_name: "done".into(),
+            original: "false".into(),
+        };
+        view.edits.insert((0, 2), edit.clone());
         let projection = finish(
             &structure,
             &Details::default(),
@@ -501,6 +536,15 @@ tag-definitions:
             ),
             &mut view,
         );
+        let done = view
+            .declarations
+            .iter()
+            .find(|(_, key)| *key == "review.done")
+            .expect("done row")
+            .0;
+        assert_ne!(*done, (0, 2));
+        assert_eq!(view.edits.get(done), Some(&edit));
+        assert_eq!(view.rows[&done.0][done.1].value, edit.original);
         let explicit_empty: Vec<_> = projection
             .empty_strings
             .iter()

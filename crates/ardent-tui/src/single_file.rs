@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use ardent_core::actions::AvailableActions;
 use ardent_core::config::BrowserPreferences;
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{EditKind, EditTarget, SaveResult};
 use ardent_execution::Job;
 use crossterm::event::{KeyCode, KeyEvent};
 
@@ -17,8 +17,7 @@ use crate::{
 
 pub(super) type Inspect = dyn Fn(&str, &str) -> io::Result<AvailableActions> + Send + Sync;
 
-pub(super) type Save =
-    dyn Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>> + Send + Sync;
+pub(super) type Save = dyn Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync;
 
 pub use ardent_core::config::ConfigScope as SettingsScope;
 
@@ -63,10 +62,7 @@ impl SingleFile {
         document: Document,
         reload: impl Fn() -> io::Result<Document> + Send + Sync + 'static,
         inspect: impl Fn(&str, &str) -> io::Result<AvailableActions> + Send + Sync + 'static,
-        save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
-        + Send
-        + Sync
-        + 'static,
+        save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
     ) -> Self {
         Self {
             document,
@@ -207,7 +203,7 @@ impl Browser {
                             browser,
                             reload: Box::new(|| Err(io::Error::other("No settings file to load"))),
                             save: Arc::new(|_, _, _| {
-                                Err(io::Error::other("No settings file to edit"))
+                                Err(io::Error::other("No settings file to edit").into())
                             }),
                         });
                     }
@@ -249,7 +245,7 @@ pub fn load_single_file(
         browser,
         |_| Err(io::Error::other("File not loaded")),
         |_| Ok(refresh_theme()?.map(crate::BrowserUpdate::Theme)),
-        |_, _, _| Err(io::Error::other("File not loaded")),
+        |_, _, _| Err(io::Error::other("File not loaded").into()),
     )
 }
 
@@ -355,7 +351,7 @@ mod tests {
                 file_document("project")?,
                 || file_document("project"),
                 |_, _| Ok(AvailableActions::default()),
-                |_, _, _| Err(io::Error::other("unexpected save")),
+                |_, _, _| Err(io::Error::other("unexpected save").into()),
             )))),
             SettingsScope::User => Ok(SettingsFile::Missing("user/config.yaml".into())),
         }));

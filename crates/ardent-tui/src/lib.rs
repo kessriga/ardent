@@ -15,14 +15,14 @@ use ardent_core::config::{BrowserPreferences, PropertyEditor};
 use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::project_tags::TagHost;
-use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
+use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property, SaveResult};
 use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
 use ardent_core::theme::Theme;
 use ardent_execution::Job;
+use ardent_source::BodyText;
 #[cfg(test)]
 use crossterm::event::KeyCode;
 
-mod body;
 mod command_menu;
 use command_menu::Menu;
 mod commands;
@@ -58,7 +58,6 @@ pub use project_dialog::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
     HostedAgent, PlanStep, Speaker,
 };
-pub use render::source::{format_agent_body, source_content};
 pub use startup::FormatWarmup;
 pub use terminal::require_terminal;
 use tree::{OpenRows, Tree};
@@ -246,7 +245,7 @@ struct Page {
     saved_selection: Option<SavedSelection>,
     added_property: Option<EditTarget>,
     reading: render::source::ReadingCursor,
-    body_preview: Option<body::BodyText>,
+    body_preview: Option<BodyText>,
     /// Offset in wrapped terminal rows within the selected node's source range.
     scroll: usize,
 }
@@ -831,12 +830,14 @@ pub fn run(
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
 ) -> io::Result<()> {
     run_with_edits(list, theme, load, refresh, |_, _, _| {
-        Err(io::Error::other("property editing unavailable"))
+        Err(io::Error::other("property editing unavailable").into())
     })
 }
 
 /// Runs the save callback on a worker while the terminal handles input and refreshes. The callback's
 /// last argument tells it whether the draft is still active. Check it while waiting and before publishing.
+/// Return the new node path if it changed. After publication, report the failed step so the browser
+/// can retry it without submitting the edit again.
 ///
 /// # Errors
 ///
@@ -847,7 +848,7 @@ pub fn run_with_edits(
     theme: BrowserTheme,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
 ) -> io::Result<()> {
     run_configured(
         list,
@@ -871,14 +872,9 @@ pub fn run_configured(
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
 ) -> io::Result<()> {
-    terminal::run(
-        configured(list, theme, preferences),
-        load,
-        refresh,
-        move |target, text, active| save(target, text, active).map(|()| None),
-    )
+    terminal::run(configured(list, theme, preferences), load, refresh, save)
 }
 
 /// Opens the configured browser with source actions. Pass `None` while the first sync is in progress.
@@ -893,13 +889,11 @@ pub fn run_with_actions(
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document>,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<()> + Send + Sync + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
     actions: impl SourceActions + Send + 'static,
 ) -> io::Result<()> {
     let browser = action_browser(list.into(), theme, preferences, actions);
-    terminal::run(browser, load, refresh, move |target, text, active| {
-        save(target, text, active).map(|()| None)
-    })
+    terminal::run(browser, load, refresh, save)
 }
 
 /// Opens the project browser with a hosted agent and the same actions used by the outline.
@@ -914,10 +908,7 @@ pub fn run_with_agent(
     preferences: Result<BrowserPreferences, String>,
     load: impl Fn(&str) -> io::Result<Document> + Send + Sync + 'static,
     refresh: impl FnMut(Option<&str>) -> io::Result<Option<BrowserUpdate>>,
-    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> io::Result<Option<String>>
-    + Send
-    + Sync
-    + 'static,
+    save: impl Fn(&EditTarget, &str, &dyn Fn() -> bool) -> SaveResult + Send + Sync + 'static,
     services: (
         impl SourceActions + Send + 'static,
         impl HostedAgent + 'static,
@@ -1092,7 +1083,7 @@ mod tests {
     ) -> bool {
         let handled = browser.edit_key(key, |target, draft, _| {
             let (tx, rx) = std::sync::mpsc::channel();
-            tx.send(save(target, draft).map(|()| None))
+            tx.send(save(target, draft).map(|()| None).map_err(Into::into))
                 .expect("receiver is still open");
             Ok(rx)
         });
@@ -1104,7 +1095,7 @@ mod tests {
     fn closing_a_draft_retains_the_save_result_until_after_terminal_cleanup() {
         use crate::render::Paging;
         use KeyCode::{Char, Down, Enter, Tab};
-        use ardent_core::properties::NodeSourceSyncFailure;
+        use ardent_core::properties::SaveError;
 
         let result = crate::writes::run(|| {
             let load = |_: &str| editing_document("original");
@@ -1119,10 +1110,10 @@ mod tests {
             });
             drop(browser);
             sender
-                .send(Err(io::Error::other(NodeSourceSyncFailure {
+                .send(Err(SaveError::Sync {
                     node_path: "notes.md#saved".into(),
                     error: "disk full".into(),
-                })))
+                }))
                 .expect("session still owns the result");
             Ok(())
         });

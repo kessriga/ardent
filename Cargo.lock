@@ -131,6 +131,7 @@ dependencies = [
  "ardent-core",
  "ardent-execution",
  "ardent-format",
+ "ardent-source",
  "ardent-tui",
  "base64 0.22.1",
  "blake3",
@@ -200,15 +201,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ardent-source"
+version = "0.0.0"
+dependencies = [
+ "ardent-core",
+ "ra-ap-rustc_lexer",
+]
+
+[[package]]
 name = "ardent-tui"
 version = "0.0.0"
 dependencies = [
  "ardent-core",
  "ardent-execution",
+ "ardent-source",
  "crossterm",
  "futures-util",
  "nucleo-matcher",
- "ra-ap-rustc_lexer",
  "ratatui",
  "rustix",
  "scoped-tls-hkt",

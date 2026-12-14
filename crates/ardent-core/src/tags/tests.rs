@@ -7,6 +7,30 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn action_properties_round_trip_qualified_and_targeted_grants() {
+    for (kind, draft) in [
+        (ValueType::Action, "@rust.rename"),
+        (ValueType::Action, "@set-property system.node.content"),
+        (
+            ValueType::ActionList,
+            r#"["@rust.rename","@set-property system.node.content"]"#,
+        ),
+    ] {
+        let value = kind.parse(draft).expect("valid action reference");
+        assert_eq!(kind.display(&value).as_deref(), Some(draft));
+    }
+    for invalid in [
+        ">rust.rename",
+        "@rust..rename",
+        "@rust.",
+        "@rust.rename extra",
+        "@rust.rename\n",
+    ] {
+        assert!(ValueType::Action.parse(invalid).is_none(), "{invalid:?}");
+    }
+}
+
+#[test]
 fn tag_and_node_local_range_choices_compare_endpoints() -> Result<(), Box<dyn Error>> {
     let source = "schema: 1
 tag-definitions:
@@ -1076,7 +1100,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
             required: false,
             inline: true,
             show_when_empty: None,
-            allowed_values: None,
+            choices: Default::default(),
             description: Some("Priority of the issue.".into())
         })
     );
@@ -1885,6 +1909,47 @@ fn cached_format_declarations_preserve_inherited_property_grants() -> Result<(),
 }
 
 #[test]
+fn copying_a_resolved_tag_picker_keeps_the_authored_choices() -> Result<(), Box<dyn Error>> {
+    let schema = |extra: &str| {
+        Config::from_yaml(&format!(
+            "schema: 1
+tag-definitions:
+  review:
+    properties:
+      open: tag
+      empty: {{type: tag, allowed-values: []}}
+      fixed: {{type: tag, allowed-values: [review]}}
+{extra}"
+        ))
+        .map(|config| config.tag_definitions)
+    };
+    let initial = schema("")?;
+    let later = schema("  future: {}")?;
+    for name in ["open", "empty", "fixed"] {
+        let key = format!("review.{name}");
+        let resolved = initial
+            .property_definition(&key)
+            .ok_or("missing tag property")?;
+        let copy = PropertyChoice::from_definition(name, resolved.clone()).member?;
+        let saved = serde_json::to_string(&copy)?;
+        let reopened: MemberDefinition = serde_json::from_str(&saved)?;
+        let declared = reopened.property_definition();
+        assert_eq!(
+            Some(&declared),
+            initial.declared_property_definition(&key).as_ref()
+        );
+        for definition in [declared, resolved] {
+            let choices = later.resolve_member_choices(definition);
+            assert!(choices.parse("review").is_some());
+            assert_eq!(choices.parse("future").is_some(), name != "fixed", "{name}");
+            let recopy = PropertyChoice::from_definition(name, choices).member?;
+            assert_eq!(recopy, reopened);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<dyn Error>> {
     let definitions = Config::from_yaml(
         "schema: 1\ntag-definitions:\n  review:\n    color: '#abcdef'\n    properties:\n      tag: {type: tag, allowed-values: []}",
@@ -1902,7 +1967,14 @@ fn empty_authored_choices_use_the_ordinary_type_and_catalog() -> Result<(), Box<
         (ValueType::Reference, "@[notes.md]"),
     ] {
         let declaration = MemberDefinition::draft(kind, Some(vec![]));
-        assert!(declaration.property_definition().parse(input).is_some());
+        let projected = declaration.property_definition();
+        assert!(projected.parse(input).is_some());
+        let copied = PropertyChoice::from_definition("local", projected.clone()).member?;
+        assert_eq!(copied.property_definition(), projected);
+        assert_eq!(
+            projected.keeps_reference_markers_literal(),
+            declaration.keeps_reference_markers_literal()
+        );
         assert_eq!(
             declaration.keeps_reference_markers_literal(),
             kind == ValueType::String
@@ -1918,25 +1990,27 @@ fn property_and_argument_rules_distinguish_types_and_empty_choices() {
         property.parse("done"),
         Some(FieldValue::Text("done".into()))
     );
-    property.allowed_values = Some(vec![FieldValue::Text(String::new())]);
+    property
+        .choices
+        .resolve(vec![FieldValue::Text(String::new())]);
     assert!(property.parse("").is_some());
     property.required = true;
     assert!(property.parse("").is_none());
-    property.allowed_values = None;
+    property.choices = Default::default();
     assert!(property.parse("").is_none());
-    property.allowed_values = Some(vec![]);
+    property.choices.resolve(vec![]);
     assert_eq!(property.parse("done"), None);
-    property.allowed_values = Some(vec![
+    property.choices.resolve(vec![
         FieldValue::Text("todo".into()),
         FieldValue::Text("done".into()),
     ]);
     assert!(property.parse("done").is_some());
     assert!(property.parse("other").is_none());
     property.value_type = "Number".into();
-    property.allowed_values = Some(vec![FieldValue::Number(1.0)]);
+    property.choices.resolve(vec![FieldValue::Number(1.0)]);
     assert_eq!(property.parse("1"), Some(FieldValue::Number(1.0)));
     property.value_type = "Boolean".into();
-    property.allowed_values = Some(vec![FieldValue::Flag(false)]);
+    property.choices.resolve(vec![FieldValue::Flag(false)]);
     assert_eq!(property.parse("false"), Some(FieldValue::Flag(false)));
     assert!(property.parse("true").is_none());
     for (verb, reference, kind) in [

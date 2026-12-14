@@ -30,7 +30,7 @@ fn name_edit(document: &Document, name: &str) -> EditTarget {
 }
 
 #[test]
-fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<()> {
+fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> Result<(), SaveError> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("one#file.rs");
     let original = "fn first() {}\nfn second() {}\n";
@@ -58,6 +58,7 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<(
             Err(io::Error::other("invalid for this scope"))
         })
         .expect_err("calling view rejects these bytes");
+    assert!(matches!(rejected, SaveError::Rejected(_)));
     assert_eq!(rejected.to_string(), "invalid for this scope");
     assert_eq!(fs::read_to_string(&path)?, original);
     let saved = session
@@ -68,11 +69,19 @@ fn validate_and_publish_the_real_file_then_reject_stale_drafts() -> io::Result<(
     assert_eq!(name_edit(&refreshed, "renamed").node, saved);
     let mut refresh_only = edit.clone();
     refresh_only.node = saved.clone();
-    refresh_only.kind = EditKind::RefreshSource;
-    let retry = session.save(&refresh_only, "unused", &|| true, &|_| {
-        Err(io::Error::other("a refresh must not prepare a write"))
-    })?;
-    assert_eq!(retry, Some(saved));
+    for kind in [
+        EditKind::SyncDirectory(ardent_core::layout::PublishedDirectory::capture(
+            directory.path(),
+        )?),
+        EditKind::RefreshSource,
+    ] {
+        refresh_only.kind = kind;
+        let retry = session.save(&refresh_only, "unused", &|| true, &|_| {
+            Err(io::Error::other("a refresh must not prepare a write"))
+        })?;
+        assert_eq!(retry.as_ref(), Some(&saved));
+        assert_eq!(fs::read_to_string(&path)?, expected);
+    }
     let refreshed_target = name_edit(&refreshed, "first");
     let replace = directory.path().join("replacement.rs");
     fs::write(&replace, expected)?;
@@ -116,7 +125,7 @@ fn markdown_list_counts_follow_standalone_file_refresh() -> io::Result<()> {
 }
 
 #[test]
-fn standalone_content_edits_preserve_rust_and_yaml_source() -> io::Result<()> {
+fn standalone_content_edits_preserve_rust_and_yaml_source() -> Result<(), SaveError> {
     let dir = tempfile::tempdir()?;
     for (file, format, source, node, value, expected) in [
         (

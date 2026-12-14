@@ -39,6 +39,14 @@ pub struct ActionDeclaration {
     pub granted_by: Vec<String>,
 }
 
+/// The summary labels an action choice even when the instance has no description of its own.
+pub struct ActionMetadata<'a> {
+    pub prototype: &'a str,
+    pub summary: &'a str,
+    pub description: Option<&'a str>,
+    pub call: Option<Operation>,
+}
+
 /// The definition inspected when a reader follows a tag value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagMetadata {
@@ -483,6 +491,22 @@ impl TagDefinitions {
             .chars()
             .filter(|ch| !ch.is_whitespace())
             .eq(spelling.chars())
+    }
+
+    pub fn action_metadata<'a>(&'a self, verb: ActionVerb, name: &'a str) -> ActionMetadata<'a> {
+        let named = verb == ActionVerb::Workspace && self.matches_tag(name, &[], super::ACTION);
+        let prototype = if named { name } else { super::ACTION };
+        let summary = if named {
+            self.tag_description(name)
+        } else {
+            None
+        };
+        ActionMetadata {
+            prototype,
+            summary: summary.unwrap_or_else(|| verb.description()),
+            description: (verb != ActionVerb::Workspace).then(|| verb.description()),
+            call: self.action_call(verb, name),
+        }
     }
 
     /// Named actions inherit their call. Direct grants of host actions use the built-in definitions.

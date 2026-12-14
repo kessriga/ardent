@@ -185,7 +185,7 @@ mod tests {
                     .project_property_source(&format!("{id}.state"))
                     .ok_or_else(stale)?;
                 assert_eq!(
-                    member.property_definition().allowed_values.is_some(),
+                    member.property_definition().choices.allowed().is_some(),
                     id == owner
                 );
             }

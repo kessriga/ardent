@@ -41,7 +41,7 @@ pub(crate) struct Row<'a> {
 
 #[derive(Clone)]
 pub(crate) enum Contents {
-    Action(ActionOwner, Vec<Field>),
+    Action(ActionOwner, Vec<Field>, String),
     Argument(String, Vec<Field>),
     AllowedType(String, Vec<Field>),
     Scalar,
@@ -238,7 +238,7 @@ impl Row<'_> {
             return doc.tag_definitions.type_entity(kind);
         }
         match &self.contents {
-            Contents::Action(_, fields) | Contents::Argument(_, fields) => field_type(fields),
+            Contents::Action(_, fields, _) | Contents::Argument(_, fields) => field_type(fields),
             Contents::Node(node) => Some(&doc.outline.nodes[*node].type_tag),
             Contents::DeclaredChild(owner, child) => {
                 doc.tag_definitions.declared_child_type(owner, child)
@@ -273,7 +273,8 @@ impl Row<'_> {
 
     pub(crate) fn description(&self) -> Option<&str> {
         let fields = match &self.contents {
-            Contents::Action(_, fields) | Contents::Argument(_, fields) => fields,
+            Contents::Action(_, _, summary) => return Some(summary),
+            Contents::Argument(_, fields) => fields,
             _ => return None,
         };
         fields.iter().find_map(|(_, property, key, _)| {
@@ -283,7 +284,7 @@ impl Row<'_> {
 
     pub(super) fn action_fields(&self) -> Option<(&ActionOwner, &[Field])> {
         match &self.contents {
-            Contents::Action(owner, fields) => Some((owner, fields)),
+            Contents::Action(owner, fields, _) => Some((owner, fields)),
             _ => None,
         }
     }
@@ -1205,7 +1206,9 @@ impl<'a> Projection<'a, '_> {
             _ if open && let Some(kind) = row.structured_kind => {
                 lists::ordinary_fields(kind, &row.property.value, &doc.tag_definitions)
             }
-            Contents::Action(_, fields) | Contents::Argument(_, fields) if open => fields.clone(),
+            Contents::Action(_, fields, _) | Contents::Argument(_, fields) if open => {
+                fields.clone()
+            }
             Contents::ValueType(kind, owner) if open => kind
                 .setting_fields()
                 .iter()
@@ -1261,7 +1264,7 @@ impl<'a> Projection<'a, '_> {
             _ => vec![],
         };
         let entity = match &row.contents {
-            Contents::Action(_, _) => Some(row.property.value.clone()),
+            Contents::Action(..) => Some(row.property.value.clone()),
             Contents::Argument(name, _) => Some(name.clone()),
             Contents::DeclaredChild(_, child) => Some(child.clone()),
             _ => None,
@@ -1326,7 +1329,7 @@ pub(super) fn property_fields(
     let declared = definition.kind();
     let base = definitions.property_base(declared);
     let kind = declared.map(tags::ValueType::choice_kind);
-    let allowed = definition.allowed_values.as_ref().map(|values| {
+    let allowed = definition.choices.allowed().map(|values| {
         values
             .iter()
             .filter_map(|v| kind?.display(v))

@@ -9,6 +9,8 @@ use list::ListDraft;
 #[cfg(test)]
 mod node_tests;
 mod preview;
+mod save;
+use save::PendingSave;
 #[cfg(test)]
 mod tests;
 mod vim;
@@ -18,25 +20,24 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 use std::ops::Range;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Weak};
 
 use ardent_core::actions::{ArgumentEditor, PrimaryAction};
 use ardent_core::config::PropertyEditor;
 use ardent_core::properties::{
-    ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, NodeSourceSyncFailure,
-    Property, SourceSyncFailure,
+    ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, Property, SaveResult,
 };
 use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::body::BodyText;
 use crate::inspector::{Folds, Inspection};
 use crate::keymap::Action;
 use crate::render::PropertyValue;
 use crate::value_choices::ValueChoices;
 use crate::{Browser, Document, Focus, Page, Screen};
+use ardent_source::BodyText;
 use vim::{Mode, Operator};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -171,26 +172,6 @@ fn matches_field(old: &EditTarget, new: &EditTarget, kind: fn(ValueType) -> Valu
     }
 }
 
-#[derive(Default)]
-struct PendingSave(Option<Receiver<io::Result<Option<String>>>>);
-
-impl Drop for PendingSave {
-    fn drop(&mut self) {
-        if let Some(result) = self.0.take() {
-            crate::writes::retain(move || {
-                match result
-                    .recv()
-                    .map_err(|_| io::Error::other("The save worker stopped."))?
-                {
-                    Ok(_) => Ok(()),
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(()),
-                    Err(error) => Err(error),
-                }
-            });
-        }
-    }
-}
-
 pub(super) struct Draft {
     pub(super) hint: Option<String>,
     pub text: String,
@@ -211,6 +192,7 @@ pub(super) struct Draft {
     picker: Option<PickerPreview>,
     choices: Option<ValueChoices>,
     pending: PendingSave,
+    retry: Option<save::Retry>,
 }
 
 impl Draft {
@@ -243,6 +225,7 @@ impl Draft {
             picker: None,
             choices: None,
             pending: PendingSave::default(),
+            retry: None,
         }
     }
 
@@ -292,7 +275,7 @@ impl Draft {
                     .display(&changes.baseline[origin])
                     .ok_or("Invalid list item.")?;
                 let eligible = if kind == ValueType::Reference {
-                    definition.allowed_values = None;
+                    definition.choices = Default::default();
                     Some(
                         document
                             .reference_choices
@@ -352,7 +335,7 @@ impl Draft {
 
     pub(crate) fn value_choices(&self) -> Option<&ValueChoices> {
         if self.saving()
-            || self.target.kind == EditKind::RefreshSource
+            || self.retry.is_some()
             || matches!(
                 self.picker,
                 Some(PickerPreview::Pending(_) | PickerPreview::Ready { .. })
@@ -382,10 +365,6 @@ impl Draft {
 
     pub(super) fn vim_insert(&self) -> bool {
         matches!(self.mode, Mode::Insert)
-    }
-
-    pub(super) fn saving(&self) -> bool {
-        self.pending.0.is_some()
     }
 
     pub(super) fn confirmation_question(&self) -> Option<&str> {
@@ -583,8 +562,7 @@ impl Draft {
 impl PropertyCursor {
     pub(super) fn saving_name(&self) -> bool {
         self.draft.as_ref().is_some_and(|draft| {
-            draft.target.row_name == "system.root.name"
-                && (draft.saving() || draft.target.kind == EditKind::RefreshSource)
+            draft.target.row_name == "system.root.name" && (draft.saving() || draft.retry.is_some())
         })
     }
 }
@@ -705,7 +683,7 @@ impl Page {
                 .kind()
                 .map(ValueType::choice_kind)
                 .ok_or_else(|| io::Error::other("Unknown list item type."))?;
-            let items = def.allowed_values.unwrap_or_default();
+            let items = def.choices.into_allowed().unwrap_or_default();
             let baseline = if items.is_empty() {
                 kind.distinct_choices(&uses.values)
                     .map_err(io::Error::other)?
@@ -911,7 +889,7 @@ impl Page {
             return Ok(None);
         };
         let definition = doc.definition(&key).map(|d| {
-            if d.allowed_values.is_some() {
+            if d.choices.allowed().is_some() {
                 doc.tag_definitions.resolve_member_choices(d)
             } else {
                 d
@@ -929,9 +907,7 @@ impl Page {
                 .unwrap_or_default();
             Some(references.as_slice())
         } else {
-            definition
-                .as_ref()
-                .and_then(|d| d.allowed_values.as_deref())
+            definition.as_ref().and_then(|d| d.choices.allowed())
         };
         let required = definition.as_ref().is_some_and(|d| d.required);
         let Some(mut choices) =
@@ -1049,7 +1025,8 @@ impl Page {
             return;
         };
         if cursor.draft.as_ref().is_some_and(|draft| {
-            draft.saving() && matches!(draft.kind(), EditKind::DeleteProperty { .. })
+            draft.retry.is_some()
+                || (draft.saving() && matches!(draft.kind(), EditKind::DeleteProperty { .. }))
         }) {
             self.cursor = Some(cursor);
             return;
@@ -1067,7 +1044,6 @@ impl Page {
             && !draft.saving()
             && draft.list.is_none()
             && draft.confirmation.is_none()
-            && draft.target.kind != EditKind::RefreshSource
         {
             let error = match self.edit_choices(&draft.target) {
                 Err(error) => Some(error.to_string()),
@@ -1438,7 +1414,7 @@ impl Page {
             .as_ref()
             .and_then(|c| c.draft.as_ref())
             .is_some_and(|draft| {
-                draft.target.kind == EditKind::RefreshSource
+                draft.retry.is_some()
                     || (matches!(draft.target.kind, EditKind::Source { .. }) && draft.saving())
             })
     }
@@ -1475,115 +1451,10 @@ impl Browser {
         }
     }
 
-    pub(super) fn submit_command(
-        &mut self,
-        target: &EditTarget,
-        candidate: String,
-        submit: impl FnOnce(
-            &EditTarget,
-            &str,
-            Weak<()>,
-        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
-    ) -> io::Result<()> {
-        let cursor = self
-            .opened
-            .as_mut()
-            .and_then(|file| file.screen.editor_page_mut())
-            .and_then(|page| page.cursor.as_mut())
-            .ok_or_else(|| io::Error::other("Selection changed"))?;
-        let mut draft = Draft::new(target, self.property_editor, None);
-        draft.pending.0 = Some(submit(target, &candidate, Arc::downgrade(&draft.lifetime))?);
-        draft.text = candidate;
-        draft.caret = draft.text.len();
-        cursor.start_draft(Ok(draft));
-        Ok(())
-    }
-
-    pub(super) fn poll_save(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
-        let Some(file) = &mut self.opened else {
-            return false;
-        };
-        let Some(page) = file.screen.editor_page_mut() else {
-            return false;
-        };
-        let Some(cursor) = &mut page.cursor else {
-            return false;
-        };
-        let Some(draft) = &mut cursor.draft else {
-            return false;
-        };
-        if let Some(result) = draft.picker.as_mut().and_then(PickerPreview::poll) {
-            cursor.error = result.err().map(|error| error.to_string());
-            cursor.error_scroll = 0;
-            return true;
-        }
-        let Some(pending) = &draft.pending.0 else {
-            return false;
-        };
-        let result = match pending.try_recv() {
-            Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Disconnected) => Err(io::Error::other("The save worker stopped.")),
-            Ok(result) => result,
-        };
-        draft.pending.0 = None;
-        if let Err(error) = result {
-            if matches!(draft.target.kind, EditKind::Command { .. }) {
-                cursor.draft = None;
-                cursor.error = Some(error.to_string());
-                cursor.error_scroll = 0;
-                return true;
-            }
-            if let Some(saved) = error
-                .get_ref()
-                .and_then(|e| e.downcast_ref::<NodeSourceSyncFailure>())
-            {
-                draft.target.node.clone_from(&saved.node_path);
-                draft.target.kind = EditKind::RefreshSource;
-            } else if error.get_ref().is_some_and(|e| e.is::<SourceSyncFailure>()) {
-                draft.target.kind = EditKind::RefreshSource;
-            }
-            cursor.error = Some(error.to_string());
-            cursor.error_scroll = 0;
-        } else {
-            if matches!(draft.target.kind, EditKind::RenameProperty { .. })
-                && let Some((owner, _)) = draft.target.row_name.rsplit_once('.')
-            {
-                cursor.saved_declaration = Some(SavedDeclaration::Renamed(
-                    draft.target.row_name.clone(),
-                    format!("{owner}.{}", draft.text),
-                ));
-            } else if matches!(draft.target.kind, EditKind::DeleteProperty { .. }) {
-                cursor.saved_declaration = Some(SavedDeclaration::Deleted);
-            }
-            let added = draft.add_property.as_ref().map(|_| draft.target.clone());
-            let saved = result.ok().flatten().map(|node| super::SavedSelection {
-                node,
-                moved_rows: None,
-                property: (cursor.list != PropertyList::Node)
-                    .then(|| (cursor.list, draft.target.row_name.clone())),
-            });
-            cursor.draft = None;
-            cursor.error = None;
-            if cursor.list == PropertyList::Node || saved.is_some() {
-                page.saved_selection = saved;
-                page.cursor = None;
-            }
-            page.added_property = added;
-            if let Some(opened) = self.opened.take() {
-                self.reload(opened, None, load);
-            }
-        }
-        true
-    }
-
     pub(super) fn edit_key(
         &mut self,
         key: KeyCode,
-        submit: impl FnOnce(
-            &EditTarget,
-            &str,
-            Weak<()>,
-        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
+        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
     ) -> bool {
         if (self.focus != Focus::Outline && self.property_cursor().is_none())
             || key == KeyCode::BackTab
@@ -1624,6 +1495,26 @@ impl Browser {
         if cursor.error.is_some() && matches!(key, KeyCode::PageUp | KeyCode::PageDown) {
             page.cursor = Some(cursor);
             return false;
+        }
+        if let Some(draft) = &mut cursor.draft
+            && let Some(retry) = &draft.retry
+        {
+            match key {
+                _ if draft.saving() => {}
+                KeyCode::Enter => {
+                    let target = retry.target(&draft.target);
+                    let result = submit(&target, "", Arc::downgrade(&draft.lifetime));
+                    cursor.submitted(result);
+                }
+                KeyCode::Esc if cursor.list == PropertyList::Node => return true,
+                KeyCode::Esc => {
+                    cursor.draft = None;
+                    cursor.error = None;
+                }
+                _ => {}
+            }
+            page.cursor = Some(cursor);
+            return true;
         }
         let restriction = match (key, &cursor.draft) {
             (KeyCode::Enter, Some(draft))
@@ -1780,20 +1671,11 @@ impl Browser {
                         }
                         _ => {}
                     }
-                    match submit(&target, &value, Arc::downgrade(&draft.lifetime)) {
-                        Ok(pending) => {
-                            draft.pending.0 = Some(pending);
-                            cursor.error = None;
-                        }
-                        Err(error) => {
-                            cursor.error_scroll = 0;
-                            cursor.error = Some(error.to_string());
-                        }
-                    }
+                    let result = submit(&target, &value, Arc::downgrade(&draft.lifetime));
+                    cursor.submitted(result);
                 }
                 KeyCode::Esc
-                    if draft.target.kind == EditKind::RefreshSource
-                        || draft.confirmation.is_some()
+                    if draft.confirmation.is_some()
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {
@@ -1804,7 +1686,6 @@ impl Browser {
                     cursor.error = None;
                 }
                 KeyCode::Esc => {}
-                _ if draft.target.kind == EditKind::RefreshSource => {}
                 key if draft.editing_property_name() => {
                     draft.edit_property_name(key, &page.document);
                     cursor.error = None;
@@ -1880,7 +1761,7 @@ impl Browser {
                                     Arc::downgrade(&draft.lifetime),
                                 ) {
                                     Ok(pending) => {
-                                        draft.pending.0 = Some(pending);
+                                        draft.start_save(pending);
                                         cursor.draft = Some(draft);
                                     }
                                     Err(err) => cursor.error = Some(err.to_string()),

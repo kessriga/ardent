@@ -80,8 +80,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
     let mut edits = Default::default();
     let tag_rows = views::tag_properties(
         &dir,
-        "notes.md",
-        &structure,
+        &views::ViewSource::new("notes.md", &structure),
         (&report.tag_definitions, &report.conflicting_tag_nodes),
         &mut Arc::default(),
         &mut edits,
@@ -254,8 +253,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
     let mut declarations = Default::default();
     let tag_rows = views::tag_properties(
         &dir,
-        "notes.md",
-        &structure,
+        &views::ViewSource::new("notes.md", &structure),
         (&report.tag_definitions, &report.conflicting_tag_nodes),
         &mut rows,
         &mut edits,
@@ -479,8 +477,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     } = views::properties(
         &mut report.views,
         &ardent,
-        "notes.md",
-        &structure,
+        &views::ViewSource::new("notes.md", &structure),
         &views::SourceInputs::from(source),
         None,
     );
@@ -933,6 +930,83 @@ fn deadline_target(root: &Path) -> Result<EditTarget, Box<dyn Error>> {
 }
 
 #[test]
+fn first_stored_edit_is_rejected_if_an_older_write_fails_recovery() -> io::Result<()> {
+    let source = layout::DirectorySync {
+        directory: layout::PublishedDirectory::capture(std::path::Path::new("."))?,
+        source: io::Error::other("cannot flush an earlier view"),
+    };
+    let outcome = save_error(sync::SyncError::Io {
+        path: layout::ARDENT_DIR.into(),
+        source: source.into(),
+    });
+    assert!(matches!(outcome, SaveError::Rejected(_)));
+    assert!(outcome.to_string().contains("earlier view"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn first_stored_edit_retry_refuses_a_replacement_directory() -> Result<(), Box<dyn Error>> {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join("views");
+    let original = root.join("original");
+    fs::create_dir(&dir)?;
+    let saved = layout::PublishedDirectory::capture(&dir)?;
+    fs::rename(&dir, &original)?;
+    fs::create_dir(&dir)?;
+    let failure = sync::source::retry_directory(root, &saved, None).expect_err("replacement");
+    let SaveError::DirectorySync { error, .. } = failure else {
+        return Err(format!("expected a retryable failure, got {failure}").into());
+    };
+    assert_eq!(error.directory, saved);
+    assert!(error.source.to_string().contains("replaced"));
+    fs::remove_dir(&dir)?;
+    fs::rename(original, dir)?;
+    sync::source::retry_directory(root, &error.directory, None)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn first_stored_edit_retries_only_the_unflushed_directory() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = project()?;
+    let root = project.path();
+    let mut target = deadline_target(root)?;
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join(VIEW_PATH);
+    let parent = path.parent().expect("view directory");
+    fs::create_dir_all(parent)?;
+    let permissions = fs::metadata(parent)?.permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o300))?;
+    let result = layout::write_atomic(&dir, VIEW_PATH, VIEW.as_bytes());
+    fs::set_permissions(parent, permissions)?;
+    assert_eq!(fs::read_to_string(&path)?, VIEW);
+    let Err(source) = result else {
+        // Privileged users can still open a write-only directory.
+        return Ok(());
+    };
+    let outcome = save_error(sync::SyncError::Edit(source.into()));
+    let SaveError::DirectorySync { error, .. } = outcome else {
+        return Err(format!("expected a published edit, got {outcome}").into());
+    };
+    assert_eq!(error.directory.path(), parent);
+    target.kind = EditKind::SyncDirectory(error.directory);
+    fs::write(&path, "later edit")?;
+    save_edit_with_result(
+        &sync::Project::new(root),
+        &target,
+        "unused",
+        &|| true,
+        |_| {},
+    )?;
+    assert_eq!(fs::read_to_string(path)?, "later edit");
+    Ok(())
+}
+
+#[test]
 fn first_stored_edit_validates_then_creates_one_anchored_entry() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
@@ -1318,7 +1392,7 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
     assert_eq!(saved.entries[0].refs, [orphan]);
     let declaration = saved.entries[0].properties["link"].property_definition();
     assert_eq!(
-        declaration.allowed_values,
+        declaration.choices.into_allowed(),
         Some(vec![FieldValue::Text(marker.into())])
     );
     assert!(declaration.value_type.target_tag().is_none());

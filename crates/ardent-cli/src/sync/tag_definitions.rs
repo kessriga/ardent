@@ -20,8 +20,8 @@ pub(super) enum Sources<'a> {
     Live(&'a Path, &'a dyn Fn() -> bool),
 }
 
-pub(super) enum Catalog<'a> {
-    Referenced(Option<&'a str>),
+pub(super) enum Catalog {
+    Referenced(Option<String>),
     All,
 }
 
@@ -198,7 +198,7 @@ pub(super) fn shared_scanner_namespaces(formats: &[FormatPlugin]) -> BTreeSet<St
 /// Resolve referenced tags from enabled format components. A scanner-only component declares its kinds by emitting nodes.
 pub(super) fn resolve(
     definitions: &mut TagDefinitions,
-    request: Catalog<'_>,
+    request: Catalog,
     packages: Packages,
     dir: &Path,
     walk: &Walk,
@@ -206,8 +206,8 @@ pub(super) fn resolve(
     errors: &mut Vec<String>,
 ) -> Result<(), String> {
     let mut required = definitions.referenced_format_tags();
-    if let Catalog::Referenced(edited) = request {
-        required.extend(edited);
+    if let Catalog::Referenced(edited) = &request {
+        required.extend(edited.as_deref());
     }
     let catalog = matches!(request, Catalog::All)
         || definitions.needs_tag_catalog()

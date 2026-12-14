@@ -2,7 +2,7 @@
 use std::cell::RefCell;
 use std::io;
 
-use ardent_core::properties::{NodeSourceSyncFailure, SourceSyncFailure};
+use ardent_core::properties::SaveError;
 use scoped_tls_hkt::scoped_thread_local;
 
 type Finish = Box<dyn FnOnce() -> io::Result<()>>;
@@ -20,7 +20,7 @@ pub(super) fn run(session: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     let mut failures = Vec::new();
     for finish in writes.into_inner() {
         if let Err(error) = finish() {
-            failures.push(diagnostic(error));
+            failures.push(error.to_string());
         }
     }
     if failures.is_empty() {
@@ -32,20 +32,54 @@ pub(super) fn run(session: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     Err(io::Error::other(failures.join("\n")))
 }
 
-fn diagnostic(error: io::Error) -> String {
-    if let Some(cause) = error.get_ref() {
-        if let Some(saved) = cause.downcast_ref::<NodeSourceSyncFailure>() {
-            return format!(
-                "Saved {}. Sync failed. Retry with ardent sync. {}",
-                saved.node_path, saved.error
-            );
+pub(super) fn diagnostic(error: SaveError) -> io::Error {
+    match error {
+        SaveError::Rejected(error) => error,
+        SaveError::RecoveryRequired(_) => io::Error::other(error),
+        SaveError::DirectorySync { node_path, error } => {
+            let item = node_path.as_deref().unwrap_or("the edit");
+            io::Error::other(format!(
+                "Saved {item}. {error} The change may be lost after a crash. Check the directory and sync it before shutting down."
+            ))
         }
-        if let Some(saved) = cause.downcast_ref::<SourceSyncFailure>() {
-            return format!(
-                "Source saved. Sync failed. Retry with ardent sync. {}",
-                saved.0
-            );
-        }
+        SaveError::Sync { node_path, error } => io::Error::other(format!(
+            "Saved {node_path}. Sync failed. Retry with ardent sync. {error}"
+        )),
+        SaveError::Reload { node_path, error } => io::Error::other(format!(
+            "Saved {node_path}. Reload failed. Reopen the file. {error}"
+        )),
     }
-    error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_after_a_directory_sync_failure_warns_about_durability() -> io::Result<()> {
+        let message = diagnostic(SaveError::DirectorySync {
+            node_path: Some("file.rs#fn renamed".into()),
+            error: ardent_core::layout::DirectorySync {
+                directory: ardent_core::layout::PublishedDirectory::capture(std::path::Path::new(
+                    "src",
+                ))?,
+                source: io::Error::other("busy"),
+            },
+        })
+        .to_string();
+        assert!(message.contains("src") && message.contains("crash"));
+        assert!(!message.contains("Reopen"));
+        Ok(())
+    }
+
+    #[test]
+    fn closing_a_standalone_file_after_a_failed_reload_suggests_reopening_it() {
+        let message = diagnostic(SaveError::Reload {
+            node_path: "file.rs#fn renamed".into(),
+            error: "busy".into(),
+        })
+        .to_string();
+        assert!(message.contains("file.rs#fn renamed") && message.contains("Reopen the file"));
+        assert!(!message.contains("ardent sync"));
+    }
 }

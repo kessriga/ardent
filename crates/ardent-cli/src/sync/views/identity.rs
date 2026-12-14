@@ -99,19 +99,7 @@ fn position_hashes(
 }
 
 fn numbered(path: &str) -> bool {
-    if view::deleted_original_path(path).is_some() {
-        return false;
-    }
-    let mut current = path;
-    while let Some(parent) = outline::parent_path(current) {
-        if current.rsplit_once('.').is_some_and(|(_, digits)| {
-            !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit())
-        }) {
-            return true;
-        }
-        current = parent;
-    }
-    false
+    view::deleted_original_path(path).is_none() && outline::has_numbered_segment(path)
 }
 
 #[cfg(test)]

@@ -12,7 +12,7 @@ use std::time::Instant;
 use ardent_core::commands::{
     Command, CommandError, Interaction, NodeCommands, Question, Response, Target,
 };
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{EditKind, EditTarget, SaveResult};
 use ardent_core::tags::ValueType;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -288,11 +288,7 @@ impl Browser {
 
     pub(super) fn poll_command(
         &mut self,
-        submit: impl FnOnce(
-            &EditTarget,
-            &str,
-            Weak<()>,
-        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
+        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
     ) -> bool {
         let Some(run) = self.property_command.as_mut() else {
             return false;

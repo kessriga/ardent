@@ -435,7 +435,7 @@ formats: {rust: {}}",
                 .find(|f| f.1.value == verb)
                 .expect("offered action");
             assert!(summary.value.split(", ").any(|name| name == verb));
-            let Contents::Action(_, fields) = &selected.3 else {
+            let Contents::Action(_, fields, _) = &selected.3 else {
                 return Err("expected action".into());
             };
             let arguments = fields
@@ -529,7 +529,7 @@ formats: {rust: {}}",
                 .iter()
                 .find(|f| f.1.value == verb)
                 .expect("inherited action");
-            let Contents::Action(_, fields) = &group.3 else {
+            let Contents::Action(_, fields, _) = &group.3 else {
                 return Err("expected selector action".into());
             };
             assert!(

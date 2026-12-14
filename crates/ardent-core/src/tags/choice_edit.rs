@@ -36,8 +36,8 @@ impl ChoiceEdit {
         let declared = original.settings().0;
         let kind = declared.choice_kind();
         if definition
-            .allowed_values
-            .as_ref()
+            .choices
+            .allowed()
             .is_some_and(|fixed| fixed != baseline)
         {
             return Err("The original fixed choices have changed.".into());

@@ -1,6 +1,7 @@
 //! Reconcile stored view entries against the completed source scan under the project lock.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 use std::io;
 use std::ops::Range;
@@ -486,14 +487,37 @@ pub(crate) struct ViewProperties {
     pub view_declarations: BTreeMap<String, String>,
 }
 
+/// Share one lazy display index across the tag view and every stored view for the open file.
+pub(crate) struct ViewSource<'a> {
+    path: &'a str,
+    structure: &'a Structure,
+    index: OnceCell<view::AnchorIndex<'a>>,
+}
+
+impl<'a> ViewSource<'a> {
+    pub(crate) fn new(path: &'a str, structure: &'a Structure) -> Self {
+        Self {
+            path,
+            structure,
+            index: OnceCell::new(),
+        }
+    }
+
+    fn target(&self, anchor: &view::Anchor) -> Option<usize> {
+        self.index
+            .get_or_init(|| view::AnchorIndex::new([(self.path, &self.structure.outline)]))
+            .display_target(self.path, anchor)
+    }
+}
+
 pub(crate) fn properties(
     views: &mut [ViewPlugin],
     root: &Path,
-    path: &str,
-    structure: &Structure,
+    document: &ViewSource<'_>,
     source: &SourceInputs,
     mut stored: Option<&mut StoredInputs>,
 ) -> ViewProperties {
+    let (path, structure) = (document.path, document.structure);
     let mut declarations = BTreeMap::new();
     let mut view_declarations = BTreeMap::new();
     let mut unset = unset_fields::UnsetFields::default();
@@ -519,7 +543,7 @@ pub(crate) fn properties(
             };
         unset.provider(plugin);
         for entry in file.entries {
-            let Some(index) = entry.anchor.target(&structure.outline) else {
+            let Some(index) = document.target(&entry.anchor) else {
                 continue;
             };
             let props = source.for_view(index, &structure.outline.nodes[index].type_tag);

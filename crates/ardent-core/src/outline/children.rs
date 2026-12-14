@@ -20,10 +20,7 @@ impl Node {
     /// Match the numbered label and the unescaped position suffix in its node path.
     fn numbered_name(&self, parent: &str) -> Option<(&str, &str, &str)> {
         let (name, position) = self.label.rsplit_once('.')?;
-        if position.is_empty()
-            || position.starts_with('0')
-            || !position.bytes().all(|b| b.is_ascii_digit())
-        {
+        if !super::is_sibling_position(position) {
             return None;
         }
         let base = self.path.strip_suffix(&self.label[name.len()..])?;

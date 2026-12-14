@@ -57,7 +57,8 @@ impl Receipt {
     pub(super) fn recover(&self, dir: &Path, text: &str) -> io::Result<()> {
         size_limit(text.len())?;
         self.validate(dir)?;
-        self.finish(dir, text)
+        self.finish(dir, text)?;
+        layout::sync_dir(dir)
     }
 
     fn validate(&self, dir: &Path) -> io::Result<()> {
@@ -144,8 +145,7 @@ impl Receipt {
             layout::sync_dir(&parent.pinned_path()?)?;
         }
         check_record(dir, text)?;
-        fs::remove_file(dir.join(RECORD))?;
-        layout::sync_dir(dir)
+        fs::remove_file(dir.join(RECORD))
     }
 }
 
@@ -249,14 +249,22 @@ pub(in crate::sync) fn publish(
     let mut journal = NamedTempFile::new_in(stage.path())?;
     journal.write_all(text.as_bytes())?;
     journal.as_file().sync_all()?;
+    let parent = layout::PublishedDirectory::capture(dir)?;
     receipt.originals(dir)?;
     validate_inputs()?;
     restrict_if_cancelled(active)?;
     journal
         .persist_noclobber(dir.join(RECORD))
         .map_err(|err| err.error)?;
-    layout::sync_dir(dir)?;
-    receipt.finish(dir, &text)
+    layout::sync_dir(dir)
+        .and_then(|()| receipt.finish(dir, &text))
+        .map_err(|error| {
+            io::Error::other(layout::RecoveryRequired(format!(
+                "Property edit recorded in {}. Run ardent sync to finish it. {error}",
+                dir.join(RECORD).display()
+            )))
+        })?;
+    parent.sync().map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -340,6 +348,26 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join(config::FILE_NAME))?, BEFORE);
         assert_eq!(fs::read_to_string(dir.join(TAGS))?, "# external\n");
         assert_eq!(fs::read_to_string(dir.join(RECORD))?, text);
+        Ok(())
+    }
+
+    #[test]
+    fn published_journal_requires_recovery_if_an_input_changes() -> io::Result<()> {
+        use ardent_core::properties::SaveError;
+
+        let project = project()?;
+        let dir = project.path();
+        let config = dir.join(config::FILE_NAME);
+        let error = publish(dir, writes(), &|| true, || fs::write(&config, "changed"))
+            .expect_err("the published record conflicts with a later edit");
+        let outcome = SaveError::from(error);
+        assert!(matches!(outcome, SaveError::RecoveryRequired(_)));
+        assert!(outcome.to_string().contains(RECORD));
+        assert_eq!(fs::read_to_string(&config)?, "changed");
+        let text = fs::read_to_string(dir.join(RECORD))?;
+        fs::write(&config, BEFORE)?;
+        recover(dir, &text)?;
+        assert_eq!(fs::read_to_string(config)?, AFTER);
         Ok(())
     }
 

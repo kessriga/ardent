@@ -2,10 +2,24 @@
 
 use std::ops::Range;
 
+use ardent_core::outline::Node;
+use ardent_core::tags::{TagDefinitions, TagSource};
 use rustc_lexer::{FrontmatterAllowed, TokenKind};
 
+/// Match the provider, since projects can assign a namespace to a different format plugin.
+pub fn body_text(node: &Node, bytes: &[u8], definitions: &TagDefinitions) -> Option<BodyText> {
+    let (_, kind) = node.type_tag.split_once('.')?;
+    if kind != "body"
+        || node.range.len() < 2
+        || definitions.tag_source(&node.type_tag) != Some(TagSource::Format("rust"))
+    {
+        return None;
+    }
+    BodyText::from_source(bytes, node.range.start + 1..node.range.end - 1)
+}
+
 #[derive(Debug)]
-pub(crate) struct BodyText {
+pub struct BodyText {
     interior: Range<usize>,
     raw: String,
     text: String,
@@ -30,7 +44,7 @@ enum BodyEdit {
 
 impl BodyText {
     /// The interior must be the exact source range between the two block delimiters.
-    pub(crate) fn from_source(source: &[u8], interior: Range<usize>) -> Option<Self> {
+    fn from_source(source: &[u8], interior: Range<usize>) -> Option<Self> {
         let open = interior.start.checked_sub(1)?;
         if source.get(open) != Some(&b'{') || source.get(interior.end) != Some(&b'}') {
             return None;
@@ -92,16 +106,16 @@ impl BodyText {
         })
     }
 
-    pub(crate) fn interior(&self) -> Range<usize> {
+    pub fn interior(&self) -> Range<usize> {
         self.interior.clone()
     }
 
-    pub(crate) fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         &self.text
     }
 
     /// The absolute source byte for a display byte, including the end cursor position.
-    pub(crate) fn source_offset(&self, byte: usize) -> Option<usize> {
+    pub fn source_offset(&self, byte: usize) -> Option<usize> {
         if byte > self.text.len() {
             return None;
         }
@@ -111,20 +125,25 @@ impl BodyText {
     }
 
     /// The line ending to insert when the reader starts a new line in this body.
-    pub(crate) fn preferred_newline(&self) -> &'static str {
+    pub fn preferred_newline(&self) -> &'static str {
         self.newline
     }
 
-    pub(crate) fn to_source(&self, edited: &str) -> String {
+    pub fn to_source(&self, edited: &str) -> String {
         self.replacement(edited, BodyEdit::Editor)
     }
 
-    pub(crate) fn format_agent_code(&self, code: &str) -> String {
-        let code = code
+    /// Keep explicitly supplied interiors byte-for-byte, and indent bare code like the surrounding item.
+    pub fn format_agent_code(&self, code: &mut String) {
+        let spacing = [' ', '\t', '\r', '\n'];
+        if code.is_empty() || (code.starts_with(spacing) && code.ends_with(spacing)) {
+            return;
+        }
+        let value = code
             .strip_suffix("\r\n")
             .or_else(|| code.strip_suffix('\n'))
             .unwrap_or(code);
-        self.replacement(code, BodyEdit::Agent)
+        *code = self.replacement(value, BodyEdit::Agent);
     }
 
     fn replacement(&self, edited: &str, origin: BodyEdit) -> String {

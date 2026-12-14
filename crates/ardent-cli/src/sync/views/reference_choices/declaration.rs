@@ -136,7 +136,7 @@ impl Targets {
         property: &PropertyDefinition,
         report: &Report,
     ) -> io::Result<()> {
-        for value in property.allowed_values.iter().flatten() {
+        for value in property.choices.allowed().into_iter().flatten() {
             self.validate_reference(owner, value, property, report)?;
         }
         Ok(())
@@ -268,9 +268,11 @@ mod tests {
             .validate_saved_value("owner", &saved(&["a.md", "b.md"]), &list, &report)
             .expect_err("b.md lacks the required tag");
         assert!(why.to_string().contains("b.md"));
-        list.allowed_values = Some(vec![FieldValue::Text("@[a.md]".into())]);
+        list.choices
+            .resolve(vec![FieldValue::Text("@[a.md]".into())]);
         targets.validate_choices("choices", &list, &report)?;
-        list.allowed_values = Some(vec![FieldValue::Text("@[b.md]".into())]);
+        list.choices
+            .resolve(vec![FieldValue::Text("@[b.md]".into())]);
         assert!(targets.validate_choices("choices", &list, &report).is_err());
         Ok(())
     }

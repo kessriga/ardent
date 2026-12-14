@@ -6,7 +6,7 @@ use std::io::{self, Seek, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
-use ardent_core::layout;
+use ardent_core::layout::{self, DirectorySync, PublishedDirectory};
 use ardent_core::outline::{self, Node, Outline};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 use same_file::Handle;
@@ -20,7 +20,8 @@ mod windows_metadata;
 
 use super::{actions::PreparedEdit, source};
 use crate::{staging::Stage, update};
-pub(super) use replacement::{RecoveryRequired, Replacement};
+pub(super) use ardent_core::layout::RecoveryRequired;
+pub(super) use replacement::Replacement;
 
 pub(super) struct Insertion {
     pub edit: PreparedEdit,
@@ -270,9 +271,25 @@ impl<'a> Target<'a> {
         before_write: impl FnOnce() -> io::Result<()>,
     ) -> io::Result<()> {
         let staged = self.stage(candidate)?;
+        let parent = self.publication_directory()?;
         before_write()?;
         staged.publish(self, original)?;
+        self.sync_published_parent(parent).map_err(Into::into)
+    }
+
+    pub(super) fn publication_directory(&self) -> io::Result<PublishedDirectory> {
+        PublishedDirectory::from_metadata(
+            &self.root.join(self.relative_dir),
+            &self.directory.identity()?.as_file().metadata()?,
+        )
+    }
+
+    pub(super) fn sync_published_parent(
+        &self,
+        directory: PublishedDirectory,
+    ) -> Result<(), DirectorySync> {
         self.sync_parent()
+            .map_err(|source| DirectorySync { directory, source })
     }
 
     pub(super) fn sync_parent(&self) -> io::Result<()> {

@@ -316,13 +316,13 @@ fn assemble(
     }
     details.properties = source_inputs.rows.clone();
     details.declarations = source_inputs.declarations.clone();
+    let source = sync::views::ViewSource::new(path, &structure);
     let mut stored = sync::views::StoredInputs::default();
     let mut view = match &ardent_dir {
         Some(dir) => sync::views::properties(
             &mut plugins.views,
             dir,
-            path,
-            &structure,
+            &source,
             &source_inputs,
             tag_definitions
                 .has_property_formulas()
@@ -340,8 +340,7 @@ fn assemble(
     let mut tag_rows = ardent_dir.as_ref().map_or_else(Default::default, |dir| {
         sync::views::tag_properties(
             dir,
-            path,
-            &structure,
+            &source,
             (&tag_definitions, &plugins.conflicting_tag_nodes),
             &mut view.rows,
             &mut view.edits,

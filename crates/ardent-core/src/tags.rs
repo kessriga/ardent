@@ -43,10 +43,12 @@ use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
-pub use definition::{MemberDefinition, Members, PropertyDefinition};
+pub use definition::{MemberDefinition, Members, PropertyChoices, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
-pub use metadata::{ActionDeclaration, DeclarationSource, ShowWhenEmpty, TagMetadata};
+pub use metadata::{
+    ActionDeclaration, ActionMetadata, DeclarationSource, ShowWhenEmpty, TagMetadata,
+};
 pub use project_properties::PropertyChoice;
 pub use references::TagReference;
 pub use type_entities::{PROPERTY_BASE, TYPE};
@@ -581,7 +583,7 @@ impl ValueType {
             Self::Action => {
                 let action = draft.strip_prefix('@')?;
                 let (name, target) = action.split_once(' ').unwrap_or((action, ""));
-                (valid_property_name(name)
+                ((valid_property_name(name) || ActionId::is_workspace_id(action))
                     && !draft.ends_with(' ')
                     && !target.contains(['\n', '\r']))
                 .then(|| FieldValue::Text(draft.to_owned()))
@@ -1014,18 +1016,20 @@ impl TagDefinitions {
 
     pub fn resolve_member_choices(&self, mut definition: PropertyDefinition) -> PropertyDefinition {
         if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag) {
-            match &mut definition.allowed_values {
-                Some(choices) => {
-                    choices.retain(|v| matches!(v, FieldValue::Text(tag) if self.contains_tag(tag)))
-                }
-                None => {
-                    definition.allowed_values = Some(
-                        self.tag_names()
-                            .map(|tag| FieldValue::Text(tag.into()))
-                            .collect(),
+            let choices = match definition.choices.declared() {
+                None | Some([]) => self
+                    .tag_names()
+                    .map(|tag| FieldValue::Text(tag.into()))
+                    .collect(),
+                Some(choices) => choices
+                    .iter()
+                    .filter(
+                        |value| matches!(value, FieldValue::Text(tag) if self.contains_tag(tag)),
                     )
-                }
-            }
+                    .cloned()
+                    .collect(),
+            };
+            definition.choices.resolve(choices);
         }
         definition
     }

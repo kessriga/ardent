@@ -627,7 +627,7 @@ fn validate_result(doc: &Document, field: &Field, value: String) -> Result<Strin
         Ok(value)
     } else if definition.required && value.is_empty() {
         Err("a value is required".to_owned())
-    } else if definition.allowed_values.is_some() && kind.parse(&value).is_some() {
+    } else if definition.choices.allowed().is_some() && kind.parse(&value).is_some() {
         Err("result is outside the declaration's allowed values".to_owned())
     } else {
         Err(format!("result does not satisfy {kind}"))

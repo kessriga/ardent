@@ -9,6 +9,7 @@ use crate::actions::ActionParameter;
 
 use super::{DeclaredType, PropertyType, TagDefinitions, ValueType};
 use crate::properties::DeclarationField;
+use crate::view::FieldValue;
 
 impl std::fmt::Display for ValueType {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -28,11 +29,47 @@ impl std::fmt::Display for ValueType {
     }
 }
 
+/// Keep the authored restriction intact when an editor resolves the choices available now.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PropertyChoices {
+    declared: Option<Vec<FieldValue>>,
+    resolved: Option<Vec<FieldValue>>,
+}
+
+impl PropertyChoices {
+    pub fn fixed(values: Vec<FieldValue>) -> Self {
+        Self {
+            declared: Some(values),
+            resolved: None,
+        }
+    }
+
+    pub fn resolve(&mut self, available: Vec<FieldValue>) {
+        self.resolved = Some(available);
+    }
+
+    pub(super) fn declared(&self) -> Option<&[FieldValue]> {
+        self.declared.as_deref()
+    }
+
+    /// An empty declaration leaves the type unrestricted. An empty picker permits no values.
+    pub fn allowed(&self) -> Option<&[FieldValue]> {
+        self.resolved
+            .as_deref()
+            .or_else(|| self.declared().filter(|values| !values.is_empty()))
+    }
+
+    pub fn into_allowed(self) -> Option<Vec<FieldValue>> {
+        self.resolved
+            .or_else(|| self.declared.filter(|values| !values.is_empty()))
+    }
+}
+
 /// Metadata displayed when inspecting a property declaration.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropertyDefinition {
     pub value_type: PropertyType,
-    pub allowed_values: Option<Vec<crate::view::FieldValue>>,
+    pub choices: PropertyChoices,
     pub inherit_value: bool,
     pub inline: bool,
     pub required: bool,
@@ -47,7 +84,7 @@ impl PropertyDefinition {
             return None;
         }
         let kind = self.kind()?;
-        let value = kind.parse_allowed(draft, self.allowed_values.as_deref())?;
+        let value = kind.parse_allowed(draft, self.choices.allowed())?;
         if self.required
             && kind
                 .list_items(&value)
@@ -85,7 +122,7 @@ impl PropertyDefinition {
     /// Whether marker-shaped text in this property's value is literal data.
     pub fn keeps_reference_markers_literal(&self) -> bool {
         self.kind()
-            .is_some_and(|kind| literal_reference_markers(kind, self.allowed_values.is_some()))
+            .is_some_and(|kind| literal_reference_markers(kind, self.choices.declared().is_some()))
     }
 
     pub fn new(value_type: impl Into<PropertyType>, inline: bool) -> Self {
@@ -94,7 +131,7 @@ impl PropertyDefinition {
             inline,
             inherit_value: true,
             required: false,
-            allowed_values: None,
+            choices: PropertyChoices::default(),
             show_when_empty: None,
             description: None,
         }
@@ -279,14 +316,17 @@ impl MemberDefinition {
             required,
             inherit_value,
             show_when_empty,
+            allowed_values,
             ..
         } = self
         {
             definition.required = *required;
             definition.inherit_value = *inherit_value;
-            definition.allowed_values = self
-                .fixed_choices()
-                .map(|values| values.iter().map(super::DeclarationValue::value).collect());
+            if let Some(values) = allowed_values {
+                definition.choices = PropertyChoices::fixed(
+                    values.iter().map(super::DeclarationValue::value).collect(),
+                );
+            }
             definition.description.clone_from(description);
             definition.show_when_empty = *show_when_empty;
         }
@@ -352,7 +392,8 @@ impl TagDefinitions {
     pub fn has_project_references(&self) -> bool {
         self.reference_properties().any(|(_, property)| {
             property
-                .allowed_values
+                .choices
+                .allowed()
                 .is_some_and(|values| !values.is_empty())
         }) || self.tag_field_references().next().is_some()
             || self
@@ -484,7 +525,7 @@ impl Members {
                     required: definition.required,
                     description: definition.description,
                     value_type: member.settings().0,
-                    allowed_values: definition.allowed_values,
+                    allowed_values: definition.choices.into_allowed(),
                     constraint: None,
                 }
             })

@@ -536,6 +536,41 @@ fn approved_node_edits_follow_a_rename_and_preserve_requested_body_text() -> io:
 }
 
 #[test]
+fn replacing_contents_invalidates_nested_targets_in_any_namespace() -> io::Result<()> {
+    let source = b"fn sample() { fn inner() { old(); } }\nfn sibling() {}\n";
+    for namespace in ["rust", "syntax"] {
+        let (dir, project) = rust_project(source)?;
+        let manifest = dir.path().join(".ardent/plugins/rust/plugin.yaml");
+        let yaml = fs::read_to_string(&manifest)?;
+        fs::write(
+            &manifest,
+            yaml.replace("namespace: \"rust\"", &format!("namespace: {namespace}")),
+        )?;
+        let outer = "a.rs#fn sample/body";
+        let inner = "a.rs#fn sample/body/fn inner/body";
+        let change = |path: &str, body: &str| {
+            json!({
+                "reason":"User request", "verb":"set-property", "target":{"node_path":path},
+                "arguments":["system.node.content",body]
+            })
+        };
+        let review = |next| -> io::Result<super::ReviewedPlan> {
+            let plan: Plan = serde_json::from_value(json!({"steps":[
+                change(outer," fn inner() { fresh(); } "), change(next,"later();")
+            ]}))?;
+            let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+            plan.review(&project, &mut revisions, &|| true)
+        };
+        let error = review(inner).expect_err("the replacement reuses the old path");
+        assert!(error.to_string().contains("prior action"), "{error}");
+        let steps = review("a.rs#fn sibling/body")?.review_steps();
+        assert_eq!(steps[1].arguments[0].1, "\n    later();\n");
+        assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    }
+    Ok(())
+}
+
+#[test]
 fn reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals() -> io::Result<()> {
     let source = b"mod log {\r\n\tfn sample() {}\r\n}\r\n";
     let target = "a.rs#mod log/fn sample/body";

@@ -14,14 +14,14 @@ pub(super) enum StructureChange {
     Contents,
 }
 
-pub(super) fn verify_structure<'a>(
+pub(super) fn verify_structure(
     before: &Outline,
     index: usize,
     removed: Range<usize>,
-    after: &'a Outline,
+    after: &Outline,
     added: Range<usize>,
     change: StructureChange,
-) -> io::Result<&'a Node> {
+) -> io::Result<BTreeSet<String>> {
     let bad = || io::Error::other("node edit changed another outline node or lost its target");
     let original = &before.nodes[index];
     let target = after.nodes.get(index).ok_or_else(bad)?;
@@ -42,22 +42,33 @@ pub(super) fn verify_structure<'a>(
     let new_prefix = format!("{}/", target.path);
     // Each surviving descendant of a renamed node must keep its relative path.
     // A contents edit can replace any descendants wholly inside its advertised text.
-    let outside = |node: &Node, prefix: &str, span: &Range<usize>| {
-        change != StructureChange::Contents
-            || !node.path.starts_with(prefix)
-            || !contains(span, &node.range)
-    };
+    let outside =
+        |node: &Node, prefix: &str, span: &Range<usize>, displaced: &mut BTreeSet<String>| {
+            if change == StructureChange::Contents
+                && node.path.starts_with(prefix)
+                && contains(span, &node.range)
+            {
+                displaced.insert(node.path.clone());
+                return false;
+            }
+            true
+        };
+    let mut removed_paths = BTreeSet::new();
+    let mut added_paths = BTreeSet::new();
     let mut previous = before
         .nodes
         .iter()
-        .filter(|n| outside(n, &old_prefix, &removed));
+        .filter(|n| outside(n, &old_prefix, &removed, &mut removed_paths));
     let mut current = after
         .nodes
         .iter()
-        .filter(|n| outside(n, &new_prefix, &added));
+        .filter(|n| outside(n, &new_prefix, &added, &mut added_paths));
     loop {
         match (previous.next(), current.next()) {
-            (None, None) => return Ok(target),
+            (None, None) => {
+                removed_paths.append(&mut added_paths);
+                return Ok(removed_paths);
+            }
             (Some(old), Some(new)) => {
                 let same_path = if old.path == original.path {
                     new.path == target.path

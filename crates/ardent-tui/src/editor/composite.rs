@@ -279,7 +279,7 @@ mod tests {
             let mut doc = editing_document(original)?;
             doc.declarations.insert((1, 2), key.into());
             let mut definition = PropertyDefinition::new(ValueType::Range, false);
-            definition.allowed_values = Some(
+            definition.choices.resolve(
                 ["40..50", "12..27", "1..3"]
                     .map(|pair| FieldValue::Text(pair.into()))
                     .into(),

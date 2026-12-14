@@ -4,7 +4,7 @@ use std::io;
 use std::sync::{Weak, mpsc::Receiver};
 
 use ardent_core::actions::MoveDirection;
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditTarget, SaveResult};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::editor::PropertyList;
@@ -12,7 +12,26 @@ use crate::keymap::{self, Action, Context};
 use crate::render::{Paging, source};
 use crate::{Browser, Document, Focus, Screen};
 
+pub(super) enum Confirmation<'a> {
+    Property,
+    TagDeletion(&'a mut usize),
+}
+
 impl Browser {
+    pub(super) fn confirmation_target(&mut self) -> Option<Confirmation<'_>> {
+        if self
+            .property_cursor()
+            .is_some_and(|cursor| cursor.confirming_change())
+        {
+            return Some(Confirmation::Property);
+        }
+        let Screen::Outline(page) = &mut self.opened.as_mut()?.screen else {
+            return None;
+        };
+        let input = page.tag_input.as_mut().filter(|input| input.deleting())?;
+        Some(Confirmation::TagDeletion(&mut input.confirmation_scroll))
+    }
+
     pub(super) fn context(&self) -> Context {
         match self.focus {
             Focus::Explorer => Context::Explorer,
@@ -35,11 +54,7 @@ impl Browser {
         event: KeyEvent,
         frame: &Paging,
         load: &impl Fn(&str) -> io::Result<Document>,
-        submit: impl FnOnce(
-            &EditTarget,
-            &str,
-            Weak<()>,
-        ) -> io::Result<Receiver<io::Result<Option<String>>>>,
+        submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
     ) -> bool {
         let key = keymap::normalize_event(event);
         let context = self.context();
@@ -57,38 +72,18 @@ impl Browser {
         {
             return false;
         }
-        if self
-            .property_cursor()
-            .is_some_and(|cursor| cursor.confirming_change())
-        {
-            match (plain, key.code) {
-                (true, KeyCode::Enter) if !frame.more => {
-                    self.edit_key(KeyCode::Enter, submit);
+        let action = self.keymap.resolve(context, key);
+        if let Some(target) = self.confirmation_target() {
+            if plain && (key.code == KeyCode::Esc || (key.code == KeyCode::Enter && !frame.more)) {
+                match target {
+                    Confirmation::Property => self.edit_key(key.code, submit),
+                    Confirmation::TagDeletion(_) => self.handle_tag_key(key, context, load),
+                };
+            } else if let Some(page @ (Action::PageUp | Action::PageDown)) = action {
+                match target {
+                    Confirmation::Property => self.navigate(page, frame),
+                    Confirmation::TagDeletion(offset) => scroll(offset, page, frame),
                 }
-                (true, KeyCode::Esc) => {
-                    self.edit_key(KeyCode::Esc, submit);
-                }
-                _ => {
-                    if let Some(action @ (Action::PageUp | Action::PageDown)) =
-                        self.keymap.resolve(context, key)
-                    {
-                        self.navigate(action, frame);
-                    }
-                }
-            }
-            return false;
-        }
-        if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
-            && let Some(input) = page.tag_input.as_mut().filter(|input| input.deleting())
-        {
-            if let Some(action @ (Action::PageUp | Action::PageDown)) =
-                self.keymap.resolve(context, key)
-            {
-                scroll(&mut input.confirmation_scroll, action, frame);
-            } else if plain
-                && (key.code == KeyCode::Esc || (key.code == KeyCode::Enter && !frame.more))
-            {
-                self.handle_tag_key(key, context, load);
             }
             return false;
         }
@@ -118,7 +113,6 @@ impl Browser {
             self.edit_key(direction, submit);
             return false;
         }
-        let action = self.keymap.resolve(context, key);
         if action == Some(Action::BrowseSettings) {
             return self.cycle_settings();
         }
@@ -178,8 +172,7 @@ impl Browser {
             return false;
         }
         let inspecting = cursor.is_some_and(|c| !c.inspections.is_empty());
-        let list_modal = inspecting
-            || cursor.is_some_and(|c| c.list == PropertyList::Modal || c.confirming_change());
+        let list_modal = inspecting || cursor.is_some_and(|c| c.list == PropertyList::Modal);
         let multiline = cursor
             .and_then(|cursor| cursor.draft.as_ref())
             .is_some_and(|draft| draft.multiline_name().is_some());

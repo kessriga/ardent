@@ -131,6 +131,37 @@ pub(super) fn visit(
     Ok(unreadable)
 }
 
+fn remove_view(root: &Path, path: &Path) -> io::Result<()> {
+    let views = root.join("views");
+    let parents = root
+        .join(path)
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(&views))
+        .map(layout::PublishedDirectory::capture)
+        .collect::<io::Result<Vec<_>>>()?;
+    fs::remove_file(root.join(path))?;
+    for parent in parents {
+        let dir = parent.path();
+        parent.sync()?;
+        if dir == views {
+            break;
+        }
+        match fs::remove_dir(dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => break,
+            Err(err) => {
+                return Err(io::Error::other(layout::RecoveryRequired(format!(
+                    "Removed {}. Could not clean up {}. {err}",
+                    path.display(),
+                    dir.display()
+                ))));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Stored {
     /// Editors do not take Ardent's lock, so recheck their input before replacing it.
     pub fn save(&mut self, root: &Path, path: &Path, view: ViewFile) -> io::Result<()> {
@@ -233,17 +264,7 @@ impl Stored {
             before_write()?;
             self.check_revision(root, path)?;
             if self.digest.is_some() {
-                fs::remove_file(root.join(path))?;
-                let mut parent = path.parent();
-                while let Some(dir) = parent.filter(|p| *p != Path::new("views")) {
-                    layout::sync_dir(&root.join(dir))?;
-                    match fs::remove_dir(root.join(dir)) {
-                        Ok(()) => parent = dir.parent(),
-                        Err(err) if err.kind() == io::ErrorKind::DirectoryNotEmpty => break,
-                        Err(err) => return Err(err),
-                    }
-                }
-                layout::sync_dir(&root.join("views"))?;
+                remove_view(root, path)?;
             }
             self.digest = None;
         } else if let Some(expected) = &self.digest {

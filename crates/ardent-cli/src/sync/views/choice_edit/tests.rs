@@ -171,7 +171,8 @@ fn draft(dir: &Path, target: &mut EditTarget) -> TestResult<usize> {
         uses,
         baseline: member
             .property_definition()
-            .allowed_values
+            .choices
+            .into_allowed()
             .ok_or("missing baseline")?,
         items: vec![(Some(0), text("open")), (Some(1), text("closed"))],
         replacements: [(2, 0)].into(),
@@ -181,7 +182,7 @@ fn draft(dir: &Path, target: &mut EditTarget) -> TestResult<usize> {
 
 fn assert_choices(member: &MemberDefinition, expected: &[&str]) {
     assert_eq!(
-        member.property_definition().allowed_values,
+        member.property_definition().choices.into_allowed(),
         Some(expected.iter().map(|v| text(v)).collect())
     );
 }
@@ -314,7 +315,8 @@ fn first_numeric_restriction_and_legacy_duplicate_repairs_preserve_signed_zero_u
         assert_eq!(
             reopened.entries[0].properties["state"]
                 .property_definition()
-                .allowed_values
+                .choices
+                .into_allowed()
                 .unwrap_or_default(),
             expected
         );

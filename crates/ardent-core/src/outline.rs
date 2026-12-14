@@ -180,25 +180,43 @@ pub fn named_segment(label: &str) -> String {
     escape(label, LABEL_SPECIALS)
 }
 
+/// Delimiters in the outline part of an encoded node path, starting with the file separator.
+fn delimiters(path: &str) -> impl Iterator<Item = (usize, char)> {
+    let mut escaped = false;
+    let mut in_outline = false;
+    path.char_indices().filter(move |&(_, ch)| {
+        if escaped {
+            escaped = false;
+            return false;
+        }
+        escaped = ch == '\\';
+        in_outline |= ch == '#';
+        in_outline && matches!(ch, '#' | '/' | '.')
+    })
+}
+
 /// Find the parent without treating escaped separators or source directories as ancestors.
 pub fn parent_path(path: &str) -> Option<&str> {
-    let mut in_outline = false;
-    let mut delimiter = None;
-    let mut chars = path.char_indices();
-    while let Some((i, ch)) = chars.next() {
-        match ch {
-            '\\' => {
-                chars.next();
-            }
-            '#' => {
-                in_outline = true;
-                delimiter = Some(i);
-            }
-            '/' if in_outline => delimiter = Some(i),
-            _ => {}
+    let (end, _) = delimiters(path).filter(|(_, c)| *c != '.').last()?;
+    Some(&path[..end])
+}
+
+fn is_sibling_position(position: &str) -> bool {
+    !position.is_empty()
+        && !position.starts_with('0')
+        && position.bytes().all(|c| c.is_ascii_digit())
+}
+
+/// Whether this node or an ancestor is identified by its sibling position.
+pub fn has_numbered_segment(path: &str) -> bool {
+    delimiters(path).any(|(i, ch)| {
+        if ch != '.' {
+            return false;
         }
-    }
-    delimiter.map(|i| &path[..i])
+        let suffix = &path[i + 1..];
+        let digits = suffix.split_once('/').map_or(suffix, |(part, _)| part);
+        is_sibling_position(digits)
+    })
 }
 
 /// Apply the closest verified path change so project-defined descendants follow their source ancestor.
@@ -311,6 +329,28 @@ impl Engine {
                 "docs/spec.md#Sync rules/Renames"
             ]
         );
+    }
+
+    #[test]
+    fn only_unescaped_sibling_positions_count_for_path_identity() {
+        for path in [
+            r"a.md#Install.1",
+            r"a.md#Install.1/child",
+            r"a.md#Install\\.1",
+        ] {
+            assert!(has_numbered_segment(path), "{path}");
+        }
+        for path in [
+            r"dir.1/a.2",
+            r"a.md#Install.0",
+            r"a.md#Install.01/child",
+            r"a\#b.1#Title",
+            r"a.md#Install\.1",
+            r"a.md#Install\.1/child",
+            r"a.md#Title.2\/name",
+        ] {
+            assert!(!has_numbered_segment(path), "{path}");
+        }
     }
 
     #[test]

@@ -237,7 +237,7 @@ pub(in crate::sync) fn commit(
     let definition = member.property_definition();
     let kind = definition.kind().ok_or_else(stale)?.choice_kind();
     let reference = kind == ValueType::Reference;
-    let initial = match definition.allowed_values {
+    let initial = match definition.choices.into_allowed() {
         Some(choices) => choices,
         None => kind
             .distinct_choices(&changes.uses.values)

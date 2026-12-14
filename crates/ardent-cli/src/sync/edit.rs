@@ -1,0 +1,158 @@
+//! Resolve the catalog needed by an edit and route its verified writer under the project lock.
+
+use std::io;
+use std::path::Path;
+
+use ardent_core::layout;
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
+use ardent_core::structure::Structure;
+use ardent_core::tags::{ReferenceType, TagDefinitions};
+use ardent_format::{FormatPlugin, ViewPlugin};
+
+use super::tag_definitions::Catalog;
+use super::{Report, TrackedFile, definition_edit, read_structure_text, views};
+
+#[derive(Clone, Copy)]
+pub(crate) struct Edit<'a> {
+    pub(super) target: &'a EditTarget,
+    pub(super) value: &'a str,
+    pub(super) active: &'a dyn Fn() -> bool,
+}
+
+impl Edit<'_> {
+    pub(super) fn catalog(
+        self,
+        dir: &Path,
+        files: &[TrackedFile],
+        definitions: &TagDefinitions,
+    ) -> Catalog {
+        let target = self.target;
+        let owner = match target.kind.writer() {
+            EditKind::AssignedTags { .. }
+            | EditKind::AppendDeclaredTag { .. }
+            | EditKind::FixedChoices { .. }
+            | EditKind::RenameProperty { .. }
+            | EditKind::DeleteProperty { .. }
+            | EditKind::AddProperty { .. }
+            | EditKind::Declaration {
+                field:
+                    DeclarationField::ValueTypeSetting {
+                        setting: ReferenceType::TARGET_TAG,
+                        ..
+                    },
+                ..
+            }
+            | EditKind::LocalDeclaration {
+                field:
+                    DeclarationField::ValueTypeSetting {
+                        setting: ReferenceType::TARGET_TAG,
+                        ..
+                    },
+                ..
+            } => return Catalog::All,
+            EditKind::UnsetTag { type_tag, .. } => {
+                Some(type_tag.clone()).filter(|id| id.contains('.'))
+            }
+            EditKind::UnsetStored { .. } => self.stored_type(dir, files),
+            EditKind::ChildDefault { owner, .. } => Some(owner.clone()),
+            // A first visibility override can target a format tag the project has never referenced.
+            EditKind::Declaration {
+                field: DeclarationField::PropertyShowWhenEmpty,
+                ..
+            } if target.entry == "property-overrides" => target
+                .field
+                .rsplit_once('.')
+                .map(|(owner, _)| owner.to_owned()),
+            EditKind::Declaration {
+                field: DeclarationField::TagShowWhenEmpty,
+                ..
+            } => Some(target.field.clone()),
+            _ => None,
+        };
+        Catalog::Referenced(owner.filter(|id| !definitions.contains_tag(id)))
+    }
+
+    fn stored_type(self, dir: &Path, files: &[TrackedFile]) -> Option<String> {
+        let file = files.iter().find(|file| file.path == self.target.file)?;
+        let (text, _) = read_structure_text(&dir.join(layout::structure_path(&file.path)))?;
+        Structure::from_yaml(&text)
+            .ok()?
+            .outline
+            .nodes
+            .into_iter()
+            .find(|node| node.path == self.target.node)
+            .map(|node| node.type_tag)
+    }
+
+    pub(super) fn commit(
+        self,
+        dir: &Path,
+        report: &Report,
+        files: &[TrackedFile],
+        formats: &mut [FormatPlugin],
+        views: &mut [ViewPlugin],
+    ) -> io::Result<()> {
+        let Self {
+            target,
+            value,
+            active,
+        } = self;
+        let format = files
+            .iter()
+            .find(|file| file.path == target.file)
+            .and_then(|file| formats.get_mut(file.format));
+        match target.kind.writer() {
+            EditKind::Declaration {
+                field: DeclarationField::PropertyInheritValue,
+                ..
+            } if target.original != value => {
+                views::inheritance::commit(dir, report, target, value, active)
+            }
+            EditKind::ChangeInheritance { .. } => {
+                Err(io::Error::other("Invalid nested inheritance edit"))
+            }
+            EditKind::RenameProperty { .. } | EditKind::DeleteProperty { .. } => {
+                views::rename::commit(dir, report, target, value, active)
+            }
+            EditKind::FixedChoices { .. } => {
+                views::choice_edit::commit(dir, report, target, active)
+            }
+            EditKind::Command { .. }
+            | EditKind::ResetValue { .. }
+            | EditKind::UnsetValue { .. }
+            | EditKind::Source { .. }
+            | EditKind::ReviewedSource { .. }
+            | EditKind::ActionEnabled { .. }
+            | EditKind::SyncDirectory(_)
+            | EditKind::RefreshSource => Err(io::Error::other(
+                "Source properties require a source action",
+            )),
+            EditKind::Stored
+            | EditKind::UnsetStored { .. }
+            | EditKind::AssignedTags { .. }
+            | EditKind::Tag { .. }
+            | EditKind::UnsetTag { .. }
+            | EditKind::LocalDeclaration { .. }
+            | EditKind::AddProperty {
+                owner: PropertyOwner::Node { .. },
+                ..
+            } => views::commit(dir, report, format, views, target, value, active),
+            EditKind::ChildDefault { .. } | EditKind::TagField { .. } => {
+                let definition = report.tag_definitions.property_definition(&target.field);
+                let check = match definition.filter(|_| !value.is_empty()) {
+                    Some(definition) => {
+                        views::reference_choices::validate(dir, report, &definition, value)
+                    }
+                    None => Ok(()),
+                };
+                check.and_then(|()| definition_edit::commit(dir, target, value, active, report))
+            }
+            EditKind::Declaration { .. }
+            | EditKind::AppendDeclaredTag { .. }
+            | EditKind::AddProperty {
+                owner: PropertyOwner::Tag(_),
+                ..
+            } => definition_edit::commit(dir, target, value, active, report),
+        }
+    }
+}

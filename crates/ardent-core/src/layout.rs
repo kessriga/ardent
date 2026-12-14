@@ -34,6 +34,87 @@ pub fn structure_path(source_path: &str) -> String {
     format!("{FILES_DIR}/{source_path}/{STRUCTURE_FILE}")
 }
 
+/// Identifies the directory whose entry changed, even if its name is reused before a retry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublishedDirectory {
+    path: PathBuf,
+    #[cfg(unix)]
+    identity: (u64, u64),
+}
+
+impl PublishedDirectory {
+    pub fn capture(path: &Path) -> io::Result<Self> {
+        Self::from_metadata(path, &fs::metadata(path)?)
+    }
+
+    pub fn from_metadata(path: &Path, metadata: &fs::Metadata) -> io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+
+        if !metadata.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            #[cfg(unix)]
+            identity: (metadata.dev(), metadata.ino()),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn sync(&self) -> Result<(), DirectorySync> {
+        self.sync_at(&self.path).map_err(|source| DirectorySync {
+            directory: self.clone(),
+            source,
+        })
+    }
+
+    #[cfg(unix)]
+    pub fn sync_at(&self, path: &Path) -> io::Result<()> {
+        use rustix::fs::{self as posix, Mode, OFlags};
+        use std::os::unix::fs::MetadataExt;
+
+        let file = fs::File::from(posix::open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let metadata = file.metadata()?;
+        if (metadata.dev(), metadata.ino()) != self.identity {
+            return Err(io::Error::other("The saved directory was replaced."));
+        }
+        file.sync_all()
+    }
+
+    #[cfg(not(unix))]
+    pub fn sync_at(&self, path: &Path) -> io::Result<()> {
+        sync_dir(path)
+    }
+}
+
+/// The change is visible, but the filesystem has not confirmed that it will survive a crash.
+#[derive(Debug, thiserror::Error)]
+#[error("Could not sync directory {}. {source}", directory.path().display())]
+pub struct DirectorySync {
+    pub directory: PublishedDirectory,
+    #[source]
+    pub source: io::Error,
+}
+
+impl From<DirectorySync> for io::Error {
+    fn from(error: DirectorySync) -> Self {
+        Self::new(error.source.kind(), error)
+    }
+}
+
+/// A replacement could not safely restore the displaced file.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct RecoveryRequired(pub String);
+
 /// Writes `contents` to `relative_path` inside `ardent_dir` through a temporary file in `cache/tmp/`, so that the
 /// target file has either its old or its new content, even after a crash or a power loss. Creates `cache/tmp/` and the
 /// parent directories of the target when they are missing. The file gets the permissions that `fs::write` gives a new
@@ -83,10 +164,14 @@ pub fn write_atomic_checked(
     let mut file = stage(&tmp_dir)?;
     file.write_all(contents)?;
     file.as_file().sync_all()?;
+    let parent = target
+        .parent()
+        .map(PublishedDirectory::capture)
+        .transpose()?;
     check_revision()?;
     file.persist(&target).map_err(|err| err.error)?;
-    if let Some(parent) = target.parent() {
-        sync_dir(parent)?;
+    if let Some(parent) = parent {
+        parent.sync()?;
     }
     Ok(())
 }
