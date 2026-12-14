@@ -60,7 +60,7 @@ pub(crate) struct Selection {
     tag_outline: Option<Outline>,
     index: Option<usize>,
     plugin: FormatPlugin,
-    creations: CreationOffers,
+    creations: Option<CreationOffers>,
     reference_sources: ReferenceSources,
     disabled_actions: BTreeMap<String, BTreeSet<String>>,
     definitions: TagDefinitions,
@@ -169,14 +169,37 @@ impl Selection {
         child: Option<&str>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<CreationOffers> {
-        let disabled = self
-            .index
-            .and_then(|index| self.disabled_actions.get(&self.outline.nodes[index].path));
+        let Some(index) = self.index else {
+            return Ok(CreationOffers::default());
+        };
+        let node = &self.outline.nodes[index];
+        let creations = match &self.creations {
+            Some(offers) => offers,
+            None => {
+                let anchors = self.tag_outline.as_ref().unwrap_or(&self.outline);
+                let offers = permitted_signatures(
+                    &mut self.plugin,
+                    &self.bytes,
+                    index,
+                    &node.type_tag,
+                    &self.definitions,
+                    |definitions| {
+                        self.tags.lookup(&self.file, anchors).assigned(
+                            node,
+                            &self.bytes,
+                            definitions,
+                        )
+                    },
+                )?;
+                self.creations.insert(offers)
+            }
+        };
+        let disabled = self.disabled_actions.get(&node.path);
         let mut offers = CreationOffers {
             signatures: Vec::new(),
-            rejected: self.creations.rejected.clone(),
+            rejected: creations.rejected.clone(),
         };
-        for signature in &self.creations.signatures {
+        for signature in &creations.signatures {
             if child.is_some_and(|id| id != signature.child_type)
                 || disabled.is_some_and(|keys| {
                     keys.contains(&format!("create-node {}", signature.child_type))
@@ -540,23 +563,6 @@ impl Project {
         }
         let tag_outline = tags.compose_local(&outline, &definitions)?;
         let anchors = tag_outline.as_ref().unwrap_or(&outline);
-        let creations = match index {
-            Some(index) => {
-                let node = &outline.nodes[index];
-                permitted_signatures(
-                    &mut plugin,
-                    &bytes,
-                    index,
-                    &node.type_tag,
-                    &definitions,
-                    |definitions| {
-                        tags.lookup(&file, anchors)
-                            .assigned(node, &bytes, definitions)
-                    },
-                )?
-            }
-            None => CreationOffers::default(),
-        };
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         let mut selection = Selection {
             root: self.root.clone(),
@@ -572,7 +578,7 @@ impl Project {
             tag_outline,
             index,
             plugin,
-            creations,
+            creations: None,
             reference_sources,
             definitions,
         };
