@@ -216,6 +216,39 @@ fn standalone_inspection_shows_per_node_support_without_project_controls() -> io
 }
 
 #[test]
+fn a_reused_tag_name_does_not_hide_the_saved_action_override() {
+    let mut browser = Browser::new(files(None));
+    browser.enter(&document);
+    let page = page_mut(&mut browser);
+    page.document
+        .tag_definitions
+        .extend_format_metadata([("demo.rename".into(), Default::default())].into());
+    let path = page.document.outline.nodes[0].path.clone();
+    let actions = describe_instance(
+        &page.document,
+        0,
+        InspectedActions {
+            supported: AvailableActions::default(),
+            disabled: [(path.clone(), ["demo.rename".into()].into())].into(),
+        },
+    );
+    page.inspected_actions.entries.insert(path, actions);
+    press(&mut browser, &[Char('p')]);
+    select(&mut browser, "actions");
+    press(&mut browser, &[Char('l')]);
+    select(&mut browser, "@demo.rename");
+    press(&mut browser, &[Char('p')]);
+    select(&mut browser, "enabled");
+    press(&mut browser, &[Char('e')]);
+    let draft = browser
+        .property_cursor()
+        .and_then(|c| c.draft.as_ref())
+        .expect("override editor");
+    assert!(matches!(draft.kind(), EditKind::ActionEnabled { .. }));
+    assert_eq!(draft.text, "false");
+}
+
+#[test]
 fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     let mut browser = Browser::new(files(None));
     browser.enter(&document);
