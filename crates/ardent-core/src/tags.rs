@@ -43,7 +43,7 @@ use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
-pub use definition::{ChoiceSource, MemberDefinition, Members, PropertyDefinition};
+pub use definition::{MemberDefinition, Members, PropertyChoices, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
 pub use metadata::{
@@ -1016,8 +1016,7 @@ impl TagDefinitions {
 
     pub fn resolve_member_choices(&self, mut definition: PropertyDefinition) -> PropertyDefinition {
         if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag) {
-            let declared = definition.declared_choices();
-            let choices = match declared {
+            let choices = match definition.choices.declared() {
                 None | Some([]) => self
                     .tag_names()
                     .map(|tag| FieldValue::Text(tag.into()))
@@ -1030,8 +1029,7 @@ impl TagDefinitions {
                     .cloned()
                     .collect(),
             };
-            definition.choice_source = ChoiceSource::ResolvedTags(declared.map(<[_]>::to_vec));
-            definition.allowed_values = Some(choices);
+            definition.choices.resolve(choices);
         }
         definition
     }

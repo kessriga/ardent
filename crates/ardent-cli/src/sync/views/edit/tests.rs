@@ -1392,7 +1392,7 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
     assert_eq!(saved.entries[0].refs, [orphan]);
     let declaration = saved.entries[0].properties["link"].property_definition();
     assert_eq!(
-        declaration.allowed_values,
+        declaration.choices.into_allowed(),
         Some(vec![FieldValue::Text(marker.into())])
     );
     assert!(declaration.value_type.target_tag().is_none());

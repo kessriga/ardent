@@ -34,7 +34,8 @@ fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition,
         )
     })?;
     let allowed_values = definition
-        .declared_choices()
+        .choices
+        .declared()
         .map(|values| {
             values
                 .iter()
@@ -149,7 +150,10 @@ impl TagDefinitions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::Config, tags::FormatTag};
+    use crate::{
+        config::Config,
+        tags::{FormatTag, PropertyChoices},
+    };
 
     #[test]
     fn catalog_lists_distinct_owners_and_copies_their_declared_constraints()
@@ -351,7 +355,7 @@ tag-extensions:
             ),
         ] {
             let mut definition = PropertyDefinition::new(spelling, true);
-            definition.allowed_values = Some(vec![value.clone()]);
+            definition.choices = PropertyChoices::fixed(vec![value.clone()]);
             let member = PropertyChoice::from_definition("local", definition.clone()).member?;
             let saved = serde_json::to_string(&member)?;
             let reopened: MemberDefinition = serde_json::from_str(&saved)?;

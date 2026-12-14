@@ -297,7 +297,7 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
             doc.declarations.insert((1, 2), "demo.deadline".into());
             let mut def = PropertyDefinition::new("String", true);
             def.required = required;
-            def.allowed_values = Some(
+            def.choices.resolve(
                 values
                     .iter()
                     .map(|value| FieldValue::Text((*value).into()))
@@ -364,7 +364,7 @@ fn refreshing_choices_preserves_highlight_until_the_permitted_values_change() {
         let key = "demo.deadline";
         doc.declarations.insert((1, 2), key.into());
         let mut definition = PropertyDefinition::new("String", true);
-        definition.allowed_values = Some(allowed.borrow().clone());
+        definition.choices.resolve(allowed.borrow().clone());
         doc.property_definitions.insert(key.into(), definition);
         Ok(doc)
     };

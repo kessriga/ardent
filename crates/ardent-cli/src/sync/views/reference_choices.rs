@@ -203,7 +203,7 @@ impl Targets {
 
     fn choices(&self, definition: &PropertyDefinition, tags: &TagDefinitions) -> Vec<FieldValue> {
         let accepts = |path: &str| self.accepts(path, definition.value_type.target_tag(), tags);
-        if let Some(fixed) = &definition.allowed_values {
+        if let Some(fixed) = definition.choices.allowed() {
             return fixed
                 .iter()
                 .filter_map(|value| {
@@ -317,7 +317,7 @@ impl CreationChoices {
                 else {
                     continue;
                 };
-                if definition.allowed_values.is_none()
+                if definition.choices.allowed().is_none()
                     && definition.value_type.target_tag().is_none()
                 {
                     continue;
@@ -335,8 +335,8 @@ impl CreationChoices {
                     .unwrap_or_else(|| vec![value.clone()])
                 {
                     if definition
-                        .allowed_values
-                        .as_ref()
+                        .choices
+                        .allowed()
                         .is_some_and(|fixed| !fixed.contains(&item))
                     {
                         return Err(io::Error::other(format!(
@@ -448,7 +448,7 @@ pub(in crate::sync) fn validate_fixed_choices(
     if definition.kind().map(ValueType::choice_kind) != Some(ValueType::Reference) {
         return Ok(());
     }
-    let Some(choices) = &definition.allowed_values else {
+    let Some(choices) = definition.choices.allowed() else {
         return Ok(());
     };
     let targets = Targets::read(root, &report.files, &report.tag_definitions)?;
@@ -472,7 +472,7 @@ pub(in crate::sync) fn validate_choice(
         return Ok(());
     };
     let value = kind
-        .parse_allowed(draft, definition.allowed_values.as_deref())
+        .parse_allowed(draft, definition.choices.allowed())
         .ok_or_else(|| {
             io::Error::other(format!(
                 "{draft}: expected a permitted node reference in the form @[node path]"
@@ -580,13 +580,15 @@ mod tests {
         );
         let mut fixed = member.clone();
         let marker = |file: &str| FieldValue::Text(format!("@[{file}]"));
-        fixed.allowed_values = Some(vec![marker("c.md"), marker("b.md"), marker("a.md")]);
+        fixed
+            .choices
+            .resolve(vec![marker("c.md"), marker("b.md"), marker("a.md")]);
         assert_eq!(
             targets.choices(&fixed, &report.tag_definitions),
             [marker("b.md"), marker("a.md")]
         );
         assert!(validate(root, &report, &fixed, "@[c.md]").is_err());
-        fixed.allowed_values = Some(vec![marker("a.md")]);
+        fixed.choices.resolve(vec![marker("a.md")]);
         assert!(validate(root, &report, &fixed, "@[b.md]").is_err());
         validate(root, &report, &member, "@[b.md]")?;
         assert!(validate(root, &report, &member, "@[c.md]").is_err());
@@ -602,7 +604,7 @@ mod tests {
         assert!(validate(root, &report, &list, "@[a.md]").is_err());
         list.required = true;
         assert!(validate(root, &report, &list, "[]").is_err());
-        list.allowed_values = Some(vec![marker("a.md")]);
+        list.choices.resolve(vec![marker("a.md")]);
         validate_choice(root, &report, &list, "@[a.md]")?;
         assert!(validate_choice(root, &report, &list, "@[b.md]").is_err());
         assert!(validate(root, &report, &list, r#"["@[b.md]"]"#).is_err());
@@ -611,7 +613,7 @@ mod tests {
             super::super::view_path("b.md", TAG_VIEW),
             b"schema: 1\nentries: []\n",
         )?;
-        list.allowed_values = Some(vec![marker("b.md"), marker("a.md")]);
+        list.choices.resolve(vec![marker("b.md"), marker("a.md")]);
         let error = validate_fixed_choices(root, &report, &list)
             .expect_err("a surviving option lost its target tag");
         assert!(error.to_string().contains("@[b.md]"));

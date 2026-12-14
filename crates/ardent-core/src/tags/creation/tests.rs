@@ -533,7 +533,7 @@ fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_cre
         .property_definition("review.priority")
         .expect("restricted tag");
     assert_eq!(
-        restricted.allowed_values,
+        restricted.choices.into_allowed(),
         Some(vec![
             FieldValue::Text("review".into()),
             FieldValue::Text("demo.other".into())

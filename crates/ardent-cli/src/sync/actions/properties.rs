@@ -799,7 +799,8 @@ fn validate_source_property(
     let constrained = definition
         .kind()
         .is_some_and(|kind| kind != kind.unconfigured());
-    if (constrained || definition.allowed_values.is_some()) && definition.parse(value).is_none() {
+    if (constrained || definition.choices.allowed().is_some()) && definition.parse(value).is_none()
+    {
         return Err(io::Error::other(format!(
             "{value:?} is not an allowed value of {key}"
         )));

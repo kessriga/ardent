@@ -1071,7 +1071,7 @@ tag-definitions:
         .property_definition("review.deputy")
         .ok_or("missing deputy")?;
     assert_eq!(
-        definition.allowed_values.as_deref(),
+        definition.choices.allowed(),
         Some(std::slice::from_ref(&choice))
     );
     let view = ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
@@ -1130,7 +1130,10 @@ tag-definitions:
     let reviewer = defs
         .property_definition("review.reviewer")
         .ok_or("missing reviewer")?;
-    assert_eq!(reviewer.allowed_values, Some(vec![ada.clone(), grace]));
+    assert_eq!(
+        reviewer.choices.into_allowed(),
+        Some(vec![ada.clone(), grace])
+    );
     assert_eq!(
         defs.local_tag_field("review", "review.reviewer").as_deref(),
         Some("@[team.md#Ada]")

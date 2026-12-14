@@ -275,7 +275,7 @@ impl Draft {
                     .display(&changes.baseline[origin])
                     .ok_or("Invalid list item.")?;
                 let eligible = if kind == ValueType::Reference {
-                    definition.allowed_values = None;
+                    definition.choices = Default::default();
                     Some(
                         document
                             .reference_choices
@@ -683,7 +683,7 @@ impl Page {
                 .kind()
                 .map(ValueType::choice_kind)
                 .ok_or_else(|| io::Error::other("Unknown list item type."))?;
-            let items = def.allowed_values.unwrap_or_default();
+            let items = def.choices.into_allowed().unwrap_or_default();
             let baseline = if items.is_empty() {
                 kind.distinct_choices(&uses.values)
                     .map_err(io::Error::other)?
@@ -889,7 +889,7 @@ impl Page {
             return Ok(None);
         };
         let definition = doc.definition(&key).map(|d| {
-            if d.allowed_values.is_some() {
+            if d.choices.allowed().is_some() {
                 doc.tag_definitions.resolve_member_choices(d)
             } else {
                 d
@@ -907,9 +907,7 @@ impl Page {
                 .unwrap_or_default();
             Some(references.as_slice())
         } else {
-            definition
-                .as_ref()
-                .and_then(|d| d.allowed_values.as_deref())
+            definition.as_ref().and_then(|d| d.choices.allowed())
         };
         let required = definition.as_ref().is_some_and(|d| d.required);
         let Some(mut choices) =

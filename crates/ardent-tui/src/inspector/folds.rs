@@ -1329,7 +1329,7 @@ pub(super) fn property_fields(
     let declared = definition.kind();
     let base = definitions.property_base(declared);
     let kind = declared.map(tags::ValueType::choice_kind);
-    let allowed = definition.allowed_values.as_ref().map(|values| {
+    let allowed = definition.choices.allowed().map(|values| {
         values
             .iter()
             .filter_map(|v| kind?.display(v))

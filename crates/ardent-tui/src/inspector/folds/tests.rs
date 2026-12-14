@@ -65,7 +65,7 @@ fn restricted_local_list_shows_only_saved_items() -> io::Result<()> {
         let mut doc = crate::tests::editing_document(saved)?;
         doc.declarations.insert((1, 2), key.into());
         let mut definition = PropertyDefinition::new("List<String>", true);
-        definition.allowed_values = Some(vec![
+        definition.choices.resolve(vec![
             FieldValue::Text("asdf".into()),
             FieldValue::Text("zcxv".into()),
         ]);

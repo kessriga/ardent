@@ -114,7 +114,7 @@ fn repeated_deletions_keep_orphans_distinct_from_each_other_and_from_the_survivo
             .property_definition("review.target")
             .ok_or("missing review.target")?;
         assert_eq!(
-            target.allowed_values,
+            target.choices.into_allowed(),
             Some(markers.iter().cloned().map(FieldValue::Text).collect())
         );
         assert_eq!(

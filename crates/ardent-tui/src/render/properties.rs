@@ -523,7 +523,7 @@ mod tests {
 
     #[test]
     fn constrained_property_editors_show_the_current_value_and_follow_selection() {
-        use ardent_core::tags::PropertyDefinition;
+        use ardent_core::tags::{PropertyChoices, PropertyDefinition};
         use ardent_core::view::FieldValue;
 
         let declaration = "demo.deadline";
@@ -533,7 +533,7 @@ mod tests {
             doc.property_definitions.insert(
                 declaration.into(),
                 PropertyDefinition {
-                    allowed_values: Some(
+                    choices: PropertyChoices::fixed(
                         ["", "Friday", "Monday"]
                             .map(|v| FieldValue::Text(v.into()))
                             .into(),
@@ -627,7 +627,10 @@ mod tests {
 
     #[test]
     fn unset_restricted_property_only_shows_choices_while_editing() {
-        use ardent_core::{tags::PropertyDefinition, view::FieldValue};
+        use ardent_core::{
+            tags::{PropertyChoices, PropertyDefinition},
+            view::FieldValue,
+        };
 
         let load = |_: &str| {
             let mut doc = editing_document("")?;
@@ -635,7 +638,7 @@ mod tests {
             doc.property_definitions.insert(
                 "demo.deadline".into(),
                 PropertyDefinition {
-                    allowed_values: Some(vec![FieldValue::Text("Friday".into())]),
+                    choices: PropertyChoices::fixed(vec![FieldValue::Text("Friday".into())]),
                     ..PropertyDefinition::new("String", true)
                 },
             );

@@ -1100,8 +1100,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
             required: false,
             inline: true,
             show_when_empty: None,
-            allowed_values: None,
-            choice_source: Default::default(),
+            choices: Default::default(),
             description: Some("Priority of the issue.".into())
         })
     );
@@ -1943,6 +1942,8 @@ tag-definitions:
             let choices = later.resolve_member_choices(definition);
             assert!(choices.parse("review").is_some());
             assert_eq!(choices.parse("future").is_some(), name != "fixed", "{name}");
+            let recopy = PropertyChoice::from_definition(name, choices).member?;
+            assert_eq!(recopy, reopened);
         }
     }
     Ok(())
@@ -1989,25 +1990,27 @@ fn property_and_argument_rules_distinguish_types_and_empty_choices() {
         property.parse("done"),
         Some(FieldValue::Text("done".into()))
     );
-    property.allowed_values = Some(vec![FieldValue::Text(String::new())]);
+    property
+        .choices
+        .resolve(vec![FieldValue::Text(String::new())]);
     assert!(property.parse("").is_some());
     property.required = true;
     assert!(property.parse("").is_none());
-    property.allowed_values = None;
+    property.choices = Default::default();
     assert!(property.parse("").is_none());
-    property.allowed_values = Some(vec![]);
+    property.choices.resolve(vec![]);
     assert_eq!(property.parse("done"), None);
-    property.allowed_values = Some(vec![
+    property.choices.resolve(vec![
         FieldValue::Text("todo".into()),
         FieldValue::Text("done".into()),
     ]);
     assert!(property.parse("done").is_some());
     assert!(property.parse("other").is_none());
     property.value_type = "Number".into();
-    property.allowed_values = Some(vec![FieldValue::Number(1.0)]);
+    property.choices.resolve(vec![FieldValue::Number(1.0)]);
     assert_eq!(property.parse("1"), Some(FieldValue::Number(1.0)));
     property.value_type = "Boolean".into();
-    property.allowed_values = Some(vec![FieldValue::Flag(false)]);
+    property.choices.resolve(vec![FieldValue::Flag(false)]);
     assert_eq!(property.parse("false"), Some(FieldValue::Flag(false)));
     assert!(property.parse("true").is_none());
     for (verb, reference, kind) in [

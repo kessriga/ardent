@@ -166,7 +166,7 @@ impl Draft {
         self.choices = match &self.target.kind {
             EditKind::FixedChoices { member, .. } => {
                 let mut definition = member.property_definition();
-                definition.allowed_values = None;
+                definition.choices = Default::default();
                 let kind = definition.kind().ok_or("Unknown list type.")?.choice_kind();
                 let references = (kind == ValueType::Reference)
                     .then(|| doc.reference_choices.load(&definition))
@@ -224,7 +224,7 @@ impl Draft {
         self.reference_repair = None;
         if let Some(definition) = self.ordinary_list.as_ref()
             && list.kind == ValueType::Reference
-            && let Some(eligible) = &definition.allowed_values
+            && let Some(eligible) = definition.choices.allowed()
             && let Some(index) = list
                 .items
                 .iter()
@@ -293,7 +293,7 @@ mod tests {
         let old = text("@[old.md]");
         let kept = text("@[kept.md]");
         let new = text("@[new.md]");
-        definition.allowed_values = Some(vec![new.clone(), kept.clone()]);
+        definition.choices.resolve(vec![new.clone(), kept.clone()]);
         draft.ordinary_list = Some(definition);
         draft.list = Some(
             ListDraft::ordinary(

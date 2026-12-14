@@ -62,7 +62,7 @@ impl ActionParameter {
     pub fn resolve_property(&mut self, key: &str, definitions: &TagDefinitions) {
         if let Some(definition) = definitions.property_definition(key) {
             self.value_type = definition.kind().unwrap_or(ValueType::String);
-            self.allowed_values = definition.allowed_values;
+            self.allowed_values = definition.choices.into_allowed();
             if let Some(description) = definition
                 .description
                 .filter(|text| !text.trim().is_empty())

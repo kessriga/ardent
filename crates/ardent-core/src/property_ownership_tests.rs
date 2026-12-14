@@ -171,7 +171,7 @@ fn reset_uses_the_declared_type_and_preserves_choice_and_required_constraints() 
         assert!(definition.reset_value(key).is_err(), "{key}");
     }
     let mut definition = PropertyDefinition::new("Integer", false);
-    definition.allowed_values = Some(vec![FieldValue::Integer(1)]);
+    definition.choices.resolve(vec![FieldValue::Integer(1)]);
     assert!(definition.reset_value("review.priority").is_err());
     Ok(())
 }
