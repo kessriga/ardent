@@ -1157,7 +1157,13 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.keys(b"q\t")?;
     session.wait_for("⚬ declared-type: u32")?;
     session.keys(b"e\x7f\x7f64\r")?;
-    session.wait_screen(&["⚬ declared-type: u64"], &["Editing", "Saving…"])?;
+    session.wait_until("save the parameter type", |_| {
+        fs::read_to_string(&path).is_ok_and(|s| s == "fn reset(mut sum: u64) {}\n")
+    })?;
+    session.wait_screen(
+        &["⚬ declared-type: u64"],
+        &["Editing", "Saving…", "INSERT", "NORMAL"],
+    )?;
     session.wait_selected_property("⚬ declared-type: u64")?;
     session.keys(b"qkkp")?;
     session.wait_for("fn reset properties")?;
