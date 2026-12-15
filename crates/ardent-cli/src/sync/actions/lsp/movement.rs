@@ -13,7 +13,11 @@ use ardent_format::{
     semantic_move::{Document, Fact, PathSyntax, Query, QueryKind, Request, Span},
 };
 use serde_json::json;
-use std::{collections::BTreeMap, io, ops::Range};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    ops::Range,
+};
 mod imports;
 mod repairs;
 
@@ -335,6 +339,7 @@ impl Semantic {
                 site.file, site.start
             )));
         }
+        let mut seen = BTreeSet::new();
         let mut result = Vec::new();
         for location in locations {
             let uri = location
@@ -361,6 +366,9 @@ impl Semantic {
             )?;
             if checked.range.is_empty() {
                 return Err(error("Empty semantic location"));
+            }
+            if !seen.insert((checked.file.clone(), checked.range.start, checked.range.end)) {
+                return Err(error("Duplicate semantic location in Move response"));
             }
             result.push(span(&checked.file, checked.range));
         }

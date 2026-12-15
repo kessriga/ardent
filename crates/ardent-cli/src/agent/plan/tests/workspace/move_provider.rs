@@ -97,6 +97,22 @@ fn probe_transfer() -> io::Result<()> {
         "{error}"
     );
     assert_eq!(fs::read_to_string(root.join("a.probe"))?, text);
+    let text = "item duplicate";
+    fs::write(root.join("a.probe"), text)?;
+    let (outline, revision) = project.agent_outline("a.probe", text.as_bytes(), &|| true)?;
+    let error = project
+        .review_workspace_action(
+            &outline.nodes[1].path,
+            &revision,
+            "probe.move",
+            &["b.probe".into()],
+            &|| true,
+        )
+        .expect_err("duplicate reference locations");
+    assert!(
+        error.to_string().contains("Duplicate semantic location"),
+        "{error}"
+    );
     let text = "item allowed";
     fs::write(root.join("a.probe"), text)?;
     let (outline, revision) = project.agent_outline("a.probe", text.as_bytes(), &|| true)?;
