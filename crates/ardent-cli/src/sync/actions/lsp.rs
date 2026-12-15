@@ -294,6 +294,22 @@ enum Query {
 }
 
 impl Server {
+    fn input_revision(
+        &self,
+        writable: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<String> {
+        let (outside, _) = Inputs::new(&self.root, &self.input_files)?.outside(writable, active)?;
+        let metadata = fs::metadata(&self.executable)?;
+        Ok(format!(
+            "{}:{:?}:{}:{}",
+            self.executable.display(),
+            metadata.modified()?,
+            metadata.len(),
+            inputs::digest(&outside)?
+        ))
+    }
+
     fn configured(project: &Project, plugin: &FormatPlugin) -> io::Result<Self> {
         let declaration = plugin
             .language_server
@@ -774,16 +790,7 @@ impl WorkspaceResolver for Rename {
         writable: &BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<String> {
-        let (outside, _) =
-            Inputs::new(&self.server.root, &self.server.input_files)?.outside(writable, active)?;
-        let metadata = fs::metadata(&self.server.executable)?;
-        Ok(format!(
-            "{}:{:?}:{}:{}",
-            self.server.executable.display(),
-            metadata.modified()?,
-            metadata.len(),
-            inputs::digest(&outside)?
-        ))
+        self.server.input_revision(writable, active)
     }
     fn fresh_reference_scope(
         &self,

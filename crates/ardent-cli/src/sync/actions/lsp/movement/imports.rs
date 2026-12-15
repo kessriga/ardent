@@ -1,6 +1,6 @@
-use super::{Fact, QueryKind, Selection, Span, error, io, range, same, span};
+use super::{Fact, PathSyntax, QueryKind, Selection, Span, error, io, range, same, span};
 use ardent_core::outline;
-use ardent_format::semantic_move::Repair;
+use ardent_format::semantic_move::{ImportTarget, Repair};
 use std::ops::Range;
 
 pub(super) struct Import {
@@ -10,31 +10,36 @@ pub(super) struct Import {
     pub name: Range<usize>,
 }
 
-fn import_name(text: &str) -> io::Result<Range<usize>> {
+fn import_name(text: &str, target: &ImportTarget, syntax: &PathSyntax) -> io::Result<Range<usize>> {
     let invalid = || error("Expected one dependency import");
     let line = text.strip_suffix('\n').ok_or_else(invalid)?;
     let directive = line.strip_suffix(';').unwrap_or(line);
-    let (keyword, target) = directive.split_once(' ').ok_or_else(invalid)?;
-    let target = target.strip_suffix(" as _").unwrap_or(target);
-    if !matches!(keyword, "use" | "import")
-        || !target
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '#' | ':' | '.'))
+    let name = target.start as usize..target.end as usize;
+    let token = directive
+        .get(name.clone())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(invalid)?;
+    let (keyword, rest) = directive.split_once(' ').ok_or_else(invalid)?;
+    let (path, alias) = rest
+        .split_once(' ')
+        .map_or((rest, None), |(path, alias)| (path, Some(alias)));
+    let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
+    if keyword != syntax.import_keyword
+        || !word(keyword)
+        || super::path_name(syntax, path) != Some(token)
+        || alias.is_some_and(|tail| tail != syntax.anonymous_alias || !tail.split(' ').all(word))
+        || name.end != keyword.len() + 1 + path.len()
     {
         return Err(invalid());
     }
-    let name = target
-        .rsplit([':', '.'])
-        .next()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(invalid)?;
-    let end = keyword.len() + 1 + target.len();
-    Ok(end - name.len()..end)
+    Ok(name)
 }
 
 impl Import {
     pub(super) fn check(
         change: &Repair,
+        target: &ImportTarget,
+        syntax: &PathSyntax,
         selected: &Span,
         facts: &[Fact],
         select: &impl Fn(&str) -> io::Result<Selection>,
@@ -84,7 +89,7 @@ impl Import {
             .find(|e| e.key() == "system.root.name")
             .ok_or_else(invalid)?;
         let owner = span(&member.file, owner.range);
-        let name = import_name(&change.text)?;
+        let name = import_name(&change.text, target, syntax)?;
         if source.bytes.get(range(&owner)) != change.text.as_bytes().get(name.clone()) {
             return Err(invalid());
         }
@@ -118,14 +123,33 @@ mod tests {
 
     #[test]
     fn only_a_single_import_target_can_be_queried() -> io::Result<()> {
+        let rust = PathSyntax {
+            separator: "::".into(),
+            escape: "r#".into(),
+            import_keyword: "use".into(),
+            anonymous_alias: "as _".into(),
+        };
+        let other = PathSyntax {
+            separator: ".".into(),
+            escape: String::new(),
+            import_keyword: "using".into(),
+            anonymous_alias: String::new(),
+        };
+        let target = ImportTarget { start: 19, end: 23 };
         let text = "use crate::engine::Draw as _;\n";
-        assert_eq!(&text[import_name(text)?], "Draw");
+        assert_eq!(&text[import_name(text, &target, &rust)?], "Draw");
+        let using = "using engine.Draw;\n";
+        let site = ImportTarget { start: 13, end: 17 };
+        assert_eq!(&using[import_name(using, &site, &other)?], "Draw");
+        assert!(import_name(using, &site, &rust).is_err());
+        assert!(import_name("using engine.Draw as _;\n", &site, &other).is_err());
+        assert!(import_name(using, &ImportTarget { start: 14, end: 17 }, &other).is_err());
         for bad in [
-            "use a::Draw as Other;\n",
-            "use a::Draw; use b::Extra;\n",
-            "mod Extra;\n",
+            "use crate::engine::Draw as Other;\n",
+            "use crate::engine::Draw; use b::Extra;\n",
+            "mod crate::engine::Draw;\n",
         ] {
-            assert!(import_name(bad).is_err());
+            assert!(import_name(bad, &target, &rust).is_err());
         }
         Ok(())
     }

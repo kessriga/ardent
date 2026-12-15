@@ -10,7 +10,7 @@ use super::{
 use ardent_core::outline::Node;
 use ardent_format::{
     FormatPlugin, LanguageCommand, MAX_SOURCE_BYTES, patterns,
-    semantic_move::{Document, Fact, Query, QueryKind, Request, Span},
+    semantic_move::{Document, Fact, PathSyntax, Query, QueryKind, Request, Span},
 };
 use serde_json::json;
 use std::{collections::BTreeMap, io, ops::Range};
@@ -33,6 +33,37 @@ fn span(file: &str, range: Range<usize>) -> Span {
 fn range(site: &Span) -> Range<usize> {
     site.start as usize..site.end as usize
 }
+// Enforce a single qualified name, including for the provider's proposed spelling.
+fn path_name<'a>(syntax: &PathSyntax, path: &'a str) -> Option<&'a str> {
+    let separator = syntax.separator.as_str();
+    if separator.is_empty()
+        || !separator.chars().all(|c| matches!(c, ':' | '.' | '\\'))
+        || !syntax
+            .escape
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '#' | '$' | '@'))
+    {
+        return None;
+    }
+    let mut last = None;
+    for segment in path
+        .strip_prefix(separator)
+        .unwrap_or(path)
+        .split(separator)
+    {
+        let name = segment.strip_prefix(&syntax.escape).unwrap_or(segment);
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+        {
+            return None;
+        }
+        last = Some(segment);
+    }
+    last
+}
+
 fn same(a: &Span, b: &Span) -> bool {
     a.file == b.file && a.start == b.start && a.end == b.end
 }
@@ -81,16 +112,10 @@ impl Semantic {
         files: &BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<String> {
-        let (outside, _) =
-            Inputs::new(&self.server.root, &self.server.input_files)?.outside(files, active)?;
-        let meta = std::fs::metadata(&self.server.executable)?;
         Ok(format!(
-            "{}:{:?}:{}:{}:{}",
-            self.server.executable.display(),
-            meta.modified()?,
-            meta.len(),
-            self.server.package_revision,
-            super::inputs::digest(&outside)?
+            "{}:{}",
+            self.server.input_revision(files, active)?,
+            self.server.package_revision
         ))
     }
 

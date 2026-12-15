@@ -8,9 +8,19 @@ interface semantic-move {
     enum query-kind { definition, references, declaration }
     record query { kind: query-kind, site: span }
     record fact { question: query, locations: list<span> }
-    enum repair-kind { path, visibility, dependency-import }
+    /// The imported identifier's UTF-8 byte range within the replacement.
+    record import-target { start: u32, end: u32 }
+    /// Visibility carries the qualified property key whose grant authorizes the edit.
+    variant repair-kind { path, visibility(string), dependency-import(import-target) }
     record repair { kind: repair-kind, site: span, text: string, reason: string, evidence: span }
-    record plan { changes: list<repair>, warnings: list<string> }
+    /// Use empty strings for an absent escape or anonymous alias.
+    record path-syntax {
+        separator: string,
+        escape: string,
+        import-keyword: string,
+        anonymous-alias: string,
+    }
+    record plan { syntax: path-syntax, changes: list<repair>, warnings: list<string> }
     queries: func(files: list<document>, movement: request) -> result<list<query>, string>;
     prepare: func(files: list<document>, movement: request, answers: list<fact>) -> result<plan, string>;
 }

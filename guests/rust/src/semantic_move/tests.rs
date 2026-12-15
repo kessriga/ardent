@@ -156,3 +156,53 @@ fn private_ancestor_blocks_the_move_even_for_a_public_item() -> Result<(), Strin
     );
     Ok(())
 }
+
+#[test]
+fn constants_in_patterns_are_binding_queries() -> Result<(), String> {
+    let item = "fn moved() -> bool { if let ZERO = 7 { true } else { false } }";
+    let src = format!("mod engine {{ {item} const ZERO: u32 = 0; }} mod control;");
+    let p = project(&src, item, "control.rs", "")?;
+    assert!(
+        p.questions()?
+            .iter()
+            .any(|q| q.kind == QueryKind::Definition
+                && q.site.start == occurrence("a.rs", &src, "ZERO").start)
+    );
+    Ok(())
+}
+
+#[test]
+fn destination_checks_imported_names_and_aliases() -> Result<(), String> {
+    let src = "mod engine { fn moved(){} } mod control;";
+    for text in [
+        "use crate::other::moved;",
+        "use crate::other::{a, moved};",
+        "use crate::other::f as moved;",
+        "use crate::moved::{self, Other};",
+    ] {
+        assert!(
+            project(src, "fn moved(){}", "control.rs", text).is_err(),
+            "{text}"
+        );
+    }
+    project(
+        src,
+        "fn moved(){}",
+        "control.rs",
+        "use crate::other::moved as other;",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn tuple_fields_need_verifiable_access() -> Result<(), String> {
+    for visibility in ["", "pub(super) ", "pub(crate) ", "pub "] {
+        let item = format!("pub struct Token({visibility}u32);");
+        let src = format!(
+            "mod engine {{ {item} impl Token {{ fn number(&self)->u32 {{self.0}} }} }} mod control;"
+        );
+        let result = project(&src, &item, "control.rs", "");
+        assert_eq!(result.is_ok(), !visibility.is_empty(), "{visibility}");
+    }
+    Ok(())
+}

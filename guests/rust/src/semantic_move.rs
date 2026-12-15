@@ -5,8 +5,8 @@ use ardent_format_guest::{
     semantic_move::{Document, Fact, Guest, Plan, Query, QueryKind, Request, Span},
 };
 use std::collections::{BTreeMap, BTreeSet};
-use toml_edit::Document as Manifest;
 use tree_sitter::{Node, Tree};
+mod modules;
 mod repairs;
 #[cfg(test)]
 mod tests;
@@ -97,172 +97,15 @@ impl Project {
             modules: BTreeMap::new(),
             movement,
         };
-        let mut roots = BTreeSet::new();
-        for Document { file, text } in files {
-            if let Some(dir) = file.strip_suffix("Cargo.toml") {
-                let manifest = Manifest::parse(text).map_err(|e| format!("{file}: {e}"))?;
-                let table = manifest.as_table();
-                let Some(package) = table.get("package") else {
-                    continue;
-                };
-                if let Some(lib) = table.get("lib") {
-                    let path = lib
-                        .get("path")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("src/lib.rs");
-                    roots.insert(format!("{dir}{path}"));
-                } else if package.get("autolib").and_then(|v| v.as_bool()) != Some(false) {
-                    roots.insert(format!("{dir}src/lib.rs"));
-                }
-                if package.get("autobins").and_then(|v| v.as_bool()) != Some(false) {
-                    roots.insert(format!("{dir}src/main.rs"));
-                }
-                if let Some(bins) = table.get("bin").and_then(|v| v.as_array_of_tables()) {
-                    for bin in bins {
-                        if let Some(path) = bin.get("path").and_then(|v| v.as_str()) {
-                            roots.insert(format!("{dir}{path}"));
-                        }
-                    }
-                }
-            } else if file.ends_with(".rs") {
-                let tree = guest::parse_tree(&tree_sitter_rust::LANGUAGE.into(), text.as_bytes())
-                    .map_err(|e| e.to_string())?;
-                project.files.insert(file, File { text, tree });
-            }
-        }
-        let mut stack = Vec::new();
-        for file in roots {
-            if project.files.contains_key(&file) {
-                let dir = file
-                    .rsplit_once('/')
-                    .map_or(String::new(), |(dir, _)| format!("{dir}/"));
-                stack.push((file.clone(), file, Module::new(), dir))
-            }
-        }
-        while let Some((file, krate, module, dir)) = stack.pop() {
-            if project
-                .owners
-                .insert(file.clone(), (krate.clone(), module.clone()))
-                .is_some()
-            {
-                return Err(format!("Ambiguous Rust module ownership for {file}"));
-            }
-            let source = &project.files[&file];
-            let mut bodies = vec![(source.tree.root_node(), module, dir)];
-            while let Some((body, path, base)) = bodies.pop() {
-                let mut cursor = body.walk();
-                for child in body
-                    .named_children(&mut cursor)
-                    .filter(|n| n.kind() == "mod_item")
-                {
-                    let mut preceding = child.prev_named_sibling();
-                    while let Some(attr) = preceding.filter(|a| {
-                        matches!(
-                            a.kind(),
-                            "attribute_item" | "line_comment" | "block_comment"
-                        )
-                    }) {
-                        if attr.kind() == "attribute_item" && source.text(attr).contains("path") {
-                            return Err(format!(
-                                "Cannot establish Rust module ownership with a path override in {file}"
-                            ));
-                        }
-                        preceding = attr.prev_named_sibling();
-                    }
-                    let local = source.text(name(child)?);
-                    let mut full = path.clone();
-                    full.push(local.into());
-                    if project
-                        .modules
-                        .insert((krate.clone(), full.clone()), span(&file, child))
-                        .is_some()
-                    {
-                        return Err(format!("Duplicate Rust module {local}"));
-                    }
-                    let prefix = format!("{base}{local}/");
-                    if let Some(inline) = child.child_by_field_name("body") {
-                        bodies.push((inline, full, prefix))
-                    } else {
-                        let mut candidates =
-                            [format!("{base}{local}.rs"), format!("{prefix}mod.rs")]
-                                .into_iter()
-                                .filter(|c| project.files.contains_key(c));
-                        if let Some(candidate) = candidates.next() {
-                            if candidates.next().is_some() {
-                                return Err(format!("Ambiguous Rust module file for {local}"));
-                            }
-                            stack.push((candidate, krate.clone(), full, prefix))
-                        }
-                    }
-                }
-            }
-        }
+        project.load_modules(files)?;
         let source = &project.movement.selected.file;
         let dest = &project.movement.destination.file;
         if project.owner(source)?.0 != project.owner(dest)?.0 {
             return Err("Move requires a destination in the same Rust crate".into());
         }
-        let target = project.destination()?;
-        if target == project.module(&project.movement.selected)? {
-            return Err("Use sibling placement in the current Rust module".into());
-        }
-        let selected = &project.movement.selected;
-        let syntax = &project.files[source];
-        let item = syntax.item(selected.start, selected.end)?;
-        let label = syntax.text(name(item)?);
-        let destination = &project.files[dest];
-        let at = project.movement.insertion as usize;
-        let body = if at == destination.text.len() {
-            destination.tree.root_node()
-        } else {
-            let leaf = destination
-                .tree
-                .root_node()
-                .descendant_for_byte_range(at, at + 1)
-                .ok_or("Missing insertion site")?;
-            ancestors(leaf)
-                .find(|n| n.kind() == "declaration_list")
-                .ok_or("Expected inline Rust module")?
-        };
-        let mut cursor = body.walk();
-        if body
-            .named_children(&mut cursor)
-            .any(|n| name(n).is_ok_and(|id| destination.text(id) == label))
-        {
-            return Err(format!("The destination already declares {label}"));
-        }
-        drop(cursor);
+        project.check_destination()?;
         Ok(project)
     }
-    fn owner(&self, file: &str) -> Result<&(String, Module), String> {
-        self.owners
-            .get(file)
-            .ok_or_else(|| format!("Cannot establish crate and module ownership of {file}"))
-    }
-    fn module(&self, site: &Span) -> Result<Module, String> {
-        let mut parts = self.owner(&site.file)?.1.clone();
-        let file = &self.files[&site.file];
-        let mut inline = ancestors(file.node(site)?)
-            .filter(|n| n.kind() == "mod_item")
-            .map(|n| name(n).map(|id| file.text(id).to_owned()))
-            .collect::<Result<Vec<_>, _>>()?;
-        inline.reverse();
-        parts.extend(inline);
-        Ok(parts)
-    }
-    fn destination(&self) -> Result<Module, String> {
-        let file = &self.movement.destination.file;
-        let at = self.movement.insertion;
-        if at as usize == self.files[file].text.len() {
-            return Ok(self.owner(file)?.1.clone());
-        }
-        self.module(&Span {
-            file: file.clone(),
-            start: at,
-            end: at + 1,
-        })
-    }
-
     fn questions(&self) -> Result<Vec<Query>, String> {
         let selected = &self.movement.selected;
         let file = &self.files[&selected.file];
@@ -305,7 +148,6 @@ impl Project {
             } else if !ancestors(node)
                 .any(|p| matches!(p.kind(), "attribute_item" | "visibility_modifier"))
                 && parent.child_by_field_name("path") != Some(node)
-                && parent.child_by_field_name("pattern") != Some(node)
             {
                 if parent.kind() == "field_expression"
                     && node.kind() == "field_identifier"

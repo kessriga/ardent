@@ -52,7 +52,7 @@ executable from User Settings or the bundled Rust default. A project copy of the
 
 ### Move permissions
 
-Declare the types an eligible parent accepts in `system.node.receives`, a `List<Tag>` on the parent prototype. For
+Declare the types an eligible parent accepts in `⁘system.node.receives`, a `List<Tag>` on the parent prototype. For
 example, a project tag with `base: system.node` and `fields: {system.node.receives: [demo.item]}` permits receipt of an
 existing `demo.item`. The file root uses the selected scanner's declarations. A grant to create an empty child does not
 authorize receipt. Sibling placement needs only the source move permission.
@@ -78,9 +78,17 @@ Neither export can run a server command or write a file.
 
 Use a definition query to keep a call bound to its implementation. Use a declaration query as well when the language
 requires a separate declaration in scope. For example, Rust can need a trait import after a move. If the server lacks
-declaration support, the host requests the definition and the projected call must still resolve. Path repairs must end
-at the resolved identifier. A dependency import must be a single directive at the start of the payload. A visibility
-edit must match the source property edit that the owning node authorizes.
+declaration support, the host requests the definition and the projected call must still resolve. Set the plan’s `syntax`
+to the language’s path separator, identifier escape, import keyword and anonymous alias clause. Use an empty string for
+an absent escape or alias. A repaired path must end with the resolved identifier.
+
+Insert each dependency import as a single directive on its own line inside the selected declaration, before the use that
+needs it. Return an empty insertion range in the original file. In `dependency-import`, give the imported identifier's
+half-open UTF-8 byte range from the start of the replacement text. The host checks that the identifier names the owner
+of the resolved member and that the import still resolves to that owner after the move.
+
+In `visibility`, supply the qualified key of the provider property that controls access. The host translates the key to
+the scanner namespace and checks the owning node's grant, edit range and replacement bytes.
 
 ### Rust rename
 

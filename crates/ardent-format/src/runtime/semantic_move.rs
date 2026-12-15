@@ -28,19 +28,26 @@ impl FormatPlugin {
         movement: &Request,
         answers: &[Fact],
     ) -> Result<Plan, RuntimeError> {
-        self.with_runtime(|runtime| {
-            runtime.call(|i| {
-                let binding = SemanticRelocation::new(&mut i.store, &i.component)?;
-                i.prepare()?;
-                i.store.set_fuel(CALL_FUEL)?;
-                binding.ardent_format_semantic_move().call_prepare(
-                    &mut i.store,
-                    files,
-                    movement,
-                    answers,
-                )
-            })
-        })?
-        .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))
+        let mut plan = self
+            .with_runtime(|runtime| {
+                runtime.call(|i| {
+                    let binding = SemanticRelocation::new(&mut i.store, &i.component)?;
+                    i.prepare()?;
+                    i.store.set_fuel(CALL_FUEL)?;
+                    binding.ardent_format_semantic_move().call_prepare(
+                        &mut i.store,
+                        files,
+                        movement,
+                        answers,
+                    )
+                })
+            })?
+            .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?;
+        for change in &mut plan.changes {
+            if let RepairKind::Visibility(property) = &mut change.kind {
+                *property = self.tag_namespace().provider_property(property)?;
+            }
+        }
+        Ok(plan)
     }
 }

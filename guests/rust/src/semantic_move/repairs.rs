@@ -1,12 +1,18 @@
 use super::*;
-use guest::semantic_move::{Repair, RepairKind};
+use guest::semantic_move::{ImportTarget, PathSyntax, Repair, RepairKind};
+
+type Dependencies<'a> = BTreeMap<(String, usize), (&'a Span, &'a Span, Module)>;
+
+const SEPARATOR: &str = "::";
+const IMPORT: &str = "use";
+const ANONYMOUS_ALIAS: &str = "as _";
 
 fn path(module: &[String], item: &str) -> String {
     std::iter::once("crate")
         .chain(module.iter().map(String::as_str))
         .chain([item])
         .collect::<Vec<_>>()
-        .join("::")
+        .join(SEPARATOR)
 }
 
 fn visibility(node: Node<'_>) -> Option<Node<'_>> {
@@ -15,7 +21,7 @@ fn visibility(node: Node<'_>) -> Option<Node<'_>> {
         .find(|n| n.kind() == "visibility_modifier")
 }
 
-fn scope(module: &[String], modifier: &str) -> Result<Option<Module>, String> {
+pub(super) fn scope(module: &[String], modifier: &str) -> Result<Option<Module>, String> {
     let mut access = module.to_vec();
     match modifier {
         "pub" => return Ok(None),
@@ -50,7 +56,7 @@ fn required_access(module: &[String], uses: &[Module]) -> String {
     } else if common.len() + 1 == module.len() {
         "pub(super)".into()
     } else {
-        format!("pub(in crate::{})", common.join("::"))
+        format!("pub(in crate::{})", common.join(SEPARATOR))
     }
 }
 
@@ -94,8 +100,8 @@ impl Project {
             if scope(&owner[..i], public)?.is_some_and(|access| !caller.starts_with(&access)) {
                 return Err(format!(
                     "Rust module {} is inaccessible from {}",
-                    owner[..=i].join("::"),
-                    caller.join("::")
+                    owner[..=i].join(SEPARATOR),
+                    caller.join(SEPARATOR)
                 ));
             }
         }
@@ -175,7 +181,7 @@ impl Project {
             evidence.start
         );
         plan.changes.push(Repair {
-            kind: RepairKind::Visibility,
+            kind: RepairKind::Visibility("rust.vis-item.visibility".into()),
             site: range,
             text,
             reason,
@@ -215,140 +221,173 @@ impl Project {
         Ok(())
     }
 
-    pub(super) fn repairs(&self, answers: &[Fact]) -> Result<Plan, String> {
+    fn repair_callers(
+        &self,
+        answer: &Fact,
+        destination: &[String],
+        plan: &mut Plan,
+    ) -> Result<(), String> {
+        let site = &answer.question.site;
         let selected = &self.movement.selected;
-        let destination = self.destination()?;
         let source = &self.files[&selected.file];
         let item = source.item(selected.start, selected.end)?;
         let id = name(item)?;
         let label = source.text(id);
+        let main = site.start as usize == id.start_byte();
+        let mut uses = Vec::new();
+        for observed in &answer.locations {
+            if inside(site, observed) {
+                continue;
+            }
+            let internal = inside(selected, observed);
+            let caller = if internal {
+                destination.to_vec()
+            } else {
+                self.module(observed)?
+            };
+            if self.owner(&observed.file)?.0 != self.owner(&selected.file)?.0 {
+                return Err("Reference in another Rust crate".into());
+            }
+            self.check_access(destination, &caller)?;
+            uses.push((caller.clone(), observed.clone()));
+            if !main {
+                continue;
+            }
+            let file = &self.files[&observed.file];
+            let node = file.node(observed)?;
+            if internal && qualified(node) == node {
+                continue;
+            }
+            if qualified(node) == node
+                && (caller == destination
+                    || answer.locations.iter().any(|other| {
+                        other.file == observed.file
+                            && self.module(other).is_ok_and(|m| m == caller)
+                            && file
+                                .node(other)
+                                .is_ok_and(|n| ancestors(n).any(|p| p.kind() == "use_declaration"))
+                    }))
+            {
+                continue;
+            }
+            self.path_edit(observed, destination, label, plan)?;
+        }
+        if main || source.node(site)?.kind() == "field_identifier" {
+            self.access_edit(site, destination, &uses, plan)?
+        }
+        Ok(())
+    }
+
+    fn repair_dependency<'a>(
+        &self,
+        answer: &'a Fact,
+        destination: &[String],
+        dependencies: &mut Dependencies<'a>,
+        imports: &mut BTreeSet<(u32, String)>,
+        plan: &mut Plan,
+    ) -> Result<(), String> {
+        let selected = &self.movement.selected;
+        let site = &answer.question.site;
+        let [binding] = answer.locations.as_slice() else {
+            return Err(format!(
+                "Unresolved or ambiguous use at {} byte {}",
+                site.file, site.start
+            ));
+        };
+        if inside(selected, binding) {
+            return Ok(());
+        }
+        let file = self
+            .files
+            .get(&binding.file)
+            .ok_or_else(|| format!("Cannot verify dependency in {}", binding.file))?;
+        let target = file.node(binding)?;
+        let owner = self.module(binding)?;
+        self.check_access(&owner, destination)?;
+        let Some(decl) = item_owner(target) else {
+            return Ok(());
+        };
+        let token = self.files[&selected.file].node(site)?;
+        if token.kind() == "field_identifier"
+            && let Some(trait_node) = ancestors(decl).find(|n| n.kind() == "trait_item")
+        {
+            let trait_name = file.text(name(trait_node)?);
+            if scope(&owner, visibility(trait_node).map_or("", |v| file.text(v)))?
+                .is_some_and(|access| !destination.starts_with(&access))
+            {
+                return Err(format!(
+                    "Trait {trait_name} is inaccessible at the destination"
+                ));
+            }
+            let import = path(&owner, trait_name);
+            let body = ancestors(token)
+                .find(|n| n.kind() == "block" && n.start_byte() >= selected.start as usize)
+                .ok_or("Cannot limit the dependency import to a moved block")?;
+            let at = (body.start_byte() + 1) as u32;
+            let key = (at, import.clone());
+            if owner != destination && imports.insert(key) {
+                let end = IMPORT.len() + 1 + import.len();
+                plan.changes.push(Repair {
+                    kind: RepairKind::DependencyImport(ImportTarget {
+                        start: (end - trait_name.len()) as u32,
+                        end: end as u32,
+                    }),
+                    site: Span {
+                        file: selected.file.clone(),
+                        start: at,
+                        end: at,
+                    },
+                    text: format!("{IMPORT} {import} {ANONYMOUS_ALIAS};\n"),
+                    reason: format!(
+                        "Keep trait method {} in scope",
+                        self.files[&selected.file].text(token)
+                    ),
+                    evidence: site.clone(),
+                });
+            }
+            return Ok(());
+        }
+        let implementation = ancestors(decl).find(|p| p.kind() == "impl_item");
+        // Trait implementations inherit access from the trait. Inherent members have their own grants.
+        if implementation.is_some_and(|p| p.child_by_field_name("trait").is_some()) {
+            return Ok(());
+        }
+        if implementation.is_none()
+            && decl.kind() != "field_declaration"
+            && (owner != destination || qualified(token) != token)
+        {
+            self.path_edit(site, &owner, file.text(name(decl)?), plan)?;
+        }
+        dependencies
+            .entry((binding.file.clone(), decl.start_byte()))
+            .or_insert((binding, site, owner));
+        Ok(())
+    }
+
+    pub(super) fn repairs(&self, answers: &[Fact]) -> Result<Plan, String> {
+        let destination = self.destination()?;
         let mut plan = Plan {
+            syntax: PathSyntax {
+                separator: SEPARATOR.into(),
+                escape: "r#".into(),
+                import_keyword: IMPORT.into(),
+                anonymous_alias: ANONYMOUS_ALIAS.into(),
+            },
             changes: Vec::new(),
             warnings: Vec::new(),
         };
         let mut dependencies = BTreeMap::new();
-        let mut imports = Vec::new();
+        let mut imports = BTreeSet::new();
         for answer in answers {
-            let site = &answer.question.site;
             match answer.question.kind {
-                QueryKind::References => {
-                    let main = site.start as usize == id.start_byte();
-                    let mut uses = Vec::new();
-                    for observed in &answer.locations {
-                        if inside(site, observed) {
-                            continue;
-                        }
-                        let internal = inside(selected, observed);
-                        let caller = if internal {
-                            destination.clone()
-                        } else {
-                            self.module(observed)?
-                        };
-                        if self.owner(&observed.file)?.0 != self.owner(&selected.file)?.0 {
-                            return Err("Reference in another Rust crate".into());
-                        }
-                        self.check_access(&destination, &caller)?;
-                        uses.push((caller.clone(), observed.clone()));
-                        if !main {
-                            continue;
-                        }
-                        let file = &self.files[&observed.file];
-                        let node = file.node(observed)?;
-                        if internal && qualified(node) == node {
-                            continue;
-                        }
-                        if qualified(node) == node
-                            && (caller == destination
-                                || answer.locations.iter().any(|other| {
-                                    other.file == observed.file
-                                        && self.module(other).is_ok_and(|m| m == caller)
-                                        && file.node(other).is_ok_and(|n| {
-                                            ancestors(n).any(|p| p.kind() == "use_declaration")
-                                        })
-                                }))
-                        {
-                            continue;
-                        }
-                        self.path_edit(observed, &destination, label, &mut plan)?;
-                    }
-                    if main || source.node(site)?.kind() == "field_identifier" {
-                        self.access_edit(site, &destination, &uses, &mut plan)?
-                    }
-                }
-                QueryKind::Definition | QueryKind::Declaration => {
-                    let [binding] = answer.locations.as_slice() else {
-                        return Err(format!(
-                            "Unresolved or ambiguous use at {} byte {}",
-                            site.file, site.start
-                        ));
-                    };
-                    if inside(selected, binding) {
-                        continue;
-                    }
-                    let file = self
-                        .files
-                        .get(&binding.file)
-                        .ok_or_else(|| format!("Cannot verify dependency in {}", binding.file))?;
-                    let target = file.node(binding)?;
-                    let owner = self.module(binding)?;
-                    self.check_access(&owner, &destination)?;
-                    let Some(decl) = item_owner(target) else {
-                        continue;
-                    };
-                    let token = source.node(site)?;
-                    if token.kind() == "field_identifier"
-                        && let Some(trait_node) = ancestors(decl).find(|n| n.kind() == "trait_item")
-                    {
-                        let trait_name = file.text(name(trait_node)?);
-                        if scope(&owner, visibility(trait_node).map_or("", |v| file.text(v)))?
-                            .is_some_and(|access| !destination.starts_with(&access))
-                        {
-                            return Err(format!(
-                                "Trait {trait_name} is inaccessible at the destination"
-                            ));
-                        }
-                        let import = path(&owner, trait_name);
-                        let body = ancestors(token)
-                            .find(|n| {
-                                n.kind() == "block" && n.start_byte() >= selected.start as usize
-                            })
-                            .ok_or("Cannot limit the dependency import to a moved block")?;
-                        let at = (body.start_byte() + 1) as u32;
-                        let key = (at, import.clone());
-                        if owner != destination && !imports.contains(&key) {
-                            imports.push(key);
-                            plan.changes.push(Repair {
-                                kind: RepairKind::DependencyImport,
-                                site: Span {
-                                    file: selected.file.clone(),
-                                    start: at,
-                                    end: at,
-                                },
-                                text: format!("use {import} as _;\n"),
-                                reason: format!(
-                                    "Keep trait method {} in scope",
-                                    source.text(token)
-                                ),
-                                evidence: site.clone(),
-                            });
-                        }
-                        continue;
-                    }
-                    let implementation = ancestors(decl).find(|p| p.kind() == "impl_item");
-                    // Trait implementations inherit access from the trait. Inherent members have their own grants.
-                    if implementation.is_some_and(|p| p.child_by_field_name("trait").is_some()) {
-                        continue;
-                    }
-                    if implementation.is_none()
-                        && decl.kind() != "field_declaration"
-                        && (owner != destination || qualified(token) != token)
-                    {
-                        self.path_edit(site, &owner, file.text(name(decl)?), &mut plan)?;
-                    }
-                    dependencies
-                        .entry((binding.file.clone(), decl.start_byte()))
-                        .or_insert((binding, site, owner));
-                }
+                QueryKind::References => self.repair_callers(answer, &destination, &mut plan)?,
+                QueryKind::Definition | QueryKind::Declaration => self.repair_dependency(
+                    answer,
+                    &destination,
+                    &mut dependencies,
+                    &mut imports,
+                    &mut plan,
+                )?,
             }
         }
         for (_, (binding, site, owner)) in dependencies {

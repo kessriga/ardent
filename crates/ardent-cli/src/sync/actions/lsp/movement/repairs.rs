@@ -11,7 +11,12 @@ pub(super) fn contains(outer: &Span, inner: &Span) -> bool {
     outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
 }
 
-fn verify_visibility(selected: &mut Selection, repair: &Repair, facts: &[Fact]) -> io::Result<()> {
+fn verify_visibility(
+    selected: &mut Selection,
+    repair: &Repair,
+    property: &str,
+    facts: &[Fact],
+) -> io::Result<()> {
     let site = range(&repair.site);
     let mut matched = false;
     for index in 0..selected.outline.nodes.len() {
@@ -23,10 +28,7 @@ fn verify_visibility(selected: &mut Selection, repair: &Repair, facts: &[Fact]) 
             .plugin
             .property_edits(&selected.bytes, index)
             .map_err(io::Error::other)?;
-        if !edits
-            .iter()
-            .any(|e| e.local_name() == "visibility" && e.range == site)
-        {
+        if !edits.iter().any(|e| e.key() == property && e.range == site) {
             continue;
         }
         let binding = edits
@@ -50,7 +52,7 @@ fn verify_visibility(selected: &mut Selection, repair: &Repair, facts: &[Fact]) 
         let path = node.path.clone();
         let change = selected
             .edit_source()
-            .prepare_property(&path, "visibility", repair.text.trim(), None)
+            .prepare_property(&path, property, repair.text.trim(), None)
             .map_err(|e| error(format!("{} — {e}", repair.reason)))?;
         let mut expected = selected.bytes.clone();
         expected.splice(site.clone(), repair.text.bytes());
@@ -99,7 +101,7 @@ pub(super) fn apply(
             .map_err(io::Error::other)?
             .get(range(site))
             .ok_or_else(|| error("Invalid move repair range"))?;
-        match change.kind {
+        match &change.kind {
             RepairKind::Path => {
                 if !contains(site, &change.evidence)
                     || site.end != change.evidence.end
@@ -112,26 +114,30 @@ pub(super) fn apply(
                                 && f.locations.iter().any(|loc| same(loc, &change.evidence))
                         }
                     })
-                    || !change.text.ends_with(
-                        original
-                            .get((change.evidence.start - site.start) as usize..)
-                            .ok_or_else(|| error("Invalid path binding"))?,
-                    )
-                    || !change
-                        .text
-                        .chars()
-                        .chain(original.chars())
-                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '#' | ':' | '.'))
+                    || super::path_name(&plan.syntax, original).is_none()
+                    || super::path_name(&plan.syntax, &change.text)
+                        != Some(
+                            original
+                                .get((change.evidence.start - site.start) as usize..)
+                                .ok_or_else(|| error("Invalid path binding"))?,
+                        )
                 {
                     return Err(error("Move repair exceeds the resolved path"));
                 }
             }
-            RepairKind::Visibility => {
-                verify_visibility(&mut select(&site.file)?, &change, facts)?;
+            RepairKind::Visibility(property) => {
+                verify_visibility(&mut select(&site.file)?, &change, property, facts)?;
                 scope.notes.push(change.reason.clone());
             }
-            RepairKind::DependencyImport => {
-                imports.push(Import::check(&change, &request.selected, facts, &select)?);
+            RepairKind::DependencyImport(target) => {
+                imports.push(Import::check(
+                    &change,
+                    target,
+                    &plan.syntax,
+                    &request.selected,
+                    facts,
+                    &select,
+                )?);
             }
         }
         edits.push(SourceReplacement {

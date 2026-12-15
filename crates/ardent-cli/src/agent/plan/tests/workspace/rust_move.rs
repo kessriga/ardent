@@ -385,3 +385,65 @@ fn move_private_method_user() -> io::Result<()> {
     assert!(fs::read_to_string(dir.path().join("a.rs"))?.contains("pub(crate) fn hidden"));
     check_crate(dir.path())
 }
+
+#[test]
+fn live_rust_move_preserves_patterns_and_rejects_unverified_fields_and_imports() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_pattern_or_conflict")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_pattern_or_conflict() -> io::Result<()> {
+    for (source, destination, path, reason) in [
+        (
+            "mod engine { pub struct Token(u32); impl Token { pub fn number(&self) -> u32 { self.0 } } }\nmod control;\n",
+            "",
+            "struct Token",
+            "tuple field",
+        ),
+        (
+            "mod engine { pub fn moved() {} } mod other { pub fn moved() {} }\nmod control;\n",
+            "use crate::other::moved;\n",
+            "fn moved",
+            "moved",
+        ),
+    ] {
+        let (dir, project) = crate_project(source.as_bytes())?;
+        fs::write(dir.path().join("control.rs"), destination)?;
+        let (_, revision) = project.agent_outline("a.rs", source.as_bytes(), &|| true)?;
+        let error = project
+            .review_workspace_action(
+                &format!("a.rs#mod engine/{path}"),
+                &revision,
+                "rust.move",
+                &["control.rs".into()],
+                &|| true,
+            )
+            .expect_err("unsafe move");
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(fs::read_to_string(dir.path().join("a.rs"))?, source);
+        assert_eq!(
+            fs::read_to_string(dir.path().join("control.rs"))?,
+            destination
+        );
+    }
+    let source = b"mod engine { pub fn moved() -> bool { if let ZERO = 7 { true } else { false } } const ZERO: u32 = 0; }\nmod control;\n";
+    let (dir, mut project) = crate_project(source)?;
+    let target = "a.rs#mod engine/fn moved";
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let request = PreviewRequest {
+        verb: ActionId::Workspace("rust.move".into()),
+        arguments: vec!["control.rs".into()],
+        initialization: vec![],
+        scope: None,
+    };
+    let ActionPreview::Complete { digest, .. } =
+        project.preview(target, &revision, &request, &|| true)?
+    else {
+        return Err(io::Error::other("missing pattern preview"));
+    };
+    project.execute_preview(target, &revision, &request, &digest)?;
+    let moved = fs::read_to_string(dir.path().join("control.rs"))?;
+    assert!(moved.contains("if let crate::engine::ZERO = 7"), "{moved}");
+    check_crate(dir.path())
+}

@@ -985,7 +985,7 @@ ardent action run --digest DIGEST 'a.md#Guide/Usage' move-node into 'b.md#Manual
 For Rust, select a module-level function, struct, enum, constant, static or type alias and choose `>rust.move` from the
 command menu. Choose an inline module or the file root of another module in the same crate. The hosted agent can propose
 the same move. For example, ask it to move `src/lib.rs#mod engine/fn reset` into `src/control.rs`. Its action is
-`rust.move` with the destination node path as its only argument.
+`@rust.move` with the destination node path as its only argument.
 
 Review the caller changes, imports and any changes to visibility before approving. Only the declaration and its
 descendants move. Dependencies and implementation blocks stay in place. A public path change can break callers outside
@@ -995,8 +995,10 @@ trait members, modules and moves across crates are outside the current scope.
 
 Ardent follows Cargo targets and ordinary Rust module declarations. It stops if it encounters ambiguous module
 ownership, a module path override, a macro invocation or conditional compilation in the selected code, or a grouped
-import it would need to split. The server must resolve every queried use to a location in the tracked project. If a
-reference points outside the project, the review stops and reports the affected file.
+import it would need to split. Ardent also stops if an explicit import already binds the name at the destination or if
+the move would change access to a tuple field. A tuple field has no name the server can use to verify a visibility edit.
+The server must resolve every queried use to a location in the tracked project. If a reference points outside the
+project, the review stops and reports the affected file.
 
 The CLI also accepts `create` and `delete`. To edit source content in scripts, use `set-property system.node.content`.
 

@@ -692,7 +692,7 @@ impl FormatPlugin {
                 .any(|tag| tag.tags.iter().any(|r| TagDefinitions::is_list_tag(r.id())))
     }
 
-    fn tag_namespace(&self) -> TagNamespace<'_> {
+    pub(crate) fn tag_namespace(&self) -> TagNamespace<'_> {
         TagNamespace {
             package: &self.name,
             name: &self.namespace,
