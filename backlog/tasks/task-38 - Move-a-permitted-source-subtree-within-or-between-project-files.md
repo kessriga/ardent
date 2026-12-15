@@ -1,10 +1,11 @@
 ---
 id: TASK-38
-title: Move a permitted source subtree within or between project files
-status: To Do
-assignee: []
+title: Define a shared Move command for language plugins and implement it for Rust
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-02 17:02'
-updated_date: '2026-12-06 08:15'
+updated_date: '2026-12-15 10:41'
 labels: []
 milestone: m-4
 dependencies:
@@ -14,6 +15,13 @@ references:
   - TASK-31
   - TASK-33
   - TASK-46
+  - TASK-39
+  - TASK-41
+  - TASK-54
+  - TASK-55
+  - TASK-56
+  - TASK-57
+  - openspec/changes/task-38-move-subtree
 type: feature
 ordinal: 38000
 ---
@@ -21,26 +29,57 @@ ordinal: 38000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A user or agent needs to move a whole node, including a Rust function, anywhere it is permitted in the project. This
-includes reordering it under its current parent (TASK-46) and moving it to a different parent in the same or another
-file. Moving across files can leave a partial edit if Ardent stops between writes. Treat relocation and recovery as one
-action. The user or agent handles imports, call sites and any other language-aware refactoring. Discovery identifies the
-selected node and its descendants as the scope of the move. A sync error after commit tells the caller the move landed.
+Let a reader or hosted agent move a node and its descendants to an eligible parent in the same file or another tracked
+project file. Each format plugin declares whether it supports structural moves, semantic moves or both. Ardent checks
+permissions and handles review, publication, recovery and sync. TASK-46’s sibling moves keep their existing behavior.
+
+Define a shared Move command for plugins that use the Language Server Protocol (LSP). Ardent manages the connection.
+Each plugin applies its own language rules and proposes edits or reports conflicts. Rust is the first implementation.
+Other language plugins can use the same workflow.
+
+Rust Move covers module-level declarations within one crate. The Rust plugin resolves callers and dependencies before
+the move, repairs paths and imports and proposes the smallest necessary visibility increases. Only the selected
+declaration and its descendants move. Existing `impl` blocks and dependencies stay in place. Widening a field’s or
+dependency’s visibility requires its own property edit grant. This replaces decision-12’s rule for Rust callers. Its
+move and receipt grants still apply.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The outline and agent list eligible destination parents, including the current parent and tracked file roots.
-- [ ] #2 Reparenting takes a destination node path. The source must grant move and the parent must accept the node type.
-- [ ] #3 The picker omits invalid parents. A direct move to a parent granting only create leaves both files intact.
-- [ ] #4 Reject moving a file root, moving into the selected subtree, or moving to an incompatible format.
-- [ ] #5 Both callers can reorder siblings or reparent within or across files, keeping descendants, docs and attributes.
-- [ ] #6 Only boundary separators may also change. Imports, engine::reset() calls and other unrelated bytes stay intact.
-- [ ] #7 Ardent rescans candidates and rechecks both selections, revisions and grants. Rejection changes neither file.
-- [ ] #8 Ardent serializes writes and durably identifies both original and intended file states before replacement.
-- [ ] #9 After interruption, Ardent finishes a matching pending move before accepting actions or syncing either file.
-- [ ] #10 Recovery preserves external edits, names conflicting paths and retains the record for reconciliation.
-- [ ] #11 Sync refreshes both files and selects or returns the new path. Retrying sync never repeats a committed move.
+- [x] #1 `>rust.move` inherits `>lsp.move`. The outline and hosted agent use the same action and grants.
+- [x] #2 A test plugin can apply different access rules through the same Move workflow without changing the host.
+- [x] #3 Markdown can reparent a permitted subtree without a language server. Its structural move preserves other text.
+- [x] #4 Rust Move accepts module-level free functions, structs, enums, constants, statics and type aliases.
+- [x] #5 Allow Rust destinations in inline and file-backed modules of the same crate, including the crate root.
+- [x] #6 Rust Move omits methods, trait members and modules as sources and rejects these and cross-crate moves.
+- [x] #7 Warn when a public path change may break external callers. Do not add a compatibility `pub use` automatically.
+- [x] #8 Both interfaces show the subtree and eligible parents, including the current parent and tracked file roots.
+- [x] #9 Pass a destination node path. The source must grant move and the parent must accept the node type.
+- [x] #10 The picker omits invalid parents. A direct move to a parent granting only create leaves all files intact.
+- [x] #11 Reject moving a file root, moving into the selected subtree, or moving to an incompatible format.
+- [x] #12 Both interfaces preserve descendants, docs and attributes when reordering or moving within or across files.
+- [x] #13 Moving `reset` from `engine` to `control` updates `engine::reset()` to `control::reset()` in a third file.
+- [x] #14 Update `use crate::engine::reset` so `reset()` calls the moved function. Leave `spare::reset()` intact.
+- [x] #15 The moved Rust code still uses the same declarations, including methods that require a trait import.
+- [x] #16 Rust checks the full module path and widens the moved item’s visibility only as far as its callers need.
+- [x] #17 Keep dependencies in place. If a private helper needs wider access, propose the narrowest sufficient scope.
+- [x] #18 Require the helper’s own visibility edit grant. A move grant alone cannot widen access to the helper.
+- [x] #19 The preview shows each visibility change, its old and new scope and the use that requires it.
+- [x] #20 Report the conflict and write nothing if a required change is illegal, denied or cannot be resolved safely.
+- [x] #21 Rust edits cover only the subtree, boundary separators and required path, import and visibility changes.
+- [x] #22 Both interfaces show every replacement before approval. Cancellation leaves all files intact.
+- [x] #23 If the Rust server is unavailable, disable semantic Move and keep sibling reordering available.
+- [x] #24 Recheck both selections, all grants, write policy, references, dependencies and revisions before writing.
+- [x] #25 Rescan candidates and verify callers and dependencies still resolve to the intended declarations.
+- [x] #26 A new caller or stale preview invalidates approval. Rejection leaves every file intact.
+- [x] #27 Serialize writes. Record each file’s original and intended state durably before the first replacement.
+- [x] #28 After interruption, finish a matching pending move before accepting actions or syncing any affected file.
+- [x] #29 Recovery preserves external edits, names conflicting paths and retains the record for reconciliation.
+- [x] #30 Sync refreshes every affected file and selects or returns the moved node’s new path.
+- [x] #31 If sync fails after commit, report that the move landed. Retrying sync never repeats the edit.
+- [x] #32 Moving a struct or enum leaves all inherent and trait `impl` blocks in place. Update their paths and imports.
+- [x] #33 If `impl Engine` needs wider access to `Engine::state`, require the field’s own grant or reject the move.
+- [x] #34 View entries, tags, references and backlinks follow the moved node and its descendants across files.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -48,7 +87,32 @@ selected node and its descendants as the scope of the move. A sync error after c
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Follow openspec/changes/task-38-move-subtree/tasks.md. Start with destination arguments and receipt grants, then verify
+structural transfers and workspace recovery. Add the shared semantic contract, Rust repairs and both caller workflows.
+Run just check-fast during implementation and follow the project gate at finalization.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Move uses the shared workspace review and approval path. The Rust guest reads Cargo targets with the existing toml_edit
+package so explicit library and binary paths use the same ownership checks as default targets. Markdown needs no
+language server. The separate probe component rejects a private dependency without proposing any access change.
+
+The guest workspace passed 196 tests and the packaging suite passed three. All five Move cases ran with rust-analyzer
+1.96.0. Their isolated child tests run through parent tests. The browser and hosted plan produced the same Rust preview.
+Markdown recovery tests covered interrupted source and view writes, cache loss, restored files, saved restrictions, and
+references in views and project settings.
+
+RUST_TEST_THREADS=2 just check-fast passed on the final implementation, including the 47 browser tests. Earlier runs
+with four threads hit intermittent terminal timeouts. No timeout or assertion was relaxed. Strict OpenSpec validation
+passed all 20 items. The maintainer’s full just check and the OpenSpec archive remain pending.
+<!-- SECTION:NOTES:END -->
