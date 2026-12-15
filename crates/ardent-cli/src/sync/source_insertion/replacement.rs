@@ -1,4 +1,5 @@
 //! Preserve the file actually displaced by publication until its revision has been verified.
+use std::ffi::OsStr;
 #[cfg(windows)]
 use std::fs;
 use std::fs::File;
@@ -58,6 +59,28 @@ enum Publication {
 }
 
 impl Replacement {
+    /// Promote only a fully written candidate from the cache into private recovery storage.
+    pub(in crate::sync) fn retain_for_exchange(mut self, storage: &Directory) -> io::Result<Self> {
+        let stage = Stage::new(&storage.pinned_path()?)?;
+        let directory = Directory::open(stage.path(), Path::new(""))?;
+        let name = OsStr::new(CANDIDATE);
+        let entry = self.staging_dir.open_entry(name)?;
+        self.staging_dir
+            .move_noreplace(name, &directory, name, &entry)?;
+        if !matches_file(
+            &stage.path().join(CANDIDATE),
+            self.identity,
+            self.digest,
+            &self.access,
+            None,
+        )? {
+            return Err(stale());
+        }
+        self.staging_dir = directory;
+        self.stage = stage;
+        Ok(self)
+    }
+
     /// Preserve the candidate name across a crash before recording an intent to exchange it.
     pub(in crate::sync) fn durable_candidate(&self, parent: &Path) -> io::Result<PathBuf> {
         layout::sync_dir(self.stage.path())?;

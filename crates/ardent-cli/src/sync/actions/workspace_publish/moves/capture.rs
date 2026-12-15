@@ -22,7 +22,7 @@ fn name(path: &str) -> io::Result<&OsStr> {
         .ok_or_else(|| io::Error::other("missing move basename"))
 }
 
-pub(super) fn storage(root: &Path) -> io::Result<Directory> {
+pub(in crate::sync::actions::workspace_publish) fn storage(root: &Path) -> io::Result<Directory> {
     let ardent = Directory::open(root, Path::new(layout::ARDENT_DIR))?;
     layout::create_dir(&ardent.pinned_path()?, layout::WORKSPACE_MOVES_DIR)?;
     Directory::open(root, &storage_path())

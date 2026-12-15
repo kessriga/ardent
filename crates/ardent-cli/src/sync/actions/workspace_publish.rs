@@ -44,6 +44,17 @@ struct Exchange {
     staged_path: PathBuf,
 }
 
+impl Exchange {
+    fn candidate_path(&self) -> PathBuf {
+        if self.staged_path.starts_with(layout::WORKSPACE_MOVES_DIR) {
+            Path::new(layout::ARDENT_DIR).join(&self.staged_path)
+        } else {
+            // Earlier approvals recorded a path relative to the cache.
+            Path::new(".ardent/cache/tmp").join(&self.staged_path)
+        }
+    }
+}
+
 impl Progress {
     pub(super) fn legacy() -> Self {
         Self::completed(usize::MAX)
@@ -116,8 +127,7 @@ impl Progress {
                 "source already contains the proposed bytes before publication",
             ));
         };
-        let displaced =
-            Path::new(".ardent/cache/tmp").join(Replacement::displaced_path(&exchange.staged_path));
+        let displaced = Replacement::displaced_path(&exchange.candidate_path());
         let check = || {
             let saved = source_insertion::open_project_file(root, &displaced)?;
             Ok::<_, io::Error>(
@@ -150,7 +160,7 @@ impl Progress {
         {
             // The original still at its destination and the candidate still in its stage prove
             // that the exchange never happened, even if a filesystem can recycle an inode.
-            let staged = Path::new(".ardent/cache/tmp").join(&exchange.staged_path);
+            let staged = exchange.candidate_path();
             let candidate = source_insertion::open_project_file(root, &staged)
                 .and_then(|file| FileIdentity::read(&file));
             if FileIdentity::read(file)? != exchange.original
@@ -455,6 +465,8 @@ impl<'a> ApprovedPublication<'a> {
         layout::create_dir(&metadata.pinned_path()?, "cache/tmp")?;
         let cache = Directory::open(root, Path::new(".ardent/cache/tmp"))?;
         let staging_parent = cache.pinned_path()?;
+        let storage = moves::storage(root)?;
+        cache.require_same_mount(&storage)?;
         let mut staged = Vec::with_capacity(edit.files.len() - applied.files.len());
         for (index, (file, change)) in edit.files.iter().enumerate() {
             if applied.files.contains(file.as_str()) {
@@ -481,19 +493,22 @@ impl<'a> ApprovedPublication<'a> {
         for (pending, (index, file, change, target, replacement)) in staged.into_iter().enumerate()
         {
             check_active(edit, &applied, active)?;
+            let failed = |error| failure(edit, &applied, Some(file), error);
+            let replacement = replacement.retain_for_exchange(&storage).map_err(failed)?;
             inputs.recheck_scope = resuming || pending == 0;
             verify_before_write(&inputs).map_err(|error| failure(edit, &applied, None, error))?;
             moves
                 .verify(root, edit, &inputs, active)
                 .map_err(|error| failure(edit, &applied, None, error))?;
-            let failed = |error| failure(edit, &applied, Some(file), error);
             let candidate = replacement.identity;
             let exchange = Exchange {
                 original: target.identity().map_err(failed)?,
                 candidate: replacement.identity,
-                staged_path: replacement
-                    .durable_candidate(&staging_parent)
-                    .map_err(failed)?,
+                staged_path: Path::new(layout::WORKSPACE_MOVES_DIR).join(
+                    replacement
+                        .durable_candidate(&storage.pinned_path().map_err(failed)?)
+                        .map_err(failed)?,
+                ),
             };
             let intent = Progress {
                 transfer: None,
@@ -907,6 +922,41 @@ mod tests {
     }
 
     #[test]
+    fn lost_cache_after_exchange_preserves_recovery_evidence() -> io::Result<()> {
+        let (dir, edit) = fixture()?;
+        let root = dir.path();
+        let mut intent = None;
+        let error = publish(
+            root,
+            &edit,
+            &|| true,
+            |progress| {
+                if progress.exchanging.is_none() {
+                    return Err(io::Error::other("lost first completion checkpoint"));
+                }
+                intent = Some(progress.clone());
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .expect_err("interrupted exchange");
+        assert!(may_have_written(&error));
+        assert_eq!(fs::read(root.join("a.rs"))?, b"new");
+        assert_eq!(fs::read(root.join("b.rs"))?, b"old");
+        fs::remove_dir_all(root.join(".ardent/cache"))?;
+        let progress = intent.expect("exchange intent");
+        ApprovedPublication::inspect(root, &edit, &progress, &|| true)?.finish(
+            &|| true,
+            |_| Ok(()),
+            |_| Ok(()),
+        )?;
+        for file in edit.files.keys() {
+            assert_eq!(fs::read(root.join(file))?, b"new");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_crash_after_exchange_preserves_an_undo_even_before_the_completed_checkpoint()
     -> io::Result<()> {
         for undo_by_rename in [false, true] {
@@ -974,9 +1024,7 @@ mod tests {
             assert!(may_have_written(&error));
             let progress = last_intent.expect("final intent");
             let exchange = progress.exchanging.as_ref().expect("exchange");
-            let backup = root
-                .join(".ardent/cache/tmp")
-                .join(Replacement::displaced_path(&exchange.staged_path));
+            let backup = root.join(Replacement::displaced_path(&exchange.candidate_path()));
             if let Some(bytes) = displaced_write {
                 if bytes == b"old" {
                     // Identical bytes from an editor's replacement still belong to a different file.
@@ -1157,9 +1205,11 @@ mod tests {
             &|| true,
             |_| Ok(()),
             |inputs| {
+                let metadata = dir.path().join(layout::ARDENT_DIR);
+                assert_eq!(fs::read_dir(metadata.join("cache/tmp"))?.count(), 2);
                 assert_eq!(
-                    fs::read_dir(dir.path().join(".ardent/cache/tmp"))?.count(),
-                    3
+                    fs::read_dir(metadata.join(layout::WORKSPACE_MOVES_DIR))?.count(),
+                    1
                 );
                 fs::create_dir(dir.path().join(".ardent-independent"))?;
                 fs::write(
