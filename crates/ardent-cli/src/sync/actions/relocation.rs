@@ -330,9 +330,17 @@ impl Relocation {
         }
         let mut mapping = BTreeMap::new();
         for (path, change) in &edit.files {
-            let before = plugin
-                .outline(path, &change.before)
-                .map_err(io::Error::other)?;
+            let other;
+            let before = if path == &file {
+                &original
+            } else if path == &destination {
+                &outline
+            } else {
+                other = plugin
+                    .outline(path, &change.before)
+                    .map_err(io::Error::other)?;
+                &other
+            };
             let after = plugin
                 .outline(path, &change.after)
                 .map_err(io::Error::other)?;

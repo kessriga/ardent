@@ -456,9 +456,6 @@ impl WorkspaceRequest {
         inputs: &workspace_publish::PublicationInputs,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
-        if let Some(transfer) = &self.transfer {
-            transfer.verify(&project.root, &Projection::default())?
-        }
         let current = self.authorized_selection(project, lock, active)?;
         let resolver = &current.registration(&self.id)?.resolver;
         let mut snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
@@ -468,25 +465,28 @@ impl WorkspaceRequest {
             &self.edit.move_directories,
             active,
         )?;
-        if !inputs.recheck_scope {
-            return Ok(());
-        }
-        // Recovery resolves the original symbol, even when some reviewed files have reached disk.
-        snapshot.restore_move_paths(&self.edit.moves[..inputs.moved])?;
-        for (file, change) in &self.edit.files {
-            if snapshot.files().get(file) != self.edit.revisions.files.get(file) {
-                snapshot.project(file, change.before.clone())?;
+        if inputs.recheck_scope {
+            // Recovery resolves the original symbol, even when some reviewed files have reached disk.
+            snapshot.restore_move_paths(&self.edit.moves[..inputs.moved])?;
+            for (file, change) in &self.edit.files {
+                if snapshot.files().get(file) != self.edit.revisions.files.get(file) {
+                    snapshot.project(file, change.before.clone())?;
+                }
+            }
+            if self.verify_fresh_scope(&current, &snapshot, active)? {
+                // Resolution may have taken time. Recheck revisions and grants at exchange.
+                let current = self.authorized_selection(project, lock, active)?;
+                let resolver = &current.registration(&self.id)?.resolver;
+                inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
+                    project,
+                    resolver.as_ref(),
+                    active,
+                )?)?;
             }
         }
-        if self.verify_fresh_scope(&current, &snapshot, active)? {
-            // Resolution may have taken time. Recheck revisions and grants at exchange.
-            let current = self.authorized_selection(project, lock, active)?;
-            let resolver = &current.registration(&self.id)?.resolver;
-            inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
-                project,
-                resolver.as_ref(),
-                active,
-            )?)?;
+        // Destination and dependency grants live in views outside the source snapshot.
+        if let Some(transfer) = &self.transfer {
+            transfer.verify(&project.root, &Projection::default())?;
         }
         Ok(())
     }

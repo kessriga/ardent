@@ -80,5 +80,42 @@ fn probe_transfer() -> io::Result<()> {
         assert_eq!(fs::read_to_string(root.join("a.probe"))?, text);
         assert_eq!(fs::read_to_string(root.join("b.probe"))?, "");
     }
+    let text = "item local";
+    fs::write(root.join("a.probe"), text)?;
+    let (outline, revision) = project.agent_outline("a.probe", text.as_bytes(), &|| true)?;
+    let error = project
+        .review_workspace_action(
+            &outline.nodes[1].path,
+            &revision,
+            "probe.move",
+            &["b.probe".into()],
+            &|| true,
+        )
+        .expect_err("query for a local alone must fail");
+    assert!(
+        error.to_string().contains("selected declaration"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(root.join("a.probe"))?, text);
+    let text = "item allowed";
+    fs::write(root.join("a.probe"), text)?;
+    let (outline, revision) = project.agent_outline("a.probe", text.as_bytes(), &|| true)?;
+    let path = &outline.nodes[1].path;
+    let selected = project.select(path, Some(&revision), Some(&|| true))?;
+    let review = selected.prepare_workspace(
+        &project,
+        path,
+        "probe.move",
+        &["b.probe".into()],
+        &Default::default(),
+        &|| true,
+    )?;
+    let error = selected
+        .commit_workspace(&project, &review.request, &mut Default::default(), &|| true)
+        .expect_err("revoked while verifying the projected references");
+    assert!(error.to_string().contains("@tags.yaml"), "{error}");
+    assert_eq!(fs::read_to_string(root.join("a.probe"))?, text);
+    assert_eq!(fs::read_to_string(root.join("b.probe"))?, "");
+    assert!(!root.join(RECEIPT).exists());
     Ok(())
 }

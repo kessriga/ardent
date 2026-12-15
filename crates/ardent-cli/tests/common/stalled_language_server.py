@@ -53,6 +53,14 @@ if mode == "movement":
         assert message["method"] == "textDocument/references"
         params = message["params"]
         start = params["position"]
+        if params["textDocument"]["uri"].endswith("/b.probe"):
+            # Simulate an editor changing the destination during the last projected query.
+            from urllib.parse import unquote, urlparse
+            root = Path(unquote(urlparse(params["textDocument"]["uri"]).path)).parent
+            if (root / ".ardent/.pending-workspace-edit.yaml").exists():
+                tags = root / ".ardent/views/b.probe/@tags.yaml"
+                tags.parent.mkdir(parents=True, exist_ok=True)
+                tags.write_text("schema: 1\nentries:\n- anchor: {path: 'b.probe', fingerprint: '0000000000000000', status: confirmed}\n  fields: {disabled-actions: ['move-node']}\n")
         end = {**start, "character": start["character"] + 4}
         reply(message, [{"uri": params["textDocument"]["uri"], "range": {"start": start, "end": end}}])
 

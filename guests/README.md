@@ -69,12 +69,14 @@ The parent in `insert` is a zero-based scanner index. An absent parent denotes t
 original bytes. Only whitespace may surround the transferred text. The host checks both outlines after applying all
 replacements to the same snapshot. Older components can omit the export.
 
-Semantic providers also export `semantic-relocation`. Request declarations, definitions and references within the
-selected declaration through `queries`. Each location names a project file and a half-open UTF-8 byte range. The host
-negotiates the server encoding, binds replies to the current documents and rejects out-of-scope locations. In `prepare`,
-cite the binding that requires each repair and explain visibility changes. Return a conflict when the language or
-project forbids access. The host verifies property grants and checks the bindings again on the projected documents.
-Neither export can run a server command or write a file.
+Semantic providers also export `semantic-relocation`. Expose the declaration’s name range through the source property
+edit for `⁘system.root.name`. Include a reference query for that exact range. This lets the host check that the server
+looked up callers of the selected declaration. Request declarations, definitions and references within the selected
+declaration through `queries`. Each location names a project file and a half-open UTF-8 byte range. The host negotiates
+the server encoding, binds replies to the current documents and rejects out-of-scope locations. In `prepare`, cite the
+binding that requires each repair and explain visibility changes. Return a conflict when the language or project forbids
+access. The host verifies property grants and checks the bindings again on the projected documents. Neither export can
+run a server command or write a file.
 
 Use a definition query to keep a call bound to its implementation. Use a declaration query as well when the language
 requires a separate declaration in scope. For example, Rust can need a trait import after a move. If the server lacks

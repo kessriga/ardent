@@ -19,6 +19,7 @@ mod repairs;
 
 pub(in crate::sync::actions) struct Semantic {
     pub(in crate::sync::actions) command: LanguageCommand,
+    identifier: Span,
     plugin: FormatPlugin,
     server: Server,
 }
@@ -96,7 +97,14 @@ impl Semantic {
         {
             return None;
         }
+        let name = plugin
+            .clone()
+            .property_edits(&selection.bytes, selection.index?)
+            .ok()?
+            .into_iter()
+            .find(|edit| edit.key() == "system.root.name")?;
         Some(Self {
+            identifier: span(&selection.file, name.range),
             command: command.clone(),
             plugin: plugin.clone(),
             server: Server::configured(project, plugin).ok()?,
@@ -161,10 +169,12 @@ impl Semantic {
             .map_err(io::Error::other)?;
         if queries.is_empty()
             || queries.len() > 4096
-            || !queries.iter().any(|q| q.kind == QueryKind::References)
+            || !queries
+                .iter()
+                .any(|q| q.kind == QueryKind::References && same(&q.site, &self.identifier))
         {
             return Err(error(
-                "Move needs a bounded set of definition and reference queries",
+                "Move needs a bounded query set including references to the selected declaration",
             ));
         }
         for query in &queries {
