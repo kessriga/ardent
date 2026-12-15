@@ -28,11 +28,24 @@ fn move_rust_function() -> io::Result<()> {
     let target = "src/lib.rs#mod engine/fn reset";
     let (_, revision) = project.agent_outline("src/lib.rs", source.as_bytes(), &|| true)?;
     let args = ["src/control.rs".to_string()];
+    let preview =
+        project.review_workspace_action(target, &revision, "rust.move", &args, &|| true)?;
+    let response = crate::agent::preview_response(&preview)?;
+    let notes = response["notes"].as_array().expect("hosted move notes");
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.as_str().is_some_and(|s| s.contains("Public path")))
+    );
+    assert!(notes.iter().any(|n| {
+        n.as_str()
+            .is_some_and(|s| s.contains("helper") && s.contains("pub(crate)"))
+    }));
     let ActionPreview::Complete {
         node_path,
         replacements,
         ..
-    } = project.review_workspace_action(target, &revision, "rust.move", &args, &|| true)?
+    } = preview
     else {
         return Err(io::Error::other("Missing browser preview"));
     };
