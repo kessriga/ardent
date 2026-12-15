@@ -90,6 +90,22 @@ impl ActionTags {
         })
     }
 
+    /// A partially published file no longer matches its cache. Resolve its grants
+    /// against the reviewed outline before matching fingerprints in another file.
+    pub(in crate::sync) fn bind_other(
+        &mut self,
+        file: &str,
+        scan: impl FnOnce() -> io::Result<Outline>,
+    ) -> io::Result<()> {
+        let path = view_path(file, TAG_VIEW);
+        if path != self.local
+            && let Some(remote) = self.files.get_mut(&path)
+        {
+            remote.source = OnceCell::from(Some(scan()?));
+        }
+        Ok(())
+    }
+
     /// Follow surviving and moved local anchors as sync would after the preceding approved step.
     pub(in crate::sync) fn stage_local(
         &mut self,

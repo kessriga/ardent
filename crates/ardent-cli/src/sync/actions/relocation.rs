@@ -1,7 +1,7 @@
 //! Bind both ends of a subtree transfer to one projected workspace.
 use super::lsp::movement::Semantic;
 use super::{
-    Project, Selection, StagedSource, placement, source_file,
+    Project, Selection, SourcePreview, placement, source_file,
     workspace::{
         self, PreparedWorkspaceEdit, ProviderEdit, SourceReplacement, WorkspaceProvider,
         WorkspaceRegistration, WorkspaceResolver, WorkspaceScope, WorkspaceSnapshot,
@@ -92,10 +92,7 @@ impl Relocation {
             None,
             Some(active),
             self.lock.try_clone()?,
-            Some(StagedSource {
-                bytes: snapshot.source(file)?.into_owned(),
-                tags: snapshot.projected_tags.get(file).cloned(),
-            }),
+            Some(SourcePreview::Workspace(snapshot)),
             None,
         )?;
         if selected.plugin.name != self.plugin.name

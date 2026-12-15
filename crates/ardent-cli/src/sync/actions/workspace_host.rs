@@ -17,7 +17,7 @@ use super::workspace::{
     self, PreparedWorkspaceEdit, WorkspaceRegistration, WorkspaceRevisions, WorkspaceSnapshot,
 };
 use super::{
-    PreparedEdit, Project, Selection, StagedSource, TagRevisions, action_revision,
+    PreparedEdit, Project, Selection, SourcePreview, StagedSource, TagRevisions, action_revision,
     refresh_after_edit, source_file, workspace_publish, workspace_receipt,
 };
 use crate::sync::views;
@@ -251,9 +251,6 @@ impl Selection {
             .and_then(|index| self.outline.nodes.get(index))
             .ok_or_else(|| io::Error::other("Workspace action needs an outline target"))?;
         let mut edit = snapshot.prepare(action, node, &values, active)?;
-        if let Some(revision) = staged.authored.settings_revision() {
-            edit.revisions.project_settings = revision;
-        }
         let changed = edit
             .files
             .get(&self.file)
@@ -272,16 +269,18 @@ impl Selection {
                 })
                 .collect::<io::Result<Vec<_>>>()?;
             let index = AnchorIndex::new(outlines.iter().map(|(file, outline)| (*file, outline)));
-            let mut transfer = Transfer::prepare(
-                &project.root,
-                paths,
-                &self.definitions,
-                &staged.views_before_transfer(project, self, &snapshot, active)?,
-                &index,
-            )?;
+            let views = staged.views_before_transfer(project, self, &snapshot, active)?;
+            if let Some(revision) = views.settings_revision() {
+                edit.revisions.project_settings = revision;
+            }
+            let mut transfer =
+                Transfer::prepare(&project.root, paths, &self.definitions, &views, &index)?;
             transfer.notes.clone_from(&edit.notes);
             Some(transfer)
         } else {
+            if let Some(revision) = staged.authored.settings_revision() {
+                edit.revisions.project_settings = revision;
+            }
             let expected_range =
                 projected_declaration(&node.range, &self.file, &edit.replacements)?;
             if source_file(&edit.result_path) != self.file
@@ -522,6 +521,9 @@ impl WorkspaceRequest {
                     snapshot.project(file, change.before.clone())?;
                 }
             }
+            if self.transfer.is_some() {
+                snapshot.include_grant_sources(&self.edit);
+            }
             if self.verify_fresh_scope(&current, &snapshot, active)? {
                 // Resolution may have taken time. Recheck revisions and grants at exchange.
                 let current = self.authorized_selection(project, lock, active)?;
@@ -580,21 +582,12 @@ impl WorkspaceRequest {
     ) -> io::Result<Selection> {
         // A previous write may already have renamed this declaration. Resolve its old identity
         // against the approved source and today's authored grants before writing another file.
-        let before = &self
-            .edit
-            .files
-            .get(&source_file(&self.target))
-            .ok_or_else(stale)?
-            .before;
         let (current, _) = project.select_bytes(
             &self.target,
             None,
             Some(active),
             lock.try_clone()?,
-            Some(StagedSource {
-                bytes: before.clone(),
-                tags: None,
-            }),
+            Some(SourcePreview::Approved(&self.edit)),
             None,
         )?;
         if action_revision(&current.plugin, "") != self.format_revision

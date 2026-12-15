@@ -386,7 +386,7 @@ fn consecutive_moves_share_projected_notes_and_config() -> io::Result<()> {
     let config = root.join(".ardent/config.yaml");
     fs::write(
         &config,
-        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {target: reference}\n    fields: {review.target: '@[a.md#A/One]'}\n",
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {target: reference, parent: reference}\n    fields: {review.target: '@[a.md#A/One]', review.parent: '@[a.md#A]'}\n",
     )?;
     let (outline, _) = project.agent_outline("a.md", first, &|| true)?;
     let node = outline
@@ -566,6 +566,93 @@ fn transfer_saves_and_rechecks_an_existing_receiver_before_rewriting_a_donor() -
                 .count(),
             1
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn inserting_before_removal_keeps_identical_sections_restrictions_separate() -> io::Result<()> {
+    let source = b"# Guide\n## Usage\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    let root = dir.path();
+    fs::write(root.join("b.md"), source)?;
+    let view = root.join(".ardent/views/a.md");
+    fs::create_dir_all(&view)?;
+    let tags = view.join("@tags.yaml");
+    fs::write(
+        &tags,
+        "schema: 1\nentries:\n- anchor: {path: 'a.md#Guide/Usage', fingerprint: '0000000000000000', status: confirmed}\n  fields: {disabled-actions: ['move-node']}\n",
+    )?;
+    sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
+    let (_, revision) = project.agent_outline("b.md", source, &|| true)?;
+    let mut revisions = BTreeMap::from([("b.md".into(), revision)]);
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"reason":"Move Usage","verb":"move-node","target":{"node_path":"b.md#Guide/Usage"},"arguments":["into","a.md#Guide"]}
+    ]}))?;
+    plan.review(&project, &mut revisions, &|| true)?.execute(
+        &project,
+        revisions,
+        &|| true,
+        &|_, _| {},
+    )?;
+    assert_eq!(
+        fs::read(root.join("a.md"))?,
+        b"# Guide\n## Usage\n## Usage\n"
+    );
+    assert_eq!(fs::read(root.join("b.md"))?, b"# Guide\n");
+    let saved = fs::read_to_string(tags)?;
+    assert!(
+        saved.contains("a.md#Guide/Usage.1") && saved.contains("move-node"),
+        "{saved}"
+    );
+    assert!(!root.join(".ardent/.pending-workspace-edit.yaml").exists());
+    Ok(())
+}
+
+#[test]
+fn recovery_resolves_matching_parent_grants_from_before_the_removal() -> io::Result<()> {
+    let source = b"# Guide\n## Usage\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    let root = dir.path();
+    fs::write(root.join("b.md"), source)?;
+    let view = root.join(".ardent/views/a.md");
+    fs::create_dir_all(&view)?;
+    let tags = view.join("@tags.yaml");
+    fs::write(
+        &tags,
+        "schema: 1\nentries:\n- anchor: {path: 'a.md#Guide', fingerprint: '0000000000000000', status: confirmed}\n  fields: {disabled-actions: ['move-node']}\n",
+    )?;
+    sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
+    let path = "a.md#Guide/Usage";
+    let selected = project.select(path, None, Some(&|| true))?;
+    let review = selected.prepare_workspace(
+        &project,
+        path,
+        "move-node",
+        &["into".into(), "b.md#Guide".into()],
+        &Default::default(),
+        &|| true,
+    )?;
+    let active = || fs::read(root.join("a.md")).is_ok_and(|bytes| bytes == source);
+    assert!(
+        selected
+            .commit_workspace(&project, &review.request, &mut Default::default(), &active)
+            .is_err()
+    );
+    let receipt = root.join(".ardent/.pending-workspace-edit.yaml");
+    assert!(receipt.exists());
+    assert_eq!(fs::read(root.join("a.md"))?, b"# Guide\n");
+    assert_eq!(fs::read(root.join("b.md"))?, source);
+    drop(project);
+    fs::remove_dir_all(root.join(".ardent/cache"))?;
+    for _ in 0..2 {
+        sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
+        assert!(!receipt.exists());
+        assert_eq!(
+            fs::read(root.join("b.md"))?,
+            b"# Guide\n## Usage\n## Usage\n"
+        );
+        assert!(fs::read_to_string(&tags)?.contains("a.md#Guide"));
     }
     Ok(())
 }

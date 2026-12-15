@@ -197,7 +197,8 @@ impl Transfer {
             writes.insert(path, text);
         }
         let config = PathBuf::from(config::FILE_NAME);
-        let updated = config_references::remap(text, &paths, None)?;
+        let remapped = config_references::remap(text, &paths, None)?;
+        let updated = config_references::resolve_text(&remapped, index, false)?;
         let after = positions(&all, &updated)?;
         let positions = before
             .keys()

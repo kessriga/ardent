@@ -70,6 +70,55 @@ pub(crate) struct Selection {
     definitions: TagDefinitions,
 }
 
+enum SourcePreview<'a> {
+    Local(StagedSource),
+    Workspace(&'a workspace::WorkspaceSnapshot),
+    Approved(&'a workspace::PreparedWorkspaceEdit),
+}
+
+impl SourcePreview<'_> {
+    fn resolve(
+        self,
+        project: &Project,
+        file: &str,
+        tags: &mut views::ActionTags,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<StagedSource> {
+        let mut bind = |other: &str, original: &[u8]| {
+            tags.bind_other(other, || {
+                project
+                    .agent_outline(other, original, active)
+                    .map(|(outline, _)| outline)
+            })
+        };
+        Ok(match self {
+            Self::Local(stage) => stage,
+            Self::Workspace(snapshot) => {
+                for (other, original) in snapshot.overlays() {
+                    bind(other, original)?;
+                }
+                StagedSource {
+                    bytes: snapshot.source(file)?.into_owned(),
+                    tags: snapshot.projected_tags.get(file).cloned(),
+                }
+            }
+            Self::Approved(edit) => {
+                for (other, change) in &edit.files {
+                    bind(other, &change.before)?;
+                }
+                let change = edit
+                    .files
+                    .get(file)
+                    .ok_or_else(|| io::Error::other("Missing approved source"))?;
+                StagedSource {
+                    bytes: change.before.clone(),
+                    tags: None,
+                }
+            }
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct StagedSource {
     pub(crate) bytes: Vec<u8>,
@@ -503,7 +552,14 @@ impl Project {
             try_project_lock(&dir)?
         };
         let positions = views::identity::suffix(&self.root.join(ARDENT_DIR), &source_file(path))?;
-        self.select_bytes(path, revision, Some(active), lock, preview, positions)
+        self.select_bytes(
+            path,
+            revision,
+            Some(active),
+            lock,
+            preview.map(SourcePreview::Local),
+            positions,
+        )
     }
 
     fn select_bytes(
@@ -512,7 +568,7 @@ impl Project {
         revision: Option<&str>,
         hosted: Option<&dyn Fn() -> bool>,
         lock: File,
-        preview: Option<StagedSource>,
+        preview: Option<SourcePreview<'_>>,
         positions: Option<String>,
     ) -> io::Result<(Selection, String)> {
         super::creation_store::require_settled(&self.root)?;
@@ -534,7 +590,19 @@ impl Project {
                 "Source changed. Review the action again on the current revision.",
             ));
         }
-        let (bytes, staged_tags) = preview.map_or((bytes, None), |stage| (stage.bytes, stage.tags));
+        let conflicts = self
+            .browse_conflicts
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let mut tags = views::ActionTags::load(&dir, &file, conflicts)?;
+        let StagedSource {
+            bytes,
+            tags: staged_tags,
+        } = match preview {
+            Some(preview) => preview.resolve(self, &file, &mut tags, hosted.unwrap_or(&|| true))?,
+            None => StagedSource { bytes, tags: None },
+        };
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
@@ -542,12 +610,6 @@ impl Project {
             .map_err(io::Error::other)?;
         #[cfg(test)]
         definitions.extend_format_metadata(self.workspace.declarations.clone());
-        let conflicts = self
-            .browse_conflicts
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone();
-        let mut tags = views::ActionTags::load(&dir, &file, conflicts)?;
         if let Some((base, view)) = staged_tags {
             if base != tags.disk_revision {
                 return Err(io::Error::other("The tag view changed during review."));

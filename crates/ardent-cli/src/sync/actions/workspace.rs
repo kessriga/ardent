@@ -263,6 +263,15 @@ impl WorkspaceSnapshot {
         &self.projected
     }
 
+    pub(super) fn include_grant_sources(&mut self, edit: &PreparedWorkspaceEdit) {
+        // Even a pending file can have lost its cached outline during recovery.
+        for (file, change) in &edit.files {
+            self.projected
+                .entry(file.clone())
+                .or_insert_with(|| change.before.clone());
+        }
+    }
+
     pub(crate) fn project(&mut self, file: &str, bytes: Vec<u8>) -> io::Result<()> {
         let revision = self
             .revisions
