@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:02'
-updated_date: '2026-12-15 10:41'
+updated_date: '2026-12-15 11:10'
 labels: []
 milestone: m-4
 dependencies:
@@ -98,6 +98,10 @@ move and receipt grants still apply.
 Follow openspec/changes/task-38-move-subtree/tasks.md. Start with destination arguments and receipt grants, then verify
 structural transfers and workspace recovery. Add the shared semantic contract, Rust repairs and both caller workflows.
 Run just check-fast during implementation and follow the project gate at finalization.
+
+Review fixes. Reproduce private-method and trait-import failures with compiler-backed tests. Bind access and import
+repairs to their owners. Project authored state and destination revisions across hosted steps, share dispatch and expose
+review notes. Verify the bundled plugins, both browser reproductions and the fast gate before updating PR 82.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -115,4 +119,17 @@ references in views and project settings.
 RUST_TEST_THREADS=2 just check-fast passed on the final implementation, including the 47 browser tests. Earlier runs
 with four threads hit intermittent terminal timeouts. No timeout or assertion was relaxed. Strict OpenSpec validation
 passed all 20 items. The maintainer’s full just check and the OpenSpec archive remain pending.
+
+Review fixes. Rust Move now checks a private method’s own visibility grant. Trait imports stay inside the moved block,
+and the host verifies that each import resolves to the owner of the method. The browser moved three test functions
+successfully. All three projects compiled before and after the move, including a case with two imports at the same
+offset.
+
+Hosted previews show public path warnings and visibility reasons. The agent uses the shared action dispatch and carries
+destination revisions, view entries, settings references and restrictions into later steps. Tests cover two consecutive
+transfers, a restricted destination and a property edit on a move result without a separate destination read.
+
+After the review fixes, RUST_TEST_THREADS=2 just check-fast passed with all six live Rust Move cases and 47 browser
+tests. The 196 guest tests, three packaging tests and all 20 strict OpenSpec checks passed. The full maintainer gate and
+archive remain pending.
 <!-- SECTION:NOTES:END -->
