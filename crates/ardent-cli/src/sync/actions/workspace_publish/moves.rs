@@ -1,6 +1,6 @@
 //! Publish reviewed, disjoint sibling renames after all text replacements.
 mod capture;
-pub(super) use capture::{Capture, storage};
+pub(super) use capture::{Capture, remove_empty_stage, storage};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;

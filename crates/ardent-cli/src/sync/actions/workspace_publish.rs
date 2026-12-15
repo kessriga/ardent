@@ -13,6 +13,7 @@ use ardent_core::{layout, structure};
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{PreparedWorkspaceEdit, WorkspaceRevisions, WorkspaceSnapshot};
+use crate::staging::Stage;
 #[cfg(test)]
 use crate::sync::Project;
 use crate::sync::source_insertion::{
@@ -45,6 +46,59 @@ struct Exchange {
 }
 
 impl Exchange {
+    // Capture the entry before checking it so a concurrent replacement cannot be deleted.
+    fn retire(root: &Path, path: &Path, expected: FileIdentity, bytes: &[u8]) -> io::Result<()> {
+        if !path.starts_with(Path::new(layout::ARDENT_DIR).join(layout::WORKSPACE_MOVES_DIR)) {
+            return Ok(());
+        }
+        let invalid = || io::Error::other("Missing exchange stage");
+        let parent = path.parent().ok_or_else(invalid)?;
+        let name = path.file_name().ok_or_else(invalid)?;
+        let dir = Directory::open(root, parent)?;
+        let id = dir.file_id()?;
+        let original = dir.open_entry(name)?;
+        let storage = moves::storage(root)?;
+        let base = storage.pinned_path()?;
+        let stage = Stage::new(&base)?;
+        let location = root
+            .join(layout::ARDENT_DIR)
+            .join(layout::WORKSPACE_MOVES_DIR)
+            .join(stage.path().strip_prefix(&base).map_err(io::Error::other)?)
+            .join(name);
+        let captured = Directory::open(stage.path(), Path::new(""))?;
+        dir.move_noreplace(name, &captured, name, &original)?;
+        let verified = captured.open_entry(name).and_then(|saved| {
+            Ok(FileIdentity::read(&saved)? == expected
+                && source::read(
+                    &saved,
+                    saved.metadata()?.len(),
+                    ardent_format::MAX_SOURCE_BYTES,
+                )? == bytes)
+        });
+        if !matches!(verified, Ok(true)) {
+            let location = if captured
+                .open_entry(name)
+                .and_then(|saved| captured.move_noreplace(name, &dir, name, &saved))
+                .is_ok()
+            {
+                root.join(path)
+            } else {
+                stage.keep();
+                location
+            };
+            return Err(io::Error::other(format!(
+                "Exchange backup changed. Inspect {}",
+                location.display()
+            )));
+        }
+        drop(original);
+        drop(captured);
+        drop(dir);
+        stage.close()?;
+        moves::remove_empty_stage(root, parent, id);
+        Ok(())
+    }
+
     fn candidate_path(&self) -> PathBuf {
         if self.staged_path.starts_with(layout::WORKSPACE_MOVES_DIR) {
             Path::new(layout::ARDENT_DIR).join(&self.staged_path)
@@ -319,6 +373,7 @@ pub(super) struct ApprovedPublication<'a> {
     applied: Applied<'a>,
     conflicts: BTreeMap<&'a str, io::Error>,
     moves: moves::State,
+    interrupted: Option<(usize, Exchange)>,
 }
 
 impl<'a> ApprovedPublication<'a> {
@@ -418,6 +473,10 @@ impl<'a> ApprovedPublication<'a> {
             applied,
             conflicts,
             moves,
+            interrupted: progress
+                .exchanging
+                .clone()
+                .map(|exchange| (progress.completed, exchange)),
         })
     }
 
@@ -433,6 +492,7 @@ impl<'a> ApprovedPublication<'a> {
             mut applied,
             conflicts,
             mut moves,
+            interrupted,
         } = self;
         reject_conflicts(edit, &applied, &conflicts)?;
         let mut inputs = PublicationInputs::from_applied(edit, &applied.files);
@@ -449,6 +509,28 @@ impl<'a> ApprovedPublication<'a> {
                     .map_err(|error| failure(edit, &applied, None, error))?;
             }
             sync_applied(root, edit, &applied, active)?;
+        }
+        if let Some((index, exchange)) = interrupted
+            && let Some((path, change)) = edit.files.iter().nth(index)
+        {
+            let published = applied.files.contains(path.as_str());
+            let candidate = exchange.candidate_path();
+            let (backup, identity, bytes) = if published {
+                (
+                    Replacement::displaced_path(&candidate),
+                    exchange.original,
+                    &change.before,
+                )
+            } else {
+                (candidate, exchange.candidate, &change.after)
+            };
+            // Only retire the evidence after its completion checkpoint is durable.
+            checkpoint(&Progress {
+                exchanged_move_sources: moves.exchanges.clone(),
+                ..Progress::completed(index + usize::from(published))
+            })
+            .and_then(|()| Exchange::retire(root, &backup, identity, bytes))
+            .map_err(|error| failure(edit, &applied, None, error))?;
         }
         if applied.files.len() == edit.files.len() {
             inputs.recheck_scope = true;
@@ -1002,6 +1084,36 @@ mod tests {
     }
 
     #[test]
+    fn recovery_preserves_a_backup_changed_during_the_final_checkpoint() -> io::Result<()> {
+        let (dir, edit) = fixture()?;
+        let root = dir.path();
+        let mut last = Progress::default();
+        publish(
+            root,
+            &edit,
+            &|| true,
+            |progress| {
+                if progress.completed == edit.files.len() {
+                    return Err(io::Error::other("lost final checkpoint"));
+                }
+                last = progress.clone();
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .expect_err("missing checkpoint");
+        let exchange = last.exchanging.as_ref().expect("pending exchange");
+        let backup = root.join(Replacement::displaced_path(&exchange.candidate_path()));
+        let interrupted = ApprovedPublication::inspect(root, &edit, &last, &|| true)?;
+        let error = interrupted
+            .finish(&|| true, |_| fs::write(&backup, b"external"), |_| Ok(()))
+            .expect_err("changed backup");
+        assert!(error.to_string().contains("backup changed"), "{error}");
+        assert_eq!(fs::read(backup)?, b"external");
+        Ok(())
+    }
+
+    #[test]
     fn recovery_verifies_both_sides_of_an_interrupted_final_exchange() -> io::Result<()> {
         for displaced_write in [None, Some(b"external".as_slice()), Some(b"old".as_slice())] {
             let (dir, edit) = fixture()?;
@@ -1052,6 +1164,15 @@ mod tests {
                 assert_eq!(fs::read(&backup)?, bytes);
             } else {
                 result?;
+                assert!(!backup.exists());
+                assert_eq!(
+                    fs::read_dir(
+                        root.join(layout::ARDENT_DIR)
+                            .join(layout::WORKSPACE_MOVES_DIR)
+                    )?
+                    .count(),
+                    0
+                );
             }
             assert_eq!(fs::read(root.join("c.rs"))?, b"new");
         }

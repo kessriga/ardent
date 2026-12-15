@@ -28,6 +28,50 @@ pub(in crate::sync::actions::workspace_publish) fn storage(root: &Path) -> io::R
     Directory::open(root, &storage_path())
 }
 
+pub(in crate::sync::actions::workspace_publish) fn remove_empty_stage(
+    root: &Path,
+    directory: &Path,
+    identity: FileIdentity,
+) {
+    let (Some(parent), Some(name)) = (directory.parent(), directory.file_name()) else {
+        return;
+    };
+    let Ok(container) = Directory::open(root, parent) else {
+        return;
+    };
+    let Ok(path) = container.pinned_path() else {
+        return;
+    };
+    if container
+        .open_entry(name)
+        .and_then(|f| FileIdentity::read(&f))
+        .ok()
+        != Some(identity)
+    {
+        return;
+    }
+    // Never follow a substituted ancestor or recursively remove an unexpected entry.
+    let _removed = fs::remove_dir(path.join(name));
+    #[cfg(windows)]
+    if _removed.is_ok() {
+        let outer_id = container.file_id();
+        drop(container);
+        if let (Ok(id), Some(name), Ok(base)) = (
+            outer_id,
+            parent.file_name(),
+            Directory::open(root, &storage_path()),
+        ) && base
+            .open_entry(name)
+            .and_then(|f| FileIdentity::read(&f))
+            .ok()
+            == Some(id)
+            && let Ok(base) = base.pinned_path()
+        {
+            let _ = fs::remove_dir(base.join(name));
+        }
+    }
+}
+
 impl Capture {
     pub(super) fn new(root: &Path, endpoints: &Endpoints<'_>) -> io::Result<Self> {
         let identity = endpoints.pending()?;
@@ -77,44 +121,7 @@ impl Capture {
     }
 
     pub(super) fn cleanup(&self, root: &Path) {
-        let (Some(parent), Some(name)) = (self.directory.parent(), self.directory.file_name())
-        else {
-            return;
-        };
-        let Ok(container) = Directory::open(root, parent) else {
-            return;
-        };
-        let Ok(path) = container.pinned_path() else {
-            return;
-        };
-        if container
-            .open_entry(name)
-            .and_then(|f| FileIdentity::read(&f))
-            .ok()
-            != Some(self.directory_identity)
-        {
-            return;
-        }
-        // Never follow a substituted ancestor or recursively remove an unexpected entry.
-        let _removed = fs::remove_dir(path.join(name));
-        #[cfg(windows)]
-        if _removed.is_ok() {
-            let outer_id = container.file_id();
-            drop(container);
-            if let (Ok(id), Some(name), Ok(base)) = (
-                outer_id,
-                parent.file_name(),
-                Directory::open(root, &storage_path()),
-            ) && base
-                .open_entry(name)
-                .and_then(|f| FileIdentity::read(&f))
-                .ok()
-                == Some(id)
-                && let Ok(base) = base.pinned_path()
-            {
-                let _ = fs::remove_dir(base.join(name));
-            }
-        }
+        remove_empty_stage(root, &self.directory, self.directory_identity);
     }
 
     pub(super) fn publish(
