@@ -14,6 +14,7 @@ use ardent_format::{
 };
 use serde_json::json;
 use std::{collections::BTreeMap, io, ops::Range};
+mod imports;
 mod repairs;
 
 pub(in crate::sync::actions) struct Semantic {
@@ -121,10 +122,13 @@ impl Semantic {
                 text: String::from_utf8(bytes.into_owned()).map_err(io::Error::other)?,
             });
         }
+        let [_, insertion] = scope.replacements.as_slice() else {
+            return Err(error("Expected one removal and one insertion"));
+        };
         let movement = Request {
             selected: span(&source_file(&node.path), node.range.clone()),
             destination: span(&source_file(&parent.path), parent.range.clone()),
-            insertion: scope.replacements[1].range.start as u32,
+            insertion: insertion.range.start as u32,
         };
         let queries = self
             .plugin
@@ -198,8 +202,16 @@ impl Semantic {
                         .map_err(io::Error::other)?;
                     let map =
                         repairs::apply(snapshot, &movement, &facts, plan, &mut scope, select)?;
-                    let projected = repairs::project(snapshot, &scope)?;
+                    let projected = repairs::project(snapshot, &scope, &node.path)?;
                     self.overlay(docs, &projected, active)?;
+                    for (site, owner) in &map.imports {
+                        let query = Query {
+                            kind: QueryKind::Definition,
+                            site: site.clone(),
+                        };
+                        let actual = self.ask(docs, &projected, &query, active)?;
+                        imports::verify_target(owner, &actual)?;
+                    }
                     for fact in &facts {
                         let question = Query {
                             kind: fact.question.kind,

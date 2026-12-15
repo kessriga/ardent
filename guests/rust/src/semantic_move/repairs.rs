@@ -308,14 +308,21 @@ impl Project {
                             ));
                         }
                         let import = path(&owner, trait_name);
-                        if owner != destination && !imports.contains(&import) {
-                            imports.push(import.clone());
+                        let body = ancestors(token)
+                            .find(|n| {
+                                n.kind() == "block" && n.start_byte() >= selected.start as usize
+                            })
+                            .ok_or("Cannot limit the dependency import to a moved block")?;
+                        let at = (body.start_byte() + 1) as u32;
+                        let key = (at, import.clone());
+                        if owner != destination && !imports.contains(&key) {
+                            imports.push(key);
                             plan.changes.push(Repair {
                                 kind: RepairKind::DependencyImport,
                                 site: Span {
                                     file: selected.file.clone(),
-                                    start: selected.start,
-                                    end: selected.start,
+                                    start: at,
+                                    end: at,
                                 },
                                 text: format!("use {import} as _;\n"),
                                 reason: format!(
@@ -327,10 +334,13 @@ impl Project {
                         }
                         continue;
                     }
-                    if ancestors(decl).any(|p| p.kind() == "impl_item") {
+                    let implementation = ancestors(decl).find(|p| p.kind() == "impl_item");
+                    // Trait implementations inherit access from the trait. Inherent members have their own grants.
+                    if implementation.is_some_and(|p| p.child_by_field_name("trait").is_some()) {
                         continue;
                     }
-                    if decl.kind() != "field_declaration"
+                    if implementation.is_none()
+                        && decl.kind() != "field_declaration"
                         && (owner != destination || qualified(token) != token)
                     {
                         self.path_edit(site, &owner, file.text(name(decl)?), &mut plan)?;

@@ -252,11 +252,17 @@ fn live_rust_move_keeps_the_trait_method_and_its_implementation_bound() -> io::R
 #[test]
 #[ignore = "runs in an isolated child process"]
 fn move_trait_user() -> io::Result<()> {
-    let source=b"mod engine { pub struct Model; pub trait Draw { fn draw(&self); } impl Draw for Model { fn draw(&self) {} } fn help() {} pub fn render(x: Model){self::help(); x.draw();} }\nmod control;\n";
+    let source=b"mod engine { pub struct Model; pub trait Draw { fn draw(&self); } impl Draw for Model { fn draw(&self) {} } impl Draw for crate::control::B { fn draw(&self) {} } fn help() {} pub fn render(x: Model){self::help(); x.draw();} }\nmod control;\n";
     let (dir, project) = crate_project(source)?;
+    let unrelated = "pub struct B; trait Other { fn draw(&self); } impl Other for B { fn draw(&self) {} } fn unrelated(b: B) { b.draw(); }\n";
+    fs::write(dir.path().join("control.rs"), unrelated)?;
     let target = "a.rs#mod engine/fn render";
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
-    let ActionPreview::Complete { replacements, .. } = project.review_workspace_action(
+    let ActionPreview::Complete {
+        replacements,
+        digest,
+        ..
+    } = project.review_workspace_action(
         target,
         &revision,
         "rust.move",
@@ -279,5 +285,95 @@ fn move_trait_user() -> io::Result<()> {
         assert!(text.contains(expected), "{text}");
     }
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    let mut project = project;
+    let request = PreviewRequest {
+        verb: ActionId::Workspace("rust.move".into()),
+        arguments: vec!["control.rs".into()],
+        initialization: vec![],
+        scope: None,
+    };
+    project.execute_preview(target, &revision, &request, &digest)?;
+    let after = fs::read_to_string(dir.path().join("control.rs"))?;
+    assert!(
+        after.starts_with(unrelated) && after.contains("{use crate::engine::Draw as _;"),
+        "{after}"
+    );
+    check_crate(dir.path())
+}
+
+fn check_crate(root: &Path) -> io::Result<()> {
+    let output = Command::new("rustc")
+        .current_dir(root)
+        .args([
+            "--edition=2024",
+            "--crate-type=lib",
+            "--emit=metadata",
+            "a.rs",
+        ])
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
+}
+
+#[test]
+fn live_rust_move_requires_inherent_method_access() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_private_method_user")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_private_method_user() -> io::Result<()> {
+    let source=b"mod engine { pub fn moved(x: Model){ x.hidden(); } pub struct Model; impl Model { fn hidden(&self) {} } }\nmod control;\n";
+    let (dir, mut project) = crate_project(source)?;
+    let target = "a.rs#mod engine/fn moved";
+    let (outline, _) = project.agent_outline("a.rs", source, &|| true)?;
+    let method = outline
+        .nodes
+        .iter()
+        .find(|n| n.path.ends_with("/fn hidden"))
+        .expect("private method");
+    let tags = dir.path().join(".ardent/views/a.rs");
+    fs::create_dir_all(&tags)?;
+    fs::write(
+        tags.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: ['set-property rust.vis-item.visibility']}}\n",
+            method.path, method.fingerprint
+        ),
+    )?;
+    let request = PreviewRequest {
+        verb: ActionId::Workspace("rust.move".into()),
+        arguments: vec!["control.rs".into()],
+        initialization: vec![],
+        scope: None,
+    };
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let error = project
+        .preview(target, &revision, &request, &|| true)
+        .expect_err("method grant denied");
+    assert!(error.to_string().contains("hidden"), "{error}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    fs::remove_file(tags.join("@tags.yaml"))?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let ActionPreview::Complete {
+        digest,
+        replacements,
+        ..
+    } = project.preview(target, &revision, &request, &|| true)?
+    else {
+        return Err(io::Error::other("missing preview"));
+    };
+    assert!(
+        replacements
+            .iter()
+            .flat_map(|r| &r.notes)
+            .any(|s| s.contains("hidden") && s.contains("pub(crate)"))
+    );
+    project.execute_preview(target, &revision, &request, &digest)?;
+    assert!(fs::read_to_string(dir.path().join("a.rs"))?.contains("pub(crate) fn hidden"));
+    check_crate(dir.path())
 }

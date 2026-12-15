@@ -80,6 +80,15 @@ fn repair_relative_paths_and_trait_imports_together() -> Result<(), String> {
         })
         .collect::<Vec<_>>();
     let plan = p.repairs(&answers)?;
+    let import = plan
+        .changes
+        .iter()
+        .find(|c| c.text.starts_with("use "))
+        .expect("local trait import");
+    assert_eq!(
+        import.site.start as usize,
+        src.find("{self::help").expect("body") + 1
+    );
     for expected in [
         "crate::engine::Model",
         "crate::engine::help",

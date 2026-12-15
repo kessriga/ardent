@@ -1,11 +1,13 @@
+use super::imports::Import;
 use super::{
     Fact, Request, Selection, SourceReplacement, Span, WorkspaceScope, WorkspaceSnapshot, error,
     io, range, same, span,
 };
 use crate::sync::actions::workspace::ProviderEdit;
 use ardent_format::semantic_move::{Plan, QueryKind, Repair, RepairKind};
+use std::collections::BTreeMap;
 
-fn contains(outer: &Span, inner: &Span) -> bool {
+pub(super) fn contains(outer: &Span, inner: &Span) -> bool {
     outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
 }
 
@@ -74,10 +76,11 @@ pub(super) fn apply(
     select: impl Fn(&str) -> io::Result<Selection>,
 ) -> io::Result<Translation> {
     let mut edits = Vec::new();
-    let mut imports = String::new();
-    let (removal, insertion) = scope.replacements.split_at_mut(1);
-    let old = &removal[0].old;
-    let insertion = &mut insertion[0];
+    let mut imports = Vec::new();
+    let [removal, insertion] = scope.replacements.as_mut_slice() else {
+        return Err(error("Expected one removal and one insertion"));
+    };
+    let old = &removal.old;
     let prefix = insertion
         .new
         .find(old)
@@ -128,28 +131,7 @@ pub(super) fn apply(
                 scope.notes.push(change.reason.clone());
             }
             RepairKind::DependencyImport => {
-                let directive = change
-                    .text
-                    .strip_suffix('\n')
-                    .ok_or_else(|| error("Expected one dependency import"))?;
-                let body = directive.strip_suffix(';').unwrap_or(directive);
-                if !facts.iter().any(|f| {
-                    f.question.kind != QueryKind::References
-                        && same(&f.question.site, &change.evidence)
-                        && f.locations.len() == 1
-                        && !contains(&request.selected, &f.locations[0])
-                }) || site.start != request.selected.start
-                    || site.file != request.selected.file
-                    || site.end != site.start
-                    || body.split_whitespace().count() < 2
-                    || !body
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '#' | ':' | '.' | ' '))
-                {
-                    return Err(error("Invalid dependency import"));
-                }
-                imports.push_str(&change.text);
-                continue;
+                imports.push(Import::check(&change, &request.selected, facts, &select)?);
             }
         }
         edits.push(SourceReplacement {
@@ -174,11 +156,11 @@ pub(super) fn apply(
     }
     insertion
         .new
-        .replace_range(prefix..prefix + old.len(), &format!("{imports}{payload}"));
+        .replace_range(prefix..prefix + old.len(), &payload);
     let selected = request.selected.clone();
     let at = request.insertion as usize;
-    let mut result = at + prefix + imports.len();
-    let mut outside = vec![removal[0].clone(), insertion.clone()];
+    let mut result = at + prefix;
+    let mut outside = vec![removal.clone(), insertion.clone()];
     for edit in &edits {
         if !contains(&selected, &span(&edit.file, edit.range.clone())) {
             outside.push(edit.clone())
@@ -193,26 +175,41 @@ pub(super) fn apply(
         }
     }
     scope.replacements = outside.clone();
-    Ok(Translation {
+    let mut map = Translation {
         selected,
         destination: request.destination.file.clone(),
         result,
         edits,
         outside,
-    })
+        imports: Vec::new(),
+    };
+    // Equal-offset insertions retain provider order. Translation points just past all of them.
+    let mut lengths = BTreeMap::new();
+    for import in imports.into_iter().rev() {
+        let end = map.translate(&import.site)?.end as usize;
+        let length = lengths.entry(import.site.start).or_insert(0);
+        *length += import.length;
+        let start = end
+            .checked_sub(*length)
+            .ok_or_else(|| error("Invalid import offset"))?;
+        let site = span(
+            &map.destination,
+            start + import.name.start..start + import.name.end,
+        );
+        map.imports.push((site, map.translate(&import.owner)?));
+    }
+    Ok(map)
 }
 
 pub(super) fn project(
     snapshot: &WorkspaceSnapshot,
     scope: &WorkspaceScope,
+    result_path: &str,
 ) -> io::Result<WorkspaceSnapshot> {
     let mut projected = snapshot.clone();
     let checked = snapshot.validate(
         ProviderEdit {
-            result_path: scope.replacements[0]
-                .file
-                .replace('\\', "\\\\")
-                .replace('#', "\\#"),
+            result_path: result_path.into(),
             replacements: scope.replacements.clone(),
             moves: vec![],
         },
@@ -231,6 +228,7 @@ pub(super) struct Translation {
     result: usize,
     edits: Vec<SourceReplacement>,
     outside: Vec<SourceReplacement>,
+    pub(super) imports: Vec<(Span, Span)>,
 }
 
 impl Translation {
