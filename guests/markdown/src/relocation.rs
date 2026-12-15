@@ -61,29 +61,39 @@ impl Guest for Component {
         } else {
             eol
         };
-        let candidate = [
-            &source[..offset],
-            prefix.as_bytes(),
-            &payload,
-            suffix.as_bytes(),
-            &source[offset..],
-        ]
-        .concat();
-        let start = offset + prefix.len();
-        let after = scan(&candidate)?;
-        let Some(index) = after.iter().position(|node| {
-            node.span.start as usize == start && node.kind == "heading" && node.parent == parent
-        }) else {
-            return Ok(None);
-        };
-        if after[index].span.end as usize > start + payload.len() + suffix.len() {
-            return Ok(None);
+        let mut prefix = prefix.to_owned();
+        loop {
+            let candidate = [
+                &source[..offset],
+                prefix.as_bytes(),
+                &payload,
+                suffix.as_bytes(),
+                &source[offset..],
+            ]
+            .concat();
+            let start = offset + prefix.len();
+            let end = start + payload.len() + suffix.len();
+            if scan(&candidate)?.iter().any(|node| {
+                node.span.start as usize == start
+                    && node.kind == "heading"
+                    && node.parent == parent
+                    && node.span.end as usize <= end
+            }) {
+                return Ok(Some(Boundary {
+                    offset: offset as u32,
+                    prefix,
+                    suffix: suffix.into(),
+                }));
+            }
+            // A setext heading otherwise absorbs the preceding paragraph.
+            if offset == 0
+                || candidate[..start].ends_with(b"\n\n")
+                || candidate[..start].ends_with(b"\n\r\n")
+            {
+                return Ok(None);
+            }
+            prefix.push_str(eol);
         }
-        Ok(Some(Boundary {
-            offset: offset as u32,
-            prefix: prefix.into(),
-            suffix: suffix.into(),
-        }))
     }
 }
 
@@ -113,6 +123,18 @@ mod tests {
         );
         Ok(())
     }
+    #[test]
+    fn separates_setext_headings_from_a_preceding_paragraph() -> Result<(), String> {
+        for (ending, expected) in [("", "\n\n"), ("\n", "\n"), ("\n\n", ""), ("\r\n", "\r\n")] {
+            let source = format!("# Manual\nDescription{ending}");
+            let boundary =
+                Component::insert(source.into_bytes(), Some(0), b"Usage\n-----\n".to_vec())?
+                    .ok_or("missing setext boundary")?;
+            assert_eq!(boundary.prefix, expected);
+        }
+        Ok(())
+    }
+
     #[test]
     fn preserves_front_matter_and_line_endings() -> Result<(), String> {
         let source = b"---\r\ntitle: Guide\r\n---\r\n# Manual";
