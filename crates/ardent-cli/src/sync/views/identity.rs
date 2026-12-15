@@ -54,7 +54,7 @@ pub(super) fn positions(
     Ok(position_hashes(views, &references, definitions))
 }
 
-fn position_hashes(
+pub(super) fn position_hashes(
     views: &Files,
     references: &[String],
     definitions: &TagDefinitions,

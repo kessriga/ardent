@@ -1,7 +1,13 @@
 //! Exact authored changes stored with the private workspace approval.
-use super::{files, parse_view, read_regular, tags};
+use super::{files, identity, parse_view, read_regular, tags};
 use crate::sync::{actions, config_references, source_insertion::Target};
-use ardent_core::{config, layout::ARDENT_DIR, structure, tags::TagDefinitions, view::ViewFile};
+use ardent_core::{
+    config,
+    layout::ARDENT_DIR,
+    structure,
+    tags::TagDefinitions,
+    view::{AnchorIndex, ViewFile},
+};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +21,10 @@ pub(in crate::sync) struct Transfer {
     pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub completed: BTreeSet<PathBuf>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    donors: BTreeMap<PathBuf, PathBuf>,
+    #[serde(skip)]
+    positions: BTreeMap<String, (Option<String>, Option<String>)>,
     original: BTreeMap<PathBuf, String>,
     writes: BTreeMap<PathBuf, Option<String>>,
 }
@@ -78,60 +88,94 @@ fn conflict(path: &Path) -> io::Error {
     ))
 }
 
+fn remap_views(
+    all: &mut files::Files,
+    paths: &BTreeMap<String, String>,
+    definitions: &TagDefinitions,
+    index: &AnchorIndex<'_>,
+    donors: &mut BTreeMap<PathBuf, PathBuf>,
+) -> io::Result<BTreeSet<PathBuf>> {
+    let fixed = definitions.fixed_string_fields();
+    let mut changed = BTreeSet::new();
+    let mut arriving = Vec::new();
+    for (path, stored) in all.iter_mut() {
+        if !stored
+            .view
+            .remap_after_deletion(paths, None, tags::is_tag_file(path).then_some(&fixed))
+        {
+            continue;
+        }
+        changed.insert(path.clone());
+        let name = path.file_name().ok_or_else(|| conflict(path))?;
+        let mut retained = Vec::new();
+        for entry in std::mem::take(&mut stored.view.entries) {
+            let target = &entry.anchor.link.path;
+            let owner = actions::source_file(target);
+            let destination = Path::new("views").join(owner).join(name);
+            if destination != *path
+                && paths.values().any(|new| {
+                    target == new
+                        || target
+                            .strip_prefix(new)
+                            .is_some_and(|tail| tail.starts_with('/'))
+                })
+            {
+                donors.insert(destination.clone(), path.clone());
+                arriving.push((destination, entry));
+            } else {
+                retained.push(entry)
+            }
+        }
+        stored.view.entries = retained;
+    }
+    for (path, entry) in arriving {
+        changed.insert(path.clone());
+        let view = &mut all.entry(path.clone()).or_default().view;
+        if view.entries.iter().any(|e| {
+            e.id.is_some() && e.id == entry.id
+                || tags::is_tag_file(&path) && e.anchor.link.path == entry.anchor.link.path
+        }) {
+            return Err(conflict(&path));
+        }
+        view.insert_by_id(entry);
+    }
+    // Sync refreshes surviving parents and references even when their paths have not changed.
+    for (path, stored) in all.iter_mut() {
+        let project = tags::is_tag_file(path).then_some(&fixed);
+        for entry in &mut stored.view.entries {
+            let previous = entry.clone();
+            index.resolve_exact(&mut entry.anchor.link);
+            index.resolve_exact_refs(entry, project);
+            if *entry != previous {
+                changed.insert(path.clone());
+            }
+        }
+    }
+    Ok(changed)
+}
+
 impl Transfer {
     pub fn prepare(
         root: &Path,
         paths: BTreeMap<String, String>,
         definitions: &TagDefinitions,
         projection: &Projection,
+        index: &AnchorIndex<'_>,
     ) -> io::Result<Self> {
         let dir = root.join(ARDENT_DIR);
         let (mut all, bytes) = projection.load(&dir)?;
         let mut original = revisions(&all);
-        let fixed = definitions.fixed_string_fields();
-        let mut changed = BTreeSet::new();
-        let mut arriving = Vec::new();
-        for (path, stored) in &mut all {
-            if !stored.view.remap_after_deletion(
-                &paths,
-                None,
-                tags::is_tag_file(path).then_some(&fixed),
-            ) {
-                continue;
-            }
-            changed.insert(path.clone());
-            let name = path.file_name().ok_or_else(|| conflict(path))?;
-            let mut retained = Vec::new();
-            for entry in std::mem::take(&mut stored.view.entries) {
-                let target = &entry.anchor.link.path;
-                let owner = actions::source_file(target);
-                let destination = Path::new("views").join(owner).join(name);
-                if destination != *path
-                    && paths.values().any(|new| {
-                        target == new
-                            || target
-                                .strip_prefix(new)
-                                .is_some_and(|tail| tail.starts_with('/'))
-                    })
-                {
-                    arriving.push((destination, entry));
-                } else {
-                    retained.push(entry)
-                }
-            }
-            stored.view.entries = retained;
-        }
-        for (path, entry) in arriving {
-            changed.insert(path.clone());
-            let view = &mut all.entry(path.clone()).or_default().view;
-            if view.entries.iter().any(|e| {
-                e.id.is_some() && e.id == entry.id
-                    || tags::is_tag_file(&path) && e.anchor.link.path == entry.anchor.link.path
-            }) {
-                return Err(conflict(&path));
-            }
-            view.insert_by_id(entry);
-        }
+        let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+        let positions = |files: &files::Files, text: &str| -> io::Result<_> {
+            Ok(identity::position_hashes(
+                files,
+                &config_references::yaml::occurrences(text)?,
+                definitions,
+            ))
+        };
+        let before = positions(&all, text)?;
+        let mut donors = BTreeMap::new();
+        let changed = remap_views(&mut all, &paths, definitions, index, &mut donors)?;
         if files::pending_endpoints(&dir)?
             .iter()
             .any(|p| changed.contains(p))
@@ -153,8 +197,19 @@ impl Transfer {
             writes.insert(path, text);
         }
         let config = PathBuf::from(config::FILE_NAME);
-        let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
         let updated = config_references::remap(text, &paths, None)?;
+        let after = positions(&all, &updated)?;
+        let positions = before
+            .keys()
+            .chain(after.keys())
+            .filter(|file| before.get(*file) != after.get(*file))
+            .map(|file| {
+                (
+                    file.clone(),
+                    (before.get(file).cloned(), after.get(file).cloned()),
+                )
+            })
+            .collect();
         original.insert(config.clone(), structure::content_hash(&bytes));
         if text != updated {
             writes.insert(config, Some(updated));
@@ -163,9 +218,29 @@ impl Transfer {
             notes: vec![],
             completed: BTreeSet::new(),
             paths,
+            donors,
+            positions,
             original,
             writes,
         })
+    }
+
+    pub fn advance_positions(&self, revisions: &mut BTreeMap<String, String>) {
+        for (file, (before, after)) in &self.positions {
+            let Some(revision) = revisions.get_mut(file).filter(|r| r.contains(':')) else {
+                continue;
+            };
+            let base = match before {
+                Some(hash) => {
+                    let Some(base) = revision.strip_suffix(&format!(":{hash}")) else {
+                        continue;
+                    };
+                    base.to_owned()
+                }
+                None => revision.clone(),
+            };
+            *revision = identity::with_suffix(base, after.clone());
+        }
     }
 
     fn current(dir: &Path, projection: &Projection) -> io::Result<BTreeMap<PathBuf, String>> {
@@ -202,9 +277,10 @@ impl Transfer {
                 digest: self.original.get(path).cloned(),
                 ..Default::default()
             }
-            .preflight_save(
+            .preflight_from(
                 &dir,
                 path,
+                self.donors.get(path).unwrap_or(path),
                 original.as_deref(),
                 text.as_deref().unwrap_or_default().as_bytes(),
             )?;
@@ -225,6 +301,23 @@ impl Transfer {
                 Ok((self.original.get(&path).cloned(), view))
             })
             .transpose()
+    }
+
+    fn verify_receivers(&self, dir: &Path, source: &Path) -> io::Result<()> {
+        for (receiver, donor) in &self.donors {
+            if donor != source {
+                continue;
+            }
+            let expected = self
+                .writes
+                .get(receiver)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| conflict(receiver))?;
+            if read_regular(dir, receiver)? != expected.as_bytes() {
+                return Err(conflict(receiver));
+            }
+        }
+        Ok(())
     }
 
     pub fn publish(
@@ -265,7 +358,7 @@ impl Transfer {
             pending.push((path, text));
         }
         // Write receiving views before removing the last copy of any entry.
-        pending.sort_by_key(|(path, text)| (text.is_none(), self.original.contains_key(*path)));
+        pending.sort_by_key(|(path, _)| !self.donors.contains_key(*path));
         for (path, text) in pending {
             if !active() {
                 return Err(io::Error::new(
@@ -292,7 +385,14 @@ impl Transfer {
                     digest: self.original.get(path).cloned(),
                     ..Default::default()
                 }
-                .save(&dir, path, view)?;
+                .publish(
+                    &dir,
+                    path,
+                    view,
+                    self.donors.get(path).unwrap_or(path),
+                    text.as_deref().unwrap_or_default(),
+                    || self.verify_receivers(&dir, path),
+                )?;
             }
             checkpoint(path)?;
         }

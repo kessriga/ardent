@@ -203,6 +203,17 @@ impl Stored {
         original: Option<&[u8]>,
         candidate: &[u8],
     ) -> io::Result<()> {
+        self.preflight_from(root, path, path, original, candidate)
+    }
+
+    pub(super) fn preflight_from(
+        &self,
+        root: &Path,
+        path: &Path,
+        source: &Path,
+        original: Option<&[u8]>,
+        candidate: &[u8],
+    ) -> io::Result<()> {
         if let Some(bytes) = original {
             let target = Target::open(root, path, bytes)?;
             target.stage(candidate)?;
@@ -215,7 +226,7 @@ impl Stored {
         let directory = layout::create_dir(root, parent)?;
         let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
         let probe = tempfile::NamedTempFile::new_in(directory)?.into_temp_path();
-        let file = Self::stage_new_file(stage.path(), root, path, path)?;
+        let file = Self::stage_new_file(stage.path(), root, path, source)?;
         file.persist(&probe).map_err(|e| e.error)?;
         probe.close()?;
         self.check_revision(root, path)
@@ -251,7 +262,7 @@ impl Stored {
         Ok(file)
     }
 
-    fn publish(
+    pub(super) fn publish(
         &mut self,
         root: &Path,
         path: &Path,

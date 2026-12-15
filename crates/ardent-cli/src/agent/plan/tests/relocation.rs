@@ -155,6 +155,11 @@ fn interrupted_transfer_preserves_identical_sections_and_their_saved_references(
         selected.fingerprint
     );
     fs::write(local.join("note.yaml"), &entry)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(local.join("note.yaml"), fs::Permissions::from_mode(0o600))?;
+    }
     let (_, revision) = project.agent_outline("a.md", source, &|| true)?;
     let mut revisions = BTreeMap::from([("a.md".into(), revision)]);
     let plan: Plan = serde_json::from_value(
@@ -185,6 +190,17 @@ fn interrupted_transfer_preserves_identical_sections_and_their_saved_references(
         assert_eq!(fs::read(root.join("a.md"))?, b"# Guide\n## Same\nbody\n");
         assert_eq!(fs::read(root.join("b.md"))?, b"# Manual\n## Same\nbody\n");
         assert!(!local.join("note.yaml").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(root.join(".ardent/views/b.md/note.yaml"))?
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
         let saved = fs::read_to_string(root.join(".ardent/views/b.md/note.yaml"))?;
         assert!(saved.contains("b.md#Manual/Same"), "{saved}");
         assert!(saved.contains("@[a.md#Guide/Same]"), "{saved}");
@@ -361,7 +377,7 @@ fn approval_cannot_be_redirected_or_used_after_destination_policy_changes() -> i
 #[test]
 fn consecutive_moves_share_projected_notes_and_config() -> io::Result<()> {
     let first = b"# A\n## One\n";
-    let second = b"# C\n## Two\n";
+    let second = b"# C\n## Two\n## Two\n";
     let (dir, project) = format_project("markdown", "a.md", first)?;
     let root = dir.path();
     fs::write(root.join("b.md"), "# B\n")?;
@@ -384,7 +400,7 @@ fn consecutive_moves_share_projected_notes_and_config() -> io::Result<()> {
     fs::write(
         &old,
         format!(
-            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{note: 'See @[c.md#C/Two]'}}\n",
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{note: 'See @[c.md#C/Two.1]'}}\n- anchor: {{path: 'a.md#A', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{note: 'Parent'}}\n",
             node.path, node.fingerprint
         ),
     )?;
@@ -401,12 +417,16 @@ fn consecutive_moves_share_projected_notes_and_config() -> io::Result<()> {
     ]);
     let plan: Plan = serde_json::from_value(json!({"steps":[
         {"reason":"Move One","verb":"move-node","target":{"node_path":"a.md#A/One"},"arguments":["into","b.md#B"]},
-        {"reason":"Move Two","verb":"move-node","target":{"node_path":"c.md#C/Two"},"arguments":["into","d.md#D"]}
+        {"reason":"Move Two","verb":"move-node","target":{"node_path":"c.md#C/Two.1"},"arguments":["into","d.md#D"]}
     ]}))?;
     let review = plan.review(&project, &mut revisions, &|| true)?;
     assert!(old.exists());
     review.execute(&project, revisions, &|| true, &|_, _| {})?;
-    assert!(!old.exists());
+    let retained = fs::read_to_string(&old)?;
+    assert!(
+        retained.contains("Parent") && !retained.contains("See"),
+        "{retained}"
+    );
     let saved = fs::read_to_string(root.join(".ardent/views/b.md/note.yaml"))?;
     assert!(
         saved.contains("b.md#B/One") && saved.contains("@[d.md#D/Two]"),
@@ -465,5 +485,87 @@ fn later_move_checks_the_relocated_parents_restrictions_before_approval() -> io:
     );
     assert_eq!(fs::read(root.join("a.md"))?, source);
     assert_eq!(fs::read(root.join("b.md"))?, b"# B\n");
+    Ok(())
+}
+
+#[test]
+fn transfer_saves_and_rechecks_an_existing_receiver_before_rewriting_a_donor() -> io::Result<()> {
+    for interfere in [false, true] {
+        let source = b"# A\n## One\n## Other\n";
+        let (dir, project) = format_project("markdown", "a.md", source)?;
+        let root = dir.path();
+        fs::write(root.join("b.md"), "# B\n")?;
+        let views = root.join(".ardent/views");
+        for file in ["a.md", "b.md"] {
+            fs::create_dir_all(views.join(file))?;
+        }
+        let donor = views.join("a.md/note.yaml");
+        let receiver = views.join("b.md/note.yaml");
+        let entry = |path: &str, note: &str| {
+            format!(
+                "- anchor: {{path: '{path}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{note: '{note}'}}\n"
+            )
+        };
+        fs::write(
+            &donor,
+            format!(
+                "schema: 1\nentries:\n{}{}",
+                entry("a.md#A/One", "Transfer me"),
+                entry("a.md#A/Other", "Keep me")
+            ),
+        )?;
+        fs::write(
+            &receiver,
+            format!("schema: 1\nentries:\n{}", entry("b.md#B", "Original")),
+        )?;
+        sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
+        let before = fs::read(&receiver)?;
+        let target = "a.md#A/One";
+        let selected = project.select(target, None, Some(&|| true))?;
+        let review = selected.prepare_workspace(
+            &project,
+            target,
+            "move-node",
+            &["into".into(), "b.md#B".into()],
+            &Default::default(),
+            &|| true,
+        )?;
+        let saved = std::cell::RefCell::new(None);
+        let active = || {
+            if saved.borrow().is_none()
+                && fs::read_to_string(&receiver).is_ok_and(|s| s.contains("Transfer me"))
+            {
+                *saved.borrow_mut() = fs::read(&receiver).ok();
+                if interfere {
+                    fs::write(&receiver, &before).expect("simulate an editor restoring the view");
+                }
+                return interfere;
+            }
+            true
+        };
+        let (result, _, _) = selected.commit_workspace(
+            &project,
+            &review.request,
+            &mut Default::default(),
+            &active,
+        )?;
+        assert!(result.refresh_error.is_some());
+        assert!(fs::read_to_string(&donor)?.contains("Transfer me"));
+        let received = saved.into_inner().expect("destination saved first");
+        if interfere {
+            assert!(sync::run(root).is_err());
+            assert_eq!(fs::read(&receiver)?, before);
+            fs::write(&receiver, received)?;
+        }
+        sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
+        let retained = fs::read_to_string(&donor)?;
+        assert!(retained.contains("Keep me") && !retained.contains("Transfer me"));
+        assert_eq!(
+            fs::read_to_string(&receiver)?
+                .matches("Transfer me")
+                .count(),
+            1
+        );
+    }
     Ok(())
 }

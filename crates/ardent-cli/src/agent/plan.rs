@@ -539,6 +539,7 @@ impl ReviewedPlan {
                     "\n{}",
                     actions::workspace_publish::applied_summary(&request.edit)
                 ));
+                review.advance_positions(&mut revisions);
                 for (path, file) in &request.edit.files {
                     if path != &actions::source_file(&changed.node_path)
                         && let Some(previous) = revisions.get_mut(path)

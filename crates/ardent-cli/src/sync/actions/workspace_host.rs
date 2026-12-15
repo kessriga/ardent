@@ -10,6 +10,7 @@ use ardent_core::structure;
 use ardent_core::tags::ActionVerb;
 #[cfg(test)]
 use ardent_core::tags::FormatTag;
+use ardent_core::view::AnchorIndex;
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{
@@ -210,8 +211,25 @@ impl Selection {
             .ok_or_else(|| io::Error::other("The action did not edit its declaration"))?;
         let transfer = if let Some(relocation) = self.relocation.iter().find(|r| r.handles(id)) {
             let paths = relocation.verify(&edit, node, arguments)?;
-            let mut transfer =
-                Transfer::prepare(&project.root, paths, &self.definitions, &staged.authored)?;
+            let mut plugin = self.plugin.clone();
+            let outlines = edit
+                .files
+                .iter()
+                .map(|(file, change)| {
+                    let outline = plugin
+                        .outline(file, &change.after)
+                        .map_err(io::Error::other)?;
+                    Ok((file.as_str(), outline))
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            let index = AnchorIndex::new(outlines.iter().map(|(file, outline)| (*file, outline)));
+            let mut transfer = Transfer::prepare(
+                &project.root,
+                paths,
+                &self.definitions,
+                &staged.authored,
+                &index,
+            )?;
             transfer.notes.clone_from(&edit.notes);
             Some(transfer)
         } else {
@@ -543,6 +561,12 @@ impl WorkspaceRequest {
 }
 
 impl WorkspaceReview {
+    pub(crate) fn advance_positions(&self, revisions: &mut BTreeMap<String, String>) {
+        if let Some(transfer) = &self.request.transfer {
+            transfer.advance_positions(revisions);
+        }
+    }
+
     pub(crate) fn stage(
         &self,
         selected: &mut Selection,
