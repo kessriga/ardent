@@ -1,15 +1,30 @@
 use super::*;
+use crate::actions::names;
 use toml_edit::Document as Manifest;
 
-fn same_name(a: &str, b: &str) -> bool {
-    a.strip_prefix("r#").unwrap_or(a) == b.strip_prefix("r#").unwrap_or(b)
+fn conditional(file: &File, node: Node<'_>) -> bool {
+    let attributes = std::iter::successors(node.prev_named_sibling(), |n| n.prev_named_sibling())
+        .take_while(|n| {
+            matches!(
+                n.kind(),
+                "attribute_item" | "line_comment" | "block_comment"
+            )
+        });
+    let body = node.child_by_field_name("body").unwrap_or(node);
+    attributes
+        .filter(|n| n.kind() == "attribute_item")
+        .chain(
+            body.named_children(&mut body.walk())
+                .filter(|n| n.kind() == "inner_attribute_item"),
+        )
+        .any(|n| file.text(n).contains("cfg"))
 }
 
 fn imports(file: &File, tree: Node<'_>, label: &str) -> bool {
     match tree.kind() {
         "use_as_clause" => tree
             .child_by_field_name("alias")
-            .is_some_and(|n| same_name(file.text(n), label)),
+            .is_some_and(|n| names::same(file.text(n), label)),
         "scoped_use_list" => tree
             .child_by_field_name("list")
             .is_some_and(|list| imports(file, list, label)),
@@ -21,7 +36,7 @@ fn imports(file: &File, tree: Node<'_>, label: &str) -> bool {
             .and_then(|list| list.parent())
             .and_then(|scope| scope.child_by_field_name("path"))
             .is_some_and(|path| imports(file, path, label)),
-        _ => same_name(file.text(name(tree).unwrap_or(tree)), label),
+        _ => names::same(file.text(name(tree).unwrap_or(tree)), label),
     }
 }
 
@@ -139,9 +154,41 @@ impl Project {
         Ok(())
     }
 
+    fn check_module_conditions(&self, path: &[String]) -> Result<(), String> {
+        let krate = &self.owner(&self.movement.selected.file)?.0;
+        for depth in 1..=path.len() {
+            let site = self
+                .modules
+                .get(&(krate.clone(), path[..depth].to_vec()))
+                .ok_or("Unknown Rust module")?;
+            let file = &self.files[&site.file];
+            if conditional(file, file.node(site)?) || conditional(file, file.tree.root_node()) {
+                return Err(format!(
+                    "Cannot verify conditional Rust module {}",
+                    path[..depth].join("::")
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_destination(&self) -> Result<(), String> {
         let target = self.destination()?;
-        if target == self.module(&self.movement.selected)? {
+        let source = self.module(&self.movement.selected)?;
+        for (path, site) in [
+            (&source, &self.movement.selected),
+            (&target, &self.movement.destination),
+        ] {
+            self.check_module_conditions(path)?;
+            let file = &self.files[&site.file];
+            if conditional(file, file.tree.root_node()) {
+                return Err(format!(
+                    "Cannot verify conditional compilation in {}",
+                    site.file
+                ));
+            }
+        }
+        if target == source {
             return Err("Use sibling placement in the current Rust module".into());
         }
         let selected = &self.movement.selected;
@@ -160,7 +207,7 @@ impl Project {
             {
                 let modifier =
                     crate::properties::tuple_field_modifier(field).map_or("", |n| syntax.text(n));
-                let old = repairs::scope(&self.module(selected)?, modifier)?;
+                let old = repairs::scope(&source, modifier)?;
                 if old != repairs::scope(&target, modifier)? {
                     return Err(format!(
                         "Cannot verify access to tuple field {label}.{index} at the destination"
@@ -184,7 +231,7 @@ impl Project {
         };
         let mut cursor = body.walk();
         if body.named_children(&mut cursor).any(|n| {
-            name(n).is_ok_and(|id| same_name(destination.text(id), label))
+            name(n).is_ok_and(|id| names::same(destination.text(id), label))
                 || n.kind() == "use_declaration"
                     && n.child_by_field_name("argument")
                         .is_some_and(|tree| imports(destination, tree, label))

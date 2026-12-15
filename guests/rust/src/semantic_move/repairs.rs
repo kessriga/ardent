@@ -1,4 +1,5 @@
 use super::*;
+use crate::actions::names;
 use guest::semantic_move::{ImportTarget, PathSyntax, Repair, RepairKind};
 
 type Dependencies<'a> = BTreeMap<(String, usize), (&'a Span, &'a Span, Module)>;
@@ -85,6 +86,52 @@ fn item_owner(node: Node<'_>) -> Option<Node<'_>> {
                 | "field_declaration"
         )
     })
+}
+
+// A call can expose an inaccessible type even if its result is discarded.
+fn check_result_type(
+    file: &File,
+    decl: Node<'_>,
+    owner: &[String],
+    destination: &[String],
+) -> Result<(), String> {
+    if destination.starts_with(owner) {
+        return Ok(());
+    }
+    let Some(result) = decl.child_by_field_name("return_type") else {
+        return Ok(());
+    };
+    let body = ancestors(decl)
+        .find(|n| {
+            n.kind() == "source_file"
+                || n.kind() == "declaration_list"
+                    && n.parent().is_some_and(|p| p.kind() == "mod_item")
+        })
+        .ok_or("Cannot verify Rust result type owner")?;
+    let mut pending = vec![result];
+    while let Some(ty) = pending.pop() {
+        if ty.kind() != "type_identifier" {
+            pending.extend(ty.named_children(&mut ty.walk()));
+            continue;
+        }
+        let label = file.text(ty);
+        let known = !ty
+            .parent()
+            .is_some_and(|n| n.kind() == "scoped_type_identifier")
+            && body.named_children(&mut body.walk()).any(|n| {
+                matches!(n.kind(), "struct_item" | "enum_item")
+                    && name(n).is_ok_and(|id| names::same(file.text(id), label))
+                    && scope(owner, visibility(n).map_or("", |v| file.text(v))).is_ok_and(
+                        |access| access.is_none_or(|path| destination.starts_with(&path)),
+                    )
+            });
+        if !known {
+            return Err(format!(
+                "Cannot verify access to return type {label} at the destination"
+            ));
+        }
+    }
+    Ok(())
 }
 
 impl Project {
@@ -307,6 +354,7 @@ impl Project {
         let Some(decl) = item_owner(target) else {
             return Ok(());
         };
+        check_result_type(file, decl, &owner, destination)?;
         let token = self.files[&selected.file].node(site)?;
         if token.kind() == "field_identifier"
             && let Some(trait_node) = ancestors(decl).find(|n| n.kind() == "trait_item")

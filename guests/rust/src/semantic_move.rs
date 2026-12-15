@@ -115,7 +115,7 @@ impl Project {
             kind: QueryKind::References,
             site: span(&selected.file, declaration),
         }];
-        let mut ambiguous = false;
+        let mut conflict = None;
         guest::highlighting::visit(&file.tree, |node| {
             if node.end_byte() <= selected.start as usize
                 || node.start_byte() >= selected.end as usize
@@ -125,7 +125,20 @@ impl Project {
             if node.kind() == "macro_invocation"
                 || node.kind() == "attribute_item" && file.text(node).contains("cfg")
             {
-                ambiguous = true;
+                conflict = Some(
+                    "Cannot verify Rust macro expansion or conditional compilation during Move",
+                );
+            }
+            if node.kind() == "shorthand_field_identifier"
+                || node.kind() == "tuple_struct_pattern"
+                || node.kind() == "field_expression"
+                    && node
+                        .child_by_field_name("field")
+                        .is_some_and(|field| field.kind() == "integer_literal")
+            {
+                conflict = Some(
+                    "Cannot verify Rust field access through a positional or shorthand binding",
+                );
             }
             if node == declaration
                 || !matches!(
@@ -167,10 +180,8 @@ impl Project {
             }
             true
         });
-        if ambiguous {
-            return Err(
-                "Cannot verify Rust macro expansion or conditional compilation during Move".into(),
-            );
+        if let Some(reason) = conflict {
+            return Err(reason.into());
         }
         Ok(questions)
     }

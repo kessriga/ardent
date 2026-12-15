@@ -408,6 +408,36 @@ fn live_rust_move_preserves_patterns_and_rejects_unverified_fields_and_imports()
 fn move_pattern_or_conflict() -> io::Result<()> {
     for (source, destination, path, reason) in [
         (
+            "mod engine { pub fn moved() -> u32 { make().0 } pub struct Token(u32); pub fn make() -> Token { Token(7) } }\nmod control;\n",
+            "",
+            "fn moved",
+            "field access",
+        ),
+        (
+            "mod engine { pub fn moved(x: Model) -> u32 { let Model { state } = x; state } pub struct Model {state:u32} }\nmod control;\n",
+            "",
+            "fn moved",
+            "field access",
+        ),
+        (
+            "mod engine { pub fn moved() { let _ = make(); } struct Token; fn make() -> Token { Token } }\nmod control;\n",
+            "",
+            "fn moved",
+            "return type Token",
+        ),
+        (
+            "mod engine { pub fn moved() {} } pub fn caller() { engine::moved(); }\n#[cfg(test)] mod control;\n",
+            "",
+            "fn moved",
+            "conditional",
+        ),
+        (
+            "mod engine { pub fn café() {} }\nmod control;\n",
+            "pub fn cafe\u{301}() {}\n",
+            "fn café",
+            "café",
+        ),
+        (
             "mod engine { pub struct Token(u32); impl Token { pub fn number(&self) -> u32 { self.0 } } }\nmod control;\n",
             "",
             "struct Token",

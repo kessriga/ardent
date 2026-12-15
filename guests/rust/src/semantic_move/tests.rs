@@ -206,3 +206,78 @@ fn tuple_fields_need_verifiable_access() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn rejects_unverifiable_field_uses() -> Result<(), String> {
+    for item in [
+        "fn f(){make().0;}",
+        "fn f(m: M){let M { state } = m;}",
+        "fn f(m: M){let M(x) = m;}",
+    ] {
+        let src = format!("mod engine {{ {item} }} mod control;");
+        let p = project(&src, item, "control.rs", "")?;
+        assert!(p.questions().is_err(), "{item}");
+    }
+    Ok(())
+}
+
+#[test]
+fn check_module_attributes_and_normalized_names() -> Result<(), String> {
+    let item = "fn café(){}";
+    for src in [
+        "mod engine { fn café(){} } #[cfg(test)] mod control;",
+        "#[cfg(feature=\"f\")] mod engine { fn café(){} } mod control;",
+        "mod engine { fn café(){} } #[cfg(test)] mod outer { mod inner { /*here*/ } }",
+    ] {
+        let file = if src.contains("/*here*/") {
+            "a.rs"
+        } else {
+            "control.rs"
+        };
+        assert!(project(src, item, file, "").is_err(), "{src}");
+    }
+    let src = "mod engine { fn café(){} } mod control;";
+    for body in [
+        "fn cafe\u{301}() {}",
+        "use crate::other::cafe\u{301};",
+        "#![cfg(test)]",
+    ] {
+        assert!(project(src, item, "control.rs", body).is_err(), "{body}");
+    }
+    project(
+        "mod engine { fn café(){} } #[cfg(test)] mod tests {} mod control;",
+        item,
+        "control.rs",
+        "",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn discarded_result_still_requires_access() -> Result<(), String> {
+    let item = "fn moved() {let _ = make();}";
+    for (visibility, allowed) in [("", false), ("pub(crate)", true)] {
+        let src = format!(
+            "mod engine {{ {visibility} struct Token; fn make()->Token {{Token}} {item} }} mod control;"
+        );
+        let p = project(&src, item, "control.rs", "")?;
+        let answers = p
+            .questions()?
+            .into_iter()
+            .map(|question| {
+                let locations = vec![if question.kind == QueryKind::Definition {
+                    occurrence("a.rs", &src, "make")
+                } else {
+                    question.site.clone()
+                }];
+                Fact {
+                    question,
+                    locations,
+                }
+            })
+            .collect::<Vec<_>>();
+        let result = p.repairs(&answers);
+        assert_eq!(result.is_ok(), allowed, "{visibility} {result:?}");
+    }
+    Ok(())
+}
