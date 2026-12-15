@@ -263,7 +263,7 @@ checks that the file’s named streams total at most 64 MiB before saving.
 
 Run `ardent` in an interactive terminal anywhere inside the project to open the browser. You can also run
 `ardent browse`. Run `ardent --help` to list the commands. The browser shows the explorer while it syncs. The bottom
-status bar names each format as Ardent verifies it. During preparation it shows the current format and how many of the
+message bar names each format as Ardent verifies it. During preparation it shows the current format and how many of the
 project’s formats are ready. If you open a file while its format loads, the browser opens it when ready. You can move to
 another file or quit while Ardent waits for a plugin update to finish. If you open another file first, the earlier
 result cannot replace it. The browser checks that the outline matches the source bytes before it displays either one.
@@ -814,7 +814,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Explorer or outline | `C` | Inspect commands grouped by provider. |
 | Outline node, inline property or property list | `>` | Open the command menu for the selected node or property. |
 | Source outline | `r` | Preview a semantic rename on a granted identifier. |
-| Outline node | `:` | Type a question about this node in the bottom message bar. |
+| Outline node, inline property or property list | `:` | Open the message bar. Type `>` for commands or ask a question about the selection. |
 | Outline node | `G` | Open or resume the Ask agent modal. |
 | Property viewer or inline property | `o` | Declare a property on the inspected node or tag. |
 | Property viewer or inline property | `a` | Append an item to the selected or enclosing writable list. |
@@ -889,15 +889,52 @@ read the full message in the bar below the panes. Focus Explorer and use Page Up
 diagnostics. The browser shows the file error until the file parses again, then returns to the previous node if it still
 exists.
 
+### Run a command in the message bar
+
+In a project, press `:` on a node or a property, then type `>`. The dropdown directly above the command line lists the
+same commands as the `>` menu for that selection. You can run them without signing in to an agent. A property offers
+only its own commands.
+
+Type part of a title or name to narrow the list. Use Down/Up or Ctrl+j/Ctrl+k to choose a suggestion. Tab replaces the
+token at the cursor and keeps the other arguments. It can complete a qualified command name, a permitted child type or a
+declared value. For example, type `>creat`. Enter does nothing while the name is incomplete. Press Tab to get
+`>system.create`, then type a space to see child types.
+
+Enter runs the exact name you typed. You can use the last part of a name if it identifies one command here. Case
+matters. If several commands match, Ardent lists their qualified names. An unknown name or invalid argument leaves the
+line open for correction. Esc discards the draft and returns to the same row.
+
+- On an eligible Rust impl, type `>create rust.fn reset` or `>system.create rust.fn reset` and press Enter to open the
+  Actions review. With `>create`, choose a type if several are available. With `>create rust.fn`, the inline draft asks
+  for the name.
+- On a declaration that supports semantic rename, `>rust.rename` asks for the new name. Use `>rust.rename calculate` to
+  review the edits directly. Press `y` to apply or `n` to cancel.
+- On a writable date, `>nextDate` advances the selected date by one day. Use `>datetime.previousDate` to go back one
+  day. This works inline and in the property modal.
+
+Separate arguments with spaces. Double quotes keep spaces in one argument, as in
+`>create markdown.checkbox "Read the tide gauge"`. Inside quotes, use `\"` for a quote and `\\` for a backslash. `""`
+supplies an empty string. Commands still check the values and ask for missing inputs.
+
+### Review a proposed edit
+
+Create and Rename use the same Actions window. For Create, you can start with `o`, the Actions list, the command menu or
+the message bar. Enter submits the draft for review. The file stays unchanged until you approve.
+
+Press Right or `l` to unfold the step. Use `j` and `k` to move between rows. Unfold `argument` to inspect the new
+child’s properties. Select a multiline value and press `v` to read it. Unfold the file and target rows to compare the
+old and new text. Use the approval key shown in the footer (normally `y`) to apply the edit, or press `n` or Esc to
+cancel.
+
 ### Create a Rust function
 
 Run `ardent` in `examples/`, open `rust/shift_log.rs`, expand `mod log` and select `mod morning`. Press `o`, choose
-`rust.fn`, enter `reset` and press Enter to preview. Press Enter again to create `fn reset() {}` inside `morning`. The
-outline selects the new function and the bottom bar confirms creation for one second by default. To try an associated
-function, select `impl Entry` under `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows
-progress and errors. If the name already exists in this block, the bar shows the reason, Source stays visible, and the
-name stays selected for correction. If the function was written but sync failed, fix the reported problem and press the
-Create child key again to retry sync. Until the retry succeeds, the command menu hides Create for that file.
+`rust.fn`, enter `reset` and press Enter to preview. Press `y` to create `fn reset() {}` inside `morning`. The outline
+selects the new function and the bottom bar confirms creation for one second by default. To try an associated function,
+select `impl Entry` under `mod log` and repeat. Escape discards a draft. The message bar at the bottom shows progress
+and errors. If the name already exists in this block, the bar shows the reason, Source stays visible, and the name stays
+selected for correction. If the function was written but sync failed, fix the reported problem and press the Create
+child key again to retry sync. Until the retry succeeds, the command menu and command line hide Create for that file.
 
 When a plugin offers several child types, type part of the full tag name in the dropdown and press Enter to see which
 properties need values. The Rust plugin offers this action on inline modules and inherent implementations. An external
@@ -994,22 +1031,31 @@ index. If every replacement reached disk and only sync failed, fix the reported 
 
 Select a braced Rust struct and press `o`. A menu opens at the value of `child-type:`. Type `rust.fi` or `#rust.fi` to
 highlight `#rust.field`. Enter selects it. Esc closes the dropdown. Enter the field name, press Tab, enter its declared
-type and press Enter to preview, then Enter to create. You can submit just the name first. The next form asks for the
-type. In a text field, Alt+Enter inserts a line break. Use Up and Down to review the lines before confirming. On a tuple
-struct, the format supplies the name. When creating a union, the form identifies which name belongs to the union and
-which belongs to its first field.
+type and press Enter to preview, then `y` to create. You can submit just the name first. The next form asks for the
+type. In a text field, Alt+Enter inserts a line break. Press `v` on a multiline value in the review to read it. On a
+tuple struct, the format supplies the name. When creating a union, the form identifies which name belongs to the union
+and which belongs to its first field.
 
 Open `markdown/shift-log.md` in the example project and select the list under Evening shift → East ladder. Press `o` and
-choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press Enter again to create and
-select the new unchecked item. Press `A`, unfold `@set-property`, choose `checked`, and enter `true`. Press Enter to
-preview the new value and Enter again to apply it.
+choose `markdown.checkbox`. Enter `Read the tide gauge` and press Enter to preview. Press `y` to create and select the
+new unchecked item. Press `A`, unfold `@set-property`, choose `checked`, and enter `true`. Press Enter to preview the
+new value and Enter again to apply it.
 
-### Ask the agent about an outline node
+### Ask the agent about a node or property
 
 Install Codex CLI on your path. Ardent checks that its app-server can run a read-only session with local commands and
 web search disabled. In the outline select an inherent Rust impl, press `:`, type “add a function called reset with
 return type u32 here” and press Enter. On first use, complete Sign in with ChatGPT in the browser. Codex manages this
 login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
+
+The first nonblank character in the message bar determines what Enter does. A leading `>` always starts a command. You
+can ask “Why is x > y?” directly. To send a literal example such as `>create rust.fn reset`, press `G` on a node and
+type it in the Ask agent modal.
+
+On an inline property or in the property modal, press `:` and ask “Why is this overdue?” The agent receives the owning
+node path and the qualified property name, such as `⁘issue.due`, even on a read-only row. Esc returns to the row.
+Follow-ups and clarification answers keep the original target after you move. To ask about a different property or the
+node itself, select it and start a fresh question with `:`.
 
 The agent sees the outline, including children supplied by tags. It can read complete project files, including callers
 and tests without an outline. Git ignore rules, project exclusions and nested-project boundaries apply. Ardent rejects
@@ -1279,6 +1325,8 @@ browser:
       next: [j, n]
     source:
       next: n
+    properties:
+      compose_agent: ";"
 ```
 
 `dropdown_visible_rows` sets the maximum number of suggestions shown at once. It defaults to seven and accepts positive
@@ -1288,12 +1336,12 @@ integers up to 65535. A small pane shows fewer rows. Typing filters the full lis
 it to 0 to hide confirmations. Validation errors stay visible while you correct them.
 
 This keymap maps Ctrl+Left to Explorer, binds both `j` and `n` to the next visible Outline node, and moves down one
-wrapped row with `n` in Source. Put these settings in your user configuration. Ardent reports an error if a project’s
-`.ardent/config.yaml` contains a `browser` section. Each entry replaces all default keys for that action. Omitted
-actions retain their defaults. Keys can be printable characters, named keys such as Space or PageDown, or chords such as
-Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab and Ctrl+m as Enter when matching shortcuts and checking for
-conflicts. If your terminal sends Backspace or Enter for Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or
-`focus.source`.
+wrapped row with `n` in Source. It opens the message bar with `;` on inline and modal properties. Put these settings in
+your user configuration. Ardent reports an error if a project’s `.ardent/config.yaml` contains a `browser` section. Each
+entry replaces all default keys for that action. Omitted actions retain their defaults. Keys can be printable
+characters, named keys such as Space or PageDown, or chords such as Ctrl+Left and Shift+Tab. Ardent treats Ctrl+i as Tab
+and Ctrl+m as Enter when matching shortcuts and checking for conflicts. If your terminal sends Backspace or Enter for
+Ctrl+h or Ctrl+j, choose distinct keys for `focus.explorer` or `focus.source`.
 
 To bind a punctuation character, use the symbol you type, such as `?`. If your terminal also reports Shift, an explicit
 `Shift+?` binding takes precedence over `?`.
@@ -1302,8 +1350,9 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 
 The [bundled keymap](crates/ardent-tui/default-keymap.yaml) lists every configurable browser action and its default
 keys. Copy the entries you want to change into your personal keymap. Use `[]` to leave an action unbound. If you already
-use `:` or `G` in the outline, your personal binding takes precedence over the new agent default. You can assign another
-key to `outline.compose_agent` or `outline.ask_agent`.
+use `:` or `G`, your personal binding takes precedence in that context. Set `outline.compose_agent` and
+`properties.compose_agent` independently to change the message bar shortcut. Set `outline.ask_agent` to change the Ask
+agent shortcut.
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in the message bar and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and
@@ -1431,6 +1480,20 @@ Use these terms with these meanings in code, specs, and tasks.
 | backlink      | A reference seen from its target: the list of view entries that point at a node.          |
 | format plugin | A plugin that scans files of one format and returns nodes for their outlines.             |
 | view plugin   | A WebAssembly component that stores or computes a view, such as comments or complexity.   |
+
+### Browser glossary
+
+| Term | Meaning |
+| --- | --- |
+| pane | One of the browser's main areas, Explorer, Outline or Source. |
+| message bar | The area at the bottom of the terminal that shows startup progress, messages and errors. Press `:` to type here. |
+| command line | The message bar when its first nonblank character is `>`. |
+| command menu | The list of commands available on the selected node or property. Press `>` on the row to open it. |
+| Commands catalog | The read-only list of commands grouped by provider. Press `C` to browse it. |
+| inline draft | The form in the outline for creating a child under the selected node. |
+| property modal | The list of a node’s properties that opens with `p` on the node. |
+| Inspector | The view of a selected declaration or value and its properties. |
+| Ask agent modal | The conversation window with the target, transcript and a separate input for questions and replies. |
 
 ## Building
 

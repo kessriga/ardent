@@ -9,9 +9,9 @@ Let a reader direct a project-bound agent from the outline and approve the exact
 ### Requirement: Start a session in the open project
 
 A reader with an eligible ChatGPT account SHALL be able to start Codex from the outline without an API key. Submission
-SHALL capture the outline context, node path and observed source revision. Modal follow-ups SHALL retain that target.
-The host SHALL validate the target and revisions before acting. The agent SHALL be able to navigate by node path and
-discover applicable actions before proposing a plan.
+SHALL capture the outline context, node path, observed source revision and, for a selected property, its qualified name
+on that node. Modal follow-ups SHALL retain that target. The host SHALL validate the target and revisions before acting.
+The agent SHALL be able to navigate by node path and discover applicable actions before proposing a plan.
 
 #### Scenario: Create here after moving the cursor
 
@@ -32,6 +32,12 @@ discover applicable actions before proposing a plan.
 - **WHEN** the reader starts the agent without a signed-in Codex session
 - **THEN** Ardent offers Sign in with ChatGPT and allows the reader to continue the request after successful sign-in
 - **AND** cancellation returns the reader to the project without editing source
+
+#### Scenario: Ask about a read-only property
+
+- **WHEN** the reader submits “Why is this overdue?” on a read-only `⁘issue.due` property
+- **THEN** the agent receives the question, the owning node path and the qualified property name
+- **AND** the property stays read-only and the question authorizes no edit
 
 ### Requirement: Read complete source files across the open project
 
@@ -330,9 +336,9 @@ step SHALL authorize the host to save it in the open project.
 ### Requirement: Answer questions in one project conversation
 
 The agent SHALL answer in plain text, ask for clarification or propose an edit as the request requires. Ardent SHALL
-keep one chronological transcript in memory until the project browser closes. It SHALL retain each turn's target, label
-target changes and supply prior turns for follow-ups. Clarifications SHALL retain the pending request's target and
-observed revisions.
+keep one chronological transcript in memory until the project browser closes. It SHALL keep the node and any qualified
+property with each turn, label changes to either and supply prior turns with their targets for follow-ups.
+Clarifications SHALL retain the pending request's target and observed revisions.
 
 #### Scenario: Answer a question and continue the exchange
 
@@ -371,6 +377,16 @@ observed revisions.
 - **WHEN** the reader presses Ctrl+G in the clarification input
 - **THEN** the modal closes and the reader can submit a fresh question on another node
 - **AND** the transcript keeps the earlier turns and the host sends no clarification answer
+
+#### Scenario: Follow up about one property after selecting another
+
+- **GIVEN** the reader asked about `⁘issue.due` and then selected `⁘review.due` on the same node
+- **WHEN** the reader resumes Ask agent and submits a follow-up or answers a clarification
+- **THEN** the agent receives the original node and `⁘issue.due` as the target
+- **WHEN** the exchange ends and the reader submits a fresh question from the bar on `⁘review.due`
+- **THEN** the transcript marks the property change and the new request preserves each earlier turn’s original target
+- **WHEN** the reader later submits a question from the owning node
+- **THEN** the new request identifies the node alone and retains both property selections in its history
 
 ### Requirement: Review every replacement in a projected plan
 
