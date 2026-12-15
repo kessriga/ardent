@@ -71,7 +71,7 @@ pub(crate) struct Selection {
 }
 
 enum SourcePreview<'a> {
-    Local(StagedSource),
+    Hosted(Option<StagedSource>, &'a BTreeMap<String, StagedSource>),
     Workspace(&'a workspace::WorkspaceSnapshot),
     Approved(&'a workspace::PreparedWorkspaceEdit),
 }
@@ -81,21 +81,31 @@ impl SourcePreview<'_> {
         self,
         project: &Project,
         file: &str,
+        disk: Vec<u8>,
         tags: &mut views::ActionTags,
         active: &dyn Fn() -> bool,
     ) -> io::Result<StagedSource> {
-        let mut bind = |other: &str, original: &[u8]| {
-            tags.bind_other(other, || {
-                project
-                    .agent_outline(other, original, active)
-                    .map(|(outline, _)| outline)
-            })
-        };
+        let mut bind =
+            |other: &str, original: &[u8], projected: Option<&(Option<String>, ViewFile)>| {
+                tags.bind_other(other, projected, || {
+                    project
+                        .agent_outline(other, original, active)
+                        .map(|(outline, _)| outline)
+                })
+            };
         Ok(match self {
-            Self::Local(stage) => stage,
+            Self::Hosted(local, staged) => {
+                for (other, stage) in staged {
+                    bind(other, &stage.bytes, stage.tags.as_ref())?;
+                }
+                local.unwrap_or(StagedSource {
+                    bytes: disk,
+                    tags: None,
+                })
+            }
             Self::Workspace(snapshot) => {
                 for (other, original) in snapshot.overlays() {
-                    bind(other, original)?;
+                    bind(other, original, snapshot.projected_tags.get(other))?;
                 }
                 StagedSource {
                     bytes: snapshot.source(file)?.into_owned(),
@@ -104,7 +114,7 @@ impl SourcePreview<'_> {
             }
             Self::Approved(edit) => {
                 for (other, change) in &edit.files {
-                    bind(other, &change.before)?;
+                    bind(other, &change.before, None)?;
                 }
                 let change = edit
                     .files
@@ -544,6 +554,7 @@ impl Project {
         revision: Option<&str>,
         active: &dyn Fn() -> bool,
         preview: Option<StagedSource>,
+        staged: &BTreeMap<String, StagedSource>,
     ) -> io::Result<(Selection, String)> {
         let dir = self.root.join(ARDENT_DIR);
         let lock = if revision.is_some() {
@@ -557,7 +568,7 @@ impl Project {
             revision,
             Some(active),
             lock,
-            preview.map(SourcePreview::Local),
+            Some(SourcePreview::Hosted(preview, staged)),
             positions,
         )
     }
@@ -600,7 +611,9 @@ impl Project {
             bytes,
             tags: staged_tags,
         } = match preview {
-            Some(preview) => preview.resolve(self, &file, &mut tags, hosted.unwrap_or(&|| true))?,
+            Some(preview) => {
+                preview.resolve(self, &file, bytes, &mut tags, hosted.unwrap_or(&|| true))?
+            }
             None => StagedSource { bytes, tags: None },
         };
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;

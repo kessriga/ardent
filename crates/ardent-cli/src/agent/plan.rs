@@ -162,7 +162,7 @@ impl Step {
             Arc::make_mut(staged).remove(&file)
         };
         let (mut selection, disk_revision) =
-            project.select_preview(path, revision, active, preview)?;
+            project.select_preview(path, revision, active, preview, staged)?;
         if self.verb == ActionId::CreateNode && !staged.is_empty() {
             selection.project_reference_choices(staged);
         }

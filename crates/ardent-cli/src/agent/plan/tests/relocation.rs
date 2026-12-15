@@ -460,23 +460,25 @@ fn later_move_checks_the_relocated_parents_restrictions_before_approval() -> io:
             child.path, child.fingerprint
         ),
     )?;
-    let mut revisions = BTreeMap::from([
-        (
-            "a.md".into(),
-            project.agent_outline("a.md", source, &|| true)?.1,
-        ),
-        (
-            "c.md".into(),
-            project.agent_outline("c.md", other, &|| true)?.1,
-        ),
-    ]);
-    let plan: Plan = serde_json::from_value(json!({"steps":[
-        {"reason":"Move One","verb":"move-node","target":{"node_path":"a.md#A/One"},"arguments":["into","b.md#B"]},
-        {"reason":"Move Two","verb":"move-node","target":{"node_path":"c.md#C/Parent/Middle/Two"},"arguments":["into","b.md#B/One/Child"]}
-    ]}))?;
-    let error = plan
-        .review(&project, &mut revisions, &|| true)
-        .expect_err("disabled parent");
+    let review = || -> io::Result<_> {
+        let plan: Plan = serde_json::from_value(json!({"steps":[
+            {"reason":"Move One","verb":"move-node","target":{"node_path":"a.md#A/One"},"arguments":["into","b.md#B"]},
+            {"reason":"Move Two","verb":"move-node","target":{"node_path":"c.md#C/Parent/Middle/Two"},"arguments":["into","b.md#B/One/Child"]}
+        ]}))?;
+        let mut revisions = BTreeMap::from([
+            (
+                "a.md".into(),
+                project.agent_outline("a.md", source, &|| true)?.1,
+            ),
+            (
+                "c.md".into(),
+                project.agent_outline("c.md", other, &|| true)?.1,
+            ),
+        ]);
+        let reviewed = plan.review(&project, &mut revisions, &|| true)?;
+        Ok((reviewed, revisions))
+    };
+    let error = review().expect_err("disabled parent");
     assert!(
         error
             .to_string()
@@ -485,6 +487,30 @@ fn later_move_checks_the_relocated_parents_restrictions_before_approval() -> io:
     );
     assert_eq!(fs::read(root.join("a.md"))?, source);
     assert_eq!(fs::read(root.join("b.md"))?, b"# B\n");
+
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n",
+    )?;
+    fs::write(
+        views.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{tags: [review]}}\n",
+            child.path, child.fingerprint
+        ),
+    )?;
+    sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
+    let (review, revisions) = review()?;
+    review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    assert_eq!(
+        fs::read(root.join("b.md"))?,
+        b"# B\n## One\n### Child\n#### Two\n"
+    );
+    let tags = fs::read_to_string(root.join(".ardent/views/b.md/@tags.yaml"))?;
+    assert!(
+        tags.contains("b.md#B/One/Child") && tags.contains("review"),
+        "{tags}"
+    );
     Ok(())
 }
 
