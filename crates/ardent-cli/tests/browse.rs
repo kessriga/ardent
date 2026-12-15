@@ -417,8 +417,21 @@ fn packaged_agent_conversation_keeps_follow_ups_and_target_changes() -> io::Resu
 
     let release = release::stage_release()?;
     let project = common::temp_dir()?;
-    common::create_project(project.path(), &["markdown"])?;
+    common::create_project(project.path(), &["markdown", "datetime"])?;
     fs::write(project.path().join("notes.md"), "# Notes\n")?;
+    fs::write(
+        project.path().join(".ardent/config.yaml"),
+        "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  issue:
+    properties: {due: {type: datetime.DateTime, inline: false}}
+    fields: {issue.due: '2028-02-28'}
+tag-extensions:
+  markdown.heading: {tags: [issue]}
+",
+    )?;
     let codex = release.path().join("codex");
     fs::write(&codex, include_bytes!("common/conversation_agent.py"))?;
     fs::set_permissions(codex, fs::Permissions::from_mode(0o755))?;
@@ -465,6 +478,22 @@ fn packaged_agent_conversation_keeps_follow_ups_and_target_changes() -> io::Resu
         &["Ask agent: notes.md#Notes", "Agent: Second target received"],
         &[],
     )?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&[], &["Ask agent:"])?;
+    session.keys(b"p")?;
+    session.select_lower_property_row("▸ base: #markdown.heading", "▸ due:")?;
+    session.keys(b":Why due?\r")?;
+    session.wait_screen(
+        &[
+            "Ask agent: notes.md#Notes ⁘issue.due",
+            "Agent: Property received",
+        ],
+        &[],
+    )?;
+    session.keys(b">create rust.fn reset\r")?;
+    session.wait_for("Agent: Literal received")?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["> ▸ due: 2028-02-28"], &["Ask agent:"])?;
     Ok(())
 }
 
@@ -517,6 +546,91 @@ fn outline_shortcuts_move_an_expanded_module_past_one_sibling_per_press() -> io:
         })?;
         assert_eq!(fs::read_to_string(&path)?, expected);
     }
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn message_bar_previews_creation_with_numbered_view_anchors() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown", "markdown-task"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    let notes = include_str!("../../../examples/notes.md");
+    fs::write(root.join("notes.md"), notes)?;
+    let views = root.join(".ardent/views/notes.md");
+    fs::create_dir_all(&views)?;
+    fs::write(
+        views.join("markdown-task.yaml"),
+        include_str!("../../../examples/.ardent/views/notes.md/markdown-task.yaml"),
+    )?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.resize(&slave, 42, 120)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.keys(b"j:>create markdown.checkbox review\r")?;
+    session.wait_for("Apply reviewed edit?")?;
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["Inventory"], &["Apply reviewed edit?"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn message_bar_creates_a_rust_function_only_after_approval() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    let path = root.join("engine.rs");
+    let source = "impl Engine {}\n";
+    fs::write(&path, source)?;
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.resize(&slave, 42, 110)?;
+    session.wait_for("engine.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"j:>create rust.fn reset\r")?;
+    session.wait_screen(
+        &["Actions:", "▸ 1 @create-node", "Apply reviewed edit?"],
+        &["Enter create ·"],
+    )?;
+    session.keys(b"ljjjl")?;
+    session.wait_screen(&["▸ file: engine.rs", "rust.fn", "reset"], &[])?;
+    assert_eq!(fs::read_to_string(&path)?, source);
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["impl Engine"], &["Apply reviewed edit?"])?;
+    session.keys(b"o")?;
+    session.wait_for("child-type:")?;
+    session.keys(b"rust.fn\r")?;
+    session.wait_for("⚬ name:")?;
+    session.keys(b"reset\r")?;
+    session.wait_screen(
+        &["Actions:", "▸ 1 @create-node", "Apply reviewed edit?"],
+        &["Enter create ·"],
+    )?;
+    session.keys(b"\rljjjl")?;
+    session.wait_screen(&["▸ file: engine.rs", "rust.fn", "reset"], &[])?;
+    session.keys(b"n")?;
+    session.wait_screen(&["impl Engine"], &["Apply reviewed edit?"])?;
+    assert_eq!(fs::read_to_string(&path)?, source);
+    session.keys(b":>system.create rust.fn reset\r")?;
+    session.wait_for("Apply reviewed edit?")?;
+    assert_eq!(fs::read_to_string(&path)?, source);
+    session.keys(b"y")?;
+    session.wait_screen(&["Created ", "fn reset"], &["Apply reviewed edit?"])?;
+    assert_eq!(
+        fs::read_to_string(path)?,
+        "impl Engine {\n    fn reset() {}\n}\n"
+    );
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -2741,6 +2855,12 @@ tag-extensions:
         &["> ▸ issue.due: 2028-02-29", "review.due: 2029-01-01"],
         &["Saving…"],
     )?;
+    session.select_lower_property_row("▸ issue.due:", "▸ review.due:")?;
+    session.keys(b":>datetime.previousDate\r")?;
+    session.wait_screen(
+        &["issue.due: 2028-02-29", "> ▸ review.due: 2028-12-31"],
+        &["Saving…"],
+    )?;
     assert_eq!(fs::read_to_string(root.join("lib.rs"))?, source);
     session.keys(b"\x03")?;
     session.wait_restored()?;
@@ -2818,6 +2938,17 @@ fn deadline_command_yields_to_resize_and_sync_until_review() -> io::Result<()> {
     session.keys(b"\x19n")?;
     session.wait_status_text("Command cancelled")?;
     assert_eq!(fs::read_to_string(&stored)?, original);
+    session.keys(b":>previousDate x\r")?;
+    session.wait_status_text("Invalid value for days")?;
+    assert_eq!(fs::read_to_string(&stored)?, original);
+    session.keys(b"\x7f1\r")?;
+    session.wait_status_text("Name")?;
+    session.keys(b"\x1b")?;
+    session.wait_status_text("Command cancelled")?;
+    session.keys(b":>previousDate\r")?;
+    session.wait_status_text("days (Integer)")?;
+    session.keys(b"\x1b")?;
+    session.wait_status_text("Command cancelled")?;
     session.keys(b">\x1b[B\r")?;
     session.wait_status_text("days (Integer)")?;
     session.keys(b"1\r")?;
@@ -2894,6 +3025,26 @@ fn edits_an_existing_checkbox_deadline_from_the_outline() -> io::Result<()> {
     reopened.wait_saved_deadline(&stored, "2028-02-28")?;
     reopened.wait_screen(&["deadline: 2028-02-28"], &["Saving…"])?;
     reopened.keys(b">NEXT DATE\r")?;
+    reopened.wait_saved_deadline(&stored, "2028-02-29")?;
+    reopened.keys(b":>")?;
+    let screen = reopened.wait_screen(
+        &[
+            "Next date      >datetime.nextDate",
+            "Previous date  >datetime.previousDate",
+            ":>",
+        ],
+        &[],
+    )?;
+    let lines: Vec<_> = screen.lines().collect();
+    assert!(
+        lines
+            .windows(2)
+            .any(|pair| pair[0].contains(">datetime.previousDate") && pair[1].starts_with(":>")),
+        "{screen}"
+    );
+    reopened.keys(b"datetime.previousDate\r")?;
+    reopened.wait_saved_deadline(&stored, "2028-02-28")?;
+    reopened.keys(b":>nextDate\r")?;
     reopened.wait_saved_deadline(&stored, "2028-02-29")?;
     reopened.wait_screen(&["deadline: 2028-02-29"], &["Saving…"])?;
     reopened.keys(b"e\x1b[F\x7f8")?;

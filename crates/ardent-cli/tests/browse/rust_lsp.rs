@@ -1,13 +1,14 @@
 #[path = "rust_lsp_examples.rs"]
 mod examples;
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
 use super::{Session, common, pty};
+use ardent_core::layout;
 
 const DISABLED: &str = "schema: 1\nlanguage-servers: {rust: {enabled: false}}\n";
 
@@ -98,6 +99,17 @@ fn preview_rename(session: &mut Session, caller_location: &str) -> io::Result<()
     session.keys(b"r")?;
     session.wait_for("new-name:")?;
     session.keys(b"restart\r")?;
+    inspect_rename(session, caller_location)
+}
+
+fn submit_rename(session: &mut Session, command: &str) -> io::Result<()> {
+    // A project refresh discards Enter queued during command discovery.
+    session.keys(b":>")?;
+    session.wait_screen(&[":>", ">rust.rename"], &[])?;
+    session.keys(format!("{command}\r").as_bytes())
+}
+
+fn inspect_rename(session: &mut Session, caller_location: &str) -> io::Result<()> {
     session.wait_for("Apply reviewed edit?")?;
     session.keys(b"l")?;
     session.wait_screen(&["▸ file: a.rs", "▸ file: calls.rs"], &["range:"])?;
@@ -227,7 +239,7 @@ fn rust_lsp_disabling_stops_an_idle_server_while_browsing_commands() -> io::Resu
     let pid = Pid::from_raw(raw.parse().map_err(io::Error::other)?)
         .ok_or_else(|| io::Error::other("invalid server PID"))?;
     process::test_kill_process(pid)?;
-    let lock = fs::File::options()
+    let lock = File::options()
         .write(true)
         .open(dir.path().join(".ardent/cache/lock"))?;
     lock.lock()?;
@@ -441,11 +453,25 @@ fn rust_lsp_rename_across_files() -> io::Result<()> {
     session.keys(b"q")?;
     fs::write(&config_file, config)?;
     session.wait_screen(&["calls.rs", "fn reset"], &["Actions:"])?;
-    preview_rename(&mut session, "3:12")?;
+    submit_rename(&mut session, "rust.rename")?;
+    session.wait_for("new-name:")?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["fn reset"], &["new-name:"])?;
+    submit_rename(&mut session, "rust.rename calculate")?;
+    session.wait_for("Apply reviewed edit?")?;
+    session.keys(b"l")?;
+    session.wait_screen(&["calculate", "▸ file: calls.rs"], &[])?;
+    session.keys(b"n")?;
+    session.wait_screen(
+        &["fn reset"],
+        &["Actions:", "Apply reviewed edit?", "calculate"],
+    )?;
     assert_eq!(fs::read_to_string(root.join("a.rs"))?, DECLARATIONS);
     assert_eq!(fs::read_to_string(root.join("calls.rs"))?, CALLERS);
-    session.keys(b"n")?;
-    session.wait_screen(&["fn reset"], &["Actions:"])?;
+    submit_rename(&mut session, "rename restart")?;
+    inspect_rename(&mut session, "3:12")?;
+    assert_eq!(fs::read_to_string(root.join("a.rs"))?, DECLARATIONS);
+    assert_eq!(fs::read_to_string(root.join("calls.rs"))?, CALLERS);
 
     // The old byte range still spells reset, now on the other receiver.
     let edited = CALLERS.replace(
@@ -455,11 +481,21 @@ fn rust_lsp_rename_across_files() -> io::Result<()> {
     fs::write(root.join("calls.rs"), &edited)?;
     let structure = root
         .join(".ardent")
-        .join(ardent_core::layout::structure_path("calls.rs"));
+        .join(layout::structure_path("calls.rs"));
     let revision = ardent_core::structure::content_hash(edited.as_bytes());
-    session.wait_until("sync the external edit to calls.rs", |_| {
+    // Sync publishes the structure before releasing the project lock. Approval needs the lock to check the preview.
+    let lock = File::options()
+        .write(true)
+        .open(root.join(".ardent").join(layout::LOCK_FILE))?;
+    session.wait_until("finish syncing the external edit to calls.rs", |_| {
         fs::read_to_string(&structure).is_ok_and(|text| text.contains(&revision))
+            && lock.try_lock().is_ok()
     })?;
+    lock.unlock()?;
+    session.keys(b"y")?;
+    session.wait_for("Preview the action again")?;
+    session.keys(b"q")?;
+    session.wait_screen(&["fn reset"], &["Actions:"])?;
     preview_rename(&mut session, "4:12")?;
     assert_eq!(fs::read_to_string(root.join("a.rs"))?, DECLARATIONS);
     assert_eq!(fs::read_to_string(root.join("calls.rs"))?, edited);
