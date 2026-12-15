@@ -5,6 +5,7 @@ use super::ActionId;
 
 use serde::{Deserialize, Serialize};
 
+use crate::structure;
 use crate::tags::ValueType;
 use crate::view::FieldValue;
 
@@ -136,6 +137,12 @@ pub enum ActionPreview {
 }
 
 impl CreateSignature {
+    /// Tie initial values to the parent, source revision and exact child declaration being previewed.
+    pub fn scope(&self, parent: &str, revision: &str) -> io::Result<String> {
+        let encoded = serde_json::to_vec(&(parent, revision, self))?;
+        Ok(structure::content_hash(&encoded))
+    }
+
     /// Translate the selector-first command shorthand before validating the request.
     pub fn bind_positional(&self, values: &[String]) -> Result<Vec<PropertyBinding>, String> {
         if values.len() > self.properties.len() {

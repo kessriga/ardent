@@ -9,7 +9,10 @@ use ardent_core::actions::{
 use ardent_core::tags::ActionVerb;
 use ardent_core::{outline::Outline, structure};
 
-use crate::sync::{creation_store, views::Defaults};
+use crate::sync::{
+    creation_store,
+    views::{Defaults, identity},
+};
 
 use super::{PreparedEdit, Project, Selection, action_revision, source_insertion};
 
@@ -63,9 +66,8 @@ impl Selection {
         action_revision(&self.plugin, &structure::content_hash(&self.bytes))
     }
 
-    fn scope(&self, path: &str, signature: &CreateSignature) -> io::Result<String> {
-        let encoded = serde_json::to_vec(&(path, self.revision(), signature))?;
-        Ok(structure::content_hash(&encoded))
+    fn scope_revision(&self) -> String {
+        identity::with_suffix(self.revision(), self.positions.clone())
     }
 
     pub(crate) fn positional_create(
@@ -85,7 +87,7 @@ impl Selection {
         let mut request = PreviewRequest {
             verb: ActionId::CreateNode,
             arguments: vec![child.to_owned()],
-            scope: Some(self.scope(path, &signature)?),
+            scope: Some(signature.scope(path, &self.scope_revision())?),
             initialization: signature
                 .bind_positional(native)
                 .map_err(io::Error::other)?,
@@ -167,7 +169,7 @@ impl Selection {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Preview> {
         let signature = self.offered_creation(path, child, active)?;
-        let scope = self.scope(path, &signature)?;
+        let scope = signature.scope(path, &self.scope_revision())?;
         if request.scope.is_none() && !request.initialization.is_empty()
             || request
                 .scope

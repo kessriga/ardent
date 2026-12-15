@@ -52,6 +52,7 @@ pub(crate) struct Selection {
     language_target: Option<lsp::Target>,
     workspace: WorkspaceActions,
     action_revision: String,
+    positions: Option<String>,
     tags: views::ActionTags,
     lock: File,
     file: String,
@@ -534,7 +535,7 @@ impl Project {
         };
         let disk_revision = views::identity::with_suffix(
             action_revision(&plugin, &structure::content_hash(&bytes)),
-            positions,
+            positions.clone(),
         );
         if revision.is_some_and(|expected| expected != disk_revision) {
             return Err(io::Error::other(
@@ -569,6 +570,7 @@ impl Project {
             language_target: None,
             workspace: self.workspace.clone(),
             action_revision: disk_revision.clone(),
+            positions,
             tags,
             disabled_actions,
             lock,
