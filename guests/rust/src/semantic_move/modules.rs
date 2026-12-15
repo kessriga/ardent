@@ -40,46 +40,73 @@ pub(super) fn imports(file: &File, tree: Node<'_>, label: &str) -> bool {
     }
 }
 
-fn cargo_roots(dir: &str, text: String, roots: &mut BTreeSet<String>) -> Result<(), String> {
-    let manifest = Manifest::parse(text).map_err(|e| format!("{dir}Cargo.toml: {e}"))?;
-    let table = manifest.as_table();
-    let Some(package) = table.get("package") else {
-        return Ok(());
-    };
-    if let Some(lib) = table.get("lib") {
-        let path = lib
-            .get("path")
-            .and_then(|v| v.as_str())
-            .unwrap_or("src/lib.rs");
-        roots.insert(format!("{dir}{path}"));
-    } else if package.get("autolib").and_then(|v| v.as_bool()) != Some(false) {
-        roots.insert(format!("{dir}src/lib.rs"));
-    }
-    if package.get("autobins").and_then(|v| v.as_bool()) != Some(false) {
-        roots.insert(format!("{dir}src/main.rs"));
-    }
-    if let Some(bins) = table.get("bin").and_then(|v| v.as_array_of_tables()) {
-        for bin in bins {
-            if let Some(path) = bin.get("path").and_then(|v| v.as_str()) {
-                roots.insert(format!("{dir}{path}"));
-            }
-        }
-    }
-    Ok(())
+fn auto_binary(path: &str) -> Option<&str> {
+    let path = path.strip_prefix("src/bin/")?;
+    let name = path
+        .strip_suffix("/main.rs")
+        .or_else(|| path.strip_suffix(".rs"))?;
+    (!name.is_empty() && !name.starts_with('.') && !name.contains('/')).then_some(name)
 }
 
 impl Project {
+    fn cargo_roots(&mut self, dir: &str, text: String) -> Result<Option<String>, String> {
+        let manifest = Manifest::parse(text).map_err(|e| format!("{dir}Cargo.toml: {e}"))?;
+        let table = manifest.as_table();
+        let Some(package) = table.get("package") else {
+            return Ok(None);
+        };
+        let auto = package.get("autobins").and_then(|v| v.as_bool()) != Some(false);
+        let mut implicit = BTreeSet::new();
+        if let Some(bins) = table.get("bin").and_then(|v| v.as_array_of_tables()) {
+            for bin in bins {
+                if let Some(path) = bin.get("path").and_then(|v| v.as_str()) {
+                    self.binaries.insert(format!("{dir}{path}"));
+                } else if let Some(name) = bin.get("name").and_then(|v| v.as_str()) {
+                    implicit.insert(name);
+                }
+            }
+        }
+        let package_name = package.get("name").and_then(|v| v.as_str());
+        for file in self.files.keys() {
+            let Some(path) = file.strip_prefix(dir) else {
+                continue;
+            };
+            let name = if path == "src/main.rs" {
+                package_name
+            } else {
+                auto_binary(path)
+            };
+            if name.is_some_and(|name| auto || implicit.contains(name)) {
+                self.binaries.insert(file.clone());
+            }
+        }
+        let lib = table.get("lib");
+        if lib.is_none() && package.get("autolib").and_then(|v| v.as_bool()) == Some(false) {
+            return Ok(None);
+        }
+        let path = lib
+            .and_then(|t| t.get("path"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("src/lib.rs");
+        Ok(Some(format!("{dir}{path}")))
+    }
+
     pub(super) fn load_modules(&mut self, files: Vec<Document>) -> Result<(), String> {
-        let mut roots = BTreeSet::new();
+        let mut manifests = Vec::new();
         for Document { file, text } in files {
             if let Some(dir) = file.strip_suffix("Cargo.toml") {
-                cargo_roots(dir, text, &mut roots)?;
+                manifests.push((dir.to_owned(), text));
             } else if file.ends_with(".rs") {
                 let tree = guest::parse_tree(&tree_sitter_rust::LANGUAGE.into(), text.as_bytes())
                     .map_err(|e| e.to_string())?;
                 self.files.insert(file, File { text, tree });
             }
         }
+        let mut roots = BTreeSet::new();
+        for (dir, text) in manifests {
+            roots.extend(self.cargo_roots(&dir, text)?);
+        }
+        roots.extend(self.binaries.iter().cloned());
         self.discover_modules(roots)
     }
 
@@ -202,6 +229,13 @@ impl Project {
         let syntax = &self.files[&selected.file];
         let item = syntax.item(selected.start, selected.end)?;
         let label = syntax.text(name(item)?);
+        if source.is_empty()
+            && self.binaries.contains(&selected.file)
+            && item.kind() == "function_item"
+            && names::same(label, "main")
+        {
+            return Err("Cannot move a binary entry point out of its crate root".into());
+        }
         if item.kind() == "struct_item"
             && let Some(fields) = item
                 .child_by_field_name("body")

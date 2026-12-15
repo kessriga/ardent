@@ -109,6 +109,70 @@ pub(super) fn source_import<'tree>(
     })
 }
 
+fn has_glob(node: Node<'_>) -> bool {
+    node.kind() == "use_wildcard" || node.named_children(&mut node.walk()).any(has_glob)
+}
+
+fn check_constructor(
+    file: &File,
+    item: Node<'_>,
+    owner: &[String],
+    destination: &[String],
+) -> Result<(), String> {
+    let Some(fields) = item
+        .child_by_field_name("body")
+        .filter(|n| n.kind() == "ordered_field_declaration_list")
+    else {
+        return Ok(());
+    };
+    for field in fields.children_by_field_name("type", &mut fields.walk()) {
+        let modifier = crate::properties::tuple_field_modifier(field).map_or("", |v| file.text(v));
+        if scope(owner, modifier)?.is_some_and(|path| !destination.starts_with(&path)) {
+            return Err(format!(
+                "Cannot access tuple constructor {} at the destination",
+                file.text(name(item)?)
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn is_struct_update(node: Node<'_>) -> bool {
+    let Some(expr) = ancestors(node).find(|n| n.kind() == "struct_expression") else {
+        return false;
+    };
+    expr.child_by_field_name("name")
+        .is_some_and(|n| n.byte_range().contains(&node.start_byte()))
+        && expr.child_by_field_name("body").is_some_and(|body| {
+            body.named_children(&mut body.walk())
+                .any(|n| n.kind() == "base_field_initializer")
+        })
+}
+
+fn check_update(
+    file: &File,
+    item: Node<'_>,
+    destination: &[String],
+    caller: &[String],
+) -> Result<(), String> {
+    let Some(fields) = item.child_by_field_name("body") else {
+        return Ok(());
+    };
+    for field in fields
+        .named_children(&mut fields.walk())
+        .filter(|n| n.kind() == "field_declaration")
+    {
+        let modifier = visibility(field).map_or("", |v| file.text(v));
+        if scope(destination, modifier)?.is_some_and(|path| !caller.starts_with(&path)) {
+            return Err(format!(
+                "Cannot verify struct update access to field {}",
+                file.text(name(field)?)
+            ));
+        }
+    }
+    Ok(())
+}
+
 // Inference can require access to a private type that never appears in the moved text.
 fn check_dependency_types(
     file: &File,
@@ -330,6 +394,13 @@ impl Project {
             }
             let file = &self.files[&observed.file];
             let node = file.node(observed)?;
+            if item.kind() == "struct_item" && is_struct_update(node) {
+                check_update(source, item, destination, &caller)?;
+            }
+            // Self follows the verified impl header, which stays in the original module.
+            if file.text(node) == "Self" && ancestors(node).any(|n| n.kind() == "impl_item") {
+                continue;
+            }
             if internal && qualified(node) == node {
                 continue;
             }
@@ -446,6 +517,18 @@ impl Project {
         };
         check_dependency_types(file, decl, &owner, destination)?;
         let token = self.files[&selected.file].node(site)?;
+        if decl.kind() == "struct_item" && token.kind() == "identifier" {
+            check_constructor(file, decl, &owner, destination)?;
+        }
+        if owner != self.module(selected)?
+            && module_body(token).is_some_and(|body| {
+                body.named_children(&mut body.walk()).any(|n| {
+                    n.kind() == "use_declaration" && visibility(n).is_none() && has_glob(n)
+                })
+            })
+        {
+            return Err("Cannot verify remaining uses of a Rust glob import".into());
+        }
         if token.kind() == "field_identifier"
             && let Some(trait_node) = ancestors(decl).find(|n| n.kind() == "trait_item")
         {

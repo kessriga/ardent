@@ -93,6 +93,7 @@ fn inside(outer: &Span, inner: &Span) -> bool {
 
 struct Project {
     files: BTreeMap<String, File>,
+    binaries: BTreeSet<String>,
     owners: BTreeMap<String, (String, Module)>,
     modules: BTreeMap<(String, Module), Span>,
     movement: Request,
@@ -107,6 +108,7 @@ impl Project {
     fn load(files: Vec<Document>, movement: Request) -> Result<Self, String> {
         let mut project = Self {
             files: BTreeMap::new(),
+            binaries: BTreeSet::new(),
             owners: BTreeMap::new(),
             modules: BTreeMap::new(),
             movement,

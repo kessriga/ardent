@@ -318,3 +318,45 @@ fn attributes_that_can_resolve_macros_block_move() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn binary_targets_keep_their_entry_points() -> Result<(), String> {
+    let source = "fn main(){} mod engine { fn f(){} } mod control { /*here*/ }";
+    for (path, extra) in [
+        ("src/main.rs", ""),
+        ("src/bin/tool.rs", ""),
+        ("src/bin/tool/main.rs", ""),
+        ("app.rs", "[[bin]]\nname='app'\npath='app.rs'\n"),
+    ] {
+        let files = vec![
+            document("Cargo.toml", &format!("[package]\nname='app'\n{extra}")),
+            document(path, source),
+        ];
+        let request = |item: &str| Request {
+            selected: occurrence(path, source, item),
+            destination: occurrence(path, source, "mod control { /*here*/ }"),
+            insertion: source.find("/*here*/").expect("inline module") as u32,
+        };
+        let main = request("fn main(){}");
+        let other = request("fn f(){}");
+        assert_eq!(
+            Component::eligible(files.clone(), vec![main.clone()])?,
+            [false]
+        );
+        assert!(
+            Component::queries(files.clone(), main)
+                .expect_err("entry point")
+                .contains("entry point")
+        );
+        assert_eq!(Component::eligible(files, vec![other.clone()])?, [true]);
+        if extra.is_empty() {
+            let files = vec![
+                document("Cargo.toml", "[package]\nname='app'\nautobins=false\n"),
+                document(path, source),
+            ];
+            assert!(Project::new(files, other).is_err());
+        }
+    }
+    project(source, "fn main(){}", "a.rs", "")?;
+    Ok(())
+}

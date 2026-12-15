@@ -87,7 +87,7 @@ fn move_rust_function() -> io::Result<()> {
         fs::read_to_string(root.join("src/calls.rs"))?,
         caller.replace("engine", "control")
     );
-    Ok(())
+    check_crate(root, "src/lib.rs")
 }
 
 fn crate_project(source: &[u8]) -> io::Result<(tempfile::TempDir, Project)> {
@@ -150,7 +150,7 @@ fn move_projected_function() -> io::Result<()> {
     assert!(saved.contains("Keep") && saved != original);
     assert!(fs::read_to_string(root.join("control.rs"))?.contains("pub fn reset"));
     assert!(fs::read_to_string(root.join("calls.rs"))?.contains("crate::control::reset();"));
-    Ok(())
+    check_crate(root, "a.rs")
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn live_rust_move_requires_the_fields_own_visibility_grant() -> io::Result<()> {
 #[test]
 #[ignore = "runs in an isolated child process"]
 fn move_implemented_type() -> io::Result<()> {
-    let source=b"mod engine { pub struct Engine { state: bool } impl Engine { fn read(&self)->bool { self.state } } trait T {} impl T for Engine {} }\nmod control;\n";
+    let source=b"mod engine { pub struct Engine { state: bool } impl Engine { fn read(&self)->bool { self.state } fn new()->Self { Self {state:true} } } trait T {} impl T for Engine {} }\nmod control;\n";
     let (dir, project) = crate_project(source)?;
     let root = dir.path();
     let target = "a.rs#mod engine/struct Engine";
@@ -202,8 +202,9 @@ fn move_implemented_type() -> io::Result<()> {
     let old = fs::read_to_string(root.join("a.rs"))?;
     assert!(old.contains("impl crate::control::Engine"), "{old}");
     assert!(old.contains("impl T for crate::control::Engine"), "{old}");
+    assert!(old.contains("fn new()->Self { Self {state:true} }"));
     assert!(fs::read_to_string(root.join("control.rs"))?.contains("pub(crate) state: bool"));
-    Ok(())
+    check_crate(root, "a.rs")
 }
 
 #[test]
@@ -322,17 +323,17 @@ fn move_trait_user() -> io::Result<()> {
         after.starts_with(unrelated) && after.contains("{use crate::engine::Draw as _;"),
         "{after}"
     );
-    check_crate(dir.path())
+    check_crate(dir.path(), "a.rs")
 }
 
-fn check_crate(root: &Path) -> io::Result<()> {
+fn check_crate(root: &Path, entry: &str) -> io::Result<()> {
     let output = Command::new("rustc")
         .current_dir(root)
         .args([
             "--edition=2024",
             "--crate-type=lib",
             "--emit=metadata",
-            "a.rs",
+            entry,
         ])
         .output()?;
     assert!(
@@ -395,7 +396,7 @@ fn move_private_method_user() -> io::Result<()> {
     );
     project.execute_preview(target, &revision, &request, &digest)?;
     assert!(fs::read_to_string(dir.path().join("a.rs"))?.contains("pub(crate) fn hidden"));
-    check_crate(dir.path())
+    check_crate(dir.path(), "a.rs")
 }
 
 #[test]
@@ -407,6 +408,24 @@ fn live_rust_move_preserves_patterns_and_rejects_unverified_fields_and_imports()
 #[ignore = "runs in an isolated child process"]
 fn move_pattern_or_conflict() -> io::Result<()> {
     for (source, destination, path, reason) in [
+        (
+            "mod engine {pub fn moved(){let _ = Token(7);} pub struct Token(u8);}\nmod control;\n",
+            "",
+            "fn moved",
+            "tuple constructor",
+        ),
+        (
+            "mod engine {pub struct Model {pub a:u32,b:u32} pub fn update(x:Model)->Model { Model{a:1,..x} }}\nmod control;\n",
+            "",
+            "struct Model",
+            "struct update access",
+        ),
+        (
+            "#![deny(unused_imports)]\nmod engine {pub fn moved(){helper();} use crate::*;} fn helper(){}\nmod control;\n",
+            "",
+            "fn moved",
+            "glob import",
+        ),
         (
             "mod engine {pub fn moved(){ accept(&[]); } struct Token; fn accept(_: &[Token]){} }\nmod control;\n",
             "",
@@ -517,7 +536,7 @@ fn move_pattern_or_conflict() -> io::Result<()> {
             !remaining.is_empty()
         );
         assert!(fs::read_to_string(dir.path().join("control.rs"))?.contains("crate::helper();"));
-        check_crate(dir.path())?;
+        check_crate(dir.path(), "a.rs")?;
     }
     let source = b"mod engine { pub fn moved() -> bool { if let ZERO = 7 { true } else { false } } const ZERO: u32 = 0; }\nmod control;\n";
     let (dir, mut project) = crate_project(source)?;
@@ -537,5 +556,5 @@ fn move_pattern_or_conflict() -> io::Result<()> {
     project.execute_preview(target, &revision, &request, &digest)?;
     let moved = fs::read_to_string(dir.path().join("control.rs"))?;
     assert!(moved.contains("if let crate::engine::ZERO = 7"), "{moved}");
-    check_crate(dir.path())
+    check_crate(dir.path(), "a.rs")
 }
