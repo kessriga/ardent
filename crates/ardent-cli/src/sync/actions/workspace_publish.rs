@@ -758,6 +758,7 @@ mod tests {
         Ok((
             dir,
             PreparedWorkspaceEdit {
+                notes: Vec::new(),
                 result_path: "a.rs#new".into(),
                 files,
                 moves: Vec::new(),

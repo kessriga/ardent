@@ -239,6 +239,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                     node_path: edit.result_path,
                     digest,
                     replacements: edit.replacements,
+                    notes: edit.notes,
                     moves: edit.moves,
                 }
             } else {

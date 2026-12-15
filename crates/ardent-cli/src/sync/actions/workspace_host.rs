@@ -79,6 +79,14 @@ pub(crate) struct WorkspaceReview {
     tag_revision: Option<String>,
 }
 
+fn workspace_verb(id: &str) -> ActionVerb {
+    if id == "move-node" {
+        ActionVerb::MoveNode
+    } else {
+        ActionVerb::Workspace
+    }
+}
+
 impl Selection {
     pub(crate) fn review_replacements(
         &self,
@@ -117,11 +125,7 @@ impl Selection {
             .action_declarations(node, &self.bytes, &self.definitions)?;
         let mut offers = Vec::new();
         for action in &self.workspace.registrations {
-            let verb = if action.id == "move-node" {
-                ActionVerb::MoveNode
-            } else {
-                ActionVerb::Workspace
-            };
+            let verb = workspace_verb(&action.id);
             let Some(grant) = declarations.iter().find(|grant| {
                 grant.verb == verb && (verb == ActionVerb::MoveNode || grant.target == action.id)
             }) else {
@@ -208,11 +212,7 @@ impl Selection {
             let paths = relocation.verify(&edit, node, arguments)?;
             let mut transfer =
                 Transfer::prepare(&project.root, paths, &self.definitions, &staged.authored)?;
-            transfer.notes = edit
-                .replacements
-                .iter()
-                .flat_map(|r| r.notes.iter().cloned())
-                .collect();
+            transfer.notes.clone_from(&edit.notes);
             Some(transfer)
         } else {
             let expected_range =
@@ -263,11 +263,7 @@ impl Selection {
         if !offers.contains(&request.offer) {
             return Err(stale());
         }
-        let verb = if request.id == "move-node" {
-            ActionVerb::MoveNode
-        } else {
-            ActionVerb::Workspace
-        };
+        let verb = workspace_verb(&request.id);
         let call = self
             .definitions
             .action_call(verb, &request.id)
@@ -405,16 +401,9 @@ impl WorkspaceRequest {
         Ok(())
     }
     pub(crate) fn digest(&self) -> io::Result<String> {
-        let notes = self
-            .edit
-            .replacements
-            .iter()
-            .flat_map(|r| &r.notes)
-            .collect::<Vec<_>>();
         Ok(structure::content_hash(&serde_json::to_vec(&(
             self,
             &self.transfer,
-            notes,
         ))?))
     }
 
@@ -677,6 +666,7 @@ impl Project {
             node_path: request.edit.result_path,
             digest,
             replacements: request.edit.replacements,
+            notes: request.edit.notes,
             moves: request.edit.moves,
         })
     }
@@ -709,6 +699,7 @@ impl Project {
             node_path: request.edit.result_path.clone(),
             digest: digest.clone(),
             replacements: request.edit.replacements.clone(),
+            notes: request.edit.notes.clone(),
             moves: request.edit.moves.clone(),
         };
         *self

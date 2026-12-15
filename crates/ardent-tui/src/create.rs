@@ -127,6 +127,7 @@ impl Draft {
                 digest,
                 replacements,
                 moves,
+                ..
             } => {
                 let step = PlanStep {
                     summary: format!("@{} on {}", self.request.verb, self.parent),

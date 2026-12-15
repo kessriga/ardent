@@ -30,7 +30,7 @@ fn move_rust_function() -> io::Result<()> {
     let args = ["src/control.rs".to_string()];
     let preview =
         project.review_workspace_action(target, &revision, "rust.move", &args, &|| true)?;
-    let response = crate::agent::preview_response(&preview)?;
+    let response = serde_json::to_value(&preview)?;
     let notes = response["notes"].as_array().expect("hosted move notes");
     assert!(
         notes
@@ -371,18 +371,14 @@ fn move_private_method_user() -> io::Result<()> {
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     fs::remove_file(tags.join("@tags.yaml"))?;
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
-    let ActionPreview::Complete {
-        digest,
-        replacements,
-        ..
-    } = project.preview(target, &revision, &request, &|| true)?
+    let ActionPreview::Complete { digest, notes, .. } =
+        project.preview(target, &revision, &request, &|| true)?
     else {
         return Err(io::Error::other("missing preview"));
     };
     assert!(
-        replacements
+        notes
             .iter()
-            .flat_map(|r| &r.notes)
             .any(|s| s.contains("hidden") && s.contains("pub(crate)"))
     );
     project.execute_preview(target, &revision, &request, &digest)?;

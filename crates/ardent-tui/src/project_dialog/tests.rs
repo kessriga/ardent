@@ -125,6 +125,7 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             Ok(ActionPreview::Complete {
                 node_path: node.into(),
                 digest: "reviewed".into(),
+                notes: Vec::new(),
                 moves: vec![ReviewedMove {
                     from: "before.rs".into(),
                     to: "after.rs".into(),
@@ -1459,6 +1460,7 @@ impl SourceActions for Properties {
     ) -> io::Result<ardent_core::actions::ActionPreview> {
         assert_eq!(request.arguments, ["demo.deadline", "tomorrow"]);
         Ok(ardent_core::actions::ActionPreview::Complete {
+            notes: Vec::new(),
             moves: Vec::new(),
             replacements: vec![ardent_core::actions::ReviewedReplacement::from_range(
                 "notes.md",

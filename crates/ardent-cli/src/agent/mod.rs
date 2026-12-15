@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::io;
 
 use ardent_core::actions::{
-    ActionChoice, ActionId, ActionParameter, ActionPreview, AvailableActions,
-    DELETE_NODE_DESCRIPTION, PreviewRequest, PropertyBinding, SiblingPlacement,
+    ActionChoice, ActionId, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION,
+    PreviewRequest, PropertyBinding, SiblingPlacement,
 };
 use ardent_core::project_tags::TagHost;
 use ardent_core::tags::ActionVerb;
@@ -306,17 +306,6 @@ struct PreviewCall {
     scope: Option<String>,
 }
 
-fn preview_response(preview: &ActionPreview) -> io::Result<Value> {
-    let mut response = serde_json::to_value(preview)?;
-    if let ActionPreview::Complete { replacements, .. } = preview {
-        let notes: Vec<_> = replacements.iter().flat_map(|r| &r.notes).collect();
-        if !notes.is_empty() {
-            response["notes"] = json!(notes);
-        }
-    }
-    Ok(response)
-}
-
 impl codex::Tools for ProjectTools<'_> {
     fn call(&mut self, name: &str, args: Value) -> io::Result<Value> {
         let argument = |key: &str| {
@@ -389,7 +378,7 @@ impl codex::Tools for ProjectTools<'_> {
                     &|| self.feedback.active(),
                 )?;
                 observe(&mut self.revisions, &file, &call.revision)?;
-                preview_response(&preview)
+                Ok(serde_json::to_value(preview)?)
             }
             _ => Err(io::Error::other("unknown project read tool")),
         }

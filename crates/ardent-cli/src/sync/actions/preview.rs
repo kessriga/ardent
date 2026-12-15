@@ -377,6 +377,7 @@ impl Selection {
             }
             Preview::Complete(edit) => Ok(ActionPreview::Complete {
                 replacements: self.review_replacements(&edit)?,
+                notes: Vec::new(),
                 moves: Vec::new(),
                 digest: self.digest(&self.action_revision, path, request, &edit)?,
                 node_path: edit.path,

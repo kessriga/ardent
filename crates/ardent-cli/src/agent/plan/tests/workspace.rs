@@ -472,6 +472,7 @@ fn outline_and_agent_review_the_same_concrete_replacements() -> io::Result<()> {
         digest,
         replacements,
         moves,
+        ..
     } = project.preview(TARGET, &revision, &rename_request(&args), &|| true)?
     else {
         return Err(io::Error::other("expected rename preview"));

@@ -242,10 +242,8 @@ pub(super) fn load(root: &Path) -> io::Result<Option<(WorkspaceRequest, Approval
         .request
         .transfer
         .clone_from(&witness.progress.transfer);
-    if let Some(transfer) = &record.request.transfer
-        && let Some(first) = record.request.edit.replacements.first_mut()
-    {
-        first.notes.clone_from(&transfer.notes);
+    if let Some(transfer) = &record.request.transfer {
+        record.request.edit.notes.clone_from(&transfer.notes);
     }
     if witness.phase == Phase::Preparing {
         private.write(Phase::Active, witness.digest, &witness.progress)?;

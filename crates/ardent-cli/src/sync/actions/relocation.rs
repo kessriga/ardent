@@ -245,15 +245,7 @@ impl Relocation {
             result_path: parent.into(),
             replacements: scope.replacements.clone(),
         };
-        let checked = snapshot.validate(
-            ProviderEdit {
-                moves: vec![],
-                result_path: parent.into(),
-                replacements: scope.replacements.clone(),
-            },
-            scope,
-            active,
-        )?;
+        let checked = snapshot.validate(answer.clone(), scope, active)?;
         let paths = self.correspondence(&checked, node, parent)?;
         answer.result_path = paths.get(&node.path).ok_or_else(invalid)?.clone();
         Ok(answer)

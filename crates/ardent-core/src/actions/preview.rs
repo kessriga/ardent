@@ -139,6 +139,8 @@ pub enum ActionPreview {
         digest: String,
         replacements: Vec<super::ReviewedReplacement>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
+        notes: Vec<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
         moves: Vec<super::ReviewedMove>,
     },
 }

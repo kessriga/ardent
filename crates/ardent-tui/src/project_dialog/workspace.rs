@@ -223,6 +223,7 @@ fn review_workspace(
         digest,
         replacements,
         moves,
+        notes,
     } = preview
     else {
         return Err(io::Error::other("Workspace action requires more input."));
@@ -240,7 +241,7 @@ fn review_workspace(
         summary: format!("@{} on {}", offer.id, offer.node_path),
         reason: "Requested from the outline".into(),
         details: std::iter::once(format!("result: {node_path}"))
-            .chain(replacements.iter().flat_map(|r| r.notes.iter().cloned()))
+            .chain(notes)
             .collect(),
         initialized_type: None,
         replaces_contents: false,

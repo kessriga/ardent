@@ -131,6 +131,7 @@ mod tests {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             Ok(ActionPreview::Complete {
+                notes: Vec::new(),
                 moves: Vec::new(),
                 replacements: Vec::new(),
                 node_path: "file#child".into(),

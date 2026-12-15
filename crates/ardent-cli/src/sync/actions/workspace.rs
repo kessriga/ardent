@@ -81,6 +81,7 @@ pub(crate) struct WorkspaceScope {
     pub moves: Vec<ReviewedMove>,
 }
 
+#[derive(Clone)]
 pub(crate) struct ProviderEdit {
     pub moves: Vec<ReviewedMove>,
     pub result_path: String,
@@ -363,14 +364,12 @@ impl WorkspaceSnapshot {
             );
         }
         verify_scope(&replacements, &scope.replacements, active)?;
-        if let Some(first) = replacements.first_mut() {
-            first.notes.clone_from(&scope.notes);
-        }
         verify_moves(&edit.moves, &scope.moves)?;
         let (move_directories, move_sources) =
             super::workspace_publish::review_moves(&self.root, &edit.moves, self.files(), active)?;
         self.verify_move_policy(&edit.moves, &move_directories, active)?;
         Ok(PreparedWorkspaceEdit {
+            notes: scope.notes.clone(),
             result_path: edit.result_path,
             moves: edit.moves,
             move_directories,
@@ -510,6 +509,8 @@ mod file_bytes {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparedWorkspaceEdit {
+    #[serde(skip)]
+    pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<ReviewedMove>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
