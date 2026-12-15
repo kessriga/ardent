@@ -9,7 +9,7 @@ use ardent_core::actions::{ActionParameter, ReviewedMove, ReviewedReplacement};
 use ardent_core::config;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::structure;
-use ardent_core::view::FieldValue;
+use ardent_core::view::{FieldValue, ViewFile};
 use ardent_format::{MAX_SOURCE_BYTES, patterns};
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +108,7 @@ pub(crate) struct WorkspaceRevisions {
 pub(crate) struct WorkspaceSnapshot {
     root: PathBuf,
     projected: BTreeMap<String, Vec<u8>>,
+    pub(super) projected_tags: BTreeMap<String, (Option<String>, ViewFile)>,
     relocated: BTreeMap<String, String>,
     revisions: WorkspaceRevisions,
 }
@@ -154,6 +155,7 @@ impl WorkspaceSnapshot {
         Ok(Self {
             root: project.root.clone(),
             projected: BTreeMap::new(),
+            projected_tags: BTreeMap::new(),
             relocated: BTreeMap::new(),
             revisions: WorkspaceRevisions {
                 files: revisions,

@@ -43,7 +43,7 @@ fn markdown_move_discovers_only_receiving_parents_and_checks_direct_invocations(
                     path,
                     "move-node",
                     &["into".into(), parent.into()],
-                    &BTreeMap::new(),
+                    &Default::default(),
                     &|| true
                 )
                 .is_err()
@@ -87,7 +87,7 @@ fn a_section_can_move_to_an_earlier_parent_or_to_a_file_root() -> io::Result<()>
             path,
             "move-node",
             &["into".into(), parent.into()],
-            &BTreeMap::new(),
+            &Default::default(),
             &|| true,
         )?;
         assert_eq!(review.request.edit.result_path, expected);
@@ -111,7 +111,7 @@ fn approved_transfer_rejects_a_forged_result_and_a_late_view_change() -> io::Res
             path,
             "move-node",
             &args,
-            &BTreeMap::new(),
+            &Default::default(),
             &|| true,
         )?;
         if forged {
@@ -243,7 +243,7 @@ fn recover_each_authored_boundary_without_replaying_completed_writes() -> io::Re
             path,
             "move-node",
             &args,
-            &BTreeMap::new(),
+            &Default::default(),
             &|| true,
         )?;
         let active = || {
@@ -349,12 +349,121 @@ fn approval_cannot_be_redirected_or_used_after_destination_policy_changes() -> i
             .execute_preview(target, &revision, &intended, &digest)
             .is_err()
     );
-    assert!(
-        project
-            .preview(target, &revision, &intended, &|| true)
-            .is_err()
-    );
+    let denied = project
+        .preview(target, &revision, &intended, &|| true)
+        .expect_err("disabled destination");
+    assert!(denied.to_string().contains("b.md#Manual"), "{denied}");
     assert_eq!(fs::read(root.join("a.md"))?, source);
     assert_eq!(fs::read(root.join("b.md"))?, dest);
+    Ok(())
+}
+
+#[test]
+fn consecutive_moves_share_projected_notes_and_config() -> io::Result<()> {
+    let first = b"# A\n## One\n";
+    let second = b"# C\n## Two\n";
+    let (dir, project) = format_project("markdown", "a.md", first)?;
+    let root = dir.path();
+    fs::write(root.join("b.md"), "# B\n")?;
+    fs::write(root.join("c.md"), second)?;
+    fs::write(root.join("d.md"), "# D\n")?;
+    let config = root.join(".ardent/config.yaml");
+    fs::write(
+        &config,
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {target: reference}\n    fields: {review.target: '@[a.md#A/One]'}\n",
+    )?;
+    let (outline, _) = project.agent_outline("a.md", first, &|| true)?;
+    let node = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == "a.md#A/One")
+        .expect("first section");
+    let local = root.join(".ardent/views/a.md");
+    fs::create_dir_all(&local)?;
+    let old = local.join("note.yaml");
+    fs::write(
+        &old,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{note: 'See @[c.md#C/Two]'}}\n",
+            node.path, node.fingerprint
+        ),
+    )?;
+    sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
+    let mut revisions = BTreeMap::from([
+        (
+            "a.md".into(),
+            project.agent_outline("a.md", first, &|| true)?.1,
+        ),
+        (
+            "c.md".into(),
+            project.agent_outline("c.md", second, &|| true)?.1,
+        ),
+    ]);
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"reason":"Move One","verb":"move-node","target":{"node_path":"a.md#A/One"},"arguments":["into","b.md#B"]},
+        {"reason":"Move Two","verb":"move-node","target":{"node_path":"c.md#C/Two"},"arguments":["into","d.md#D"]}
+    ]}))?;
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert!(old.exists());
+    review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    assert!(!old.exists());
+    let saved = fs::read_to_string(root.join(".ardent/views/b.md/note.yaml"))?;
+    assert!(
+        saved.contains("b.md#B/One") && saved.contains("@[d.md#D/Two]"),
+        "{saved}"
+    );
+    assert!(fs::read_to_string(config)?.contains("b.md#B/One"));
+    assert_eq!(fs::read(root.join("d.md"))?, b"# D\n## Two\n");
+    Ok(())
+}
+
+#[test]
+fn later_move_checks_the_relocated_parents_restrictions_before_approval() -> io::Result<()> {
+    let source = b"# A\n## One\n### Child\n";
+    let other = b"# C\n## Parent\n### Middle\n#### Two\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    let root = dir.path();
+    fs::write(root.join("b.md"), "# B\n")?;
+    fs::write(root.join("c.md"), other)?;
+    let (outline, _) = project.agent_outline("a.md", source, &|| true)?;
+    let child = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == "a.md#A/One/Child")
+        .expect("child");
+    let views = root.join(".ardent/views/a.md");
+    fs::create_dir_all(&views)?;
+    fs::write(
+        views.join("@tags.yaml"),
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: ['move-node']}}\n",
+            child.path, child.fingerprint
+        ),
+    )?;
+    let mut revisions = BTreeMap::from([
+        (
+            "a.md".into(),
+            project.agent_outline("a.md", source, &|| true)?.1,
+        ),
+        (
+            "c.md".into(),
+            project.agent_outline("c.md", other, &|| true)?.1,
+        ),
+    ]);
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"reason":"Move One","verb":"move-node","target":{"node_path":"a.md#A/One"},"arguments":["into","b.md#B"]},
+        {"reason":"Move Two","verb":"move-node","target":{"node_path":"c.md#C/Parent/Middle/Two"},"arguments":["into","b.md#B/One/Child"]}
+    ]}))?;
+    let error = plan
+        .review(&project, &mut revisions, &|| true)
+        .expect_err("disabled parent");
+    assert!(
+        error
+            .to_string()
+            .contains("b.md#B/One/Child cannot receive"),
+        "{error}"
+    );
+    assert_eq!(fs::read(root.join("a.md"))?, source);
+    assert_eq!(fs::read(root.join("b.md"))?, b"# B\n");
     Ok(())
 }

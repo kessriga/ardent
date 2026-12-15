@@ -20,7 +20,35 @@ use super::{
     refresh_after_edit, source_file, workspace_publish, workspace_receipt,
 };
 use crate::sync::views;
-use crate::sync::views::transfer::Transfer;
+use crate::sync::views::transfer::{Projection, Transfer};
+
+#[derive(Default)]
+pub(crate) struct StagedWorkspace {
+    pub(crate) sources: Arc<BTreeMap<String, StagedSource>>,
+    authored: Projection,
+}
+
+impl StagedWorkspace {
+    fn project(&self, snapshot: &mut WorkspaceSnapshot, selection: &Selection) -> io::Result<()> {
+        for (file, stage) in self.sources.iter() {
+            snapshot.project(file, stage.bytes.clone())?;
+            if let Some(tags) = &stage.tags {
+                snapshot.projected_tags.insert(file.clone(), tags.clone());
+            }
+        }
+        // The selected source may already contain an earlier step's edits.
+        snapshot.project(&selection.file, selection.bytes.clone())?;
+        if snapshot.overlays().contains_key(&selection.file)
+            && let Some(view) = selection.tags.local_view()
+        {
+            snapshot.projected_tags.insert(
+                selection.file.clone(),
+                (selection.tags.disk_revision.clone(), view.clone()),
+            );
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceActions {
@@ -47,7 +75,7 @@ pub(crate) struct WorkspaceRequest {
 #[derive(Debug)]
 pub(crate) struct WorkspaceReview {
     pub(crate) request: WorkspaceRequest,
-    base: WorkspaceRevisions,
+    pub(crate) base: WorkspaceRevisions,
     tag_revision: Option<String>,
 }
 
@@ -143,7 +171,7 @@ impl Selection {
         path: &str,
         id: &str,
         arguments: &[String],
-        staged: &BTreeMap<String, StagedSource>,
+        staged: &StagedWorkspace,
         active: &dyn Fn() -> bool,
     ) -> io::Result<WorkspaceReview> {
         let offers = self.workspace_grants(active)?;
@@ -156,11 +184,7 @@ impl Selection {
         let mut snapshot =
             WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         let base = snapshot.revisions();
-        // Selection may already contain an earlier step's projected target.
-        for (file, stage) in staged {
-            snapshot.project(file, stage.bytes.clone())?;
-        }
-        snapshot.project(&self.file, self.bytes.clone())?;
+        staged.project(&mut snapshot, self)?;
         if snapshot.files() != &base.files
             && (!action.resolver.supports_projection() || !action.provider.supports_projection())
         {
@@ -173,13 +197,17 @@ impl Selection {
             .and_then(|index| self.outline.nodes.get(index))
             .ok_or_else(|| io::Error::other("Workspace action needs an outline target"))?;
         let mut edit = snapshot.prepare(action, node, &values, active)?;
+        if let Some(revision) = staged.authored.settings_revision() {
+            edit.revisions.project_settings = revision;
+        }
         let changed = edit
             .files
             .get(&self.file)
             .ok_or_else(|| io::Error::other("The action did not edit its declaration"))?;
         let transfer = if let Some(relocation) = self.relocation.iter().find(|r| r.handles(id)) {
             let paths = relocation.verify(&edit, node, arguments)?;
-            let mut transfer = Transfer::prepare(&project.root, paths, &self.definitions)?;
+            let mut transfer =
+                Transfer::prepare(&project.root, paths, &self.definitions, &staged.authored)?;
             transfer.notes = edit
                 .replacements
                 .iter()
@@ -422,7 +450,7 @@ impl WorkspaceRequest {
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         if let Some(transfer) = &self.transfer {
-            transfer.verify(&project.root)?
+            transfer.verify(&project.root, &Projection::default())?
         }
         let current = self.authorized_selection(project, lock, active)?;
         let resolver = &current.registration(&self.id)?.resolver;
@@ -529,8 +557,12 @@ impl WorkspaceReview {
     pub(crate) fn stage(
         &self,
         selected: &mut Selection,
-        staged: &mut BTreeMap<String, StagedSource>,
+        workspace: &mut StagedWorkspace,
     ) -> io::Result<()> {
+        if let Some(transfer) = &self.request.transfer {
+            workspace.authored.stage(transfer);
+        }
+        let staged = Arc::make_mut(&mut workspace.sources);
         for (file, change) in &self.request.edit.files {
             if file == &selected.file {
                 staged.insert(
@@ -541,10 +573,11 @@ impl WorkspaceReview {
                 StagedSource::project(staged, file, change.after.clone());
             }
             if let Some(transfer) = &self.request.transfer
-                && let Some(view) = transfer.staged_tags(file)?
+                && let Some((base, view)) = transfer.staged_tags(file)?
                 && let Some(stage) = staged.get_mut(file)
             {
-                stage.tags = Some(view);
+                let original = stage.tags.take().map_or(base, |(revision, _)| revision);
+                stage.tags = Some((original, view));
             }
         }
         Ok(())
@@ -554,12 +587,12 @@ impl WorkspaceReview {
         &self,
         project: &Project,
         selection: &Selection,
-        staged: &BTreeMap<String, StagedSource>,
+        staged: &StagedWorkspace,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let request = &self.request;
         if let Some(transfer) = &request.transfer {
-            transfer.verify(&project.root)?
+            transfer.verify(&project.root, &staged.authored)?
         }
         if selection.tags.disk_revision != self.tag_revision
             || action_revision(&selection.plugin, "") != request.format_revision
@@ -576,10 +609,7 @@ impl WorkspaceReview {
         let mut current =
             WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         workspace_publish::verify_revisions(&self.base, &current.revisions())?;
-        for (file, stage) in staged {
-            current.project(file, stage.bytes.clone())?;
-        }
-        current.project(&selection.file, selection.bytes.clone())?;
+        staged.project(&mut current, selection)?;
         request.verify_fresh_scope(selection, &current, active)?;
         Ok(())
     }
@@ -633,7 +663,14 @@ impl Project {
     ) -> io::Result<ActionPreview> {
         let selected = self.select(path, Some(revision), Some(active))?;
         let request = selected
-            .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
+            .prepare_workspace(
+                self,
+                path,
+                id,
+                arguments,
+                &StagedWorkspace::default(),
+                active,
+            )?
             .request;
         let digest = request.digest()?;
         Ok(ActionPreview::Complete {
@@ -654,7 +691,14 @@ impl Project {
     ) -> io::Result<ActionPreview> {
         let selected = self.select(path, Some(revision), Some(active))?;
         let request = selected
-            .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
+            .prepare_workspace(
+                self,
+                path,
+                id,
+                arguments,
+                &StagedWorkspace::default(),
+                active,
+            )?
             .request;
         // An approval belongs to exactly one review, even for identical repeated previews.
         workspace::check_active(active)?;

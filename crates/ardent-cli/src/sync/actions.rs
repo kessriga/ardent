@@ -37,6 +37,7 @@ pub(crate) mod workspace_publish;
 mod workspace_receipt;
 pub(crate) use properties::{owner_grants, unambiguous};
 pub(crate) use source_edit::{inspect_single, prepare_single_edit};
+pub(crate) use workspace_host::StagedWorkspace;
 pub(crate) use workspace_host::WorkspaceActions;
 pub(crate) use workspace_host::WorkspaceRequest;
 pub(crate) use workspace_host::WorkspaceReview;

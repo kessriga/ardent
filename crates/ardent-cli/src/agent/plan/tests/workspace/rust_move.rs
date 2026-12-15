@@ -120,7 +120,6 @@ fn move_projected_function() -> io::Result<()> {
     let mut revisions = BTreeMap::from([
         ("a.rs".into(), structure::content_hash(source)),
         ("calls.rs".into(), structure::content_hash(caller)),
-        ("control.rs".into(), structure::content_hash(b"")),
     ]);
     let plan: Plan = serde_json::from_value(json!({"steps":[
         {"reason":"Introduce another use","verb":"set-property","target":{"node_path":"calls.rs#fn run/body"},"arguments":["system.node.content","crate::engine::reset();"]},
@@ -184,7 +183,7 @@ fn move_implemented_type() -> io::Result<()> {
         target,
         "rust.move",
         &args,
-        &BTreeMap::new(),
+        &Default::default(),
         &|| true,
     )?;
     selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;

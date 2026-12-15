@@ -19,13 +19,50 @@ pub(in crate::sync) struct Transfer {
     writes: BTreeMap<PathBuf, Option<String>>,
 }
 
-fn load(dir: &Path) -> io::Result<files::Files> {
-    let mut errors = Vec::new();
-    let (all, unreadable) = files::discover(dir, Default::default(), &mut errors)?;
-    if !unreadable.is_empty() {
-        return Err(io::Error::other(errors.join(", ")));
+#[derive(Default)]
+pub(in crate::sync) struct Projection(BTreeMap<PathBuf, Option<String>>);
+
+impl Projection {
+    pub fn stage(&mut self, transfer: &Transfer) {
+        self.0.extend(transfer.writes.clone());
     }
-    Ok(all)
+
+    fn load(&self, dir: &Path) -> io::Result<(files::Files, Vec<u8>)> {
+        let mut errors = Vec::new();
+        let (mut all, unreadable) = files::discover(dir, Default::default(), &mut errors)?;
+        if !unreadable.is_empty() {
+            return Err(io::Error::other(errors.join(", ")));
+        }
+        let config = Path::new(config::FILE_NAME);
+        let mut bytes = read_regular(dir, config)?;
+        for (path, text) in &self.0 {
+            if path == config {
+                bytes = text
+                    .as_ref()
+                    .ok_or_else(|| conflict(path))?
+                    .as_bytes()
+                    .to_vec();
+            } else if let Some(text) = text {
+                all.insert(
+                    path.clone(),
+                    files::Stored {
+                        view: parse_view(path, text.as_bytes())?,
+                        digest: Some(structure::content_hash(text.as_bytes())),
+                    },
+                );
+            } else {
+                all.remove(path);
+            }
+        }
+        Ok((all, bytes))
+    }
+
+    pub fn settings_revision(&self) -> Option<String> {
+        self.0
+            .get(Path::new(config::FILE_NAME))?
+            .as_ref()
+            .map(|text| structure::content_hash(text.as_bytes()))
+    }
 }
 
 fn revisions(all: &files::Files) -> BTreeMap<PathBuf, String> {
@@ -46,9 +83,10 @@ impl Transfer {
         root: &Path,
         paths: BTreeMap<String, String>,
         definitions: &TagDefinitions,
+        projection: &Projection,
     ) -> io::Result<Self> {
         let dir = root.join(ARDENT_DIR);
-        let mut all = load(&dir)?;
+        let (mut all, bytes) = projection.load(&dir)?;
         let mut original = revisions(&all);
         let fixed = definitions.fixed_string_fields();
         let mut changed = BTreeSet::new();
@@ -115,7 +153,6 @@ impl Transfer {
             writes.insert(path, text);
         }
         let config = PathBuf::from(config::FILE_NAME);
-        let bytes = read_regular(&dir, &config)?;
         let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
         let updated = config_references::remap(text, &paths, None)?;
         original.insert(config.clone(), structure::content_hash(&bytes));
@@ -131,17 +168,17 @@ impl Transfer {
         })
     }
 
-    fn current(&self, dir: &Path) -> io::Result<BTreeMap<PathBuf, String>> {
-        let mut current = revisions(&load(dir)?);
+    fn current(dir: &Path, projection: &Projection) -> io::Result<BTreeMap<PathBuf, String>> {
+        let (all, bytes) = projection.load(dir)?;
+        let mut current = revisions(&all);
         let path = PathBuf::from(config::FILE_NAME);
-        let bytes = read_regular(dir, &path)?;
         current.insert(path, structure::content_hash(&bytes));
         Ok(current)
     }
 
-    pub fn verify(&self, root: &Path) -> io::Result<()> {
+    pub fn verify(&self, root: &Path, projection: &Projection) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
-        let current = self.current(&dir)?;
+        let current = Self::current(&dir, projection)?;
         if let Some(path) = current
             .keys()
             .chain(self.original.keys())
@@ -153,7 +190,7 @@ impl Transfer {
     }
 
     pub fn preflight(&self, root: &Path) -> io::Result<()> {
-        self.verify(root)?;
+        self.verify(root, &Projection::default())?;
         let dir = root.join(ARDENT_DIR);
         for (path, text) in &self.writes {
             let original = self
@@ -198,7 +235,7 @@ impl Transfer {
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
-        let current = self.current(&dir)?;
+        let current = Self::current(&dir, &Projection::default())?;
         let mut pending = Vec::new();
         for path in current
             .keys()

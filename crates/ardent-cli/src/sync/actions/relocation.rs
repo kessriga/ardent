@@ -94,7 +94,7 @@ impl Relocation {
             self.lock.try_clone()?,
             Some(StagedSource {
                 bytes: snapshot.source(file)?.into_owned(),
-                tags: None,
+                tags: snapshot.projected_tags.get(file).cloned(),
             }),
             None,
         )?;
@@ -173,12 +173,17 @@ impl Relocation {
                 .path
                 .strip_prefix(&node.path)
                 .is_some_and(|tail| tail.starts_with('/'))
-            || dest
-                .disabled_actions
-                .get(&parent.path)
-                .is_some_and(|keys| keys.contains("move-node"))
         {
             return Err(invalid());
+        }
+        let denied =
+            || io::Error::other(format!("{} cannot receive {}", parent.path, node.type_tag));
+        if dest
+            .disabled_actions
+            .get(&parent.path)
+            .is_some_and(|keys| keys.contains("move-node"))
+        {
+            return Err(denied());
         }
         let tags = dest.tags.lookup(&dest.file, dest.tag_outline()).assigned(
             parent,
@@ -189,7 +194,7 @@ impl Relocation {
             .definitions
             .accepts_subtree(&parent.type_tag, &tags, &node.type_tag)
         {
-            return Err(invalid());
+            return Err(denied());
         }
         let file = source_file(&node.path);
         let source = snapshot.source(&file)?;
