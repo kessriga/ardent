@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:02'
-updated_date: '2026-12-15 12:02'
+updated_date: '2026-12-15 12:29'
 labels: []
 milestone: m-4
 dependencies:
@@ -107,6 +107,11 @@ Second review. Protect constant patterns, tuple fields and destination imports i
 ranges and access properties. Preserve source permissions and verify receiving views before donor writes. Project sync
 changes and numbered references into subsequent steps. Consolidate review metadata and dispatch, update the plugin guide
 and verify with live projects and just check-fast.
+
+Third review. Verify source binding queries and scan consistency. Reject unsafe Rust field, signature, module and
+identifier cases. Account for prior hosted edits and reject unsupported file projections. Recheck authored permissions
+immediately before exchange and keep recovery evidence through cache loss. Add regressions, rebuild and verify the
+review reproductions.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -151,4 +156,18 @@ tests. All 199 guest tests, three packaging tests and 20 strict OpenSpec checks 
 projects, four moves compiled before and after, and two rejected moves left both files unchanged. The constant pattern
 returned false in both versions. A CLI move preserved mode 0600. The maintainer’s full just check and the archive remain
 pending.
+
+Third review fixes. The host now requires a reference query for the selected declaration’s own name, reuses the original
+outline and rechecks saved grants after language-server verification. Workspace publication keeps the active exchange in
+the existing private move storage. It still reads earlier approvals that used the cache.
+
+Hosted plans project saved note fingerprints after an ordinary source edit. Review rejects a transfer that cannot
+account for changes to saved data or a prior file rename. Rust Move checks module conditions, compares normalized
+identifiers and stops when it cannot verify field access or a helper’s return type.
+
+Third review verification. RUST_TEST_THREADS=2 just check-fast passed, including 47 browser tests, seven live Rust Move
+tests and recovery after cache loss. All 202 guest tests, three packaging tests and 20 strict OpenSpec checks passed.
+The browser rejected five unsafe moves in compiling Rust projects. Revoking permission during verification left both
+files unchanged. A hosted move kept the edited caller’s note, and a plan with a prior module rename stopped before
+approval. The maintainer’s full just check and the archive remain pending.
 <!-- SECTION:NOTES:END -->

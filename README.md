@@ -993,12 +993,18 @@ the project. Move requires a language server that can verify bindings in both ve
 cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Methods,
 trait members, modules and moves across crates are outside the current scope.
 
-Ardent follows Cargo targets and ordinary Rust module declarations. It stops if it encounters ambiguous module
-ownership, a module path override, a macro invocation or conditional compilation in the selected code, or a grouped
-import it would need to split. Ardent also stops if an explicit import already binds the name at the destination or if
-the move would change access to a tuple field. A tuple field has no name the server can use to verify a visibility edit.
-The server must resolve every queried use to a location in the tracked project. If a reference points outside the
-project, the review stops and reports the affected file.
+Ardent follows Cargo targets and ordinary Rust module declarations. It stops if module ownership is ambiguous, a module
+overrides its path, or conditional compilation controls the source or destination module. It also stops for macros or
+conditional compilation in the selection, a grouped import it would need to split, or a name conflict at the
+destination.
+
+Ardent rejects a move that changes access to a tuple field. It also rejects positional field access, tuple struct
+patterns and shorthand field patterns in the moved code because it cannot verify their field permissions. A call may
+require access to its return type even if the caller discards the result. Ardent stops if it cannot verify that access
+or if the server resolves a queried use outside the tracked project.
+
+A hosted plan can edit a caller before moving the declaration. If an earlier step renames a file, initializes saved
+properties, deletes a subtree or remaps node paths, review the move in a separate plan after that step.
 
 The CLI also accepts `create` and `delete`. To edit source content in scripts, use `set-property system.node.content`.
 
@@ -1026,10 +1032,11 @@ order.
 
 ### Recover an interrupted workspace edit
 
-Ardent stages replacement text under `.ardent/cache/tmp`. During a module move it holds the source in a private
-directory under `.ardent/.workspace-moves/` so it can recover the file or directory after you clear the cache. The files
-and their staging directories must share a filesystem. Ardent checks each destination before publishing the first file.
-If the filesystem cannot replace a file while preserving a concurrent save, Ardent stops and names the file.
+Ardent stages replacement text under `.ardent/cache/tmp/`. Before exchanging a file, it moves the completed replacement
+into a private directory under `.ardent/.workspace-moves/`. The same directory tree holds captured module sources. This
+lets sync verify an interrupted exchange even after you clear the cache. The files and their staging directories must
+share a filesystem. Ardent checks each destination before publishing the first file. If the filesystem cannot replace a
+file while preserving a concurrent save, Ardent stops and names the file.
 
 If Ardent stops while applying an approved workspace edit, run `ardent sync` in the same project under the account that
 approved it. Sync checks `.ardent/.pending-workspace-edit.yaml` against private verification data for that account. It
