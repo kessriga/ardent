@@ -29,6 +29,7 @@ mod lsp_session;
 mod placement;
 mod preview;
 mod properties;
+mod relocation;
 mod source_edit;
 pub(crate) mod workspace;
 mod workspace_host;
@@ -50,6 +51,7 @@ use discovery::ReferenceSources;
 pub(crate) struct Selection {
     root: PathBuf,
     language_target: Option<lsp::Target>,
+    relocation: Vec<Arc<relocation::Relocation>>,
     workspace: WorkspaceActions,
     action_revision: String,
     positions: Option<String>,
@@ -239,18 +241,7 @@ pub(super) fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
     )
 }
 
-pub(crate) fn source_file(node_path: &str) -> String {
-    let mut file = String::new();
-    let mut chars = node_path.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '#' => break,
-            '\\' => file.extend(chars.next()),
-            other => file.push(other),
-        }
-    }
-    file
-}
+pub(crate) use ardent_core::outline::source_file;
 
 fn refresh(
     project: &Project,
@@ -568,6 +559,7 @@ impl Project {
         let mut selection = Selection {
             root: self.root.clone(),
             language_target: None,
+            relocation: Vec::new(),
             workspace: self.workspace.clone(),
             action_revision: disk_revision.clone(),
             positions,
@@ -591,6 +583,7 @@ impl Project {
                 .extend(target.registrations());
             selection.language_target = Some(target);
         }
+        selection.register_relocation(self)?;
         Ok((selection, disk_revision))
     }
 

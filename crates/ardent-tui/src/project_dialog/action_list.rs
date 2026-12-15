@@ -171,6 +171,9 @@ impl ActionList {
         for offer in actions.workspace {
             let enabled = offer.enabled && !offer.granted_by.is_empty();
             let mut label = format!("@{}", offer.id);
+            if offer.id == ardent_core::actions::ActionId::MoveNode {
+                label.push_str(" into a new parent")
+            }
             if offer.node_path != target {
                 label.push_str(&format!(" on {}", offer.node_path));
             }

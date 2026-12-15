@@ -33,6 +33,12 @@ impl ReviewedPlan {
                     using.reverse();
                     details.push(format!("using: {}", using.join(", ")));
                 }
+                details.extend(
+                    reviewed
+                        .replacements
+                        .iter()
+                        .flat_map(|r| r.notes.iter().cloned()),
+                );
                 let (initialized_type, arguments) =
                     match (&action.verb, action.arguments.as_slice()) {
                         (ActionId::CreateNode, [kind]) if !action.initialization.is_empty() => {

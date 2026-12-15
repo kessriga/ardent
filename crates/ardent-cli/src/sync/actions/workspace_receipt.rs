@@ -105,8 +105,21 @@ pub(super) struct Approval {
 }
 
 impl Approval {
+    pub(super) fn checkpoint_view(&self, path: &Path) -> io::Result<()> {
+        let mut witness = self.private.read()?.ok_or_else(unverified)?;
+        if witness.phase != Phase::Active || witness.digest != self.digest {
+            return Err(unverified());
+        }
+        let transfer = witness.progress.transfer.as_mut().ok_or_else(unverified)?;
+        transfer.completed.insert(path.to_owned());
+        self.private
+            .write(Phase::Active, self.digest, &witness.progress)
+    }
+
     pub(super) fn checkpoint(&self, progress: &Progress) -> io::Result<()> {
-        self.private.write(Phase::Active, self.digest, progress)
+        let mut checkpoint = progress.clone();
+        checkpoint.transfer.clone_from(&self.progress.transfer);
+        self.private.write(Phase::Active, self.digest, &checkpoint)
     }
 }
 
@@ -145,7 +158,8 @@ pub(super) fn store(root: &Path, request: &WorkspaceRequest) -> io::Result<Appro
     verify_private_file(pending.as_file(), pending.path())?;
     pending.write_all(record.as_bytes())?;
     pending.as_file().sync_all()?;
-    let progress = Progress::default();
+    let mut progress = Progress::default();
+    progress.transfer.clone_from(&request.transfer);
     private.write(Phase::Preparing, digest, &progress)?;
     let target = project.join(RECORD);
     let file = pending.persist_noclobber(&target).map_err(|e| e.error)?;
@@ -223,7 +237,16 @@ pub(super) fn load(root: &Path) -> io::Result<Option<(WorkspaceRequest, Approval
         return Ok(None);
     }
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let record: Record<WorkspaceRequest> = yaml::read(text, 1).map_err(io::Error::other)?;
+    let mut record: Record<WorkspaceRequest> = yaml::read(text, 1).map_err(io::Error::other)?;
+    record
+        .request
+        .transfer
+        .clone_from(&witness.progress.transfer);
+    if let Some(transfer) = &record.request.transfer
+        && let Some(first) = record.request.edit.replacements.first_mut()
+    {
+        first.notes.clone_from(&transfer.notes);
+    }
     if witness.phase == Phase::Preparing {
         private.write(Phase::Active, witness.digest, &witness.progress)?;
     }

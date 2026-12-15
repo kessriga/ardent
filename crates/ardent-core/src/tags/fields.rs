@@ -100,6 +100,9 @@ impl TagDefinitions {
     }
 
     fn tag_value_member(&self, owner: &str, key: &str) -> Option<&MemberDefinition> {
+        if key == "system.node.receives" {
+            return Some(&MemberDefinition::Type(ValueType::TagList));
+        }
         if self.computed_member(key) {
             return None;
         }

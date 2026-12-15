@@ -24,6 +24,8 @@ use crate::sync::{source, source_insertion};
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Progress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) transfer: Option<crate::sync::views::transfer::Transfer>,
     completed: usize,
     exchanging: Option<Exchange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -49,6 +51,7 @@ impl Progress {
 
     fn completed(completed: usize) -> Self {
         Self {
+            transfer: None,
             completed,
             exchanging: None,
             move_identities: Vec::new(),
@@ -493,6 +496,7 @@ impl<'a> ApprovedPublication<'a> {
                     .map_err(failed)?,
             };
             let intent = Progress {
+                transfer: None,
                 completed: index,
                 exchanging: Some(exchange),
                 move_identities: Vec::new(),
@@ -881,6 +885,7 @@ mod tests {
         let target = Target::open(root, Path::new("a.rs"), b"old")?;
         let staged = target.stage_in(b"new", &cache)?;
         let progress = Progress {
+            transfer: None,
             move_identities: Vec::new(),
             exchanged_move_sources: BTreeMap::new(),
             capture: None,

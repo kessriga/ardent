@@ -1,9 +1,11 @@
 use std::io;
 
+use crate::value_choices::ValueChoices;
 use ardent_core::actions::{
     ActionPreview, Created, PreviewRequest, SourceActions, WorkspaceActionOffer,
 };
 use ardent_core::commands::{Command, CommandError, NodeCommands, Target};
+use ardent_core::{tags::ValueType, view::FieldValue};
 
 use super::{
     Actions, AgentPlan, Arguments, CommittedAgentEdit, Dialog, DialogKind, PlanStep, Stage,
@@ -90,6 +92,31 @@ impl Dialog {
             self.input
                 .values
                 .resize(offer.arguments.len(), String::new());
+            if let Some(destination) = offer
+                .arguments
+                .last()
+                .filter(|p| p.name == "destination" && p.value_type == ValueType::NodePath)
+                && let Some(values) = &destination.allowed_values
+            {
+                let paths = values
+                    .iter()
+                    .filter_map(|value| match value {
+                        FieldValue::Text(path) => Some(path.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                if offer.id == ardent_core::actions::ActionId::MoveNode && supplied.is_empty() {
+                    self.input.values[0] = "into".into();
+                }
+                self.input.focus = offer.arguments.len() - 1;
+                self.input.choices.resize_with(self.input.focus, || None);
+                self.input.choices.push(Some(ValueChoices::from_values(
+                    ValueType::NodePath,
+                    paths,
+                    "",
+                )));
+                self.input.choose();
+            }
             self.stage = Stage::WorkspaceInputs(command);
         }
     }
@@ -212,7 +239,9 @@ fn review_workspace(
     let step = PlanStep {
         summary: format!("@{} on {}", offer.id, offer.node_path),
         reason: "Requested from the outline".into(),
-        details: vec![format!("result: {node_path}")],
+        details: std::iter::once(format!("result: {node_path}"))
+            .chain(replacements.iter().flat_map(|r| r.notes.iter().cloned()))
+            .collect(),
         initialized_type: None,
         replaces_contents: false,
         arguments: offer

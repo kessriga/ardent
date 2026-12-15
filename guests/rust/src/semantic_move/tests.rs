@@ -1,0 +1,149 @@
+use super::*;
+
+fn document(file: &str, text: &str) -> Document {
+    Document {
+        file: file.into(),
+        text: text.into(),
+    }
+}
+
+fn occurrence(file: &str, text: &str, needle: &str) -> Span {
+    let start = text.find(needle).expect("fixture site") as u32;
+    Span {
+        file: file.into(),
+        start,
+        end: start + needle.len() as u32,
+    }
+}
+
+fn project(source: &str, item: &str, dest: &str, body: &str) -> Result<Project, String> {
+    let at = if dest == "a.rs" {
+        source.find("/*here*/").expect("inline destination")
+    } else {
+        body.len()
+    };
+    Project::new(
+        vec![
+            document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
+            document("a.rs", source),
+            document("src/main.rs", ""),
+            document("control.rs", body),
+        ],
+        Request {
+            selected: occurrence("a.rs", source, item),
+            destination: Span {
+                file: dest.into(),
+                start: 0,
+                end: at as u32,
+            },
+            insertion: at as u32,
+        },
+    )
+}
+
+#[test]
+fn crate_membership_comes_from_declared_targets_and_modules() -> Result<(), String> {
+    let src = "mod engine { fn f(){} } mod control; mod inline { /*here*/ }";
+    let p = project(src, "fn f(){}", "control.rs", "")?;
+    assert_eq!(p.destination()?, ["control"]);
+    assert_eq!(p.module(&p.movement.selected)?, ["engine"]);
+    assert_eq!(
+        project(src, "fn f(){}", "a.rs", "")?.destination()?,
+        ["inline"]
+    );
+    assert!(project(src, "fn f(){}", "src/main.rs", "").is_err());
+    assert!(project(src, "fn f(){}", "control.rs", "fn f() {}").is_err());
+    assert!(project("fn f(){}", "fn f(){}", "control.rs", "").is_err());
+    Ok(())
+}
+
+#[test]
+fn repair_relative_paths_and_trait_imports_together() -> Result<(), String> {
+    let item = "fn run(x: Model){self::help(); x.draw();}";
+    let src = format!(
+        "mod engine {{ pub struct Model; pub trait Draw {{ fn draw(&self); }} fn help(){{}} {item} }} mod control;"
+    );
+    let p = project(&src, item, "control.rs", "")?;
+    let answers = p
+        .questions()?
+        .into_iter()
+        .map(|question| {
+            let text = &src[question.site.start as usize..question.site.end as usize];
+            let binding = match text {
+                "Model" | "help" | "draw" | "x" => occurrence("a.rs", &src, text),
+                _ => question.site.clone(),
+            };
+            Fact {
+                question,
+                locations: vec![binding],
+            }
+        })
+        .collect::<Vec<_>>();
+    let plan = p.repairs(&answers)?;
+    for expected in [
+        "crate::engine::Model",
+        "crate::engine::help",
+        "use crate::engine::Draw as _;\n",
+        "pub(crate) ",
+    ] {
+        assert!(
+            plan.changes.iter().any(|c| c.text == expected),
+            "{expected}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn field_access_follows_the_implementation_that_stays_behind() -> Result<(), String> {
+    let item = "pub struct Engine { state: bool }";
+    let src = format!(
+        "mod engine {{ {item} impl Engine {{fn value(&self)->bool{{self.state}}}} trait T {{}} impl T for Engine {{}} }} mod control;"
+    );
+    let p = project(&src, item, "control.rs", "")?;
+    let answers = p
+        .questions()?
+        .into_iter()
+        .map(|question| {
+            let text = &src[question.site.start as usize..question.site.end as usize];
+            let locations = src
+                .match_indices(text)
+                .map(|(i, _)| Span {
+                    file: "a.rs".into(),
+                    start: i as u32,
+                    end: (i + text.len()) as u32,
+                })
+                .collect();
+            Fact {
+                question,
+                locations,
+            }
+        })
+        .collect::<Vec<_>>();
+    let plan = p.repairs(&answers)?;
+    assert_eq!(
+        plan.changes
+            .iter()
+            .filter(|c| c.text == "crate::control::Engine")
+            .count(),
+        2
+    );
+    assert!(
+        plan.changes
+            .iter()
+            .any(|c| c.text == "pub(crate) " && c.reason.contains("state"))
+    );
+    assert_eq!(plan.warnings.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn private_ancestor_blocks_the_move_even_for_a_public_item() -> Result<(), String> {
+    let src = "mod engine { pub fn f(){} } mod outer { mod inner { /*here*/ } }";
+    let p = project(src, "pub fn f(){}", "a.rs", "")?;
+    assert!(
+        p.check_access(&p.destination()?, &["engine".into()])
+            .is_err()
+    );
+    Ok(())
+}

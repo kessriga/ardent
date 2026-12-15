@@ -1,0 +1,325 @@
+//! Only the host translates byte ranges, owns document versions and talks to the server.
+use super::super::{
+    Project, Selection, source_file,
+    workspace::{self, SourceReplacement, WorkspaceScope, WorkspaceSnapshot},
+};
+use super::{
+    Documents, Inputs, Query as SessionQuery, Server, check_capabilities, error,
+    ranges::ReplyRanges, replies::TextEdit,
+};
+use ardent_core::outline::Node;
+use ardent_format::{
+    FormatPlugin, LanguageCommand, MAX_SOURCE_BYTES, patterns,
+    semantic_move::{Document, Fact, Query, QueryKind, Request, Span},
+};
+use serde_json::json;
+use std::{collections::BTreeMap, io, ops::Range};
+mod repairs;
+
+pub(in crate::sync::actions) struct Semantic {
+    pub(in crate::sync::actions) command: LanguageCommand,
+    plugin: FormatPlugin,
+    server: Server,
+}
+
+fn span(file: &str, range: Range<usize>) -> Span {
+    Span {
+        file: file.into(),
+        start: range.start as u32,
+        end: range.end as u32,
+    }
+}
+fn range(site: &Span) -> Range<usize> {
+    site.start as usize..site.end as usize
+}
+fn same(a: &Span, b: &Span) -> bool {
+    a.file == b.file && a.start == b.start && a.end == b.end
+}
+
+impl Semantic {
+    pub(in crate::sync::actions) fn for_selection(
+        project: &Project,
+        selection: &Selection,
+        local: &str,
+    ) -> Option<Self> {
+        let plugin = &selection.plugin;
+        let command =
+            plugin.language_server.as_ref()?.commands.iter().find(|c| {
+                c.prototype == "lsp.move" && c.id == format!("{}.{local}", plugin.name)
+            })?;
+        let node = selection.outline.nodes.get(selection.index?)?;
+        let parent = ardent_core::outline::parent_path(&node.path)?;
+        let owner = selection.outline.nodes.iter().find(|n| n.path == parent)?;
+        let assigned = selection
+            .tags
+            .lookup(&selection.file, selection.tag_outline())
+            .assigned(owner, &selection.bytes, &selection.definitions)
+            .ok()?;
+        if !command.parent_types.is_empty()
+            && !command.parent_types.iter().any(|t| {
+                selection
+                    .definitions
+                    .matches_tag(&owner.type_tag, &assigned, t)
+            })
+        {
+            return None;
+        }
+        Some(Self {
+            command: command.clone(),
+            plugin: plugin.clone(),
+            server: Server::configured(project, plugin).ok()?,
+        })
+    }
+    pub(in crate::sync::actions) fn supports(&self, active: &dyn Fn() -> bool) -> bool {
+        self.server
+            .capability(&self.command.prototype, active)
+            .is_ok()
+    }
+    pub(in crate::sync::actions) fn revision(
+        &self,
+        files: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<String> {
+        let (outside, _) =
+            Inputs::new(&self.server.root, &self.server.input_files)?.outside(files, active)?;
+        let meta = std::fs::metadata(&self.server.executable)?;
+        Ok(format!(
+            "{}:{:?}:{}:{}:{}",
+            self.server.executable.display(),
+            meta.modified()?,
+            meta.len(),
+            self.server.package_revision,
+            super::inputs::digest(&outside)?
+        ))
+    }
+
+    fn questions(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        node: &Node,
+        parent: &Node,
+        scope: &WorkspaceScope,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(Vec<Document>, Request, Vec<Query>)> {
+        let patterns = patterns::compile(&self.server.root, &self.server.input_files)
+            .map_err(io::Error::other)?;
+        let mut size = 0usize;
+        let mut files = Vec::new();
+        for file in snapshot
+            .files()
+            .keys()
+            .filter(|f| patterns.matched(f, false).is_ignore())
+        {
+            workspace::check_active(active)?;
+            let bytes = snapshot.source(file)?;
+            size = size.saturating_add(bytes.len());
+            if size > MAX_SOURCE_BYTES {
+                return Err(error("Move exceeds the format component input limit"));
+            }
+            files.push(Document {
+                file: file.clone(),
+                text: String::from_utf8(bytes.into_owned()).map_err(io::Error::other)?,
+            });
+        }
+        let movement = Request {
+            selected: span(&source_file(&node.path), node.range.clone()),
+            destination: span(&source_file(&parent.path), parent.range.clone()),
+            insertion: scope.replacements[1].range.start as u32,
+        };
+        let queries = self
+            .plugin
+            .move_queries(&files, &movement)
+            .map_err(io::Error::other)?;
+        if queries.is_empty()
+            || queries.len() > 4096
+            || !queries.iter().any(|q| q.kind == QueryKind::References)
+        {
+            return Err(error(
+                "Move needs a bounded set of definition and reference queries",
+            ));
+        }
+        for query in &queries {
+            let site = &query.site;
+            if site.file != movement.selected.file
+                || site.start < movement.selected.start
+                || site.end > movement.selected.end
+                || site.start >= site.end
+            {
+                return Err(error("Move query outside the selected subtree"));
+            }
+        }
+        Ok((files, movement, queries))
+    }
+
+    pub(in crate::sync::actions) fn eligible(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        node: &Node,
+        parent: &Node,
+        scope: &WorkspaceScope,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        self.questions(snapshot, node, parent, scope, active)
+            .map(|_| ())
+    }
+
+    pub(in crate::sync::actions) fn resolve(
+        &self,
+        snapshot: &WorkspaceSnapshot,
+        node: &Node,
+        parent: &Node,
+        mut scope: WorkspaceScope,
+        active: &dyn Fn() -> bool,
+        select: impl Fn(&str) -> io::Result<Selection>,
+    ) -> io::Result<WorkspaceScope> {
+        let (files, movement, queries) = self.questions(snapshot, node, parent, &scope, active)?;
+        let revision = Inputs::new(&self.server.root, &self.server.input_files)?
+            .revision(snapshot.files(), active)?;
+        self.server
+            .connected_at(SessionQuery::Verify, Some(&revision), active, |docs| {
+                check_capabilities(&self.command.prototype, &docs.session.capabilities)?;
+                let result = (|| {
+                    self.overlay(docs, snapshot, active)?;
+                    let mut facts = Vec::new();
+                    let mut remaining = 16384usize;
+                    for question in queries {
+                        let locations = self.ask(docs, snapshot, &question, active)?;
+                        remaining = remaining
+                            .checked_sub(locations.len())
+                            .ok_or_else(|| error("Too many Move locations"))?;
+                        facts.push(Fact {
+                            question,
+                            locations,
+                        });
+                    }
+                    let plan = self
+                        .plugin
+                        .move_repairs(&files, &movement, &facts)
+                        .map_err(io::Error::other)?;
+                    let map =
+                        repairs::apply(snapshot, &movement, &facts, plan, &mut scope, select)?;
+                    let projected = repairs::project(snapshot, &scope)?;
+                    self.overlay(docs, &projected, active)?;
+                    for fact in &facts {
+                        let question = Query {
+                            kind: fact.question.kind,
+                            site: map.translate(&fact.question.site)?,
+                        };
+                        let actual = self.ask(docs, &projected, &question, active)?;
+                        let expected = fact
+                            .locations
+                            .iter()
+                            .map(|loc| map.translate(loc))
+                            .collect::<io::Result<Vec<_>>>()?;
+                        if actual.len() != expected.len()
+                            || !expected
+                                .iter()
+                                .all(|target| actual.iter().any(|location| same(target, location)))
+                        {
+                            return Err(error(format!(
+                                "Move changes a binding at {} byte {}",
+                                fact.question.site.file, fact.question.site.start
+                            )));
+                        }
+                    }
+                    Ok(scope)
+                })();
+                let closed = docs.close_other_documents("", active);
+                let resolved = result?;
+                closed?;
+                Ok(resolved)
+            })
+    }
+
+    fn overlay(
+        &self,
+        docs: &mut Documents,
+        snapshot: &WorkspaceSnapshot,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        for (file, bytes) in snapshot.overlays() {
+            let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+            docs.sync_overlay(&self.server.uri(file)?, &self.server.language, text, active)?;
+        }
+        Ok(())
+    }
+
+    fn ask(
+        &self,
+        docs: &mut Documents,
+        snapshot: &WorkspaceSnapshot,
+        question: &Query,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<Span>> {
+        workspace::check_active(active)?;
+        let site = &question.site;
+        let bytes = snapshot.source(&site.file)?;
+        let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+        if text.get(range(site)).is_none() {
+            return Err(error("Invalid semantic query range"));
+        }
+        let uri = self.server.uri(&site.file)?;
+        docs.sync_overlay(&uri, &self.server.language, text, active)?;
+        let pos = docs.session.encoding.position(text, site.start as usize)?;
+        let mut params = json!({"textDocument":{"uri":uri},"position":pos});
+        let method = match question.kind {
+            QueryKind::Declaration
+                if super::advertised(&docs.session.capabilities["declarationProvider"]) =>
+            {
+                "textDocument/declaration"
+            }
+            QueryKind::Definition | QueryKind::Declaration => "textDocument/definition",
+            QueryKind::References => {
+                params["context"] = json!({"includeDeclaration":true});
+                "textDocument/references"
+            }
+        };
+        let reply = docs.session.request(method, params, active)?;
+        let ranges = ReplyRanges::new(&self.server.root, docs.session.encoding)?;
+        let locations = reply
+            .as_array()
+            .map_or_else(|| std::slice::from_ref(&reply), Vec::as_slice);
+        if locations.is_empty()
+            || locations.len() > 16384
+            || question.kind != QueryKind::References && locations.len() != 1
+        {
+            return Err(error(format!(
+                "Missing or ambiguous binding in {} at byte {}",
+                site.file, site.start
+            )));
+        }
+        let mut result = Vec::new();
+        for location in locations {
+            let uri = location
+                .get("targetUri")
+                .unwrap_or(&location["uri"])
+                .as_str()
+                .ok_or_else(|| {
+                    error(format!(
+                        "Unresolved binding in {} at byte {}",
+                        site.file, site.start
+                    ))
+                })?;
+            let range = location
+                .get("targetSelectionRange")
+                .unwrap_or(&location["range"]);
+            let checked = ranges.one(
+                snapshot,
+                TextEdit {
+                    uri,
+                    range,
+                    new_text: "",
+                },
+                active,
+            )?;
+            if checked.range.is_empty() {
+                return Err(error("Empty semantic location"));
+            }
+            result.push(span(&checked.file, checked.range));
+        }
+        if question.kind == QueryKind::References && !result.iter().any(|l| same(l, site)) {
+            return Err(error("Reference set omits the selected declaration"));
+        }
+        Ok(result)
+    }
+}

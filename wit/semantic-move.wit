@@ -1,0 +1,19 @@
+package ardent:format@0.1.0;
+
+/// File names are relative to one immutable workspace. Offsets are UTF-8 bytes.
+interface semantic-move {
+    record document { file: string, text: string }
+    record span { file: string, start: u32, end: u32 }
+    record request { selected: span, destination: span, insertion: u32 }
+    enum query-kind { definition, references, declaration }
+    record query { kind: query-kind, site: span }
+    record fact { question: query, locations: list<span> }
+    enum repair-kind { path, visibility, dependency-import }
+    record repair { kind: repair-kind, site: span, text: string, reason: string, evidence: span }
+    record plan { changes: list<repair>, warnings: list<string> }
+    queries: func(files: list<document>, movement: request) -> result<list<query>, string>;
+    prepare: func(files: list<document>, movement: request, answers: list<fact>) -> result<plan, string>;
+}
+world semantic-relocation {
+    export semantic-move;
+}

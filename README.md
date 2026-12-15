@@ -971,6 +971,33 @@ Deadlines, tags, restrictions and references stay with their nodes when position
 expires if the move exchanges numbered paths with different saved entries or incoming references, even when the source
 bytes are identical. If a move committed but sync failed, run `ardent sync` or retry sync from the outline.
 
+To move a Markdown section to another parent, select its heading and choose `@move-node into a new parent` in Actions.
+Type to filter the destination node paths, choose one with the arrow keys and press Enter to review. Ardent keeps the
+written heading levels. It omits parents that would cause another section to change its place in the outline. For
+example, to move `## Usage` from Guide to Manual in another tracked file, use the digest from the preview in the second
+command.
+
+```sh
+ardent action preview 'a.md#Guide/Usage' move-node into 'b.md#Manual'
+ardent action run --digest DIGEST 'a.md#Guide/Usage' move-node into 'b.md#Manual'
+```
+
+For Rust, select a module-level function, struct, enum, constant, static or type alias and choose `>rust.move` from the
+command menu. Choose an inline module or the file root of another module in the same crate. The hosted agent can propose
+the same move. For example, ask it to move `src/lib.rs#mod engine/fn reset` into `src/control.rs`. Its action is
+`rust.move` with the destination node path as its only argument.
+
+Review the caller changes, imports and any changes to visibility before approving. Only the declaration and its
+descendants move. Dependencies and implementation blocks stay in place. A public path change can break callers outside
+the project. Move requires a language server that can verify bindings in both versions of the workspace. If Ardent
+cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Methods,
+trait members, modules and moves across crates are outside the current scope.
+
+Ardent follows Cargo targets and ordinary Rust module declarations. It stops if it encounters ambiguous module
+ownership, a module path override, a macro invocation or conditional compilation in the selected code, or a grouped
+import it would need to split. The server must resolve every queried use to a location in the tracked project. If a
+reference points outside the project, the review stops and reports the affected file.
+
 The CLI also accepts `create` and `delete`. To edit source content in scripts, use `set-property system.node.content`.
 
 The list includes `create-node rust.fn <name>` alongside the other child types permitted at this location. Listing reads
@@ -1008,10 +1035,14 @@ checks which files it published. If you restored the original text of a publishe
 conflict and keeps your text. Before it writes a pending file, sync checks that the original source, project scope,
 action grant and resolver inputs still match the approved edit.
 
-For a Rust rename, sync asks the language server to resolve the original declaration and its references again before
-each remaining write. For a module rename, sync also checks which file and directory moves reached disk. It preserves an
-occupied destination and reports the conflicting path. If the server cannot use that text, or a new caller changes the
-approved scope, sync keeps the pending edit for review.
+For a subtree move, sync uses the approved path mapping to transfer saved entries to the receiving file and repair
+references in other views and project settings. Keep the private approval until sync finishes these writes. If a move
+committed and the outline failed to refresh, run `ardent sync`. Submitting the move again would request another edit.
+
+For a Rust move or rename, sync asks the language server to resolve the original declaration and its references again
+before each remaining write. For a module rename, sync also checks which file and directory moves reached disk. It
+preserves an occupied destination and reports the conflicting path. If the server cannot use that text, or a new caller
+changes the approved scope, sync keeps the pending edit for review.
 
 If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
 replacements and moves reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the

@@ -247,7 +247,7 @@ impl<'a, 'tree> Target<'a, 'tree> {
     }
 }
 
-fn scan(source: &[u8]) -> Result<Vec<scanner::Node>, String> {
+pub(super) fn scan(source: &[u8]) -> Result<Vec<scanner::Node>, String> {
     ENGINE
         .with(|engine| ardent_format_guest::scan(engine.as_ref(), source))
         .map_err(|error| format!("{error:?}"))

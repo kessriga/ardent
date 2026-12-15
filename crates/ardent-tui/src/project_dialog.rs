@@ -501,25 +501,44 @@ impl Browser {
         let mut changed = false;
         let mut wrote = false;
         let mut selections = Vec::new();
+        let mut follow = None;
         for dialog in self.background_dialog.iter_mut().chain(&mut self.dialog) {
+            let previous = selections.len();
             let (updated, written) = dialog.poll(&mut selections, &mut self.conversation);
             changed |= updated;
             wrote |= written;
             if written && let Stage::Updated(path) = &dialog.stage {
                 selections.push(path.clone());
             }
+            if selections.len() > previous
+                && self
+                    .opened
+                    .as_ref()
+                    .is_some_and(|f| f.path == dialog.request.file)
+            {
+                follow = selections
+                    .last()
+                    .map(|p| ardent_core::outline::source_file(p));
+            }
         }
         self.restore_failed_command();
         if wrote && let Some(file) = self.opened.take() {
-            let path = file.path.clone();
-            self.reload(file, None, load);
+            if let Some(destination) = follow
+                && destination != file.path
+                && self.list.file(&destination).is_some()
+            {
+                self.explorer.reveal(&destination);
+                self.enter(load);
+            }
+            if self.opened.is_none() {
+                self.reload(file, None, load);
+            }
+            let path = self.open_path().unwrap_or_default().to_owned();
             if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|f| &mut f.screen)
-                && let Some(target) = selections.into_iter().rev().find(|node| {
-                    node == &path
-                        || node
-                            .strip_prefix(&path)
-                            .is_some_and(|suffix| suffix.starts_with('#'))
-                })
+                && let Some(target) = selections
+                    .into_iter()
+                    .rev()
+                    .find(|node| ardent_core::outline::source_file(node) == path)
             {
                 page.select_created(target);
             }
@@ -777,13 +796,19 @@ impl Browser {
                 }
             }
             (Stage::WorkspaceInputs(command), KeyCode::Enter) => {
-                if let Some(actions) = self.actions.clone() {
+                if dialog.input.choose()
+                    && let Some(actions) = self.actions.clone()
+                {
                     let command = command.clone();
                     dialog.preview_workspace(command, actions);
                 }
             }
             (Stage::WorkspaceInputs(_), key) => {
-                dialog.input.edit(key);
+                if dialog.input.choices.is_empty()
+                    || !matches!(key, KeyCode::Tab | KeyCode::BackTab)
+                {
+                    dialog.input.edit(key);
+                }
             }
             (Stage::ConfirmDelete, KeyCode::Char('y' | 'Y'))
                 if paging.page_height > 0 && paging.width > 0 && !paging.more =>

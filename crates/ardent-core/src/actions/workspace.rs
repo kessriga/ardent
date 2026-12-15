@@ -104,6 +104,8 @@ pub struct ReviewedMove {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewedReplacement {
+    #[serde(skip)]
+    pub notes: Vec<String>,
     pub file: String,
     pub node: Option<String>,
     pub start: usize,
@@ -136,6 +138,7 @@ impl ReviewedReplacement {
         let line = prefix.iter().filter(|&&b| b == b'\n').count() + 1;
         let line_start = prefix.rsplit(|&b| b == b'\n').next().unwrap_or_default();
         Self {
+            notes: vec![],
             file: file.into(),
             node: node.map(str::to_owned),
             start: range.start,

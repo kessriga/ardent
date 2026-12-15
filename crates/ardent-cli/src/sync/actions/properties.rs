@@ -353,7 +353,7 @@ impl Selection {
         active: &dyn Fn() -> bool,
     ) -> io::Result<bool> {
         if key == "move-node" {
-            return Ok(!self.sibling_placements(active)?.is_empty());
+            return Ok(!self.sibling_placements(active)?.is_empty() || !self.relocation.is_empty());
         }
         if key == "delete-node" {
             return Ok(self.deletion()?.is_some());

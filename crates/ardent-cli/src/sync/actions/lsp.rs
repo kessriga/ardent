@@ -3,6 +3,7 @@ mod bindings;
 mod browser;
 mod executable;
 mod inputs;
+pub(super) mod movement;
 mod ranges;
 mod replies;
 mod scope;
@@ -441,14 +442,9 @@ impl Server {
         })
     }
 
-    fn capability(&self, active: &dyn Fn() -> bool) -> io::Result<()> {
+    fn capability(&self, prototype: &str, active: &dyn Fn() -> bool) -> io::Result<()> {
         self.connected(active, |d| {
-            for capability in ["renameProvider", "referencesProvider"] {
-                if !advertised(&d.session.capabilities[capability]) {
-                    return Err(error(format!("Language server lacks {capability}")));
-                }
-            }
-            Ok(())
+            check_capabilities(prototype, &d.session.capabilities)
         })
     }
 
@@ -459,6 +455,35 @@ impl Server {
 
 fn advertised(value: &Value) -> bool {
     value == &Value::Bool(true) || value.is_object()
+}
+
+#[cfg(test)]
+#[test]
+fn semantic_move_requires_definition_and_references_even_with_server_commands() {
+    let mut capabilities = serde_json::json!({
+        "renameProvider": true, "referencesProvider":true,
+        "executeCommandProvider":{"commands":["rust.move"]}
+    });
+    assert!(check_capabilities("lsp.move", &capabilities).is_err());
+    capabilities["definitionProvider"] = serde_json::json!({});
+    assert!(check_capabilities("lsp.move", &capabilities).is_ok());
+    capabilities["referencesProvider"] = serde_json::json!(false);
+    assert!(check_capabilities("lsp.move", &capabilities).is_err());
+    assert!(check_capabilities("workspace/executeCommand", &capabilities).is_err());
+}
+
+fn check_capabilities(prototype: &str, capabilities: &Value) -> io::Result<()> {
+    let required = match prototype {
+        "lsp.rename" => ["renameProvider", "referencesProvider"],
+        "lsp.move" => ["definitionProvider", "referencesProvider"],
+        _ => return Err(error("Unsupported semantic action")),
+    };
+    for key in required {
+        if !advertised(&capabilities[key]) {
+            return Err(error(format!("Language server lacks {key}")));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -550,7 +575,7 @@ impl Target {
         if self.renames.is_empty() {
             return Err(error("This node has no granted semantic rename target"));
         }
-        server.capability(active)
+        server.capability("lsp.rename", active)
     }
 
     pub(super) fn rename_offer(
@@ -631,7 +656,11 @@ fn unique_rename(
     }
 }
 
-pub(crate) fn unavailable(project: &Project, plugin: &FormatPlugin) -> Option<String> {
+pub(crate) fn unavailable(
+    project: &Project,
+    plugin: &FormatPlugin,
+    prototype: &str,
+) -> Option<String> {
     Server::configured(project, plugin)
         .and_then(|server| {
             let connection = server
@@ -659,14 +688,7 @@ pub(crate) fn unavailable(project: &Project, plugin: &FormatPlugin) -> Option<St
             if !docs.session.is_running() {
                 return Err(error("Language server is offline"));
             }
-            if ["renameProvider", "referencesProvider"]
-                .iter()
-                .all(|key| advertised(&docs.session.capabilities[*key]))
-            {
-                Ok(())
-            } else {
-                Err(error("Server does not support semantic rename"))
-            }
+            check_capabilities(prototype, &docs.session.capabilities)
         })
         .err()
         .map(|e| e.to_string())
@@ -816,7 +838,7 @@ impl WorkspaceResolver for Rename {
 
 impl WorkspaceProvider for Rename {
     fn supports(&self, _node: &Node, active: &dyn Fn() -> bool) -> bool {
-        self.server.capability(active).is_ok()
+        self.server.capability("lsp.rename", active).is_ok()
     }
     fn parameters(&self) -> Vec<ActionParameter> {
         self.parameters.clone()

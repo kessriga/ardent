@@ -18,8 +18,10 @@ mod placement_discovery;
 mod properties;
 mod property_actions;
 mod property_unsets;
+mod relocation;
 mod rename_bindings;
 mod rename_shorthands;
+mod semantic_move;
 mod tags;
 
 struct Component;

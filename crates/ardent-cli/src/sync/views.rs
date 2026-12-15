@@ -43,6 +43,7 @@ mod files;
 pub(crate) mod reference_choices;
 mod source_inputs;
 mod tags;
+pub(super) mod transfer;
 mod unset_fields;
 pub(crate) use source_inputs::SourceInputs;
 pub(crate) use tags::{TagRows, tag_properties};

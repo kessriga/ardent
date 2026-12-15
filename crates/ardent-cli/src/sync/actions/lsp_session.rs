@@ -310,6 +310,7 @@ impl Session {
                 "general":{"positionEncodings":["utf-8","utf-16","utf-32"]},
                 "workspace":{"workspaceEdit":{"documentChanges":true,"resourceOperations":["rename"]}, "applyEdit":false},
                 "textDocument":{
+                    "definition":{"linkSupport":true},
                     "rename":{"prepareSupport":true,"prepareSupportDefaultBehavior":1},
                     "codeAction":{"disabledSupport":true,"codeActionLiteralSupport":{"codeActionKind":{"valueSet":["refactor","refactor.extract","refactor.inline","refactor.rewrite"]}}}
                 },

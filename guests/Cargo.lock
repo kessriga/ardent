@@ -143,6 +143,7 @@ dependencies = [
  "ardent-core",
  "ardent-format-guest",
  "syn 2.0.119",
+ "toml_edit",
  "tree-sitter",
  "tree-sitter-rust",
  "unicode-normalization",

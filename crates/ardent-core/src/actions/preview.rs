@@ -109,6 +109,13 @@ impl PreviewRequest {
     /// Resolve a plugin action ID and reject unexpected structural initialization.
     pub fn workspace_id(&self) -> io::Result<Option<&str>> {
         match &self.verb {
+            ActionId::MoveNode if self.arguments.first().is_some_and(|arg| arg == "into") => {
+                super::MoveTarget::parse(&self.arguments)?;
+                if !self.initialization.is_empty() || self.scope.is_some() {
+                    return Err(io::Error::other("Move does not accept creation properties"));
+                }
+                Ok(Some("move-node"))
+            }
             ActionId::Workspace(id) if self.initialization.is_empty() && self.scope.is_none() => {
                 Ok(Some(id))
             }

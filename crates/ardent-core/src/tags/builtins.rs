@@ -145,6 +145,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
         ],
         NODE => &[
             (
+                "system.node.receives",
+                "List<Tag>",
+                "Types of existing subtrees this parent can receive.",
+            ),
+            (
                 "system.node.label",
                 "String",
                 "The template used to present this node in the outline.",

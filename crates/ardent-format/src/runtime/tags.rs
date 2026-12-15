@@ -266,6 +266,7 @@ impl Runtime {
             primary_edits::install_primary_edit(&mut types, &tag, edit)?;
         }
         self.add_create_grants(names, &mut types)?;
+        self.add_receipts(format, &mut types)?;
         self.add_property_grants(format, &mut types)?;
         self.add_boolean_markers(format, &mut types)?;
         Ok(types)

@@ -50,6 +50,40 @@ in its ordered argument list as a required string. Ardent uses that argument for
 [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
 executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
 
+### Move permissions
+
+Declare the types an eligible parent accepts in `system.node.receives`, a `List<Tag>` on the parent prototype. For
+example, a project tag with `base: system.node` and `fields: {system.node.receives: [demo.item]}` permits receipt of an
+existing `demo.item`. The file root uses the selected scanner's declarations. A grant to create an empty child does not
+authorize receipt. Sibling placement needs only the source move permission.
+
+For a semantic move, declare the command on the provider prototype and grant the underlying workspace action separately.
+A reference such as `>rust.move` makes the command discoverable. Execution also needs `@rust.move`, the enabled source
+`@move-node` action and the destination's receipt permission. Changing a dependency's or field's visibility requires its
+own property edit grant.
+
+Export `source-relocation` to support a change of parent. Return local parent and child types from `receipts`. The host
+qualifies them in the format namespace. Return the complete scanned range from `select` and specify whether the
+selection supports structural placement, a local semantic command, or both. Return no selection for unsupported nodes.
+The parent in `insert` is a zero-based scanner index. An absent parent denotes the file root. The offset addresses the
+original bytes. Only whitespace may surround the transferred text. The host checks both outlines after applying all
+replacements to the same snapshot. Older components can omit the export.
+
+Semantic providers also export `semantic-relocation`. Request declarations, definitions and references within the
+selected declaration through `queries`. Each location names a project file and a half-open UTF-8 byte range. The host
+negotiates the server encoding, binds replies to the current documents and rejects out-of-scope locations. In `prepare`,
+cite the binding that requires each repair and explain visibility changes. Return a conflict when the language or
+project forbids access. The host verifies property grants and checks the bindings again on the projected documents.
+Neither export can run a server command or write a file.
+
+Use a definition query to keep a call bound to its implementation. Use a declaration query as well when the language
+requires a separate declaration in scope. For example, Rust can need a trait import after a move. If the server lacks
+declaration support, the host requests the definition and the projected call must still resolve. Path repairs must end
+at the resolved identifier. A dependency import must be a single directive at the start of the payload. A visibility
+edit must match the source property edit that the owning node authorizes.
+
+### Rust rename
+
 The Rust component also exports `source-rename-shorthands`. It identifies the source ranges that expand or contract a
 record field when the new field name and the local binding would otherwise change meaning. The host checks these edits
 against independently resolved symbol references before review. The Rust component also exports `source-rename-bindings`
@@ -99,6 +133,14 @@ scanner changes, copy its rebuilt component to the fixture directory.
 
 ```sh
 cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-cli/tests/components/test-scanner.wasm
+```
+
+Build the separate Move fixture with its optional exports. Keep the scanner-only fixture for compatibility tests.
+
+```sh
+cargo build --locked --release --manifest-path guests/Cargo.toml --target-dir target/guests \
+  --target wasm32-wasip2 -p test-scanner --features move-provider
+cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-cli/tests/components/test-move.wasm
 ```
 
 The `test-view` fixture calls the stored view host's `outline-of` and `backlinks` imports. After changing it, copy its

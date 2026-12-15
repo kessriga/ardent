@@ -76,6 +76,7 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceScope {
+    pub notes: Vec<String>,
     pub replacements: Vec<SourceReplacement>,
     pub moves: Vec<ReviewedMove>,
 }
@@ -103,6 +104,7 @@ pub(crate) struct WorkspaceRevisions {
     pub user_settings: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct WorkspaceSnapshot {
     root: PathBuf,
     projected: BTreeMap<String, Vec<u8>>,
@@ -295,7 +297,7 @@ impl WorkspaceSnapshot {
         self.validate(answer, &scope, active)
     }
 
-    fn validate(
+    pub(super) fn validate(
         &self,
         edit: ProviderEdit,
         scope: &WorkspaceScope,
@@ -359,6 +361,9 @@ impl WorkspaceSnapshot {
             );
         }
         verify_scope(&replacements, &scope.replacements, active)?;
+        if let Some(first) = replacements.first_mut() {
+            first.notes.clone_from(&scope.notes);
+        }
         verify_moves(&edit.moves, &scope.moves)?;
         let (move_directories, move_sources) =
             super::workspace_publish::review_moves(&self.root, &edit.moves, self.files(), active)?;

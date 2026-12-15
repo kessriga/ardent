@@ -41,6 +41,8 @@ pub mod tag_child_types {
 
 pub mod creation_drafts;
 pub mod placement_discovery;
+pub mod relocation;
+pub mod semantic_move;
 pub mod tag_descriptions;
 pub mod tag_layouts;
 pub mod tags;

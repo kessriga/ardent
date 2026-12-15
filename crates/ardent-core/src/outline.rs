@@ -195,6 +195,20 @@ fn delimiters(path: &str) -> impl Iterator<Item = (usize, char)> {
     })
 }
 
+/// Decode the project-relative file from a node path.
+pub fn source_file(node_path: &str) -> String {
+    let mut file = String::new();
+    let mut chars = node_path.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '#' => break,
+            '\\' => file.extend(chars.next()),
+            other => file.push(other),
+        }
+    }
+    file
+}
+
 /// Find the parent without treating escaped separators or source directories as ancestors.
 pub fn parent_path(path: &str) -> Option<&str> {
     let (end, _) = delimiters(path).filter(|(_, c)| *c != '.').last()?;

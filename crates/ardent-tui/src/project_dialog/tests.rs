@@ -988,6 +988,88 @@ fn committed_agent_step_retries_sync_and_keeps_completed_steps_visible() {
 }
 
 #[test]
+fn destination_picker_filters_parent_paths_and_cancels_without_preview() -> io::Result<()> {
+    use ardent_core::actions::{ActionId, MoveTarget, WorkspaceActionOffer};
+    let mut browser = Browser::new(files(None));
+    let host = Arc::new(Mutex::new(Properties::default()));
+    browser.actions = Some(host.clone());
+    browser.enter(&load);
+    press(&mut browser, Down);
+    for id in [ActionId::MoveNode, ActionId::Workspace("demo.move".into())] {
+        let request = browser.dialog_request().expect("outline");
+        let mut arguments =
+            MoveTarget::parent_parameters(vec!["first.md".into(), "second.md#Manual".into()])
+                .to_vec();
+        if id != ActionId::MoveNode {
+            arguments.remove(0);
+        }
+        let offer = WorkspaceActionOffer {
+            id: id.clone(),
+            node_path: request.node_path.clone(),
+            granted_by: vec![],
+            arguments,
+            result: "Moved subtree".into(),
+            enabled: true,
+        };
+        let mut dialog = Dialog::new(DialogKind::Actions, request);
+        dialog.start_workspace(WorkspaceCommand::Offered(offer), host.clone(), &[]);
+        browser.dialog = Some(dialog);
+        for c in "Manual".chars() {
+            press(&mut browser, Char(c));
+        }
+        let text = snapshot(&browser, 110, 30).0.join("\n");
+        assert!(text.contains("second.md#Manual"), "{text}");
+        let input = &mut browser.dialog.as_mut().expect("picker").input;
+        assert!(input.choose());
+        assert_eq!(
+            input.values.last().map(String::as_str),
+            Some("second.md#Manual")
+        );
+        if id == ActionId::MoveNode {
+            assert_eq!(input.values[0], "into");
+        }
+        press(&mut browser, Esc);
+        assert!(browser.dialog.is_none());
+    }
+    assert_eq!(host.lock().expect("host").reads, 0);
+    Ok(())
+}
+
+#[test]
+fn completed_move_opens_the_receiving_outline_and_selects_the_result() -> io::Result<()> {
+    let mut list = files(None);
+    list.files.push(("other.md".into(), None));
+    let mut browser = Browser::new(list);
+    browser.agent = Some(Arc::new(Agent(Arc::new(AtomicUsize::new(0)))));
+    browser.enter(&load);
+    press(&mut browser, Down);
+    press(&mut browser, Char('G'));
+    let target = "other.md#fn reset";
+    browser.dialog.as_mut().expect("agent").stage = Stage::Review(AgentPlan::new(
+        vec![("Move reset".into(), "User request".into())],
+        move |feedback| {
+            feedback.report("Moved".into(), Some(target));
+            Ok(())
+        },
+    )?);
+    press(&mut browser, Char('y'));
+    finish_with(&mut browser, &|file| {
+        let mut doc = load(file)?;
+        if file == "other.md" {
+            doc.outline.nodes[0].path = file.into();
+            doc.outline.nodes[1].path = target.into();
+        }
+        Ok(doc)
+    });
+    assert_eq!(browser.open_path(), Some("other.md"));
+    let Some(Screen::Outline(page)) = browser.screen() else {
+        return Err(io::Error::other("expected destination outline"));
+    };
+    assert_eq!(page.document.outline.nodes[page.tree.selected].path, target);
+    Ok(())
+}
+
+#[test]
 fn hosted_delete_selects_the_parent_after_sync_retry_or_a_later_failure() -> io::Result<()> {
     for (retry, later_failure) in [(false, false), (true, false), (false, true)] {
         let mut browser = Browser::new(files(None));

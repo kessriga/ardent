@@ -1269,6 +1269,14 @@ impl TagDefinitions {
         self.grants_action(type_tag, &[], |verb, _| verb == ActionVerb::MoveNode)
     }
 
+    /// Only the receiving prototype can authorize insertion of an existing subtree.
+    pub fn accepts_subtree(&self, parent: &str, tags: &[String], child: &str) -> bool {
+        matches!(
+            self.prototype_field_value(parent, tags, "system.node.receives"),
+            Some(FieldValue::Texts(types)) if types.iter().any(|id| id == child)
+        )
+    }
+
     fn grants_action(
         &self,
         type_tag: &str,

@@ -43,6 +43,19 @@ elif mode == "preview":
     while not program.with_suffix(".release").exists():
         time.sleep(0.01)
 
+if mode == "movement":
+    reply(initialize, {"capabilities": {"definitionProvider": True, "referencesProvider": True,
+                                       "textDocumentSync": 1}})
+    while True:
+        message = read()
+        if "id" not in message:
+            continue
+        assert message["method"] == "textDocument/references"
+        params = message["params"]
+        start = params["position"]
+        end = {**start, "character": start["character"] + 4}
+        reply(message, [{"uri": params["textDocument"]["uri"], "range": {"start": start, "end": end}}])
+
 reply(initialize, {"capabilities": {"renameProvider": True, "referencesProvider": True}})
 if mode == "preview":
     while True:

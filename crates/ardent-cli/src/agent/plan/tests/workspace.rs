@@ -1,3 +1,6 @@
+#[cfg(unix)]
+mod move_provider;
+mod rust_move;
 mod rust_names;
 mod rust_recovery;
 
@@ -26,7 +29,7 @@ fn run_live_rust_case(module: &str, case: &str) -> io::Result<()> {
         .output()
         .is_ok_and(|output| output.status.success())
     {
-        eprintln!("Skipping the live Rust rename test: rust-analyzer is unavailable.");
+        eprintln!("Skipping the live Rust language server test: rust-analyzer is unavailable.");
         return Ok(());
     }
     let user = tempfile::tempdir()?;
