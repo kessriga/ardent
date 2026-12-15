@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:02'
-updated_date: '2026-12-15 12:29'
+updated_date: '2026-12-15 13:55'
 labels: []
 milestone: m-4
 dependencies:
@@ -112,6 +112,11 @@ Third review. Verify source binding queries and scan consistency. Reject unsafe 
 identifier cases. Account for prior hosted edits and reject unsupported file projections. Recheck authored permissions
 immediately before exchange and keep recovery evidence through cache loss. Add regressions, rebuild and verify the
 review reproductions.
+
+Fourth review. Recheck restrictions against approved outlines during publication and recovery. Project configuration
+fingerprints. Clean up verified displaced files after recovery. Reject duplicate server locations. Separate Rename from
+Move discovery and batch destination checks. Verify Rust attributes, implicit fields, dependency types and imports. Add
+regressions, rebuild packages and retest the review examples.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -170,4 +175,19 @@ tests and recovery after cache loss. All 202 guest tests, three packaging tests 
 The browser rejected five unsafe moves in compiling Rust projects. Revoking permission during verification left both
 files unchanged. A hosted move kept the edited caller’s note, and a plan with a prior module rename stopped before
 approval. The maintainer’s full just check and the archive remain pending.
+
+Fourth review fixes. Publication and recovery resolve restrictions against the approved outlines, even when files
+contain identical sections. Consecutive moves carry parent fingerprints into project configuration. Recovery removes
+verified backups after recording progress and preserves a changed backup for inspection.
+
+Move rejects duplicate language-server locations and checks candidate destinations in one batch. Rename skips Move
+discovery. Rust checks attribute names, implicit field access and dependency types. It removes a simple private import
+only when it can verify that the move leaves no other users. Semantic Move providers built against the earlier draft
+need a rebuild.
+
+Fourth review verification. RUST_TEST_THREADS=2 just check-fast passed, including 47 browser tests, seven live Rust Move
+tests and recovery after cache loss. All 204 guest tests, three packaging tests and 20 strict OpenSpec checks passed.
+Browser checks covered identical headings, consecutive moves and duplicate server replies. Three Rust examples compiled
+before and after the move. Four unsafe moves stopped before approval and left the files unchanged. The maintainer’s full
+just check and the archive remain pending.
 <!-- SECTION:NOTES:END -->

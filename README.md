@@ -998,10 +998,15 @@ overrides its path, or conditional compilation controls the source or destinatio
 conditional compilation in the selection, a grouped import it would need to split, or a name conflict at the
 destination.
 
+If only the moved code uses a simple private import, Ardent can remove that import from the original module. It keeps an
+import that another caller still uses. Review stops if Ardent cannot verify the remaining uses or resolve an attribute
+such as a derive macro.
+
 Ardent rejects a move that changes access to a tuple field. It also rejects positional field access, tuple struct
-patterns and shorthand field patterns in the moved code because it cannot verify their field permissions. A call may
-require access to its return type even if the caller discards the result. Ardent stops if it cannot verify that access
-or if the server resolves a queried use outside the tracked project.
+patterns, shorthand fields and struct updates such as `Model { a: 1, ..old }` when moving the code that uses them. These
+forms can require access to a field without naming it. Ardent checks the types of dependencies, including parameters,
+return values, constants and fields. It stops if it cannot verify access or if the server resolves a queried use outside
+the tracked project.
 
 A hosted plan can edit a caller before moving the declaration. If an earlier step renames a file, initializes saved
 properties, deletes a subtree or remaps node paths, review the move in a separate plan after that step.
@@ -1034,9 +1039,10 @@ order.
 
 Ardent stages replacement text under `.ardent/cache/tmp/`. Before exchanging a file, it moves the completed replacement
 into a private directory under `.ardent/.workspace-moves/`. The same directory tree holds captured module sources. This
-lets sync verify an interrupted exchange even after you clear the cache. The files and their staging directories must
-share a filesystem. Ardent checks each destination before publishing the first file. If the filesystem cannot replace a
-file while preserving a concurrent save, Ardent stops and names the file.
+lets sync verify an interrupted exchange even after you clear the cache. After sync records the result, it removes the
+verified backup. The files and their staging directories must share a filesystem. Ardent checks each destination before
+publishing the first file. If the filesystem cannot replace a file while preserving a concurrent save, Ardent stops and
+names the file.
 
 If Ardent stops while applying an approved workspace edit, run `ardent sync` in the same project under the account that
 approved it. Sync checks `.ardent/.pending-workspace-edit.yaml` against private verification data for that account. It
