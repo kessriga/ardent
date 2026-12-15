@@ -99,6 +99,14 @@ fn rename_external_module() -> io::Result<()> {
                 .review(&project, &mut revisions, &|| true)
                 .expect_err("old source path");
             assert!(error.to_string().contains("preceding file move"), "{error}");
+            let transfer: Plan = serde_json::from_value(json!({"steps":[rename_step(target), {
+                "reason":"Move a heading", "verb":"move-node",
+                "target":{"node_path":"notes.md#A/One"}, "arguments":["into","other.md#B"]
+            }]}))?;
+            let error = transfer
+                .review(&project, &mut revisions, &|| true)
+                .expect_err("transfer cannot project the renamed file inventory");
+            assert!(error.to_string().contains("preceding file move"), "{error}");
         }
         let plan: Plan = serde_json::from_value(json!({"steps":[rename_step(target)]}))?;
         let reviewed = plan.review(&project, &mut revisions, &|| true)?;

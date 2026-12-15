@@ -29,7 +29,7 @@ pub(in crate::sync) struct Transfer {
     writes: BTreeMap<PathBuf, Option<String>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::sync) struct Projection(BTreeMap<PathBuf, Option<String>>);
 
 impl Projection {

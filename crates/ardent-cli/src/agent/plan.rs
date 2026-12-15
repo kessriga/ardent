@@ -121,7 +121,7 @@ impl Step {
             })
         };
         // A semantic provider consults the workspace graph. Byte overlays cannot relocate its files.
-        if matches!(self.verb, ActionId::Workspace(_)) {
+        if self.request().workspace_id()?.is_some() {
             return Err(io::Error::other(
                 "Review this workspace action after the preceding file move.",
             ));
@@ -309,7 +309,7 @@ impl Plan {
                     .arguments
                     .get_mut(1)
                     .is_some_and(|value| selected.format_agent_contents(value));
-            let (edit, hash) = action.prepare(&mut selected, &path, active)?;
+            let (mut edit, hash) = action.prepare(&mut selected, &path, active)?;
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));
             }
@@ -323,13 +323,7 @@ impl Plan {
                 }
             }
             let replacements = selected.review_replacements(&edit)?;
-            let stage = selected.stage(
-                edit.bytes,
-                edit.stored,
-                &edit.remapped,
-                edit.deleted.as_deref(),
-            );
-            rewritten.record(index, edit.displaced);
+            rewritten.record(index, std::mem::take(&mut edit.displaced));
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
                 replacements,
@@ -337,12 +331,12 @@ impl Plan {
                 replaces_body,
                 target_path: path,
                 action,
-                path: edit.path,
+                path: edit.path.clone(),
                 hash,
-                deletion_id: edit.deleted.map(|d| d.id),
+                deletion_id: edit.deleted.as_ref().map(|d| d.id.clone()),
             });
+            staged.stage_source(&mut selected, edit);
             selected.finish_review()?;
-            Arc::make_mut(&mut staged.sources).insert(file, stage);
         }
         Ok(ReviewedPlan {
             steps: reviewed,
@@ -405,14 +399,8 @@ impl ReviewedStep {
                 ));
             }
             let edit = self.structural_edit(&mut selected, active)?;
-            let stage = selected.stage(
-                edit.bytes,
-                edit.stored,
-                &edit.remapped,
-                edit.deleted.as_deref(),
-            );
+            staged.stage_source(&mut selected, edit);
             selected.finish_review()?;
-            Arc::make_mut(&mut staged.sources).insert(actions::source_file(path), stage);
         }
         Ok(())
     }

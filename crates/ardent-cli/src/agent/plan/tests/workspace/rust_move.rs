@@ -117,6 +117,15 @@ fn move_projected_function() -> io::Result<()> {
     let root = dir.path();
     let caller = b"fn run() {}\n";
     fs::write(root.join("calls.rs"), caller)?;
+    let notes = root.join(".ardent/views/calls.rs");
+    fs::create_dir_all(&notes)?;
+    let note = notes.join("note.yaml");
+    fs::write(
+        &note,
+        "schema: 1\nentries:\n- anchor: {path: 'calls.rs#fn run', fingerprint: '0000000000000000', status: confirmed}\n  fields: {note: 'Keep'}\n",
+    )?;
+    run_sync(&project)?;
+    let original = fs::read_to_string(&note)?;
     let mut revisions = BTreeMap::from([
         ("a.rs".into(), structure::content_hash(source)),
         ("calls.rs".into(), structure::content_hash(caller)),
@@ -135,7 +144,10 @@ fn move_projected_function() -> io::Result<()> {
     );
     assert_eq!(review.steps[2].target_path, "control.rs#fn reset");
     assert_eq!(fs::read(root.join("calls.rs"))?, caller);
+    assert_eq!(fs::read_to_string(&note)?, original);
     review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let saved = fs::read_to_string(&note)?;
+    assert!(saved.contains("Keep") && saved != original);
     assert!(fs::read_to_string(root.join("control.rs"))?.contains("pub fn reset"));
     assert!(fs::read_to_string(root.join("calls.rs"))?.contains("crate::control::reset();"));
     Ok(())

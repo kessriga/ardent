@@ -27,9 +27,58 @@ use crate::sync::views::transfer::{Projection, Transfer};
 pub(crate) struct StagedWorkspace {
     pub(crate) sources: Arc<BTreeMap<String, StagedSource>>,
     authored: Projection,
+    unprojected_views: bool,
 }
 
 impl StagedWorkspace {
+    pub(crate) fn stage_source(&mut self, selected: &mut Selection, edit: PreparedEdit) {
+        self.unprojected_views |=
+            edit.stored.is_some() || edit.deleted.is_some() || !edit.remapped.is_empty();
+        let stage = selected.stage(
+            edit.bytes,
+            edit.stored,
+            &edit.remapped,
+            edit.deleted.as_deref(),
+        );
+        Arc::make_mut(&mut self.sources).insert(selected.file.clone(), stage);
+    }
+
+    fn views_before_transfer(
+        &self,
+        project: &Project,
+        selected: &Selection,
+        snapshot: &WorkspaceSnapshot,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Projection> {
+        if self.unprojected_views {
+            return Err(io::Error::other(
+                "Review this move after the preceding change to saved entries or node paths.",
+            ));
+        }
+        let mut views = self.authored.clone();
+        if !snapshot.overlays().is_empty() {
+            let outlines = snapshot
+                .overlays()
+                .iter()
+                .map(|(file, bytes)| {
+                    let (outline, _) = project.agent_outline(file, bytes, active)?;
+                    Ok((file.as_str(), outline))
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            let index = AnchorIndex::new(outlines.iter().map(|(file, outline)| (*file, outline)));
+            // Ordinary edits refresh the surviving anchors before the next approved step.
+            let refresh = Transfer::prepare(
+                &project.root,
+                BTreeMap::new(),
+                &selected.definitions,
+                &views,
+                &index,
+            )?;
+            views.stage(&refresh);
+        }
+        Ok(views)
+    }
+
     fn project(&self, snapshot: &mut WorkspaceSnapshot, selection: &Selection) -> io::Result<()> {
         for (file, stage) in self.sources.iter() {
             snapshot.project(file, stage.bytes.clone())?;
@@ -227,7 +276,7 @@ impl Selection {
                 &project.root,
                 paths,
                 &self.definitions,
-                &staged.authored,
+                &staged.views_before_transfer(project, self, &snapshot, active)?,
                 &index,
             )?;
             transfer.notes.clone_from(&edit.notes);
@@ -604,9 +653,6 @@ impl WorkspaceReview {
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let request = &self.request;
-        if let Some(transfer) = &request.transfer {
-            transfer.verify(&project.root, &staged.authored)?
-        }
         if selection.tags.disk_revision != self.tag_revision
             || action_revision(&selection.plugin, "") != request.format_revision
         {
@@ -623,6 +669,12 @@ impl WorkspaceReview {
             WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         workspace_publish::verify_revisions(&self.base, &current.revisions())?;
         staged.project(&mut current, selection)?;
+        if let Some(transfer) = &request.transfer {
+            transfer.verify(
+                &project.root,
+                &staged.views_before_transfer(project, selection, &current, active)?,
+            )?;
+        }
         request.verify_fresh_scope(selection, &current, active)?;
         Ok(())
     }
