@@ -437,6 +437,7 @@ mod tests {
             parameters: Vec::new(),
             owner_types: vec!["owner".into()],
             parent_types: vec!["container".into()],
+            import_keyword: None,
         };
         let grants = definitions.action_declarations("method", &[])?;
         let mut outline = Outline::build("demo", "a.rs", &[], &[]);

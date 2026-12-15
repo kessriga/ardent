@@ -209,9 +209,17 @@ impl Semantic {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Vec<bool>> {
         let files = self.documents(snapshot, active)?;
+        self.check_destinations(&files, requests)
+    }
+
+    fn check_destinations(
+        &self,
+        files: &[Document],
+        requests: &[Request],
+    ) -> io::Result<Vec<bool>> {
         let allowed = self
             .plugin
-            .move_destinations(&files, requests)
+            .move_destinations(files, requests)
             .map_err(io::Error::other)?;
         if allowed.len() != requests.len() {
             return Err(error(
@@ -233,6 +241,9 @@ impl Semantic {
         let files = self.documents(snapshot, active)?;
         let movement = Self::request(node, parent, &scope)?;
         let queries = self.questions(&files, &movement)?;
+        if self.check_destinations(&files, std::slice::from_ref(&movement))? != [true] {
+            return Err(error("Move provider marked this destination ineligible"));
+        }
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
         self.server
@@ -256,6 +267,7 @@ impl Semantic {
                         .plugin
                         .move_repairs(&files, &movement, &facts)
                         .map_err(io::Error::other)?;
+                    imports::check_syntax(&plan, self.command.import_keyword.as_deref())?;
                     let map =
                         repairs::apply(snapshot, &movement, &facts, plan, &mut scope, select)?;
                     let projected = repairs::project(snapshot, &scope, &node.path)?;

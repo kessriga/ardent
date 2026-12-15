@@ -16,6 +16,7 @@
     "commands": {
       "move": {
         "base": "lsp.move",
+        "import-keyword": "use",
         "granted-by": ["const", "enum", "fn", "static", "struct", "type"],
         "parent-types": ["file", "mod"]
       },

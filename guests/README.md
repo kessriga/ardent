@@ -71,7 +71,7 @@ replacements to the same snapshot. Older components can omit the export.
 
 Semantic providers also export `semantic-relocation`. In `eligible`, check the candidate destinations against a single
 project snapshot. Return one Boolean per request in the same order. The host checks both endpoints again when preparing
-the move.
+the move and calls `eligible` for the requested destination even when the caller skips the picker.
 
 Expose the declaration’s name range through the source property edit for `⁘system.root.name`. Include a reference query
 for that exact range. This lets the host check that the server looked up callers of the selected declaration. Request
@@ -87,6 +87,9 @@ requires a separate declaration in scope. For example, Rust can need a trait imp
 declaration support, the host requests the definition and the projected call must still resolve. Set the plan’s `syntax`
 to the language’s path separator, identifier escape, import keyword and anonymous alias clause. Use an empty string for
 an absent escape or alias. A repaired path must end with the resolved identifier.
+
+If the provider adds or removes imports, declare `import-keyword` on its Move command in the package manifest. The host
+checks this value against the plan before accepting an import edit.
 
 Insert each dependency import as a single directive on its own line inside the selected declaration, before the use that
 needs it. Return an empty insertion range in the original file. In `dependency-import`, give the imported identifier's

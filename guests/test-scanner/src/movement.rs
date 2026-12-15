@@ -77,7 +77,10 @@ impl relocation::Guest for Scanner {
 }
 impl semantic_move::Guest for Scanner {
     fn eligible(_: Vec<Document>, movements: Vec<Request>) -> Result<Vec<bool>, String> {
-        Ok(vec![true; movements.len()])
+        Ok(movements
+            .iter()
+            .map(|m| m.destination.file != "blocked.probe")
+            .collect())
     }
     fn queries(files: Vec<Document>, request: Request) -> Result<Vec<Query>, String> {
         let mut site = request.selected;

@@ -118,6 +118,20 @@ fn probe_transfer() -> io::Result<()> {
     let (outline, revision) = project.agent_outline("a.probe", text.as_bytes(), &|| true)?;
     let path = &outline.nodes[1].path;
     let selected = project.select(path, Some(&revision), Some(&|| true))?;
+    fs::write(root.join("blocked.probe"), "")?;
+    let error = selected
+        .prepare_workspace(
+            &project,
+            &outline.nodes[1].path,
+            "probe.move",
+            &["blocked.probe".into()],
+            &Default::default(),
+            &|| true,
+        )
+        .err()
+        .expect("direct request must respect provider eligibility");
+    assert!(error.to_string().contains("ineligible"), "{error}");
+    assert_eq!(fs::read(root.join("blocked.probe"))?, b"");
     let review = selected.prepare_workspace(
         &project,
         path,

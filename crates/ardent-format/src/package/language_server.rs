@@ -38,6 +38,8 @@ pub struct LanguageCommand {
     pub parameters: Vec<ActionParameter>,
     pub owner_types: Vec<String>,
     pub parent_types: Vec<String>,
+    /// Fixed by the installed command so an edit cannot redefine an ordinary statement as an import.
+    pub import_keyword: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +60,7 @@ struct CommandDeclaration {
     granted_by: Vec<String>,
     #[serde(default)]
     parent_types: Vec<String>,
+    import_keyword: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +115,7 @@ impl Declaration {
                 parameters: shared.arguments.action_parameters(),
                 owner_types: qualified_types(namespace, command.granted_by)?,
                 parent_types: qualified_types(namespace, command.parent_types)?,
+                import_keyword: command.import_keyword,
             });
         }
         Ok(LanguageServer {
@@ -264,6 +268,7 @@ mod tests {
                         prototype: "lsp.rename".into(),
                         granted_by: vec![package.into()],
                         parent_types: vec![],
+                        import_keyword: None,
                     },
                 )]),
             }

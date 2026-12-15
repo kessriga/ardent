@@ -1,6 +1,6 @@
 use super::{Fact, PathSyntax, QueryKind, Selection, Span, error, io, range, same, span};
 use ardent_core::outline;
-use ardent_format::semantic_move::{ImportTarget, Repair};
+use ardent_format::semantic_move::{ImportTarget, Plan, Repair, RepairKind};
 use std::ops::Range;
 
 pub(super) struct Import {
@@ -8,6 +8,21 @@ pub(super) struct Import {
     pub owner: Span,
     pub length: usize,
     pub name: Range<usize>,
+}
+
+pub(super) fn check_syntax(plan: &Plan, keyword: Option<&str>) -> io::Result<()> {
+    if plan.changes.iter().any(|change| {
+        matches!(
+            change.kind,
+            RepairKind::DependencyImport(_) | RepairKind::RemoveImport(_)
+        )
+    }) && keyword != Some(plan.syntax.import_keyword.as_str())
+    {
+        return Err(error(
+            "Move import keyword differs from the installed command",
+        ));
+    }
+    Ok(())
 }
 
 fn import_name(text: &str, target: &ImportTarget, syntax: &PathSyntax) -> io::Result<Range<usize>> {
@@ -171,6 +186,28 @@ mod tests {
         assert!(verify_target(&owner, &[span("other.rs", 10..14)]).is_err());
         assert!(verify_target(&owner, &[span("engine.rs", 40..44)]).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_repair_cannot_reclassify_an_unrelated_return_as_an_import() {
+        let plan = Plan {
+            syntax: PathSyntax {
+                separator: "::".into(),
+                escape: "r#".into(),
+                import_keyword: "return".into(),
+                anonymous_alias: "as _".into(),
+            },
+            changes: vec![Repair {
+                kind: RepairKind::RemoveImport(ImportTarget { start: 7, end: 11 }),
+                site: span("a.rs", 0..12),
+                text: String::new(),
+                reason: "unused".into(),
+                evidence: span("a.rs", 20..24),
+            }],
+            warnings: vec![],
+        };
+        assert!(check_syntax(&plan, Some("use")).is_err());
+        assert!(check_syntax(&plan, None).is_err());
     }
 
     #[test]
