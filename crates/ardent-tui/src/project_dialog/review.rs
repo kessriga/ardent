@@ -98,7 +98,7 @@ impl ReviewedStep {
     }
 }
 
-pub(super) struct PlanOutline {
+pub(crate) struct PlanOutline {
     steps: Vec<ReviewedStep>,
     open: BTreeSet<Node>,
     selected: Node,
@@ -145,7 +145,7 @@ fn line_count(lines: usize) -> String {
 }
 
 impl PlanOutline {
-    pub(super) fn new(steps: Vec<PlanStep>) -> Self {
+    pub(crate) fn new(steps: Vec<PlanStep>) -> Self {
         let steps = steps
             .into_iter()
             .map(|plan| {

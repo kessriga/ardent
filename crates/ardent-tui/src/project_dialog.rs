@@ -8,6 +8,7 @@ mod review;
 mod workspace;
 pub(crate) use conversation::input_line;
 pub(crate) use display::review_text;
+pub(crate) use review::PlanOutline;
 pub use review::PlanStep;
 #[cfg(test)]
 mod tests;
@@ -27,10 +28,11 @@ pub use agent::{
 };
 use ardent_core::actions::SourceActions;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
+use crate::message_bar::Bar;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 use review::DecisionKeys;
 use workspace::WorkspaceCommand;
@@ -80,7 +82,7 @@ enum Stage {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DialogKind {
+pub(crate) enum DialogKind {
     Agent,
     Actions,
 }
@@ -95,6 +97,7 @@ pub(super) struct Dialog {
     request: AgentRequest,
     stage: Stage,
     input: Arguments,
+    retry: Option<Bar>,
     log: Vec<String>,
     transcript_rows: RefCell<display::TranscriptRows>,
     pub(super) scroll: usize,
@@ -105,12 +108,23 @@ pub(super) struct Dialog {
     lifetime: Option<Arc<()>>,
 }
 
-fn document_revision<'a>(doc: &'a Document, path: &str) -> Option<&'a str> {
-    doc.outline
+fn document_revision<'a>(doc: &'a Document, request: &AgentRequest) -> Option<&'a str> {
+    let owner = doc
+        .outline
         .nodes
         .iter()
-        .any(|node| node.path == path)
-        .then_some(doc.action_revision.as_str())
+        .position(|node| node.path == request.node_path)?;
+    if let Some(property) = &request.property {
+        let rows = doc.properties.get(&owner)?;
+        if !doc
+            .declarations
+            .range((owner, 0)..=(owner, usize::MAX))
+            .any(|(&(_, row), key)| row < rows.len() && doc.declaration_for_row(key) == property)
+        {
+            return None;
+        }
+    }
+    Some(&doc.action_revision)
 }
 
 impl Dialog {
@@ -155,6 +169,7 @@ impl Dialog {
             request,
             stage: Stage::Prompt,
             input: Arguments::text_field(),
+            retry: None,
             unread: None,
             log: Vec::new(),
             transcript_rows: RefCell::default(),
@@ -247,7 +262,7 @@ impl Dialog {
         let Screen::Outline(page) = &file.screen else {
             return None;
         };
-        document_revision(&page.document, &self.request.node_path)
+        document_revision(&page.document, &self.request)
     }
 
     fn refresh(&mut self, actions: Actions, path: String) {
@@ -321,6 +336,9 @@ impl Dialog {
                 }
             }
         };
+        if !matches!(self.stage, Stage::Failed(_)) {
+            self.retry = None;
+        }
         self.unread = self.minimized.then_some(if worker.writing {
             Unread::Write
         } else {
@@ -337,6 +355,7 @@ impl Dialog {
                 history.push(ConversationTurn {
                     speaker: Speaker::Agent,
                     target: self.request.node_path.clone(),
+                    property: self.request.property.clone(),
                     text,
                 });
             }
@@ -415,6 +434,7 @@ impl Browser {
             } else {
                 dialog.minimized = false;
                 dialog.unread = None;
+                self.restore_failed_command();
             }
             return;
         }
@@ -430,6 +450,7 @@ impl Browser {
         Some(AgentRequest {
             file: self.open_path().unwrap_or_default().to_owned(),
             node_path: page.document.outline.nodes[page.tree.selected].path.clone(),
+            property: None,
             revision: page.document.action_revision.clone(),
             prompt: String::new(),
             history: Vec::new(),
@@ -463,6 +484,18 @@ impl Browser {
         }
     }
 
+    fn restore_failed_command(&mut self) {
+        if let Some(dialog) = &mut self.dialog
+            && !dialog.minimized
+            && let Stage::Failed(error) = &dialog.stage
+            && let Some(bar) = dialog.retry.take()
+        {
+            let error = error.clone();
+            self.dialog = self.background_dialog.take();
+            self.restore_bar(Some(bar), error);
+        }
+    }
+
     pub(super) fn poll_dialog(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
         self.cancelled_dialogs.0.retain(|job| !job.is_finished());
         let mut changed = false;
@@ -476,6 +509,7 @@ impl Browser {
                 selections.push(path.clone());
             }
         }
+        self.restore_failed_command();
         if wrote && let Some(file) = self.opened.take() {
             let path = file.path.clone();
             self.reload(file, None, load);
@@ -493,12 +527,79 @@ impl Browser {
         changed
     }
 
+    fn review_key(&mut self, key: KeyEvent, paging: &Paging) -> bool {
+        let mut dialog = self.dialog.as_mut().filter(|d| !d.minimized);
+        let (outline, scroll) = if let Some(dialog) = &mut dialog {
+            let Stage::Review(plan) = &mut dialog.stage else {
+                return false;
+            };
+            (&mut plan.outline, &mut dialog.scroll)
+        } else {
+            if self.pending_action.is_some() {
+                return false;
+            }
+            let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
+            else {
+                return false;
+            };
+            let Some(review) = page.create.as_mut().and_then(|draft| draft.review_mut()) else {
+                return false;
+            };
+            review
+        };
+        if let Some(action) = self.keymap.resolve(Context::Properties, key) {
+            match action {
+                Action::ViewText => self.text_viewer = outline.viewer(),
+                Action::ToggleHints => self.show_key_hints = !self.show_key_hints,
+                _ => {
+                    outline.navigate(action, paging, scroll);
+                }
+            }
+            return true;
+        }
+        if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
+            return true;
+        }
+        let keys = DecisionKeys::new(&self.keymap);
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) || keys.rejects(key.code) {
+            match dialog {
+                Some(d) if d.kind == DialogKind::Agent => {
+                    d.resume_prompt();
+                    d.minimized = true;
+                }
+                Some(_) => self.dialog = self.background_dialog.take(),
+                None => self.cancel_create(),
+            }
+        } else if key.kind == KeyEventKind::Press
+            && key.modifiers.is_empty()
+            && paging.page_height > 0
+            && paging.width > 0
+            && keys.accepts(key.code)
+        {
+            if let Some(dialog) = dialog {
+                if let Stage::Review(plan) = std::mem::replace(&mut dialog.stage, Stage::Done) {
+                    dialog.work(true, "Executing approved plan…", move |feedback| {
+                        (plan.execute)(feedback)?;
+                        feedback.status("Plan completed.");
+                        Ok(Stage::Done)
+                    });
+                }
+            } else {
+                self.approve_create();
+            }
+        }
+        true
+    }
+
     pub(super) fn dialog_key(
         &mut self,
         key: KeyEvent,
         paging: &Paging,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) -> bool {
+        if self.review_key(key, paging) {
+            return true;
+        }
         let Some(dialog) = self.dialog.as_mut().filter(|d| !d.minimized) else {
             return false;
         };
@@ -507,26 +608,6 @@ impl Browser {
             && self.keymap.resolve(Context::Properties, key) == Some(Action::ToggleHints)
         {
             self.show_key_hints = !self.show_key_hints;
-            return true;
-        }
-        let decisions =
-            matches!(dialog.stage, Stage::Review(_)).then(|| DecisionKeys::new(&self.keymap));
-        if let Stage::Review(plan) = &mut dialog.stage
-            && let Some(action) = self.keymap.resolve(Context::Properties, key)
-        {
-            match action {
-                Action::ViewText => self.text_viewer = plan.outline.viewer(),
-                Action::Next
-                | Action::Previous
-                | Action::Fold
-                | Action::Unfold
-                | Action::PageUp
-                | Action::PageDown => {
-                    plan.outline.navigate(action, paging, &mut dialog.scroll);
-                }
-                Action::ToggleHints => self.show_key_hints = !self.show_key_hints,
-                _ => {}
-            }
             return true;
         }
         let key = if let Stage::Available(list) = &mut dialog.stage {
@@ -581,12 +662,11 @@ impl Browser {
                 }
                 dialog.resume_prompt();
             }
-            if matches!(dialog.stage, Stage::Review(_))
-                || (quit
-                    && matches!(
-                        dialog.stage,
-                        Stage::Refresh(..) | Stage::Done | Stage::Failed(_) | Stage::Updated(_)
-                    ))
+            if quit
+                && matches!(
+                    dialog.stage,
+                    Stage::Refresh(..) | Stage::Done | Stage::Failed(_) | Stage::Updated(_)
+                )
             {
                 dialog.resume_prompt();
             }
@@ -640,7 +720,7 @@ impl Browser {
                 let (node, choice) = match invocation {
                     Invocation::Workspace(offer) => {
                         if let Some(actions) = self.actions.clone() {
-                            dialog.start_workspace(WorkspaceCommand::Offered(offer), actions);
+                            dialog.start_workspace(WorkspaceCommand::Offered(offer), actions, &[]);
                         }
                         return true;
                     }
@@ -733,28 +813,6 @@ impl Browser {
             }
             (Stage::Prompt | Stage::Clarify { .. }, key) => {
                 dialog.input.edit(key);
-            }
-            (Stage::Review(_), code)
-                if key.modifiers.is_empty()
-                    && paging.page_height > 0
-                    && paging.width > 0
-                    && decisions.as_ref().is_some_and(|keys| keys.accepts(code)) =>
-            {
-                if let Stage::Review(plan) = std::mem::replace(&mut dialog.stage, Stage::Done) {
-                    dialog.work(true, "Executing approved plan…", move |feedback| {
-                        (plan.execute)(feedback)?;
-                        feedback.status("Plan completed.");
-                        Ok(Stage::Done)
-                    });
-                }
-            }
-            (Stage::Review(_), key) if decisions.as_ref().is_some_and(|keys| keys.rejects(key)) => {
-                if dialog.kind == DialogKind::Actions {
-                    self.dialog = self.background_dialog.take();
-                } else {
-                    dialog.resume_prompt();
-                    dialog.minimized = true;
-                }
             }
             (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter)
                 if dialog.kind == DialogKind::Agent =>

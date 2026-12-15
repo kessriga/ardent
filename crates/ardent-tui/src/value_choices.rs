@@ -263,6 +263,13 @@ impl ValueChoices {
         self.selected
     }
 
+    pub(crate) fn select_value(&mut self, value: &str) {
+        let row = self.suggestions().position(|candidate| candidate == value);
+        if let Some(row) = row {
+            self.selected = Some(row + usize::from(self.creation_name().is_some()));
+        }
+    }
+
     pub fn selected_value_index(&self) -> Option<usize> {
         let index = self
             .selected?

@@ -42,7 +42,17 @@ for line in sys.stdin:
     if method == "turn/start":
         prompt = json.loads(message["params"]["input"][0]["text"])
         turns = prompt["history"]
-        if prompt["request"] == "Why: here?":
+        if prompt["request"] == "Why due?":
+            assert prompt["selected_node"] == "notes.md#Notes"
+            assert prompt["selected_property"] == "issue.due"
+            assert turns[-1]["property"] is None
+            answer = "Property received"
+        elif prompt["request"] == ">create rust.fn reset":
+            assert prompt["selected_property"] == "issue.due"
+            assert all(t["property"] == "issue.due" for t in turns[-2:])
+            assert turns[-2]["text"] == "Why due?"
+            answer = "Literal received"
+        elif prompt["request"] == "Why: here?":
             assert turns[-1]["text"] == "First answer"
             assert turns[-1]["speaker"] == "Agent"
             assert turns[-2]["target"] == prompt["selected_node"]

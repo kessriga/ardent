@@ -761,7 +761,7 @@ impl<W: Write> TerminalSession<'_, W> {
 
     fn paint(&mut self, browser: &Browser) -> io::Result<Paging> {
         let mut terminal = self.terminal.borrow_mut();
-        let insert = browser.agent_draft_input().is_some()
+        let insert = browser.bar_input().is_some()
             || browser.renaming_tag()
             || browser
                 .property_cursor()

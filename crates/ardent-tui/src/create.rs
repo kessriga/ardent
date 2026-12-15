@@ -9,7 +9,7 @@ use ardent_core::actions::{
     ActionId, ActionPreview, CreateSignature, DraftProperty, MoveDirection, PreviewRequest,
     PropertyBinding, SiblingPlacement,
 };
-use ardent_core::commands::{Command, Target};
+use ardent_core::commands::{Command, CommandError, Target};
 use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -20,6 +20,7 @@ use arguments::Arguments;
 pub(super) use worker::Pending;
 use worker::{DraftCommand, Operation, Response};
 
+use crate::project_dialog::{PlanOutline, PlanStep};
 use crate::tree::OpenRows;
 use crate::value_choices::{self, ValueChoices};
 use crate::{Action, Browser, Document, SavedSelection, Screen, render};
@@ -50,10 +51,8 @@ enum Step {
     Type(ValueChoices),
     Fields(Vec<DraftProperty>, Arguments),
     Ready {
-        node_path: String,
         digest: String,
-        review: String,
-        row: usize,
+        outline: PlanOutline,
     },
 }
 
@@ -128,12 +127,34 @@ impl Draft {
                 digest,
                 replacements,
                 moves,
-            } => Step::Ready {
-                node_path,
-                review: crate::replacement_review::lines(&replacements, &moves).join("\n"),
-                digest,
-                row: 0,
-            },
+            } => {
+                let step = PlanStep {
+                    summary: format!("@{} on {}", self.request.verb, self.parent),
+                    reason: "Requested from the outline".into(),
+                    details: vec![format!("result: {node_path}")],
+                    initialized_type: self.request.arguments.first().cloned(),
+                    replaces_contents: false,
+                    arguments: self
+                        .request
+                        .initialization
+                        .iter()
+                        .map(|binding| {
+                            let label = if binding.owner == "." {
+                                binding.declaration.clone()
+                            } else {
+                                format!("{} / {}", binding.owner, binding.declaration)
+                            };
+                            (label, binding.value.clone())
+                        })
+                        .collect(),
+                    replacements,
+                    moves,
+                };
+                Step::Ready {
+                    digest,
+                    outline: PlanOutline::new(vec![step]),
+                }
+            }
         };
     }
 
@@ -183,17 +204,23 @@ impl Draft {
 
     pub(super) fn focused_row(&self) -> usize {
         match &self.step {
-            Step::Type(_) => 0,
+            Step::Type(_) | Step::Ready { .. } => 0,
             Step::Fields(_, fields) => 1 + fields.focused_row(),
-            Step::Ready { row, .. } => *row,
         }
     }
 
-    pub(super) fn replacement_review(&self) -> Option<&str> {
-        match &self.step {
-            Step::Ready { review, .. } if !review.is_empty() => Some(review),
-            _ => None,
-        }
+    pub(super) fn review(&self) -> Option<(&str, &PlanOutline)> {
+        let Step::Ready { outline, .. } = &self.step else {
+            return None;
+        };
+        Some((&self.parent, outline))
+    }
+
+    pub(super) fn review_mut(&mut self) -> Option<(&mut PlanOutline, &mut usize)> {
+        let Step::Ready { outline, .. } = &mut self.step else {
+            return None;
+        };
+        Some((outline, &mut self.status_scroll))
     }
 
     pub(super) fn argument_help(&self) -> Option<String> {
@@ -201,9 +228,6 @@ impl Draft {
             return Some(
                 "type to filter · Ctrl+j/k or ↑/↓ choose · Enter select · Esc cancel".into(),
             );
-        }
-        if matches!(self.step, Step::Ready { .. }) && !self.request.initialization.is_empty() {
-            return Some("↑/↓ review values · Enter create · Esc cancel".into());
         }
         let Step::Fields(properties, fields) = &self.step else {
             return None;
@@ -267,33 +291,7 @@ impl Draft {
                 Span::raw(format!("{lead}child-type: ")),
                 Span::raw(choices.field_label()),
             ])],
-            Step::Ready { node_path, row, .. } => {
-                let mut rows = vec![Line::from(format!(
-                    "{lead}{}  Enter to create",
-                    render::printable(node_path)
-                ))];
-                for binding in &self.request.initialization {
-                    let declaration = render::printable(&binding.declaration);
-                    let label = if binding.owner == "." {
-                        format!("{property_lead}{declaration}: ")
-                    } else {
-                        format!(
-                            "{property_lead}{} / {declaration}: ",
-                            render::printable(&binding.owner)
-                        )
-                    };
-                    for (i, line) in binding.value.split('\n').enumerate() {
-                        let prefix = if i == 0 { label.as_str() } else { "    " };
-                        rows.push(arguments::value_preview(
-                            prefix,
-                            line,
-                            rows.len() == *row,
-                            orphans,
-                        ));
-                    }
-                }
-                rows
-            }
+            Step::Ready { .. } => Vec::new(),
             Step::Fields(properties, fields) => {
                 let kind = render::printable(&self.types[self.chosen].child_type);
                 let mut rows = vec![Line::from(format!("{lead}{kind}"))];
@@ -396,26 +394,7 @@ impl Draft {
                     choices.navigate(key);
                 }
             },
-            Step::Ready { digest, row, .. } => match event.code {
-                KeyCode::Up => *row = row.saturating_sub(1),
-                KeyCode::Down => {
-                    let last = self
-                        .request
-                        .initialization
-                        .iter()
-                        .map(|b| b.value.split('\n').count())
-                        .sum();
-                    *row = (*row + 1).min(last);
-                }
-                KeyCode::Enter => {
-                    return Some(Operation::Create {
-                        digest: digest.clone(),
-                        request: self.request.clone(),
-                        command: self.draft_command(),
-                    });
-                }
-                _ => {}
-            },
+            Step::Ready { .. } => return None,
             Step::Fields(properties, fields) if event.code == KeyCode::Enter => {
                 if !fields.choose() {
                     self.error = Some("No allowed values for this field".into());
@@ -551,18 +530,38 @@ impl Browser {
         false
     }
 
-    pub(super) fn create_from_menu(&mut self, command: Command) {
+    pub(super) fn create_from_menu(
+        &mut self,
+        command: Command,
+        values: &[String],
+    ) -> Result<(), CommandError> {
+        let unavailable = CommandError::Unavailable("Creation unavailable on this selection");
         let Some(Screen::Outline(page)) = self.screen() else {
-            return;
+            return Err(unavailable);
         };
         let Target::Create { node, .. } = command.target() else {
-            return;
+            return Err(unavailable);
         };
-        self.start_action(
+        if self.pending_action.is_some()
+            || page.document.outline.nodes[page.tree.selected].path != *node
+            || self
+                .open_path()
+                .is_some_and(|file| self.refresh_failures.contains_key(file))
+        {
+            return Err(unavailable);
+        }
+        let request = (!values.is_empty())
+            .then(|| command.request(values))
+            .transpose()?;
+        self.try_start_action(
             node.clone(),
             page.document.action_revision.clone(),
-            Operation::Selected(Box::new(command)),
-        );
+            Operation::Selected(Box::new(command), request),
+        )?;
+        if let Some(pending) = &mut self.pending_action {
+            pending.retry = self.bar.take();
+        }
+        Ok(())
     }
 
     pub(super) fn start_create(&mut self) {
@@ -580,17 +579,35 @@ impl Browser {
         self.start_action(parent, revision, Operation::List(commands));
     }
 
+    pub(super) fn approve_create(&mut self) {
+        let Some(Screen::Outline(page)) = self.screen() else {
+            return;
+        };
+        let Some(draft) = &page.create else { return };
+        let Step::Ready { digest, .. } = &draft.step else {
+            return;
+        };
+        let operation = Operation::Create {
+            digest: digest.clone(),
+            request: draft.request.clone(),
+            command: draft.draft_command(),
+        };
+        self.start_action(draft.parent.clone(), draft.revision.clone(), operation);
+    }
+
+    pub(super) fn cancel_create(&mut self) {
+        if let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen) {
+            page.create = None;
+        }
+    }
+
     pub(super) fn create_key(&mut self, event: KeyEvent, frame: &render::Paging) -> bool {
         if let Some(pending) = &mut self.pending_action {
             if pending.refreshing() {
                 return false;
             }
             if event.code == KeyCode::Esc && event.modifiers.is_empty() && pending.cancel() {
-                if let Some(Screen::Outline(page)) =
-                    self.opened.as_mut().map(|file| &mut file.screen)
-                {
-                    page.create = None;
-                }
+                self.cancel_create();
                 return true;
             }
             if !pending.cancelled() {
@@ -617,8 +634,8 @@ impl Browser {
             page.create = None;
             return true;
         }
+        let start = frame.first_row.unwrap_or(draft.status_scroll);
         if event.modifiers.is_empty() {
-            let start = frame.first_row.unwrap_or(draft.status_scroll);
             match event.code {
                 KeyCode::PageUp => {
                     draft.status_scroll = start.saturating_sub(frame.page_height);
@@ -641,21 +658,34 @@ impl Browser {
     }
 
     fn start_action(&mut self, parent: String, revision: String, op: Operation) {
-        let Some(service) = &self.actions else { return };
-        if self.pending_action.is_some() {
-            return;
+        if let Err(CommandError::Host(error)) = self.try_start_action(parent, revision, op) {
+            self.closed_draft_message = Some(error.to_string());
         }
-        let Some(file) = self.open_path().map(str::to_owned) else {
-            return;
+    }
+
+    fn try_start_action(
+        &mut self,
+        parent: String,
+        revision: String,
+        op: Operation,
+    ) -> Result<(), CommandError> {
+        let (Some(service), Some(file), None) =
+            (&self.actions, self.open_path(), &self.pending_action)
+        else {
+            return Err(CommandError::Unavailable(
+                "Action unavailable on this selection",
+            ));
         };
-        match Pending::start(service.clone(), file, parent, revision, op) {
-            Ok(pending) => {
-                self.pending_action = Some(pending);
-                self.confirmation = None;
-                self.closed_draft_message = None;
-            }
-            Err(error) => self.closed_draft_message = Some(error.to_string()),
-        }
+        self.pending_action = Some(Pending::start(
+            service.clone(),
+            file.to_owned(),
+            parent,
+            revision,
+            op,
+        )?);
+        self.confirmation = None;
+        self.closed_draft_message = None;
+        Ok(())
     }
 
     pub(super) fn poll_actions(
@@ -711,6 +741,12 @@ impl Browser {
                     &page.document.tag_definitions,
                 );
                 draft.command = command;
+                if let Some((request, _)) = &preview
+                    && !request.initialization.is_empty()
+                {
+                    draft.initial_scope.clone_from(&request.scope);
+                    draft.seen_properties.clone_from(&draft.types[0].properties);
+                }
                 if let Some((request, preview)) = preview {
                     draft.receive(request, preview, &page.document.tag_definitions);
                     page.tree.navigate(Action::Unfold);
@@ -788,6 +824,9 @@ impl Browser {
                         self.reload(file, None, load);
                     }
                 }
+            }
+            Err(error) if same_target && pending.retry.is_some() => {
+                self.restore_bar(pending.retry.take(), error.to_string());
             }
             Err(error) if pending.refreshing() => {
                 if let Some(failure) = self.refresh_failures.get_mut(&pending.file) {

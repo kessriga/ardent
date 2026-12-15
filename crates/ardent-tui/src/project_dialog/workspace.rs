@@ -8,7 +8,7 @@ use ardent_core::commands::{Command, CommandError, NodeCommands, Target};
 use super::{
     Actions, AgentPlan, Arguments, CommittedAgentEdit, Dialog, DialogKind, PlanStep, Stage,
 };
-use crate::Browser;
+use crate::{Browser, command_menu};
 
 #[derive(Clone)]
 pub(super) enum WorkspaceCommand {
@@ -31,35 +31,65 @@ impl WorkspaceCommand {
 }
 
 impl Browser {
-    pub(crate) fn workspace_from_menu(&mut self, command: Command) -> Result<(), CommandError> {
+    pub(crate) fn workspace_from_menu(
+        &mut self,
+        command: Command,
+        values: &[String],
+    ) -> Result<(), CommandError> {
         let unavailable = CommandError::Unavailable("Workspace command unavailable");
         let Some(actions) = self.actions.clone() else {
             return Err(unavailable);
         };
-        let request = self.dialog_request().ok_or(unavailable)?;
+        let Some(request) = self.dialog_request() else {
+            return Err(unavailable);
+        };
         if self.background_dialog.is_some() && self.dialog.is_some() {
             return Err(CommandError::Unavailable(
                 "Finish the pending action before starting another command",
             ));
         }
+        let Target::Workspace(offer) = command.target() else {
+            return Err(unavailable);
+        };
+        if offer.node_path != request.node_path {
+            return Err(unavailable);
+        }
+        command_menu::validate_arguments(&offer.arguments, values)?;
         let mut dialog = Dialog::new(DialogKind::Actions, request);
-        dialog.start_workspace(WorkspaceCommand::Selected(Box::new(command)), actions);
+        dialog.start_workspace(
+            WorkspaceCommand::Selected(Box::new(command)),
+            actions,
+            values,
+        );
+        dialog.retry = self.bar.take();
         self.background_dialog = self.dialog.replace(dialog);
         Ok(())
     }
 }
 
 impl Dialog {
-    pub(super) fn start_workspace(&mut self, command: WorkspaceCommand, host: Actions) {
+    pub(super) fn start_workspace(
+        &mut self,
+        command: WorkspaceCommand,
+        host: Actions,
+        supplied: &[String],
+    ) {
         let Some(offer) = command.offer() else { return };
         self.input = Arguments::text_field();
-        self.input
-            .values
-            .resize(offer.arguments.len(), String::new());
+        self.input.values = supplied.to_vec();
         self.reset_scroll();
-        if offer.arguments.is_empty() {
+        if offer.arguments.is_empty()
+            || (!supplied.is_empty()
+                && offer.arguments[supplied.len()..]
+                    .iter()
+                    .all(|arg| !arg.required))
+        {
             self.preview_workspace(command, host);
         } else {
+            self.input.focus = supplied.len();
+            self.input
+                .values
+                .resize(offer.arguments.len(), String::new());
             self.stage = Stage::WorkspaceInputs(command);
         }
     }
@@ -67,7 +97,17 @@ impl Dialog {
     pub(super) fn preview_workspace(&mut self, command: WorkspaceCommand, host: Actions) {
         let target = self.request.node_path.clone();
         let revision = self.request.revision.clone();
-        let values = self.input.values.clone();
+        // Only the argument editor pads unused optional fields. A quoted empty token is explicit.
+        let values = match (&self.stage, command.offer()) {
+            (Stage::WorkspaceInputs(_), Some(offer)) => {
+                let values = arguments(offer, &self.input.values);
+                if let Some(bar) = &mut self.retry {
+                    bar.replace_arguments(values);
+                }
+                values.to_vec()
+            }
+            _ => self.input.values.clone(),
+        };
         self.work(false, "Preparing workspace edit…", move |feedback| {
             let active = || feedback.active();
             let mut actions = super::read_actions(&host, feedback)?;
@@ -94,7 +134,7 @@ impl Dialog {
             let Target::Workspace(offer) = command.target() else {
                 return Err(io::Error::other("Expected a workspace command"));
             };
-            let request = command.request(arguments(offer, &values))?;
+            let request = command.request(&values)?;
             let preview = command
                 .node_command()?
                 .preview(&mut *actions, &request, &active)?;

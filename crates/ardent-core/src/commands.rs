@@ -296,8 +296,8 @@ impl Command {
 
     /// Bind typed arguments, preserving outstanding creation properties for the existing draft editor.
     pub fn request(&self, values: &[String]) -> Result<PreviewRequest, CommandError> {
-        let (verb, arguments, initialization) = match &self.target {
-            Target::Create { choices, .. } if self.id.as_str() == CREATE => {
+        let (verb, arguments, initialization, scope) = match &self.target {
+            Target::Create { node, choices } if self.id.as_str() == CREATE => {
                 let (child, values) = values
                     .split_first()
                     .ok_or_else(|| CommandError::Arguments("Missing child type".into()))?;
@@ -308,9 +308,12 @@ impl Command {
                 let bindings = signature
                     .bind_positional(values)
                     .map_err(CommandError::Arguments)?;
-                (ActionId::CreateNode, vec![child.clone()], bindings)
+                let scope = (!bindings.is_empty())
+                    .then(|| signature.scope(node, &self.revision))
+                    .transpose()?;
+                (ActionId::CreateNode, vec![child.clone()], bindings, scope)
             }
-            Target::Workspace(offer) => (offer.id.clone(), values.to_vec(), vec![]),
+            Target::Workspace(offer) => (offer.id.clone(), values.to_vec(), vec![], None),
             _ => {
                 return Err(CommandError::Unavailable(
                     "Command needs a different target",
@@ -321,7 +324,7 @@ impl Command {
             verb,
             arguments,
             initialization,
-            scope: None,
+            scope,
         };
         self.node_command()?.validate(&request)?;
         Ok(request)
@@ -371,8 +374,14 @@ impl<'a> NodeCommand<'a> {
                     .find(|s| s.child_type == *child)
                     .ok_or(CommandError::Unavailable("Child type is unavailable"))?;
                 let mut extended;
-                let signature = if request.scope.is_some() {
-                    let fields = self.draft_fields.ok_or(CommandError::Interaction)?;
+                let signature = if let Some(scope) = &request.scope {
+                    let fields = match self.draft_fields {
+                        Some(fields) => fields,
+                        None if *scope == signature.scope(self.node, &self.command.revision)? => {
+                            &[]
+                        }
+                        None => return Err(CommandError::Interaction),
+                    };
                     extended = signature.clone();
                     for field in fields {
                         if !signature.properties.iter().any(|original| {
@@ -545,9 +554,14 @@ mod tests {
         let request = command.request(&["rust.fn".into(), "reset".into()])?;
         assert_eq!(request.verb, ActionId::CreateNode);
         assert_eq!(request.initialization[0].value, "reset");
+        let signature = &available().create[0];
+        assert_eq!(request.scope, Some(signature.scope(node, "same-file")?));
+        assert!(command.request(&["rust.fn".into()])?.scope.is_none());
         let run = command.node_command()?;
         run.validate(&request)?;
         let mut scoped = request.clone();
+        scoped.scope = Some(signature.scope(node, "other-revision")?);
+        assert!(run.validate(&scoped).is_err());
         scoped.scope = Some("candidate".into());
         let mut field = available().create[0].properties[0].clone();
         field.owner = "child".into();

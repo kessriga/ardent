@@ -5,13 +5,103 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 
 use super::{
-    ConversationTurn, DecisionKeys, Dialog, DialogKind, Invocation, Stage, WorkspaceCommand,
+    ConversationTurn, DecisionKeys, Dialog, DialogKind, Invocation, PlanOutline, Stage,
+    WorkspaceCommand,
 };
 use crate::keymap::Context;
 use crate::render::{self, Paging};
 use crate::{Action, Browser};
 use ratatui::buffer::CellWidth;
 use unicode_segmentation::UnicodeSegmentation;
+
+impl DialogKind {
+    fn panel(self, frame: &mut Frame<'_>, area: Rect, target: &str, borders: Borders) -> Rect {
+        let actions = self == DialogKind::Actions;
+        let width = area.width - 2 * (area.width / 12);
+        let width = if actions { width - width / 4 } else { width };
+        let area = Rect::new(
+            area.x + (area.width - width) / 2,
+            area.y + area.height / 10,
+            width,
+            area.height - 2 * (area.height / 10),
+        );
+        frame.render_widget(Clear, area);
+        let title = match self {
+            DialogKind::Agent => target_title("Ask agent: ", target, width.saturating_sub(4)),
+            DialogKind::Actions => target_title("Actions: ", target, width.saturating_sub(4)),
+        };
+        let block = Block::default()
+            .borders(borders)
+            .border_style(Style::new().fg(if actions { Color::Magenta } else { Color::Cyan }))
+            .title(format!(" {title} "))
+            .padding(Padding::horizontal(1));
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        inner
+    }
+
+    pub(crate) fn draw_review(
+        self,
+        frame: &mut Frame<'_>,
+        area: Rect,
+        target: &str,
+        outline: &PlanOutline,
+        scroll: usize,
+        browser: &Browser,
+    ) -> Paging {
+        let borders = if area.height == 3 {
+            Borders::TOP | Borders::LEFT | Borders::RIGHT
+        } else {
+            Borders::ALL
+        };
+        let inner = self.panel(frame, area, target, borders);
+        let (approval, compact) = match DecisionKeys::new(&browser.keymap).choices() {
+            Some(choices) => {
+                let question = match self {
+                    Self::Agent => "Accept whole plan?",
+                    Self::Actions => "Apply reviewed edit?",
+                };
+                (
+                    format!("{question} {choices}"),
+                    format!("Accept? {choices}"),
+                )
+            }
+            None => (
+                "No free approval key · Esc close".to_owned(),
+                "Esc close".to_owned(),
+            ),
+        };
+        let width = usize::from(inner.width);
+        if inner.height < 2 || width < compact.len() {
+            frame.render_widget(Paragraph::new("Resize to review the plan"), inner);
+            return Paging::default();
+        }
+        let view_hint = outline.selected_text().and_then(|_| {
+            browser
+                .keymap
+                .hint(Context::Properties, &[Action::ViewText], "view")
+        });
+        let mut hints = browser.keymap.list_hints(&[]);
+        hints.extend(view_hint.iter().cloned());
+        hints.push(approval.clone());
+        let full = hints.join(" · ");
+        let footer = if Line::from(full.as_str()).width() <= width {
+            full
+        } else if let Some(hint) = view_hint
+            && hint.len() + 3 + compact.len() <= width
+        {
+            format!("{hint} · {compact}")
+        } else if approval.len() <= width {
+            approval
+        } else {
+            compact
+        };
+        let [content, choice] =
+            Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
+        frame.render_widget(Paragraph::new(footer), choice);
+        outline.draw(frame, content, scroll)
+    }
+}
 
 impl Dialog {
     pub(crate) fn draw(
@@ -41,89 +131,28 @@ impl Dialog {
             );
         }
         let actions = self.kind == DialogKind::Actions;
-        let width = area.width - 2 * (area.width / 12);
-        let width = if actions { width - width / 4 } else { width };
-        let area = Rect::new(
-            area.x + (area.width - width) / 2,
-            area.y + area.height / 10,
-            width,
-            area.height - 2 * (area.height / 10),
-        );
-        frame.render_widget(Clear, area);
-        let title = match self.kind {
-            DialogKind::Agent => target_title(
-                "Ask agent: ",
-                &self.request.node_path,
-                width.saturating_sub(4),
-            ),
-            DialogKind::Actions => target_title(
-                "Actions: ",
-                &self.request.node_path,
-                width.saturating_sub(4),
-            ),
-        };
-        let borders = if area.height == 3 && matches!(self.stage, Stage::Review(_)) {
-            Borders::TOP | Borders::LEFT | Borders::RIGHT
+        let label;
+        let target = if actions {
+            self.request.node_path.as_str()
         } else {
-            Borders::ALL
+            label = self.request.label();
+            &label
         };
-        let block = Block::default()
-            .borders(borders)
-            .border_style(Style::new().fg(if actions { Color::Magenta } else { Color::Cyan }))
-            .title(format!(" {title} "))
-            .padding(Padding::horizontal(1));
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-
+        if let Stage::Review(plan) = &self.stage {
+            return self
+                .kind
+                .draw_review(frame, area, target, &plan.outline, scroll, browser);
+        }
+        let inner = self.kind.panel(frame, area, target, Borders::ALL);
         let agent = self.kind == DialogKind::Agent;
         let list_footer;
-        let approval;
-        let review_footer;
-        let compact_approval;
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
             Stage::WorkspaceInputs(WorkspaceCommand::Rename(_)) => "Enter preview · Esc cancel",
             Stage::WorkspaceInputs(_) => "Tab next argument · Enter preview · Esc cancel",
             Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Ctrl+G cancel request · Esc hide",
-            Stage::Review(plan) => {
-                if let Some(choices) = DecisionKeys::new(&browser.keymap).choices() {
-                    approval = if agent {
-                        format!("Accept whole plan? {choices}")
-                    } else {
-                        format!("Apply reviewed edit? {choices}")
-                    };
-                    compact_approval = format!("Accept? {choices}");
-                } else {
-                    approval = "No free approval key · Esc close".to_owned();
-                    compact_approval = "Esc close".to_owned();
-                }
-                if inner.height < 2 || usize::from(inner.width) < compact_approval.len() {
-                    frame.render_widget(Paragraph::new("Resize to review the plan"), inner);
-                    return Paging::default();
-                }
-                let view_hint = plan.outline.selected_text().and_then(|_| {
-                    browser
-                        .keymap
-                        .hint(Context::Properties, &[Action::ViewText], "view")
-                });
-                let mut hints = browser.keymap.list_hints(&[]);
-                hints.extend(view_hint.iter().cloned());
-                hints.push(approval.clone());
-                review_footer = hints.join(" · ");
-                if Line::from(review_footer.as_str()).width() <= usize::from(inner.width) {
-                    &review_footer
-                } else if let Some(hint) = view_hint
-                    && hint.len() + 3 + compact_approval.len() <= usize::from(inner.width)
-                {
-                    list_footer = format!("{hint} · {compact_approval}");
-                    &list_footer
-                } else if approval.len() <= usize::from(inner.width) {
-                    &approval
-                } else {
-                    &compact_approval
-                }
-            }
+            Stage::Review(_) => "",
             Stage::Refresh(..) if agent => "Enter retry sync · Esc hide · q dismiss",
             Stage::Refresh(..) => "Enter retry sync · q/Esc close",
             Stage::Done | Stage::Failed(_) | Stage::Updated(_) if agent => {
@@ -158,10 +187,8 @@ impl Dialog {
             .collect();
         let max_footer = if actions
             && !browser.show_key_hints
-            && !matches!(
-                self.stage,
-                Stage::Refresh(..) | Stage::Review(_) | Stage::WorkspaceInputs(_)
-            ) {
+            && !matches!(self.stage, Stage::Refresh(..) | Stage::WorkspaceInputs(_))
+        {
             0
         } else if actions {
             inner.height.saturating_sub(1)
@@ -175,7 +202,6 @@ impl Dialog {
 
         let mut lines = Vec::new();
         match &self.stage {
-            Stage::Review(plan) => return plan.outline.draw(frame, content, scroll),
             Stage::Waiting
             | Stage::LoadingActions
             | Stage::Refresh(..)
@@ -200,7 +226,11 @@ impl Dialog {
                     }
                 }
             }
-            Stage::Prompt | Stage::Answer(_) | Stage::Clarify { .. } | Stage::ConfirmDelete => {}
+            Stage::Prompt
+            | Stage::Answer(_)
+            | Stage::Clarify { .. }
+            | Stage::ConfirmDelete
+            | Stage::Review(_) => {}
         }
         let editing = matches!(
             self.stage,

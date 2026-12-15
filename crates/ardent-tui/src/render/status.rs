@@ -16,7 +16,7 @@ pub(super) fn draw(
     screen: Rect,
     browser: &Browser,
 ) -> (Rect, Option<Paging>) {
-    if let Some(menu) = &browser.command_menu {
+    if let Some(menu) = browser.row_menu() {
         let [panes, bar] =
             Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(screen);
         frame.render_widget(
@@ -70,26 +70,13 @@ pub(super) fn draw(
         && activity.is_none()
         && let Some(Screen::Outline(page)) = browser.screen()
         && let Some(draft) = &page.create
+        && let Some(help) = draft.argument_help()
     {
-        let panel = if let Some(review) = draft.replacement_review() {
-            let text = format!("Enter create · Esc cancel\n{review}");
-            Some(paged_help(
-                frame,
-                screen,
-                &text,
-                draft.status_scroll,
-                wrapped_page,
-            ))
-        } else {
-            draft
-                .argument_help()
-                .map(|help| paged_help(frame, screen, &help, draft.status_scroll, description_page))
-        };
-        if let Some((panes, paging)) = panel {
-            return (panes, (browser.focus == Focus::Outline).then_some(paging));
-        }
+        let (panes, paging) =
+            paged_help(frame, screen, &help, draft.status_scroll, description_page);
+        return (panes, (browser.focus == Focus::Outline).then_some(paging));
     }
-    let composing = browser.agent_draft_input().is_some();
+    let composing = browser.bar_input().is_some();
     let notice = browser.agent_notice();
     let text = problem
         .as_ref()
@@ -101,6 +88,7 @@ pub(super) fn draw(
     let diagnostics = || {
         browser
             .messages()
+            .filter(|message| Some(*message) != text)
             .chain(browser.list.update_notice.as_deref())
     };
     let include_diagnostics = explorer
@@ -121,6 +109,7 @@ pub(super) fn draw(
             .into_iter()
             .chain(text)
             .chain(diagnostics().take_while(|_| include_diagnostics))
+            .chain(browser.command_hint().filter(|_| composing))
             .flat_map(|message| wrapped(message, width))
     };
     let message_rows = rows().take(limit).count();

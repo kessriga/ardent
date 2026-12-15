@@ -1,7 +1,7 @@
 use ardent_execution::Job;
-use std::io;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::{io, slice};
 
 use ardent_core::actions::ActionId;
 use ardent_core::actions::{
@@ -13,6 +13,7 @@ use ardent_core::properties::SaveError;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
+use crate::message_bar::Bar;
 use crate::tree::OpenRows;
 
 pub(super) struct DraftCommand {
@@ -28,7 +29,7 @@ impl DraftCommand {
 
 pub(super) enum Operation {
     List(NodeCommands),
-    Selected(Box<Command>),
+    Selected(Box<Command>, Option<PreviewRequest>),
     Move(SiblingPlacement, OpenRows),
     Pick(Pick),
     Refresh {
@@ -71,6 +72,7 @@ pub(crate) struct Pending {
     pub(super) parent: String,
     pub(super) revision: String,
     pub(super) input: Vec<KeyEvent>,
+    pub(super) retry: Option<Bar>,
     activity: Activity,
     state: Arc<AtomicU8>,
     handle: Option<Job<io::Result<Response>>>,
@@ -83,12 +85,19 @@ const CANCELLED: u8 = 2;
 fn creation_types(
     service: &mut dyn SourceActions,
     command: Command,
+    request: Option<PreviewRequest>,
     still_active: &dyn Fn() -> bool,
 ) -> io::Result<Response> {
-    let preview = if let Target::Create { choices, .. } = command.target()
-        && let [only] = choices.as_slice()
-    {
-        let request = command.request(std::slice::from_ref(&only.child_type))?;
+    let Target::Create { choices, .. } = command.target() else {
+        return Err(io::Error::other("Expected a creation command"));
+    };
+    let request = match (request, choices.as_slice()) {
+        (None, [only]) => Some(command.request(slice::from_ref(&only.child_type))?),
+        (supplied, _) => supplied,
+    };
+    let mut types = choices.clone();
+    let preview = if let Some(request) = request {
+        types.retain(|t| request.arguments.first() == Some(&t.child_type));
         let result = command
             .node_command()?
             .preview(service, &request, still_active)?;
@@ -96,14 +105,7 @@ fn creation_types(
     } else {
         None
     };
-    let Target::Create { choices, .. } = command.target() else {
-        return Err(io::Error::other("Expected a creation command"));
-    };
-    Ok(Response::Types(
-        choices.clone(),
-        preview,
-        Some(Arc::new(command)),
-    ))
+    Ok(Response::Types(types, preview, Some(Arc::new(command))))
 }
 
 impl Pending {
@@ -115,7 +117,7 @@ impl Pending {
         operation: Operation,
     ) -> io::Result<Self> {
         let activity = match &operation {
-            Operation::List(_) | Operation::Selected(_) => Activity::List,
+            Operation::List(_) | Operation::Selected(..) => Activity::List,
             Operation::Move(..) => Activity::Move,
             Operation::Pick(_) => Activity::Pick,
             Operation::Preview(..) => Activity::Preview,
@@ -137,10 +139,10 @@ impl Pending {
                     let Some(command) = commands.create(&mut *service)? else {
                         return Ok(Response::Types(Vec::new(), None, None));
                     };
-                    creation_types(&mut *service, command, &still_active)
+                    creation_types(&mut *service, command, None, &still_active)
                 }
-                Operation::Selected(command) => {
-                    creation_types(&mut *service, *command, &still_active)
+                Operation::Selected(command, request) => {
+                    creation_types(&mut *service, *command, request, &still_active)
                 }
                 Operation::Pick(Pick::ChildType(child_type)) => {
                     let signature = service
@@ -224,6 +226,7 @@ impl Pending {
             file,
             activity,
             input: Vec::new(),
+            retry: None,
             state,
             handle: Some(handle),
         })
@@ -350,6 +353,7 @@ mod tests {
                 parent: String::new(),
                 revision: String::new(),
                 input: Vec::new(),
+                retry: None,
                 activity,
                 state: Arc::new(AtomicU8::new(STARTED)),
                 handle: Some(handle),

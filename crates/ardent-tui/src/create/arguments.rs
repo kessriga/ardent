@@ -187,22 +187,6 @@ impl Arguments {
     }
 }
 
-pub(super) fn value_preview(
-    prefix: &str,
-    value: &str,
-    focused: bool,
-    orphans: &BTreeSet<String>,
-) -> Line<'static> {
-    let mut line = if focused {
-        None
-    } else {
-        render::reference_preview_line(value, orphans)
-    }
-    .unwrap_or_else(|| Line::raw(render::printable(value)));
-    line.spans.insert(0, Span::raw(prefix.to_owned()));
-    line
-}
-
 /// Render each logical line while keeping the editable byte offset on its own row.
 pub(super) fn value_lines(
     label: String,
@@ -231,7 +215,10 @@ pub(super) fn value_lines(
                 Line::from(text)
             })
         } else {
-            value_preview(&prefix, line, false, orphans)
+            let mut row = render::reference_preview_line(line, orphans)
+                .unwrap_or_else(|| Line::raw(render::printable(line)));
+            row.spans.insert(0, Span::raw(prefix));
+            row
         };
         rows.push(row);
         start = end + 1;
