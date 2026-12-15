@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:02'
-updated_date: '2026-12-15 11:10'
+updated_date: '2026-12-15 12:02'
 labels: []
 milestone: m-4
 dependencies:
@@ -102,6 +102,11 @@ Run just check-fast during implementation and follow the project gate at finaliz
 Review fixes. Reproduce private-method and trait-import failures with compiler-backed tests. Bind access and import
 repairs to their owners. Project authored state and destination revisions across hosted steps, share dispatch and expose
 review notes. Verify the bundled plugins, both browser reproductions and the fast gate before updating PR 82.
+
+Second review. Protect constant patterns, tuple fields and destination imports in Rust. Let providers identify import
+ranges and access properties. Preserve source permissions and verify receiving views before donor writes. Project sync
+changes and numbered references into subsequent steps. Consolidate review metadata and dispatch, update the plugin guide
+and verify with live projects and just check-fast.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -132,4 +137,18 @@ transfers, a restricted destination and a property edit on a move result without
 After the review fixes, RUST_TEST_THREADS=2 just check-fast passed with all six live Rust Move cases and 47 browser
 tests. The 196 guest tests, three packaging tests and all 20 strict OpenSpec checks passed. The full maintainer gate and
 archive remain pending.
+
+Second review fixes. Rust Move preserves constant patterns and rejects a conflicting destination import or a change to
+tuple field access. The provider supplies path and import syntax, import ranges and access properties. The host checks
+the range, grant and resolved owner. The review carries warnings and visibility reasons for the whole move.
+
+A transfer copies the source view’s permissions when it creates a file. It saves and rechecks the receiving view before
+removing the original entry. Hosted plans account for refreshed parent fingerprints and references to numbered nodes in
+other files.
+
+After the second review, RUST_TEST_THREADS=2 just check-fast passed with seven live Rust Move cases and 47 browser
+tests. All 199 guest tests, three packaging tests and 20 strict OpenSpec checks passed. In six temporary browser
+projects, four moves compiled before and after, and two rejected moves left both files unchanged. The constant pattern
+returned false in both versions. A CLI move preserved mode 0600. The maintainer’s full just check and the archive remain
+pending.
 <!-- SECTION:NOTES:END -->
