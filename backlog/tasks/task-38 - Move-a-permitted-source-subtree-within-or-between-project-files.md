@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-02 17:02'
-updated_date: '2026-12-15 13:55'
+updated_date: '2026-12-15 14:58'
 labels: []
 milestone: m-4
 dependencies:
@@ -117,6 +117,11 @@ Fourth review. Recheck restrictions against approved outlines during publication
 fingerprints. Clean up verified displaced files after recovery. Reject duplicate server locations. Separate Rename from
 Move discovery and batch destination checks. Verify Rust attributes, implicit fields, dependency types and imports. Add
 regressions, rebuild packages and retest the review examples.
+
+Fifth review. Check binary entry points and implicit field and constructor access. Preserve Self references and guard
+glob imports. Discover automatic binary targets. Recheck semantic eligibility and validate import removals
+independently. Project tag views across files and try a blank separator for setext headings. Rebuild, test and repeat
+the failing examples.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -189,5 +194,23 @@ Fourth review verification. RUST_TEST_THREADS=2 just check-fast passed, includin
 tests and recovery after cache loss. All 204 guest tests, three packaging tests and 20 strict OpenSpec checks passed.
 Browser checks covered identical headings, consecutive moves and duplicate server replies. Three Rust examples compiled
 before and after the move. Four unsafe moves stopped before approval and left the files unchanged. The maintainer’s full
+just check and the archive remain pending.
+
+Fifth review fixes. Direct Move requests now recheck provider eligibility. The host checks import syntax against the
+installed command. Hosted plans use projected tag assignments across files. Markdown inserts a blank line when an
+underlined heading would absorb a paragraph.
+
+Rust recognizes both automatic binary layouts and keeps binary entry points at the crate root. It preserves Self in
+implementations, checks private tuple constructors and fields needed by existing struct updates, and stops when it
+cannot verify a glob import. The live Rust Move tests compile the result of each successful move. Preview still uses
+language-server queries and plugin checks without running a project build.
+
+Fifth review verification. RUST_TEST_THREADS=2 just check-fast passed with 47 browser tests and seven live Rust Move
+tests. The Markdown creation picker timed out once during overlapping runs and passed on its own with the same timeout.
+All 206 native guest tests, three packaging tests and 20 strict OpenSpec checks passed.
+
+Browser checks confirmed that four Rust moves that would break compilation now leave both files unchanged. Five examples
+compiled before and after the move, including both automatic binary layouts, Self and two import cases. A two-step
+hosted plan kept a tag on its new parent. Markdown preview added a separator only when needed. The maintainer’s full
 just check and the archive remain pending.
 <!-- SECTION:NOTES:END -->

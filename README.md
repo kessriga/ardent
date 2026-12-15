@@ -973,9 +973,9 @@ bytes are identical. If a move committed but sync failed, run `ardent sync` or r
 
 To move a Markdown section to another parent, select its heading and choose `@move-node into a new parent` in Actions.
 Type to filter the destination node paths, choose one with the arrow keys and press Enter to review. Ardent keeps the
-written heading levels. It omits parents that would cause another section to change its place in the outline. For
-example, to move `## Usage` from Guide to Manual in another tracked file, use the digest from the preview in the second
-command.
+written heading levels. It adds a blank line when an underlined heading would absorb the previous paragraph. It omits
+parents that would cause another section to change its place in the outline. For example, to move `## Usage` from Guide
+to Manual in another tracked file, use the digest from the preview in the second command.
 
 ```sh
 ardent action preview 'a.md#Guide/Usage' move-node into 'b.md#Manual'
@@ -993,20 +993,26 @@ the project. Move requires a language server that can verify bindings in both ve
 cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Methods,
 trait members, modules and moves across crates are outside the current scope.
 
-Ardent follows Cargo targets and ordinary Rust module declarations. It stops if module ownership is ambiguous, a module
-overrides its path, or conditional compilation controls the source or destination module. It also stops for macros or
-conditional compilation in the selection, a grouped import it would need to split, or a name conflict at the
-destination.
+Ardent follows Cargo library and binary targets, including binaries in `src/bin/`, and ordinary Rust module
+declarations. A binary’s entry point must stay at the crate root. When a type moves, `Self` in its implementations
+continues to refer to that type. Ardent stops if module ownership is ambiguous, a module overrides its path, or
+conditional compilation controls the source or destination module. It also stops for macros or conditional compilation
+in the selection, a grouped import it would need to split, or a name conflict at the destination.
 
 If only the moved code uses a simple private import, Ardent can remove that import from the original module. It keeps an
-import that another caller still uses. Review stops if Ardent cannot verify the remaining uses or resolve an attribute
+import that another caller still uses. A glob import such as `use crate::*;` can prevent Ardent from checking which
+names the original module still needs. Review stops if Ardent cannot verify the remaining uses or resolve an attribute
 such as a derive macro.
 
-Ardent rejects a move that changes access to a tuple field. It also rejects positional field access, tuple struct
-patterns, shorthand fields and struct updates such as `Model { a: 1, ..old }` when moving the code that uses them. These
-forms can require access to a field without naming it. Ardent checks the types of dependencies, including parameters,
-return values, constants and fields. It stops if it cannot verify access or if the server resolves a queried use outside
-the tracked project.
+Ardent checks tuple constructor access and the fields that existing struct updates need after a type moves. It rejects a
+move that changes access to a tuple field. It also rejects positional field access, tuple struct patterns, shorthand
+fields and struct updates such as `Model { a: 1, ..old }` when moving the code that uses them. These forms can require
+access to a field without naming it. Ardent checks the types of dependencies, including parameters, return values,
+constants and fields. It stops if it cannot verify access or if the server resolves a queried use outside the tracked
+project.
+
+Ardent asks the language server to resolve names before and after the proposed move. It does not compile the project
+during preview. Run your project’s build and tests after applying a move.
 
 A hosted plan can edit a caller before moving the declaration. If an earlier step renames a file, initializes saved
 properties, deletes a subtree or remaps node paths, review the move in a separate plan after that step.
