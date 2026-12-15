@@ -829,7 +829,7 @@ impl SourceActions for Project {
         self.inspect_browser(node, revision, active, |selection| {
             let target = selection.lsp_target()?;
             target.check_rename(active)?;
-            target.rename_offer(selection.workspace_offers(active)?)
+            target.rename_offer(selection.workspace_grants(active)?)
         })
     }
 

@@ -131,14 +131,11 @@ impl Semantic {
         ))
     }
 
-    fn questions(
+    fn documents(
         &self,
         snapshot: &WorkspaceSnapshot,
-        node: &Node,
-        parent: &Node,
-        scope: &WorkspaceScope,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<(Vec<Document>, Request, Vec<Query>)> {
+    ) -> io::Result<Vec<Document>> {
         let patterns = patterns::compile(&self.server.root, &self.server.input_files)
             .map_err(io::Error::other)?;
         let mut size = 0usize;
@@ -159,17 +156,28 @@ impl Semantic {
                 text: String::from_utf8(bytes.into_owned()).map_err(io::Error::other)?,
             });
         }
+        Ok(files)
+    }
+
+    pub(in crate::sync::actions) fn request(
+        node: &Node,
+        parent: &Node,
+        scope: &WorkspaceScope,
+    ) -> io::Result<Request> {
         let [_, insertion] = scope.replacements.as_slice() else {
             return Err(error("Expected one removal and one insertion"));
         };
-        let movement = Request {
+        Ok(Request {
             selected: span(&source_file(&node.path), node.range.clone()),
             destination: span(&source_file(&parent.path), parent.range.clone()),
             insertion: insertion.range.start as u32,
-        };
+        })
+    }
+
+    fn questions(&self, files: &[Document], movement: &Request) -> io::Result<Vec<Query>> {
         let queries = self
             .plugin
-            .move_queries(&files, &movement)
+            .move_queries(files, movement)
             .map_err(io::Error::other)?;
         if queries.is_empty()
             || queries.len() > 4096
@@ -191,19 +199,26 @@ impl Semantic {
                 return Err(error("Move query outside the selected subtree"));
             }
         }
-        Ok((files, movement, queries))
+        Ok(queries)
     }
 
     pub(in crate::sync::actions) fn eligible(
         &self,
         snapshot: &WorkspaceSnapshot,
-        node: &Node,
-        parent: &Node,
-        scope: &WorkspaceScope,
+        requests: &[Request],
         active: &dyn Fn() -> bool,
-    ) -> io::Result<()> {
-        self.questions(snapshot, node, parent, scope, active)
-            .map(|_| ())
+    ) -> io::Result<Vec<bool>> {
+        let files = self.documents(snapshot, active)?;
+        let allowed = self
+            .plugin
+            .move_destinations(&files, requests)
+            .map_err(io::Error::other)?;
+        if allowed.len() != requests.len() {
+            return Err(error(
+                "Move provider returned the wrong number of destinations",
+            ));
+        }
+        Ok(allowed)
     }
 
     pub(in crate::sync::actions) fn resolve(
@@ -215,7 +230,9 @@ impl Semantic {
         active: &dyn Fn() -> bool,
         select: impl Fn(&str) -> io::Result<Selection>,
     ) -> io::Result<WorkspaceScope> {
-        let (files, movement, queries) = self.questions(snapshot, node, parent, &scope, active)?;
+        let files = self.documents(snapshot, active)?;
+        let movement = Self::request(node, parent, &scope)?;
+        let queries = self.questions(&files, &movement)?;
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
         self.server
@@ -260,6 +277,9 @@ impl Semantic {
                         let expected = fact
                             .locations
                             .iter()
+                            .filter(|loc| {
+                                !map.removed_imports.iter().any(|removed| same(removed, loc))
+                            })
                             .map(|loc| map.translate(loc))
                             .collect::<io::Result<Vec<_>>>()?;
                         if actual.len() != expected.len()
@@ -320,7 +340,7 @@ impl Semantic {
                 "textDocument/declaration"
             }
             QueryKind::Definition | QueryKind::Declaration => "textDocument/definition",
-            QueryKind::References => {
+            QueryKind::References | QueryKind::DependencyReferences => {
                 params["context"] = json!({"includeDeclaration":true});
                 "textDocument/references"
             }
@@ -332,7 +352,10 @@ impl Semantic {
             .map_or_else(|| std::slice::from_ref(&reply), Vec::as_slice);
         if locations.is_empty()
             || locations.len() > 16384
-            || question.kind != QueryKind::References && locations.len() != 1
+            || !matches!(
+                question.kind,
+                QueryKind::References | QueryKind::DependencyReferences
+            ) && locations.len() != 1
         {
             return Err(error(format!(
                 "Missing or ambiguous binding in {} at byte {}",
@@ -372,7 +395,11 @@ impl Semantic {
             }
             result.push(span(&checked.file, checked.range));
         }
-        if question.kind == QueryKind::References && !result.iter().any(|l| same(l, site)) {
+        if matches!(
+            question.kind,
+            QueryKind::References | QueryKind::DependencyReferences
+        ) && !result.iter().any(|l| same(l, site))
+        {
             return Err(error("Reference set omits the selected declaration"));
         }
         Ok(result)

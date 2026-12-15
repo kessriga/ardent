@@ -211,6 +211,7 @@ fn tuple_fields_need_verifiable_access() -> Result<(), String> {
 fn rejects_unverifiable_field_uses() -> Result<(), String> {
     for item in [
         "fn f(){make().0;}",
+        "fn f(m:M){let _= M {a:1,..m};}",
         "fn f(m: M){let M { state } = m;}",
         "fn f(m: M){let M(x) = m;}",
     ] {
@@ -278,6 +279,42 @@ fn discarded_result_still_requires_access() -> Result<(), String> {
             .collect::<Vec<_>>();
         let result = p.repairs(&answers);
         assert_eq!(result.is_ok(), allowed, "{visibility} {result:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn discovery_checks_each_destination_against_the_same_project() -> Result<(), String> {
+    let source =
+        r#"mod engine { #[doc = "cfg"] pub fn moved(){} } #[doc = "path"] mod control; mod busy;"#;
+    let docs = vec![
+        document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
+        document("a.rs", source),
+        document("control.rs", ""),
+        document("busy.rs", "fn moved(){}"),
+    ];
+    let requests = docs[2..]
+        .iter()
+        .map(|doc| Request {
+            selected: occurrence("a.rs", source, r#"#[doc = "cfg"] pub fn moved(){}"#),
+            destination: occurrence(&doc.file, &doc.text, &doc.text),
+            insertion: doc.text.len() as u32,
+        })
+        .collect();
+    assert_eq!(Component::eligible(docs, requests)?, [true, false]);
+    Ok(())
+}
+
+#[test]
+fn attributes_that_can_resolve_macros_block_move() -> Result<(), String> {
+    for attr in [
+        "#[derive(Print)]",
+        "#[my::decorator]",
+        "#[cfg_attr(test, my::decorator)]",
+    ] {
+        let item = format!("{attr} pub struct Item;");
+        let src = format!("mod engine {{ {item} }} mod control;");
+        assert!(project(&src, &item, "control.rs", "")?.questions().is_err());
     }
     Ok(())
 }

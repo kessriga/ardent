@@ -122,6 +122,7 @@ impl Relocation {
         let mut snapshot = WorkspaceSnapshot::capture(&self.project, "", active)?;
         snapshot.project(&selected.file, selected.bytes.clone())?;
         let mut parents = Vec::new();
+        let mut requests = Vec::new();
         for file in snapshot.files().keys() {
             workspace::check_active(active)?;
             let Ok(dest) = self.destination(&snapshot, file, active) else {
@@ -132,13 +133,9 @@ impl Relocation {
                 let Ok(scope) = self.transfer(&snapshot, node, &dest, index) else {
                     continue;
                 };
-                if let Some(semantic) = &self.semantic {
-                    if semantic
-                        .eligible(&snapshot, node, parent, &scope, active)
-                        .is_ok()
-                    {
-                        parents.push(parent.path.clone())
-                    }
+                if self.semantic.is_some() {
+                    requests.push(Semantic::request(node, parent, &scope)?);
+                    parents.push(parent.path.clone());
                 } else if self
                     .projected(&snapshot, node, &parent.path, &scope, active)
                     .is_ok()
@@ -148,6 +145,21 @@ impl Relocation {
             }
         }
         workspace::check_active(active)?;
+        if let Some(semantic) = &self.semantic
+            && !requests.is_empty()
+        {
+            match semantic.eligible(&snapshot, &requests, active) {
+                Ok(allowed) => {
+                    parents = parents
+                        .into_iter()
+                        .zip(allowed)
+                        .filter_map(|(path, ok)| ok.then_some(path))
+                        .collect();
+                }
+                Err(_) => parents.clear(),
+            }
+            workspace::check_active(active)?;
+        }
         if parents.is_empty() {
             offers.retain(|o| !self.handles(o.id.as_str()))
         } else if let Some(last) = offer.arguments.last_mut() {

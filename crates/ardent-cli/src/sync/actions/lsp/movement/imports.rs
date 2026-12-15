@@ -35,6 +35,58 @@ fn import_name(text: &str, target: &ImportTarget, syntax: &PathSyntax) -> io::Re
     Ok(name)
 }
 
+pub(super) fn check_removal(
+    source: &str,
+    change: &Repair,
+    target: &ImportTarget,
+    syntax: &PathSyntax,
+    selected: &Span,
+    facts: &[Fact],
+) -> io::Result<Span> {
+    let invalid = || error("Cannot verify removal of a dependency import");
+    let site = &change.site;
+    let extent = range(site);
+    let text = source.get(extent.clone()).ok_or_else(invalid)?;
+    let prefix = source[..extent.start].trim_end();
+    if site.file != selected.file
+        || !change.text.is_empty()
+        || !super::repairs::contains(selected, &change.evidence)
+        || !(site.end <= selected.start || site.start >= selected.end)
+        || !(prefix.is_empty() || prefix.ends_with([';', '{', '}']))
+        || !text.ends_with(';')
+    {
+        return Err(invalid());
+    }
+    let name = import_name(&format!("{text}\n"), target, syntax)?;
+    if name.end + 1 != text.len() {
+        return Err(invalid());
+    }
+    let imported = span(
+        &site.file,
+        extent.start + name.start..extent.start + name.end,
+    );
+    let answer = |kind| {
+        facts
+            .iter()
+            .find(|f| f.question.kind == kind && same(&f.question.site, &change.evidence))
+            .ok_or_else(invalid)
+    };
+    let [owner] = answer(QueryKind::Definition)?.locations.as_slice() else {
+        return Err(invalid());
+    };
+    let references = &answer(QueryKind::DependencyReferences)?.locations;
+    if super::repairs::contains(selected, owner)
+        || !references.iter().any(|loc| same(loc, &imported))
+        || !references.iter().any(|loc| same(loc, owner))
+        || references.iter().any(|loc| {
+            !same(loc, owner) && !same(loc, &imported) && !super::repairs::contains(selected, loc)
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(imported)
+}
+
 impl Import {
     pub(super) fn check(
         change: &Repair,

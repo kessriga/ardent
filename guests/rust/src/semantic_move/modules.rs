@@ -17,10 +17,10 @@ fn conditional(file: &File, node: Node<'_>) -> bool {
             body.named_children(&mut body.walk())
                 .filter(|n| n.kind() == "inner_attribute_item"),
         )
-        .any(|n| file.text(n).contains("cfg"))
+        .any(|n| matches!(file.attribute_name(n), Some("cfg" | "cfg_attr")))
 }
 
-fn imports(file: &File, tree: Node<'_>, label: &str) -> bool {
+pub(super) fn imports(file: &File, tree: Node<'_>, label: &str) -> bool {
     match tree.kind() {
         "use_as_clause" => tree
             .child_by_field_name("alias")
@@ -116,7 +116,9 @@ impl Project {
                             "attribute_item" | "line_comment" | "block_comment"
                         )
                     }) {
-                        if attr.kind() == "attribute_item" && source.text(attr).contains("path") {
+                        if attr.kind() == "attribute_item"
+                            && source.attribute_name(attr) == Some("path")
+                        {
                             return Err(format!(
                                 "Cannot establish Rust module ownership with a path override in {file}"
                             ));
@@ -173,6 +175,11 @@ impl Project {
     }
 
     pub(super) fn check_destination(&self) -> Result<(), String> {
+        if self.owner(&self.movement.selected.file)?.0
+            != self.owner(&self.movement.destination.file)?.0
+        {
+            return Err("Move requires a destination in the same Rust crate".into());
+        }
         let target = self.destination()?;
         let source = self.module(&self.movement.selected)?;
         for (path, site) in [

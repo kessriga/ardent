@@ -41,6 +41,7 @@ fn verify_visibility(
                 same(&fact.question.site, &repair.evidence)
                     && fact.locations.iter().any(|s| same(s, &binding))
             }
+            QueryKind::DependencyReferences => false,
             QueryKind::References => {
                 same(&fact.question.site, &binding)
                     && fact.locations.iter().any(|s| same(s, &repair.evidence))
@@ -79,6 +80,7 @@ pub(super) fn apply(
 ) -> io::Result<Translation> {
     let mut edits = Vec::new();
     let mut imports = Vec::new();
+    let mut removed_imports = Vec::new();
     let [removal, insertion] = scope.replacements.as_mut_slice() else {
         return Err(error("Expected one removal and one insertion"));
     };
@@ -109,6 +111,7 @@ pub(super) fn apply(
                         QueryKind::Definition | QueryKind::Declaration => {
                             same(&f.question.site, &change.evidence)
                         }
+                        QueryKind::DependencyReferences => false,
                         QueryKind::References => {
                             !same(&f.question.site, &change.evidence)
                                 && f.locations.iter().any(|loc| same(loc, &change.evidence))
@@ -128,6 +131,17 @@ pub(super) fn apply(
             RepairKind::Visibility(property) => {
                 verify_visibility(&mut select(&site.file)?, &change, property, facts)?;
                 scope.notes.push(change.reason.clone());
+            }
+            RepairKind::RemoveImport(target) => {
+                let source = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+                removed_imports.push(super::imports::check_removal(
+                    source,
+                    &change,
+                    target,
+                    &plan.syntax,
+                    &request.selected,
+                    facts,
+                )?);
             }
             RepairKind::DependencyImport(target) => {
                 imports.push(Import::check(
@@ -188,6 +202,7 @@ pub(super) fn apply(
         edits,
         outside,
         imports: Vec::new(),
+        removed_imports,
     };
     // Equal-offset insertions retain provider order. Translation points just past all of them.
     let mut lengths = BTreeMap::new();
@@ -235,6 +250,7 @@ pub(super) struct Translation {
     edits: Vec<SourceReplacement>,
     outside: Vec<SourceReplacement>,
     pub(super) imports: Vec<(Span, Span)>,
+    pub(super) removed_imports: Vec<Span>,
 }
 
 impl Translation {

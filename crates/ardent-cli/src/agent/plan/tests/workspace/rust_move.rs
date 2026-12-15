@@ -408,6 +408,30 @@ fn live_rust_move_preserves_patterns_and_rejects_unverified_fields_and_imports()
 fn move_pattern_or_conflict() -> io::Result<()> {
     for (source, destination, path, reason) in [
         (
+            "mod engine {pub fn moved(){ accept(&[]); } struct Token; fn accept(_: &[Token]){} }\nmod control;\n",
+            "",
+            "fn moved",
+            "parameter type Token",
+        ),
+        (
+            "mod engine {pub fn moved(){let _ = SECRET;} struct Token; const SECRET: Token = Token; }\nmod control;\n",
+            "",
+            "fn moved",
+            "dependency type Token",
+        ),
+        (
+            "mod engine {pub fn moved(x: Model) -> Model { Model{a:1,..x} } pub struct Model {pub a:u32,b:u32} }\nmod control;\n",
+            "",
+            "fn moved",
+            "field access",
+        ),
+        (
+            "mod engine { #[derive(Print)] pub struct Item; use std::fmt::Debug as Print; }\nmod control;\n",
+            "",
+            "struct Item",
+            "macro",
+        ),
+        (
             "mod engine { pub fn moved() -> u32 { make().0 } pub struct Token(u32); pub fn make() -> Token { Token(7) } }\nmod control;\n",
             "",
             "fn moved",
@@ -468,6 +492,32 @@ fn move_pattern_or_conflict() -> io::Result<()> {
             fs::read_to_string(dir.path().join("control.rs"))?,
             destination
         );
+    }
+    for remaining in ["", "fn keep(){ helper(); }"] {
+        let source = format!(
+            "#![deny(unused_imports)]\nmod engine {{pub fn moved(){{ helper(); }} use crate::helper; {remaining} }} fn helper(){{}}\nmod control;\n"
+        );
+        let (dir, mut project) = crate_project(source.as_bytes())?;
+        let target = "a.rs#mod engine/fn moved";
+        let (_, revision) = project.agent_outline("a.rs", source.as_bytes(), &|| true)?;
+        let request = PreviewRequest {
+            verb: ActionId::Workspace("rust.move".into()),
+            arguments: vec!["control.rs".into()],
+            initialization: vec![],
+            scope: None,
+        };
+        let ActionPreview::Complete { digest, .. } =
+            project.preview(target, &revision, &request, &|| true)?
+        else {
+            return Err(io::Error::other("missing import preview"));
+        };
+        project.execute_preview(target, &revision, &request, &digest)?;
+        assert_eq!(
+            fs::read_to_string(dir.path().join("a.rs"))?.contains("use crate::helper;"),
+            !remaining.is_empty()
+        );
+        assert!(fs::read_to_string(dir.path().join("control.rs"))?.contains("crate::helper();"));
+        check_crate(dir.path())?;
     }
     let source = b"mod engine { pub fn moved() -> bool { if let ZERO = 7 { true } else { false } } const ZERO: u32 = 0; }\nmod control;\n";
     let (dir, mut project) = crate_project(source)?;

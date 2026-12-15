@@ -88,8 +88,29 @@ fn item_owner(node: Node<'_>) -> Option<Node<'_>> {
     })
 }
 
-// A call can expose an inaccessible type even if its result is discarded.
-fn check_result_type(
+fn module_body(node: Node<'_>) -> Option<Node<'_>> {
+    ancestors(node).find(|n| {
+        n.kind() == "source_file"
+            || n.kind() == "declaration_list" && n.parent().is_some_and(|p| p.kind() == "mod_item")
+    })
+}
+
+pub(super) fn source_import<'tree>(
+    file: &File,
+    token: Node<'tree>,
+    label: &str,
+) -> Option<Node<'tree>> {
+    let body = module_body(token)?;
+    body.named_children(&mut body.walk()).find(|n| {
+        n.kind() == "use_declaration"
+            && visibility(*n).is_none()
+            && n.child_by_field_name("argument")
+                .is_some_and(|tree| modules::imports(file, tree, label))
+    })
+}
+
+// Inference can require access to a private type that never appears in the moved text.
+fn check_dependency_types(
     file: &File,
     decl: Node<'_>,
     owner: &[String],
@@ -98,20 +119,27 @@ fn check_result_type(
     if destination.starts_with(owner) {
         return Ok(());
     }
-    let Some(result) = decl.child_by_field_name("return_type") else {
+    let mut pending = Vec::new();
+    if let Some(result) = decl.child_by_field_name("return_type") {
+        pending.push(("return type", result));
+    }
+    if let Some(parameters) = decl.child_by_field_name("parameters") {
+        for param in parameters.named_children(&mut parameters.walk()) {
+            if let Some(ty) = param.child_by_field_name("type") {
+                pending.push(("parameter type", ty));
+            }
+        }
+    }
+    if let Some(ty) = decl.child_by_field_name("type") {
+        pending.push(("dependency type", ty));
+    }
+    if pending.is_empty() {
         return Ok(());
-    };
-    let body = ancestors(decl)
-        .find(|n| {
-            n.kind() == "source_file"
-                || n.kind() == "declaration_list"
-                    && n.parent().is_some_and(|p| p.kind() == "mod_item")
-        })
-        .ok_or("Cannot verify Rust result type owner")?;
-    let mut pending = vec![result];
-    while let Some(ty) = pending.pop() {
+    }
+    let body = module_body(decl).ok_or("Cannot verify Rust result type owner")?;
+    while let Some((kind, ty)) = pending.pop() {
         if ty.kind() != "type_identifier" {
-            pending.extend(ty.named_children(&mut ty.walk()));
+            pending.extend(ty.named_children(&mut ty.walk()).map(|n| (kind, n)));
             continue;
         }
         let label = file.text(ty);
@@ -127,7 +155,7 @@ fn check_result_type(
             });
         if !known {
             return Err(format!(
-                "Cannot verify access to return type {label} at the destination"
+                "Cannot verify access to {kind} {label} at the destination"
             ));
         }
     }
@@ -325,6 +353,68 @@ impl Project {
         Ok(())
     }
 
+    fn repair_import(&self, answer: &Fact, facts: &[Fact], plan: &mut Plan) -> Result<(), String> {
+        let site = &answer.question.site;
+        let file = &self.files[&site.file];
+        let token = file.node(site)?;
+        let label = file.text(token);
+        let invalid = || format!("Cannot verify remaining uses of source import {label}");
+        let import = source_import(file, token, label).ok_or_else(invalid)?;
+        let argument = import.child_by_field_name("argument").ok_or_else(invalid)?;
+        let target = name(argument).unwrap_or(argument);
+        if !matches!(argument.kind(), "identifier" | "scoped_identifier")
+            || file.text(target) != label
+        {
+            return Err(invalid());
+        }
+        let decl = facts
+            .iter()
+            .find(|f| {
+                f.question.kind == QueryKind::Definition && f.question.site.start == site.start
+            })
+            .and_then(|f| f.locations.first())
+            .ok_or_else(invalid)?;
+        if inside(&self.movement.selected, decl) {
+            return Ok(());
+        }
+        let source = self.module(site)?;
+        let mut uncertain = false;
+        for loc in &answer.locations {
+            if inside(&self.movement.selected, loc)
+                || inside(decl, loc)
+                || inside(&span(&site.file, target), loc)
+            {
+                continue;
+            }
+            if loc.file == site.file && self.module(loc)? == source {
+                let other = file.node(loc)?;
+                if qualified(other) == other
+                    && !ancestors(other).any(|n| n.kind() == "use_declaration")
+                {
+                    return Ok(());
+                }
+            }
+            uncertain = true;
+        }
+        if uncertain {
+            return Err(invalid());
+        }
+        let range = span(&site.file, import);
+        if !plan.changes.iter().any(|c| inside(&range, &c.site)) {
+            plan.changes.push(Repair {
+                kind: RepairKind::RemoveImport(ImportTarget {
+                    start: (target.start_byte() - import.start_byte()) as u32,
+                    end: (target.end_byte() - import.start_byte()) as u32,
+                }),
+                site: range,
+                text: String::new(),
+                reason: format!("Remove the unused import of {label}"),
+                evidence: site.clone(),
+            });
+        }
+        Ok(())
+    }
+
     fn repair_dependency<'a>(
         &self,
         answer: &'a Fact,
@@ -354,7 +444,7 @@ impl Project {
         let Some(decl) = item_owner(target) else {
             return Ok(());
         };
-        check_result_type(file, decl, &owner, destination)?;
+        check_dependency_types(file, decl, &owner, destination)?;
         let token = self.files[&selected.file].node(site)?;
         if token.kind() == "field_identifier"
             && let Some(trait_node) = ancestors(decl).find(|n| n.kind() == "trait_item")
@@ -365,6 +455,11 @@ impl Project {
             {
                 return Err(format!(
                     "Trait {trait_name} is inaccessible at the destination"
+                ));
+            }
+            if source_import(&self.files[&selected.file], token, trait_name).is_some() {
+                return Err(format!(
+                    "Cannot verify remaining uses of trait import {trait_name}"
                 ));
             }
             let import = path(&owner, trait_name);
@@ -404,7 +499,15 @@ impl Project {
             && decl.kind() != "field_declaration"
             && (owner != destination || qualified(token) != token)
         {
-            self.path_edit(site, &owner, file.text(name(decl)?), plan)?;
+            let label = file.text(name(decl)?);
+            let source = &self.files[&selected.file];
+            if qualified(token) != token
+                && let Some(first) = source.text(qualified(token)).split(SEPARATOR).next()
+                && source_import(source, token, first).is_some()
+            {
+                return Err(format!("Cannot verify remaining uses of import {first}"));
+            }
+            self.path_edit(site, &owner, label, plan)?;
         }
         dependencies
             .entry((binding.file.clone(), decl.start_byte()))
@@ -428,6 +531,9 @@ impl Project {
         let mut imports = BTreeSet::new();
         for answer in answers {
             match answer.question.kind {
+                QueryKind::DependencyReferences => {
+                    self.repair_import(answer, answers, &mut plan)?
+                }
                 QueryKind::References => self.repair_callers(answer, &destination, &mut plan)?,
                 QueryKind::Definition | QueryKind::Declaration => self.repair_dependency(
                     answer,

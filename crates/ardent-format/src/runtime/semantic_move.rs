@@ -4,6 +4,24 @@ wasmtime::component::bindgen!({path:"../../wit",world:"semantic-relocation"});
 pub use exports::ardent::format::semantic_move::*;
 
 impl FormatPlugin {
+    pub fn move_destinations(
+        &self,
+        files: &[Document],
+        movements: &[Request],
+    ) -> Result<Vec<bool>, RuntimeError> {
+        self.with_runtime(|runtime| {
+            runtime.call(|i| {
+                let binding = SemanticRelocation::new(&mut i.store, &i.component)?;
+                i.prepare()?;
+                i.store.set_fuel(CALL_FUEL)?;
+                binding
+                    .ardent_format_semantic_move()
+                    .call_eligible(&mut i.store, files, movements)
+            })
+        })?
+        .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))
+    }
+
     pub fn move_queries(
         &self,
         files: &[Document],

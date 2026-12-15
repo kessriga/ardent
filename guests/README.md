@@ -69,14 +69,18 @@ The parent in `insert` is a zero-based scanner index. An absent parent denotes t
 original bytes. Only whitespace may surround the transferred text. The host checks both outlines after applying all
 replacements to the same snapshot. Older components can omit the export.
 
-Semantic providers also export `semantic-relocation`. Expose the declaration’s name range through the source property
-edit for `⁘system.root.name`. Include a reference query for that exact range. This lets the host check that the server
-looked up callers of the selected declaration. Request declarations, definitions and references within the selected
-declaration through `queries`. Each location names a project file and a half-open UTF-8 byte range. The host negotiates
-the server encoding, binds replies to the current documents and rejects out-of-scope locations. In `prepare`, cite the
-binding that requires each repair and explain visibility changes. Return a conflict when the language or project forbids
-access. The host verifies property grants and checks the bindings again on the projected documents. Neither export can
-run a server command or write a file.
+Semantic providers also export `semantic-relocation`. In `eligible`, check the candidate destinations against a single
+project snapshot. Return one Boolean per request in the same order. The host checks both endpoints again when preparing
+the move.
+
+Expose the declaration’s name range through the source property edit for `⁘system.root.name`. Include a reference query
+for that exact range. This lets the host check that the server looked up callers of the selected declaration. Request
+declarations, definitions and references within the selected declaration through `queries`. Each location names a
+project file and a half-open UTF-8 byte range. The host negotiates the server encoding, binds replies to the current
+documents and rejects duplicate or out-of-scope locations. In `prepare`, cite the binding that requires each repair and
+explain visibility changes. Return a conflict when the language or project forbids access. The host verifies property
+grants and checks the bindings again on the projected documents. Neither export can run a server command or write a
+file.
 
 Use a definition query to keep a call bound to its implementation. Use a declaration query as well when the language
 requires a separate declaration in scope. For example, Rust can need a trait import after a move. If the server lacks
@@ -88,6 +92,12 @@ Insert each dependency import as a single directive on its own line inside the s
 needs it. Return an empty insertion range in the original file. In `dependency-import`, give the imported identifier's
 half-open UTF-8 byte range from the start of the replacement text. The host checks that the identifier names the owner
 of the resolved member and that the import still resolves to that owner after the move.
+
+To remove a private import, request both `definition` and `dependency-references` at the use in the selected code. Use
+`remove-import` with the range of the whole directive, an empty replacement and the identifier range relative to the
+start of the directive. Cite the use as evidence. The server must identify the declaration, the imported name and the
+uses in the selection. The host rejects removal if any other uses remain and checks the surviving references after
+projection.
 
 In `visibility`, supply the qualified key of the provider property that controls access. The host translates the key to
 the scanner namespace and checks the owning node's grant, edit range and replacement bytes.

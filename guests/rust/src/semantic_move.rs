@@ -24,6 +24,15 @@ impl File {
     fn text(&self, node: Node<'_>) -> &str {
         &self.text[node.byte_range()]
     }
+    fn attribute_name(&self, node: Node<'_>) -> Option<&str> {
+        let attr = node
+            .named_children(&mut node.walk())
+            .find(|n| n.kind() == "attribute")?;
+        let key = attr
+            .named_children(&mut attr.walk())
+            .find(|n| !n.is_extra())?;
+        Some(self.text(key))
+    }
     fn node(&self, span: &Span) -> Result<Node<'_>, String> {
         self.tree
             .root_node()
@@ -91,6 +100,11 @@ struct Project {
 
 impl Project {
     fn new(files: Vec<Document>, movement: Request) -> Result<Self, String> {
+        let project = Self::load(files, movement)?;
+        project.check_destination()?;
+        Ok(project)
+    }
+    fn load(files: Vec<Document>, movement: Request) -> Result<Self, String> {
         let mut project = Self {
             files: BTreeMap::new(),
             owners: BTreeMap::new(),
@@ -98,12 +112,6 @@ impl Project {
             movement,
         };
         project.load_modules(files)?;
-        let source = &project.movement.selected.file;
-        let dest = &project.movement.destination.file;
-        if project.owner(source)?.0 != project.owner(dest)?.0 {
-            return Err("Move requires a destination in the same Rust crate".into());
-        }
-        project.check_destination()?;
         Ok(project)
     }
     fn questions(&self) -> Result<Vec<Query>, String> {
@@ -123,22 +131,46 @@ impl Project {
                 return false;
             }
             if node.kind() == "macro_invocation"
-                || node.kind() == "attribute_item" && file.text(node).contains("cfg")
+                || matches!(node.kind(), "attribute_item" | "inner_attribute_item")
+                    && !matches!(
+                        file.attribute_name(node),
+                        Some(
+                            "doc"
+                                | "allow"
+                                | "warn"
+                                | "deny"
+                                | "forbid"
+                                | "expect"
+                                | "deprecated"
+                                | "inline"
+                                | "cold"
+                                | "must_use"
+                                | "repr"
+                                | "non_exhaustive"
+                                | "track_caller"
+                                | "should_panic"
+                                | "ignore"
+                                | "test"
+                        )
+                    )
             {
                 conflict = Some(
                     "Cannot verify Rust macro expansion or conditional compilation during Move",
                 );
             }
-            if node.kind() == "shorthand_field_identifier"
-                || node.kind() == "tuple_struct_pattern"
+            if matches!(
+                node.kind(),
+                "shorthand_field_identifier"
+                    | "base_field_initializer"
+                    | "shorthand_field_initializer"
+            ) || node.kind() == "tuple_struct_pattern"
                 || node.kind() == "field_expression"
                     && node
                         .child_by_field_name("field")
                         .is_some_and(|field| field.kind() == "integer_literal")
             {
-                conflict = Some(
-                    "Cannot verify Rust field access through a positional or shorthand binding",
-                );
+                conflict =
+                    Some("Cannot verify Rust field access through an implicit or positional field");
             }
             if node == declaration
                 || !matches!(
@@ -173,6 +205,14 @@ impl Project {
                         site: span(&selected.file, node),
                     });
                 }
+                if node.kind() != "field_identifier"
+                    && repairs::source_import(file, node, file.text(node)).is_some()
+                {
+                    questions.push(Query {
+                        kind: QueryKind::DependencyReferences,
+                        site: span(&selected.file, node),
+                    });
+                }
                 questions.push(Query {
                     kind: QueryKind::Definition,
                     site: span(&selected.file, node),
@@ -188,6 +228,29 @@ impl Project {
 }
 
 impl Guest for Component {
+    fn eligible(files: Vec<Document>, movements: Vec<Request>) -> Result<Vec<bool>, String> {
+        let Some(first) = movements.first() else {
+            return Ok(vec![]);
+        };
+        let mut project = Project::load(files, first.clone())?;
+        project.owner(&first.selected.file)?;
+        project.questions()?;
+        Ok(movements
+            .into_iter()
+            .map(|movement| {
+                let selected = &project.movement.selected;
+                if selected.file != movement.selected.file
+                    || selected.start != movement.selected.start
+                    || selected.end != movement.selected.end
+                {
+                    return false;
+                }
+                project.movement = movement;
+                project.check_destination().is_ok()
+            })
+            .collect())
+    }
+
     fn queries(files: Vec<Document>, movement: Request) -> Result<Vec<Query>, String> {
         Project::new(files, movement)?.questions()
     }

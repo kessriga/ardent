@@ -162,7 +162,10 @@ impl Selection {
         Ok(offers)
     }
 
-    fn workspace_grants(&self, active: &dyn Fn() -> bool) -> io::Result<Vec<WorkspaceActionOffer>> {
+    pub(super) fn workspace_grants(
+        &self,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<WorkspaceActionOffer>> {
         let Some(node) = self.index.map(|index| &self.outline.nodes[index]) else {
             return Ok(Vec::new());
         };
