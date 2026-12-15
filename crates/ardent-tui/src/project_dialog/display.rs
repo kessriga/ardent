@@ -131,7 +131,13 @@ impl Dialog {
             );
         }
         let actions = self.kind == DialogKind::Actions;
-        let target = self.request.node_path.as_str();
+        let label;
+        let target = if actions {
+            self.request.node_path.as_str()
+        } else {
+            label = self.request.label();
+            &label
+        };
         if let Stage::Review(plan) = &self.stage {
             return self
                 .kind

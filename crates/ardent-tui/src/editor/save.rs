@@ -8,14 +8,18 @@ use ardent_core::layout::{PublishedDirectory, RecoveryRequired};
 use ardent_core::properties::{EditKind, EditTarget, SaveError, SaveResult};
 
 use super::{Draft, PickerPreview, PropertyCursor, PropertyList, SavedDeclaration};
+use crate::message_bar::Bar;
 use crate::{Browser, Document, SavedSelection};
 
 #[derive(Default)]
-pub(super) struct PendingSave(Option<Receiver<SaveResult>>);
+pub(super) struct PendingSave {
+    receiver: Option<Receiver<SaveResult>>,
+    command: Option<Box<Bar>>,
+}
 
 impl Drop for PendingSave {
     fn drop(&mut self) {
-        if let Some(result) = self.0.take() {
+        if let Some(result) = self.receiver.take() {
             crate::writes::retain(move || {
                 match result
                     .recv()
@@ -36,14 +40,14 @@ impl Drop for PendingSave {
 
 impl PendingSave {
     fn poll(&mut self) -> Option<SaveResult> {
-        let result = match self.0.as_ref()?.try_recv() {
+        let result = match self.receiver.as_ref()?.try_recv() {
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Err(SaveError::RecoveryRequired(RecoveryRequired(
                 "The save worker stopped before reporting the outcome.".into(),
             ))),
             Ok(result) => result,
         };
-        self.0 = None;
+        self.receiver = None;
         Some(result)
     }
 }
@@ -77,11 +81,11 @@ impl Retry {
 
 impl Draft {
     pub(super) fn start_save(&mut self, receiver: Receiver<SaveResult>) {
-        self.pending.0 = Some(receiver);
+        self.pending.receiver = Some(receiver);
     }
 
     pub(crate) fn saving(&self) -> bool {
-        self.pending.0.is_some()
+        self.pending.receiver.is_some()
     }
 
     fn retry_refresh(&mut self, retry: Retry, node_path: Option<String>, error: &str) -> String {
@@ -147,6 +151,7 @@ impl Browser {
         &mut self,
         target: &EditTarget,
         candidate: String,
+        retry: &mut Option<Bar>,
         submit: impl FnOnce(&EditTarget, &str, Weak<()>) -> io::Result<Receiver<SaveResult>>,
     ) -> io::Result<()> {
         let cursor = self
@@ -157,6 +162,7 @@ impl Browser {
             .ok_or_else(|| io::Error::other("Selection changed"))?;
         let mut draft = Draft::new(target, self.property_editor, None);
         draft.start_save(submit(target, &candidate, Arc::downgrade(&draft.lifetime))?);
+        draft.pending.command = retry.take().map(Box::new);
         draft.text = candidate;
         draft.caret = draft.text.len();
         cursor.start_draft(Ok(draft));
@@ -184,9 +190,14 @@ impl Browser {
         let Some(result) = draft.pending.poll() else {
             return false;
         };
-        let selected = match result {
-            Ok(selected) => selected,
-            Err(error) => {
+        let selected = match (result, draft.pending.command.take()) {
+            (Ok(selected), _) => selected,
+            (Err(SaveError::Rejected(error)), Some(bar)) => {
+                cursor.draft = None;
+                self.restore_bar(Some(*bar), error.to_string());
+                return true;
+            }
+            (Err(error), _) => {
                 cursor.save_failed(error);
                 return true;
             }

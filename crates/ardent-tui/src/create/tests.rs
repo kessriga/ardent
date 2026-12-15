@@ -4,6 +4,7 @@ use std::time::Duration;
 use ardent_core::actions::{Created, Initialization, SourceActions};
 use ardent_core::outline::ScannedNode;
 use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
+use crossterm::event::KeyEventKind;
 
 use super::*;
 use crate::render::snapshot;
@@ -210,6 +211,207 @@ fn create_shortcut_requires_membership_even_when_the_host_offers_children() {
         browser.closed_draft_message.as_deref(),
         Some("Create command unavailable on this node")
     );
+}
+
+fn type_line(browser: &mut Browser, line: &str, load: &impl Fn(&str) -> io::Result<Document>) {
+    for c in line.chars() {
+        browser.key(Char(c), 12, false, load);
+    }
+    browser.wait_for_menu();
+}
+
+#[test]
+fn message_bar_completes_and_previews_only_the_selected_child() {
+    let mut browser = Browser::new(files(None));
+    let submissions = Arc::new(Mutex::new(Vec::new()));
+    let mut field = signature("rust.fn", &[("name", true)]);
+    field.properties[0].allowed_values = Some(vec![FieldValue::Text("ready for review".into())]);
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![signature("rust.mod", &[]), field],
+        submissions: submissions.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    type_line(&mut browser, ":  >creat", &load);
+    let before = snapshot(&browser, 110, 30).0;
+    press(&mut browser, Enter, &load);
+    assert_eq!(snapshot(&browser, 110, 30).0, before);
+    assert!(browser.closed_draft_message.is_none());
+    assert!(browser.bar_input().is_some() && browser.conversation.is_empty());
+    press(&mut browser, Tab, &load);
+    assert_eq!(
+        browser.bar_input().expect("bar").values[0],
+        "  >system.create"
+    );
+    type_line(&mut browser, " rust.f ready", &load);
+    for _ in 0..6 {
+        press(&mut browser, KeyCode::Left, &load);
+    }
+    let narrow = snapshot(&browser, 26, 9).0;
+    assert!(narrow[7].contains("rust.fn"), "{narrow:?}");
+    assert!(narrow[8].contains("rust.f"), "{narrow:?}");
+    press(&mut browser, Tab, &load);
+    assert_eq!(
+        browser.bar_input().expect("bar").values[0],
+        "  >system.create rust.fn ready"
+    );
+    press(&mut browser, KeyCode::End, &load);
+    press(&mut browser, Tab, &load);
+    assert_eq!(
+        browser.bar_input().expect("bar").values[0],
+        "  >system.create rust.fn \"ready for review\""
+    );
+    press(&mut browser, Enter, &load);
+    let (rows, page) = snapshot(&browser, 110, 30);
+    let review = rows.join("\n");
+    assert!(
+        review.contains("▸ 1 @create-node") && review.contains("Apply reviewed edit?"),
+        "{review}"
+    );
+    assert!(
+        !rows
+            .last()
+            .expect("status")
+            .contains("Apply reviewed edit?")
+    );
+    press(&mut browser, Enter, &load);
+    let (_, small) = snapshot(&browser, 14, 4);
+    assert_eq!(small.page_height, 0);
+    browser.dialog_key(Char('y').into(), &small, &load);
+    assert!(browser.pending_action.is_none());
+    let mut repeat = KeyEvent::from(Char('y'));
+    repeat.kind = KeyEventKind::Repeat;
+    assert!(browser.dialog_key(repeat, &page, &load));
+    assert!(browser.pending_action.is_none());
+    assert!(submissions.lock().expect("submissions").is_empty());
+    press(&mut browser, Char('y'), &load);
+    assert_eq!(
+        submissions.lock().expect("submissions").as_slice(),
+        &[vec![String::from("ready for review")]]
+    );
+}
+
+#[test]
+fn message_bar_preserves_bad_arguments_and_collects_missing_ones() {
+    let mut browser = Browser::new(files(None));
+    let submissions = Arc::new(Mutex::new(Vec::new()));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![
+            signature("rust.mod", &[]),
+            signature("rust.fn", &[("name", true)]),
+        ],
+        submissions: submissions.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    for line in [
+        "why?",
+        ">",
+        ">creatx",
+        ">create rust.struct",
+        ">create rust.fn x y",
+        ">create rust.fn \"x",
+        ">create rust.fn duplicate",
+    ] {
+        type_line(&mut browser, &format!(":{line}"), &load);
+        press(&mut browser, Enter, &load);
+        browser.wait_for_menu();
+        assert_eq!(browser.bar_input().expect(line).values[0], line);
+        assert!(browser.closed_draft_message.is_some(), "{line}");
+        press(&mut browser, Esc, &load);
+    }
+    for (line, prompt) in [
+        (":>create", "rust.mod"),
+        (":>create rust.fn", "⚬ name:"),
+        (":>create rust.fn reset", "Apply reviewed edit?"),
+    ] {
+        type_line(&mut browser, line, &load);
+        press(&mut browser, Enter, &load);
+        let display = snapshot(&browser, 110, 30).0.join("\n");
+        assert!(display.contains(prompt), "{display}");
+        press(&mut browser, Esc, &load);
+    }
+    assert!(submissions.lock().expect("submissions").is_empty());
+}
+
+#[test]
+fn refresh_preserves_the_highlight_and_shows_warnings_above_command_hints() {
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![signature("rust.fn", &[]), signature("rust.mod", &[])],
+        submissions: Default::default(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    browser.show_key_hints = true;
+    type_line(&mut browser, ":>create ", &load);
+    press(&mut browser, Down, &load);
+    let mut list = files(None);
+    list.messages.push("Watch failed".into());
+    browser.refresh(list, &load);
+    browser.wait_for_menu();
+    let rows = snapshot(&browser, 26, 9).0.join("\n");
+    assert!(rows.contains("Watch failed"), "{rows}");
+    let screen = rows.lines().collect::<Vec<_>>();
+    let input = screen
+        .iter()
+        .position(|line| line.contains(":>create"))
+        .expect("input");
+    assert!(screen[input - 1].contains("rust.mod"), "{rows}");
+    press(&mut browser, Tab, &load);
+    assert_eq!(
+        browser.bar_input().expect("draft").values[0],
+        ">create rust.mod"
+    );
+}
+
+#[test]
+fn refresh_or_escape_discards_a_deferred_command() {
+    let mut browser = Browser::new(files(None));
+    let host = Arc::new(Mutex::new(Fixture {
+        types: vec![signature("rust.fn", &[("name", true)])],
+        submissions: Default::default(),
+    }));
+    browser.actions = Some(host.clone());
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    let _busy = host.lock().expect("hold discovery");
+    for c in ":>create rust.fn reset".chars() {
+        browser.key(Char(c), 12, false, &load);
+    }
+    browser.key(Enter, 12, false, &load);
+    assert!(browser.command_menu.is_some());
+    browser.refresh(files(None), &load);
+    assert!(browser.command_menu.is_some(), "unchanged selection");
+    drop(_busy);
+    browser.wait_for_menu();
+    assert!(browser.pending_action.is_none());
+    assert_eq!(
+        browser.bar_input().expect("draft").values[0],
+        ">create rust.fn reset"
+    );
+    let _busy = host.lock().expect("hold replacement lookup");
+    browser.refresh(files(None), &load);
+    browser.key(Enter, 12, false, &load);
+    browser.refresh(files(None), &|_| Ok(document(Some("fn replacement"))));
+    assert!(browser.command_menu.is_none());
+    browser.key(Enter, 12, false, &load);
+    assert!(
+        browser
+            .closed_draft_message
+            .as_deref()
+            .is_some_and(|s| s.contains("refresh"))
+    );
+    browser.key(Esc, 12, false, &load);
+    for c in ":>".chars() {
+        browser.key(Char(c), 12, false, &load);
+    }
+    browser.key(Esc, 12, false, &load);
+    drop(_busy);
+    type_line(&mut browser, ":new draft", &load);
+    assert!(!browser.poll_menu());
+    assert_eq!(browser.bar_input().expect("bar").values[0], "new draft");
+    assert!(browser.pending_action.is_none());
 }
 
 #[test]
@@ -934,6 +1136,15 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
     assert!(feedback.contains("Child created. Press o"));
     assert!(feedback.contains("initial refresh failed"));
 
+    type_line(&mut browser, ":>create", &load);
+    press(&mut browser, Enter, &load);
+    assert!(
+        browser
+            .closed_draft_message
+            .as_deref()
+            .is_some_and(|s| s.contains("unavailable"))
+    );
+    press(&mut browser, Esc, &load);
     browser.refresh(files(Some("watcher error")), &load);
     press(&mut browser, Esc, &load);
     assert_eq!(browser.focus, crate::Focus::Explorer);

@@ -36,6 +36,8 @@ mod input;
 mod inspector;
 mod instance_actions;
 mod keymap;
+mod message_bar;
+use message_bar::Bar;
 mod project_dialog;
 mod render;
 mod replacement_review;
@@ -517,7 +519,7 @@ struct Browser {
     text_viewer: Option<text_viewer::TextViewer>,
     background_dialog: Option<project_dialog::Dialog>,
     conversation: Vec<ConversationTurn>,
-    agent_draft: Option<create::arguments::Arguments>,
+    bar: Option<Bar>,
     cancelled_dialogs: project_dialog::CancelledWorkers,
     pending_action: Option<create::Pending>,
     inspector_worker: Option<instance_actions::Discovery>,
@@ -563,7 +565,7 @@ impl Browser {
             text_viewer: None,
             background_dialog: None,
             conversation: Vec::new(),
-            agent_draft: None,
+            bar: None,
             cancelled_dialogs: Default::default(),
             pending_action: None,
             inspector_worker: None,
@@ -590,6 +592,7 @@ impl Browser {
 
     fn close(&mut self) {
         self.dismiss_menu();
+        self.bar = None;
         self.cancel_pending_open();
         self.diagnostic_scroll = 0;
         self.opened = None;
@@ -709,9 +712,11 @@ impl Browser {
                         Screen::Outline(page) => Some(page),
                         Screen::Unavailable { previous, .. } => previous,
                     };
-                    if page.is_some_and(|p| {
-                        p.create.is_some() || p.cursor.is_some_and(|c| c.draft.is_some())
-                    }) {
+                    if self.bar.is_some()
+                        || page.is_some_and(|p| {
+                            p.create.is_some() || p.cursor.is_some_and(|c| c.draft.is_some())
+                        })
+                    {
                         self.closed_draft_message = Some(format!(
                             "Draft closed because {} is no longer tracked.",
                             file.path
@@ -730,7 +735,6 @@ impl Browser {
         error: Option<&str>,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) {
-        self.dismiss_menu();
         let previous_diagnostics = if self.diagnostic_scroll > 0 {
             Some(file.screen.diagnostics().to_vec())
         } else {
@@ -753,6 +757,7 @@ impl Browser {
             self.minimized = None;
         }
         self.opened = Some(file);
+        self.refresh_menu();
     }
 
     fn enter(&mut self, load: &impl Fn(&str) -> io::Result<Document>) {

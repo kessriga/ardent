@@ -9,6 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::editor::PropertyList;
 use crate::keymap::{self, Action, Context};
+use crate::message_bar::Bar;
 use crate::render::{Paging, source};
 use crate::{Browser, Document, Focus, Screen};
 
@@ -62,13 +63,13 @@ impl Browser {
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
             return true;
         }
-        if self.menu_input(key) || self.command_input(key, frame) {
+        if (self.bar.is_none() && self.menu_input(key)) || self.command_input(key, frame) {
             return false;
         }
         if self.viewer_key(key, frame)
             || self.queue_property_lookup_key(key)
             || self.dialog_key(key, frame, load)
-            || self.agent_draft_key(key, load)
+            || self.bar_key(key, load)
         {
             return false;
         }
@@ -162,6 +163,11 @@ impl Browser {
                 self.edit_key(KeyCode::Char(key), submit);
                 return false;
             }
+        }
+        if action == Some(Action::ComposeAgent) && self.can_open_bar() {
+            self.closed_draft_message = None;
+            self.bar = Some(Bar::new());
+            return false;
         }
         let cursor = self.property_cursor();
         if action == Some(Action::RunCommand)
@@ -296,11 +302,6 @@ impl Browser {
                     }
                     self.close();
                 }
-            }
-            Some(Action::ComposeAgent)
-                if self.agent.is_some() && matches!(self.screen(), Some(Screen::Outline(_))) =>
-            {
-                self.agent_draft = Some(crate::create::arguments::Arguments::text_field());
             }
             Some(Action::CreateChild) => self.start_create(),
             Some(Action::MoveSiblingDown) => self.move_adjacent(MoveDirection::After),

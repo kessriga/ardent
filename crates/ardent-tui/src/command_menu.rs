@@ -4,6 +4,7 @@ use std::io;
 use std::time::Duration;
 use std::time::Instant;
 
+use ardent_core::actions::ActionParameter;
 use ardent_core::commands::{Command, CommandError, Target};
 use ardent_core::tags::ValueType;
 use ardent_execution::Job;
@@ -27,14 +28,18 @@ pub(super) enum Menu {
 }
 
 impl Menu {
-    fn ready(commands: Vec<Command>) -> Self {
+    pub(super) fn names(commands: &[Command]) -> ValueChoices {
         let labels = commands
             .iter()
             .map(|cmd| format!("{} {}", cmd.title(), cmd.id()))
             .collect();
+        ValueChoices::from_values(ValueType::String, labels, "")
+    }
+
+    fn ready(commands: Vec<Command>) -> Self {
         Self::Ready {
+            choices: Box::new(Self::names(&commands)),
             commands,
-            choices: Box::new(ValueChoices::from_values(ValueType::String, labels, "")),
         }
     }
 
@@ -112,6 +117,47 @@ fn command_lines(rows: Vec<(String, String)>, width: usize) -> impl Iterator<Ite
     })
 }
 
+pub(super) fn text_key(event: KeyEvent) -> Option<KeyCode> {
+    if event.kind == KeyEventKind::Release
+        || (event.kind == KeyEventKind::Repeat && event.code == KeyCode::Enter)
+    {
+        return None;
+    }
+    let modifiers = event.modifiers - KeyModifiers::SHIFT;
+    let altgr = modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && matches!(event.code, KeyCode::Char(c) if !c.is_control());
+    (modifiers.is_empty() || altgr).then_some(event.code)
+}
+
+pub(super) fn menu_key(event: KeyEvent) -> Option<KeyCode> {
+    if event.kind == KeyEventKind::Release {
+        return None;
+    }
+    value_choices::navigation_key(event).or_else(|| text_key(event))
+}
+
+pub(super) fn validate_arguments(
+    parameters: &[ActionParameter],
+    values: &[String],
+) -> Result<(), CommandError> {
+    if values.len() > parameters.len() {
+        return Err(CommandError::Arguments("Too many command arguments".into()));
+    }
+    for (parameter, value) in parameters.iter().zip(values) {
+        if parameter
+            .value_type
+            .parse_allowed(value, parameter.allowed_values.as_deref())
+            .is_none()
+        {
+            return Err(CommandError::Arguments(format!(
+                "Invalid value for {}",
+                parameter.name
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl Browser {
     pub(super) fn open_command_menu(&mut self) {
         if self.is_single_file() {
@@ -126,7 +172,9 @@ impl Browser {
         {
             return;
         }
-        self.closed_draft_message = None;
+        if self.bar.is_none() {
+            self.closed_draft_message = None;
+        }
         self.confirmation = None;
         if let Some((doc, (node, row))) = self.command_row() {
             self.show_commands(doc.property_commands(node, row), "property");
@@ -151,7 +199,7 @@ impl Browser {
     }
 
     fn show_commands(&mut self, commands: Vec<Command>, target: &str) {
-        if commands.is_empty() {
+        if commands.is_empty() && !self.in_command_line() {
             self.confirmation = Some((
                 format!("No commands available for this {target}"),
                 Instant::now(),
@@ -177,6 +225,7 @@ impl Browser {
                     commands.retain(|cmd| !matches!(cmd.target(), Target::Create { .. }));
                 }
                 self.show_commands(commands, "node");
+                self.update_completions();
                 if !query.is_empty()
                     && let Some(Menu::Ready { choices, .. }) = &mut self.command_menu
                 {
@@ -198,19 +247,8 @@ impl Browser {
         let Some(menu) = &mut self.command_menu else {
             return false;
         };
-        if event.kind == KeyEventKind::Release {
+        let Some(key) = menu_key(event) else {
             return true;
-        }
-        let key = if let Some(key) = value_choices::navigation_key(event) {
-            key
-        } else {
-            let modifiers = event.modifiers - KeyModifiers::SHIFT;
-            let altgr = modifiers == (KeyModifiers::CONTROL | KeyModifiers::ALT)
-                && matches!(event.code, KeyCode::Char(c) if !c.is_control());
-            if !modifiers.is_empty() && !altgr {
-                return true;
-            }
-            event.code
         };
         if key == KeyCode::Esc {
             self.dismiss_menu();
@@ -227,7 +265,7 @@ impl Browser {
                 if let Some(index) = choices.selected_value_index() {
                     let command = commands.remove(index);
                     self.command_menu = None;
-                    if let Err(error) = self.invoke_command(command) {
+                    if let Err(error) = self.invoke_command(command, &[]) {
                         self.closed_draft_message = Some(error.to_string());
                     }
                 }
@@ -238,14 +276,16 @@ impl Browser {
         true
     }
 
-    fn invoke_command(&mut self, command: Command) -> Result<(), CommandError> {
+    pub(super) fn invoke_command(
+        &mut self,
+        command: Command,
+        values: &[String],
+    ) -> Result<(), CommandError> {
+        self.closed_draft_message = None;
         match command.target() {
-            Target::Property { .. } => self.run_property_command(command),
-            Target::Create { .. } => {
-                self.create_from_menu(command);
-                Ok(())
-            }
-            Target::Workspace(_) => self.workspace_from_menu(command),
+            Target::Property { .. } => self.run_property_command(command, values),
+            Target::Create { .. } => self.create_from_menu(command, values),
+            Target::Workspace(_) => self.workspace_from_menu(command, values),
         }
     }
 }
@@ -275,9 +315,12 @@ mod tests {
     use std::sync::mpsc;
 
     fn commands() -> io::Result<Vec<Command>> {
+        named_commands(["demo.first", "demo.second", "demo.third", "demo.last"])
+    }
+
+    fn named_commands<const N: usize>(ids: [&str; N]) -> io::Result<Vec<Command>> {
         let mut doc = editing_document("tomorrow")?;
         let node = &doc.outline.nodes[1];
-        let ids = ["demo.first", "demo.second", "demo.third", "demo.last"];
         doc.tag_definitions.extend_format_metadata(
             [(
                 node.type_tag.clone(),
@@ -308,6 +351,39 @@ mod tests {
             ..Default::default()
         };
         Ok(doc.node_commands(1).expect("node").discover(available))
+    }
+
+    #[test]
+    fn ambiguous_short_name_keeps_both_qualified_choices_visible() -> io::Result<()> {
+        let mut browser = Browser::new(files(None));
+        let load = |_: &str| editing_document("tomorrow");
+        browser.enter(&load);
+        for c in ":>".chars() {
+            browser.key(Char(c), 5, false, &load);
+        }
+        browser.command_menu = Some(Menu::ready(named_commands([
+            "alpha.rename",
+            "beta.rename",
+        ])?));
+        for c in "rename".chars() {
+            browser.key(Char(c), 5, false, &load);
+        }
+        browser.key(Enter, 5, false, &load);
+        let message = browser.closed_draft_message.as_deref().expect("ambiguity");
+        assert!(
+            message.contains("alpha.rename") && message.contains("beta.rename"),
+            "{message}"
+        );
+        assert_eq!(browser.bar_input().expect("draft").values[0], ">rename");
+        assert_eq!(
+            snapshot(&browser, 110, 20)
+                .0
+                .join("\n")
+                .matches("Ambiguous command")
+                .count(),
+            1
+        );
+        Ok(())
     }
 
     #[test]

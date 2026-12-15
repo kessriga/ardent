@@ -390,6 +390,7 @@ const COMMANDS: &[Command] = commands! {
         "minimize_neighbor" => MinimizeNeighbor,
     }
     "properties" {
+        "compose_agent" => ComposeAgent,
         "view_text" => ViewText,
         "unset_value" => UnsetValue,
         "append_list_item" => AppendListItem,
@@ -686,6 +687,22 @@ mod tests {
                 map.resolve(Context::Outline, KeyCode::Char(c).into()),
                 action
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bar_remaps_preserve_personal_property_shortcuts() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "properties", "previous", ":");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(map.keys(Context::Outline, ComposeAgent), ":");
+        assert!(map.keys(Context::Properties, ComposeAgent).is_empty());
+        remap(&mut prefs, "properties", "compose_agent", ";");
+        let map = Keymap::new(&prefs)?;
+        for context in [Context::Properties, Context::Inspector] {
+            assert_eq!(map.resolve(context, Char(':').into()), Some(Previous));
+            assert_eq!(map.resolve(context, Char(';').into()), Some(ComposeAgent));
         }
         Ok(())
     }

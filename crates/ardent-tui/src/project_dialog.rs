@@ -32,6 +32,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
+use crate::message_bar::Bar;
 use crate::{Action, Browser, Document, OpenFile, Screen, render::Paging};
 use review::DecisionKeys;
 use workspace::WorkspaceCommand;
@@ -96,6 +97,7 @@ pub(super) struct Dialog {
     request: AgentRequest,
     stage: Stage,
     input: Arguments,
+    retry: Option<Bar>,
     log: Vec<String>,
     transcript_rows: RefCell<display::TranscriptRows>,
     pub(super) scroll: usize,
@@ -106,12 +108,23 @@ pub(super) struct Dialog {
     lifetime: Option<Arc<()>>,
 }
 
-fn document_revision<'a>(doc: &'a Document, path: &str) -> Option<&'a str> {
-    doc.outline
+fn document_revision<'a>(doc: &'a Document, request: &AgentRequest) -> Option<&'a str> {
+    let owner = doc
+        .outline
         .nodes
         .iter()
-        .any(|node| node.path == path)
-        .then_some(doc.action_revision.as_str())
+        .position(|node| node.path == request.node_path)?;
+    if let Some(property) = &request.property {
+        let rows = doc.properties.get(&owner)?;
+        if !doc
+            .declarations
+            .range((owner, 0)..=(owner, usize::MAX))
+            .any(|(&(_, row), key)| row < rows.len() && doc.declaration_for_row(key) == property)
+        {
+            return None;
+        }
+    }
+    Some(&doc.action_revision)
 }
 
 impl Dialog {
@@ -156,6 +169,7 @@ impl Dialog {
             request,
             stage: Stage::Prompt,
             input: Arguments::text_field(),
+            retry: None,
             unread: None,
             log: Vec::new(),
             transcript_rows: RefCell::default(),
@@ -248,7 +262,7 @@ impl Dialog {
         let Screen::Outline(page) = &file.screen else {
             return None;
         };
-        document_revision(&page.document, &self.request.node_path)
+        document_revision(&page.document, &self.request)
     }
 
     fn refresh(&mut self, actions: Actions, path: String) {
@@ -322,6 +336,9 @@ impl Dialog {
                 }
             }
         };
+        if !matches!(self.stage, Stage::Failed(_)) {
+            self.retry = None;
+        }
         self.unread = self.minimized.then_some(if worker.writing {
             Unread::Write
         } else {
@@ -338,6 +355,7 @@ impl Dialog {
                 history.push(ConversationTurn {
                     speaker: Speaker::Agent,
                     target: self.request.node_path.clone(),
+                    property: self.request.property.clone(),
                     text,
                 });
             }
@@ -416,6 +434,7 @@ impl Browser {
             } else {
                 dialog.minimized = false;
                 dialog.unread = None;
+                self.restore_failed_command();
             }
             return;
         }
@@ -431,6 +450,7 @@ impl Browser {
         Some(AgentRequest {
             file: self.open_path().unwrap_or_default().to_owned(),
             node_path: page.document.outline.nodes[page.tree.selected].path.clone(),
+            property: None,
             revision: page.document.action_revision.clone(),
             prompt: String::new(),
             history: Vec::new(),
@@ -464,6 +484,18 @@ impl Browser {
         }
     }
 
+    fn restore_failed_command(&mut self) {
+        if let Some(dialog) = &mut self.dialog
+            && !dialog.minimized
+            && let Stage::Failed(error) = &dialog.stage
+            && let Some(bar) = dialog.retry.take()
+        {
+            let error = error.clone();
+            self.dialog = self.background_dialog.take();
+            self.restore_bar(Some(bar), error);
+        }
+    }
+
     pub(super) fn poll_dialog(&mut self, load: &impl Fn(&str) -> io::Result<Document>) -> bool {
         self.cancelled_dialogs.0.retain(|job| !job.is_finished());
         let mut changed = false;
@@ -477,6 +509,7 @@ impl Browser {
                 selections.push(path.clone());
             }
         }
+        self.restore_failed_command();
         if wrote && let Some(file) = self.opened.take() {
             let path = file.path.clone();
             self.reload(file, None, load);
@@ -687,7 +720,7 @@ impl Browser {
                 let (node, choice) = match invocation {
                     Invocation::Workspace(offer) => {
                         if let Some(actions) = self.actions.clone() {
-                            dialog.start_workspace(WorkspaceCommand::Offered(offer), actions);
+                            dialog.start_workspace(WorkspaceCommand::Offered(offer), actions, &[]);
                         }
                         return true;
                     }

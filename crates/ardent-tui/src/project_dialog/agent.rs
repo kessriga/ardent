@@ -14,7 +14,14 @@ pub enum Speaker {
 pub struct ConversationTurn {
     pub speaker: Speaker,
     pub target: String,
+    pub property: Option<String>,
     pub text: String,
+}
+
+impl ConversationTurn {
+    pub(super) fn selection(&self) -> (&str, Option<&str>) {
+        (&self.target, self.property.as_deref())
+    }
 }
 
 /// A prompt and the outline selection the reader was looking at when composing it.
@@ -22,11 +29,25 @@ pub struct ConversationTurn {
 pub struct AgentRequest {
     pub file: String,
     pub node_path: String,
+    pub property: Option<String>,
     pub revision: String,
     pub prompt: String,
     pub observed_revisions: BTreeMap<String, String>,
     pub history: Vec<ConversationTurn>,
     pub clarifications: Vec<(String, String)>,
+}
+
+pub(super) fn target_label(node: &str, property: Option<&str>) -> String {
+    match property {
+        Some(name) => format!("{node} ⁘{name}"),
+        None => node.to_owned(),
+    }
+}
+
+impl AgentRequest {
+    pub(super) fn label(&self) -> String {
+        target_label(&self.node_path, self.property.as_deref())
+    }
 }
 
 /// A worker can report progress and check whether the reader still wants this operation.

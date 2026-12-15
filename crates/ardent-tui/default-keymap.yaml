@@ -73,6 +73,7 @@ browser:
       unset_value: x
       append_list_item: a
       run_command: ">"
+      compose_agent: ":"
       add_property: o
       delete_property: d
       show_tag: t

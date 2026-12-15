@@ -9,7 +9,7 @@ use ardent_core::actions::{
     ActionId, ActionPreview, CreateSignature, DraftProperty, MoveDirection, PreviewRequest,
     PropertyBinding, SiblingPlacement,
 };
-use ardent_core::commands::{Command, Target};
+use ardent_core::commands::{Command, CommandError, Target};
 use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -530,18 +530,38 @@ impl Browser {
         false
     }
 
-    pub(super) fn create_from_menu(&mut self, command: Command) {
+    pub(super) fn create_from_menu(
+        &mut self,
+        command: Command,
+        values: &[String],
+    ) -> Result<(), CommandError> {
+        let unavailable = CommandError::Unavailable("Creation unavailable on this selection");
         let Some(Screen::Outline(page)) = self.screen() else {
-            return;
+            return Err(unavailable);
         };
         let Target::Create { node, .. } = command.target() else {
-            return;
+            return Err(unavailable);
         };
-        self.start_action(
+        if self.pending_action.is_some()
+            || page.document.outline.nodes[page.tree.selected].path != *node
+            || self
+                .open_path()
+                .is_some_and(|file| self.refresh_failures.contains_key(file))
+        {
+            return Err(unavailable);
+        }
+        let request = (!values.is_empty())
+            .then(|| command.request(values))
+            .transpose()?;
+        self.try_start_action(
             node.clone(),
             page.document.action_revision.clone(),
-            Operation::Selected(Box::new(command)),
-        );
+            Operation::Selected(Box::new(command), request),
+        )?;
+        if let Some(pending) = &mut self.pending_action {
+            pending.retry = self.bar.take();
+        }
+        Ok(())
     }
 
     pub(super) fn start_create(&mut self) {
@@ -638,21 +658,34 @@ impl Browser {
     }
 
     fn start_action(&mut self, parent: String, revision: String, op: Operation) {
-        let Some(service) = &self.actions else { return };
-        if self.pending_action.is_some() {
-            return;
+        if let Err(CommandError::Host(error)) = self.try_start_action(parent, revision, op) {
+            self.closed_draft_message = Some(error.to_string());
         }
-        let Some(file) = self.open_path().map(str::to_owned) else {
-            return;
+    }
+
+    fn try_start_action(
+        &mut self,
+        parent: String,
+        revision: String,
+        op: Operation,
+    ) -> Result<(), CommandError> {
+        let (Some(service), Some(file), None) =
+            (&self.actions, self.open_path(), &self.pending_action)
+        else {
+            return Err(CommandError::Unavailable(
+                "Action unavailable on this selection",
+            ));
         };
-        match Pending::start(service.clone(), file, parent, revision, op) {
-            Ok(pending) => {
-                self.pending_action = Some(pending);
-                self.confirmation = None;
-                self.closed_draft_message = None;
-            }
-            Err(error) => self.closed_draft_message = Some(error.to_string()),
-        }
+        self.pending_action = Some(Pending::start(
+            service.clone(),
+            file.to_owned(),
+            parent,
+            revision,
+            op,
+        )?);
+        self.confirmation = None;
+        self.closed_draft_message = None;
+        Ok(())
     }
 
     pub(super) fn poll_actions(
@@ -708,6 +741,12 @@ impl Browser {
                     &page.document.tag_definitions,
                 );
                 draft.command = command;
+                if let Some((request, _)) = &preview
+                    && !request.initialization.is_empty()
+                {
+                    draft.initial_scope.clone_from(&request.scope);
+                    draft.seen_properties.clone_from(&draft.types[0].properties);
+                }
                 if let Some((request, preview)) = preview {
                     draft.receive(request, preview, &page.document.tag_definitions);
                     page.tree.navigate(Action::Unfold);
@@ -785,6 +824,9 @@ impl Browser {
                         self.reload(file, None, load);
                     }
                 }
+            }
+            Err(error) if same_target && pending.retry.is_some() => {
+                self.restore_bar(pending.retry.take(), error.to_string());
             }
             Err(error) if pending.refreshing() => {
                 if let Some(failure) = self.refresh_failures.get_mut(&pending.file) {

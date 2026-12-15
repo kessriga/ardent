@@ -293,7 +293,7 @@ pub(super) fn draw(
                 }
             });
         selected_list(frame, list, items, selected.saturating_sub(start));
-        if let Some(menu) = &browser.command_menu {
+        if let Some(menu) = browser.row_menu() {
             menu.draw(
                 frame,
                 list,

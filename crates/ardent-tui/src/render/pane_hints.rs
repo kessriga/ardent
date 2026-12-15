@@ -49,7 +49,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
             (&[ShowActions], "actions"),
             (&[RunCommand], "menu"),
             (&[AskAgent], "agent"),
-            (&[ComposeAgent], "ask"),
+            (&[ComposeAgent], "message bar"),
             (&[CreateChild], "child"),
             (&[Delete], "delete"),
             (&[MoveSiblingDown, MoveSiblingUp], "reorder"),
@@ -76,6 +76,7 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
                 (&[ShowTag], "tag"),
                 (&[Edit], "edit"),
                 (&[RunCommand], "menu"),
+                (&[ComposeAgent], "message bar"),
                 (&[AddProperty], "add property"),
                 (&[AppendListItem], "append item"),
                 (&[DeleteProperty], "delete property"),
@@ -98,7 +99,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [Edit | Delete] if matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() && open.catalog_tag().and_then(|id| open.document.tag_definitions.tag_source(id)) != Some(TagSource::Project)) => None,
         [Edit] if context == Context::Outline && !matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() || open.document.node_edit_action(open.tree.selected).is_some_and(|action| !action.is_empty())) => None,
         [ShowActions | CreateChild | Delete] | [MoveSiblingDown, MoveSiblingUp] if browser.actions.is_none() => None,
-        [AskAgent | ComposeAgent] if browser.agent.is_none() => None,
+        [ComposeAgent] if !browser.can_open_bar() => None,
+        [AskAgent] if browser.agent.is_none() => None,
         _ => browser.keymap.hint(context, actions, label),
     });
     let close: &[&str] = if context == Context::Properties

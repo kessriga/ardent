@@ -89,11 +89,13 @@ impl HostedAgent for Project {
             "history": request.history.iter().map(|turn| json!({
                 "speaker": match turn.speaker { Speaker::Reader => "You", Speaker::Agent => "Agent" },
                 "target": turn.target,
+                "property": turn.property,
                 "text": turn.text
             })).collect::<Vec<_>>(),
             "clarifications": request.clarifications,
             "selected_file": request.file,
             "selected_node": request.node_path,
+            "selected_property": request.property,
             "source_revision": request.revision,
             "outline": outline.nodes
         });

@@ -45,6 +45,7 @@ pub(super) fn draw(
         }
         if row.can_run_command {
             actions.push((Action::RunCommand, "menu"));
+            actions.push((Action::ComposeAgent, "message bar"));
         }
         if row.can_add_property {
             actions.push((Action::AddProperty, "add property"));

@@ -42,8 +42,11 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         ReviewedReplacement, WorkspaceActionOffer,
     };
 
+    use ardent_core::view::FieldValue;
+
     #[derive(Default)]
     struct Provider {
+        disabled: bool,
         rename_lookups: usize,
         previews: usize,
         writes: usize,
@@ -65,9 +68,15 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
                     id: ActionId::Workspace("demo.rename".into()),
                     node_path: node.into(),
                     granted_by: vec!["demo.symbol".into()],
-                    arguments: vec![ActionParameter::required("new-name", None)],
+                    arguments: vec![ActionParameter {
+                        allowed_values: Some(vec![
+                            FieldValue::Text("query".into()),
+                            FieldValue::Text("ready for review".into()),
+                        ]),
+                        ..ActionParameter::required("new-name", None)
+                    }],
                     result: "renamed node".into(),
-                    enabled: true,
+                    enabled: !self.disabled,
                 }],
                 ..Default::default()
             })
@@ -347,6 +356,120 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
             );
         }
     }
+    let mut by_name = Browser::new(files(None));
+    let line_host = Arc::new(Mutex::new(Provider::default()));
+    by_name.actions = Some(line_host.clone());
+    by_name.enter(&load);
+    by_name.agent = Some(Arc::new(Agent(Arc::default())));
+    press(&mut by_name, Char('G'));
+    by_name.dialog.as_mut().expect("agent").stage = Stage::Clarify {
+        revision: "initial".into(),
+        question: "Which name?".into(),
+        observed_revisions: Default::default(),
+    };
+    press(&mut by_name, Esc);
+    for ch in ":>rename ready".chars() {
+        press(&mut by_name, Char(ch));
+    }
+    by_name.wait_for_menu();
+    press(&mut by_name, Tab);
+    assert_eq!(
+        by_name.bar_input().expect("bar").values[0],
+        ">rename \"ready for review\""
+    );
+    assert!(matches!(
+        by_name.dialog.as_ref().map(|d| &d.stage),
+        Some(Stage::Clarify { .. })
+    ));
+    press(&mut by_name, Esc);
+    for ch in ":>rename".chars() {
+        press(&mut by_name, Char(ch));
+    }
+    press(&mut by_name, Enter);
+    by_name.wait_for_menu();
+    assert!(
+        snapshot(&by_name, 110, 32)
+            .0
+            .join("\n")
+            .contains("new-name:")
+    );
+    for ch in "bad name".chars() {
+        press(&mut by_name, Char(ch));
+    }
+    press(&mut by_name, Enter);
+    finish_with(&mut by_name, &load);
+    by_name.wait_for_menu();
+    assert_eq!(
+        by_name.bar_input().expect("invalid argument").values[0],
+        ">rename \"bad name\""
+    );
+    assert!(
+        by_name
+            .closed_draft_message
+            .as_deref()
+            .is_some_and(|error| error.contains("accepts these arguments"))
+    );
+    press(&mut by_name, Esc);
+    for ch in ":>demo.rename query".chars() {
+        press(&mut by_name, Char(ch));
+    }
+    press(&mut by_name, Enter);
+    by_name.wait_for_menu();
+    finish_with(&mut by_name, &load);
+    assert!(
+        snapshot(&by_name, 110, 32)
+            .0
+            .join("\n")
+            .contains("Apply reviewed edit?")
+    );
+    press(&mut by_name, Esc);
+    let (started, waiting) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    line_host.lock().expect("host").pause = Some((started, resume));
+    for ch in ":>rename query".chars() {
+        press(&mut by_name, Char(ch));
+    }
+    by_name.wait_for_menu();
+    press(&mut by_name, Enter);
+    waiting
+        .recv_timeout(Duration::from_secs(3))
+        .expect("preview");
+    press(&mut by_name, Tab);
+    release.send(()).expect("resume");
+    finish_with(&mut by_name, &load);
+    assert!(by_name.bar.is_none());
+    press(&mut by_name, Char('A'));
+    by_name.wait_for_menu();
+    by_name.refresh(files(None), &load);
+    by_name.wait_for_menu();
+    assert_eq!(
+        by_name.bar_input().expect("retry").values[0],
+        ">rename query"
+    );
+    assert!(
+        by_name
+            .closed_draft_message
+            .as_deref()
+            .is_some_and(|e| e.contains("Cancelled"))
+    );
+
+    line_host.lock().expect("host").disabled = true;
+    by_name.refresh(files(None), &load);
+    press(&mut by_name, Enter);
+    by_name.wait_for_menu();
+    assert!(by_name.command_menu.is_none());
+    assert_eq!(
+        by_name.bar_input().expect("retained").values[0],
+        ">rename query"
+    );
+    assert!(
+        by_name
+            .closed_draft_message
+            .as_deref()
+            .is_some_and(|e| e.contains("refresh"))
+    );
+    let provider = line_host.lock().expect("host");
+    assert_eq!((provider.previews, provider.writes), (1, 0));
     let mut denied = Browser::new(files(None));
     denied.actions = Some(host.clone());
     denied.enter(&|_| editing_document("tomorrow"));
@@ -1777,6 +1900,132 @@ impl HostedAgent for ConversationAgent {
 }
 
 #[test]
+fn only_unprefixed_bar_text_and_literal_modal_text_reach_the_agent() {
+    let (sent, requests) = mpsc::channel();
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Char(':'), Char('x'), Enter] {
+        press(&mut browser, key);
+    }
+    assert!(
+        snapshot(&browser, 80, 16)
+            .0
+            .join("\n")
+            .contains("agent unavailable")
+    );
+    browser.agent = Some(Arc::new(ConversationAgent(sent)));
+    for key in [KeyCode::Home, Char('>'), Enter, Tab] {
+        press(&mut browser, key);
+    }
+    assert!(requests.try_recv().is_err());
+    assert!(browser.conversation.is_empty());
+    assert_eq!(browser.bar_input().expect("command").values[0], ">x");
+    for key in [KeyCode::Backspace, KeyCode::End, Char('>'), Enter] {
+        press(&mut browser, key);
+    }
+    finish(&mut browser);
+    assert_eq!(requests.try_recv().expect("question").prompt, "x>");
+    for key in [Char('>'), Char('x'), Enter] {
+        press(&mut browser, key);
+    }
+    finish(&mut browser);
+    assert_eq!(requests.try_recv().expect("literal text").prompt, ">x");
+}
+
+#[test]
+fn property_questions_preserve_the_owner_and_qualified_name_across_turns() {
+    let (sent, requests) = mpsc::channel();
+    let mut browser = Browser::new(files(None));
+    browser.agent = Some(Arc::new(ConversationAgent(sent)));
+    let properties = |_: &str| {
+        let mut doc = editing_document("tomorrow")?;
+        doc.declarations.insert((1, 1), "issue.due".into());
+        doc.declarations.insert((1, 2), "review.due".into());
+        doc.edits.clear();
+        Ok::<_, io::Error>(doc)
+    };
+    browser.enter(&properties);
+    for key in [Down, Tab, Char('>')] {
+        browser.key(key, 5, false, &properties);
+    }
+    assert!(browser.command_menu.is_none());
+    for c in ":>create rust.fn reset".chars() {
+        browser.key(Char(c), 5, false, &properties);
+    }
+    browser.key(Enter, 5, false, &properties);
+    assert!(
+        browser
+            .closed_draft_message
+            .as_deref()
+            .is_some_and(|s| s.contains("unavailable"))
+    );
+    assert!(browser.pending_action.is_none() && browser.conversation.is_empty());
+    for key in [Esc, Char(':'), Char('a'), Esc, Char(':'), Char('a'), Enter] {
+        browser.key(key, 5, false, &properties);
+    }
+    finish_with(&mut browser, &properties);
+    let first = requests.try_recv().expect("inline");
+    assert_eq!(first.property.as_deref(), Some("issue.due"));
+    assert!(
+        snapshot(&browser, 100, 22)
+            .0
+            .join("\n")
+            .contains("⁘issue.due")
+    );
+    for key in [Esc, Char('q'), Char('p')] {
+        browser.key(key, 5, false, &properties);
+    }
+    browser.select_inspector_path(&["review.due"], &properties);
+    for key in [Char(':'), Char('b'), Enter] {
+        browser.key(key, 5, false, &properties);
+    }
+    finish_with(&mut browser, &properties);
+    let second = requests.try_recv().expect("modal");
+    assert_eq!(second.node_path, first.node_path);
+    assert_eq!(second.property.as_deref(), Some("review.due"));
+    assert_eq!(second.history.len(), 2);
+    assert!(second.history.iter().all(|t| t.property == first.property));
+    let history = conversation::transcript_lines(&browser.conversation).join("\n");
+    assert!(history.contains("⁘issue.due") && history.contains("⁘review.due"));
+    browser.dialog.as_mut().expect("agent").stage = Stage::Clarify {
+        revision: second.revision.clone(),
+        question: "Which date?".into(),
+        observed_revisions: Default::default(),
+    };
+    press(&mut browser, Esc);
+    assert_eq!(browser.command_row().map(|(_, pos)| pos), Some((1, 2)));
+    for key in [Char('q'), Tab, Char('q'), Char('G'), Char('c'), Enter] {
+        browser.key(key, 5, false, &properties);
+    }
+    finish_with(&mut browser, &properties);
+    let clarification = requests.try_recv().expect("clarification");
+    assert_eq!(clarification.property, second.property);
+    assert_eq!(
+        clarification.clarifications,
+        [("Which date?".into(), "c".into())]
+    );
+    browser.loader = Some(Arc::new(|_| {
+        let mut doc = editing_document("tomorrow")?;
+        doc.declarations.insert((1, 2), "issue.due".into());
+        doc.declarations.insert((0, 0), "review.due".into());
+        Ok(doc)
+    }));
+    for key in [Char('e'), Enter] {
+        browser.key(key, 5, false, &properties);
+    }
+    finish_with(&mut browser, &properties);
+    assert!(requests.try_recv().is_err());
+    assert!(
+        matches!(browser.dialog.as_ref().map(|d| &d.stage), Some(Stage::Failed(error)) if error.contains("target is no longer available"))
+    );
+    for key in [Esc, Char(':'), Char('d'), Enter] {
+        browser.key(key, 5, false, &properties);
+    }
+    finish_with(&mut browser, &properties);
+    assert!(requests.try_recv().expect("node").property.is_none());
+}
+
+#[test]
 fn message_bar_and_modal_keep_turns_targets_and_reading_position() {
     let (sent, requests) = mpsc::channel();
     let mut browser = Browser::new(files(None));
@@ -1854,7 +2103,7 @@ fn a_pending_agent_reply_preserves_the_next_bar_question() {
         press(&mut browser, key);
     }
     assert_eq!(browser.conversation.len(), 1);
-    let draft = browser.agent_draft_input().expect("draft retains focus");
+    let draft = browser.bar_input().expect("draft retains focus");
     assert_eq!((draft.values[0].as_str(), draft.caret), ("b", 1));
     browser.message_hold = Duration::ZERO;
     browser.expire_confirmation(Instant::now());
@@ -1869,7 +2118,7 @@ fn a_pending_agent_reply_preserves_the_next_bar_question() {
     press(&mut browser, Enter);
     press(&mut browser, KeyCode::Left);
     press(&mut browser, Char('y'));
-    assert_eq!(browser.agent_draft_input().expect("draft").values[0], "yb");
+    assert_eq!(browser.bar_input().expect("draft").values[0], "yb");
     assert_eq!(browser.conversation.len(), 2);
     press(&mut browser, Tab);
     assert!(matches!(
@@ -1877,7 +2126,7 @@ fn a_pending_agent_reply_preserves_the_next_bar_question() {
         Stage::Review(_)
     ));
     press(&mut browser, Char('n'));
-    let draft = browser.agent_draft_input().expect("resume original draft");
+    let draft = browser.bar_input().expect("resume original draft");
     assert_eq!(draft.values[0], "yb");
     assert_eq!(draft.caret, 1);
 }

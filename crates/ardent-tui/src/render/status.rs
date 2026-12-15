@@ -16,7 +16,7 @@ pub(super) fn draw(
     screen: Rect,
     browser: &Browser,
 ) -> (Rect, Option<Paging>) {
-    if let Some(menu) = &browser.command_menu {
+    if let Some(menu) = browser.row_menu() {
         let [panes, bar] =
             Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(screen);
         frame.render_widget(
@@ -76,7 +76,7 @@ pub(super) fn draw(
             paged_help(frame, screen, &help, draft.status_scroll, description_page);
         return (panes, (browser.focus == Focus::Outline).then_some(paging));
     }
-    let composing = browser.agent_draft_input().is_some();
+    let composing = browser.bar_input().is_some();
     let notice = browser.agent_notice();
     let text = problem
         .as_ref()
@@ -88,6 +88,7 @@ pub(super) fn draw(
     let diagnostics = || {
         browser
             .messages()
+            .filter(|message| Some(*message) != text)
             .chain(browser.list.update_notice.as_deref())
     };
     let include_diagnostics = explorer
@@ -108,6 +109,7 @@ pub(super) fn draw(
             .into_iter()
             .chain(text)
             .chain(diagnostics().take_while(|_| include_diagnostics))
+            .chain(browser.command_hint().filter(|_| composing))
             .flat_map(|message| wrapped(message, width))
     };
     let message_rows = rows().take(limit).count();

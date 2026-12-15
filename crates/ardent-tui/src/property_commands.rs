@@ -1,5 +1,4 @@
 //! Resolve commands on concrete property rows. The editor owns publication and refresh.
-use std::io;
 use std::pin::Pin;
 use std::sync::{
     Arc,
@@ -8,6 +7,7 @@ use std::sync::{
 use std::sync::{Weak, mpsc::Receiver};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Instant;
+use std::{io, mem, slice};
 
 use ardent_core::commands::{
     Command, CommandError, Interaction, NodeCommands, Question, Response, Target,
@@ -16,6 +16,8 @@ use ardent_core::properties::{EditKind, EditTarget, SaveResult};
 use ardent_core::tags::ValueType;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
+use crate::command_menu;
+use crate::message_bar::Bar;
 use crate::render::Paging;
 use crate::{Browser, Document, Screen};
 
@@ -87,14 +89,24 @@ impl Document {
         arguments: &[String],
         ui: Interaction,
     ) -> Result<CommandFuture, CommandError> {
-        self.start_property_command(position, command, Some(arguments), ui)
+        if let Target::Property {
+            arguments: params, ..
+        } = command.target()
+            && params.len() != arguments.len()
+        {
+            return Err(CommandError::Arguments(format!(
+                "Invalid arguments for {}",
+                command.id()
+            )));
+        }
+        self.start_property_command(position, command, arguments, ui)
     }
 
     fn start_property_command(
         &self,
         position: (usize, usize),
         command: &Command,
-        supplied: Option<&[String]>,
+        supplied: &[String],
         ui: Interaction,
     ) -> Result<CommandFuture, CommandError> {
         let Target::Property {
@@ -121,28 +133,19 @@ impl Document {
             .ok_or(CommandError::Unavailable("Command provider unavailable"))?;
         let id = command.id().as_str().to_owned();
         let text = edit.original.clone();
-        if let Some(values) = supplied {
-            if values.len() != arguments.len()
-                || arguments
-                    .iter()
-                    .zip(values)
-                    .any(|(arg, value)| arg.value_type.parse(value).is_none())
-            {
-                return Err(CommandError::Arguments(format!(
-                    "Invalid arguments for {}",
-                    command.id()
-                )));
-            }
-            return Ok(run(id, text, values.to_vec(), ui));
+        command_menu::validate_arguments(arguments, supplied)?;
+        if arguments.len() == supplied.len() {
+            return Ok(run(id, text, supplied.to_vec(), ui));
         }
-        let arguments = arguments.clone();
+        let missing = arguments[supplied.len()..].to_vec();
+        let mut values = supplied.to_vec();
         Ok(Box::pin(async move {
-            let mut values = Vec::new();
-            for arg in arguments {
-                values.push(
-                    ui.prompt(format!("{} ({})", arg.name, arg.value_type.type_name()))
-                        .await?,
-                );
+            for arg in &missing {
+                let value = ui
+                    .prompt(format!("{} ({})", arg.name, arg.value_type.type_name()))
+                    .await?;
+                command_menu::validate_arguments(slice::from_ref(arg), slice::from_ref(&value))?;
+                values.push(value);
             }
             run(id, text, values, ui).await
         }))
@@ -160,6 +163,7 @@ impl Wake for CommandWake {
 pub(super) struct Running {
     ready: Arc<CommandWake>,
     command: Command,
+    retry: Option<Bar>,
     ui: Interaction,
     future: CommandFuture,
     input: String,
@@ -207,15 +211,20 @@ impl Browser {
         ))
     }
 
-    pub(super) fn run_property_command(&mut self, command: Command) -> Result<(), CommandError> {
+    pub(super) fn run_property_command(
+        &mut self,
+        command: Command,
+        values: &[String],
+    ) -> Result<(), CommandError> {
         let (doc, position) = self
             .command_row()
             .ok_or(CommandError::Unavailable("Selection changed"))?;
         let ui = Interaction::default();
-        let future = doc.start_property_command(position, &command, None, ui.clone())?;
+        let future = doc.start_property_command(position, &command, values, ui.clone())?;
         self.property_command = Some(Running {
             ready: Arc::new(CommandWake(AtomicBool::new(true))),
             command,
+            retry: self.bar.take(),
             ui,
             future,
             input: String::new(),
@@ -258,9 +267,9 @@ impl Browser {
                 (Some(Question::Prompt(_)), KeyCode::Backspace) => {
                     run.input.pop();
                 }
-                (Some(Question::Prompt(_)), KeyCode::Enter) if !frame.more => run
-                    .ui
-                    .respond(Response::Input(std::mem::take(&mut run.input))),
+                (Some(Question::Prompt(_)), KeyCode::Enter) if !frame.more => {
+                    run.ui.respond(Response::Input(mem::take(&mut run.input)))
+                }
                 (Some(Question::Result(_)), KeyCode::Enter) if !frame.more => {
                     run.ui.respond(Response::Continue)
                 }
@@ -304,6 +313,7 @@ impl Browser {
             return run.ui.waiting();
         };
         let command = run.command.clone();
+        let mut retry = run.retry.take();
         self.property_command = None;
         let result = result.map_err(io::Error::from).and_then(|candidate| {
             if !self.command_row().is_some_and(|(doc, (node, row))| {
@@ -314,10 +324,10 @@ impl Browser {
             let Target::Property { edit, .. } = command.into_target() else {
                 return Err(io::Error::other("Select a property"));
             };
-            self.submit_command(&edit, candidate, submit)
+            self.submit_command(&edit, candidate, &mut retry, submit)
         });
         if let Err(error) = result {
-            self.closed_draft_message = Some(error.to_string());
+            self.restore_bar(retry, error.to_string());
         }
         true
     }
@@ -326,6 +336,108 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::ValuePresentation;
+    use crate::tests::{editing_document, files};
+    use ardent_core::commands::PropertyCommand;
+    use ardent_core::properties::SaveError;
+    use ardent_core::tags::{FormatTag, PropertyDefinition};
+    use crossterm::event::KeyCode::{Char, Down, Enter, Tab};
+    use std::sync::mpsc;
+
+    fn date_document(_: &str) -> io::Result<Document> {
+        let mut doc = editing_document("2028-02-28")?;
+        let mut day = FormatTag::value_type(Some("calendar.day-property".into()), vec![], &[]);
+        day.value_plugin = Some("calendar".into());
+        let id = "calendar.nextDate";
+        let property = FormatTag {
+            type_tag: Some("system.property".into()),
+            value_plugin: Some("calendar".into()),
+            is_node: false,
+            commands: [(id.into(), "Next date".into())].into(),
+            ..Default::default()
+        };
+        doc.tag_definitions.extend_format_metadata(
+            [
+                ("calendar.Day".into(), day),
+                ("calendar.day-property".into(), property),
+            ]
+            .into(),
+        );
+        doc.declarations.insert((1, 2), "issue.due".into());
+        doc.property_definitions.insert(
+            "issue.due".into(),
+            PropertyDefinition::new("calendar.Day", true),
+        );
+        doc.value_types.insert(
+            "calendar.Day".into(),
+            ValuePresentation {
+                commands: [(
+                    id.into(),
+                    PropertyCommand {
+                        revision: "v1".into(),
+                        arguments: vec![],
+                    },
+                )]
+                .into(),
+                run_command: Some(Arc::new(|_, _, _, _| {
+                    Box::pin(async { Ok("2028-02-29".into()) })
+                })),
+                values: [("2028-02-28".into(), Default::default())].into(),
+                ..Default::default()
+            },
+        );
+        Ok(doc)
+    }
+
+    #[test]
+    fn only_rejected_property_writes_restore_the_command() {
+        for rejected in [true, false] {
+            let mut browser = Browser::new(files(None));
+            browser.enter(&date_document);
+            for key in [Down, Tab, Down]
+                .into_iter()
+                .chain(":>nextDate".chars().map(Char))
+                .chain([Enter])
+            {
+                browser.key(key, 12, false, &date_document);
+            }
+            let (tx, rx) = mpsc::channel();
+            assert!(browser.poll_command(|_, value, _| {
+                assert_eq!(value, "2028-02-29");
+                Ok(rx)
+            }));
+            assert!(browser.bar_input().is_none());
+            let error = if rejected {
+                SaveError::Rejected(io::Error::other("Permission denied"))
+            } else {
+                SaveError::Sync {
+                    node_path: "notes.md".into(),
+                    error: "Sync failed".into(),
+                }
+            };
+            tx.send(Err(error)).expect("pending save");
+            assert!(browser.poll_save(&date_document));
+            if rejected {
+                assert_eq!(
+                    browser.bar_input().expect("editable command").values[0],
+                    ">nextDate"
+                );
+                assert_eq!(
+                    browser.closed_draft_message.as_deref(),
+                    Some("Permission denied")
+                );
+            } else {
+                assert!(browser.bar_input().is_none());
+                assert!(
+                    browser
+                        .property_cursor()
+                        .and_then(|c| c.error.as_deref())
+                        .is_some_and(|e| e.contains("retry sync"))
+                );
+            }
+        }
+    }
 
     #[test]
     fn cancelled_invocation_does_not_wake_or_answer_the_next_prompt() {

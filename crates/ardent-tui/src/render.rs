@@ -47,12 +47,12 @@ pub(super) struct ErrorPage {
 }
 
 pub(super) fn draw(frame: &mut Frame<'_>, browser: &Browser) -> Paging {
-    let [screen, input] = Layout::vertical([
+    let (screen, status_paging) = status::draw(frame, frame.area(), browser);
+    let [area, input] = Layout::vertical([
         Constraint::Min(0),
-        Constraint::Length(u16::from(browser.agent_draft_input().is_some())),
+        Constraint::Length(u16::from(browser.bar_input().is_some())),
     ])
-    .areas(frame.area());
-    let (area, status_paging) = status::draw(frame, screen, browser);
+    .areas(screen);
     let paging = draw_layers(frame, area, input, browser, status_paging);
     if let Some(viewer) = &browser.text_viewer {
         return formula::draw_viewer(frame, area, viewer, &browser.keymap);
@@ -147,7 +147,7 @@ fn draw_layers(
             input.confirmation_scroll,
         );
     }
-    if let Some(draft) = browser.agent_draft_input() {
+    if let Some(draft) = browser.bar_input() {
         frame.render_widget(
             Block::default().style(Style::new().bg(Color::DarkGray).fg(Color::White)),
             input,
@@ -156,6 +156,7 @@ fn draw_layers(
             crate::project_dialog::input_line(draft, ":", input.width),
             input,
         );
+        browser.draw_completions(frame, area.union(input));
         show_bar_cursor(frame, input);
     }
     status_paging.unwrap_or(paging)
@@ -392,7 +393,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             &browser.theme.colors,
             None,
             browser.dropdown_visible_rows,
-            browser.command_menu.as_ref(),
+            browser.row_menu(),
         );
         return Paging::default();
     }
@@ -447,7 +448,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             &browser.theme.colors,
             outline_cursor,
             browser.dropdown_visible_rows,
-            browser.command_menu.as_ref(),
+            browser.row_menu(),
         );
         return Paging::default();
     }
@@ -482,7 +483,7 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
             &browser.theme.colors,
             outline_cursor,
             browser.dropdown_visible_rows,
-            browser.command_menu.as_ref(),
+            browser.row_menu(),
         );
     }
     if minimized == Some(Focus::Source) {
