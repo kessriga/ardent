@@ -83,6 +83,19 @@ fn draw_layers(
         return dialog_page;
     }
     if let Some(Screen::Outline(open)) = browser.screen()
+        && let Some(draft) = &open.create
+        && let Some((parent, outline)) = draft.review()
+    {
+        return crate::project_dialog::DialogKind::Actions.draw_review(
+            frame,
+            area,
+            parent,
+            outline,
+            draft.status_scroll,
+            browser,
+        );
+    }
+    if let Some(Screen::Outline(open)) = browser.screen()
         && let Some(cursor) = browser.property_cursor()
         && (cursor.list == PropertyList::Modal || !cursor.inspections.is_empty())
     {
@@ -619,7 +632,9 @@ fn outline_rows(
         );
         return;
     }
-    if let Some(draft) = &open.create {
+    if let Some(draft) = &open.create
+        && draft.review().is_none()
+    {
         let insertion = node_position + 1;
         let position = insertion + draft.focused_row();
         let start = position.saturating_sub(height.saturating_sub(1));

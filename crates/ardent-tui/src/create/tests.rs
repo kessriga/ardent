@@ -253,7 +253,7 @@ fn command_menu_starts_creation_on_the_original_parent() {
     press(&mut browser, Enter, &load);
     assert!(snapshot(&browser, 100, 24).0.join("\n").contains("⚬ name:"));
     assert!(submissions.lock().expect("submissions").is_empty());
-    for key in [Char('x'), Enter, Enter] {
+    for key in [Char('x'), Enter, Char('y')] {
         press(&mut browser, key, &load);
     }
     assert_eq!(
@@ -281,7 +281,7 @@ fn menu_creation_keeps_the_chosen_command_through_type_selection_and_review() {
         press(&mut browser, key, &load);
     }
     let review = snapshot(&browser, 110, 30).0.join("\n");
-    assert!(review.contains("Enter to create"), "{review}");
+    assert!(review.contains("Apply reviewed edit?"), "{review}");
     assert!(calls.lock().expect("submissions").is_empty());
     let Some(Screen::Outline(page)) = browser.screen() else {
         unreachable!()
@@ -289,7 +289,7 @@ fn menu_creation_keeps_the_chosen_command_through_type_selection_and_review() {
     let draft = page.create.as_ref().expect("draft");
     assert_eq!(draft.request.arguments, ["rust.fn"]);
     assert!(draft.command.is_some());
-    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('y'), &load);
     assert_eq!(
         calls.lock().expect("submissions").as_slice(),
         &[vec![String::from("x")]]
@@ -328,7 +328,7 @@ fn name_correction_and_creation_run_through_outline_input() {
     press(&mut browser, Char('q'), &load);
     press(&mut browser, Enter, &load);
     assert!(submissions.lock().expect("submissions").is_empty());
-    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('y'), &load);
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
         &[vec![String::from("q")]]
@@ -424,9 +424,9 @@ fn a_partial_preview_keeps_both_owners_and_allows_correction_before_confirmation
         snapshot(&browser, 100, 24)
             .0
             .join("\n")
-            .contains("Enter to create")
+            .contains("Apply reviewed edit?")
     );
-    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('y'), &load);
     assert_eq!(calls.lock().expect("submissions")[0], ["U", "byte", "u8"]);
 }
 
@@ -512,9 +512,9 @@ fn choose_a_type_and_confirm_a_parameterless_request() {
         snapshot(&browser, 110, 30)
             .0
             .join("\n")
-            .contains("Enter to create")
+            .contains("Apply reviewed edit?")
     );
-    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('y'), &load);
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
         &[Vec::<String>::new()]
@@ -550,8 +550,11 @@ fn type_menu_scrolls_in_the_outline_and_leaves_field_typing_alone() {
         press(&mut browser, Char(c), &load);
     }
     press(&mut browser, Enter, &load);
+    for key in "ljjjl".chars() {
+        press(&mut browser, Char(key), &load);
+    }
     let ready = snapshot(&browser, 80, 24).0.join("\n");
-    assert!(ready.contains("⚬ system.root.name: hjkl"), "{ready}");
+    assert!(ready.contains("⚬ system.root.name: \"hjkl\""), "{ready}");
     assert!(calls.lock().expect("submissions").is_empty());
 }
 
@@ -676,7 +679,7 @@ fn typing_before_discovery_returns_enters_the_inline_field() {
     browser.finish_action(&load);
     browser.finish_action(&load);
     assert!(submissions.lock().expect("submissions").is_empty());
-    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('y'), &load);
     assert_eq!(
         submissions.lock().expect("submissions").as_slice(),
         &[vec![String::from("q")]]
@@ -697,7 +700,7 @@ fn type_and_partial_previews_replay_buffered_fields_but_require_fresh_confirmati
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
     press(&mut browser, Char('o'), &load);
-    for key in [Enter, Char('x'), Enter, Char('T'), Enter, Enter] {
+    for key in [Enter, Char('x'), Enter, Char('T'), Enter, Char('y')] {
         browser.key(key, 12, false, &load);
     }
     for _ in 0..3 {
@@ -707,10 +710,10 @@ fn type_and_partial_previews_replay_buffered_fields_but_require_fresh_confirmati
         snapshot(&browser, 100, 24)
             .0
             .join("\n")
-            .contains("Enter to create")
+            .contains("Apply reviewed edit?")
     );
     assert!(calls.lock().expect("submissions").is_empty());
-    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('y'), &load);
     assert_eq!(calls.lock().expect("submissions")[0], ["x", "T"]);
 }
 
@@ -780,18 +783,26 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
         },
         &TagDefinitions::default(),
     );
-    for _ in 0..5 {
-        draft.key(Down.into());
+    let mut browser = Browser::new(files(None));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    let Some(Screen::Outline(page)) = browser.opened.as_mut().map(|file| &mut file.screen) else {
+        unreachable!()
+    };
+    page.create = Some(Box::new(draft));
+    for key in "ljjjl".chars() {
+        press(&mut browser, Char(key), &load);
     }
-    let preview_rows = draft.lines(0, 80, &Default::default());
-    assert_eq!(preview_rows[1].to_string(), "  ⚬ system.root.name: U");
-    assert!(preview_rows[2].to_string().contains("⚬ generated/child / "));
-    assert_eq!(draft.focused_row(), 3);
+    let rows = snapshot(&browser, 110, 30).0.join("\n");
+    assert!(rows.contains("⚬ system.root.name: \"U\""), "{rows}");
     assert!(
-        draft.lines(0, 80, &Default::default())[3]
-            .to_string()
-            .contains('b')
+        rows.contains("⚬ generated/child / review.note (2 lines)"),
+        "{rows}"
     );
+    for key in "jjv".chars() {
+        press(&mut browser, Char(key), &load);
+    }
+    assert_eq!(browser.text_viewer.as_ref().expect("note").text, "a\nb");
 }
 
 #[test]
@@ -918,7 +929,7 @@ fn committed_child_refresh_can_be_retried_after_reopen_and_watcher_updates() {
         press(&mut browser, Char(c), &load);
     }
     press(&mut browser, Enter, &load);
-    press(&mut browser, Enter, &load);
+    press(&mut browser, Char('y'), &load);
     let feedback = snapshot(&browser, 40, 20).0.join("\n");
     assert!(feedback.contains("Child created. Press o"));
     assert!(feedback.contains("initial refresh failed"));

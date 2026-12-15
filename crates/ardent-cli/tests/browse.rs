@@ -594,12 +594,12 @@ fn creates_a_named_source_child_from_an_inline_draft() -> io::Result<()> {
     session.keys(b"lj\r")?;
     session.wait_screen(&["rust.fn", "⚬ name:"], &["Actions:"])?;
     session.keys(b"reset\r")?;
-    session.wait_for("Enter to create")?;
+    session.wait_for("Apply reviewed edit?")?;
     assert_eq!(
         fs::read_to_string(&path)?,
         "impl Engine {}\nimpl Default for Engine {}\n"
     );
-    session.keys(b"\r")?;
+    session.keys(b"y")?;
     session.wait_until("select the new function", |screen| {
         let view = screen.contents();
         view.contains("Created ")
@@ -675,13 +675,13 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
         session.wait_screen(&[child, &format!("⚬ {initial}")], &[])?;
         if format == "rust" {
             session.keys(b"count\r")?;
-            session.wait_screen(&["⚬ declared-type:"], &["⚬ name:", "Enter to create"])?;
+            session.wait_screen(&["⚬ declared-type:"], &["⚬ name:", "Apply reviewed edit?"])?;
             assert_eq!(fs::read_to_string(&path)?, source);
         }
         session.keys(arguments)?;
-        session.wait_for("Enter to create")?;
+        session.wait_for("Apply reviewed edit?")?;
         assert_eq!(fs::read_to_string(&path)?, source);
-        session.keys(b"\r")?;
+        session.keys(b"y")?;
         let label = if format == "rust" { "count" } else { "item.2" };
         session.wait_until("finish creation and select the child", |screen| {
             let view = screen.contents();
@@ -755,10 +755,14 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
         )?;
         session.keys(text)?;
         session.keys(b"\rreview\x1b\rnotes\r")?;
-        session.wait_screen(&["Enter to create", "review", "notes"], &[])?;
+        session.wait_for("Apply reviewed edit?")?;
+        session.keys(b"ljjjljjv")?;
+        session.wait_screen(&["review", "notes"], &[])?;
+        session.keys(b"\x1b")?;
+        session.wait_screen(&["v view", "Y/N", "review.note (2 lines)"], &[])?;
         assert_eq!(fs::read_to_string(&path)?, before);
         assert!(!sidecar.exists());
-        session.keys(b"\r")?;
+        session.keys(b"y")?;
         session.wait_for("Created ")?;
         let source = fs::read_to_string(&path)?;
         assert!(source.contains(block), "{source}");

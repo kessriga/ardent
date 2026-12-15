@@ -8,6 +8,7 @@ mod review;
 mod workspace;
 pub(crate) use conversation::input_line;
 pub(crate) use display::review_text;
+pub(crate) use review::PlanOutline;
 pub use review::PlanStep;
 #[cfg(test)]
 mod tests;
@@ -27,7 +28,7 @@ pub use agent::{
 };
 use ardent_core::actions::SourceActions;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::create::{Pick, arguments::Arguments};
 use crate::keymap::Context;
@@ -80,7 +81,7 @@ enum Stage {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DialogKind {
+pub(crate) enum DialogKind {
     Agent,
     Actions,
 }
@@ -493,12 +494,79 @@ impl Browser {
         changed
     }
 
+    fn review_key(&mut self, key: KeyEvent, paging: &Paging) -> bool {
+        let mut dialog = self.dialog.as_mut().filter(|d| !d.minimized);
+        let (outline, scroll) = if let Some(dialog) = &mut dialog {
+            let Stage::Review(plan) = &mut dialog.stage else {
+                return false;
+            };
+            (&mut plan.outline, &mut dialog.scroll)
+        } else {
+            if self.pending_action.is_some() {
+                return false;
+            }
+            let Some(Screen::Outline(page)) = self.opened.as_mut().map(|file| &mut file.screen)
+            else {
+                return false;
+            };
+            let Some(review) = page.create.as_mut().and_then(|draft| draft.review_mut()) else {
+                return false;
+            };
+            review
+        };
+        if let Some(action) = self.keymap.resolve(Context::Properties, key) {
+            match action {
+                Action::ViewText => self.text_viewer = outline.viewer(),
+                Action::ToggleHints => self.show_key_hints = !self.show_key_hints,
+                _ => {
+                    outline.navigate(action, paging, scroll);
+                }
+            }
+            return true;
+        }
+        if !(key.modifiers - KeyModifiers::SHIFT).is_empty() {
+            return true;
+        }
+        let keys = DecisionKeys::new(&self.keymap);
+        if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) || keys.rejects(key.code) {
+            match dialog {
+                Some(d) if d.kind == DialogKind::Agent => {
+                    d.resume_prompt();
+                    d.minimized = true;
+                }
+                Some(_) => self.dialog = self.background_dialog.take(),
+                None => self.cancel_create(),
+            }
+        } else if key.kind == KeyEventKind::Press
+            && key.modifiers.is_empty()
+            && paging.page_height > 0
+            && paging.width > 0
+            && keys.accepts(key.code)
+        {
+            if let Some(dialog) = dialog {
+                if let Stage::Review(plan) = std::mem::replace(&mut dialog.stage, Stage::Done) {
+                    dialog.work(true, "Executing approved plan…", move |feedback| {
+                        (plan.execute)(feedback)?;
+                        feedback.status("Plan completed.");
+                        Ok(Stage::Done)
+                    });
+                }
+            } else {
+                self.approve_create();
+            }
+        }
+        true
+    }
+
     pub(super) fn dialog_key(
         &mut self,
         key: KeyEvent,
         paging: &Paging,
         load: &impl Fn(&str) -> io::Result<Document>,
     ) -> bool {
+        if self.review_key(key, paging) {
+            return true;
+        }
         let Some(dialog) = self.dialog.as_mut().filter(|d| !d.minimized) else {
             return false;
         };
@@ -507,26 +575,6 @@ impl Browser {
             && self.keymap.resolve(Context::Properties, key) == Some(Action::ToggleHints)
         {
             self.show_key_hints = !self.show_key_hints;
-            return true;
-        }
-        let decisions =
-            matches!(dialog.stage, Stage::Review(_)).then(|| DecisionKeys::new(&self.keymap));
-        if let Stage::Review(plan) = &mut dialog.stage
-            && let Some(action) = self.keymap.resolve(Context::Properties, key)
-        {
-            match action {
-                Action::ViewText => self.text_viewer = plan.outline.viewer(),
-                Action::Next
-                | Action::Previous
-                | Action::Fold
-                | Action::Unfold
-                | Action::PageUp
-                | Action::PageDown => {
-                    plan.outline.navigate(action, paging, &mut dialog.scroll);
-                }
-                Action::ToggleHints => self.show_key_hints = !self.show_key_hints,
-                _ => {}
-            }
             return true;
         }
         let key = if let Stage::Available(list) = &mut dialog.stage {
@@ -581,12 +629,11 @@ impl Browser {
                 }
                 dialog.resume_prompt();
             }
-            if matches!(dialog.stage, Stage::Review(_))
-                || (quit
-                    && matches!(
-                        dialog.stage,
-                        Stage::Refresh(..) | Stage::Done | Stage::Failed(_) | Stage::Updated(_)
-                    ))
+            if quit
+                && matches!(
+                    dialog.stage,
+                    Stage::Refresh(..) | Stage::Done | Stage::Failed(_) | Stage::Updated(_)
+                )
             {
                 dialog.resume_prompt();
             }
@@ -733,28 +780,6 @@ impl Browser {
             }
             (Stage::Prompt | Stage::Clarify { .. }, key) => {
                 dialog.input.edit(key);
-            }
-            (Stage::Review(_), code)
-                if key.modifiers.is_empty()
-                    && paging.page_height > 0
-                    && paging.width > 0
-                    && decisions.as_ref().is_some_and(|keys| keys.accepts(code)) =>
-            {
-                if let Stage::Review(plan) = std::mem::replace(&mut dialog.stage, Stage::Done) {
-                    dialog.work(true, "Executing approved plan…", move |feedback| {
-                        (plan.execute)(feedback)?;
-                        feedback.status("Plan completed.");
-                        Ok(Stage::Done)
-                    });
-                }
-            }
-            (Stage::Review(_), key) if decisions.as_ref().is_some_and(|keys| keys.rejects(key)) => {
-                if dialog.kind == DialogKind::Actions {
-                    self.dialog = self.background_dialog.take();
-                } else {
-                    dialog.resume_prompt();
-                    dialog.minimized = true;
-                }
             }
             (Stage::Done | Stage::Failed(_) | Stage::Updated(_), KeyCode::Enter)
                 if dialog.kind == DialogKind::Agent =>

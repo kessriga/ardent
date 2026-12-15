@@ -70,24 +70,11 @@ pub(super) fn draw(
         && activity.is_none()
         && let Some(Screen::Outline(page)) = browser.screen()
         && let Some(draft) = &page.create
+        && let Some(help) = draft.argument_help()
     {
-        let panel = if let Some(review) = draft.replacement_review() {
-            let text = format!("Enter create · Esc cancel\n{review}");
-            Some(paged_help(
-                frame,
-                screen,
-                &text,
-                draft.status_scroll,
-                wrapped_page,
-            ))
-        } else {
-            draft
-                .argument_help()
-                .map(|help| paged_help(frame, screen, &help, draft.status_scroll, description_page))
-        };
-        if let Some((panes, paging)) = panel {
-            return (panes, (browser.focus == Focus::Outline).then_some(paging));
-        }
+        let (panes, paging) =
+            paged_help(frame, screen, &help, draft.status_scroll, description_page);
+        return (panes, (browser.focus == Focus::Outline).then_some(paging));
     }
     let composing = browser.agent_draft_input().is_some();
     let notice = browser.agent_notice();
