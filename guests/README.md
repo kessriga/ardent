@@ -241,6 +241,11 @@ required flags and unique operation names. The qualified name, including the pac
 base `#system.property`. Omit the specialization with `None` to use `#system.property` directly. Keep prototype names
 distinct from type names.
 
+Export `ardent:value/defaults@0.1.0` alongside the provider to declare intrinsic defaults. Return exactly one pair per
+local type name from `describe-defaults`. Use `some(text)` for a fixed canonical value and `none` for absence. Ardent
+checks each value with your parser. Empty text is still a value. A provider without this export supplies absence for
+every type. The datetime plugin returns `none` for DateTime, so it never invents a deadline.
+
 Each operation takes and returns one value of its declaring type. Use distinct CEL function names across providers.
 
 Parse a canonical string into the same text and one optional string per field in declaration order. Supply every

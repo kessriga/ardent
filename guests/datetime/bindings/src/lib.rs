@@ -1,7 +1,7 @@
 #[cfg(not(feature = "interactive-test"))]
 wit_bindgen::generate!({
     path: "../../../wit/value",
-    world: "command-plugin",
+    world: "datetime-plugin",
     pub_export_macro: true,
 });
 

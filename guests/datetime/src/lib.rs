@@ -85,6 +85,13 @@ impl commands::Guest for Datetime {
     }
 }
 
+#[cfg(not(feature = "interactive-test"))]
+impl ardent_value_bindings::exports::ardent::value::defaults::Guest for Datetime {
+    fn describe_defaults() -> Vec<(String, Option<String>)> {
+        vec![(TYPE.into(), None)]
+    }
+}
+
 impl Guest for Datetime {
     fn describe() -> Metadata {
         Metadata {
@@ -135,6 +142,14 @@ impl Guest for Datetime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "interactive-test"))]
+    #[test]
+    fn datetime_does_not_invent_a_date() {
+        use ardent_value_bindings::exports::ardent::value::defaults::Guest as _;
+        assert_eq!(Datetime::describe_defaults(), [(TYPE.into(), None)]);
+        assert!(Datetime::parse(TYPE.into(), String::new()).is_err());
+    }
 
     #[test]
     fn calendar_steps_preserve_time_and_reject_invalid_dates() -> Result<(), String> {
