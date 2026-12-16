@@ -1,11 +1,14 @@
 ---
 id: TASK-60
 title: Support one-off and recurring tasks on any tagged node
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-16 09:27'
+updated_date: '2026-12-16 10:43'
 labels: []
-dependencies: []
+dependencies:
+  - TASK-61
 references:
   - TASK-21
   - openspec/specs/markdown-task/spec.md
