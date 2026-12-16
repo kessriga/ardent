@@ -85,19 +85,52 @@ fn recognizes_all_move_declarations() {
     }
 }
 
-#[test]
-fn manifest_changes_invalidate_ownership() {
-    let mut engine = Engine::default();
-    let mut s = input("fn main() {}", "main");
-    engine
-        .analyze(input("fn main() {}", "main"))
-        .expect("library");
-    s.files.insert(
+fn binary_main(source: &str) -> Snapshot {
+    let mut snapshot = input(source, "main");
+    snapshot.files.insert(
         "Cargo.toml".into(),
         "[package]\nname='app'\nautolib=false\n[[bin]]\nname='app'\npath='src/lib.rs'".into(),
     );
-    let error = engine.analyze(s).expect_err("binary entry point");
+    snapshot
+}
+
+#[test]
+fn manifest_changes_invalidate_ownership() {
+    let mut engine = Engine::default();
+    let source = "fn main() {}";
+    engine.analyze(input(source, "main")).expect("library");
+    let error = engine
+        .analyze(binary_main(source))
+        .expect_err("binary entry point");
     assert!(error.to_string().contains("entry point"), "{error}");
+}
+
+#[test]
+fn distinguishes_inherent_main_from_the_binary_entry_point() {
+    let mut engine = Engine::default();
+    for (receiver, call) in [("&self", "E.main()"), ("", "E::main()")] {
+        let source = format!(
+            "struct E; impl E {{ fn main({receiver}) {{}} }} impl E {{}} fn main() {{ {call}; }}"
+        );
+        let at = source.rfind("{}").expect("destination") as u32 + 1;
+        let destination = Site {
+            file: "src/lib.rs".into(),
+            start: at,
+            end: at + 1,
+        };
+        let candidates = engine
+            .candidates(binary_main(&source), &[destination])
+            .expect("binary")
+            .expect("inherent");
+        assert!(candidates.destinations[0].is_some());
+        assert!(
+            engine
+                .analyze(binary_main(&source))
+                .expect("method")
+                .owner
+                .is_some()
+        );
+    }
 }
 
 #[test]

@@ -130,8 +130,10 @@ impl<'db> Model<'db> {
         ) {
             return Err("Unsupported Rust Move declaration".into());
         }
-        if project.targets[project.path(root)?].kind == TargetKind::Binary
-            && matches!(def, Definition::Function(f) if f.is_main(&project.db))
+        if let Definition::Function(function) = def
+            && project.targets[project.path(root)?].kind == TargetKind::Binary
+            && (function.exported_main(&project.db)
+                || module_level(&item) && function.is_main(&project.db))
         {
             return Err("Cannot move the binary entry point".into());
         }
