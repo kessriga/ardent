@@ -118,8 +118,8 @@ The optional `source-move-parameters` export receives the source bytes, the sele
 parameter declarations and the resolved use ranges that need new names. Each pair identifies the name in the original
 block and its counterpart in the destination block. All ranges use half-open UTF-8 byte offsets in the original
 documents. Match each use to a pair and return the proposed substitutions. The host checks the full set against the
-worker’s evidence and reads the new spelling from the destination. A component without this export cannot request
-substitutions.
+worker’s evidence and reads the new spelling from the destination. If a component lacks this export, the outline and
+agent omit destinations that require substitutions. Moves that preserve all parameter spellings remain available.
 
 ### Rust rename
 

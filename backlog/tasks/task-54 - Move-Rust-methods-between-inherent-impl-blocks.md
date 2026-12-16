@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-15 09:33'
-updated_date: '2026-12-16 08:17'
+updated_date: '2026-12-16 08:43'
 labels: []
 dependencies:
   - TASK-38
@@ -65,4 +65,9 @@ tests passed.
 
 The final code passed `just check-fast`. The maintainer will run `just check` before finalization. Record that result
 and archive the OpenSpec change in this PR.
+
+The review fixes preserve imports within a module and reject moves that would let a const parameter capture a binding.
+The worker identifies inherent functions. The host checks each substitution against the resolved declarations and hides
+destinations that require an unsupported edit. After the fixes, `just check-fast`, 214 guest tests, three packaging
+tests and strict OpenSpec validation passed.
 <!-- SECTION:NOTES:END -->

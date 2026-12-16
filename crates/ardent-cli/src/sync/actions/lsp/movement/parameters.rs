@@ -4,8 +4,8 @@ use super::{
     same,
 };
 use ardent_format::move_parameters::{Extent, Parameter, Substitution};
-use ardent_rust_move::{Candidates, Site};
-use std::collections::BTreeMap;
+use ardent_rust_move::{Candidates, Parameter as Declaration, Site};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Parameters {
@@ -14,6 +14,7 @@ pub(super) struct Parameters {
     uses: BTreeMap<(u32, u32), Binding>,
 }
 
+#[derive(Clone)]
 struct Binding {
     from: Span,
     to: Span,
@@ -34,6 +35,86 @@ fn extent(s: &Site) -> Extent {
     }
 }
 
+fn requires_edit(old: &Declaration, new: &Declaration) -> bool {
+    old.name != new.name && !old.uses.is_empty()
+}
+
+pub(super) fn filter_destinations(
+    plugin: &FormatPlugin,
+    allowed: &mut [bool],
+    candidates: Candidates,
+) -> io::Result<()> {
+    let supports = plugin
+        .supports_move_parameters()
+        .map_err(io::Error::other)?;
+    let source = &candidates.source.parameters;
+    for (entry, dest) in allowed
+        .iter_mut()
+        .filter(|ok| **ok)
+        .zip(candidates.destinations)
+    {
+        *entry = dest.is_some_and(|target| {
+            source.len() == target.parameters.len()
+                && (supports
+                    || !source
+                        .iter()
+                        .zip(&target.parameters)
+                        .any(|(old, new)| requires_edit(old, new)))
+        });
+    }
+    Ok(())
+}
+
+struct Documents<'a> {
+    request: &'a Request,
+    original: &'a [u8],
+    destination: &'a [u8],
+}
+
+impl Documents<'_> {
+    fn binding(&self, old: &Declaration, new: &Declaration) -> io::Result<Binding> {
+        let from = location(&old.declaration);
+        let to = location(&new.declaration);
+        if from.file != self.request.selected.file
+            || !repairs::contains(&self.request.destination, &to)
+            || self.original.get(range(&from)) != Some(old.name.as_bytes())
+            || self.destination.get(range(&to)) != Some(new.name.as_bytes())
+        {
+            return Err(error("Invalid Rust parameter declaration"));
+        }
+        Ok(Binding {
+            from,
+            to,
+            length: new.name.len(),
+        })
+    }
+
+    fn verify_proposal(
+        &self,
+        plugin: &FormatPlugin,
+        expected: BTreeMap<Extent, Parameter>,
+    ) -> io::Result<()> {
+        if expected.is_empty() {
+            return Ok(());
+        }
+        let selected = Extent {
+            start: self.request.selected.start,
+            end: self.request.selected.end,
+        };
+        let pairs = expected
+            .values()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let resolved = expected.keys().copied().collect::<Vec<_>>();
+        let proposed = plugin
+            .move_parameters(self.original, selected, &pairs, &resolved)
+            .map_err(io::Error::other)?;
+        verify(expected, proposed)
+    }
+}
+
 impl Parameters {
     pub fn checked(
         plugin: &FormatPlugin,
@@ -47,92 +128,79 @@ impl Parameters {
             .flatten()
             .ok_or_else(|| error("Incompatible inherent implementation"))?;
         let source = candidates.source;
-        let mut result = Self {
-            owner: Some(location(&target.self_type)),
-            ..Self::default()
-        };
-        if !repairs::contains(&request.destination, &location(&target.self_type))
+        let owner = location(&target.self_type);
+        if !repairs::contains(&request.destination, &owner)
             || source.parameters.len() != target.parameters.len()
         {
             return Err(error("Invalid enclosing Rust implementation"));
         }
-        let original = snapshot.source(&request.selected.file)?;
-        let destination = snapshot.source(&request.destination.file)?;
-        let mut pairs = Vec::new();
-        let mut expected = BTreeMap::new();
+        let documents = Documents {
+            request,
+            original: &snapshot.source(&request.selected.file)?,
+            destination: &snapshot.source(&request.destination.file)?,
+        };
+        let mut result = Self {
+            owner: Some(owner.clone()),
+            ..Self::default()
+        };
         for usage in source.self_uses {
-            result.uses.insert(
-                (usage.start, usage.end),
-                Binding {
-                    from: location(&source.self_type),
-                    to: location(&target.self_type),
-                    length: range(&location(&usage)).len(),
-                },
-            );
-        }
-        for (old, new) in source.parameters.iter().zip(&target.parameters) {
-            let from = location(&old.declaration);
-            let to = location(&new.declaration);
-            if from.file != request.selected.file
-                || !repairs::contains(&request.destination, &to)
-                || original.get(range(&from)) != Some(old.name.as_bytes())
-                || destination.get(range(&to)) != Some(new.name.as_bytes())
-            {
-                return Err(error("Invalid Rust parameter declaration"));
-            }
-            if old.name != new.name && !old.uses.is_empty() {
-                pairs.push(Parameter {
-                    original: extent(&old.declaration),
-                    destination: extent(&new.declaration),
-                });
-            }
-            for usage in &old.uses {
-                let key = (usage.start, usage.end);
-                if !repairs::contains(&request.selected, &location(usage))
-                    || result
-                        .uses
-                        .insert(
-                            key,
-                            Binding {
-                                from: from.clone(),
-                                to: to.clone(),
-                                length: new.name.len(),
-                            },
-                        )
-                        .is_some()
-                {
-                    return Err(error("Invalid Rust parameter use"));
-                }
-                if old.name != new.name {
-                    let bytes = range(&location(usage));
-                    if original.get(bytes.clone()) != Some(old.name.as_bytes()) {
-                        return Err(error("Invalid Rust parameter spelling"));
-                    }
-                    expected.insert(key, (from.start, from.end, to.start, to.end));
-                    result.edits.push(SourceReplacement {
-                        file: usage.file.clone(),
-                        range: bytes,
-                        old: old.name.clone(),
-                        new: new.name.clone(),
-                    });
-                }
-            }
-        }
-        if !pairs.is_empty() {
-            let selected = Extent {
-                start: request.selected.start,
-                end: request.selected.end,
+            let binding = Binding {
+                from: location(&source.self_type),
+                to: owner.clone(),
+                length: range(&location(&usage)).len(),
             };
-            let resolved = expected
-                .keys()
-                .map(|&(start, end)| Extent { start, end })
-                .collect::<Vec<_>>();
-            let proposed = plugin
-                .move_parameters(&original, selected, &pairs, &resolved)
-                .map_err(io::Error::other)?;
-            verify(expected, proposed)?;
+            result.bind(&request.selected, &usage, binding)?;
         }
+        let mut expected = BTreeMap::new();
+        for (old, new) in source.parameters.iter().zip(&target.parameters) {
+            result.add_parameter(&documents, old, new, &mut expected)?;
+        }
+        documents.verify_proposal(plugin, expected)?;
         Ok(result)
+    }
+
+    fn bind(&mut self, selected: &Span, usage: &Site, binding: Binding) -> io::Result<()> {
+        if !repairs::contains(selected, &location(usage))
+            || self
+                .uses
+                .insert((usage.start, usage.end), binding)
+                .is_some()
+        {
+            return Err(error("Invalid Rust parameter use"));
+        }
+        Ok(())
+    }
+
+    fn add_parameter(
+        &mut self,
+        documents: &Documents<'_>,
+        old: &Declaration,
+        new: &Declaration,
+        expected: &mut BTreeMap<Extent, Parameter>,
+    ) -> io::Result<()> {
+        let binding = documents.binding(old, new)?;
+        let pair = Parameter {
+            original: extent(&old.declaration),
+            destination: extent(&new.declaration),
+        };
+        for usage in &old.uses {
+            self.bind(&documents.request.selected, usage, binding.clone())?;
+            if !requires_edit(old, new) {
+                continue;
+            }
+            let bytes = range(&location(usage));
+            if documents.original.get(bytes.clone()) != Some(old.name.as_bytes()) {
+                return Err(error("Invalid Rust parameter spelling"));
+            }
+            expected.insert(extent(usage), pair);
+            self.edits.push(SourceReplacement {
+                file: usage.file.clone(),
+                range: bytes,
+                old: old.name.clone(),
+                new: new.name.clone(),
+            });
+        }
+        Ok(())
     }
 
     pub fn definition<'a>(&'a self, usage: &Span, original: &'a Span) -> &'a Span {
@@ -151,24 +219,12 @@ impl Parameters {
     }
 }
 
-type Declarations = (u32, u32, u32, u32);
 fn verify(
-    mut expected: BTreeMap<(u32, u32), Declarations>,
+    mut expected: BTreeMap<Extent, Parameter>,
     proposed: Vec<Substitution>,
 ) -> io::Result<()> {
     for change in proposed {
-        let Parameter {
-            original,
-            destination,
-        } = change.binding;
-        if expected.remove(&(change.usage.start, change.usage.end))
-            != Some((
-                original.start,
-                original.end,
-                destination.start,
-                destination.end,
-            ))
-        {
+        if expected.remove(&change.usage) != Some(change.binding) {
             return Err(error("Unverified enclosing parameter substitution"));
         }
     }
@@ -182,14 +238,74 @@ fn verify(
 mod tests {
     use super::*;
     #[test]
+    fn missing_export_filters_only_required_substitutions() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use ardent_rust_move::{Engine, Snapshot};
+        use std::{fs, path::Path};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("plugins/probe");
+        fs::create_dir_all(&path)?;
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/components/test-move.wasm"),
+            path.join("format.wasm"),
+        )?;
+        fs::write(
+            path.join("plugin.yaml"),
+            "schema: 1\nkind: format\nname: probe\nversion: 0.1.0\ncomponent: format.wasm\nfiles: ['*.probe']\n",
+        )?;
+        let plugin = FormatPlugin::load(dir.path(), "probe")?.ok_or("missing move fixture")?;
+        let mut engine = Engine::default();
+        for (argument, changed_allowed) in [("x:T", false), ("", true)] {
+            let src = format!(
+                "struct E<T>(T); impl<T> E<T> {{ fn moved({argument}){{}} }} impl<Item> E<Item> {{}} impl<T> E<T> {{}}"
+            );
+            let site = |i: usize, len: u32| Site {
+                file: "src/lib.rs".into(),
+                start: i as u32,
+                end: i as u32 + len,
+            };
+            let locations = src
+                .match_indices("{}")
+                .skip(1)
+                .map(|(i, _)| site(i + 1, 1))
+                .collect::<Vec<_>>();
+            let snapshot = Snapshot {
+                identifier: site(src.find("moved").expect("method"), 5),
+                files: BTreeMap::from([
+                    ("src/lib.rs".into(), src),
+                    (
+                        "Cargo.toml".into(),
+                        "[package]\nname='app'\nedition='2024'\n".into(),
+                    ),
+                ]),
+                previous: None,
+                visibility: vec![],
+                changed: vec![],
+            };
+            let candidates = engine
+                .candidates(snapshot, &locations)
+                .map_err(io::Error::other)?
+                .expect("inherent");
+            let mut allowed = [true, false, true];
+            filter_destinations(&plugin, &mut allowed, candidates)?;
+            assert_eq!(allowed, [changed_allowed, false, true]);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_the_exact_verified_uses_can_change() {
-        let expected = || BTreeMap::from([((15, 16), (5, 6, 40, 44))]);
         let proposal = |start, end| Substitution {
             usage: Extent { start, end },
             binding: Parameter {
                 original: Extent { start: 5, end: 6 },
                 destination: Extent { start: 40, end: 44 },
             },
+        };
+        let expected = || {
+            let required = proposal(15, 16);
+            BTreeMap::from([(required.usage, required.binding)])
         };
         assert!(verify(expected(), vec![proposal(15, 16)]).is_ok());
         assert!(verify(expected(), vec![]).is_err());

@@ -18,4 +18,5 @@ their existing operations.
 #### Scenario: Load a component without substitution support
 
 - **WHEN** the installed component supports module moves but cannot propose a required change of parameter names
-- **THEN** a permitted module move remains available and neither caller can request the unverified substitution
+- **THEN** the outline and agent omit destinations that require substitutions and direct requests fail before approval
+- **AND** permitted module moves and moves that need no substitutions remain available

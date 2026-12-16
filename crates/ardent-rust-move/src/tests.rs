@@ -155,6 +155,7 @@ fn candidate(source: &str) -> Option<super::Owner> {
             }],
         )
         .expect("source")
+        .expect("inherent function")
         .destinations
         .pop()
         .expect("destination")
@@ -188,6 +189,25 @@ fn compares_resolved_owners_and_constraints_even_without_callers() {
     assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved(){}} impl<A,B> E<B> {}").is_none());
     assert!(candidate("struct E; impl E {fn moved(){}} mod other {struct E; impl E {}}").is_none());
     assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved<U>(){}} impl<U> E<U> {}").is_none());
+}
+
+#[test]
+fn rejects_const_parameter_capture_in_binding_patterns() {
+    for method in [
+        "fn moved() {let M=1;}",
+        "fn moved(M: usize) {}",
+        "fn moved(){let (r#M, _)=(1,2);}",
+        "fn moved() {let f=|M:usize| M;}",
+    ] {
+        let text = format!(
+            "struct E<const N: usize>; impl<const N: usize> E<N> {{ {method} }} impl<const M: usize> E<M> {{}}"
+        );
+        assert!(candidate(&text).is_none(), "{method}");
+    }
+    assert!(candidate("struct E<const N:usize>; impl<const N:usize> E<N>{fn moved(){fn inner(M:usize){}}} impl<const M:usize> E<M> {}").is_some());
+    assert!(
+        candidate("struct E<T>(T); impl<T> E<T>{fn moved(){let M=1;}} impl<M> E<M> {}").is_some()
+    );
 }
 
 #[test]

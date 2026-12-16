@@ -19,7 +19,7 @@ use ardent_format::{
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
+    io, iter,
     ops::Range,
 };
 mod imports;
@@ -31,7 +31,6 @@ mod repairs;
 pub(in crate::sync::actions) struct Semantic {
     pub(in crate::sync::actions) command: LanguageCommand,
     identifier: Span,
-    pub(in crate::sync::actions) inherent: bool,
     plugin: FormatPlugin,
     server: Server,
 }
@@ -140,8 +139,6 @@ impl Semantic {
             .find(|edit| edit.key() == "system.root.name")?;
         Some(Self {
             identifier: span(&selection.file, name.range),
-            inherent: command.move_engine.is_some()
-                && owner.type_tag == format!("{}.inherent-impl", plugin.namespace),
             command: command.clone(),
             plugin: plugin.clone(),
             server: Server::configured(project, plugin).ok()?,
@@ -243,7 +240,7 @@ impl Semantic {
     ) -> io::Result<Vec<bool>> {
         let files = self.documents(snapshot, active)?;
         let mut allowed = self.check_destinations(&files, requests)?;
-        if self.inherent && allowed.contains(&true) {
+        if self.command.move_engine.is_some() && allowed.contains(&true) {
             let revision = Inputs::new(&self.server.root, &self.server.input_files)?
                 .revision(snapshot.files(), active)?;
             self.with_documents(&revision, active, |docs, active| {
@@ -251,13 +248,8 @@ impl Semantic {
                     .iter()
                     .zip(&allowed)
                     .filter_map(|(r, ok)| ok.then_some(r));
-                let candidates = self.candidates(docs, snapshot, valid, active)?;
-                for (entry, dest) in allowed
-                    .iter_mut()
-                    .filter(|ok| **ok)
-                    .zip(candidates.destinations)
-                {
-                    *entry = dest.is_some();
+                if let Some(candidates) = self.candidates(docs, snapshot, valid, active)? {
+                    parameters::filter_destinations(&self.plugin, &mut allowed, candidates)?;
                 }
                 Ok(())
             })?;
@@ -271,7 +263,7 @@ impl Semantic {
         snapshot: &WorkspaceSnapshot,
         requests: impl Iterator<Item = &'a Request>,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Candidates> {
+    ) -> io::Result<Option<Candidates>> {
         let sites = requests
             .map(|r| Site {
                 file: r.destination.file.clone(),
@@ -318,8 +310,10 @@ impl Semantic {
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
         self.with_documents(&revision, active, |docs, active| {
-            let parameters = if self.inherent {
-                let proof = self.candidates(docs, snapshot, std::iter::once(&movement), active)?;
+            let parameters = if self.command.move_engine.is_some()
+                && let Some(proof) =
+                    self.candidates(docs, snapshot, iter::once(&movement), active)?
+            {
                 Parameters::checked(&self.plugin, snapshot, &movement, proof)?
             } else {
                 Parameters::default()

@@ -240,6 +240,43 @@ fn make<T:Bound>(v:T)->Engine<T>{ Engine::new(v) }
 }
 
 #[test]
+fn live_rust_move_rejects_const_capture_before_approval() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "reject_const_capture")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn reject_const_capture() -> io::Result<()> {
+    let source = b"struct E<const N:usize>; impl<const N:usize> E<N> {fn moved(){let M=1;}} impl<const M:usize> E<M> {}";
+    let (dir, mut project) = crate_project(source)?;
+    let target = "a.rs#impl E<N>/fn moved";
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let (outline, _) = project.action_choices(target, &revision, &|| true)?;
+    let (agent, _) = project.agent_action_choices(target, &|| true)?;
+    for choices in [&outline, &agent] {
+        assert!(
+            !choices
+                .workspace
+                .iter()
+                .any(|o| o.id.as_str() == "rust.move" && o.enabled)
+        );
+    }
+    assert!(
+        project
+            .review_workspace_action(
+                target,
+                &revision,
+                "rust.move",
+                &["a.rs#impl E<M>".into()],
+                &|| true
+            )
+            .is_err()
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    check_crate(dir.path(), "a.rs")
+}
+
+#[test]
 fn live_rust_move_checks_recursive_calls_after_a_staged_edit() -> io::Result<()> {
     run_live_rust_case(module_path!(), "move_recursive_method")
 }

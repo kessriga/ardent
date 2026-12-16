@@ -126,11 +126,12 @@ impl Engine {
         Ok(project)
     }
 
+    /// Return the verified inherent destinations, or `None` for a module item.
     pub fn candidates(
         &mut self,
         snapshot: Snapshot,
         locations: &[Site],
-    ) -> Result<Candidates, Conflict> {
+    ) -> Result<Option<Candidates>, Conflict> {
         let project = self.load(snapshot.files)?;
         hir::attach_db(&project.db, || {
             analysis::owners::candidates(project, &snapshot.identifier, locations)

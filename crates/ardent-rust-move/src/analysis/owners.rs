@@ -1,9 +1,9 @@
 //! Compare enclosing declarations independently of whether the function has callers.
-use super::{Build, MAX_SITES, Model, Project, Site, inherent_owner};
+use super::{Build, MAX_SITES, Model, Project, Site, inherent, inherent_owner};
 use hir::{GenericParam, Semantics};
 use ide_db::{FileId, defs::Definition};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, mem};
 use syntax::{
     AstNode, SyntaxNode, TextRange, TextSize,
     ast::{self, HasGenericParams, HasName, HasTypeBounds},
@@ -49,7 +49,7 @@ impl Contract {
             Ok(())
         };
         apply(&mut self.receiver)?;
-        for (mut lhs, mut rhs) in std::mem::take(&mut self.bounds) {
+        for (mut lhs, mut rhs) in mem::take(&mut self.bounds) {
             apply(&mut lhs)?;
             apply(&mut rhs)?;
             self.bounds.insert((lhs, rhs));
@@ -64,58 +64,96 @@ pub struct Candidates {
     pub destinations: Vec<Option<Owner>>,
 }
 
+#[derive(Default)]
+struct FunctionNames {
+    generics: BTreeSet<String>,
+    patterns: BTreeSet<String>,
+}
+
+impl FunctionNames {
+    fn collect(item: &SyntaxNode) -> Result<Self, String> {
+        let mut names = Self::default();
+        for node in item.descendants() {
+            if !ast::GenericParam::can_cast(node.kind()) && !ast::IdentPat::can_cast(node.kind()) {
+                continue;
+            }
+            // Nested items introduce independent generic and pattern scopes.
+            if node
+                .ancestors()
+                .find(|n| ast::Item::can_cast(n.kind()))
+                .as_ref()
+                != Some(item)
+            {
+                continue;
+            }
+            if let Some(param) = ast::GenericParam::cast(node.clone()) {
+                let name = parameter_name(&param)?.text().to_string();
+                names
+                    .generics
+                    .insert(name.trim_start_matches("r#").to_owned());
+            } else if let Some(name) = ast::IdentPat::cast(node).and_then(|pat| pat.name()) {
+                names
+                    .patterns
+                    .insert(name.text().trim_start_matches("r#").to_owned());
+            }
+        }
+        Ok(names)
+    }
+
+    fn conflicts(&self, order: &[GenericParam], owner: &Owner) -> bool {
+        order
+            .iter()
+            .zip(&owner.parameters)
+            .any(|(param, declaration)| {
+                let name = declaration.name.trim_start_matches("r#");
+                self.generics.contains(name)
+                    || matches!(param, GenericParam::ConstParam(_)) && self.patterns.contains(name)
+            })
+    }
+}
+
 pub(crate) fn candidates(
     project: &Project,
     identifier: &Site,
     locations: &[Site],
-) -> Result<Candidates, String> {
+) -> Result<Option<Candidates>, String> {
     let model = Model {
         project,
         sema: Semantics::new(&project.db),
     };
-    let inspect = |build| -> Result<Candidates, String> {
+    let inspect = |build| -> Result<Option<Candidates>, String> {
         let file = project.id(&identifier.file, build)?;
         let (root, item, _) = model.selected(file, identifier)?;
-        let source = model
-            .owner(file, &item)?
-            .ok_or("Expected an inherent function")?;
-        let function = ast::Fn::cast(item).ok_or("Expected a function")?;
-        let names = function
-            .generic_param_list()
-            .into_iter()
-            .flat_map(|l| l.generic_params())
-            .map(|p| parameter_name(&p).map(|n| n.text().to_string()))
-            .collect::<Result<Vec<_>, _>>()?;
+        let Some(source) = model.owner(file, &item)? else {
+            return Ok(None);
+        };
+        let names = FunctionNames::collect(&item)?;
         let destinations = locations
             .iter()
             .map(|location| {
-                let target = model.destination(build, root, location)?;
+                let (order, target) = model.destination(build, root, location)?;
                 (source.self_type != target.self_type
                     && source.contract == target.contract
-                    && !target.parameters.iter().any(|p| {
-                        names
-                            .iter()
-                            .any(|n| n.trim_start_matches("r#") == p.name.trim_start_matches("r#"))
-                    }))
+                    && !names.conflicts(&order, &target))
                 .then_some(target)
             })
             .collect();
-        Ok(Candidates {
+        Ok(Some(Candidates {
             source,
             destinations,
-        })
+        }))
     };
-    let mut normal = inspect(Build::Normal)?;
-    let test = inspect(Build::Test)?;
-    if normal.source != test.source {
-        return Err("Rust implementation differs in tests".into());
-    }
+    let (mut normal, test) = match (inspect(Build::Normal)?, inspect(Build::Test)?) {
+        (None, None) => return Ok(None),
+        (Some(a), Some(b)) if a.source == b.source => (a, b),
+        _ => return Err("Rust implementation differs in tests".into()),
+    };
     for (a, b) in normal.destinations.iter_mut().zip(test.destinations) {
         if *a != b {
             *a = None;
         }
     }
-    Ok(normal)
+    Ok(Some(normal))
 }
 
 fn parameter_name(p: &ast::GenericParam) -> Result<SyntaxNode, String> {
@@ -128,7 +166,12 @@ fn parameter_name(p: &ast::GenericParam) -> Result<SyntaxNode, String> {
 }
 
 impl Model<'_> {
-    fn destination(&self, build: Build, root: FileId, location: &Site) -> Option<Owner> {
+    fn destination(
+        &self,
+        build: Build,
+        root: FileId,
+        location: &Site,
+    ) -> Option<(Vec<GenericParam>, Owner)> {
         let file = self.project.id(&location.file, build).ok()?;
         if self.project.root(&self.sema, file).ok()? != root {
             return None;
@@ -152,8 +195,7 @@ impl Model<'_> {
         {
             return None;
         }
-        let (_, target) = self.header(file, &block).ok()?;
-        Some(target)
+        self.header(file, &block).ok()
     }
 
     pub(super) fn owner(&self, file: FileId, item: &SyntaxNode) -> Result<Option<Owner>, String> {
@@ -225,11 +267,7 @@ impl Model<'_> {
         block: &ast::Impl,
     ) -> Result<(Vec<GenericParam>, Owner), String> {
         let missing = "Cannot resolve inherent implementation";
-        if block.trait_().is_some()
-            || !block.syntax().parent().is_some_and(|p| {
-                ast::SourceFile::can_cast(p.kind()) || ast::ItemList::can_cast(p.kind())
-            })
-        {
+        if !inherent(block) {
             return Err(missing.into());
         }
         let ty = self

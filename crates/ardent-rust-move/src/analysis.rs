@@ -21,17 +21,21 @@ use types::TypeCheck;
 
 const MAX_SITES: usize = 16384;
 
+fn module_level(item: &SyntaxNode) -> bool {
+    item.parent()
+        .is_some_and(|p| ast::SourceFile::can_cast(p.kind()) || ast::ItemList::can_cast(p.kind()))
+}
+
+fn inherent(block: &ast::Impl) -> bool {
+    block.trait_().is_none() && module_level(block.syntax())
+}
+
 fn inherent_owner(item: &SyntaxNode) -> Option<ast::Impl> {
     if !ast::Fn::can_cast(item.kind()) {
         return None;
     }
     let list = ast::AssocItemList::cast(item.parent()?)?;
-    let owner = ast::Impl::cast(list.syntax().parent()?)?;
-    (owner.trait_().is_none()
-        && owner.syntax().parent().is_some_and(|parent| {
-            ast::SourceFile::can_cast(parent.kind()) || ast::ItemList::can_cast(parent.kind())
-        }))
-    .then_some(owner)
+    ast::Impl::cast(list.syntax().parent()?).filter(inherent)
 }
 
 fn at(path: &str, node: &SyntaxNode, why: String) -> String {
@@ -104,10 +108,7 @@ impl<'db> Model<'db> {
         let root = project.root(&self.sema, file)?;
         let name = self.name(file, identifier)?;
         let item = name.syntax().parent().ok_or("Missing Rust declaration")?;
-        if !item.parent().is_some_and(|p| {
-            ast::SourceFile::can_cast(p.kind()) || ast::ItemList::can_cast(p.kind())
-        }) && inherent_owner(&item).is_none()
-        {
+        if !module_level(&item) && inherent_owner(&item).is_none() {
             return Err(
                 "Rust Move requires a module-level declaration or inherent function".into(),
             );

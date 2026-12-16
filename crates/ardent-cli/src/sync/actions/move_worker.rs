@@ -188,14 +188,17 @@ impl Worker {
         identifier: &Span,
         locations: Vec<Site>,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Candidates> {
+    ) -> io::Result<Option<Candidates>> {
         let count = locations.len();
-        let reply: Candidates = self.send(
+        let reply: Option<Candidates> = self.send(
             Request::Candidates(input(snapshot, identifier, active)?, locations),
             active,
         )?;
         workspace::check_active(active)?;
-        if reply.destinations.len() != count {
+        if reply
+            .as_ref()
+            .is_some_and(|c| c.destinations.len() != count)
+        {
             return Err(io::Error::other("Incomplete Rust Move candidate set"));
         }
         Ok(reply)
@@ -372,13 +375,23 @@ mod tests {
             .collect::<Vec<_>>();
         let mut worker = Worker::default();
         let request = || Request::Candidates(snapshot(src), sites.clone());
-        assert!(worker.send::<Candidates>(request(), &|| false).is_err());
-        let reply = worker.send::<Candidates>(request(), &|| true)?;
-        assert!(matches!(reply.destinations.as_slice(), [None, Some(_)]));
+        assert!(
+            worker
+                .send::<Option<Candidates>>(request(), &|| false)
+                .is_err()
+        );
+        let reply = worker.send::<Option<Candidates>>(request(), &|| true)?;
+        assert!(matches!(
+            reply.expect("inherent owner").destinations.as_slice(),
+            [None, Some(_)]
+        ));
         let changed = src.replace("impl S {}", "impl T {}");
-        let reply =
-            worker.send::<Candidates>(Request::Candidates(snapshot(&changed), sites), &|| true)?;
-        assert!(matches!(reply.destinations.as_slice(), [None, None]));
+        let reply = worker
+            .send::<Option<Candidates>>(Request::Candidates(snapshot(&changed), sites), &|| true)?;
+        assert!(matches!(
+            reply.expect("inherent owner").destinations.as_slice(),
+            [None, None]
+        ));
         Ok(())
     }
 

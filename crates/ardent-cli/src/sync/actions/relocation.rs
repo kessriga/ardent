@@ -401,7 +401,8 @@ impl Relocation {
             if !(old.name() == new.name()
                 || self.semantic.as_ref().is_some_and(|s| {
                     repaired_label(edit, path, old, new)
-                        || s.inherent && subtree.repaired_descendant(edit, path, old, new)
+                        || s.command.move_engine.is_some()
+                            && subtree.repaired_descendant(edit, path, old, new)
                 }))
                 || old.kind != new.kind
                 || old.type_tag != new.type_tag

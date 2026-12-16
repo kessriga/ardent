@@ -16,6 +16,7 @@ use ardent_core::yaml;
 fn semantic_rename_older_components_cannot_substitute_parameters() -> Result<(), Box<dyn Error>> {
     use ardent_format::move_parameters::Extent;
     let plugin = common::plugin("markdown")?;
+    assert!(!plugin.supports_move_parameters()?);
     let range = Extent { start: 0, end: 1 };
     assert!(
         plugin
@@ -32,6 +33,7 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
     use ardent_format::bundled_rust_server;
 
     let mut rust = common::plugin("rust")?;
+    assert!(rust.supports_move_parameters()?);
     let server = rust
         .language_server
         .as_ref()

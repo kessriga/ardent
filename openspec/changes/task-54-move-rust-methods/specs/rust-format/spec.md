@@ -68,6 +68,12 @@ with ambiguous correspondence, name capture or a change to the meaning of `Self`
   parameters the same name
 - **THEN** Ardent rejects the move without renaming the function’s own parameter or writing either block
 
+#### Scenario: A const parameter would capture a pattern
+
+- **GIVEN** a method in `impl<const N: usize> E<N>` contains `let M = 1`
+- **WHEN** the destination declares `impl<const M: usize> E<M>`
+- **THEN** the outline and agent omit that destination and a direct request leaves both blocks unchanged
+
 ### Requirement: Review one inherent function move
 
 Rust Move SHALL preserve the receiver, signature, bounds, body, attributes and documentation except for verified
