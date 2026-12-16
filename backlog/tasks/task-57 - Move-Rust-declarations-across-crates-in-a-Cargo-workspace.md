@@ -4,9 +4,11 @@ title: Move Rust declarations across crates in a Cargo workspace
 status: To Do
 assignee: []
 created_date: '2026-12-15 09:33'
+updated_date: '2026-12-15 22:36'
 labels: []
 dependencies:
   - TASK-38
+  - TASK-59
 references:
   - TASK-41
 type: feature
