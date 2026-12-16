@@ -1,0 +1,17 @@
+[package]
+name = "move-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+hir = { package = "ra_ap_hir", version = "=0.0.349" }
+ide-db = { package = "ra_ap_ide_db", version = "=0.0.349" }
+syntax = { package = "ra_ap_syntax", version = "=0.0.349" }
+test-fixture = { package = "ra_ap_test_fixture", version = "=0.0.349" }
+
+[profile.release]
+opt-level = 2
+codegen-units = 64
