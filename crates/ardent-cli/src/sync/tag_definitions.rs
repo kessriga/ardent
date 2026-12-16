@@ -353,7 +353,9 @@ pub(super) fn resolve(
     views.apply(&mut schemas)?;
     schemas.extend(views.tags);
     LanguageServer::include_shared_tags(&mut schemas)?;
-    definitions.resolve_formats(schemas, deferred.into_iter().map(str::to_owned).collect())
+    definitions
+        .resolve_formats(schemas, deferred.into_iter().map(str::to_owned).collect())
+        .map_err(Into::into)
 }
 
 fn register_format_tag(
@@ -487,6 +489,7 @@ mod tests {
                 .map_err(|error| error.to_string())?
                 .tag_definitions
                 .resolve_formats(schemas.clone(), BTreeSet::new())
+                .map_err(Into::into)
         };
         validate(&schemas, "another")?;
         for child in ["first", "second"] {

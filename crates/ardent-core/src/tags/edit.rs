@@ -1,7 +1,8 @@
 //! Project-owned tag and property settings.
 
 use super::{
-    DefaultError, MemberDefinition, TagDefinitions, builtins, extensions::PropertyOverride,
+    DeclarationError, DefaultError, MemberDefinition, TagDefinitions, builtins,
+    extensions::PropertyOverride,
 };
 use crate::properties::DeclarationField;
 use crate::theme::Rgb;
@@ -182,7 +183,7 @@ impl TagDefinitions {
         key: &str,
         field: DeclarationField,
         value: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), DeclarationError> {
         use DeclarationField::*;
         if self
             .declaration_edit(key, field)
@@ -191,7 +192,8 @@ impl TagDefinitions {
             return Err(format!(
                 "{key}.{} has no project declaration in {section}",
                 field.name()
-            ));
+            )
+            .into());
         }
         match field {
             PropertyShowWhenEmpty if section == "property-overrides" => {
@@ -220,13 +222,12 @@ impl TagDefinitions {
                     .project_property_source(key)
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
-                updated.set_declaration_field(field, value)?;
+                updated.set_declaration_field(key, field, value)?;
                 if matches!(
                     field,
                     PropertyDefault | PropertyRequired | ValueTypeSetting { .. }
                 ) {
-                    let (_, name) = key.rsplit_once('.').ok_or("missing property owner")?;
-                    self.validate_member(name, &updated)?;
+                    self.validate_member_settings(key, &updated)?;
                 }
                 *self
                     .project_member_mut(key)

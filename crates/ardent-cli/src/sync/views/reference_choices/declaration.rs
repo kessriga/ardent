@@ -62,8 +62,8 @@ pub(in crate::sync) fn validate(
         .project_property_source(key)
         .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;
     let property = member.property_definition();
+    super::validate_default(root, report, key, &property)?;
     if field == PropertyDefault {
-        super::validate_default(root, report, &property)?;
         return Ok(None);
     }
     if field == PropertyRequired && !property.required

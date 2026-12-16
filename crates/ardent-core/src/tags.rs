@@ -44,7 +44,7 @@ use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
 pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
-pub use defaults::DefaultError;
+pub use defaults::{DeclarationError, DefaultError};
 pub use definition::{MemberDefinition, Members, PropertyChoices, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
@@ -651,6 +651,7 @@ pub struct TagAssignment {
 
 #[derive(Debug)]
 pub enum AssignmentError {
+    Declaration(DeclarationError),
     Invalid(String),
     UnavailableTag(String),
 }
@@ -658,6 +659,7 @@ pub enum AssignmentError {
 impl std::fmt::Display for AssignmentError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Declaration(error) => error.fmt(f),
             Self::Invalid(reason) => f.write_str(reason),
             Self::UnavailableTag(id) => {
                 write!(f, "format tag {id:?} is unavailable")
@@ -766,7 +768,7 @@ impl TagDefinitions {
         &mut self,
         mut formats: BTreeMap<String, FormatTag>,
         mut deferred_tags: BTreeSet<String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), DeclarationError> {
         Self::include_list_tags(&mut formats)?;
         deferred_tags.retain(|id| !formats.contains_key(id));
         if let Some(missing) = self
@@ -774,16 +776,19 @@ impl TagDefinitions {
             .into_iter()
             .find(|id| !formats.contains_key(*id) && !deferred_tags.contains(*id))
         {
-            return Err(format!("unknown format tag reference {missing:?}"));
+            return Err(self.tag_reference_error(
+                missing,
+                format!("unknown format tag reference {missing:?}"),
+            ));
         }
         for (id, tag) in &formats {
             if self.custom.contains_key(id) {
-                return Err(format!(
-                    "tag {id:?} is declared by both the project and a plugin"
-                ));
+                return Err(
+                    format!("tag {id:?} is declared by both the project and a plugin").into(),
+                );
             }
             if id.starts_with("system.") {
-                return Err(format!("{id}: system is reserved for built-in tags"));
+                return Err(format!("{id}: system is reserved for built-in tags").into());
             }
             if let Some(extension) = self.extensions.get(id) {
                 if let Some(name) = extension.property_overrides.keys().find(|name| {
@@ -797,23 +802,24 @@ impl TagDefinitions {
                     }) {
                         return Err(format!(
                             "{id}: {name:?} is declared by {owner}. A property override on {owner} applies to all tags that inherit {owner}.{name}."
-                        ));
+                        ).into());
                     }
                     return Err(format!(
                         "{id}: property override {name:?} must name a property declared by the format tag"
-                    ));
+                    ).into());
                 }
                 extension.validate(id, &tag.children, &tag.properties, tag.is_final)?;
             }
         }
         let previous_formats = std::mem::replace(&mut self.formats, formats);
         let previous_deferred = std::mem::replace(&mut self.deferred_tags, deferred_tags);
-        let validate = || {
+        let validate = || -> Result<(), DeclarationError> {
             self.validate_creation_declarations()?;
             self.validate_hierarchy(PrototypeEdges::All)?;
             self.validate_expressions()?;
             self.validate_tag_fields()?;
-            self.validate_child_defaults()
+            self.validate_child_defaults()?;
+            Ok(())
         };
         if let Err(error) = validate() {
             self.formats = previous_formats;
@@ -1058,7 +1064,7 @@ impl TagDefinitions {
     pub(crate) fn validate(
         &mut self,
         namespaces: impl Iterator<Item = String>,
-    ) -> Result<(), String> {
+    ) -> Result<(), DeclarationError> {
         self.package_namespaces = namespaces.collect();
         // Package manifests supply shared list declarations after reading the project configuration.
         if self
@@ -1088,27 +1094,27 @@ impl TagDefinitions {
             .configured_tag_values()
             .find(|tag| !self.contains_tag(tag) && !is_format_reference(tag, &formats))
         {
-            return Err(format!("unknown tag reference {tag:?}"));
+            return Err(self.tag_reference_error(tag, format!("unknown tag reference {tag:?}")));
         }
         for (id, tag) in &self.custom {
             if !self.valid_project_tag_name(id) {
-                return Err(format!("invalid or reserved tag {id:?}"));
+                return Err(format!("invalid or reserved tag {id:?}").into());
             }
             if let Some(name) = tag
                 .properties
                 .keys()
                 .find(|name| !valid_property_name(name))
             {
-                return Err(format!("{id}: invalid property name {name:?}"));
+                return Err(format!("{id}: invalid property name {name:?}").into());
             }
             extensions::validate_children(id, &tag.children)?;
             for (verb, target) in &tag.actions {
                 match verb {
                     ActionVerb::Workspace if !ActionId::is_workspace_id(target) => {
-                        return Err(format!("{id}: invalid workspace action ID {target:?}"));
+                        return Err(format!("{id}: invalid workspace action ID {target:?}").into());
                     }
                     ActionVerb::CreateNode if !is_format_reference(target, &formats) => {
-                        return Err(format!("{id}: invalid create child type {target:?}"));
+                        return Err(format!("{id}: invalid create child type {target:?}").into());
                     }
                     ActionVerb::SetProperty
                         if !matches!(
@@ -1118,7 +1124,7 @@ impl TagDefinitions {
                             is_format_reference(owner, &formats) && format_segment(property)
                         }) =>
                     {
-                        return Err(format!("{id}: invalid set-property target {target:?}"));
+                        return Err(format!("{id}: invalid set-property target {target:?}").into());
                     }
                     _ => {}
                 }
@@ -1130,7 +1136,7 @@ impl TagDefinitions {
                     && builtins::description(prototype).is_none()
                     && !is_format_reference(prototype, &formats)
                 {
-                    return Err(format!("{id}: unknown tag {prototype:?}"));
+                    return Err(format!("{id}: unknown tag {prototype:?}").into());
                 }
             }
         }
@@ -1138,7 +1144,8 @@ impl TagDefinitions {
         self.validate_expressions()?;
         self.validate_tag_fields()?;
         self.validate_creation_declarations()?;
-        self.validate_child_defaults()
+        self.validate_child_defaults()?;
+        Ok(())
     }
 
     fn validate_hierarchy(&self, edges: PrototypeEdges) -> Result<(), String> {
@@ -1527,7 +1534,7 @@ impl TagDefinitions {
         let mut declarations = self.node_members(type_tag, ids)?;
         for (name, member) in local.iter() {
             self.validate_member(name, member)
-                .map_err(AssignmentError::Invalid)?;
+                .map_err(AssignmentError::Declaration)?;
             declarations.insert(format!("@self.{name}"), member);
         }
         for (key, value) in fields {

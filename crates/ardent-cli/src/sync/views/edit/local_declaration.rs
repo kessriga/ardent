@@ -40,25 +40,31 @@ pub(super) fn replace(
     }
     let mut updated = current.clone();
     if let Some(key) = target.kind.unset_declaration() {
-        if !draft.is_empty() {
+        if !draft.is_empty() || field.unset_key() != Some(key) {
             return Err(stale());
         }
-        match (*field, key) {
-            (DeclarationField::PropertyDefault, "system.property.default") => {
-                updated.clear_default()
-            }
-            (DeclarationField::PropertyDescription, "system.root.description") => {
-                updated.own_empty_description()
-            }
+        match *field {
+            DeclarationField::PropertyDefault => updated.clear_default(),
+            DeclarationField::PropertyDescription => updated.own_empty_description(),
             _ => return Err(stale()),
         }
     } else {
         updated
-            .set_declaration_field(*field, draft)
+            .set_declaration_field(&target.row_name, *field, draft)
             .map_err(io::Error::other)?;
     }
-    if *field == DeclarationField::PropertyDefault {
-        reference_choices::validate_default(root, report, &updated.property_definition())?;
+    if matches!(
+        field,
+        DeclarationField::PropertyDefault
+            | DeclarationField::PropertyRequired
+            | DeclarationField::ValueTypeSetting { .. }
+    ) {
+        reference_choices::validate_default(
+            root,
+            report,
+            &target.row_name,
+            &updated.property_definition(),
+        )?;
     }
     entry.properties.insert(target.field.clone(), updated);
     if *field == DeclarationField::PropertyDefault {

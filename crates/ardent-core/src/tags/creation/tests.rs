@@ -402,7 +402,7 @@ tag-extensions:
             BTreeSet::new(),
         )
         .expect_err("cyclic application");
-    assert!(error.contains("cyclic tag hierarchy"));
+    assert!(error.to_string().contains("cyclic tag hierarchy"));
     assert_eq!(defs, original);
     Ok(())
 }

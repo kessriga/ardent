@@ -3,9 +3,45 @@ use crate::view::FieldValue;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
+pub enum DeclarationError {
+    #[error(transparent)]
+    Default(#[from] DefaultError),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+impl From<String> for DeclarationError {
+    fn from(reason: String) -> Self {
+        Self::Invalid(reason)
+    }
+}
+
+impl From<&str> for DeclarationError {
+    fn from(reason: &str) -> Self {
+        Self::Invalid(reason.into())
+    }
+}
+
+impl From<DeclarationError> for String {
+    fn from(error: DeclarationError) -> Self {
+        error.to_string()
+    }
+}
+
+#[derive(Debug, Error)]
 pub enum DefaultError {
+    #[error("{key}: expected a {kind} default, got {draft:?}")]
+    Draft {
+        key: String,
+        kind: String,
+        draft: String,
+    },
+    #[error("{key}: default {value:?} is outside the allowed values")]
+    Excluded { key: String, value: FieldValue },
     #[error("Unknown value type {0}")]
     UnknownType(String),
+    #[error("{key}: unknown value type {provider}")]
+    MissingProvider { key: String, provider: String },
     #[error("Unknown property {0}")]
     UnknownProperty(String),
     #[error("{0} requires a value")]
@@ -61,7 +97,12 @@ impl TagDefinitions {
         let candidate = match &definition.default {
             Some(value) => {
                 if let ValueType::Plugin(id) = kind {
-                    self.default_provider(id.as_str())?;
+                    self.default_provider(id.as_str()).map_err(|_| {
+                        DefaultError::MissingProvider {
+                            key: key.into(),
+                            provider: id.to_string(),
+                        }
+                    })?;
                 }
                 value.value()
             }
@@ -102,20 +143,32 @@ impl PropertyDefinition {
         let kind = self
             .kind()
             .ok_or_else(|| DefaultError::UnknownType(key.into()))?;
-        kind.display(&value)
-            .and_then(|text| self.parse(&text).map(|parsed| (text, parsed)))
-            .ok_or_else(|| DefaultError::Invalid {
+        let invalid = || DefaultError::Invalid {
+            key: key.into(),
+            kind: kind.to_string(),
+            value: value.clone(),
+        };
+        let text = kind.display(&value).ok_or_else(invalid)?;
+        if let Some(parsed) = self.parse(&text) {
+            return Ok((text, parsed));
+        }
+        if self.choices.allowed().is_some()
+            && kind.parse_allowed(&text, self.choices.allowed()).is_none()
+        {
+            return Err(DefaultError::Excluded {
                 key: key.into(),
-                kind: kind.to_string(),
                 value,
-            })
+            });
+        }
+        Err(invalid())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use crate::config::{Config, ConfigError};
+    use crate::tags::DeclarationValue;
 
     #[test]
     fn catalog_defaults_are_fixed_and_typed() -> Result<(), Box<dyn std::error::Error>> {
@@ -176,6 +229,23 @@ mod tests {
     }
 
     #[test]
+    fn invalid_defaults_identify_the_property_and_constraint() {
+        let config = |declaration: &str| {
+            Config::from_yaml(&format!(
+                "schema: 1\ntag-definitions:\n  review:\n    properties:\n      item: {declaration}\n"
+            ))
+        };
+        assert!(matches!(
+            config("{type: integer, allowed-values: [1, 2], default: 3}"),
+            Err(ConfigError::InvalidTags(DeclarationError::Default(DefaultError::Excluded {key, ..}))) if key == "review.item"
+        ));
+        assert!(matches!(
+            config("{type: tag, default: missing}"),
+            Err(ConfigError::InvalidTags(DeclarationError::Default(DefaultError::Validation {key, ..}))) if key == "review.item.default"
+        ));
+    }
+
+    #[test]
     fn plugin_absence_is_distinct_from_an_unavailable_type_and_a_fixed_value()
     -> Result<(), Box<dyn std::error::Error>> {
         let mut catalog = TagDefinitions::default();
@@ -187,10 +257,10 @@ mod tests {
             let kind = ValueType::from_member_type_name(name).ok_or("missing plugin type")?;
             assert!(catalog.intrinsic_default(kind).is_err());
             let mut explicit = PropertyDefinition::new(name, false);
-            explicit.default = Some(crate::tags::DeclarationValue::Text("bad".into()));
+            explicit.default = Some(DeclarationValue::Text("bad".into()));
             assert!(matches!(
                 catalog.property_default("review.due", &explicit, |_| Ok(())),
-                Err(DefaultError::UnknownType(_))
+                Err(DefaultError::MissingProvider { .. })
             ));
             let mut ty = FormatTag::value_type(None, vec![], &[]);
             ty.value_plugin = Some(name.split('.').next().ok_or("missing package")?.into());
@@ -229,6 +299,7 @@ mod tests {
         let member: MemberDefinition = serde_json::from_str(r#"{"type":"integer","default":5}"#)?;
         assert!(
             ChoiceEdit::new(
+                "review.priority",
                 &member,
                 &[],
                 &[(None, FieldValue::Integer(3))],

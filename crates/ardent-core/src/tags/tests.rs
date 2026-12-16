@@ -1379,7 +1379,7 @@ fn inherited_format_property_overrides_identify_the_declaring_tag() -> Result<()
     let error = defs
         .resolve_formats(formats, BTreeSet::new())
         .expect_err("wrong declaration owner");
-    assert!(error.contains("demo.item.flag"), "{error}");
+    assert!(error.to_string().contains("demo.item.flag"), "{error}");
     defs.resolve_formats(
         [("demo.field".into(), property_owner)].into(),
         BTreeSet::new(),

@@ -130,7 +130,12 @@ fn apply_to_entry(
                 .validate_new_member(&target.field, member)
                 .map_err(io::Error::other)?;
             let definition = member.property_definition();
-            super::super::reference_choices::validate_fixed_choices(root, report, &definition)?;
+            super::super::reference_choices::validate_fixed_choices(
+                root,
+                report,
+                &target.field,
+                &definition,
+            )?;
             entry
                 .properties
                 .insert(target.field.clone(), member.clone());

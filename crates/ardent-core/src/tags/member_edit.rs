@@ -1,5 +1,5 @@
 //! Editing authored settings on a project or node-local property declaration.
-use super::{MemberDefinition, TagDefinitions};
+use super::{DeclarationError, DeclarationValue, DefaultError, MemberDefinition, TagDefinitions};
 use crate::properties::DeclarationField;
 
 impl MemberDefinition {
@@ -76,14 +76,15 @@ impl MemberDefinition {
     /// Edit a setting in place, retaining a shorthand declaration when the draft matches its default.
     pub fn set_declaration_field(
         &mut self,
+        key: &str,
         field: DeclarationField,
         draft: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), DeclarationError> {
         use DeclarationField::*;
         match self {
             Self::Type(kind) => {
                 let mut detailed = Self::detailed((*kind).into(), None);
-                detailed.set_declaration_field(field, draft)?;
+                detailed.set_declaration_field(key, field, draft)?;
                 if self.local_declaration_value(field) != detailed.local_declaration_value(field) {
                     *self = detailed;
                 }
@@ -105,8 +106,12 @@ impl MemberDefinition {
                     let value = kind
                         .kind()
                         .parse(draft)
-                        .ok_or_else(|| format!("Expected a {} default", kind.kind()))?;
-                    *default = Some(super::DeclarationValue::try_from(value)?);
+                        .ok_or_else(|| DefaultError::Draft {
+                            key: key.into(),
+                            kind: kind.kind().to_string(),
+                            draft: draft.into(),
+                        })?;
+                    *default = Some(DeclarationValue::try_from(value)?);
                 }
                 PropertyRequired => *required = field.parse_boolean(draft)?,
                 PropertyInheritValue => *inherit_value = field.parse_boolean(draft)?,
@@ -117,7 +122,7 @@ impl MemberDefinition {
                         .transpose()?
                 }
                 PropertyDescription => *description = (!draft.is_empty()).then(|| draft.to_owned()),
-                _ => return Err(format!("{} is unavailable on this property", field.name())),
+                _ => return Err(format!("{} is unavailable on this property", field.name()).into()),
             },
         }
         Ok(())

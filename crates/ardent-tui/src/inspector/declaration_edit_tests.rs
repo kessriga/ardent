@@ -6,7 +6,9 @@ use ardent_core::config::Config;
 use ardent_core::layout::{DirectorySync, PublishedDirectory};
 use ardent_core::properties::SaveError;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property, PropertyOwner};
-use ardent_core::tags::{DeclaredType, MemberDefinition, ReferenceType, TAG_VIEW, ValueType};
+use ardent_core::tags::{
+    DeclarationValue, DeclaredType, MemberDefinition, ReferenceType, TAG_VIEW, ValueType,
+};
 use crossterm::event::KeyCode::{self, Backspace, Char, Down, Enter, Esc, Right};
 use crossterm::event::KeyEvent;
 use ratatui::{Terminal, backend::TestBackend, style::Color};
@@ -1364,7 +1366,7 @@ tag-definitions:
         assert_eq!(target.field, "audit.private");
         assert_eq!(target.row_name, "audit.private");
         assert_eq!(target.original, "true");
-        assert!(matches!(target.kind.writer(), EditKind::TagField {owner, local} if owner == "review" && local.as_deref() == Some("true")));
+        assert!(matches!(target.kind.writer(), EditKind::TagField {owner, local: Some(DeclarationValue::Flag(true)), ..} if owner == "review"));
         assert_eq!(target.kind.unset_declaration(), Some("audit.private"));
         assert_eq!(text, "");
         cleared.set(true);

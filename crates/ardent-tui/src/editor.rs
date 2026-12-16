@@ -244,6 +244,7 @@ impl Draft {
         {
             changes.items = list.items().to_vec();
             let plan = ChoiceEdit::new(
+                &self.target.field,
                 member,
                 &changes.baseline,
                 &changes.items,
@@ -741,15 +742,16 @@ impl Page {
         let declaration = match &target.kind {
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 match field {
-                    DeclarationField::PropertyDefault => Some("system.property.default".to_owned()),
-                    DeclarationField::PropertyDescription | DeclarationField::TagDescription => {
-                        Some("system.root.description".to_owned())
-                    }
                     DeclarationField::PropertyShowWhenEmpty
                     | DeclarationField::TagShowWhenEmpty
                     | DeclarationField::TagColor
                     | DeclarationField::ValueTypeSetting { .. } => None,
-                    _ => return Ok(None),
+                    _ => {
+                        let Some(key) = field.unset_key() else {
+                            return Ok(None);
+                        };
+                        Some(key.to_owned())
+                    }
                 }
             }
             _ => {

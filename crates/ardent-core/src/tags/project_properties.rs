@@ -106,6 +106,7 @@ impl TagDefinitions {
             .and_then(|ext| ext.property_overrides.get(name))
         {
             member.set_declaration_field(
+                name,
                 DeclarationField::PropertyShowWhenEmpty,
                 &setting.show_when_empty.to_string(),
             )?;

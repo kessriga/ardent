@@ -7,7 +7,7 @@ use crate::layout::{DirectorySync, PublishedDirectory, RecoveryRequired};
 
 use crate::actions::ArgumentEditor;
 use crate::commands::CommandId;
-use crate::tags::{MemberDefinition, ReferenceType, TypeSetting, ValueType};
+use crate::tags::{DeclarationValue, MemberDefinition, ReferenceType, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -55,6 +55,15 @@ impl DeclarationField {
                 ..
             }
         )
+    }
+
+    /// Settings whose empty edit has a different meaning from an explicit unset.
+    pub fn unset_key(self) -> Option<&'static str> {
+        match self {
+            Self::PropertyDefault => Some("system.property.default"),
+            Self::PropertyDescription | Self::TagDescription => Some("system.root.description"),
+            _ => None,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -164,7 +173,8 @@ pub enum EditKind {
     },
     TagField {
         owner: String,
-        local: Option<String>,
+        declaration: ValueType,
+        local: Option<DeclarationValue>,
     },
     AddProperty {
         owner: PropertyOwner,

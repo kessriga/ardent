@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use wasmtime::component::InstancePre;
 
-use super::{FUEL, HostState, Metadata, RuntimeError, instantiate, parse_instance};
-use crate::runtime::exports_interface;
+use super::{FUEL, HostState, Metadata, RuntimeError};
+use crate::runtime;
 
 mod bindings {
     wasmtime::component::bindgen!({path: "../../wit/value", world: "default-provider"});
@@ -13,7 +13,7 @@ pub(super) fn load(
     compiled: &InstancePre<HostState>,
     metadata: &Metadata,
 ) -> Result<BTreeMap<String, String>, RuntimeError> {
-    if !exports_interface(compiled, "ardent:value/defaults@0.1.0") {
+    if !runtime::exports_interface(compiled, "ardent:value/defaults@0.1.0") {
         return Ok(BTreeMap::new());
     }
     let mut store = super::limited_store(compiled.engine())?;
@@ -44,8 +44,8 @@ fn validate(
             ))
         })?;
         if let Some(text) = value {
-            let (mut store, bindings) = instantiate(compiled, FUEL)?;
-            parse_instance(&bindings, &mut store, ty, &text).map_err(|e| {
+            let (mut store, bindings) = super::instantiate(compiled, FUEL)?;
+            super::parse_instance(&bindings, &mut store, ty, &text).map_err(|e| {
                 RuntimeError::Value(format!("{}.{name}: invalid default: {e}", metadata.name))
             })?;
             values.insert(name, text);
@@ -69,7 +69,7 @@ mod tests {
     fn defaults_cover_every_type_once_and_pass_the_provider_parser() -> Result<(), RuntimeError> {
         let bytes = include_bytes!("../../../../../plugins/datetime/value.wasm");
         let plugin = ValuePlugin::compile(bytes, None, "datetime", "0.1.0")?;
-        assert!(exports_interface(
+        assert!(runtime::exports_interface(
             &plugin.compiled,
             "ardent:value/defaults@0.1.0"
         ));

@@ -53,6 +53,20 @@ impl From<DeclarationValue> for FieldValue {
 }
 
 impl DeclarationValue {
+    pub(crate) fn items(&self) -> &[Self] {
+        match self {
+            Self::List(items) => items,
+            scalar => std::slice::from_ref(scalar),
+        }
+    }
+
+    pub(crate) fn items_mut(&mut self) -> &mut [Self] {
+        match self {
+            Self::List(items) => items,
+            scalar => std::slice::from_mut(scalar),
+        }
+    }
+
     pub(super) fn value(&self) -> FieldValue {
         match self {
             Self::Text(v) => FieldValue::Text(v.clone()),

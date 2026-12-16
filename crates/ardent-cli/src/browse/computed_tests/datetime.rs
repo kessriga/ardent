@@ -284,6 +284,7 @@ fn synced(root: &Path, path: &str) -> TestResult<Document> {
 fn standalone_property_recomputes_its_base_after_a_saved_type_edit() -> TestResult {
     use crate::sync::{Project, views};
     use ardent_core::project_tags::TagHost;
+    use ardent_core::tags::{DeclarationValue, ValueType};
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -323,7 +324,8 @@ tag-extensions:
         let target = EditTarget {
             kind: EditKind::TagField {
                 owner: "due".into(),
-                local: Some(from.into()),
+                declaration: ValueType::TypeReference,
+                local: Some(DeclarationValue::Text(from.into())),
             },
             file: "Tags".into(),
             node: "Tags#project/due".into(),

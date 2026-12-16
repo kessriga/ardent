@@ -507,11 +507,15 @@ impl Row<'_> {
                 }
                 (_, Contents::TagField(owner, _)) => {
                     let key = self.declaration.as_ref()?;
-                    doc.tag_definitions.tag_field_kind(owner, key)?;
+                    let declaration = doc.tag_definitions.tag_field_kind(owner, key)?;
                     (
                         EditKind::TagField {
                             owner: owner.clone(),
-                            local: doc.tag_definitions.local_tag_field(owner, key),
+                            declaration,
+                            local: doc
+                                .tag_definitions
+                                .local_tag_field_value(owner, key)
+                                .cloned(),
                         },
                         doc.tag_definitions.tag_field_section(owner)?,
                         key.as_str(),

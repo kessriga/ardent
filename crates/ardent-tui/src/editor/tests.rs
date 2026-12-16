@@ -59,12 +59,17 @@ tag-definitions:
     let (draft, operation) = clear(&page)?.expect("native removal");
     assert_eq!(operation.kind.unset_declaration(), Some("review.active"));
     assert!(draft.text.is_empty());
-    target.kind = EditKind::TagField {
-        owner: "review".into(),
-        local: None,
-    };
     for (name, available) in [("priority", false), ("labels", true), ("active", true)] {
         target.field = format!("review.{name}");
+        target.kind = EditKind::TagField {
+            owner: "review".into(),
+            declaration: page
+                .document
+                .definition(&target.field)
+                .and_then(|d| d.kind())
+                .expect("declared property"),
+            local: None,
+        };
         let result = page.unset_target(&target, PropertyEditor::Vim)?;
         assert_eq!(result.is_some(), available);
         if let Some((draft, operation)) = result {

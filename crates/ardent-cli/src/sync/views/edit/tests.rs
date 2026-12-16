@@ -1,3 +1,4 @@
+use ardent_core::config::Config;
 use ardent_core::properties::DeclarationField;
 use std::error::Error;
 use std::fs;
@@ -613,8 +614,142 @@ tag-definitions:
             .tag_definitions
             .property_definition(key)
             .ok_or("missing peer")?;
-        assert!(reference_choices::validate_default(&dir, &reopened, &peer).is_err());
+        assert!(reference_choices::validate_default(&dir, &reopened, key, &peer).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_type_and_rejects_empty_dates() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let session = sync::Project::new(root);
+    let path = root.join(layout::ARDENT_DIR).join("config.yaml");
+    let source = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: integer
+      due: {type: datetime.DateTime, required: true}
+    fields: {review.priority: 3, review.due: '2028-02-29'}
+";
+    fs::write(&path, source)?;
+    let defs = Config::browse_settings(source)?.tag_definitions;
+    let target = |key: &str| EditTarget {
+        kind: EditKind::TagField {
+            owner: "review".into(),
+            declaration: defs.tag_field_kind("review", key).expect("editable field"),
+            local: defs.local_tag_field_value("review", key).cloned(),
+        },
+        file: "Tags".into(),
+        node: "Tags#project/review".into(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: key.into(),
+        row_name: key.into(),
+        original: defs.tag_property_value("review", key).expect("saved value"),
+    };
+    let date = target("review.due");
+    let error = save_edit(&session, &date, "", &|| true).expect_err("empty date");
+    assert!(error.to_string().contains("YYYY-MM-DD"), "{error}");
+    assert_eq!(fs::read_to_string(&path)?, source);
+    let mut stale = target("review.priority");
+    let replacement = source
+        .replace("priority: integer", "priority: string")
+        .replace("priority: 3", "priority: '3'");
+    fs::write(&path, &replacement)?;
+    assert!(save_edit(&session, &stale, "4", &|| true).is_err());
+    stale.kind = EditKind::UnsetValue {
+        declaration: stale.field.clone(),
+        writer: Box::new(stale.kind),
+    };
+    assert!(save_edit(&session, &stale, "", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&path)?, replacement);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_requiring_a_property_with_a_default()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    let config = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: {type: datetime.DateTime, default: '2028-02-29'}
+      peer: {type: reference, default: '@[gone.md]'}
+";
+    fs::write(&path, config)?;
+    let defs = Config::browse_settings(config)?.tag_definitions;
+    let field = DeclarationField::PropertyRequired;
+    let session = sync::Project::new(root);
+    fs::remove_file(dir.join("plugins/datetime/value.wasm"))?;
+    for key in ["review.due", "review.peer"] {
+        let edit = defs
+            .declaration_edit(key, field)
+            .ok_or("missing required row")?;
+        let target = EditTarget {
+            kind: EditKind::Declaration {
+                field,
+                local: edit.local,
+                member: edit.member,
+            },
+            file: String::new(),
+            node: String::new(),
+            plugin: String::new(),
+            entry: edit.section.into(),
+            field: key.into(),
+            row_name: field.name().into(),
+            original: edit.value,
+        };
+        let error =
+            save_edit(&session, &target, "true", &|| true).expect_err("invalid retained default");
+        assert!(error.to_string().contains(key), "{error}");
+        assert_eq!(fs::read_to_string(&path)?, config);
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_requiring_a_local_reference()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let session = sync::Project::new(root);
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let owner = &mut view.entries[0];
+    owner.fields.clear();
+    let member: MemberDefinition =
+        serde_json::from_str(r#"{"type":"reference","default":"@[missing.md]"}"#)?;
+    owner.properties.insert("peer".into(), member.clone());
+    let id = owner.id.as_ref().ok_or("missing test entry ID")?;
+    let target = EditTarget {
+        kind: EditKind::LocalDeclaration {
+            field: DeclarationField::PropertyRequired,
+            member,
+        },
+        file: "notes.md".into(),
+        node: owner.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: id.clone(),
+        row_name: format!("@self:{id}.peer"),
+        field: "peer".into(),
+        original: "false".into(),
+    };
+    let text = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, text.as_bytes())?;
+    let error =
+        save_edit(&session, &target, "true", &|| true).expect_err("missing reference target");
+    assert!(error.to_string().contains("peer"), "{error}");
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, text);
     Ok(())
 }
 
@@ -635,6 +770,7 @@ tag-definitions:
     properties:
       due: datetime.DateTime
       priority: {type: {integer: {min: 1}}, default: 5}
+      rank: {type: integer, allowed-values: [1, 2]}
       next: {type: reference, target-tag: markdown.checkbox}
 ",
     )?;
@@ -642,7 +778,7 @@ tag-definitions:
     let target = |name: &str| -> Result<EditTarget, Box<dyn Error>> {
         let field = DeclarationField::PropertyDefault;
         let key = format!("review.{name}");
-        let edit = ardent_core::config::Config::browse_settings(&fs::read_to_string(&config)?)?
+        let edit = Config::browse_settings(&fs::read_to_string(&config)?)?
             .tag_definitions
             .declaration_edit(&key, field)
             .ok_or("missing default row")?;
@@ -665,13 +801,16 @@ tag-definitions:
     save_edit(&session, &date, "2028-02-29", &|| true)?;
     let saved = fs::read_to_string(&config)?;
     assert!(saved.contains("2028-02-29"));
+    assert!(save_edit(&session, &date, "2028-03-01", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&config)?, saved);
     for (edit, value) in [
-        (date, "2028-03-01"),
         (target("due")?, "2027-02-29"),
         (target("priority")?, "0"),
+        (target("rank")?, "3"),
         (target("next")?, "@[notes.md]"),
     ] {
-        assert!(save_edit(&session, &edit, value, &|| true).is_err());
+        let error = save_edit(&session, &edit, value, &|| true).expect_err("invalid default");
+        assert!(error.to_string().contains(&edit.field), "{error}");
         assert_eq!(fs::read_to_string(&config)?, saved);
     }
     let mut stale = target("priority")?;
@@ -1078,9 +1217,7 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
         ..target
     };
     save_edit(&sync::Project::new(root), &tag_target, "", &|| true)?;
-    let config = ardent_core::config::Config::browse_settings(&fs::read_to_string(
-        dir.join("config.yaml"),
-    )?)?;
+    let config = Config::browse_settings(&fs::read_to_string(dir.join("config.yaml"))?)?;
     assert_eq!(config.refs, entry.refs);
     let both = MemberDefinition::draft(
         ValueType::ReferenceList,
@@ -1099,9 +1236,7 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
     };
     *member = both.clone();
     save_edit(&session, &list, "", &|| true)?;
-    let config = ardent_core::config::Config::browse_settings(&fs::read_to_string(
-        dir.join("config.yaml"),
-    )?)?;
+    let config = Config::browse_settings(&fs::read_to_string(dir.join("config.yaml"))?)?;
     assert_eq!(
         config
             .tag_definitions

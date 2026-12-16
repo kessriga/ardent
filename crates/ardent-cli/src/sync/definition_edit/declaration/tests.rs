@@ -136,7 +136,10 @@ fn list_created_on_a_format_tag_preserves_values_across_edits() -> io::Result<()
     field.original = before.into();
     field.kind = EditKind::TagField {
         owner: owner.into(),
-        local: Some(before.into()),
+        declaration: ValueType::StringList,
+        local: Some(DeclarationValue::List(
+            ["b", "a"].map(|v| DeclarationValue::Text(v.into())).into(),
+        )),
     };
     let edited = definition_edit::edit(&saved, &field, r#"["a"]"#, &formats)?;
     assert!(definition_edit::edit(&edited, &field, "[]", &formats).is_err());
@@ -232,6 +235,7 @@ fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
     let mut field = target("tag-definitions", "base.priority");
     field.kind = EditKind::TagField {
         owner: "review".into(),
+        declaration: ValueType::Integer,
         local: None,
     };
     field.row_name.clone_from(&field.field);
@@ -247,7 +251,10 @@ fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
     );
     field.kind = EditKind::TagField {
         owner: "review".into(),
-        local: Some("3".into()),
+        declaration: ValueType::Integer,
+        local: defs
+            .local_tag_field_value("review", "base.priority")
+            .cloned(),
     };
     field.original = "3".into();
     field.kind = EditKind::UnsetValue {

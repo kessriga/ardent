@@ -425,7 +425,7 @@ fn run_with_lock(
             views: tag_definitions::ViewDeclarations::from_plugins(&views, &report.values)
                 .map_err(|reason| SyncError::Config {
                     path: ardent_dir.join(config::FILE_NAME),
-                    source: ConfigError::InvalidTags(reason),
+                    source: ConfigError::InvalidTags(reason.into()),
                 })?,
         },
         &ardent_dir,
@@ -435,7 +435,7 @@ fn run_with_lock(
     )
     .map_err(|reason| SyncError::Config {
         path: ardent_dir.join(config::FILE_NAME),
-        source: ConfigError::InvalidTags(reason),
+        source: ConfigError::InvalidTags(reason.into()),
     })?;
     let types: BTreeSet<_> = report.values.types().map(|(name, _)| name).collect();
     for (key, kind) in report.tag_definitions.plugin_properties() {

@@ -7,9 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::ActionParameter;
 
-use super::{DeclarationValue, DeclaredType, PropertyType, TagDefinitions, ValueType};
+use super::{
+    DeclarationError, DeclarationValue, DeclaredType, DefaultError, PropertyType, TagDefinitions,
+    ValueType,
+};
 use crate::properties::DeclarationField;
-use crate::view::FieldValue;
+use crate::view::{FieldValue, Reference};
 
 impl std::fmt::Display for ValueType {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -223,12 +226,9 @@ impl MemberDefinition {
         self.explicit_default()
             .filter(|_| self.settings().0.choice_kind() == ValueType::Reference)
             .into_iter()
-            .flat_map(|value| match value {
-                DeclarationValue::List(items) => items.as_slice(),
-                scalar => std::slice::from_ref(scalar),
-            })
+            .flat_map(DeclarationValue::items)
             .filter_map(|item| match item {
-                DeclarationValue::Text(marker) => crate::view::Reference::path_in_text(marker),
+                DeclarationValue::Text(marker) => Reference::path_in_text(marker),
                 _ => None,
             })
     }
@@ -353,7 +353,7 @@ impl MemberDefinition {
 }
 
 impl TagDefinitions {
-    fn project_members(&self) -> impl Iterator<Item = (&str, &Members)> {
+    pub(super) fn project_members(&self) -> impl Iterator<Item = (&str, &Members)> {
         self.custom
             .iter()
             .map(|(owner, tag)| (owner.as_str(), &tag.properties))
@@ -458,6 +458,33 @@ impl TagDefinitions {
         })
     }
 
+    fn tag_defaults(&self) -> impl Iterator<Item = (&str, &str, &DeclarationValue)> {
+        self.project_members().flat_map(|(owner, members)| {
+            members
+                .iter()
+                .filter(|(_, member)| member.settings().0.choice_kind() == ValueType::Tag)
+                .filter_map(move |(name, member)| {
+                    Some((owner, name.as_str(), member.explicit_default()?))
+                })
+        })
+    }
+
+    pub(super) fn tag_reference_error(&self, tag: &str, reason: String) -> DeclarationError {
+        let Some((owner, name, _)) = self.tag_defaults().find(|(_, _, value)| {
+            value
+                .items()
+                .iter()
+                .any(|item| matches!(item, DeclarationValue::Text(id) if id == tag))
+        }) else {
+            return reason.into();
+        };
+        DefaultError::Validation {
+            key: format!("{owner}.{name}.default"),
+            reason,
+        }
+        .into()
+    }
+
     pub(super) fn configured_tag_values(&self) -> impl Iterator<Item = &str> {
         let choices = self.project_members().flat_map(|(_, members)| {
             members.iter().flat_map(|(_, member)| match member {
@@ -486,19 +513,11 @@ impl TagDefinitions {
                 }
                 (kind.choice_kind() == ValueType::Tag).then_some(value)
             });
-        let defaults = self.project_members().flat_map(|(_, members)| {
-            members
-                .values()
-                .filter(|member| member.settings().0.choice_kind() == ValueType::Tag)
-                .filter_map(MemberDefinition::explicit_default)
-        });
+        let defaults = self.tag_defaults().map(|(_, _, value)| value);
         let literals = choices
             .chain(defaults)
             .chain(fields)
-            .flat_map(|value| match value {
-                super::DeclarationValue::List(items) => items.as_slice(),
-                scalar => std::slice::from_ref(scalar),
-            })
+            .flat_map(DeclarationValue::items)
             .filter_map(|value| match value {
                 super::DeclarationValue::Text(tag) => Some(tag.as_str()),
                 _ => None,
@@ -538,6 +557,7 @@ impl TagDefinitions {
         };
         member
             .set_declaration_field(
+                key,
                 DeclarationField::PropertyInline,
                 if inline { "true" } else { "false" },
             )

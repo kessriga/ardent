@@ -138,17 +138,9 @@ impl Edit<'_> {
                 owner: PropertyOwner::Node { .. },
                 ..
             } => views::commit(dir, report, format, views, target, value, active),
-            EditKind::ChildDefault { .. } | EditKind::TagField { .. } => {
-                let definition = report.tag_definitions.property_definition(&target.field);
-                let check = match definition.filter(|_| !value.is_empty()) {
-                    Some(definition) => {
-                        views::reference_choices::validate(dir, report, &definition, value)
-                    }
-                    None => Ok(()),
-                };
-                check.and_then(|()| definition_edit::commit(dir, target, value, active, report))
-            }
-            EditKind::Declaration { .. }
+            EditKind::ChildDefault { .. }
+            | EditKind::TagField { .. }
+            | EditKind::Declaration { .. }
             | EditKind::AppendDeclaredTag { .. }
             | EditKind::AddProperty {
                 owner: PropertyOwner::Tag(_),

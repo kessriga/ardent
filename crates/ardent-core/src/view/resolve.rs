@@ -351,10 +351,7 @@ impl ViewEntry {
             } = member
                 && kind.kind().choice_kind() == ValueType::Reference
             {
-                let defaults = default.iter().flat_map(|value| match value {
-                    DeclarationValue::List(items) => items.as_slice(),
-                    scalar => std::slice::from_ref(scalar),
-                });
+                let defaults = default.iter().flat_map(DeclarationValue::items);
                 for choice in allowed_values.iter().flatten().chain(defaults) {
                     if let DeclarationValue::Text(text) = choice {
                         visit_text(text);
@@ -451,10 +448,7 @@ impl ViewEntry {
             } = member
                 && kind.kind().choice_kind() == ValueType::Reference
             {
-                let defaults = default.iter_mut().flat_map(|value| match value {
-                    DeclarationValue::List(items) => items.as_mut_slice(),
-                    scalar => std::slice::from_mut(scalar),
-                });
+                let defaults = default.iter_mut().flat_map(DeclarationValue::items_mut);
                 for choice in allowed_values.iter_mut().flatten().chain(defaults) {
                     if let DeclarationValue::Text(text) = choice {
                         visit(text);

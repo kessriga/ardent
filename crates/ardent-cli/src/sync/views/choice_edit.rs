@@ -196,6 +196,7 @@ pub(in crate::sync) fn commit(
         return Err(stale());
     }
     let edit = ChoiceEdit::new(
+        &target.field,
         member,
         &changes.baseline,
         &changes.items,
@@ -246,7 +247,7 @@ pub(in crate::sync) fn commit(
     if initial != changes.baseline {
         return Err(stale());
     }
-    reference_choices::validate_fixed_choices(root, report, &updated.property_definition())?;
+    reference_choices::validate_fixed_choices(root, report, &key, &updated.property_definition())?;
     let remap = |value: &FieldValue| {
         let remap_item = |item: &FieldValue| {
             edit.remap(item)

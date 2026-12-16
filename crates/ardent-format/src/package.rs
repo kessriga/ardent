@@ -959,7 +959,7 @@ impl FormatPlugin {
             LanguageServer::include_shared_tags(&mut tags).map_err(RuntimeError::Failure)?;
             TagDefinitions::default()
                 .resolve_formats(tags.clone(), Default::default())
-                .map_err(RuntimeError::Failure)?;
+                .map_err(|error| RuntimeError::Failure(error.to_string()))?;
         }
         Ok(tags)
     }

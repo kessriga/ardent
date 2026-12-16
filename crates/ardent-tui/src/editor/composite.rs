@@ -253,7 +253,7 @@ mod tests {
             .selected_property_draft(cursor, super::PropertyEditor::Standard)
             .expect("field")?;
         assert!(
-            matches!(&draft.target.kind, EditKind::TagField { owner, local: None } if owner == "review")
+            matches!(&draft.target.kind, EditKind::TagField { owner, local: None, .. } if owner == "review")
         );
         assert!(draft.text.is_empty());
         draft.text = "27".into();
