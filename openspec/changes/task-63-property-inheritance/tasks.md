@@ -48,7 +48,7 @@
 
 - [x] 5.1 Exercise migration, ancestor edits, local changes, sync, a cache rebuild and reopen in one project. Verify the
       saved declarations and view entries contain no copied inherited items or calculated results.
-- [ ] 5.2 During implementation and review run `just check-fast` after code or input changes, including the last fix.
+- [x] 5.2 During implementation and review run `just check-fast` after code or input changes, including the last fix.
       Format changed Markdown with `just fmt-md`, read TASK-63 back through Backlog and pass
       `openspec validate --all --strict`. Review the complete diff.
 
