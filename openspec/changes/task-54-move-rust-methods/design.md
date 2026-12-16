@@ -69,7 +69,8 @@ Keep language server queries inside the selected subtree. When checking projecte
 definition to its counterpart only for a proven use inside the moved function. The original declaration still exists for
 other functions. Apply the same rule to references to the enclosing `Self` when the server identifies the block. Track
 both ends of a replaced token so a longer name such as `Item` resolves at its full projected range. Check changed
-descendant labels against the verified substitutions during outline correspondence.
+descendant labels by applying the verified substitutions to the original node bytes. Recovery recomputes these
+substitutions from the reviewed inputs.
 
 ### Verify calls through the type
 

@@ -91,7 +91,7 @@ impl WorkspaceProvider for RenameProvider {
         _snapshot: &WorkspaceSnapshot,
         node: &Node,
         arguments: &[FieldValue],
-        scope: &[SourceReplacement],
+        scope: &WorkspaceScope,
         _active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit> {
         self.calls.fetch_add(1, Ordering::Relaxed);
@@ -100,7 +100,7 @@ impl WorkspaceProvider for RenameProvider {
         };
         let parent =
             outline::parent_path(&node.path).ok_or_else(|| io::Error::other("missing impl"))?;
-        let mut replacements = scope.to_vec();
+        let mut replacements = scope.replacements.clone();
         replacements.extend(self.extra.clone());
         Ok(ProviderEdit {
             moves: vec![],
@@ -181,6 +181,7 @@ impl WorkspaceResolver for RenameResolver {
             }
         }
         Ok(WorkspaceScope {
+            substitutions: vec![],
             semantic_digest: None,
             notes: vec![],
             replacements,
@@ -309,7 +310,7 @@ fn a_rename_must_match_every_independently_resolved_write() -> io::Result<()> {
     let scope = action
         .resolver
         .resolve_write_scope(&snapshot, &node, &arguments, &|| true)?;
-    let proposed = || provider.prepare(&snapshot, &node, &arguments, &scope.replacements, &|| true);
+    let proposed = || provider.prepare(&snapshot, &node, &arguments, &scope, &|| true);
 
     let mut omitted = proposed()?;
     omitted.replacements.retain(|r| r.file != "caller.txt");
@@ -407,6 +408,7 @@ fn rejects_an_entire_edit_for_ineligible_paths_and_invalid_ranges() -> io::Resul
             replacements: vec![replace("caller.txt", 0..6, "Engine"), extra],
         };
         let scope = WorkspaceScope {
+            substitutions: vec![],
             semantic_digest: None,
             notes: vec![],
             replacements: edit.replacements.clone(),

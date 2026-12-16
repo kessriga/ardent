@@ -218,7 +218,7 @@ fn make<T:Clone + Bound>(v:T)->Engine<T>{ Engine::new(v) }
             .is_err()
     );
     let selected = project.select(target, Some(&revision), Some(&|| true))?;
-    let review = selected.prepare_workspace(
+    let mut review = selected.prepare_workspace(
         &project,
         target,
         "rust.move",
@@ -226,6 +226,13 @@ fn make<T:Clone + Bound>(v:T)->Engine<T>{ Engine::new(v) }
         &Default::default(),
         &|| true,
     )?;
+    let substitutions = std::mem::take(&mut review.request.edit.substitutions);
+    let rejected =
+        selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true);
+    assert!(rejected.is_err_and(|e| e.to_string().contains("without changing the outline")));
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    review.request.edit.substitutions = substitutions;
+    let selected = project.select(target, Some(&revision), Some(&|| true))?;
     selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;
     let text = fs::read_to_string(dir.path().join("a.rs"))?;
     assert!(

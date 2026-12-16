@@ -223,6 +223,7 @@ impl Relocation {
             .to_owned();
         let new = format!("{}{old}{}", boundary.prefix, boundary.suffix);
         Ok(WorkspaceScope {
+            substitutions: vec![],
             semantic_digest: None,
             notes: vec![],
             moves: Vec::new(),
@@ -257,7 +258,7 @@ impl Relocation {
             replacements: scope.replacements.clone(),
         };
         let checked = snapshot.validate(answer.clone(), scope, active)?;
-        let paths = self.correspondence(&checked, node, parent)?;
+        let paths = self.correspondence(&checked, node, parent, &scope.substitutions)?;
         answer.result_path = paths.get(&node.path).ok_or_else(invalid)?.clone();
         Ok(answer)
     }
@@ -267,9 +268,10 @@ impl Relocation {
         edit: &PreparedWorkspaceEdit,
         node: &Node,
         arguments: &[String],
+        substitutions: &[SourceReplacement],
     ) -> io::Result<BTreeMap<String, String>> {
         let parent = arguments.last().ok_or_else(invalid)?;
-        let paths = self.correspondence(edit, node, parent)?;
+        let paths = self.correspondence(edit, node, parent, substitutions)?;
         if paths.get(&node.path) != Some(&edit.result_path) {
             return Err(invalid());
         }
@@ -281,6 +283,7 @@ impl Relocation {
         edit: &PreparedWorkspaceEdit,
         node: &Node,
         parent: &str,
+        substitutions: &[SourceReplacement],
     ) -> io::Result<BTreeMap<String, String>> {
         let mut plugin = self.plugin.clone();
         let file = outline::source_file(&node.path);
@@ -317,6 +320,7 @@ impl Relocation {
         let subtree = MovedSubtree {
             start,
             moved,
+            substitutions,
             source: &file,
             destination: &destination,
             inserted,
@@ -399,11 +403,9 @@ impl Relocation {
                 .map(|p| mapping.get(p).map(String::as_str).ok_or_else(invalid))
                 .transpose()?;
             if !(old.name() == new.name()
-                || self.semantic.as_ref().is_some_and(|s| {
-                    repaired_label(edit, path, old, new)
-                        || s.command.move_engine.is_some()
-                            && subtree.repaired_descendant(edit, path, old, new)
-                }))
+                || self.semantic.is_some()
+                    && (repaired_label(edit, path, old, new)
+                        || subtree.repaired_descendant(edit, path, old, new)))
                 || old.kind != new.kind
                 || old.type_tag != new.type_tag
                 || outline::parent_path(&new.path) != expected
@@ -419,13 +421,14 @@ impl Relocation {
 struct MovedSubtree<'a> {
     start: usize,
     moved: &'a [Node],
+    substitutions: &'a [SourceReplacement],
     source: &'a str,
     destination: &'a str,
     inserted: Range<usize>,
 }
 
 impl<'a> MovedSubtree<'a> {
-    // A whole predicate can be its own label. The resolver already checked every byte of the insertion.
+    // A predicate can use its entire source range as its label.
     fn repaired_descendant(
         &self,
         edit: &PreparedWorkspaceEdit,
@@ -433,20 +436,28 @@ impl<'a> MovedSubtree<'a> {
         old: &Node,
         new: &Node,
     ) -> bool {
-        if path != self.destination
+        if self.substitutions.is_empty()
+            || path != self.destination
             || !self.inserted.contains(&new.range.start)
             || new.range.end > self.inserted.end
             || !self.moved.iter().skip(1).any(|n| n.path == old.path)
         {
             return false;
         }
-        let written = |node: &Node, bytes: &[u8]| {
-            bytes
-                .get(node.range.clone())
-                .and_then(|b| std::str::from_utf8(b).ok())
-                .is_some_and(|s| s.split_ascii_whitespace().eq(node.name().split(' ')))
+        let Some(before) = edit.files[self.source].before.get(old.range.clone()) else {
+            return false;
         };
-        written(old, &edit.files[self.source].before) && written(new, &edit.files[path].after)
+        let Some(after) = edit.files[path].after.get(new.range.clone()) else {
+            return false;
+        };
+        let (Ok(before), Ok(after)) = (std::str::from_utf8(before), std::str::from_utf8(after))
+        else {
+            return false;
+        };
+        before.split_ascii_whitespace().eq(old.name().split(' '))
+            && after.split_ascii_whitespace().eq(new.name().split(' '))
+            && workspace::repaired_text(self.source, old.range.clone(), before, self.substitutions)
+                .is_ok_and(|expected| expected != before && expected == after)
     }
 
     fn expected_order(
@@ -592,20 +603,9 @@ impl WorkspaceProvider for Relocation {
         snapshot: &WorkspaceSnapshot,
         node: &Node,
         args: &[FieldValue],
-        scope: &[SourceReplacement],
+        scope: &WorkspaceScope,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit> {
-        self.projected(
-            snapshot,
-            node,
-            parent(args)?,
-            &WorkspaceScope {
-                semantic_digest: None,
-                notes: vec![],
-                moves: vec![],
-                replacements: scope.to_vec(),
-            },
-            active,
-        )
+        self.projected(snapshot, node, parent(args)?, scope, active)
     }
 }

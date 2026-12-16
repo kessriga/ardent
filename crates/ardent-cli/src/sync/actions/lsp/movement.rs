@@ -326,10 +326,10 @@ impl Semantic {
                 .map_err(io::Error::other)?;
             imports::check_syntax(&plan, self.command.import_keyword.as_deref())?;
             let map = repairs::apply(
-                &files,
+                repairs::Evidence::new(&facts, &files),
                 &movement,
-                &facts,
-                (plan, parameters),
+                plan,
+                parameters,
                 &mut scope,
                 select,
                 active,

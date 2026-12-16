@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-15 09:33'
-updated_date: '2026-12-16 08:43'
+updated_date: '2026-12-16 09:05'
 labels: []
 dependencies:
   - TASK-38
@@ -58,16 +58,16 @@ separately from trait members.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Live rust-analyzer tests passed for a cross-file method, a generic constructor and a recursive method after an earlier
-agent edit. They check the outline and agent previews, denied access, stale approval, cancellation, retained view
-entries and the resulting node path. The moved fixtures also pass rustc. The native guest suite and all three packaging
-tests passed.
+Live rust-analyzer tests cover cross-file moves, generic constructors and recursive calls after staged edits. They check
+the outline and agent previews, denied access, stale approval, cancellation, retained view entries and the resulting
+node path. The moved fixtures also pass rustc.
 
-The final code passed `just check-fast`. The maintainer will run `just check` before finalization. Record that result
-and archive the OpenSpec change in this PR.
+The worker identifies inherent functions and rejects const parameter capture. Move preserves imports within a module and
+hides destinations that require an unsupported edit. Tests cover raw identifiers in a private module and a repeated
+`Clone` bound. A changed outline label must match the verified substitutions. Missing evidence blocks publication
+without writing.
 
-The review fixes preserve imports within a module and reject moves that would let a const parameter capture a binding.
-The worker identifies inherent functions. The host checks each substitution against the resolved declarations and hides
-destinations that require an unsupported edit. After the fixes, `just check-fast`, 214 guest tests, three packaging
-tests and strict OpenSpec validation passed.
+After the second review fixes, `just check-fast`, 215 guest tests, three packaging tests and strict OpenSpec validation
+passed. The maintainer will run `just check` before finalization. Record that result and archive the OpenSpec change in
+this PR.
 <!-- SECTION:NOTES:END -->

@@ -73,19 +73,20 @@ fn verify_visibility(
 }
 
 pub(super) fn apply(
-    files: &[Document],
+    evidence: Evidence<'_>,
     request: &Request,
-    facts: &[Fact],
-    (plan, mut parameters): (Plan, Parameters),
+    plan: Plan,
+    mut parameters: Parameters,
     scope: &mut WorkspaceScope,
     select: impl Fn(&str) -> io::Result<Selection>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Translation> {
+    parameters.edits.sort_by_key(|e| e.range.start);
+    scope.substitutions = std::mem::take(&mut parameters.edits);
     let mut approved = Approved {
-        edits: std::mem::take(&mut parameters.edits),
+        edits: scope.substitutions.clone(),
         ..Default::default()
     };
-    let evidence = Evidence::new(facts, files);
     scope.notes = plan.warnings;
     for change in plan.changes {
         workspace::check_active(active)?;
@@ -100,7 +101,7 @@ pub(super) fn apply(
 
 type Location<'a> = (&'a str, u32, u32);
 
-struct Evidence<'a> {
+pub(super) struct Evidence<'a> {
     facts: &'a [Fact],
     sources: BTreeMap<&'a str, &'a str>,
     sites: BTreeSet<Location<'a>>,
@@ -108,7 +109,7 @@ struct Evidence<'a> {
 }
 
 impl<'a> Evidence<'a> {
-    fn new(facts: &'a [Fact], files: &'a [Document]) -> Self {
+    pub(super) fn new(facts: &'a [Fact], files: &'a [Document]) -> Self {
         let sources = files
             .iter()
             .map(|d| (d.file.as_str(), d.text.as_str()))
@@ -231,7 +232,12 @@ impl Approved {
             .find(old)
             .ok_or_else(|| error("Missing relocation payload"))?;
         edits.sort_by_key(|e| (e.file.clone(), e.range.start, e.range.end));
-        let payload = repaired_payload(request, old, &edits)?;
+        let payload = workspace::repaired_text(
+            &request.selected.file,
+            range(&request.selected),
+            old,
+            &edits,
+        )?;
         insertion
             .new
             .replace_range(prefix..prefix + old.len(), &payload);
@@ -295,26 +301,6 @@ fn verify_path(
     }
 
     Ok(())
-}
-
-fn repaired_payload(
-    request: &Request,
-    old: &str,
-    edits: &[SourceReplacement],
-) -> io::Result<String> {
-    let mut payload = old.to_owned();
-    let mut limit = request.selected.end as usize;
-    for edit in edits.iter().rev() {
-        if contains(&request.selected, &span(&edit.file, edit.range.clone())) {
-            if edit.range.end > limit {
-                return Err(error("Overlapping declaration repairs"));
-            }
-            let start = request.selected.start as usize;
-            payload.replace_range(edit.range.start - start..edit.range.end - start, &edit.new);
-            limit = edit.range.start;
-        }
-    }
-    Ok(payload)
 }
 
 pub(super) fn project(
@@ -475,11 +461,24 @@ mod tests {
         };
         let mut edits = [edit(11..12, "T", "Item"), edit(14..18, "Item", "T")];
         assert_eq!(
-            repaired_payload(&request, "(T, Item)", &edits)?,
+            workspace::repaired_text(
+                &request.selected.file,
+                range(&request.selected),
+                "(T, Item)",
+                &edits
+            )?,
             "(Item, T)"
         );
         edits[0].range.end = 15;
-        assert!(repaired_payload(&request, "(T, Item)", &edits).is_err());
+        assert!(
+            workspace::repaired_text(
+                &request.selected.file,
+                range(&request.selected),
+                "(T, Item)",
+                &edits
+            )
+            .is_err()
+        );
         Ok(())
     }
 
@@ -507,10 +506,10 @@ mod tests {
             }],
         };
         let result = apply(
-            &[],
+            Evidence::new(&[], &[]),
             &request,
-            &[],
-            (plan, Parameters::default()),
+            plan,
+            Parameters::default(),
             &mut WorkspaceScope::default(),
             |_| Err(error("unexpected selection")),
             &|| false,

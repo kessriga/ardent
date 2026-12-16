@@ -151,6 +151,7 @@ impl Rename {
             self.check_parameter(docs, snapshot, name, &scope, active)?;
         }
         Ok(WorkspaceScope {
+            substitutions: vec![],
             semantic_digest: None,
             notes: vec![],
             replacements: scope,
