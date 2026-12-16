@@ -7,6 +7,13 @@ fn document(file: &str, text: &str) -> Document {
     }
 }
 
+fn library(text: &str) -> Vec<Document> {
+    vec![
+        document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
+        document("a.rs", text),
+    ]
+}
+
 fn occurrence(file: &str, text: &str, needle: &str) -> Span {
     let start = text.find(needle).expect("fixture site") as u32;
     Span {
@@ -55,12 +62,7 @@ fn inherent_moves_keep_call_paths_and_both_blocks() -> Result<(), String> {
             destination: occurrence("a.rs", &text, "impl E {}"),
             insertion: (start + 8) as u32,
         };
-        let files = || {
-            vec![
-                document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
-                document("a.rs", &text),
-            ]
-        };
+        let files = || library(&text);
         let p = Project::new(files(), request.clone())?;
         let facts = vec![Fact {
             question: p.questions()?.remove(0),
@@ -82,16 +84,52 @@ fn inherent_moves_keep_call_paths_and_both_blocks() -> Result<(), String> {
 }
 
 #[test]
+fn enclosing_parameters_do_not_require_access_to_the_source_module() -> Result<(), String> {
+    let item = "pub fn moved(_: T) {}";
+    let dest = "impl<U> E<U> {}";
+    let text = format!(
+        "struct E<T>(T); mod outer {{ mod hidden {{ impl<T> crate::E<T> {{ {item} }} }} }} {dest}"
+    );
+    let request = Request {
+        selected: occurrence("a.rs", &text, item),
+        destination: occurrence("a.rs", &text, dest),
+        insertion: (text.len() - 1) as u32,
+    };
+    let files = library(&text);
+    let mut binding = occurrence("a.rs", &text, "impl<T>");
+    binding.start += 5;
+    binding.end -= 1;
+    let facts = Component::queries(files.clone(), request.clone())?
+        .into_iter()
+        .map(|question| {
+            let locations = if question.kind == QueryKind::Definition {
+                vec![binding.clone()]
+            } else {
+                vec![question.site.clone()]
+            };
+            Fact {
+                question,
+                locations,
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(facts.len(), 2);
+    assert!(
+        Component::prepare(files, request, facts)?
+            .changes
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
 fn same_module_keeps_simple_and_grouped_imports() -> Result<(), String> {
     let item = "fn moved() { helper() }";
     for import in ["helper", "{helper, other}"] {
         let text = format!(
             "mod tools {{ pub fn helper(){{}} pub fn other(){{}} }} use crate::tools::{import}; struct E; impl E {{ {item} }} impl E {{}}"
         );
-        let files = vec![
-            document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
-            document("a.rs", &text),
-        ];
+        let files = library(&text);
         let request = Request {
             selected: occurrence("a.rs", &text, item),
             destination: occurrence("a.rs", &text, "impl E {}"),
@@ -140,10 +178,7 @@ fn rejects_mixed_parents_and_duplicate_members() {
             destination: occurrence("a.rs", &text, block),
             insertion: (text.len() - 1) as u32,
         };
-        let files = vec![
-            document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
-            document("a.rs", &text),
-        ];
+        let files = library(&text);
         assert!(Project::new(files, request).is_err());
     }
 }

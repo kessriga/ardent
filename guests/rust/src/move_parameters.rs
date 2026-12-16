@@ -1,4 +1,4 @@
-use super::Component;
+use super::{Component, actions::names};
 use ardent_format_guest::{
     self as guest,
     move_parameters::{Extent, Guest, Parameter, Substitution},
@@ -17,6 +17,9 @@ impl Guest for Component {
         resolved: Vec<Extent>,
     ) -> Vec<Substitution> {
         let Ok(tree) = guest::parse_tree(&tree_sitter_rust::LANGUAGE.into(), &source) else {
+            return vec![];
+        };
+        let Ok(text) = std::str::from_utf8(&source) else {
             return vec![];
         };
         let mut uses = Vec::new();
@@ -42,8 +45,9 @@ impl Guest for Component {
             if matches!(node.kind(), "lifetime" | "identifier" | "type_identifier")
                 && sites.contains(&(range.start, range.end))
                 && let Some(binding) = parameters.iter().find(|p| {
-                    source.get(p.original.start as usize..p.original.end as usize)
-                        == source.get(range.clone())
+                    text.get(p.original.start as usize..p.original.end as usize)
+                        .zip(text.get(range.clone()))
+                        .is_some_and(|(declaration, usage)| names::same(declaration, usage))
                 })
             {
                 uses.push(Substitution {
@@ -66,14 +70,14 @@ mod tests {
     use super::*;
     #[test]
     fn proposes_identifiers_in_bounds_and_code_only() {
-        let src=b"impl<T> E<T> { fn duplicate(x:T)->T where T: B { /* T */ let _ = \"T\"; let y:T=x; let T=1; y } }";
+        let src=b"impl<T> E<T> { fn duplicate(x:r#T)->T where T: B { /* T */ let _ = \"T\"; let y:T=x; let T=1; y } }";
         let resolved = std::str::from_utf8(src)
             .expect("fixture")
             .match_indices("T")
             .skip(2)
             .take(6)
             .map(|(i, _)| Extent {
-                start: i as u32,
+                start: if src[..i].ends_with(b"r#") { i - 2 } else { i } as u32,
                 end: i as u32 + 1,
             })
             .collect();

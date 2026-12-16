@@ -461,13 +461,18 @@ impl Project {
             .get(&binding.file)
             .ok_or_else(|| format!("Cannot verify dependency in {}", binding.file))?;
         let selected_file = &self.files[&selected.file];
-        if selected_file.text(selected_file.node(site)?) == "Self"
-            && relocation::function_owner(selected_file.item(selected.start, selected.end)?)
-                .is_some()
+        let target = file.node(binding)?;
+        if let Some(block) =
+            relocation::function_owner(selected_file.item(selected.start, selected.end)?)
+            && (selected_file.text(selected_file.node(site)?) == "Self"
+                || binding.file == selected.file
+                    && block
+                        .child_by_field_name("type_parameters")
+                        .is_some_and(|params| inside(&span(&binding.file, params), binding)))
         {
+            // The worker verifies the destination's own Self and enclosing parameters.
             return Ok(());
         }
-        let target = file.node(binding)?;
         let owner = self.module(binding)?;
         let decl = item_owner(target);
         if decl.and_then(relocation::function_owner).is_none() {

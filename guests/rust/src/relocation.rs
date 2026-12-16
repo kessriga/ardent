@@ -136,7 +136,7 @@ mod tests {
             assert_eq!(selection.end as usize, source.len());
         }
         let source = b"impl E {\n/// docs\n#[inline]\nfn f(&self){}\nfn new(){}\n} impl E {}";
-        let nodes = ardent_format_guest::scan(super::super::plugin().as_ref(), source)
+        let nodes = ardent_format_guest::scan(crate::plugin().as_ref(), source)
             .map_err(|e| format!("{e:?}"))?;
         let mut functions = 0;
         for (index, n) in nodes.iter().enumerate() {
@@ -160,9 +160,8 @@ mod tests {
             "impl T { const N: usize = 0; }",
             "fn outer(){fn inner(){}}",
         ] {
-            let nodes =
-                ardent_format_guest::scan(super::super::plugin().as_ref(), source.as_bytes())
-                    .map_err(|e| format!("{e:?}"))?;
+            let nodes = ardent_format_guest::scan(crate::plugin().as_ref(), source.as_bytes())
+                .map_err(|e| format!("{e:?}"))?;
             for (index, n) in nodes.iter().enumerate() {
                 if n.kind == "mod"
                     || (matches!(n.kind.as_str(), "fn" | "const") && n.parent.is_some())
