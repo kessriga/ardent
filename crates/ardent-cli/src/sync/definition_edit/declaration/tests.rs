@@ -608,10 +608,20 @@ fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::
         ] {
             let target = open_target(CONFIG, &formats, key, field)?;
             assert_eq!(target.original, initial);
-            assert_eq!(
-                definition_edit::edit(CONFIG, &target, initial, &formats)?,
-                CONFIG
-            );
+            let explicit = definition_edit::edit(CONFIG, &target, initial, &formats)?;
+            if field == PropertyFormula {
+                let reopened = open_target(&explicit, &formats, key, field)?;
+                assert!(
+                    matches!(&reopened.kind, EditKind::Declaration { local: Some(text), .. } if text == initial)
+                );
+                assert!(definition_edit::edit(&explicit, &target, changed, &formats).is_err());
+                assert_eq!(
+                    definition_edit::edit(&explicit, &reopened, initial, &formats)?,
+                    explicit
+                );
+            } else {
+                assert_eq!(explicit, CONFIG);
+            }
             assert!(definition_edit::edit(CONFIG, &target, "(", &formats).is_err());
             let saved = definition_edit::edit(CONFIG, &target, changed, &formats)?;
             assert_eq!(open_target(&saved, &formats, key, field)?.original, changed);
