@@ -26,6 +26,7 @@ pub(in crate::sync) mod discovery;
 mod edit_structure;
 pub(crate) mod lsp;
 mod lsp_session;
+pub(crate) mod move_worker;
 mod placement;
 mod preview;
 mod properties;

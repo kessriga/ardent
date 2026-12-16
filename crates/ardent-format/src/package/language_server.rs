@@ -28,6 +28,13 @@ pub struct LanguageServer {
     pub workspace_files: Vec<String>,
 }
 
+/// A bundled verifier. Neither the manifest nor the project names a worker executable.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MoveEngine {
+    Rust,
+}
+
 /// A concrete package action with its inherited, offline protocol contract.
 #[derive(Clone, Debug)]
 pub struct LanguageCommand {
@@ -40,6 +47,7 @@ pub struct LanguageCommand {
     pub parent_types: Vec<String>,
     /// Fixed by the installed command so an edit cannot redefine an ordinary statement as an import.
     pub import_keyword: Option<String>,
+    pub move_engine: Option<MoveEngine>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +69,7 @@ struct CommandDeclaration {
     #[serde(default)]
     parent_types: Vec<String>,
     import_keyword: Option<String>,
+    move_engine: Option<MoveEngine>,
 }
 
 #[derive(Deserialize)]
@@ -107,7 +116,14 @@ impl Declaration {
                 .commands
                 .get(&command.prototype)
                 .ok_or_else(|| format!("unknown LSP command prototype {:?}", command.prototype))?;
+            // Older Rust packages cannot opt out by omitting the new capability.
+            let move_engine = match (package, command.prototype.as_str(), command.move_engine) {
+                ("rust", "lsp.move", _) => Some(MoveEngine::Rust),
+                (_, _, None) => None,
+                _ => return Err(format!("Unsupported Move engine for {package}.{local}")),
+            };
             commands.push(LanguageCommand {
+                move_engine,
                 id: format!("{package}.{local}"),
                 prototype: command.prototype,
                 title: shared.title.clone(),
@@ -255,6 +271,38 @@ mod tests {
     use ardent_core::tags::{ActionVerb, TagDefinitions};
 
     #[test]
+    fn move_engine_is_mandatory_for_rust_and_reserved_to_its_move_command() -> Result<(), String> {
+        let resolve = |package: &str, prototype: &str, move_engine| {
+            Declaration {
+                language: package.into(),
+                executable: "server".into(),
+                workspace_files: Vec::new(),
+                commands: BTreeMap::from([(
+                    "action".into(),
+                    CommandDeclaration {
+                        prototype: prototype.into(),
+                        granted_by: vec!["item".into()],
+                        parent_types: vec![],
+                        import_keyword: None,
+                        move_engine,
+                    },
+                )]),
+            }
+            .resolve(package, package)
+        };
+        let rust = Some(MoveEngine::Rust);
+        for engine in [None, rust] {
+            let server = resolve("rust", "lsp.move", engine)?;
+            assert_eq!(server.commands[0].move_engine, rust);
+        }
+        let other = resolve("other", "lsp.move", None)?;
+        assert_eq!(other.commands[0].move_engine, None);
+        assert!(resolve("other", "lsp.move", rust).is_err());
+        assert!(resolve("rust", "lsp.rename", rust).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn packages_sharing_a_protocol_command_keep_distinct_grants() -> Result<(), String> {
         let mut tags = BTreeMap::new();
         for package in ["one", "two"] {
@@ -269,6 +317,7 @@ mod tests {
                         granted_by: vec![package.into()],
                         parent_types: vec![],
                         import_keyword: None,
+                        move_engine: None,
                     },
                 )]),
             }

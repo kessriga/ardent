@@ -19,6 +19,7 @@ use crate::sync::Project;
 use crate::sync::source_insertion::{
     Directory, FileIdentity, RecoveryRequired, Replacement, Target,
 };
+use crate::sync::views::transfer::Transfer;
 use crate::sync::{source, source_insertion};
 
 /// Files are published in the sorted order of the authenticated edit.
@@ -26,7 +27,7 @@ use crate::sync::{source, source_insertion};
 #[serde(deny_unknown_fields)]
 pub(super) struct Progress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) transfer: Option<crate::sync::views::transfer::Transfer>,
+    pub(super) transfer: Option<Transfer>,
     completed: usize,
     exchanging: Option<Exchange>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -855,6 +856,7 @@ mod tests {
         Ok((
             dir,
             PreparedWorkspaceEdit {
+                semantic_digest: None,
                 notes: Vec::new(),
                 result_path: "a.rs#new".into(),
                 files,

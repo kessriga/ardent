@@ -400,6 +400,156 @@ fn move_private_method_user() -> io::Result<()> {
 }
 
 #[test]
+fn live_rust_move_requires_consumer_coverage() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_with_conditional_consumers")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_with_conditional_consumers() -> io::Result<()> {
+    for (module, manifest, file, caller, expected) in [
+        (
+            "mod caller { use crate::*; #[cfg(test)] mod engine { pub fn moved(){} } pub fn f(){ engine::moved(); } }",
+            "",
+            "control.rs",
+            "",
+            "loses a caller",
+        ),
+        (
+            "#[deny(unused_imports)] mod client { use crate::engine as old; fn f(){old::moved();} #[cfg(test)] fn check(){old::keep();} }",
+            "",
+            "control.rs",
+            "",
+            "unused import",
+        ),
+        (
+            "#[cfg(feature=\"extra\")] mod caller;",
+            "[features]\nextra=[]",
+            "caller.rs",
+            "pub fn f(){crate::engine::moved();}",
+            "Incomplete Rust coverage",
+        ),
+        (
+            "",
+            "[workspace]\nmembers=['other']",
+            "other/src/lib.rs",
+            "#[cfg(test)] mod tests {pub use app::engine::*;}",
+            "glob import",
+        ),
+    ] {
+        let source = format!(
+            "pub mod engine {{pub fn moved(){{}} pub fn keep(){{}}}}\npub mod control;\n{module}\n"
+        );
+        let (dir, project) = crate_project(source.as_bytes())?;
+        let root = dir.path();
+        let package = fs::read_to_string(root.join("Cargo.toml"))?;
+        fs::write(root.join("Cargo.toml"), format!("{package}{manifest}\n"))?;
+        if file.starts_with("other/") {
+            fs::create_dir_all(root.join("other/src"))?;
+            fs::write(
+                root.join("other/Cargo.toml"),
+                "[package]\nname='other'\nversion='0.1.0'\nedition='2024'\n[dev-dependencies]\napp={package='movement',path='..'}\n",
+            )?;
+        }
+        fs::write(root.join(file), caller)?;
+        let (_, revision) = project.agent_outline("a.rs", source.as_bytes(), &|| true)?;
+        let err = project
+            .review_workspace_action(
+                "a.rs#mod engine/fn moved",
+                &revision,
+                "rust.move",
+                &["control.rs".into()],
+                &|| true,
+            )
+            .expect_err("unverified consumer");
+        assert!(err.to_string().contains(expected), "{err}");
+        assert_eq!(fs::read_to_string(root.join("a.rs"))?, source);
+        assert_eq!(fs::read_to_string(root.join(file))?, caller);
+        assert_eq!(fs::read_to_string(root.join("control.rs"))?, "");
+    }
+    Ok(())
+}
+
+#[test]
+fn live_rust_move_requires_complete_type_access_evidence() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_type_consumers")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_type_consumers() -> io::Result<()> {
+    for (source, destination, selected, reason) in [
+        (
+            "struct Secret;\nmod control;\nfn consume(){ let _=control::get(); }\n",
+            "pub fn get()->super::Secret { super::Secret }\n",
+            "struct Secret",
+            "inferred Rust type Secret",
+        ),
+        (
+            "mod engine {pub fn moved(){let _=make();} struct Token; type Alias=Token; fn make()->Alias{Token}}\nmod control;\n",
+            "",
+            "mod engine/fn moved",
+            "return type Token",
+        ),
+        (
+            "mod engine {pub struct Model {b:u8} pub type Alias=Model; mod child;}\nmod control;\n",
+            "",
+            "mod engine/struct Model",
+            "child",
+        ),
+    ] {
+        let (dir, project) = crate_project(source.as_bytes())?;
+        let root = dir.path();
+        fs::write(root.join("control.rs"), destination)?;
+        if source.contains("mod child;") {
+            fs::create_dir(root.join("engine"))?;
+            fs::write(
+                root.join("engine/child.rs"),
+                "fn make(x:super::Alias) -> super::Alias { super::Alias { ..x } }",
+            )?;
+            fs::write(root.join(".gitignore"), "engine/child.rs\n")?;
+        }
+        check_crate(root, "a.rs")?;
+        let (_, revision) = project.agent_outline("a.rs", source.as_bytes(), &|| true)?;
+        let error = project
+            .review_workspace_action(
+                &format!("a.rs#{selected}"),
+                &revision,
+                "rust.move",
+                &["control.rs".into()],
+                &|| true,
+            )
+            .expect_err("lost type access");
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(fs::read_to_string(root.join("a.rs"))?, source);
+        assert_eq!(fs::read_to_string(root.join("control.rs"))?, destination);
+    }
+    let source = b"mod engine {pub fn moved(){let _=make();} type Alias=crate::Token; fn make()->Alias{crate::Token}}\npub struct Token;\nmod control;\n";
+    let (dir, mut project) = crate_project(source)?;
+    let target = "a.rs#mod engine/fn moved";
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let request = PreviewRequest {
+        verb: ActionId::Workspace("rust.move".into()),
+        arguments: vec!["control.rs".into()],
+        initialization: vec![],
+        scope: None,
+    };
+    let ActionPreview::Complete { digest, .. } =
+        project.preview(target, &revision, &request, &|| true)?
+    else {
+        return Err(io::Error::other("missing alias preview"));
+    };
+    project.execute_preview(target, &revision, &request, &digest)?;
+    let engine = fs::read_to_string(dir.path().join("a.rs"))?;
+    assert!(
+        engine.contains("type Alias=crate::Token; pub(crate) fn make"),
+        "{engine}"
+    );
+    assert!(fs::read_to_string(dir.path().join("control.rs"))?.contains("crate::engine::make()"));
+    check_crate(dir.path(), "a.rs")
+}
+
+#[test]
 fn live_rust_move_preserves_patterns_and_rejects_unverified_fields_and_imports() -> io::Result<()> {
     run_live_rust_case(module_path!(), "move_pattern_or_conflict")
 }
@@ -409,6 +559,54 @@ fn live_rust_move_preserves_patterns_and_rejects_unverified_fields_and_imports()
 fn move_pattern_or_conflict() -> io::Result<()> {
     for (source, destination, path, reason) in [
         (
+            "mod engine {pub static count:u8=0;}\nmod control;\n",
+            "pub fn caller(count:u8)->u8 {count}\n",
+            "static count",
+            "shadow a static",
+        ),
+        (
+            "#![deny(unused_imports)]\nmod engine {pub fn moved(){}}\nmod control;\nmod client {use crate::engine as old; fn caller(){old::moved();}}\n",
+            "",
+            "fn moved",
+            "unused import",
+        ),
+        (
+            "#![deny(unused_imports)]\nmod engine {pub fn moved(m:Model){m.method();} pub struct Model; use crate::traits::Value as _;}\nmod control;\nmod traits { pub trait Value {fn method(&self);} impl Value for crate::engine::Model {fn method(&self){}} }\n",
+            "",
+            "fn moved",
+            "unused import",
+        ),
+        (
+            "mod engine { pub fn moved(x:Model)->u8 { x.value() } pub struct Model; impl Model { fn value(&self)->u8 { 1 } } }\nmod control;\nmod client { use crate::engine::Model; trait Value { fn value(&self)->u8; } impl Value for Model { fn value(&self)->u8 { 2 } } pub fn run() -> u8 { Model.value() } }\npub fn observed() -> u8 { client::run() }\n",
+            "",
+            "fn moved",
+            "visibility change",
+        ),
+        (
+            "mod engine {pub fn moved(){ let _ = make(); } trait Hidden {} impl Hidden for u8 {} fn make()-> &'static dyn Hidden { &1u8 }}\nmod control;\n",
+            "",
+            "fn moved",
+            "trait Hidden",
+        ),
+        (
+            "mod engine { pub fn moved(){ helper(); } fn helper() {} }\nmod control;\nmod other { pub fn helper() {} }\nmod client { use crate::other::*; use crate::engine::*; pub fn run() { helper(); } }\n",
+            "",
+            "fn moved",
+            "glob import",
+        ),
+        (
+            "mod engine {pub fn moved(){} }\nmod control;\nmod other {pub fn moved(){} }\nmod client { use crate::other::*; use crate::control::*; pub fn run() { moved(); } }\n",
+            "",
+            "fn moved",
+            "glob import",
+        ),
+        (
+            "#![deny(unused_imports)]\nmod engine {pub fn moved(){} }\nmod control;\n",
+            "use crate::engine::*; fn run(){ moved(); }\n",
+            "fn moved",
+            "glob import",
+        ),
+        (
             "mod engine {pub fn moved(){let _ = Token(7);} pub struct Token(u8);}\nmod control;\n",
             "",
             "fn moved",
@@ -416,6 +614,12 @@ fn move_pattern_or_conflict() -> io::Result<()> {
         ),
         (
             "mod engine {pub struct Model {pub a:u32,b:u32} pub fn update(x:Model)->Model { Model{a:1,..x} }}\nmod control;\n",
+            "",
+            "struct Model",
+            "struct update access",
+        ),
+        (
+            "mod engine {pub struct Model {pub a:u32,b:u32} type Alias=Model; pub fn update(x:Alias)->Alias { Alias{a:1,..x} }}\nmod control;\n",
             "",
             "struct Model",
             "struct update access",
@@ -512,12 +716,23 @@ fn move_pattern_or_conflict() -> io::Result<()> {
             destination
         );
     }
-    for remaining in ["", "fn keep(){ helper(); }"] {
-        let source = format!(
+    let simple = |remaining: &str| {
+        format!(
             "#![deny(unused_imports)]\nmod engine {{pub fn moved(){{ helper(); }} use crate::helper; {remaining} }} fn helper(){{}}\nmod control;\n"
-        );
+        )
+    };
+    for (source, target, import, retained, call) in [
+        (simple(""), "a.rs#mod engine/fn moved", "use crate::helper;", false, "crate::helper();"),
+        (simple("fn keep(){ helper(); }"), "a.rs#mod engine/fn moved", "use crate::helper;", true, "crate::helper();"),
+        (
+            "#![deny(unused_imports)]\nmod engine {pub mod sub {pub fn moved(){helper();} use super::helper;} fn helper(){}}\nmod control;\n".into(),
+            "a.rs#mod engine/mod sub/fn moved",
+            "use super::helper;",
+            false,
+            "crate::engine::helper();",
+        ),
+    ] {
         let (dir, mut project) = crate_project(source.as_bytes())?;
-        let target = "a.rs#mod engine/fn moved";
         let (_, revision) = project.agent_outline("a.rs", source.as_bytes(), &|| true)?;
         let request = PreviewRequest {
             verb: ActionId::Workspace("rust.move".into()),
@@ -532,10 +747,10 @@ fn move_pattern_or_conflict() -> io::Result<()> {
         };
         project.execute_preview(target, &revision, &request, &digest)?;
         assert_eq!(
-            fs::read_to_string(dir.path().join("a.rs"))?.contains("use crate::helper;"),
-            !remaining.is_empty()
+            fs::read_to_string(dir.path().join("a.rs"))?.contains(import),
+            retained
         );
-        assert!(fs::read_to_string(dir.path().join("control.rs"))?.contains("crate::helper();"));
+        assert!(fs::read_to_string(dir.path().join("control.rs"))?.contains(call));
         check_crate(dir.path(), "a.rs")?;
     }
     let source = b"mod engine { pub fn moved() -> bool { if let ZERO = 7 { true } else { false } } const ZERO: u32 = 0; }\nmod control;\n";

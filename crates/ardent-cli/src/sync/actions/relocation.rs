@@ -1,7 +1,7 @@
 //! Bind both ends of a subtree transfer to one projected workspace.
 use super::lsp::movement::Semantic;
 use super::{
-    Project, Selection, SourcePreview, placement, source_file,
+    Project, Selection, SourcePreview, placement,
     workspace::{
         self, PreparedWorkspaceEdit, ProviderEdit, SourceReplacement, WorkspaceProvider,
         WorkspaceRegistration, WorkspaceResolver, WorkspaceScope, WorkspaceSnapshot,
@@ -14,6 +14,7 @@ use ardent_format::FormatPlugin;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
+use std::ops::Range;
 use std::sync::Arc;
 
 pub(super) struct Relocation {
@@ -205,7 +206,7 @@ impl Relocation {
         {
             return Err(denied());
         }
-        let file = source_file(&node.path);
+        let file = outline::source_file(&node.path);
         let source = snapshot.source(&file)?;
         let payload = source.get(node.range.clone()).ok_or_else(invalid)?;
         let boundary = self
@@ -222,6 +223,7 @@ impl Relocation {
             .to_owned();
         let new = format!("{}{old}{}", boundary.prefix, boundary.suffix);
         Ok(WorkspaceScope {
+            semantic_digest: None,
             notes: vec![],
             moves: Vec::new(),
             replacements: vec![
@@ -281,8 +283,8 @@ impl Relocation {
         parent: &str,
     ) -> io::Result<BTreeMap<String, String>> {
         let mut plugin = self.plugin.clone();
-        let file = source_file(&node.path);
-        let destination = source_file(parent);
+        let file = outline::source_file(&node.path);
+        let destination = outline::source_file(parent);
         let source = edit.files.get(&file).ok_or_else(invalid)?;
         let original = plugin
             .outline(&file, &source.before)
@@ -311,12 +313,49 @@ impl Relocation {
             )
             .map_err(io::Error::other)?
             .ok_or_else(invalid)?;
+        let inserted = self.insertion_range(edit, node, &destination, boundary.offset as usize)?;
+        let subtree = MovedSubtree {
+            start,
+            moved,
+            source: &file,
+            destination: &destination,
+            inserted,
+        };
+        let mut mapping = BTreeMap::new();
+        for (path, change) in &edit.files {
+            let other;
+            let before = if path == &file {
+                &original
+            } else if path == &destination {
+                &outline
+            } else {
+                other = plugin
+                    .outline(path, &change.before)
+                    .map_err(io::Error::other)?;
+                &other
+            };
+            let after = plugin
+                .outline(path, &change.after)
+                .map_err(io::Error::other)?;
+            let order = subtree.expected_order(path, before, &after)?;
+            self.map_nodes(edit, path, (node, parent), order, &after, &mut mapping)?;
+        }
+        mapping.retain(|old, new| old != new);
+        Ok(mapping)
+    }
+
+    fn insertion_range(
+        &self,
+        edit: &PreparedWorkspaceEdit,
+        node: &Node,
+        destination: &str,
+        boundary: usize,
+    ) -> io::Result<Range<usize>> {
+        let file = outline::source_file(&node.path);
         let insertion = edit
             .replacements
             .iter()
-            .find(|r| {
-                r.file == destination && r.start == boundary.offset as usize && r.start == r.end
-            })
+            .find(|r| r.file == destination && r.start == boundary && r.start == r.end)
             .ok_or_else(invalid)?;
         if self.semantic.is_none() && edit.replacements.len() != 2
             || !edit.moves.is_empty()
@@ -337,66 +376,78 @@ impl Relocation {
                 .ok_or_else(invalid)?
                 + edit.new.as_bytes().len();
         }
-        let mut mapping = BTreeMap::new();
-        for (path, change) in &edit.files {
-            let other;
-            let before = if path == &file {
-                &original
-            } else if path == &destination {
-                &outline
+        Ok(offset..offset + insertion.new.as_bytes().len())
+    }
+
+    fn map_nodes(
+        &self,
+        edit: &PreparedWorkspaceEdit,
+        path: &str,
+        (node, parent): (&Node, &str),
+        order: Vec<&Node>,
+        after: &Outline,
+        mapping: &mut BTreeMap<String, String>,
+    ) -> io::Result<()> {
+        for (old, new) in order.into_iter().zip(&after.nodes) {
+            let expected = if old.path == node.path {
+                Some(parent)
             } else {
-                other = plugin
-                    .outline(path, &change.before)
-                    .map_err(io::Error::other)?;
-                &other
+                outline::parent_path(&old.path)
             };
-            let after = plugin
-                .outline(path, &change.after)
-                .map_err(io::Error::other)?;
-            let mut order = before.nodes.iter().collect::<Vec<_>>();
-            if path == &file {
-                order.drain(start..start + moved.len());
-            }
-            if path == &destination {
-                let end = offset + insertion.new.as_bytes().len();
-                let slot = after
-                    .nodes
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .find(|(_, n)| (offset..end).contains(&n.range.start))
-                    .map(|(i, _)| i)
-                    .ok_or_else(invalid)?;
-                if slot > order.len() || after.nodes[slot].range.end > end {
-                    return Err(invalid());
-                }
-                order.splice(slot..slot, moved);
-            }
-            if order.len() != after.nodes.len() {
+            let expected = expected
+                .map(|p| mapping.get(p).map(String::as_str).ok_or_else(invalid))
+                .transpose()?;
+            if !(old.name() == new.name()
+                || self.semantic.is_some() && repaired_label(edit, path, old, new))
+                || old.kind != new.kind
+                || old.type_tag != new.type_tag
+                || outline::parent_path(&new.path) != expected
+            {
                 return Err(invalid());
             }
-            for (old, new) in order.into_iter().zip(&after.nodes) {
-                let expected = if old.path == node.path {
-                    Some(parent)
-                } else {
-                    outline::parent_path(&old.path)
-                };
-                let expected = expected
-                    .map(|p| mapping.get(p).map(String::as_str).ok_or_else(invalid))
-                    .transpose()?;
-                if !(old.name() == new.name()
-                    || self.semantic.is_some() && repaired_label(edit, path, old, new))
-                    || old.kind != new.kind
-                    || old.type_tag != new.type_tag
-                    || outline::parent_path(&new.path) != expected
-                {
-                    return Err(invalid());
-                }
-                mapping.insert(old.path.clone(), new.path.clone());
-            }
+            mapping.insert(old.path.clone(), new.path.clone());
         }
-        mapping.retain(|old, new| old != new);
-        Ok(mapping)
+        Ok(())
+    }
+}
+
+struct MovedSubtree<'a> {
+    start: usize,
+    moved: &'a [Node],
+    source: &'a str,
+    destination: &'a str,
+    inserted: Range<usize>,
+}
+
+impl<'a> MovedSubtree<'a> {
+    fn expected_order(
+        &self,
+        path: &str,
+        before: &'a Outline,
+        after: &Outline,
+    ) -> io::Result<Vec<&'a Node>> {
+        let mut order = before.nodes.iter().collect::<Vec<_>>();
+        if path == self.source {
+            order.drain(self.start..self.start + self.moved.len());
+        }
+        if path == self.destination {
+            let slot = after
+                .nodes
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, n)| self.inserted.contains(&n.range.start))
+                .map(|(i, _)| i)
+                .ok_or_else(invalid)?;
+            if slot > order.len() || after.nodes[slot].range.end > self.inserted.end {
+                return Err(invalid());
+            }
+            order.splice(slot..slot, self.moved);
+        }
+        if order.len() != after.nodes.len() {
+            return Err(invalid());
+        }
+        Ok(order)
     }
 }
 
@@ -457,7 +508,7 @@ impl WorkspaceResolver for Relocation {
         active: &dyn Fn() -> bool,
     ) -> io::Result<WorkspaceScope> {
         let path = parent(args)?;
-        let dest = self.destination(snapshot, &source_file(path), active)?;
+        let dest = self.destination(snapshot, &outline::source_file(path), active)?;
         let index = dest
             .outline
             .nodes
@@ -520,6 +571,7 @@ impl WorkspaceProvider for Relocation {
             node,
             parent(args)?,
             &WorkspaceScope {
+                semantic_digest: None,
                 notes: vec![],
                 moves: vec![],
                 replacements: scope.to_vec(),

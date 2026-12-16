@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 mod language_server;
 mod session;
 mod view_tags;
-pub use language_server::{LanguageCommand, LanguageServer, bundled_rust_server};
+pub use language_server::{LanguageCommand, LanguageServer, MoveEngine, bundled_rust_server};
 pub use session::FormatSession;
 use view_tags::ViewTag;
 pub use view_tags::ViewTags;

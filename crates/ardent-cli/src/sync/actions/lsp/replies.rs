@@ -438,6 +438,7 @@ mod tests {
             owner_types: vec!["owner".into()],
             parent_types: vec!["container".into()],
             import_keyword: None,
+            move_engine: None,
         };
         let grants = definitions.action_declarations("method", &[])?;
         let mut outline = Outline::build("demo", "a.rs", &[], &[]);
@@ -533,6 +534,7 @@ while True:
         ] {
             fs::write(executable.with_extension("json"), capabilities.to_string())?;
             let mut docs = Documents {
+                worker: Default::default(),
                 session: Session::start(
                     &executable,
                     dir.path(),
@@ -567,7 +569,7 @@ while True:
     #[cfg(unix)]
     #[test]
     fn discovery_uses_the_selected_range_and_never_executes_a_returned_command() -> io::Result<()> {
-        use super::super::{Connections, Server, Target};
+        use super::super::{Connections, Query, Server, Target};
         use std::{fs, os::unix::fs::PermissionsExt};
 
         let dir = tempfile::tempdir()?;
@@ -607,6 +609,7 @@ request = read()
 assert request["method"] == "textDocument/codeAction"
 assert request["params"]["range"] == {"start":{"line":0,"character":1},"end":{"line":0,"character":2}}
 reply(request,[{"kind":"refactor.inline","title":"Inline"}])
+sys.stdin.buffer.read()
 "#;
         fs::write(&executable, script)?;
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700))?;
@@ -646,6 +649,17 @@ reply(request,[{"kind":"refactor.inline","title":"Inline"}])
         assert_eq!(
             target.refactorings("更新".as_bytes(), &|| true)?,
             ["Inline"]
+        );
+        let server = target.server.as_ref().expect("configured server");
+        let retired = server.connected_at(Query::Discover, None, &|| true, |_, active| {
+            assert!(active());
+            server.connections.reconcile(&server.root, None);
+            assert!(!active());
+            Ok(())
+        });
+        assert_eq!(
+            retired.expect_err("retired session").kind(),
+            io::ErrorKind::Interrupted
         );
         Ok(())
     }

@@ -492,7 +492,7 @@ fn invalid(message: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.to_string())
 }
 
-fn wait<T>(
+pub(super) fn wait<T>(
     operation: impl Future<Output = io::Result<T>>,
     active: &dyn Fn() -> bool,
     deadline: Instant,

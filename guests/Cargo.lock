@@ -142,11 +142,19 @@ version = "0.1.0"
 dependencies = [
  "ardent-core",
  "ardent-format-guest",
+ "ardent-rust-project",
  "syn 2.0.119",
- "toml_edit",
  "tree-sitter",
  "tree-sitter-rust",
  "unicode-normalization",
+]
+
+[[package]]
+name = "ardent-rust-project"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "toml_edit",
 ]
 
 [[package]]

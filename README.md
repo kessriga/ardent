@@ -993,26 +993,59 @@ the project. Move requires a language server that can verify bindings in both ve
 cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Methods,
 trait members, modules and moves across crates are outside the current scope.
 
-Ardent follows Cargo library and binary targets, including binaries in `src/bin/`, and ordinary Rust module
-declarations. A binary’s entry point must stay at the crate root. When a type moves, `Self` in its implementations
-continues to refer to that type. Ardent stops if module ownership is ambiguous, a module overrides its path, or
-conditional compilation controls the source or destination module. It also stops for macros or conditional compilation
-in the selection, a grouped import it would need to split, or a name conflict at the destination.
+Rust Move reads `Cargo.toml` to identify targets and local dependencies. It leaves the manifest unchanged. Ardent
+follows Cargo library and binary targets, including binaries in `src/bin/`, and ordinary Rust module declarations. A
+binary’s entry point must stay at the crate root. Ardent also checks whether a module doubles as an example, integration
+test, benchmark or build script. You cannot move declarations from these shared files. When a type moves, `Self` in its
+implementations continues to refer to that type. Ardent stops if module ownership is ambiguous, a module overrides its
+path, or conditional compilation controls the source or destination module. It also stops for macros or conditional
+compilation in the selection, a grouped import it would need to split, or a name conflict at the destination.
 
 If only the moved code uses a simple private import, Ardent can remove that import from the original module. It keeps an
 import that another caller still uses. A glob import such as `use crate::*;` can prevent Ardent from checking which
 names the original module still needs. Review stops if Ardent cannot verify the remaining uses or resolve an attribute
-such as a derive macro.
+such as a derive macro. Ardent also stops if a glob would gain or lose the moved declaration or a dependency whose
+visibility changes. This check also covers tracked targets that depend on the library, including the package’s own
+binaries.
+
+A repair can replace the last use of a module import or move the only call that needs a trait import such as
+`use traits::Value as _;`. Ardent blocks the move if it would leave either import unused. It also checks for conflicts
+with local bindings. For example, a module that contains `fn count_items(count: usize)` cannot receive a static named
+`count`.
 
 Ardent checks tuple constructor access and the fields that existing struct updates need after a type moves. It rejects a
 move that changes access to a tuple field. It also rejects positional field access, tuple struct patterns, shorthand
 fields and struct updates such as `Model { a: 1, ..old }` when moving the code that uses them. These forms can require
-access to a field without naming it. Ardent checks the types of dependencies, including parameters, return values,
-constants and fields. It stops if it cannot verify access or if the server resolves a queried use outside the tracked
+access to a field without naming it.
+
+Ardent checks the types of parameters, return values, constants, statics and fields. For example, a helper can return a
+public type through a private alias. A caller that never names the alias can still move. If the underlying type or a
+trait in a return type such as `&dyn Hidden` becomes inaccessible, Ardent blocks the move even when the caller discards
+the result. It also stops if it cannot verify access or if the server resolves a queried use outside the tracked
 project.
 
-Ardent asks the language server to resolve names before and after the proposed move. It does not compile the project
-during preview. Run your project’s build and tests after applying a move.
+Rust Move uses both your language server and a worker bundled with Ardent. The worker starts on demand and keeps a
+separate rust-analyzer index for the session. It checks which declarations callers and dependencies refer to before and
+after the move. If a method needs wider visibility, the worker checks whether any existing call would switch from a
+trait method to that method. It also checks access that has no name in the source, such as a private field copied by
+`Alias { ..old }`. If either check fails, Ardent stops the move.
+
+Ardent checks which modules would lose access to a struct, enum or field. A caller can lose access to a private type
+just by storing a function that returns it, as in `let f = control::get;`. In an affected module, a macro, conditional
+compilation, an unresolved alias or a missing child file can prevent verification. Ardent then leaves the files
+unchanged. A macro in a sibling module that never had access does not by itself block the move.
+
+Ardent checks ordinary builds and test builds separately. A test can use an import that the move would leave unused in
+an ordinary build. Ardent blocks that move. It also checks local consumers, including unit tests that use development
+dependencies and packages that may use a local Cargo patch.
+
+An unrelated platform check or an import such as `use std::fmt::*;` need not prevent a move. If a feature or platform
+condition could hide a caller or change an affected import, Ardent reports what it could not verify and leaves the files
+unchanged. If a fresh check finds different callers or dependencies, review the move again.
+
+The worker uses the Rust files and Cargo manifests in the review. It does not run Cargo, build scripts or procedural
+macros, or load the standard library and external crates. A move that depends on information it cannot resolve may be
+unavailable. Preview does not compile the project. Run your build and tests after applying a move.
 
 A hosted plan can edit a caller before moving the declaration. If an earlier step renames a file, initializes saved
 properties, deletes a subtree or remaps node paths, review the move in a separate plan after that step.
@@ -1061,9 +1094,9 @@ references in other views and project settings. Keep the private approval until 
 committed and the outline failed to refresh, run `ardent sync`. Submitting the move again would request another edit.
 
 For a Rust move or rename, sync asks the language server to resolve the original declaration and its references again
-before each remaining write. For a module rename, sync also checks which file and directory moves reached disk. It
-preserves an occupied destination and reports the conflicting path. If the server cannot use that text, or a new caller
-changes the approved scope, sync keeps the pending edit for review.
+before each remaining write. Rust moves also repeat the worker checks. For a module rename, sync also checks which file
+and directory moves reached disk. It preserves an occupied destination and reports the conflicting path. If the server
+cannot use that text, or a new caller changes the approved scope, sync keeps the pending edit for review.
 
 If another editor changes a pending file or adds a caller, sync identifies the changed inputs and reports which
 replacements and moves reached disk. To keep the current files, run `ardent action abandon-workspace-edit` under the

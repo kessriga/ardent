@@ -39,6 +39,93 @@ impl File {
             .named_descendant_for_byte_range(span.start as usize, span.end as usize)
             .ok_or_else(|| format!("Unknown Rust binding in {}", span.file))
     }
+    fn check_syntax(&self, node: Node<'_>) -> Result<(), &'static str> {
+        if node.kind() == "macro_invocation"
+            || matches!(node.kind(), "attribute_item" | "inner_attribute_item")
+                && !matches!(
+                    self.attribute_name(node),
+                    Some(
+                        "doc"
+                            | "allow"
+                            | "warn"
+                            | "deny"
+                            | "forbid"
+                            | "expect"
+                            | "deprecated"
+                            | "inline"
+                            | "cold"
+                            | "must_use"
+                            | "repr"
+                            | "non_exhaustive"
+                            | "track_caller"
+                            | "should_panic"
+                            | "ignore"
+                            | "test"
+                    )
+                )
+        {
+            return Err(
+                "Cannot verify Rust macro expansion or conditional compilation during Move",
+            );
+        }
+        if matches!(
+            node.kind(),
+            "shorthand_field_identifier" | "base_field_initializer" | "shorthand_field_initializer"
+        ) || node.kind() == "tuple_struct_pattern"
+            || node.kind() == "field_expression"
+                && node
+                    .child_by_field_name("field")
+                    .is_some_and(|field| field.kind() == "integer_literal")
+        {
+            return Err("Cannot verify Rust field access through an implicit or positional field");
+        }
+        Ok(())
+    }
+
+    fn binding_queries(
+        &self,
+        node: Node<'_>,
+        parent: Node<'_>,
+        path: &str,
+        questions: &mut Vec<Query>,
+    ) {
+        if parent.child_by_field_name("name") == Some(node)
+            && matches!(parent.kind(), "field_declaration" | "enum_variant")
+        {
+            questions.push(Query {
+                kind: QueryKind::References,
+                site: span(path, node),
+            });
+        } else if !ancestors(node)
+            .any(|p| matches!(p.kind(), "attribute_item" | "visibility_modifier"))
+            && parent.child_by_field_name("path") != Some(node)
+        {
+            if parent.kind() == "field_expression"
+                && node.kind() == "field_identifier"
+                && parent
+                    .parent()
+                    .is_some_and(|p| p.kind() == "call_expression")
+            {
+                questions.push(Query {
+                    kind: QueryKind::Declaration,
+                    site: span(path, node),
+                });
+            }
+            if node.kind() != "field_identifier"
+                && repairs::source_import(self, node, self.text(node)).is_some()
+            {
+                questions.push(Query {
+                    kind: QueryKind::DependencyReferences,
+                    site: span(path, node),
+                });
+            }
+            questions.push(Query {
+                kind: QueryKind::Definition,
+                site: span(path, node),
+            });
+        }
+    }
+
     fn item(&self, start: u32, end: u32) -> Result<Node<'_>, String> {
         let mut found = None;
         guest::highlighting::visit(&self.tree, |n| {
@@ -94,6 +181,7 @@ fn inside(outer: &Span, inner: &Span) -> bool {
 struct Project {
     files: BTreeMap<String, File>,
     binaries: BTreeSet<String>,
+    overridden: BTreeMap<String, String>,
     owners: BTreeMap<String, (String, Module)>,
     modules: BTreeMap<(String, Module), Span>,
     movement: Request,
@@ -109,6 +197,7 @@ impl Project {
         let mut project = Self {
             files: BTreeMap::new(),
             binaries: BTreeSet::new(),
+            overridden: BTreeMap::new(),
             owners: BTreeMap::new(),
             modules: BTreeMap::new(),
             movement,
@@ -132,47 +221,9 @@ impl Project {
             {
                 return false;
             }
-            if node.kind() == "macro_invocation"
-                || matches!(node.kind(), "attribute_item" | "inner_attribute_item")
-                    && !matches!(
-                        file.attribute_name(node),
-                        Some(
-                            "doc"
-                                | "allow"
-                                | "warn"
-                                | "deny"
-                                | "forbid"
-                                | "expect"
-                                | "deprecated"
-                                | "inline"
-                                | "cold"
-                                | "must_use"
-                                | "repr"
-                                | "non_exhaustive"
-                                | "track_caller"
-                                | "should_panic"
-                                | "ignore"
-                                | "test"
-                        )
-                    )
-            {
-                conflict = Some(
-                    "Cannot verify Rust macro expansion or conditional compilation during Move",
-                );
-            }
-            if matches!(
-                node.kind(),
-                "shorthand_field_identifier"
-                    | "base_field_initializer"
-                    | "shorthand_field_initializer"
-            ) || node.kind() == "tuple_struct_pattern"
-                || node.kind() == "field_expression"
-                    && node
-                        .child_by_field_name("field")
-                        .is_some_and(|field| field.kind() == "integer_literal")
-            {
-                conflict =
-                    Some("Cannot verify Rust field access through an implicit or positional field");
+            if let Err(why) = file.check_syntax(node) {
+                conflict = Some(why);
+                return false;
             }
             if node == declaration
                 || !matches!(
@@ -185,41 +236,7 @@ impl Project {
             let Some(parent) = node.parent() else {
                 return true;
             };
-            if parent.child_by_field_name("name") == Some(node)
-                && matches!(parent.kind(), "field_declaration" | "enum_variant")
-            {
-                questions.push(Query {
-                    kind: QueryKind::References,
-                    site: span(&selected.file, node),
-                });
-            } else if !ancestors(node)
-                .any(|p| matches!(p.kind(), "attribute_item" | "visibility_modifier"))
-                && parent.child_by_field_name("path") != Some(node)
-            {
-                if parent.kind() == "field_expression"
-                    && node.kind() == "field_identifier"
-                    && parent
-                        .parent()
-                        .is_some_and(|p| p.kind() == "call_expression")
-                {
-                    questions.push(Query {
-                        kind: QueryKind::Declaration,
-                        site: span(&selected.file, node),
-                    });
-                }
-                if node.kind() != "field_identifier"
-                    && repairs::source_import(file, node, file.text(node)).is_some()
-                {
-                    questions.push(Query {
-                        kind: QueryKind::DependencyReferences,
-                        site: span(&selected.file, node),
-                    });
-                }
-                questions.push(Query {
-                    kind: QueryKind::Definition,
-                    site: span(&selected.file, node),
-                });
-            }
+            file.binding_queries(node, parent, &selected.file, &mut questions);
             true
         });
         if let Some(reason) = conflict {

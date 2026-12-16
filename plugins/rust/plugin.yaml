@@ -11,6 +11,7 @@ language-server:
   "commands":
     "move":
       "base": "lsp.move"
+      "move-engine": "rust"
       "import-keyword": "use"
       "granted-by": ["const", "enum", "fn", "static", "struct", "type"]
       "parent-types": ["file", "mod"]

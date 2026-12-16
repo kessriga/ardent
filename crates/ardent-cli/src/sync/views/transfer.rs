@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 pub(in crate::sync) struct Transfer {
     pub paths: BTreeMap<String, String>,
     pub notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_digest: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub completed: BTreeSet<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -217,6 +219,7 @@ impl Transfer {
         }
         Ok(Self {
             notes: vec![],
+            semantic_digest: None,
             completed: BTreeSet::new(),
             paths,
             donors,

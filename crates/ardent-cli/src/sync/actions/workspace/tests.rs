@@ -181,6 +181,7 @@ impl WorkspaceResolver for RenameResolver {
             }
         }
         Ok(WorkspaceScope {
+            semantic_digest: None,
             notes: vec![],
             replacements,
             moves: vec![],
@@ -406,11 +407,35 @@ fn rejects_an_entire_edit_for_ineligible_paths_and_invalid_ranges() -> io::Resul
             replacements: vec![replace("caller.txt", 0..6, "Engine"), extra],
         };
         let scope = WorkspaceScope {
+            semantic_digest: None,
             notes: vec![],
             replacements: edit.replacements.clone(),
             moves: vec![],
         };
         assert!(snapshot.validate(edit, &scope, &|| true).is_err());
     }
+    Ok(())
+}
+
+#[test]
+fn projection_checks_cancellation_while_grouping_edits() -> io::Result<()> {
+    let (_dir, project) = fixture()?;
+    let snapshot = WorkspaceSnapshot::capture(&project, "first", &|| true)?;
+    let replacement = SourceReplacement {
+        file: "caller.txt".into(),
+        range: 0..6,
+        old: "Engine".into(),
+        new: "changed".into(),
+    };
+    let edit = ProviderEdit {
+        moves: vec![],
+        result_path: TARGET.into(),
+        replacements: vec![replacement.clone(), replacement],
+    };
+    let calls = AtomicUsize::new(0);
+    let result = snapshot.validate(edit, &WorkspaceScope::default(), &|| {
+        calls.fetch_add(1, Ordering::Relaxed) == 0
+    });
+    assert!(result.is_err_and(|e| e.kind() == io::ErrorKind::Interrupted));
     Ok(())
 }

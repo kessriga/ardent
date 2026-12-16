@@ -76,6 +76,7 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceScope {
+    pub semantic_digest: Option<String>,
     pub notes: Vec<String>,
     pub replacements: Vec<SourceReplacement>,
     pub moves: Vec<ReviewedMove>,
@@ -324,6 +325,7 @@ impl WorkspaceSnapshot {
         }
         let mut grouped = BTreeMap::<String, Vec<SourceReplacement>>::new();
         for replacement in edit.replacements {
+            check_active(active)?;
             grouped
                 .entry(replacement.file.clone())
                 .or_default()
@@ -332,6 +334,7 @@ impl WorkspaceSnapshot {
         let mut files = BTreeMap::new();
         let mut replacements = Vec::new();
         for (file, mut edits) in grouped {
+            check_active(active)?;
             let before = self.source(&file)?;
             edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
             let mut end = 0;
@@ -378,6 +381,7 @@ impl WorkspaceSnapshot {
             super::workspace_publish::review_moves(&self.root, &edit.moves, self.files(), active)?;
         self.verify_move_policy(&edit.moves, &move_directories, active)?;
         Ok(PreparedWorkspaceEdit {
+            semantic_digest: scope.semantic_digest.clone(),
             notes: scope.notes.clone(),
             result_path: edit.result_path,
             moves: edit.moves,
@@ -434,6 +438,7 @@ pub(super) fn verify_scope(
 ) -> io::Result<()> {
     let mut permitted = BTreeMap::new();
     for r in scope {
+        check_active(active)?;
         let location = (r.file.as_str(), r.range.start, r.range.end);
         let replacement = (r.old.as_bytes(), r.new.as_bytes());
         if permitted
@@ -518,6 +523,8 @@ mod file_bytes {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparedWorkspaceEdit {
+    #[serde(skip)]
+    pub semantic_digest: Option<String>,
     #[serde(skip)]
     pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

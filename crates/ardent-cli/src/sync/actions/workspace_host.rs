@@ -279,6 +279,7 @@ impl Selection {
             let mut transfer =
                 Transfer::prepare(&project.root, paths, &self.definitions, &views, &index)?;
             transfer.notes.clone_from(&edit.notes);
+            transfer.semantic_digest = edit.semantic_digest.take();
             Some(transfer)
         } else {
             if let Some(revision) = staged.authored.settings_revision() {
@@ -570,6 +571,11 @@ impl WorkspaceRequest {
         workspace::verify_moves(&self.edit.moves, &scope.moves)?;
         if let Some(transfer) = &self.transfer {
             self.verify_transfer(current, transfer)?;
+            if transfer.semantic_digest != scope.semantic_digest {
+                return Err(io::Error::other(
+                    "Move callers or dependencies changed. Preview the action again.",
+                ));
+            }
             if transfer.notes != scope.notes {
                 return Err(stale());
             }

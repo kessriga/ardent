@@ -91,6 +91,13 @@ an absent escape or alias. A repaired path must end with the resolved identifier
 If the provider adds or removes imports, declare `import-keyword` on its Move command in the package manifest. The host
 checks this value against the plan before accepting an import edit.
 
+The Rust package declares `move-engine: rust` on its `lsp.move` command. The host requires this check even for older
+Rust packages that omit the key. It rejects the key on other commands and packages. Only Ardent can start the bundled
+worker. The guest cannot supply a worker path, arguments or input files. Keep the relocation plan and its grants
+independent of the worker, which can reject a proposed move but cannot add edits. Propose repairs for the paths and
+visibility of named dependencies. Leave the types exposed by those dependencies to the worker. A signature can name a
+private alias for a type that callers may use.
+
 Insert each dependency import as a single directive on its own line inside the selected declaration, before the use that
 needs it. Return an empty insertion range in the original file. In `dependency-import`, give the imported identifier's
 half-open UTF-8 byte range from the start of the replacement text. The host checks that the identifier names the owner

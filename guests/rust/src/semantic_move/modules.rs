@@ -1,6 +1,6 @@
 use super::*;
 use crate::actions::names;
-use toml_edit::Document as Manifest;
+use ardent_rust_project::{self as cargo, TargetKind};
 
 fn conditional(file: &File, node: Node<'_>) -> bool {
     let attributes = std::iter::successors(node.prev_named_sibling(), |n| n.prev_named_sibling())
@@ -21,93 +21,62 @@ fn conditional(file: &File, node: Node<'_>) -> bool {
 }
 
 pub(super) fn imports(file: &File, tree: Node<'_>, label: &str) -> bool {
-    match tree.kind() {
-        "use_as_clause" => tree
-            .child_by_field_name("alias")
-            .is_some_and(|n| names::same(file.text(n), label)),
-        "scoped_use_list" => tree
-            .child_by_field_name("list")
-            .is_some_and(|list| imports(file, list, label)),
-        "use_list" => tree
-            .named_children(&mut tree.walk())
-            .any(|child| imports(file, child, label)),
-        "self" => tree
-            .parent()
-            .and_then(|list| list.parent())
-            .and_then(|scope| scope.child_by_field_name("path"))
-            .is_some_and(|path| imports(file, path, label)),
-        _ => names::same(file.text(name(tree).unwrap_or(tree)), label),
+    let mut pending = vec![tree];
+    while let Some(node) = pending.pop() {
+        let binding = match node.kind() {
+            "use_as_clause" => node.child_by_field_name("alias"),
+            "scoped_use_list" => {
+                pending.extend(node.child_by_field_name("list"));
+                continue;
+            }
+            "use_list" => {
+                pending.extend(node.named_children(&mut node.walk()));
+                continue;
+            }
+            "self" => node
+                .parent()
+                .and_then(|list| list.parent())
+                .and_then(|scope| scope.child_by_field_name("path"))
+                .map(|path| name(path).unwrap_or(path)),
+            _ => Some(name(node).unwrap_or(node)),
+        };
+        if binding.is_some_and(|id| names::same(file.text(id), label)) {
+            return true;
+        }
     }
-}
-
-fn auto_binary(path: &str) -> Option<&str> {
-    let path = path.strip_prefix("src/bin/")?;
-    let name = path
-        .strip_suffix("/main.rs")
-        .or_else(|| path.strip_suffix(".rs"))?;
-    (!name.is_empty() && !name.starts_with('.') && !name.contains('/')).then_some(name)
+    false
 }
 
 impl Project {
-    fn cargo_roots(&mut self, dir: &str, text: String) -> Result<Option<String>, String> {
-        let manifest = Manifest::parse(text).map_err(|e| format!("{dir}Cargo.toml: {e}"))?;
-        let table = manifest.as_table();
-        let Some(package) = table.get("package") else {
-            return Ok(None);
-        };
-        let auto = package.get("autobins").and_then(|v| v.as_bool()) != Some(false);
-        let mut implicit = BTreeSet::new();
-        if let Some(bins) = table.get("bin").and_then(|v| v.as_array_of_tables()) {
-            for bin in bins {
-                if let Some(path) = bin.get("path").and_then(|v| v.as_str()) {
-                    self.binaries.insert(format!("{dir}{path}"));
-                } else if let Some(name) = bin.get("name").and_then(|v| v.as_str()) {
-                    implicit.insert(name);
-                }
-            }
-        }
-        let package_name = package.get("name").and_then(|v| v.as_str());
-        for file in self.files.keys() {
-            let Some(path) = file.strip_prefix(dir) else {
-                continue;
-            };
-            let name = if path == "src/main.rs" {
-                package_name
-            } else {
-                auto_binary(path)
-            };
-            if name.is_some_and(|name| auto || implicit.contains(name)) {
-                self.binaries.insert(file.clone());
-            }
-        }
-        let lib = table.get("lib");
-        if lib.is_none() && package.get("autolib").and_then(|v| v.as_bool()) == Some(false) {
-            return Ok(None);
-        }
-        let path = lib
-            .and_then(|t| t.get("path"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("src/lib.rs");
-        Ok(Some(format!("{dir}{path}")))
-    }
-
     pub(super) fn load_modules(&mut self, files: Vec<Document>) -> Result<(), String> {
-        let mut manifests = Vec::new();
+        let targets = cargo::targets(files.iter().map(|d| (d.file.as_str(), d.text.as_str())))
+            .map_err(|error| error.to_string())?;
         for Document { file, text } in files {
-            if let Some(dir) = file.strip_suffix("Cargo.toml") {
-                manifests.push((dir.to_owned(), text));
-            } else if file.ends_with(".rs") {
+            if file.ends_with(".rs") {
                 let tree = guest::parse_tree(&tree_sitter_rust::LANGUAGE.into(), text.as_bytes())
                     .map_err(|e| e.to_string())?;
                 self.files.insert(file, File { text, tree });
             }
         }
-        let mut roots = BTreeSet::new();
-        for (dir, text) in manifests {
-            roots.extend(self.cargo_roots(&dir, text)?);
+        self.binaries = targets
+            .iter()
+            .filter(|(_, t)| t.kind == TargetKind::Binary)
+            .map(|(path, _)| path.clone())
+            .collect();
+        let roots = targets
+            .iter()
+            .filter(|(_, t)| matches!(t.kind, TargetKind::Library | TargetKind::Binary))
+            .map(|(path, _)| path.clone())
+            .collect();
+        self.discover_modules(roots)?;
+        for (file, target) in targets {
+            if matches!(target.kind, TargetKind::Auxiliary | TargetKind::BuildScript)
+                && self.owners.contains_key(&file)
+            {
+                return Err(format!("Ambiguous Rust module ownership for {file}"));
+            }
         }
-        roots.extend(self.binaries.iter().cloned());
-        self.discover_modules(roots)
+        Ok(())
     }
 
     fn discover_modules(&mut self, roots: BTreeSet<String>) -> Result<(), String> {
@@ -132,7 +101,7 @@ impl Project {
             let mut bodies = vec![(source.tree.root_node(), module, dir)];
             while let Some((body, path, base)) = bodies.pop() {
                 let mut cursor = body.walk();
-                for child in body
+                'children: for child in body
                     .named_children(&mut cursor)
                     .filter(|n| n.kind() == "mod_item")
                 {
@@ -146,9 +115,9 @@ impl Project {
                         if attr.kind() == "attribute_item"
                             && source.attribute_name(attr) == Some("path")
                         {
-                            return Err(format!(
-                                "Cannot establish Rust module ownership with a path override in {file}"
-                            ));
+                            // The worker independently checks shared files across all target roots.
+                            self.overridden.insert(krate.clone(), file.clone());
+                            continue 'children;
                         }
                         preceding = attr.prev_named_sibling();
                     }
@@ -283,9 +252,16 @@ impl Project {
         Ok(())
     }
     pub(super) fn owner(&self, file: &str) -> Result<&(String, Module), String> {
-        self.owners
+        let owner = self
+            .owners
             .get(file)
-            .ok_or_else(|| format!("Cannot establish crate and module ownership of {file}"))
+            .ok_or_else(|| format!("Cannot establish crate and module ownership of {file}"))?;
+        if let Some(source) = self.overridden.get(&owner.0) {
+            return Err(format!(
+                "Cannot establish Rust module ownership with a path override in {source}"
+            ));
+        }
+        Ok(owner)
     }
     pub(super) fn module(&self, site: &Span) -> Result<Module, String> {
         let mut parts = self.owner(&site.file)?.1.clone();

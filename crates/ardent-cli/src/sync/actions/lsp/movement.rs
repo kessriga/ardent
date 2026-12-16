@@ -1,13 +1,17 @@
 //! Only the host translates byte ranges, owns document versions and talks to the server.
 use super::super::{
-    Project, Selection, source_file,
+    Project, Selection,
+    move_worker::Review,
     workspace::{self, SourceReplacement, WorkspaceScope, WorkspaceSnapshot},
 };
 use super::{
     Documents, Inputs, Query as SessionQuery, Server, check_capabilities, error,
     ranges::ReplyRanges, replies::TextEdit,
 };
-use ardent_core::outline::Node;
+use ardent_core::{
+    outline::{self, Node},
+    structure,
+};
 use ardent_format::{
     FormatPlugin, LanguageCommand, MAX_SOURCE_BYTES, patterns,
     semantic_move::{Document, Fact, PathSyntax, Query, QueryKind, Request, Span},
@@ -69,8 +73,31 @@ fn path_name<'a>(syntax: &PathSyntax, path: &'a str) -> Option<&'a str> {
     last
 }
 
+fn key(site: &Span) -> (&str, u32, u32) {
+    (&site.file, site.start, site.end)
+}
+
 fn same(a: &Span, b: &Span) -> bool {
-    a.file == b.file && a.start == b.start && a.end == b.end
+    key(a) == key(b)
+}
+
+fn semantic_digest(facts: &[Fact], worker: Option<String>) -> io::Result<String> {
+    let mut answers = facts
+        .iter()
+        .map(|fact| {
+            let mut locations: Vec<_> = fact.locations.iter().map(key).collect();
+            locations.sort_unstable();
+            (
+                fact.question.kind as u8,
+                key(&fact.question.site),
+                locations,
+            )
+        })
+        .collect::<Vec<_>>();
+    answers.sort_unstable();
+    Ok(structure::content_hash(&serde_json::to_vec(&(
+        answers, worker,
+    ))?))
 }
 
 impl Semantic {
@@ -85,7 +112,7 @@ impl Semantic {
                 c.prototype == "lsp.move" && c.id == format!("{}.{local}", plugin.name)
             })?;
         let node = selection.outline.nodes.get(selection.index?)?;
-        let parent = ardent_core::outline::parent_path(&node.path)?;
+        let parent = outline::parent_path(&node.path)?;
         let owner = selection.outline.nodes.iter().find(|n| n.path == parent)?;
         let assigned = selection
             .tags
@@ -168,8 +195,8 @@ impl Semantic {
             return Err(error("Expected one removal and one insertion"));
         };
         Ok(Request {
-            selected: span(&source_file(&node.path), node.range.clone()),
-            destination: span(&source_file(&parent.path), parent.range.clone()),
+            selected: span(&outline::source_file(&node.path), node.range.clone()),
+            destination: span(&outline::source_file(&parent.path), parent.range.clone()),
             insertion: insertion.range.start as u32,
         })
     }
@@ -246,72 +273,125 @@ impl Semantic {
         }
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
-        self.server
-            .connected_at(SessionQuery::Verify, Some(&revision), active, |docs| {
+        self.with_documents(&revision, active, |docs, active| {
+            let facts = self.collect_facts(docs, snapshot, queries, active)?;
+            let plan = self
+                .plugin
+                .move_repairs(&files, &movement, &facts)
+                .map_err(io::Error::other)?;
+            imports::check_syntax(&plan, self.command.import_keyword.as_deref())?;
+            let map = repairs::apply(&files, &movement, &facts, plan, &mut scope, select, active)?;
+            let projected = repairs::project(snapshot, &scope, &node.path, active)?;
+            let worker = self
+                .command
+                .move_engine
+                .map(|engine| {
+                    docs.worker.verify(
+                        engine,
+                        Review {
+                            before: snapshot,
+                            after: &projected,
+                            identifier: &self.identifier,
+                            visibility: &map.visibility,
+                            removed_imports: &map.removed_imports,
+                        },
+                        |site| map.translate(site),
+                        active,
+                    )
+                })
+                .transpose()?;
+            self.verify_projected(docs, &projected, &map, &facts, active)?;
+            scope.semantic_digest = Some(semantic_digest(&facts, worker)?);
+            Ok(scope)
+        })
+    }
+
+    fn with_documents<T>(
+        &self,
+        revision: &super::Revision,
+        active: &dyn Fn() -> bool,
+        call: impl FnOnce(&mut Documents, &dyn Fn() -> bool) -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.server.connected_at(
+            SessionQuery::Verify,
+            Some(revision),
+            active,
+            |docs, active| {
                 check_capabilities(&self.command.prototype, &docs.session.capabilities)?;
-                let result = (|| {
-                    self.overlay(docs, snapshot, active)?;
-                    let mut facts = Vec::new();
-                    let mut remaining = 16384usize;
-                    for question in queries {
-                        let locations = self.ask(docs, snapshot, &question, active)?;
-                        remaining = remaining
-                            .checked_sub(locations.len())
-                            .ok_or_else(|| error("Too many Move locations"))?;
-                        facts.push(Fact {
-                            question,
-                            locations,
-                        });
-                    }
-                    let plan = self
-                        .plugin
-                        .move_repairs(&files, &movement, &facts)
-                        .map_err(io::Error::other)?;
-                    imports::check_syntax(&plan, self.command.import_keyword.as_deref())?;
-                    let map =
-                        repairs::apply(snapshot, &movement, &facts, plan, &mut scope, select)?;
-                    let projected = repairs::project(snapshot, &scope, &node.path)?;
-                    self.overlay(docs, &projected, active)?;
-                    for (site, owner) in &map.imports {
-                        let query = Query {
-                            kind: QueryKind::Definition,
-                            site: site.clone(),
-                        };
-                        let actual = self.ask(docs, &projected, &query, active)?;
-                        imports::verify_target(owner, &actual)?;
-                    }
-                    for fact in &facts {
-                        let question = Query {
-                            kind: fact.question.kind,
-                            site: map.translate(&fact.question.site)?,
-                        };
-                        let actual = self.ask(docs, &projected, &question, active)?;
-                        let expected = fact
-                            .locations
-                            .iter()
-                            .filter(|loc| {
-                                !map.removed_imports.iter().any(|removed| same(removed, loc))
-                            })
-                            .map(|loc| map.translate(loc))
-                            .collect::<io::Result<Vec<_>>>()?;
-                        if actual.len() != expected.len()
-                            || !expected
-                                .iter()
-                                .all(|target| actual.iter().any(|location| same(target, location)))
-                        {
-                            return Err(error(format!(
-                                "Move changes a binding at {} byte {}",
-                                fact.question.site.file, fact.question.site.start
-                            )));
-                        }
-                    }
-                    Ok(scope)
-                })();
+                let result = call(docs, active);
                 let closed = docs.close_other_documents("", active);
-                let resolved = result?;
+                let answer = result?;
                 closed?;
-                Ok(resolved)
-            })
+                Ok(answer)
+            },
+        )
+    }
+
+    fn collect_facts(
+        &self,
+        docs: &mut Documents,
+        snapshot: &WorkspaceSnapshot,
+        queries: Vec<Query>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<Fact>> {
+        self.overlay(docs, snapshot, active)?;
+        let mut facts = Vec::new();
+        let mut remaining = 16384usize;
+        for question in queries {
+            let locations = self.ask(docs, snapshot, &question, active)?;
+            remaining = remaining
+                .checked_sub(locations.len())
+                .ok_or_else(|| error("Too many Move locations"))?;
+            facts.push(Fact {
+                question,
+                locations,
+            });
+        }
+        Ok(facts)
+    }
+
+    fn verify_projected(
+        &self,
+        docs: &mut Documents,
+        projected: &WorkspaceSnapshot,
+        map: &repairs::Translation,
+        facts: &[Fact],
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        self.overlay(docs, projected, active)?;
+        for (site, owner) in &map.imports {
+            let query = Query {
+                kind: QueryKind::Definition,
+                site: site.clone(),
+            };
+            let actual = self.ask(docs, projected, &query, active)?;
+            imports::verify_target(owner, &actual)?;
+        }
+        let removed: BTreeSet<_> = map.removed_imports.iter().map(key).collect();
+        for fact in facts {
+            let question = Query {
+                kind: fact.question.kind,
+                site: map.translate(&fact.question.site)?,
+            };
+            let actual = self.ask(docs, projected, &question, active)?;
+            let expected = fact
+                .locations
+                .iter()
+                .filter(|loc| !removed.contains(&key(loc)))
+                .map(|loc| {
+                    workspace::check_active(active)?;
+                    map.translate(loc)
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            let actual: BTreeSet<_> = actual.iter().map(key).collect();
+            if actual.len() != expected.len() || actual != expected.iter().map(key).collect() {
+                return Err(error(format!(
+                    "Move changes a binding at {} byte {}",
+                    fact.question.site.file, fact.question.site.start
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn overlay(
@@ -345,16 +425,16 @@ impl Semantic {
         docs.sync_overlay(&uri, &self.server.language, text, active)?;
         let pos = docs.session.encoding.position(text, site.start as usize)?;
         let mut params = json!({"textDocument":{"uri":uri},"position":pos});
-        let method = match question.kind {
+        let (method, references) = match question.kind {
             QueryKind::Declaration
                 if super::advertised(&docs.session.capabilities["declarationProvider"]) =>
             {
-                "textDocument/declaration"
+                ("textDocument/declaration", false)
             }
-            QueryKind::Definition | QueryKind::Declaration => "textDocument/definition",
+            QueryKind::Definition | QueryKind::Declaration => ("textDocument/definition", false),
             QueryKind::References | QueryKind::DependencyReferences => {
                 params["context"] = json!({"includeDeclaration":true});
-                "textDocument/references"
+                ("textDocument/references", true)
             }
         };
         let reply = docs.session.request(method, params, active)?;
@@ -362,21 +442,13 @@ impl Semantic {
         let locations = reply
             .as_array()
             .map_or_else(|| std::slice::from_ref(&reply), Vec::as_slice);
-        if locations.is_empty()
-            || locations.len() > 16384
-            || !matches!(
-                question.kind,
-                QueryKind::References | QueryKind::DependencyReferences
-            ) && locations.len() != 1
-        {
+        if locations.is_empty() || locations.len() > 16384 || !references && locations.len() != 1 {
             return Err(error(format!(
                 "Missing or ambiguous binding in {} at byte {}",
                 site.file, site.start
             )));
         }
-        let mut seen = BTreeSet::new();
-        let mut result = Vec::new();
-        for location in locations {
+        let edits = locations.iter().map(|location| {
             let uri = location
                 .get("targetUri")
                 .unwrap_or(&location["uri"])
@@ -390,15 +462,15 @@ impl Semantic {
             let range = location
                 .get("targetSelectionRange")
                 .unwrap_or(&location["range"]);
-            let checked = ranges.one(
-                snapshot,
-                TextEdit {
-                    uri,
-                    range,
-                    new_text: "",
-                },
-                active,
-            )?;
+            Ok(TextEdit {
+                uri,
+                range,
+                new_text: "",
+            })
+        });
+        let mut seen = BTreeSet::new();
+        let mut result = Vec::with_capacity(locations.len());
+        for checked in ranges.resolve(edits, |file| snapshot.source(file), active)? {
             if checked.range.is_empty() {
                 return Err(error("Empty semantic location"));
             }
@@ -407,13 +479,35 @@ impl Semantic {
             }
             result.push(span(&checked.file, checked.range));
         }
-        if matches!(
-            question.kind,
-            QueryKind::References | QueryKind::DependencyReferences
-        ) && !result.iter().any(|l| same(l, site))
-        {
+        if references && !result.iter().any(|l| same(l, site)) {
             return Err(error("Reference set omits the selected declaration"));
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approval_binds_semantic_answers_independently_of_reply_order() -> io::Result<()> {
+        let mut facts = [Fact {
+            question: Query {
+                kind: QueryKind::References,
+                site: span("lib.rs", 3..8),
+            },
+            locations: vec![span("lib.rs", 3..8), span("caller.rs", 1..6)],
+        }];
+        let digest = semantic_digest(&facts, None)?;
+        facts[0].locations.reverse();
+        assert_eq!(digest, semantic_digest(&facts, None)?);
+        assert_ne!(digest, semantic_digest(&facts, Some("worker".into()))?);
+        facts[0].locations.push(span("caller.rs", 12..17));
+        assert_ne!(digest, semantic_digest(&facts, None)?);
+        facts[0].locations.pop();
+        facts[0].locations[0] = span("caller.rs", 20..25);
+        assert_ne!(digest, semantic_digest(&facts, None)?);
+        Ok(())
     }
 }

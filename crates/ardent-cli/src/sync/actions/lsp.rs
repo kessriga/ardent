@@ -30,6 +30,7 @@ use inputs::{Inputs, Revision};
 use serde_json::{Value, json};
 
 use super::lsp_session::{self, Encoding, Indexing, Session};
+use super::move_worker::Worker;
 use super::workspace::{
     ProviderEdit, SourceReplacement, WorkspaceProvider, WorkspaceRegistration, WorkspaceResolver,
     WorkspaceScope, WorkspaceSnapshot,
@@ -143,6 +144,7 @@ fn user_executable(path: Option<&Path>, package: &str, root: &Path) -> io::Resul
 }
 
 struct Documents {
+    worker: Worker,
     session: Session,
     open: BTreeMap<String, OpenDocument>,
     input_revision: Revision,
@@ -339,7 +341,7 @@ impl Server {
         active: &dyn Fn() -> bool,
         call: impl FnOnce(&mut Documents) -> io::Result<T>,
     ) -> io::Result<T> {
-        self.connected_at(Query::Discover, None, active, call)
+        self.connected_at(Query::Discover, None, active, |docs, _| call(docs))
     }
 
     fn connected_at<T>(
@@ -347,11 +349,12 @@ impl Server {
         query: Query,
         revision: Option<&Revision>,
         active: &dyn Fn() -> bool,
-        call: impl FnOnce(&mut Documents) -> io::Result<T>,
+        call: impl FnOnce(&mut Documents, &dyn Fn() -> bool) -> io::Result<T>,
     ) -> io::Result<T> {
         let connection = self.connection()?;
         let active = || active() && !connection.retired.load(Ordering::Acquire);
         let mut documents = connection.lock(&active)?;
+        let mut worker = None;
         if documents.as_mut().is_some_and(|docs| {
             !docs.session.is_running()
                 || revision.is_some_and(|expected| expected != &docs.input_revision)
@@ -361,22 +364,36 @@ impl Server {
                         || docs.input_revision.incomplete
                         || self.has_enclosing_workspace()))
         }) {
-            documents.take();
+            // A fresh LSP index is required even on an unchanged review. The worker
+            // receives complete snapshots and can reuse its own incremental database.
+            worker = documents.take().map(|d| d.worker);
         }
         let docs = match &mut *documents {
             Some(docs) => docs,
             empty => empty.insert(self.start(revision, &active, connection.retired.clone())?),
         };
+        if let Some(worker) = worker {
+            docs.worker = worker;
+        }
         // Each independent preview and the final authority check must see references outside this project too.
         // Keep the process that negotiated capabilities for the first preview on unchanged inputs.
         if matches!(query, Query::References | Query::Verify) {
             docs.used_index = true;
         }
-        let result = call(docs)?;
+        let result = call(docs, &active);
         if !active() {
+            docs.worker = Default::default();
             return Err(lsp_session::interrupted());
         }
-        Ok(result)
+        if result.as_ref().is_err_and(|e| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::Interrupted | io::ErrorKind::TimedOut
+            )
+        }) {
+            docs.worker = Default::default();
+        }
+        result
     }
 
     /// An enclosing workspace can index sibling crates outside the project's revision and watcher.
@@ -451,6 +468,7 @@ impl Server {
             Indexing::OnDemand
         };
         Ok(Documents {
+            worker: Default::default(),
             session: Session::start(&self.executable, &self.root, indexing, active, retired)?,
             open: BTreeMap::new(),
             input_revision,
@@ -735,7 +753,7 @@ impl Rename {
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
         self.server
-            .connected_at(query, Some(&revision), active, |docs| {
+            .connected_at(query, Some(&revision), active, |docs, active| {
                 docs.close_other_documents(&uri, active)?;
                 if snapshot.relocated().next().is_some() {
                     let sources = ardent_format::patterns::compile(

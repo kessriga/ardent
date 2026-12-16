@@ -1,5 +1,4 @@
 use super::*;
-use crate::actions::names;
 use guest::semantic_move::{ImportTarget, PathSyntax, Repair, RepairKind};
 
 type Dependencies<'a> = BTreeMap<(String, usize), (&'a Span, &'a Span, Module)>;
@@ -110,120 +109,14 @@ pub(super) fn source_import<'tree>(
 }
 
 fn has_glob(node: Node<'_>) -> bool {
-    node.kind() == "use_wildcard" || node.named_children(&mut node.walk()).any(has_glob)
-}
-
-fn check_constructor(
-    file: &File,
-    item: Node<'_>,
-    owner: &[String],
-    destination: &[String],
-) -> Result<(), String> {
-    let Some(fields) = item
-        .child_by_field_name("body")
-        .filter(|n| n.kind() == "ordered_field_declaration_list")
-    else {
-        return Ok(());
-    };
-    for field in fields.children_by_field_name("type", &mut fields.walk()) {
-        let modifier = crate::properties::tuple_field_modifier(field).map_or("", |v| file.text(v));
-        if scope(owner, modifier)?.is_some_and(|path| !destination.starts_with(&path)) {
-            return Err(format!(
-                "Cannot access tuple constructor {} at the destination",
-                file.text(name(item)?)
-            ));
+    let mut pending = vec![node];
+    while let Some(current) = pending.pop() {
+        if current.kind() == "use_wildcard" {
+            return true;
         }
+        pending.extend(current.named_children(&mut current.walk()));
     }
-    Ok(())
-}
-
-fn is_struct_update(node: Node<'_>) -> bool {
-    let Some(expr) = ancestors(node).find(|n| n.kind() == "struct_expression") else {
-        return false;
-    };
-    expr.child_by_field_name("name")
-        .is_some_and(|n| n.byte_range().contains(&node.start_byte()))
-        && expr.child_by_field_name("body").is_some_and(|body| {
-            body.named_children(&mut body.walk())
-                .any(|n| n.kind() == "base_field_initializer")
-        })
-}
-
-fn check_update(
-    file: &File,
-    item: Node<'_>,
-    destination: &[String],
-    caller: &[String],
-) -> Result<(), String> {
-    let Some(fields) = item.child_by_field_name("body") else {
-        return Ok(());
-    };
-    for field in fields
-        .named_children(&mut fields.walk())
-        .filter(|n| n.kind() == "field_declaration")
-    {
-        let modifier = visibility(field).map_or("", |v| file.text(v));
-        if scope(destination, modifier)?.is_some_and(|path| !caller.starts_with(&path)) {
-            return Err(format!(
-                "Cannot verify struct update access to field {}",
-                file.text(name(field)?)
-            ));
-        }
-    }
-    Ok(())
-}
-
-// Inference can require access to a private type that never appears in the moved text.
-fn check_dependency_types(
-    file: &File,
-    decl: Node<'_>,
-    owner: &[String],
-    destination: &[String],
-) -> Result<(), String> {
-    if destination.starts_with(owner) {
-        return Ok(());
-    }
-    let mut pending = Vec::new();
-    if let Some(result) = decl.child_by_field_name("return_type") {
-        pending.push(("return type", result));
-    }
-    if let Some(parameters) = decl.child_by_field_name("parameters") {
-        for param in parameters.named_children(&mut parameters.walk()) {
-            if let Some(ty) = param.child_by_field_name("type") {
-                pending.push(("parameter type", ty));
-            }
-        }
-    }
-    if let Some(ty) = decl.child_by_field_name("type") {
-        pending.push(("dependency type", ty));
-    }
-    if pending.is_empty() {
-        return Ok(());
-    }
-    let body = module_body(decl).ok_or("Cannot verify Rust result type owner")?;
-    while let Some((kind, ty)) = pending.pop() {
-        if ty.kind() != "type_identifier" {
-            pending.extend(ty.named_children(&mut ty.walk()).map(|n| (kind, n)));
-            continue;
-        }
-        let label = file.text(ty);
-        let known = !ty
-            .parent()
-            .is_some_and(|n| n.kind() == "scoped_type_identifier")
-            && body.named_children(&mut body.walk()).any(|n| {
-                matches!(n.kind(), "struct_item" | "enum_item")
-                    && name(n).is_ok_and(|id| names::same(file.text(id), label))
-                    && scope(owner, visibility(n).map_or("", |v| file.text(v))).is_ok_and(
-                        |access| access.is_none_or(|path| destination.starts_with(&path)),
-                    )
-            });
-        if !known {
-            return Err(format!(
-                "Cannot verify access to {kind} {label} at the destination"
-            ));
-        }
-    }
-    Ok(())
+    false
 }
 
 impl Project {
@@ -394,9 +287,6 @@ impl Project {
             }
             let file = &self.files[&observed.file];
             let node = file.node(observed)?;
-            if item.kind() == "struct_item" && is_struct_update(node) {
-                check_update(source, item, destination, &caller)?;
-            }
             // Self follows the verified impl header, which stays in the original module.
             if file.text(node) == "Self" && ancestors(node).any(|n| n.kind() == "impl_item") {
                 continue;
@@ -486,6 +376,61 @@ impl Project {
         Ok(())
     }
 
+    fn trait_import(
+        &self,
+        (trait_file, trait_node): (&File, Node<'_>),
+        (token, site): (Node<'_>, &Span),
+        owner: &[String],
+        destination: &[String],
+        imports: &mut BTreeSet<(u32, String)>,
+        plan: &mut Plan,
+    ) -> Result<(), String> {
+        let selected = &self.movement.selected;
+        let trait_name = trait_file.text(name(trait_node)?);
+        if scope(
+            owner,
+            visibility(trait_node).map_or("", |v| trait_file.text(v)),
+        )?
+        .is_some_and(|access| !destination.starts_with(&access))
+        {
+            return Err(format!(
+                "Trait {trait_name} is inaccessible at the destination"
+            ));
+        }
+        if source_import(&self.files[&selected.file], token, trait_name).is_some() {
+            return Err(format!(
+                "Cannot verify remaining uses of trait import {trait_name}"
+            ));
+        }
+        let import = path(owner, trait_name);
+        let body = ancestors(token)
+            .find(|n| n.kind() == "block" && n.start_byte() >= selected.start as usize)
+            .ok_or("Cannot limit the dependency import to a moved block")?;
+        let at = (body.start_byte() + 1) as u32;
+        let key = (at, import.clone());
+        if owner != destination && imports.insert(key) {
+            let end = IMPORT.len() + 1 + import.len();
+            plan.changes.push(Repair {
+                kind: RepairKind::DependencyImport(ImportTarget {
+                    start: (end - trait_name.len()) as u32,
+                    end: end as u32,
+                }),
+                site: Span {
+                    file: selected.file.clone(),
+                    start: at,
+                    end: at,
+                },
+                text: format!("{IMPORT} {import} {ANONYMOUS_ALIAS};\n"),
+                reason: format!(
+                    "Keep trait method {} in scope",
+                    self.files[&selected.file].text(token)
+                ),
+                evidence: site.clone(),
+            });
+        }
+        Ok(())
+    }
+
     fn repair_dependency<'a>(
         &self,
         answer: &'a Fact,
@@ -515,11 +460,7 @@ impl Project {
         let Some(decl) = item_owner(target) else {
             return Ok(());
         };
-        check_dependency_types(file, decl, &owner, destination)?;
         let token = self.files[&selected.file].node(site)?;
-        if decl.kind() == "struct_item" && token.kind() == "identifier" {
-            check_constructor(file, decl, &owner, destination)?;
-        }
         if owner != self.module(selected)?
             && module_body(token).is_some_and(|body| {
                 body.named_children(&mut body.walk()).any(|n| {
@@ -532,46 +473,14 @@ impl Project {
         if token.kind() == "field_identifier"
             && let Some(trait_node) = ancestors(decl).find(|n| n.kind() == "trait_item")
         {
-            let trait_name = file.text(name(trait_node)?);
-            if scope(&owner, visibility(trait_node).map_or("", |v| file.text(v)))?
-                .is_some_and(|access| !destination.starts_with(&access))
-            {
-                return Err(format!(
-                    "Trait {trait_name} is inaccessible at the destination"
-                ));
-            }
-            if source_import(&self.files[&selected.file], token, trait_name).is_some() {
-                return Err(format!(
-                    "Cannot verify remaining uses of trait import {trait_name}"
-                ));
-            }
-            let import = path(&owner, trait_name);
-            let body = ancestors(token)
-                .find(|n| n.kind() == "block" && n.start_byte() >= selected.start as usize)
-                .ok_or("Cannot limit the dependency import to a moved block")?;
-            let at = (body.start_byte() + 1) as u32;
-            let key = (at, import.clone());
-            if owner != destination && imports.insert(key) {
-                let end = IMPORT.len() + 1 + import.len();
-                plan.changes.push(Repair {
-                    kind: RepairKind::DependencyImport(ImportTarget {
-                        start: (end - trait_name.len()) as u32,
-                        end: end as u32,
-                    }),
-                    site: Span {
-                        file: selected.file.clone(),
-                        start: at,
-                        end: at,
-                    },
-                    text: format!("{IMPORT} {import} {ANONYMOUS_ALIAS};\n"),
-                    reason: format!(
-                        "Keep trait method {} in scope",
-                        self.files[&selected.file].text(token)
-                    ),
-                    evidence: site.clone(),
-                });
-            }
-            return Ok(());
+            return self.trait_import(
+                (file, trait_node),
+                (token, site),
+                &owner,
+                destination,
+                imports,
+                plan,
+            );
         }
         let implementation = ancestors(decl).find(|p| p.kind() == "impl_item");
         // Trait implementations inherit access from the trait. Inherent members have their own grants.

@@ -7,8 +7,8 @@ pub mod patterns;
 mod runtime;
 
 pub use package::{
-    FormatPlugin, FormatSession, InstalledPackages, LanguageCommand, LanguageServer, Package,
-    PackageKind, PluginError, ViewPlugin, ViewTags, bundled_rust_server,
+    FormatPlugin, FormatSession, InstalledPackages, LanguageCommand, LanguageServer, MoveEngine,
+    Package, PackageKind, PluginError, ViewPlugin, ViewTags, bundled_rust_server,
 };
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,

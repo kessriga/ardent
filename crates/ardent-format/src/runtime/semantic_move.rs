@@ -1,7 +1,10 @@
 use super::{CALL_FUEL, RuntimeError, diagnostic};
 use crate::FormatPlugin;
 wasmtime::component::bindgen!({path:"../../wit",world:"semantic-relocation"});
-pub use exports::ardent::format::semantic_move::*;
+pub use exports::ardent::format::semantic_move::{
+    Document, Fact, ImportTarget, PathSyntax, Plan, Query, QueryKind, Repair, RepairKind, Request,
+    Span,
+};
 
 impl FormatPlugin {
     pub fn move_destinations(

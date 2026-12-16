@@ -255,9 +255,9 @@ fn check_module_attributes_and_normalized_names() -> Result<(), String> {
 }
 
 #[test]
-fn discarded_result_still_requires_access() -> Result<(), String> {
+fn repairs_the_call_without_widening_its_result_type() -> Result<(), String> {
     let item = "fn moved() {let _ = make();}";
-    for (visibility, allowed) in [("", false), ("pub(crate)", true)] {
+    for visibility in ["", "pub(crate)"] {
         let src = format!(
             "mod engine {{ {visibility} struct Token; fn make()->Token {{Token}} {item} }} mod control;"
         );
@@ -277,8 +277,17 @@ fn discarded_result_still_requires_access() -> Result<(), String> {
                 }
             })
             .collect::<Vec<_>>();
-        let result = p.repairs(&answers);
-        assert_eq!(result.is_ok(), allowed, "{visibility} {result:?}");
+        let plan = p.repairs(&answers)?;
+        assert_eq!(plan.changes.len(), 2);
+        assert!(
+            plan.changes
+                .iter()
+                .any(|edit| edit.text == "crate::engine::make")
+        );
+        assert!(plan.changes.iter().any(|edit| {
+            edit.site.start == occurrence("a.rs", &src, "fn make").start
+                && edit.text == "pub(crate) "
+        }));
     }
     Ok(())
 }
@@ -358,5 +367,79 @@ fn binary_targets_keep_their_entry_points() -> Result<(), String> {
         }
     }
     project(source, "fn main(){}", "a.rs", "")?;
+    Ok(())
+}
+
+#[test]
+fn rejects_a_shared_target_root() {
+    for manifest in [
+        "[package]\nname='app'\nbuild='./tool.rs'\n[lib]\npath='a.rs'",
+        "[package]\nname='app'\n[[example]]\nname='demo'\npath='./tool.rs'\n[lib]\npath='a.rs'",
+        "bin=[{name='tool',path='tool.rs'}]\n[package]\nname='app'\n[lib]\npath='a.rs'",
+    ] {
+        let docs = vec![
+            document("Cargo.toml", manifest),
+            document("a.rs", "mod tool; mod control;"),
+            document("tool.rs", "fn main() {}"),
+            document("control.rs", ""),
+        ];
+        let request = Request {
+            selected: occurrence("tool.rs", "fn main() {}", "fn main() {}"),
+            destination: occurrence("control.rs", "", ""),
+            insertion: 0,
+        };
+        let err = Component::eligible(docs, vec![request]).expect_err("ambiguous owner");
+        assert!(err.contains("Ambiguous Rust module ownership"), "{err}");
+    }
+}
+
+#[test]
+fn nested_imports_check_the_leaf_without_recursive_calls() -> Result<(), String> {
+    let depth = 300;
+    let import = format!(
+        "use {}moved as renamed{};",
+        "a::{".repeat(depth),
+        "}".repeat(depth)
+    );
+    let src = "mod engine {pub fn moved(){}} mod control;";
+    let p = project(src, "pub fn moved(){}", "control.rs", &import)?;
+    let file = &p.files["control.rs"];
+    let tree = file
+        .tree
+        .root_node()
+        .named_child(0)
+        .and_then(|n| n.child_by_field_name("argument"))
+        .ok_or("missing import")?;
+    assert!(modules::imports(file, tree, "renamed"));
+    assert!(!modules::imports(file, tree, "moved"));
+    Ok(())
+}
+
+#[test]
+fn an_unrelated_crates_path_override_does_not_hide_destinations() -> Result<(), String> {
+    let source = "fn moved(){} mod control;";
+    let docs = vec![
+        document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'"),
+        document("a.rs", source),
+        document("control.rs", ""),
+        document("other/Cargo.toml", "[package]\nname='other'"),
+        document("other/src/lib.rs", r#"#[path="extra.rs"] mod companion;"#),
+        document("other/src/extra.rs", ""),
+    ];
+    let request = Request {
+        selected: occurrence("a.rs", source, "fn moved(){}"),
+        destination: occurrence("control.rs", "", ""),
+        insertion: 0,
+    };
+    assert_eq!(Component::eligible(docs, vec![request])?, [true]);
+    assert!(
+        project(
+            r#"fn moved(){} mod control; #[path="other.rs"] mod extra;"#,
+            "fn moved(){}",
+            "control.rs",
+            ""
+        )
+        .is_err()
+    );
     Ok(())
 }
