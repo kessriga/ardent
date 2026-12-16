@@ -62,6 +62,19 @@ with ambiguous correspondence, name capture or a change to the meaning of `Self`
   bounds to `Item`
 - **AND** both headers, unrelated names, comments and string literals retain their original bytes
 
+#### Scenario: Repeat an enclosing bound on the function
+
+- **GIVEN** both blocks in one module require `Clone` on the same type parameter
+- **WHEN** a function with `where T: Clone` moves to the block that names the parameter `Item`
+- **THEN** the preview shows `where Item: Clone` and the corresponding outline label
+- **AND** a change to that label without the verified substitution prevents publication
+
+#### Scenario: Move a generic function out of a private module
+
+- **GIVEN** a private nested module contains `impl<T> crate::E<T>` and the crate root contains `impl<Item> E<Item>`
+- **WHEN** the reader moves `pub fn moved(x: r#T) -> T { x }` to the root implementation
+- **THEN** both uses become `Item` and the source module remains private
+
 #### Scenario: A function parameter would capture a replacement
 
 - **WHEN** moving `fn pair<U>(value: T, other: U)` from `impl<T> Engine<T>` to `impl<U> Engine<U>` would give two

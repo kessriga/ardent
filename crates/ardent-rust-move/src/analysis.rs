@@ -73,6 +73,10 @@ pub(super) fn collect(
         let file = project.id(&identifier.file, build)?;
         let (root, item, def) = model.selected(file, &identifier)?;
         let owner = model.owner(file, &item)?;
+        let repeated = owner
+            .as_ref()
+            .map_or(&[][..], |o| o.repeated_bounds.as_slice());
+        let dependencies = model.dependencies(file, &item, repeated)?;
         let access = match def {
             Definition::Adt(adt) => model.type_access(adt, previous)?,
             _ => Access::default(),
@@ -87,7 +91,7 @@ pub(super) fn collect(
         }
         let bindings = evidence.bindings(build);
         bindings.diagnostics = model.diagnostics(changed, build)?;
-        bindings.dependencies = model.dependencies(file, &item)?;
+        bindings.dependencies = dependencies;
         model.impact(def, &identifier, &visibility, build, &mut evidence)?;
     }
     Ok(evidence)
@@ -309,6 +313,7 @@ impl<'db> Model<'db> {
         &self,
         file: FileId,
         item: &SyntaxNode,
+        repeated: &[Site],
     ) -> Result<BTreeSet<Dependency>, String> {
         let mut sites = BTreeSet::new();
         let path = self.project.path(file)?;
@@ -326,6 +331,14 @@ impl<'db> Model<'db> {
             }
             if let Some(expr) = ast::Expr::cast(node.clone()) {
                 expressions.push(expr);
+            }
+            if ast::NameRef::can_cast(node.kind())
+                && !repeated.is_empty()
+                && repeated
+                    .binary_search(&self.site(file, node.text_range())?)
+                    .is_ok()
+            {
+                continue;
             }
             let Some(def) = self.reference(&node)? else {
                 continue;

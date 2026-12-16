@@ -1,5 +1,6 @@
 //! Compare enclosing declarations independently of whether the function has callers.
 use super::{Build, MAX_SITES, Model, Project, Site, inherent, inherent_owner};
+use crate::Conflict;
 use hir::{GenericParam, Semantics};
 use ide_db::{FileId, defs::Definition};
 use serde::{Deserialize, Serialize};
@@ -16,16 +17,25 @@ pub struct Parameter {
     pub uses: Vec<Site>,
 }
 
+impl Parameter {
+    /// Compare a resolved use with its declaration, allowing Rust's optional raw prefix.
+    pub fn matches_use(&self, spelling: &str) -> bool {
+        self.name.strip_prefix("r#").unwrap_or(&self.name)
+            == spelling.strip_prefix("r#").unwrap_or(spelling)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Owner {
     pub self_type: Site,
     pub parameters: Vec<Parameter>,
     pub self_uses: Vec<Site>,
-    pub(crate) contract: Contract,
+    pub repeated_bounds: Vec<Site>,
+    contract: Contract,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Contract {
+struct Contract {
     receiver: Vec<Part>,
     bounds: BTreeSet<(Vec<Part>, Vec<Part>)>,
 }
@@ -39,7 +49,7 @@ enum Part {
 }
 
 impl Contract {
-    pub(crate) fn translate<E>(&mut self, map: &impl Fn(Site) -> Result<Site, E>) -> Result<(), E> {
+    fn translate<E>(&mut self, map: &impl Fn(Site) -> Result<Site, E>) -> Result<(), E> {
         let apply = |parts: &mut Vec<Part>| -> Result<(), E> {
             for part in parts {
                 if let Part::Declaration(site) | Part::Prelude(site, _) = part {
@@ -53,6 +63,39 @@ impl Contract {
             apply(&mut lhs)?;
             apply(&mut rhs)?;
             self.bounds.insert((lhs, rhs));
+        }
+        Ok(())
+    }
+}
+
+impl Owner {
+    pub(crate) fn verify(
+        mut self,
+        after: Self,
+        translate: &impl Fn(Site) -> Result<Site, Conflict>,
+    ) -> Result<(), Conflict> {
+        self.contract.translate(translate)?;
+        for site in self
+            .parameters
+            .iter_mut()
+            .flat_map(|p| &mut p.uses)
+            .chain(&mut self.self_uses)
+            .chain(&mut self.repeated_bounds)
+        {
+            *site = translate(site.clone())?;
+        }
+        if self.contract != after.contract
+            || self.self_uses != after.self_uses
+            || self.repeated_bounds != after.repeated_bounds
+            || !self
+                .parameters
+                .iter()
+                .map(|p| &p.uses)
+                .eq(after.parameters.iter().map(|p| &p.uses))
+        {
+            return Err(Conflict::Resolution(
+                "Move changes Rust implementation bindings".into(),
+            ));
         }
         Ok(())
     }
@@ -203,6 +246,8 @@ impl Model<'_> {
             return Ok(None);
         };
         let (order, mut owner) = self.header(file, &block)?;
+        let function = ast::Fn::cast(item.clone()).ok_or("Expected an inherent function")?;
+        owner.repeated_bounds = self.repeated_bounds(file, &function, &order, &owner.contract)?;
         for node in item.descendants() {
             if let Some(param) = self.parameter(&node)
                 && let Some(i) = order.iter().position(|p| *p == param)
@@ -218,12 +263,48 @@ impl Model<'_> {
                 owner.self_uses.push(self.site(file, node.text_range())?);
             }
         }
-        if owner.parameters.iter().map(|p| p.uses.len()).sum::<usize>() + owner.self_uses.len()
+        if owner.parameters.iter().map(|p| p.uses.len()).sum::<usize>()
+            + owner.self_uses.len()
+            + owner.repeated_bounds.len()
             > MAX_SITES
         {
             return Err("Excessive Rust parameter uses".into());
         }
         Ok(Some(owner))
+    }
+
+    // A repeated bare prelude bound has the same lookup scope as the verified impl predicate.
+    fn repeated_bounds(
+        &self,
+        file: FileId,
+        function: &ast::Fn,
+        order: &[GenericParam],
+        contract: &Contract,
+    ) -> Result<Vec<Site>, String> {
+        let mut sites = Vec::new();
+        for pred in function
+            .where_clause()
+            .into_iter()
+            .flat_map(|c| c.predicates())
+        {
+            let Some(ty) = pred.ty() else { continue };
+            if pred.for_binder().is_some() {
+                continue;
+            }
+            let Ok(key) = self.parts(ty.syntax(), &mut order.to_vec()) else {
+                continue;
+            };
+            for bound in pred.type_bound_list().into_iter().flat_map(|l| l.bounds()) {
+                let range = bound.syntax().text_range();
+                if let Ok(parts) = self.bound(file, bound, &mut order.to_vec())
+                    && matches!(parts.as_slice(), [Part::Prelude(_, _)])
+                    && contract.bounds.contains(&(key.clone(), parts))
+                {
+                    sites.push(self.site(file, range)?);
+                }
+            }
+        }
+        Ok(sites)
     }
 
     fn parameter(&self, node: &SyntaxNode) -> Option<GenericParam> {
@@ -336,6 +417,7 @@ impl Model<'_> {
                     .collect::<Option<_>>()
                     .ok_or(missing)?,
                 self_uses: vec![],
+                repeated_bounds: vec![],
                 contract: Contract { receiver, bounds },
             },
         ))

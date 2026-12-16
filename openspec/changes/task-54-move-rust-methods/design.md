@@ -47,6 +47,11 @@ under that mapping, including implicit constraints. Equivalent inline and `where
 specialization, changes in either direction, capture by a function parameter, incomplete evidence or disagreement
 between builds. Equal labels cannot establish identity. Comparing caller sets alone misses changes to unused functions.
 
+When a function repeats a bare prelude trait bound from its implementation, compare the predicate with the enclosing
+contract. The worker can verify `where T: Clone` this way only if both blocks share the same module and the bound
+applies to the same parameter. It records those use ranges in both snapshots. Other unresolved dependencies still block
+the move.
+
 ### Authorize each changed parameter use
 
 Add an optional WebAssembly Interface Types (WIT) export alongside semantic Move, following the optional rename exports.

@@ -1,6 +1,22 @@
 use super::*;
 use ardent_core::view::FieldValue;
 
+fn only_destination<'a>(
+    offers: &'a [WorkspaceActionOffer],
+    parent: &str,
+) -> &'a WorkspaceActionOffer {
+    let offer = offers
+        .iter()
+        .find(|o| o.id.as_str() == "rust.move" && o.enabled)
+        .expect("enabled Rust Move");
+    assert_eq!(offer.arguments.len(), 1);
+    assert_eq!(
+        offer.arguments[0].allowed_values,
+        Some(vec![FieldValue::Text(parent.into())])
+    );
+    offer
+}
+
 #[test]
 fn live_rust_move_preserves_inherent_calls() -> io::Result<()> {
     run_live_rust_case(module_path!(), "move_inherent_method")
@@ -47,17 +63,9 @@ fn calls(e:&mut Engine,o:&mut Other){ e.reset(); Engine::reset(e); o.reset(); }
         ),
     )?;
     let (outline_actions, _) = project.action_choices(target, &revision, &|| true)?;
-    let offer = outline_actions
-        .workspace
-        .iter()
-        .find(|o| o.id.as_str() == "rust.move")
-        .expect("method move");
+    let offer = only_destination(&outline_actions.workspace, parent);
     let (agent, _) = project.agent_action_choices(target, &|| true)?;
     assert!(agent.workspace.contains(offer));
-    assert_eq!(
-        offer.arguments[0].allowed_values,
-        Some(vec![FieldValue::Text(parent.into())])
-    );
     for invalid in [
         "a.rs#impl Other",
         "control.rs",
@@ -183,29 +191,21 @@ fn live_rust_move_rebinds_only_enclosing_parameters() -> io::Result<()> {
 fn move_inherent_constructor() -> io::Result<()> {
     let source = br#"trait Bound {}
 struct Engine<T>(T);
-impl<T: Bound> Engine<T> {
+impl<T: Clone + Bound> Engine<T> {
     /// Keep T
-    fn new(value:T)->Self where T: Bound { let x:T=value; Self(x) }
+    fn new(value:T)->Self where T: Clone + Bound { let x:T=value; Self(x) }
     fn again(value:T)->Self { Self::new(value) }
 }
-impl<Item> Engine<Item> where Item: Bound {}
+impl<Item> Engine<Item> where Item: Clone + Bound {}
 impl<U> Engine<U> {}
-fn make<T:Bound>(v:T)->Engine<T>{ Engine::new(v) }
+fn make<T:Clone + Bound>(v:T)->Engine<T>{ Engine::new(v) }
 "#;
     let (dir, mut project) = crate_project(source)?;
     let target = "a.rs#impl Engine<T>/fn new";
     let parent = "a.rs#impl Engine<Item>";
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
     let (actions, _) = project.action_choices(target, &revision, &|| true)?;
-    let offer = actions
-        .workspace
-        .iter()
-        .find(|o| o.id.as_str() == "rust.move")
-        .expect("constructor move");
-    assert_eq!(
-        offer.arguments[0].allowed_values,
-        Some(vec![FieldValue::Text(parent.into())])
-    );
+    only_destination(&actions.workspace, parent);
     assert!(
         project
             .review_workspace_action(
@@ -229,13 +229,49 @@ fn make<T:Bound>(v:T)->Engine<T>{ Engine::new(v) }
     selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;
     let text = fs::read_to_string(dir.path().join("a.rs"))?;
     assert!(
-        text.contains("fn new(value:Item)->Self where Item: Bound { let x:Item=value; Self(x) }"),
+        text.contains(
+            "fn new(value:Item)->Self where Item: Clone + Bound { let x:Item=value; Self(x) }"
+        ),
         "{text}"
     );
     assert!(
         text.contains("/// Keep T")
             && text.contains("fn again(value:T)->Self { Self::new(value) }")
     );
+    check_crate(dir.path(), "a.rs")
+}
+
+#[test]
+fn live_rust_move_rebinds_raw_uses_from_a_private_module() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_private_generic")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_private_generic() -> io::Result<()> {
+    let source = br#"struct E<T>(T);
+mod outer { mod hidden { impl<T> crate::E<T> { pub fn moved(x:r#T)->T {x} } } }
+impl<Item> E<Item> {}
+"#;
+    let (dir, mut project) = crate_project(source)?;
+    let target = "a.rs#mod outer/mod hidden/impl crate::E<T>/fn moved";
+    let parent = "a.rs#impl E<Item>";
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let (actions, _) = project.action_choices(target, &revision, &|| true)?;
+    only_destination(&actions.workspace, parent);
+    let selected = project.select(target, Some(&revision), Some(&|| true))?;
+    let review = selected.prepare_workspace(
+        &project,
+        target,
+        "rust.move",
+        &[parent.into()],
+        &Default::default(),
+        &|| true,
+    )?;
+    selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;
+    let text = fs::read_to_string(dir.path().join("a.rs"))?;
+    assert!(text.contains("pub fn moved(x:Item)->Item {x}"), "{text}");
+    assert!(text.contains("mod outer { mod hidden {"));
     check_crate(dir.path(), "a.rs")
 }
 
@@ -320,15 +356,7 @@ fn move_recursive_method() -> io::Result<()> {
     fs::remove_file(tags)?;
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
     let (choices, _) = project.action_choices(target, &revision, &|| true)?;
-    let offer = choices
-        .workspace
-        .iter()
-        .find(|o| o.id.as_str() == "rust.move")
-        .expect("recursive move");
-    assert_eq!(
-        offer.arguments[0].allowed_values,
-        Some(vec![FieldValue::Text(parent.into())])
-    );
+    only_destination(&choices.workspace, parent);
     let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
     let plan: Plan = serde_json::from_value(json!({"steps":[
         {"reason":"Call reset","verb":"set-property","target":{"node_path":"a.rs#fn run/body"},"arguments":["system.node.content","Engine.reset(true);"]},

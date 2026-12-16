@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Parameters {
     pub owner: Option<Span>,
     pub edits: Vec<SourceReplacement>,
+    repeated_bounds: Vec<Site>,
     uses: BTreeMap<(u32, u32), Binding>,
 }
 
@@ -141,6 +142,7 @@ impl Parameters {
         };
         let mut result = Self {
             owner: Some(owner.clone()),
+            repeated_bounds: source.repeated_bounds,
             ..Self::default()
         };
         for usage in source.self_uses {
@@ -184,23 +186,35 @@ impl Parameters {
             destination: extent(&new.declaration),
         };
         for usage in &old.uses {
-            self.bind(&documents.request.selected, usage, binding.clone())?;
+            let bytes = range(&location(usage));
+            let mut reference = binding.clone();
             if !requires_edit(old, new) {
+                reference.length = bytes.len();
+                self.bind(&documents.request.selected, usage, reference)?;
                 continue;
             }
-            let bytes = range(&location(usage));
-            if documents.original.get(bytes.clone()) != Some(old.name.as_bytes()) {
-                return Err(error("Invalid Rust parameter spelling"));
-            }
+            self.bind(&documents.request.selected, usage, reference)?;
+            let spelling = documents
+                .original
+                .get(bytes.clone())
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .filter(|s| old.matches_use(s))
+                .ok_or_else(|| error("Invalid Rust parameter spelling"))?;
             expected.insert(extent(usage), pair);
             self.edits.push(SourceReplacement {
                 file: usage.file.clone(),
                 range: bytes,
-                old: old.name.clone(),
+                old: spelling.to_owned(),
                 new: new.name.clone(),
             });
         }
         Ok(())
+    }
+
+    pub fn repeated_bound(&self, site: &Span) -> bool {
+        self.repeated_bounds
+            .binary_search_by_key(&(site.start, site.end), |s| (s.start, s.end))
+            .is_ok()
     }
 
     pub fn definition<'a>(&'a self, usage: &Span, original: &'a Span) -> &'a Span {
@@ -237,9 +251,10 @@ fn verify(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::error::Error;
+
     #[test]
-    fn missing_export_filters_only_required_substitutions() -> Result<(), Box<dyn std::error::Error>>
-    {
+    fn missing_export_filters_only_required_substitutions() -> Result<(), Box<dyn Error>> {
         use ardent_rust_move::{Engine, Snapshot};
         use std::{fs, path::Path};
 

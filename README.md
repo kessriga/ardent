@@ -1001,8 +1001,9 @@ field access or imports.
 
 The blocks must have equivalent generic arguments and bounds. If you move a constructor from `impl<T> Engine<T>` to
 `impl<Item> Engine<Item>`, the preview changes `fn new(value: T)` to `fn new(value: Item)`. Only uses of the enclosing
-parameter change. Ardent refuses the move if a name would refer to a different declaration or if it cannot verify the
-correspondence. A function without callers must pass the same checks.
+parameter change, including raw spellings such as `r#T`. If a method repeats an `impl` bound such as `where T: Clone`,
+Ardent can verify that bound within the same module. Ardent refuses the move if a name would refer to a different
+declaration or if it cannot verify the correspondence. A function without callers must pass the same checks.
 
 Rust Move reads `Cargo.toml` to identify targets and local dependencies. It leaves the manifest unchanged. Ardent
 follows Cargo library and binary targets, including binaries in `src/bin/`, and ordinary Rust module declarations. A

@@ -1,4 +1,4 @@
-use crate::{Bindings, Conflict, Coverage, Dependency, Diagnostics, Evidence, Owner, Site};
+use crate::{Bindings, Conflict, Coverage, Dependency, Diagnostics, Evidence, Site};
 use std::collections::BTreeSet;
 
 impl Evidence {
@@ -24,25 +24,7 @@ impl Evidence {
         }
         match (self.owner, projected.owner) {
             (None, None) => {}
-            (Some(mut before), Some(after)) => {
-                before.contract.translate(&translate)?;
-                let uses = |o: &Owner| {
-                    o.parameters
-                        .iter()
-                        .map(|p| p.uses.clone())
-                        .chain([o.self_uses.clone()])
-                        .collect::<Vec<_>>()
-                };
-                let mut expected = uses(&before);
-                for site in expected.iter_mut().flatten() {
-                    *site = translate(site.clone())?;
-                }
-                if before.contract != after.contract || expected != uses(&after) {
-                    return Err(Conflict::Resolution(
-                        "Move changes Rust implementation bindings".into(),
-                    ));
-                }
-            }
+            (Some(before), Some(after)) => before.verify(after, &translate)?,
             _ => {
                 return Err(Conflict::Resolution(
                     "Move changes Rust declaration kind".into(),

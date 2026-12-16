@@ -303,7 +303,7 @@ impl Semantic {
     ) -> io::Result<WorkspaceScope> {
         let files = self.documents(snapshot, active)?;
         let movement = Self::request(node, parent, &scope)?;
-        let queries = self.questions(&files, &movement)?;
+        let mut queries = self.questions(&files, &movement)?;
         if self.check_destinations(&files, std::slice::from_ref(&movement))? != [true] {
             return Err(error("Move provider marked this destination ineligible"));
         }
@@ -318,6 +318,7 @@ impl Semantic {
             } else {
                 Parameters::default()
             };
+            queries.retain(|q| !parameters.repeated_bound(&q.site));
             let facts = self.collect_facts(docs, snapshot, queries, active)?;
             let plan = self
                 .plugin

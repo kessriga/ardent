@@ -1,4 +1,4 @@
-use super::{Engine, Site, Snapshot};
+use super::{Engine, Owner, Site, Snapshot};
 use std::collections::BTreeMap;
 
 fn input(text: &str, name: &str) -> Snapshot {
@@ -143,7 +143,7 @@ fn rejects_trait_members_and_nested_functions() {
     }
 }
 
-fn candidate(source: &str) -> Option<super::Owner> {
+fn candidate(source: &str) -> Option<Owner> {
     let at = source.rfind("{}").expect("empty destination") as u32 + 1;
     Engine::default()
         .candidates(
@@ -189,6 +189,22 @@ fn compares_resolved_owners_and_constraints_even_without_callers() {
     assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved(){}} impl<A,B> E<B> {}").is_none());
     assert!(candidate("struct E; impl E {fn moved(){}} mod other {struct E; impl E {}}").is_none());
     assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved<U>(){}} impl<U> E<U> {}").is_none());
+}
+
+#[test]
+fn accepts_only_repeated_prelude_predicates_on_the_same_parameter() {
+    let source = "struct E<T,U>(T,U); impl<T: Clone,U> E<T,U> {fn moved(x:T) where T: Clone {}}";
+    let mut engine = Engine::default();
+    let owner = engine
+        .analyze(input(source, "moved"))
+        .expect("same bound")
+        .owner
+        .expect("inherent");
+    assert_eq!(owner.repeated_bounds.len(), 1);
+    for bound in ["U: Clone", "T: Missing", "T: Copy"] {
+        let changed = source.replace("where T: Clone", &format!("where {bound}"));
+        assert!(engine.analyze(input(&changed, "moved")).is_err(), "{bound}");
+    }
 }
 
 #[test]
