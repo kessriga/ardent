@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:05'
-updated_date: '2026-12-16 14:29'
+updated_date: '2026-12-16 15:35'
 labels: []
 dependencies: []
 references:
@@ -86,4 +86,18 @@ constraints recheck retained defaults. Sync validates defaults on orphaned entri
 check targets. Default errors identify the property and failed constraint. The final RUST_TEST_THREADS=2 just check-fast
 passed with 318 CLI tests, 47 browser tests and 86 sync tests. Direct CLI checks confirmed that failed validation and
 incomplete sync preserved the original files. The maintainer’s full just check and the OpenSpec archive remain open.
+
+Third review plan. Recheck provider availability before clearing and validate saved plugin values before copying them.
+Defer repairs for unverifiable targets. Distinguish missing lists from empty ones and show the fields of explicit plugin
+defaults. Simplify the validation paths and test each failure before running the fast gate.
+
+Fixed all five behavior issues and six standards findings from the third review. Clears recheck provider availability.
+Sync and inheritance changes check saved dates. Sync defers reference repairs until it can verify the target. The
+Inspector distinguishes cleared lists from empty lists and shows the fields of explicit DateTime defaults. Shared
+declaration checks and clearer errors keep the property and type names together.
+
+RUST_TEST_THREADS=2 just check-fast passed with 321 CLI tests, 47 browser tests and 87 sync tests. Earlier browser runs
+timed out in creation and rename tests. All passed together on retry without changing the assertions or timeouts. Direct
+CLI checks confirmed that invalid dates and unverifiable reference defaults preserve authored files and that repairs
+resume when the target is valid. The maintainer’s full just check and the OpenSpec archive remain open.
 <!-- SECTION:NOTES:END -->
