@@ -1,0 +1,13 @@
+package ardent:format@0.1.0;
+
+/// Byte ranges in the original source or destination document.
+interface move-parameters {
+    record extent { start: u32, end: u32 }
+    record parameter { original: extent, destination: extent }
+    record substitution { usage: extent, binding: parameter }
+    propose: func(source: list<u8>, selected: extent, parameters: list<parameter>, resolved: list<extent>) -> list<substitution>;
+}
+
+world source-move-parameters {
+    export move-parameters;
+}

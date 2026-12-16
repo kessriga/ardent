@@ -1,4 +1,5 @@
-//! Cargo target discovery for the Rust component and verifier, using only reviewed documents.
+//! Cargo target discovery and Rust name comparison shared by the component and verifier.
+pub mod identifiers;
 mod links;
 
 use serde::{Deserialize, Serialize};

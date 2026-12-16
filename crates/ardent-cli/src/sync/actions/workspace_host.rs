@@ -14,7 +14,8 @@ use ardent_core::view::AnchorIndex;
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{
-    self, PreparedWorkspaceEdit, WorkspaceRegistration, WorkspaceRevisions, WorkspaceSnapshot,
+    self, PreparedWorkspaceEdit, SourceReplacement, WorkspaceRegistration, WorkspaceRevisions,
+    WorkspaceSnapshot,
 };
 use super::{
     PreparedEdit, Project, Selection, SourcePreview, StagedSource, TagRevisions, action_revision,
@@ -259,7 +260,7 @@ impl Selection {
             .get(&self.file)
             .ok_or_else(|| io::Error::other("The action did not edit its declaration"))?;
         let transfer = if let Some(relocation) = self.relocation.iter().find(|r| r.handles(id)) {
-            let paths = relocation.verify(&edit, node, arguments)?;
+            let paths = relocation.verify(&edit, node, arguments, &edit.substitutions)?;
             let mut plugin = self.plugin.clone();
             let outlines = edit
                 .files
@@ -356,7 +357,7 @@ impl Selection {
         let result_file = source_file(&request.edit.result_path);
         let changed = request.edit.files.get(&result_file).ok_or_else(stale)?;
         if let Some(transfer) = &request.transfer {
-            request.verify_transfer(&self, transfer)?;
+            request.verify_transfer(&self, transfer, &request.edit.substitutions)?;
             transfer.preflight(&project.root)?
         }
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
@@ -455,7 +456,12 @@ fn projected_declaration(
 }
 
 impl WorkspaceRequest {
-    fn verify_transfer(&self, current: &Selection, transfer: &Transfer) -> io::Result<()> {
+    fn verify_transfer(
+        &self,
+        current: &Selection,
+        transfer: &Transfer,
+        substitutions: &[SourceReplacement],
+    ) -> io::Result<()> {
         let provider = current
             .relocation
             .iter()
@@ -465,7 +471,7 @@ impl WorkspaceRequest {
             .index
             .and_then(|index| current.outline.nodes.get(index))
             .ok_or_else(stale)?;
-        if provider.verify(&self.edit, node, &self.arguments)? != transfer.paths {
+        if provider.verify(&self.edit, node, &self.arguments, substitutions)? != transfer.paths {
             return Err(stale());
         }
         Ok(())
@@ -570,7 +576,7 @@ impl WorkspaceRequest {
         workspace::verify_scope(&self.edit.replacements, &scope.replacements, active)?;
         workspace::verify_moves(&self.edit.moves, &scope.moves)?;
         if let Some(transfer) = &self.transfer {
-            self.verify_transfer(current, transfer)?;
+            self.verify_transfer(current, transfer, &scope.substitutions)?;
             if transfer.semantic_digest != scope.semantic_digest {
                 return Err(io::Error::other(
                     "Move callers or dependencies changed. Preview the action again.",

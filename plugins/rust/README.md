@@ -68,6 +68,10 @@ body. Both actions are available by default.
 
 ## Reorder declarations
 
+Use `>rust.move` to move a method or associated function into another inherent `impl` block for the same type in the
+same crate. Ardent checks generic arguments and bounds and shows any changes to parameter names in the preview. It keeps
+the source block even when empty. Trait members and associated constants cannot move between blocks.
+
 Move a declaration before or after a sibling using `move-node`. At file scope, in a module, or in a function body, the
 sibling can have a different item kind. The same action reorders trait, impl and extern members, struct and union
 fields, enum variants and their fields, parameters, generics, where predicates and attached annotations. A declaration

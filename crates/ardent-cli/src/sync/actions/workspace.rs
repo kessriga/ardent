@@ -69,13 +69,14 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
         snapshot: &WorkspaceSnapshot,
         node: &Node,
         arguments: &[FieldValue],
-        scope: &[SourceReplacement],
+        scope: &WorkspaceScope,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit>;
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceScope {
+    pub substitutions: Vec<SourceReplacement>,
     pub semantic_digest: Option<String>,
     pub notes: Vec<String>,
     pub replacements: Vec<SourceReplacement>,
@@ -89,12 +90,34 @@ pub(crate) struct ProviderEdit {
     pub replacements: Vec<SourceReplacement>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct SourceReplacement {
     pub file: String,
     pub range: Range<usize>,
     pub old: String,
     pub new: String,
+}
+
+pub(super) fn repaired_text(
+    file: &str,
+    selected: Range<usize>,
+    old: &str,
+    edits: &[SourceReplacement],
+) -> io::Result<String> {
+    let mut payload = old.to_owned();
+    let mut limit = selected.end;
+    for edit in edits.iter().rev() {
+        if edit.file != file || edit.range.start < selected.start || edit.range.end > selected.end {
+            continue;
+        }
+        let local = edit.range.start - selected.start..edit.range.end - selected.start;
+        if edit.range.end > limit || old.get(local.clone()) != Some(edit.old.as_str()) {
+            return Err(io::Error::other("Overlapping or stale declaration repairs"));
+        }
+        payload.replace_range(local, &edit.new);
+        limit = edit.range.start;
+    }
+    Ok(payload)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -298,10 +321,9 @@ impl WorkspaceSnapshot {
         let scope = registration
             .resolver
             .resolve_write_scope(self, node, arguments, active)?;
-        let answer =
-            registration
-                .provider
-                .prepare(self, node, arguments, &scope.replacements, active)?;
+        let answer = registration
+            .provider
+            .prepare(self, node, arguments, &scope, active)?;
         if registration.resolver.revision(self.files(), active)? != self.revisions.resolver {
             return Err(io::Error::other(
                 "Resolution changed. Preview the action again.",
@@ -381,6 +403,7 @@ impl WorkspaceSnapshot {
             super::workspace_publish::review_moves(&self.root, &edit.moves, self.files(), active)?;
         self.verify_move_policy(&edit.moves, &move_directories, active)?;
         Ok(PreparedWorkspaceEdit {
+            substitutions: scope.substitutions.clone(),
             semantic_digest: scope.semantic_digest.clone(),
             notes: scope.notes.clone(),
             result_path: edit.result_path,
@@ -523,6 +546,8 @@ mod file_bytes {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparedWorkspaceEdit {
+    #[serde(skip)]
+    pub substitutions: Vec<SourceReplacement>,
     #[serde(skip)]
     pub semantic_digest: Option<String>,
     #[serde(skip)]

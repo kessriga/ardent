@@ -3,12 +3,15 @@ use super::{
     error, io, key, range, same, span, workspace,
 };
 use super::{
-    PathSyntax,
+    Parameters, PathSyntax,
     imports::{self, Import},
 };
 use crate::sync::actions::workspace::ProviderEdit;
 use ardent_format::semantic_move::{Plan, QueryKind, Repair, RepairKind};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
 
 pub(super) fn contains(outer: &Span, inner: &Span) -> bool {
     outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
@@ -73,16 +76,18 @@ fn verify_visibility(
 }
 
 pub(super) fn apply(
-    files: &[Document],
+    evidence: Evidence<'_>,
     request: &Request,
-    facts: &[Fact],
     plan: Plan,
+    mut parameters: Parameters,
     scope: &mut WorkspaceScope,
     select: impl Fn(&str) -> io::Result<Selection>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Translation> {
-    let mut approved = Approved::default();
-    let evidence = Evidence::new(facts, files);
+    let mut approved = Approved {
+        edits: mem::take(&mut parameters.edits),
+        ..Default::default()
+    };
     scope.notes = plan.warnings;
     for change in plan.changes {
         workspace::check_active(active)?;
@@ -92,12 +97,12 @@ pub(super) fn apply(
         approved.authorize(request, &evidence, &plan.syntax, change, &select, active)?;
     }
     workspace::check_active(active)?;
-    approved.relocate(request, scope)
+    approved.relocate(request, scope, parameters)
 }
 
 type Location<'a> = (&'a str, u32, u32);
 
-struct Evidence<'a> {
+pub(super) struct Evidence<'a> {
     facts: &'a [Fact],
     sources: BTreeMap<&'a str, &'a str>,
     sites: BTreeSet<Location<'a>>,
@@ -105,7 +110,7 @@ struct Evidence<'a> {
 }
 
 impl<'a> Evidence<'a> {
-    fn new(facts: &'a [Fact], files: &'a [Document]) -> Self {
+    pub(super) fn new(facts: &'a [Fact], files: &'a [Document]) -> Self {
         let sources = files
             .iter()
             .map(|d| (d.file.as_str(), d.text.as_str()))
@@ -207,7 +212,12 @@ impl Approved {
         Ok(())
     }
 
-    fn relocate(self, request: &Request, scope: &mut WorkspaceScope) -> io::Result<Translation> {
+    fn relocate(
+        self,
+        request: &Request,
+        scope: &mut WorkspaceScope,
+        parameters: Parameters,
+    ) -> io::Result<Translation> {
         let Self {
             mut edits,
             visibility,
@@ -223,7 +233,12 @@ impl Approved {
             .find(old)
             .ok_or_else(|| error("Missing relocation payload"))?;
         edits.sort_by_key(|e| (e.file.clone(), e.range.start, e.range.end));
-        let payload = repaired_payload(request, old, &edits)?;
+        let payload = workspace::repaired_text(
+            &request.selected.file,
+            range(&request.selected),
+            old,
+            &edits,
+        )?;
         insertion
             .new
             .replace_range(prefix..prefix + old.len(), &payload);
@@ -231,9 +246,12 @@ impl Approved {
         let at = request.insertion as usize;
         let mut result = at + prefix;
         let mut outside = vec![removal.clone(), insertion.clone()];
-        for edit in &edits {
-            if !contains(&selected, &span(&edit.file, edit.range.clone())) {
-                outside.push(edit.clone())
+        scope.substitutions.clear();
+        for edit in edits {
+            if contains(&selected, &span(&edit.file, edit.range.clone())) {
+                scope.substitutions.push(edit);
+            } else {
+                outside.push(edit);
             }
         }
         for edit in &outside {
@@ -244,12 +262,11 @@ impl Approved {
                     + edit.new.len();
             }
         }
-        let inside = Offsets::new(edits.iter().filter(|edit| {
-            edit.file == selected.file && edit.range.start >= selected.start as usize
-        }))?;
+        let inside = Offsets::new(&scope.substitutions)?;
         let external = Offsets::new(&outside)?;
         scope.replacements = outside;
         let mut map = Translation {
+            parameters,
             selected,
             destination: request.destination.file.clone(),
             result,
@@ -286,26 +303,6 @@ fn verify_path(
     }
 
     Ok(())
-}
-
-fn repaired_payload(
-    request: &Request,
-    old: &str,
-    edits: &[SourceReplacement],
-) -> io::Result<String> {
-    let mut payload = old.to_owned();
-    let mut limit = request.selected.end as usize;
-    for edit in edits.iter().rev() {
-        if contains(&request.selected, &span(&edit.file, edit.range.clone())) {
-            if edit.range.end > limit {
-                return Err(error("Overlapping declaration repairs"));
-            }
-            let start = request.selected.start as usize;
-            payload.replace_range(edit.range.start - start..edit.range.end - start, &edit.new);
-            limit = edit.range.start;
-        }
-    }
-    Ok(payload)
 }
 
 pub(super) fn project(
@@ -370,6 +367,7 @@ impl Offsets {
 }
 
 pub(super) struct Translation {
+    pub parameters: Parameters,
     selected: Span,
     destination: String,
     result: usize,
@@ -414,7 +412,11 @@ impl Translation {
             &site.file
         };
         let start = end
-            .checked_sub(range(site).len())
+            .checked_sub(if moved {
+                self.parameters.length(site)
+            } else {
+                range(site).len()
+            })
             .ok_or_else(|| error("Invalid projected location"))?;
         Ok(span(file, start..end))
     }
@@ -447,6 +449,42 @@ mod tests {
     }
 
     #[test]
+    fn swaps_parameter_names_on_original_ranges_only() -> io::Result<()> {
+        let request = Request {
+            selected: span("lib.rs", 10..19),
+            destination: span("b.rs", 0..0),
+            insertion: 0,
+        };
+        let edit = |range, old: &str, new: &str| SourceReplacement {
+            file: "lib.rs".into(),
+            range,
+            old: old.into(),
+            new: new.into(),
+        };
+        let mut edits = [edit(11..12, "T", "Item"), edit(14..18, "Item", "T")];
+        assert_eq!(
+            workspace::repaired_text(
+                &request.selected.file,
+                range(&request.selected),
+                "(T, Item)",
+                &edits
+            )?,
+            "(Item, T)"
+        );
+        edits[0].range.end = 15;
+        assert!(
+            workspace::repaired_text(
+                &request.selected.file,
+                range(&request.selected),
+                "(T, Item)",
+                &edits
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn cancelled_repairs_stop_before_validating_the_next_change() {
         let request = Request {
             selected: span("lib.rs", 0..5),
@@ -470,10 +508,10 @@ mod tests {
             }],
         };
         let result = apply(
-            &[],
+            Evidence::new(&[], &[]),
             &request,
-            &[],
             plan,
+            Parameters::default(),
             &mut WorkspaceScope::default(),
             |_| Err(error("unexpected selection")),
             &|| false,

@@ -22,6 +22,15 @@ impl Evidence {
         if self.root != projected.root {
             return Err(Conflict::Resolution("Move changes the owning crate".into()));
         }
+        match (self.owner, projected.owner) {
+            (None, None) => {}
+            (Some(before), Some(after)) => before.verify(after, &translate)?,
+            _ => {
+                return Err(Conflict::Resolution(
+                    "Move changes Rust declaration kind".into(),
+                ));
+            }
+        }
         let removed = removed_imports.into_iter().collect();
         self.production
             .verify(projected.production, &removed, &translate)?;

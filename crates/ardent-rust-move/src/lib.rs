@@ -3,6 +3,7 @@
 //! using the same byte translation that it applies to the LSP evidence.
 mod analysis;
 mod project;
+pub use analysis::owners::{Candidates, Owner, Parameter};
 mod verification;
 
 use ardent_rust_project::DiscoveryError;
@@ -49,6 +50,8 @@ pub struct Dependency {
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Evidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Owner>,
     coverage: Coverage,
     pub root: String,
     pub access: Access,
@@ -111,15 +114,33 @@ impl std::error::Error for Conflict {}
 pub struct Engine(Option<Project>);
 
 impl Engine {
-    pub fn analyze(&mut self, snapshot: Snapshot) -> Result<Evidence, Conflict> {
-        if self.0.as_ref().is_none_or(|p| !p.matches(&snapshot.files)) {
-            self.0 = Some(Project::load(&snapshot.files)?);
+    fn load(&mut self, files: BTreeMap<String, String>) -> Result<&Project, Conflict> {
+        if self.0.as_ref().is_none_or(|p| !p.matches(&files)) {
+            self.0 = Some(Project::load(&files)?);
         }
         let project = self
             .0
             .as_mut()
             .ok_or_else(|| Conflict::Project("Missing Rust project".into()))?;
-        project.update(snapshot.files);
+        project.update(files);
+        Ok(project)
+    }
+
+    /// Return the verified inherent destinations, or `None` for a module item.
+    pub fn candidates(
+        &mut self,
+        snapshot: Snapshot,
+        locations: &[Site],
+    ) -> Result<Option<Candidates>, Conflict> {
+        let project = self.load(snapshot.files)?;
+        hir::attach_db(&project.db, || {
+            analysis::owners::candidates(project, &snapshot.identifier, locations)
+        })
+        .map_err(Conflict::Resolution)
+    }
+
+    pub fn analyze(&mut self, snapshot: Snapshot) -> Result<Evidence, Conflict> {
+        let project = self.load(snapshot.files)?;
         hir::attach_db(&project.db, || {
             analysis::collect(
                 project,

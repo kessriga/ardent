@@ -7,6 +7,13 @@ fn document(file: &str, text: &str) -> Document {
     }
 }
 
+fn library(text: &str) -> Vec<Document> {
+    vec![
+        document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
+        document("a.rs", text),
+    ]
+}
+
 fn occurrence(file: &str, text: &str, needle: &str) -> Span {
     let start = text.find(needle).expect("fixture site") as u32;
     Span {
@@ -39,6 +46,141 @@ fn project(source: &str, item: &str, dest: &str, body: &str) -> Result<Project, 
             insertion: at as u32,
         },
     )
+}
+
+#[test]
+fn inherent_moves_keep_call_paths_and_both_blocks() -> Result<(), String> {
+    let item = "pub fn reset(&mut self){}";
+    for source in [
+        format!("struct E; impl E {{ {item} }} impl E {{}}"),
+        format!("struct E; impl E {{}} impl E {{ {item} }}"),
+    ] {
+        let start = source.find("impl E {}").expect("empty");
+        let text = format!("{source} fn caller(e:&mut E){{ e.reset(); E::reset(e); }}");
+        let mut request = Request {
+            selected: occurrence("a.rs", &text, item),
+            destination: occurrence("a.rs", &text, "impl E {}"),
+            insertion: (start + 8) as u32,
+        };
+        let files = || library(&text);
+        let p = Project::new(files(), request.clone())?;
+        let facts = vec![Fact {
+            question: p.questions()?.remove(0),
+            locations: text
+                .match_indices("reset")
+                .map(|(i, _)| Span {
+                    file: "a.rs".into(),
+                    start: i as u32,
+                    end: i as u32 + 5,
+                })
+                .collect(),
+        }];
+        let plan = p.repairs(&facts)?;
+        assert!(plan.changes.is_empty() && plan.warnings.is_empty());
+        request.insertion = text.len() as u32;
+        assert!(Project::new(files(), request).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn enclosing_parameters_do_not_require_access_to_the_source_module() -> Result<(), String> {
+    let item = "pub fn moved(_: T) {}";
+    let dest = "impl<U> E<U> {}";
+    let text = format!(
+        "struct E<T>(T); mod outer {{ mod hidden {{ impl<T> crate::E<T> {{ {item} }} }} }} {dest}"
+    );
+    let request = Request {
+        selected: occurrence("a.rs", &text, item),
+        destination: occurrence("a.rs", &text, dest),
+        insertion: (text.len() - 1) as u32,
+    };
+    let files = library(&text);
+    let mut binding = occurrence("a.rs", &text, "impl<T>");
+    binding.start += 5;
+    binding.end -= 1;
+    let facts = Component::queries(files.clone(), request.clone())?
+        .into_iter()
+        .map(|question| {
+            let locations = if question.kind == QueryKind::Definition {
+                vec![binding.clone()]
+            } else {
+                vec![question.site.clone()]
+            };
+            Fact {
+                question,
+                locations,
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(facts.len(), 2);
+    assert!(
+        Component::prepare(files, request, facts)?
+            .changes
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn same_module_keeps_simple_and_grouped_imports() -> Result<(), String> {
+    let item = "fn moved() { helper() }";
+    for import in ["helper", "{helper, other}"] {
+        let text = format!(
+            "mod tools {{ pub fn helper(){{}} pub fn other(){{}} }} use crate::tools::{import}; struct E; impl E {{ {item} }} impl E {{}}"
+        );
+        let files = library(&text);
+        let request = Request {
+            selected: occurrence("a.rs", &text, item),
+            destination: occurrence("a.rs", &text, "impl E {}"),
+            insertion: (text.len() - 1) as u32,
+        };
+        let questions = Component::queries(files.clone(), request.clone())?;
+        assert!(
+            questions
+                .iter()
+                .all(|q| q.kind != QueryKind::DependencyReferences)
+        );
+        let facts = questions
+            .into_iter()
+            .map(|question| {
+                let locations = match question.kind {
+                    QueryKind::References => vec![question.site.clone()],
+                    QueryKind::Definition => vec![occurrence("a.rs", &text, "helper")],
+                    _ => vec![],
+                };
+                Fact {
+                    question,
+                    locations,
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(facts.len(), 2);
+        let plan = Component::prepare(files, request, facts)?;
+        assert!(plan.changes.is_empty() && plan.warnings.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_mixed_parents_and_duplicate_members() {
+    let src = "struct E; fn free(){} impl E { fn moved(){} fn other(){} } mod other { /*here*/ }";
+    assert!(project(src, "fn moved(){}", "a.rs", "").is_err());
+    for (item, block) in [
+        ("fn free(){}", "impl E {}"),
+        ("fn moved(){}", "impl E { fn moved(){} }"),
+        ("fn moved(){}", "impl Trait for E {}"),
+        ("fn moved(){}", "impl E { const moved: u8 = 0; }"),
+    ] {
+        let text = format!("{src} {block}");
+        let request = Request {
+            selected: occurrence("a.rs", &text, item),
+            destination: occurrence("a.rs", &text, block),
+            insertion: (text.len() - 1) as u32,
+        };
+        let files = library(&text);
+        assert!(Project::new(files, request).is_err());
+    }
 }
 
 #[test]

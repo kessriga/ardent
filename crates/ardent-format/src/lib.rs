@@ -16,10 +16,10 @@ pub use runtime::computed::{
 };
 pub use runtime::node_functions::NodeFunctions;
 pub use runtime::relocation::{Boundary as ReceivingBoundary, Selection as Relocation};
-pub use runtime::semantic_move;
 pub use runtime::value::{ValueCommand, ValuePlugin, ValuePlugins};
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
+pub use runtime::{move_parameters, semantic_move};
 
 /// The syntax change needed when a rename expands or contracts a record shorthand.
 #[derive(Clone, Debug, PartialEq, Eq)]

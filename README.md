@@ -990,16 +990,35 @@ the same move. For example, ask it to move `src/lib.rs#mod engine/fn reset` into
 Review the caller changes, imports and any changes to visibility before approving. Only the declaration and its
 descendants move. Dependencies and implementation blocks stay in place. A public path change can break callers outside
 the project. Move requires a language server that can verify bindings in both versions of the workspace. If Ardent
-cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Methods,
-trait members, modules and moves across crates are outside the current scope.
+cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Trait
+members, modules and moves across crates are outside the current scope.
+
+You can also move one method or associated function to another inherent `impl` block for the same type in the same
+crate. For example, select `src/lib.rs#impl Engine.1/fn reset` and choose `src/lib.rs#impl Engine.2`. Ardent keeps the
+first block even if it becomes empty. Calls such as `engine.reset()` and `Engine::reset(&mut engine)` keep their
+targets. Within a module, Move keeps existing imports and call paths. Across modules, review any changes needed for
+field access or imports.
+
+The blocks must have equivalent generic arguments and bounds. A trailing comma in `Engine<Item,>` makes no difference.
+If you move a constructor from `impl<T> Engine<T>` to `impl<Item> Engine<Item>`, the preview changes `fn new(value: T)`
+to `fn new(value: Item)`. Only uses of the enclosing parameter change, including raw spellings such as `r#T`. If a
+method repeats an `impl` bound such as `where T: Clone`, Ardent can verify that bound within the same module. When you
+move a method across modules, Ardent can rename the parameter and qualify a trait path in the same clause. For example,
+`where T: Bound` can become `where Item: crate::Bound`.
+
+Ardent refuses the move if a name would refer to a different declaration or if it cannot verify the correspondence. It
+checks for conflicts even when Rust allows different spellings of the same name, such as `'b` and `'r#b`. Renaming a
+lifetime leaves loop and block labels alone, even if they share its spelling. A function without callers must pass the
+same checks.
 
 Rust Move reads `Cargo.toml` to identify targets and local dependencies. It leaves the manifest unchanged. Ardent
 follows Cargo library and binary targets, including binaries in `src/bin/`, and ordinary Rust module declarations. A
-binary’s entry point must stay at the crate root. Ardent also checks whether a module doubles as an example, integration
-test, benchmark or build script. You cannot move declarations from these shared files. When a type moves, `Self` in its
-implementations continues to refer to that type. Ardent stops if module ownership is ambiguous, a module overrides its
-path, or conditional compilation controls the source or destination module. It also stops for macros or conditional
-compilation in the selection, a grouped import it would need to split, or a name conflict at the destination.
+binary’s entry point must stay at the crate root. You can still move a method or associated function named `main`.
+Ardent also checks whether a module doubles as an example, integration test, benchmark or build script. You cannot move
+declarations from these shared files. When a type moves, `Self` in its implementations continues to refer to that type.
+Ardent stops if module ownership is ambiguous, a module overrides its path, or conditional compilation controls the
+source or destination module. It also stops for macros or conditional compilation in the selection, a grouped import it
+would need to split, or a name conflict at the destination.
 
 If only the moved code uses a simple private import, Ardent can remove that import from the original module. It keeps an
 import that another caller still uses. A glob import such as `use crate::*;` can prevent Ardent from checking which

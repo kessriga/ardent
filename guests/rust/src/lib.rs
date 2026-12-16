@@ -12,6 +12,7 @@ mod creation_drafts;
 mod deletion;
 mod functions;
 mod highlight;
+mod move_parameters;
 mod parameters;
 mod placement;
 mod placement_discovery;

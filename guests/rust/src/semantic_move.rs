@@ -1,5 +1,5 @@
 //! Rust module ownership and the binding questions required before a relocation.
-use super::Component;
+use super::{Component, relocation};
 use ardent_format_guest::{
     self as guest,
     semantic_move::{Document, Fact, Guest, Plan, Query, QueryKind, Request, Span},
@@ -210,6 +210,7 @@ impl Project {
         let file = &self.files[&selected.file];
         let item = file.item(selected.start, selected.end)?;
         let declaration = name(item)?;
+        let inherent = relocation::function_owner(item).is_some();
         let mut questions = vec![Query {
             kind: QueryKind::References,
             site: span(&selected.file, declaration),
@@ -226,6 +227,7 @@ impl Project {
                 return false;
             }
             if node == declaration
+                || inherent && node.parent().is_some_and(|p| p.kind() == "lifetime")
                 || !matches!(
                     node.kind(),
                     "identifier" | "type_identifier" | "field_identifier"
@@ -271,7 +273,12 @@ impl Guest for Component {
     }
 
     fn queries(files: Vec<Document>, movement: Request) -> Result<Vec<Query>, String> {
-        Project::new(files, movement)?.questions()
+        let project = Project::new(files, movement)?;
+        let mut queries = project.questions()?;
+        if project.same_module()? {
+            queries.retain(|q| q.kind != QueryKind::DependencyReferences);
+        }
+        Ok(queries)
     }
     fn prepare(
         files: Vec<Document>,
