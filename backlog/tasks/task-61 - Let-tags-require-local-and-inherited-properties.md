@@ -4,6 +4,7 @@ title: Let tags require local and inherited properties
 status: To Do
 assignee: []
 created_date: '2026-12-16 10:44'
+updated_date: '2026-12-16 10:51'
 labels: []
 dependencies: []
 references:
@@ -24,14 +25,13 @@ A property can be optional in one context and required in another. In TASK-60, a
 recurring task needs the same date before it can advance its schedule. Today the property declaration sets one rule for
 every use.
 
-Move that choice to the tag with `⁘system.tag.required-properties`. Retire `⁘system.property.required`. Keep the
-existing rules for action arguments, tag applications and fields of composite values. TASK-60 owns the task plugin and
-scheduling behavior.
+Move that choice to the tag with `⁘system.tag.requires`. Retire `⁘system.property.required`. Keep the existing rules for
+action arguments, tag applications and fields of composite values. TASK-60 owns the task plugin and scheduling behavior.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A tag can require local or inherited properties by qualified name in `required-properties`.
+- [ ] #1 A tag can require local or inherited properties by qualified name in `requires`.
 - [ ] #2 Ardent rejects an unavailable property reference and names the tag and property.
 - [ ] #3 Requirements accumulate through `base` and `tags`. Descendants cannot drop inherited requirements.
 - [ ] #4 Test that `#task.recurring` requires `⁘task.task.due` while `#task.task` alone leaves it optional.
