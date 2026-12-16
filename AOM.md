@@ -37,6 +37,15 @@ A *composite type* has fields defined in the implementation language. For exampl
 A *value* is an instance of a value type. An instance of a composite type is a *composite value*. For example, a
 `datetime.DateTime` with `date` set to `2028-02-29` and `time` unset is a composite value.
 
+## Default value
+
+Every value type defines a fixed *intrinsic default*. For example, the default for an Integer is zero. A property can
+specify its own default. If `⁘issue.priority` defaults to 5, other Integer properties still default to zero unless they
+specify their own defaults.
+
+An optional property can remain unset. An explicit zero is a value. Whenever Ardent uses a default, it checks the
+property's constraints. For example, zero cannot satisfy a minimum priority of 1.
+
 ## Inheritance
 
 *Inheritance* lets one entity reuse properties that another entity defines. Ardent distinguishes two ways to inherit.
@@ -46,6 +55,18 @@ A *value* is an instance of a value type. An instance of a composite type is a *
 
 Both forms are transitive. If A has base B and B has base C, A inherits directly from both B and C. Only B is A's
 *immediate* direct parent. Here, *direct* means that every step follows `base`. *Immediate* means one step.
+
+### Value inheritance
+
+The `⁘system.property.inheritance` strategy determines how an entity combines its own value with values from its
+ancestors. The entity inherits the property declaration under all three strategies.
+
+- `none` ignores ancestor values. Local values and defaults still apply.
+- `replace` uses the inherited value until the entity supplies its own. A local list replaces the whole inherited list.
+- `union` combines local and inherited lists. Each distinct item appears once, even if several ancestors supply it. An
+  entity can edit only its own contribution. An item remains visible as long as any ancestor supplies it.
+
+For example, `⁘system.root.commands` uses `union`. A command inherited through both `base` and `tags` appears once.
 
 ## Qualified name
 
@@ -66,6 +87,25 @@ contain a parameter list without the list inheriting the function's properties.
 A *tag* is an entity intended to serve as a direct or indirect parent of another entity. It groups properties that
 describe a concept in Ardent or in a plugin's domain. Prefix a tag name with `#` whenever you refer to it as a tag.
 Examples include `#rust.fn`, `#markdown.header`, `#node`, `#action` and `#tag`.
+
+### Required properties
+
+A tag lists the qualified names of the properties it requires in `⁘system.tag.requires`. A *declared requirement* comes
+from the tag's own list. Its *effective requirements* combine that list with all inherited requirements using `union`.
+The Inspector shows which tags require each property.
+
+For example, `#task.task` declares an optional due date. Its descendant `#task.recurring` requires `⁘task.task.due`. A
+node that inherits `#task.recurring` is a recurring task. The reader can change the date but cannot clear it while any
+tag requires it. Removing the last requirement leaves the date in place and lets the reader clear it.
+
+When a reader creates a node or assigns a tag, Ardent asks once for each missing required value. It fills the draft with
+the property's default or, if none is specified, the type's intrinsic default. A valid local, inherited or derived value
+already satisfies the requirement.
+
+When a tag gains a requirement, Ardent uses the same default for existing nodes that lack a value. It can supply a valid
+default without saving a copy on each node. If the default fails validation, Ardent asks once for a replacement that
+works for all affected nodes. If the reader cancels or the replacement fails validation, the tag and nodes stay
+unchanged.
 
 ## Formula
 
