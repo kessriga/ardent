@@ -39,12 +39,29 @@ A *value* is an instance of a value type. An instance of a composite type is a *
 
 ## Default value
 
-Every value type defines a fixed *intrinsic default*. For example, the default for an Integer is zero. A property can
-specify its own default. If `⁘issue.priority` defaults to 5, other Integer properties still default to zero unless they
-specify their own defaults.
+Every value type defines one fixed *intrinsic default*. A plugin defines the default for each type it supplies. Readers
+cannot change a type's default. The default may be *absence*, which means the type supplies no value.
 
-An optional property can remain unset. An explicit zero is a value. Whenever Ardent uses a default, it checks the
-property's constraints. For example, zero cannot satisfy a minimum priority of 1.
+| Value type | Intrinsic default |
+| --- | --- |
+| Boolean | `false` |
+| Integer, Number | `0` |
+| String | `""` |
+| List of any item type | `[]` |
+| Range | `0..0` |
+| Reference, Tag, Type, Node, NodePath, Property | Absence |
+| Action, Argument, Command, Formula, Operation | Absence |
+| Color, Value, Dyn, `datetime.DateTime` | Absence |
+
+When Ardent needs a default, it uses the property's explicit default first. Otherwise it uses the type's intrinsic
+default. Ardent rejects an invalid explicit default when the reader saves the declaration. For example, if
+`⁘issue.priority` permits 1 through 10, the reader can specify 5 but cannot specify 20. Without an explicit default, the
+declaration is still valid. Ardent checks the intrinsic zero when it needs a value and rejects it for this property.
+
+Assigning a tag leaves missing optional properties unset, even if they have defaults. An explicit `false`, `0`, `""` or
+`[]` is a value. Pressing `x` (`@unset-value`) on a writable optional property clears its value without applying a
+default. Changing a default affects future uses only. If the reader changes the priority default from 5 to 7, nodes that
+received 5 keep it.
 
 ## Inheritance
 
@@ -61,8 +78,10 @@ Both forms are transitive. If A has base B and B has base C, A inherits directly
 The `⁘system.property.inheritance` strategy determines how an entity combines its own value with values from its
 ancestors. The entity inherits the property declaration under all three strategies.
 
-- `none` ignores ancestor values. Local values and defaults still apply.
-- `replace` uses the inherited value until the entity supplies its own. A local list replaces the whole inherited list.
+- `none` ignores ancestor values. Local values and applicable defaults remain available.
+- `replace` uses the inherited value until the entity overrides it. A local list replaces the whole inherited list.
+  Clearing an optional property records local absence. The property stays unset even if the ancestor's value changes. A
+  separate action removes the local value or local absence and restores inheritance.
 - `union` combines local and inherited lists. Each distinct item appears once, even if several ancestors supply it. An
   entity can edit only its own contribution. An item remains visible as long as any ancestor supplies it.
 
@@ -92,15 +111,17 @@ Examples include `#rust.fn`, `#markdown.header`, `#node`, `#action` and `#tag`.
 
 A tag lists the qualified names of the properties it requires in `⁘system.tag.requires`. A *declared requirement* comes
 from the tag's own list. Its *effective requirements* combine that list with all inherited requirements using `union`.
-The Inspector shows which tags require each property.
+The property list and inline rows mark each required property with `*`. The Inspector distinguishes declared and
+inherited requirements and names every tag that requires the property.
 
 For example, `#task.task` declares an optional due date. Its descendant `#task.recurring` requires `⁘task.task.due`. A
 node that inherits `#task.recurring` is a recurring task. The reader can change the date but cannot clear it while any
 tag requires it. Removing the last requirement leaves the date in place and lets the reader clear it.
 
-When a reader creates a node or assigns a tag, Ardent asks once for each missing required value. It fills the draft with
-the property's default or, if none is specified, the type's intrinsic default. A valid local, inherited or derived value
-already satisfies the requirement.
+When a reader creates a node or assigns a tag, Ardent asks once for each missing required value. It prefills the draft
+with a valid [default](#default-value). A valid local, inherited or derived value already satisfies the requirement.
+Absence never satisfies a requirement. For example, a recurring task with no due date needs a date from the reader
+unless the property supplies a valid default.
 
 When a tag gains a requirement, Ardent uses the same default for existing nodes that lack a value. It can supply a valid
 default without saving a copy on each node. If the default fails validation, Ardent asks once for a replacement that

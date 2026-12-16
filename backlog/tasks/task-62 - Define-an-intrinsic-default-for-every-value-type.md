@@ -1,10 +1,11 @@
 ---
 id: TASK-62
 title: Define an intrinsic default for every value type
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-16 11:05'
-updated_date: '2026-12-16 11:07'
+updated_date: '2026-12-16 11:40'
 labels: []
 dependencies: []
 references:
@@ -26,13 +27,16 @@ and how to apply a new requirement to existing nodes.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Every built-in and plugin value type defines one fixed intrinsic default. Readers cannot change it.
+- [ ] #1 Each built-in and plugin type defines a fixed intrinsic default. It may be absence. Readers cannot change it.
 - [ ] #2 Boolean defaults to `false`, numbers to zero, String to `""`, List to `[]` and Reference to no target.
-- [ ] #3 Document and test the intrinsic default for each composite type, including `datetime.DateTime`.
+- [ ] #3 Document and test each composite default. Range defaults to `0..0` and `datetime.DateTime` to no date.
 - [ ] #4 A property can specify its own default. It takes precedence without changing the type or other properties.
-- [ ] #5 An unset optional property can stay unset. A default never replaces an existing value.
-- [ ] #6 Validation rejects zero outside a property's range and no target for a required Reference.
-- [ ] #7 Tests distinguish an unset property from a saved `false` or zero after sync and reopen.
+- [ ] #5 Assigning a tag leaves missing optional properties unset. A default never replaces an existing value.
+- [ ] #6 Reject out-of-range intrinsic zero at use and absence for a required Reference or `datetime.DateTime`.
+- [ ] #7 After sync and reopen, distinguish an unset property from a saved `false`, `0`, `""` or `[]`.
+- [ ] #8 Reject invalid explicit defaults when saving the property declaration. Keep the previous declaration intact.
+- [ ] #9 `x` (`@unset-value`) clears writable optional values without applying defaults. Block it on required rows.
+- [ ] #10 Test every built-in default in AOM.md. Test plugins that supply a value and plugins that declare absence.
 <!-- AC:END -->
 
 ## Definition of Done
