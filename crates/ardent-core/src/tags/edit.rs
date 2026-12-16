@@ -178,6 +178,14 @@ impl TagDefinitions {
         Some(("tag-extensions", None))
     }
 
+    pub fn clear_property_formula(&mut self, key: &str) -> Result<(), String> {
+        self.project_member_mut(key)
+            .ok_or("Unknown property")?
+            .clear_formula();
+        self.remove_authored_formula(key);
+        Ok(())
+    }
+
     pub fn restore_property_formula(&mut self, key: &str) -> Result<(), String> {
         if self.authored_formula(key).is_some() {
             self.remove_authored_formula(key);
@@ -265,16 +273,13 @@ impl TagDefinitions {
                 let mut updated = member.clone();
                 updated.set_declaration_field(key, field, value)?;
                 if field == PropertyFormula && self.authored_formula(key).is_some() {
-                    if !value.is_empty() {
-                        let (owner, _) = key.rsplit_once('.').ok_or("missing property owner")?;
-                        self.custom
-                            .get_mut(owner)
-                            .ok_or("missing property owner")?
-                            .computed
-                            .insert(key.into(), super::PropertyExpression::Formula(value.into()));
-                        return Ok(());
-                    }
-                    self.remove_authored_formula(key);
+                    let (owner, _) = key.rsplit_once('.').ok_or("missing property owner")?;
+                    self.custom
+                        .get_mut(owner)
+                        .ok_or("missing property owner")?
+                        .computed
+                        .insert(key.into(), super::PropertyExpression::Formula(value.into()));
+                    return Ok(());
                 }
                 if field.affects_default() {
                     self.validate_member_settings(key, &updated)?;

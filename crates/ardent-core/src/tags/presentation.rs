@@ -165,9 +165,13 @@ impl TagDefinitions {
                         "{id}: {key} is unavailable through this tag's prototypes"
                     ));
                 }
-                let kind = self
-                    .declared_property_definition(key)
-                    .and_then(|d| d.kind());
+                let definition = self.declared_property_definition(key);
+                if let (PropertyExpression::Formula(text), Some(definition)) =
+                    (expression, &definition)
+                {
+                    definition.validate_union(key, text)?;
+                }
+                let kind = definition.and_then(|d| d.kind());
                 match (expression, kind) {
                     (
                         PropertyExpression::Template(_)

@@ -54,6 +54,15 @@ impl MemberDefinition {
         })
     }
 
+    pub fn clear_formula(&mut self) {
+        if let Self::Type(kind) = self {
+            *self = Self::detailed((*kind).into(), None);
+        }
+        if let Self::Detailed { formula, .. } = self {
+            *formula = super::FormulaSetting::Cleared;
+        }
+    }
+
     pub fn restore_formula(&mut self) -> Result<(), String> {
         if let Self::Detailed { formula, .. } = self
             && formula.local().is_some()
@@ -121,13 +130,12 @@ impl MemberDefinition {
                 }
                 PropertyRequired => *required = field.parse_boolean(draft)?,
                 PropertyFormula => {
-                    *formula = if draft.is_empty() {
-                        super::FormulaSetting::Cleared
-                    } else {
-                        super::FormulaSetting::Expression(draft.into())
-                    };
-                    let definition = self.property_definition();
-                    definition.validate_formula(key, definition.formula.expression())?;
+                    if draft.trim().is_empty() {
+                        return Err(format!("{key}: expected a formula").into());
+                    }
+                    *formula = super::FormulaSetting::Expression(draft.into());
+                    self.property_definition()
+                        .validate_formula(key, Some(draft))?;
                 }
                 PropertyInline => *inline = field.parse_boolean(draft)?,
                 PropertyShowWhenEmpty => {

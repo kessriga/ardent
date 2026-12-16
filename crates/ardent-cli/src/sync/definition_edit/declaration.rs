@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, io};
 
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::{DeclarationEdit, DeclaredType, TagDefinitions};
+use ardent_core::tags::{DeclarationEdit, DeclaredType, MemberDefinition, TagDefinitions};
 use ardent_core::view::FieldValue;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
@@ -78,7 +78,7 @@ pub(super) fn edit(
         }
         match field {
             DeclarationField::PropertyFormula => definitions
-                .set_declaration_field(current.section, &target.field, field, "")
+                .clear_property_formula(&target.field)
                 .map_err(io::Error::other)?,
             DeclarationField::PropertyDefault => definitions
                 .clear_property_default(&target.field)
@@ -115,7 +115,7 @@ pub(super) fn edit(
         }
         let (mapping, resolved) = mapping_at(doc, current.section, [owner, "computed"])?;
         super::child_default::set_value(doc, &mapping, &resolved, &target.field, None)?;
-        if updated.local.is_none() {
+        if updated.local.is_none() && matches!(member.as_deref(), Some(MemberDefinition::Type(_))) {
             return Ok(());
         }
     }

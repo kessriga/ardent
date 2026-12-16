@@ -150,7 +150,7 @@ impl TagDefinitions {
         }
         if self
             .declared_property_definition(key)
-            .is_some_and(|d| d.required)
+            .is_some_and(|d| d.required && self.custom_formula(&d).is_none())
             && self.tag_property_value(owner, key).is_none()
         {
             let tag = self.tag_fields_mut(owner).ok_or("Missing tag")?;

@@ -59,8 +59,9 @@ impl ViewFile {
     }
 
     pub fn from_yaml(text: &str) -> Result<Self, ReadError> {
-        let view: Self = yaml::read_project_record(text)?;
-        for entry in &view.entries {
+        let mut view: Self = yaml::read_project_record(text)?;
+        for entry in &mut view.entries {
+            entry.properties.migrate_formulas(|_| false);
             entry.validate().map_err(|reason| {
                 ReadError::Invalid(format!(
                     "entry {}: {reason}",

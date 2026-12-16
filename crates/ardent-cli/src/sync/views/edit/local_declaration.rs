@@ -50,9 +50,7 @@ pub(super) fn replace(
         }
         match *field {
             DeclarationField::PropertyDefault => updated.clear_default(),
-            DeclarationField::PropertyFormula => updated
-                .set_declaration_field(&target.field, *field, "")
-                .map_err(io::Error::other)?,
+            DeclarationField::PropertyFormula => updated.clear_formula(),
             DeclarationField::PropertyDescription => updated.own_empty_description(),
             _ => return Err(stale()),
         }

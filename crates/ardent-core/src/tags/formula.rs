@@ -12,6 +12,8 @@ pub enum FormulaSetting {
     #[default]
     Inherit,
     Cleared,
+    /// Only during decoding, until the declaring owner can resolve legacy computed expressions.
+    LegacyCleared,
     Expression(String),
 }
 
@@ -19,7 +21,7 @@ impl FormulaSetting {
     pub fn local(&self) -> Option<&str> {
         match self {
             Self::Inherit => None,
-            Self::Cleared => Some(""),
+            Self::Cleared | Self::LegacyCleared => Some(""),
             Self::Expression(text) => Some(text),
         }
     }
@@ -28,7 +30,7 @@ impl FormulaSetting {
         match self {
             Self::Expression(text) => Some(text.trim()),
             Self::Inherit => Some(REPLACE),
-            Self::Cleared => None,
+            Self::Cleared | Self::LegacyCleared => None,
         }
     }
 }
@@ -68,7 +70,7 @@ impl<'de> Deserialize<'de> for FormulaSetting {
         match (formula, legacy) {
             (setting, None) => Ok(setting),
             (Self::Inherit, Some(FieldValue::Flag(true))) => Ok(Self::Inherit),
-            (Self::Inherit, Some(FieldValue::Flag(false))) => Ok(Self::Cleared),
+            (Self::Inherit, Some(FieldValue::Flag(false))) => Ok(Self::LegacyCleared),
             _ => Err(serde::de::Error::custom(
                 "conflicting or invalid formula and inherit-value settings",
             )),
@@ -91,6 +93,11 @@ pub(super) fn union_lists(kind: ValueType, values: Vec<FieldValue>) -> Option<Fi
 }
 
 impl TagDefinitions {
+    pub fn custom_formula<'a>(&'a self, definition: &'a PropertyDefinition) -> Option<&'a str> {
+        self.formula(definition)
+            .filter(|text| !matches!(*text, REPLACE | UNION))
+    }
+
     /// Only project declarations with custom expressions need the component evaluator.
     pub fn project_formulas(
         &self,
@@ -98,11 +105,7 @@ impl TagDefinitions {
         self.project_members().flat_map(move |(owner, members)| {
             members.iter().filter_map(move |(name, member)| {
                 let def = member.property_definition();
-                let text = self.formula(&def)?;
-                if matches!(text, REPLACE | UNION) {
-                    return None;
-                }
-                let text = text.to_owned();
+                let text = self.custom_formula(&def)?.to_owned();
                 Some((owner, format!("{owner}.{name}"), def, text))
             })
         })
@@ -188,7 +191,12 @@ impl PropertyDefinition {
         if ValueType::Formula.parse(text).is_none() {
             return Err(format!("{key}: invalid or impure formula"));
         }
-        if self.kind().and_then(ValueType::item_type).is_none()
+        self.validate_union(key, text)
+    }
+
+    pub(super) fn validate_union(&self, key: &str, text: &str) -> Result<(), String> {
+        if text.contains("union")
+            && self.kind().and_then(ValueType::item_type).is_none()
             && Program::compile(text)
                 .is_ok_and(|program| program.references().has_function("union"))
         {
@@ -285,6 +293,30 @@ mod tests {
         assert!(
             conflict.contains("review.priority") && conflict.contains("formula and inherit-value"),
             "{conflict}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_computation_survives_migration_and_checks_the_result_kind()
+    -> Result<(), Box<dyn Error>> {
+        let config = "schema: 1
+tag-definitions:
+  review:
+    properties: {score: {type: integer, inherit-value: false}}
+    computed:
+      review.score: {formula: '1'}
+";
+        let defs = Config::from_yaml(config)?.tag_definitions;
+        assert_eq!(defs.authored_formula("review.score"), Some("1"));
+        assert!(
+            Config::from_yaml(&config.replace("inherit-value: false", "formula: null")).is_err()
+        );
+        let error =
+            Config::from_yaml(&config.replace("'1'", "'union(this)'")).expect_err("scalar union");
+        assert!(
+            error.to_string().contains("union requires a list"),
+            "{error}"
         );
         Ok(())
     }

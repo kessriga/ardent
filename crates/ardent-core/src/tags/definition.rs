@@ -565,6 +565,20 @@ impl TagDefinitions {
 pub struct Members(IndexMap<String, MemberDefinition>);
 
 impl Members {
+    pub(crate) fn migrate_formulas(&mut self, computed: impl Fn(&str) -> bool) {
+        for (name, member) in &mut self.0 {
+            if let MemberDefinition::Detailed { formula, .. } = member
+                && *formula == FormulaSetting::LegacyCleared
+            {
+                *formula = if computed(name) {
+                    FormulaSetting::Inherit
+                } else {
+                    FormulaSetting::Cleared
+                };
+            }
+        }
+    }
+
     /// Parameters in invocation order, with the type and constraints declared by the action.
     pub fn action_parameters(&self) -> Vec<ActionParameter> {
         self.iter()

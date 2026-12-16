@@ -1065,13 +1065,14 @@ impl TagDefinitions {
         &mut self,
         namespaces: impl Iterator<Item = String>,
     ) -> Result<(), DeclarationError> {
-        for tag in self
-            .custom
-            .values_mut()
-            .map(|t| &mut t.values)
-            .chain(self.extensions.values_mut().map(|t| &mut t.values))
-        {
-            tag.migrate_formula()?;
+        for (owner, tag) in &mut self.custom {
+            tag.values.migrate_formula()?;
+            tag.properties
+                .migrate_formulas(|name| tag.computed.contains_key(&format!("{owner}.{name}")));
+        }
+        for tag in self.extensions.values_mut() {
+            tag.values.migrate_formula()?;
+            tag.properties.migrate_formulas(|_| false);
         }
         self.package_namespaces = namespaces.collect();
         // Package manifests supply shared list declarations after reading the project configuration.

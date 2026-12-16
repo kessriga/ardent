@@ -1037,6 +1037,38 @@ fn edits_typed_defaults_keep_legacy_formula_at_its_original_owner()
         Some("2")
     );
     assert!(saved.contains("score: integer"));
+    let legacy = source.replace(
+        "score: integer",
+        "score: {type: integer, inherit-value: false}",
+    );
+    let migrated = Config::from_yaml(&legacy)?.tag_definitions;
+    let current = migrated
+        .declaration_edit(key, field)
+        .ok_or("missing computation")?;
+    let mut restore = edit.clone();
+    restore.kind = EditKind::RestoreValue {
+        formula: None,
+        writer: Box::new(EditKind::Declaration {
+            field,
+            local: current.local,
+            member: current.member,
+        }),
+    };
+    let restored = definition_edit::edit(&legacy, &restore, "", &migrated)?;
+    assert!(!restored.contains("inherit-value"));
+    let defs_after = Config::from_yaml(&restored)?.tag_definitions;
+    assert!(
+        defs_after
+            .declaration_edit(key, field)
+            .ok_or("missing property")?
+            .local
+            .is_none()
+    );
+    assert!(definition_edit::edit(source, &edit, "", &defs).is_err());
+    edit.kind = EditKind::UnsetValue {
+        declaration: "system.property.formula".into(),
+        writer: Box::new(edit.kind),
+    };
     let cleared = definition_edit::edit(source, &edit, "", &defs)?;
     let next = Config::from_yaml(&cleared)?.tag_definitions;
     assert_eq!(next.authored_formula(key), None);
