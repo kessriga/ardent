@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::{Deref, Index};
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::actions::ActionParameter;
 
@@ -187,9 +187,7 @@ pub enum MemberDefinition {
     },
 }
 
-fn read_default<'de, D: serde::Deserializer<'de>>(
-    input: D,
-) -> Result<Option<DeclarationValue>, D::Error> {
+fn read_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<DeclarationValue>, D::Error> {
     DeclarationValue::deserialize(input).map(Some)
 }
 

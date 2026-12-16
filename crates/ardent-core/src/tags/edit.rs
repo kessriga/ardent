@@ -223,10 +223,7 @@ impl TagDefinitions {
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
                 updated.set_declaration_field(key, field, value)?;
-                if matches!(
-                    field,
-                    PropertyDefault | PropertyRequired | ValueTypeSetting { .. }
-                ) {
+                if field.affects_default() {
                     self.validate_member_settings(key, &updated)?;
                 }
                 *self

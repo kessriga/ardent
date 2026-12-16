@@ -47,6 +47,14 @@ impl DeclarationField {
         }
     }
 
+    /// Changes that can invalidate an explicit property default.
+    pub fn affects_default(self) -> bool {
+        matches!(
+            self,
+            Self::PropertyDefault | Self::PropertyRequired | Self::ValueTypeSetting { .. }
+        )
+    }
+
     pub fn is_reference_target(self) -> bool {
         matches!(
             self,

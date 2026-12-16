@@ -1,3 +1,5 @@
+use std::error::Error;
+
 use super::*;
 use crate::{
     config::Config,
@@ -67,7 +69,7 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
 
 #[test]
 fn configured_integer_reaches_creation_and_preserves_choice_intersection()
--> Result<(), Box<dyn std::error::Error>> {
+-> Result<(), Box<dyn Error>> {
     let source = CONFIG
         .replace(
             "priority: {type: string, required: true, allowed-values: [low, high]}",
@@ -264,8 +266,8 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
 }
 
 #[test]
-fn the_tags_value_on_a_final_format_type_contributes_required_members()
--> Result<(), Box<dyn std::error::Error>> {
+fn the_tags_value_on_a_final_format_type_contributes_required_members() -> Result<(), Box<dyn Error>>
+{
     let yaml = r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
@@ -292,8 +294,7 @@ tag-extensions:
 }
 
 #[test]
-fn old_member_and_catalog_spellings_round_trip_without_new_flags()
--> Result<(), Box<dyn std::error::Error>> {
+fn old_member_and_catalog_spellings_round_trip_without_new_flags() -> Result<(), Box<dyn Error>> {
     use crate::yaml;
     let old = "tags: []\nproperties: {label: string}\nchildren: []\nallow_custom_children: false\nallow_custom_properties: false\n";
     let catalog: FormatTag = serde_saphyr::from_str(old)?;
