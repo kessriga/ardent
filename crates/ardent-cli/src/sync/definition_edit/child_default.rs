@@ -158,10 +158,21 @@ tag-definitions:
         })
     }
 
+    fn assert_override_removed(saved: &str, key: &str) -> io::Result<()> {
+        let fields = Config::browse_settings(saved)
+            .map_err(io::Error::other)?
+            .tag_definitions
+            .child_default_fields("review", "reminder")
+            .ok_or_else(stale)?;
+        assert!(!fields.iter().any(|field| field.key == key), "{saved}");
+        Ok(())
+    }
+
     #[test]
     fn resetting_a_named_default_saves_a_local_empty_and_preserves_a_restriction() -> io::Result<()>
     {
-        let config = CONFIG.replace("priority: number", "priority: {type: number, allowed-values: [3]}, choice: tag, other: reference")
+        let config = CONFIG.replace("priority: number", "priority: {type: number, allowed-values: [3]}, choice: tag, other: reference, status: {type: string, allowed-values: [open, closed]}")
+            .replace("review.priority: 3", "review.priority: 3, review.status: open")
             .replace("system.root.description: \"initial\"", "review.choice: review, review.other: '@[a.md]', system.root.description: \"initial\"");
         let defs = Config::browse_settings(&config)
             .map_err(io::Error::other)?
@@ -181,16 +192,15 @@ tag-definitions:
             assert!(!target(&saved, "note", key)?.original.is_empty());
             assert!(definition_edit::edit(&saved, &field, "", &defs).is_err());
         }
-        let mut restricted = target(&config, "reminder", "review.priority")?;
-        restricted.kind = EditKind::UnsetValue {
-            declaration: restricted.field.clone(),
-            writer: Box::new(restricted.kind),
-        };
-        let saved = definition_edit::edit(&config, &restricted, "", &defs)?;
-        assert!(matches!(
-            target(&saved, "reminder", "review.priority")?.kind,
-            EditKind::ChildDefault { local: None, .. }
-        ));
+        for key in ["review.priority", "review.status"] {
+            let mut restricted = target(&config, "reminder", key)?;
+            restricted.kind = EditKind::UnsetValue {
+                declaration: restricted.field.clone(),
+                writer: Box::new(restricted.kind),
+            };
+            let saved = definition_edit::edit(&config, &restricted, "", &defs)?;
+            assert_override_removed(&saved, key)?;
+        }
         Ok(())
     }
 
@@ -212,11 +222,7 @@ tag-definitions:
             writer: Box::new(field.kind),
         };
         let cleared = definition_edit::edit(&saved, &field, "", &defs)?;
-        assert!(matches!(
-            target(&cleared, "reminder", "review.priority")?.kind,
-            EditKind::ChildDefault { local: None, .. }
-        ));
-        Ok(())
+        assert_override_removed(&cleared, "review.priority")
     }
 
     #[test]

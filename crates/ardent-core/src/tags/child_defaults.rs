@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AssignmentError, NODE, TagDefinitions, ValueType};
+use super::{AssignmentError, DefaultError, NODE, TagDefinitions, ValueType};
 use crate::view::{FieldValue, Fields};
 
 pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DeclarationValue>>;
@@ -349,33 +349,28 @@ impl TagDefinitions {
         Ok(stored)
     }
 
-    /// Named child Strings and selections encode a local empty value as empty text.
+    /// Keep a local empty selection or permitted empty String. Otherwise remove the override.
     pub fn unset_child_default(
         &mut self,
         owner: &str,
         child: &str,
         key: &str,
-    ) -> Result<Option<FieldValue>, String> {
+    ) -> Result<Option<FieldValue>, DefaultError> {
         let definition = self
             .property_definition(key)
-            .ok_or_else(|| format!("unknown property {key}"))?;
+            .ok_or_else(|| DefaultError::UnknownProperty(key.into()))?;
         if definition.required {
-            return Err(format!("{key} is required"));
+            return Err(DefaultError::Required(key.into()));
         }
-        if matches!(
-            definition.kind(),
-            Some(ValueType::String | ValueType::Tag | ValueType::Reference)
-        ) {
-            self.write_child_default(
-                owner,
-                child,
-                key,
-                Some(DeclarationValue::Text(String::new())),
-            )?;
-            Ok(Some(FieldValue::Text(String::new())))
-        } else {
-            self.set_child_default(owner, child, key, "")
-        }
+        let empty = match definition.kind() {
+            Some(ValueType::Tag | ValueType::Reference) => true,
+            Some(ValueType::String) => definition.parse("").is_some(),
+            _ => false,
+        };
+        let value = empty.then(|| DeclarationValue::Text(String::new()));
+        self.write_child_default(owner, child, key, value.clone())
+            .map_err(DefaultError::Child)?;
+        Ok(value.map(Into::into))
     }
 
     fn write_child_default(
