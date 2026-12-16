@@ -14,7 +14,7 @@ pub(super) fn structured_kind(
         Contents::Definition(owner, DeclarationField::PropertyDefault) => {
             doc.definition(owner)?.kind()?
         }
-        Contents::TagField(_, kind) | Contents::LocalValue(kind, _) => *kind,
+        Contents::TagField(_, kind) | Contents::LocalValue(kind, ..) => *kind,
         Contents::ChildDefault(_, _, field) => field.kind,
         Contents::Scalar => doc.definition(declaration?)?.kind()?,
         _ => return None,

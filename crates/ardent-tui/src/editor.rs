@@ -786,7 +786,7 @@ impl Page {
             formula,
             writer: Box::new(target.kind.clone()),
         };
-        let mut draft = Draft::new(target, preset, None);
+        let mut draft = Draft::new(&operation, preset, None);
         draft.text.clear();
         draft.caret = 0;
         Ok(Some((draft, operation)))

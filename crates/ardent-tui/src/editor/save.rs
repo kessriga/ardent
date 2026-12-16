@@ -121,7 +121,10 @@ impl PropertyCursor {
         let Some(draft) = &mut self.draft else { return };
         self.error = Some(match error {
             SaveError::Rejected(error) => {
-                if matches!(draft.target.kind, EditKind::Command { .. }) {
+                if matches!(
+                    draft.target.kind,
+                    EditKind::Command { .. } | EditKind::RestoreValue { .. }
+                ) {
                     self.draft = None;
                 }
                 error.to_string()

@@ -2256,10 +2256,22 @@ fn edit_local_value_without_recursing_and_restore_either_input() {
                 );
                 assert!(text.is_empty());
                 sent.set(true);
-                let (_, pending) = mpsc::channel();
+                let (reply, pending) = mpsc::channel();
+                reply
+                    .send(Err(SaveError::Rejected(io::Error::other(
+                        "a value is required",
+                    ))))
+                    .expect("reply");
                 Ok(pending)
             },
         );
         assert!(sent.get(), "{key}");
+        assert!(browser.poll_save(&load));
+        assert!(!browser.typing());
+        let screen = snapshot(&browser, 120, 45).0.join("\n");
+        assert!(
+            screen.contains("value: 4") && screen.contains("this.value * 2"),
+            "{screen}"
+        );
     }
 }
