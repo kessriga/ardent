@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:05'
-updated_date: '2026-12-16 13:29'
+updated_date: '2026-12-16 14:29'
 labels: []
 dependencies: []
 references:
@@ -76,4 +76,14 @@ unchanged. Requests check live providers and reference targets. The fast gate no
 stale edits and reopening a provider with a fixed date. RUST_TEST_THREADS=2 just check-fast passed with 47 browser tests
 and 84 sync tests. Guest and packaging tests passed. The maintainer’s full just check and the OpenSpec archive remain
 open.
+
+Second review plan: protect typed tag edits and empty dates, recheck defaults when constraints change, and preserve
+files during partial sync. Keep default failures typed, simplify the declaration and reference writers, and cover each
+failure with a regression test.
+
+Fixed all 14 findings from the second review. Saves now reject stale tag edits and empty dates, and changes to
+constraints recheck retained defaults. Sync validates defaults on orphaned entries and defers repairs when it cannot
+check targets. Default errors identify the property and failed constraint. The final RUST_TEST_THREADS=2 just check-fast
+passed with 318 CLI tests, 47 browser tests and 86 sync tests. Direct CLI checks confirmed that failed validation and
+incomplete sync preserved the original files. The maintainer’s full just check and the OpenSpec archive remain open.
 <!-- SECTION:NOTES:END -->
