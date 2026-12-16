@@ -128,8 +128,7 @@ fn probe_transfer() -> io::Result<()> {
             &Default::default(),
             &|| true,
         )
-        .err()
-        .expect("direct request must respect provider eligibility");
+        .expect_err("direct request must respect provider eligibility");
     assert!(error.to_string().contains("ineligible"), "{error}");
     assert_eq!(fs::read(root.join("blocked.probe"))?, b"");
     let review = selected.prepare_workspace(
