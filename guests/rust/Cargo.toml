@@ -16,7 +16,6 @@ tree-sitter.workspace = true
 tree-sitter-rust.workspace = true
 syn = { version = "=2.0.119", default-features = false, features = ["parsing", "full"] }
 ardent-rust-project = { path = "../../crates/ardent-rust-project" }
-unicode-normalization = "0.1"
 
 [dev-dependencies]
 ardent-core.workspace = true

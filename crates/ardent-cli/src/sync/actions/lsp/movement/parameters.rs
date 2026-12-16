@@ -5,7 +5,10 @@ use super::{
 };
 use ardent_format::move_parameters::{Extent, Parameter, Substitution};
 use ardent_rust_move::{Candidates, Parameter as Declaration, Site};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str,
+};
 
 #[derive(Default)]
 pub(super) struct Parameters {
@@ -37,7 +40,7 @@ fn extent(s: &Site) -> Extent {
 }
 
 fn requires_edit(old: &Declaration, new: &Declaration) -> bool {
-    old.name != new.name && !old.uses.is_empty()
+    !old.uses.is_empty() && !old.matches_use(&new.name)
 }
 
 pub(super) fn filter_destinations(
@@ -185,19 +188,21 @@ impl Parameters {
             original: extent(&old.declaration),
             destination: extent(&new.declaration),
         };
+        let rename = requires_edit(old, new);
         for usage in &old.uses {
             let bytes = range(&location(usage));
             let mut reference = binding.clone();
-            if !requires_edit(old, new) {
+            if !rename {
                 reference.length = bytes.len();
-                self.bind(&documents.request.selected, usage, reference)?;
-                continue;
             }
             self.bind(&documents.request.selected, usage, reference)?;
+            if !rename {
+                continue;
+            }
             let spelling = documents
                 .original
                 .get(bytes.clone())
-                .and_then(|b| std::str::from_utf8(b).ok())
+                .and_then(|b| str::from_utf8(b).ok())
                 .filter(|s| old.matches_use(s))
                 .ok_or_else(|| error("Invalid Rust parameter spelling"))?;
             expected.insert(extent(usage), pair);
@@ -273,7 +278,7 @@ mod tests {
         let mut engine = Engine::default();
         for (argument, changed_allowed) in [("x:T", false), ("", true)] {
             let src = format!(
-                "struct E<T>(T); impl<T> E<T> {{ fn moved({argument}){{}} }} impl<Item> E<Item> {{}} impl<T> E<T> {{}}"
+                "struct E<T>(T); impl<T> E<T> {{ fn moved({argument}){{}} }} impl<Item> E<Item> {{}} impl<T> E<T> {{}} impl<r#T> E<r#T> {{}}"
             );
             let site = |i: usize, len: u32| Site {
                 file: "src/lib.rs".into(),
@@ -302,9 +307,9 @@ mod tests {
                 .candidates(snapshot, &locations)
                 .map_err(io::Error::other)?
                 .expect("inherent");
-            let mut allowed = [true, false, true];
+            let mut allowed = [true, false, true, true];
             filter_destinations(&plugin, &mut allowed, candidates)?;
-            assert_eq!(allowed, [changed_allowed, false, true]);
+            assert_eq!(allowed, [changed_allowed, false, true, true]);
         }
         Ok(())
     }

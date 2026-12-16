@@ -4,7 +4,7 @@ use ardent_format_guest::{
     move_parameters::{Extent, Guest, Parameter, Substitution},
 };
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, str};
 
 #[cfg(target_arch = "wasm32")]
 guest::move_parameters::export!(Component with_types_in guest::move_parameters);
@@ -19,7 +19,7 @@ impl Guest for Component {
         let Ok(tree) = guest::parse_tree(&tree_sitter_rust::LANGUAGE.into(), &source) else {
             return vec![];
         };
-        let Ok(text) = std::str::from_utf8(&source) else {
+        let Ok(text) = str::from_utf8(&source) else {
             return vec![];
         };
         let mut uses = Vec::new();
@@ -71,7 +71,7 @@ mod tests {
     #[test]
     fn proposes_identifiers_in_bounds_and_code_only() {
         let src=b"impl<T> E<T> { fn duplicate(x:r#T)->T where T: B { /* T */ let _ = \"T\"; let y:T=x; let T=1; y } }";
-        let resolved = std::str::from_utf8(src)
+        let resolved = str::from_utf8(src)
             .expect("fixture")
             .match_indices("T")
             .skip(2)

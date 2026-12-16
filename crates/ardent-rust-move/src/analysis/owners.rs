@@ -1,6 +1,7 @@
 //! Compare enclosing declarations independently of whether the function has callers.
 use super::{Build, MAX_SITES, Model, Project, Site, inherent, inherent_owner};
 use crate::Conflict;
+use ardent_rust_project::identifiers;
 use hir::{GenericParam, Semantics};
 use ide_db::{FileId, defs::Definition};
 use serde::{Deserialize, Serialize};
@@ -18,10 +19,9 @@ pub struct Parameter {
 }
 
 impl Parameter {
-    /// Compare a resolved use with its declaration, allowing Rust's optional raw prefix.
+    /// Compare a resolved use with its declaration using Rust identifier equality.
     pub fn matches_use(&self, spelling: &str) -> bool {
-        self.name.strip_prefix("r#").unwrap_or(&self.name)
-            == spelling.strip_prefix("r#").unwrap_or(spelling)
+        identifiers::same(&self.name, spelling)
     }
 }
 
@@ -133,11 +133,11 @@ impl FunctionNames {
                 let name = parameter_name(&param)?.text().to_string();
                 names
                     .generics
-                    .insert(name.trim_start_matches("r#").to_owned());
+                    .insert(identifiers::normalized(&name).collect());
             } else if let Some(name) = ast::IdentPat::cast(node).and_then(|pat| pat.name()) {
                 names
                     .patterns
-                    .insert(name.text().trim_start_matches("r#").to_owned());
+                    .insert(identifiers::normalized(name.text().as_ref()).collect());
             }
         }
         Ok(names)
@@ -148,9 +148,9 @@ impl FunctionNames {
             .iter()
             .zip(&owner.parameters)
             .any(|(param, declaration)| {
-                let name = declaration.name.trim_start_matches("r#");
-                self.generics.contains(name)
-                    || matches!(param, GenericParam::ConstParam(_)) && self.patterns.contains(name)
+                let name = identifiers::normalized(&declaration.name).collect::<String>();
+                self.generics.contains(&name)
+                    || matches!(param, GenericParam::ConstParam(_)) && self.patterns.contains(&name)
             })
     }
 }

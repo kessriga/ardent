@@ -1,6 +1,6 @@
+pub(crate) use ardent_rust_project::identifiers::same;
 use syn::{Ident, ItemUse, UseTree};
 use tree_sitter::Node;
-use unicode_normalization::UnicodeNormalization;
 
 pub(super) fn check(
     container: Node<'_>,
@@ -100,13 +100,6 @@ impl Namespace {
             ),
         }
     }
-}
-
-pub(crate) fn same(a: &str, b: &str) -> bool {
-    a.strip_prefix("r#")
-        .unwrap_or(a)
-        .nfc()
-        .eq(b.strip_prefix("r#").unwrap_or(b).nfc())
 }
 
 fn named(node: Node<'_>, source: &[u8], name: &str) -> bool {

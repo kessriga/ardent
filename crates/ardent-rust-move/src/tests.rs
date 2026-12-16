@@ -219,6 +219,19 @@ fn ignores_trailing_commas_only_in_generic_arguments() {
 }
 
 #[test]
+fn rejects_capture_across_equivalent_identifier_spellings() {
+    for source in [
+        "struct E<'a>(&'a u8); impl<'a> E<'a> {fn moved<'r#b>(){}} impl<'b> E<'b> {}",
+        "struct E<'a>(&'a u8); impl<'a> E<'a> {fn moved<'b>(){}} impl<'r#b> E<'r#b> {}",
+        "struct E<T>(T); impl<T> E<T> {fn moved<Cafe\u{301}>(){}} impl<Café> E<Café> {}",
+        "struct E<const N:usize>; impl<const N:usize> E<N> {fn moved(){let Cafe\u{301}=1;}} impl<const Café:usize> E<Café> {}",
+    ] {
+        assert!(candidate(source).is_none(), "{source}");
+    }
+    assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved<'b>(){}} impl<b> E<b> {}").is_some());
+}
+
+#[test]
 fn rejects_const_parameter_capture_in_binding_patterns() {
     for method in [
         "fn moved() {let M=1;}",
