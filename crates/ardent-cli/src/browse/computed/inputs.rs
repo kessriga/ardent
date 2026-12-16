@@ -64,6 +64,7 @@ pub(super) struct DocumentInputs<'a> {
     outline: &'a Outline,
     pub(super) projected: Option<Projected<'a>>,
     pub(super) scope: Option<Arc<BTreeMap<String, String>>>,
+    pub(super) this: Option<serde_json::Value>,
     pub(super) resolved: Cow<'a, NodeProperties>,
     children: OnceCell<HashMap<&'a str, Vec<usize>>>,
 }
@@ -76,6 +77,7 @@ impl<'a> Inputs<'a> {
                 .map_or_else(|| Cow::Owned(NodeProperties::new()), Cow::Borrowed),
             projected: None,
             scope: None,
+            this: None,
             source: self,
             outline,
             children: OnceCell::new(),
@@ -143,6 +145,8 @@ impl DocumentInputs<'_> {
         #[derive(Serialize)]
         struct Context<'a> {
             #[serde(skip_serializing_if = "Option::is_none")]
+            this: Option<&'a serde_json::Value>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             node: Option<Fact<'a>>,
             #[serde(skip_serializing_if = "Option::is_none")]
             children: Option<Children<'a>>,
@@ -150,6 +154,7 @@ impl DocumentInputs<'_> {
             descendants: Option<Descendants<'a>>,
         }
         let context = Context {
+            this: self.this.as_ref(),
             node: needs.node.as_ref().map(|facts| Fact {
                 inputs: &source,
                 node,
@@ -375,6 +380,17 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
                         serde_json::json!({"\0ardent-value":[id,kind.as_str(),value]})
                     };
                     self.map.serialize_entry(name, &marker)?;
+                } else if let Some(kind) = self
+                    .definitions
+                    .and_then(|defs| defs.get(id))
+                    .and_then(PropertyDefinition::kind)
+                    .filter(|kind| kind.item_type().is_some())
+                {
+                    if let Some(items) = kind.list_parse(value) {
+                        self.map.serialize_entry(name, &items)?;
+                    } else {
+                        self.map.serialize_entry(name, value)?;
+                    }
                 } else if let Some(range) = &range {
                     self.map.serialize_entry(name, range)?;
                 } else {

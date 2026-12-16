@@ -9,7 +9,11 @@ use crate::properties::EditTarget;
 use crate::tags::{TAG, TagDefinitions, ValueType};
 use crate::view::FieldValue;
 
+/// Successful absence stays distinct from a property with no calculation.
+pub type TagResults = BTreeMap<String, BTreeMap<String, Result<Option<String>, String>>>;
+
 pub struct TagCatalog {
+    pub results: TagResults,
     pub definitions: TagDefinitions,
     pub revision: String,
 }

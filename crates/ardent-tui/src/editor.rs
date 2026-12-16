@@ -375,7 +375,6 @@ impl Draft {
     pub(super) fn confirmation_title(&self) -> &'static str {
         match self.kind() {
             EditKind::DeleteProperty { .. } => " Confirm deletion ",
-            EditKind::ChangeInheritance { .. } => " Confirm inheritance change ",
             _ => " Confirm replacement ",
         }
     }
@@ -677,6 +676,21 @@ impl Page {
                 .get(name.as_str())
                 .map(|ty| ty.hint.clone());
         }
+        if let EditKind::TagField { declaration, .. } | EditKind::UnsetTag { declaration, .. } =
+            &target.kind
+            && let Some(definition) = self.document.definition(&target.field)
+            && !matches!(
+                self.document.tag_definitions.formula(&definition),
+                Some("replace(this)") | None
+            )
+        {
+            draft.text = target
+                .kind
+                .local_input()
+                .and_then(|v| declaration.display(&v))
+                .unwrap_or_default();
+            (draft.mode, draft.caret) = Mode::for_field(preset, &draft.text);
+        }
         if let EditKind::FixedChoices { member, .. } = &target.kind {
             let uses = self.document.property_uses.load(target)?;
             let def = member.property_definition();
@@ -726,6 +740,56 @@ impl Page {
             .iter()
             .position(|node| node.path == target.node)
             .is_some_and(|node| self.document.source_unsets.contains(&(node, key.into())))
+    }
+
+    fn restore_target(
+        &self,
+        target: &EditTarget,
+        preset: PropertyEditor,
+    ) -> io::Result<Option<(Draft, EditTarget)>> {
+        let doc = &self.document;
+        let owned = match &target.kind {
+            EditKind::Declaration {
+                field: DeclarationField::PropertyFormula,
+                local,
+                ..
+            } => local.is_some(),
+            EditKind::LocalDeclaration {
+                field: DeclarationField::PropertyFormula,
+                member,
+            } => member
+                .local_declaration_value(DeclarationField::PropertyFormula)
+                .is_some(),
+            EditKind::Tag { .. } => true,
+            EditKind::TagField { owner, local, .. } => {
+                local.is_some()
+                    || doc
+                        .tag_definitions
+                        .owned_empty_tag_fields(owner)
+                        .is_some_and(|keys| keys.contains(&target.field))
+            }
+            EditKind::UnsetTag { .. } => doc
+                .edits
+                .iter()
+                .any(|(pos, t)| t == target && doc.local_values.get(pos) == Some(&None)),
+            _ => false,
+        };
+        if !owned {
+            return Ok(None);
+        }
+        let mut operation = target.clone();
+        let formula = self
+            .choice_declaration(target)
+            .and_then(|(key, _)| doc.definition(&key))
+            .and_then(|def| doc.tag_definitions.formula(&def).map(str::to_owned));
+        operation.kind = EditKind::RestoreValue {
+            formula,
+            writer: Box::new(target.kind.clone()),
+        };
+        let mut draft = Draft::new(target, preset, None);
+        draft.text.clear();
+        draft.caret = 0;
+        Ok(Some((draft, operation)))
     }
 
     fn unset_target(
@@ -817,7 +881,6 @@ impl Page {
                         return Some((id.as_str().into(), None));
                     }
                     DeclarationField::PropertyRequired => "system.property.required",
-                    DeclarationField::PropertyInheritValue => "system.property.inherit-value",
                     DeclarationField::PropertyInline => "system.property.inline",
                     DeclarationField::PropertyShowWhenEmpty
                     | DeclarationField::TagShowWhenEmpty => "system.root.show-when-empty",
@@ -1551,40 +1614,6 @@ impl Browser {
                     if let Mode::Normal(operator) = &mut draft.mode {
                         *operator = None;
                     }
-                    if matches!(
-                        draft.target.kind,
-                        EditKind::Declaration {
-                            field: DeclarationField::PropertyInheritValue,
-                            ..
-                        }
-                    ) && draft.confirmation.take().is_none()
-                        && draft.text != draft.target.original
-                    {
-                        match page.document.property_uses.inheritance(&draft.target) {
-                            Ok(effects) => {
-                                let count = effects.entities.len();
-                                draft.target.kind = EditKind::ChangeInheritance {
-                                    writer: Box::new(draft.target.kind.clone()),
-                                    effects: Box::new(effects),
-                                };
-                                if count > 0 && draft.text == "false" {
-                                    let noun = if count == 1 { "entity" } else { "entities" };
-                                    draft.confirmation = Some(format!(
-                                        "Unlink {count} {noun} from {}? Re-enabling inheritance leaves them independent.",
-                                        draft.target.field
-                                    ));
-                                    draft.choices = None;
-                                    page.cursor = Some(cursor);
-                                    return true;
-                                }
-                            }
-                            Err(err) => {
-                                cursor.error = Some(err.to_string());
-                                page.cursor = Some(cursor);
-                                return true;
-                            }
-                        }
-                    }
                     match draft.advance_declaration(self.property_editor, &page.document) {
                         Ok(true) => {}
                         result => {
@@ -1728,12 +1757,16 @@ impl Browser {
                         .saturating_sub(1);
                     cursor.row = cursor.row.saturating_add(1).min(last);
                 }
-                KeyCode::Char('x') => {
+                KeyCode::Char('x' | 'r') => {
                     if let Some(target) = page
                         .selected_property_row(&cursor)
                         .and_then(|row| row.unset_writer(page))
                     {
-                        let result = page.unset_target(&target, self.property_editor);
+                        let result = if key == KeyCode::Char('r') {
+                            page.restore_target(&target, self.property_editor)
+                        } else {
+                            page.unset_target(&target, self.property_editor)
+                        };
                         match result {
                             Ok(Some((mut draft, operation))) => {
                                 match submit(

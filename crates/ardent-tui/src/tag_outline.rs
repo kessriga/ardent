@@ -94,6 +94,7 @@ impl Document {
             }
         }
         Self {
+            tag_results: catalog.results,
             tag_definitions: catalog.definitions,
             action_revision: catalog.revision,
             reference_choices: references,
@@ -176,6 +177,7 @@ impl Page {
 
     fn tag_draft(&self) -> Box<TagInput> {
         let snapshot = TagCatalog {
+            results: Default::default(),
             definitions: self.document.tag_definitions.clone(),
             revision: self.document.action_revision.clone(),
         };
@@ -203,6 +205,7 @@ impl Page {
 
     fn assign_from(&mut self, doc: Document, target: EditTarget) {
         let catalog = TagCatalog {
+            results: Default::default(),
             definitions: doc.tag_definitions,
             revision: doc.action_revision,
         };

@@ -562,13 +562,16 @@ property appears at the bottom of the function's group. Press `p` on the row to 
 `e` to give it a value. Other functions keep their own declarations. To add a property to a tag shared by several nodes,
 first inspect the tag with `t`, then press `o`. The current viewer determines which entity receives the declaration.
 
-A declaration controls whether its value passes through the prototype chain. Project members default to
-`inherit-value: true`. The declarations for `system.tag.final` and `system.root.description` set it to false. A fresh
-`parse` starts with `final: false`, even though `rust.fn` is final. Declared writable properties on a final entity still
-accept edits, including new items in a list. A default supplied explicitly for a particular named child still applies to
-that child.
+Press `p` on a property to see its local `value` and its `formula`. The property row shows the result of the formula.
+The default formula, `replace(this)`, takes the last value supplied by the base and assigned tags unless the receiver
+has its own value or explicit clear. A local list replaces the entire inherited list.
 
-A project tag can supply a value under `fields`, keyed by the qualified property name. Here `urgent` inherits both
+A property with no formula shows only its local value. For example, `system.tag.final` and `system.root.description`
+have no formula. A fresh `parse` starts with `final: false`, even though `rust.fn` is final. Declared writable
+properties on a final entity still accept edits, including new items in a list. A default for a particular named child
+still applies to that child.
+
+A project tag can supply a value under `fields`, keyed by the qualified property name. Here `urgent` inherits the
 declarations from `review` and supplies its own priority:
 
 ```yaml
@@ -577,17 +580,35 @@ tag-definitions:
     color: "#999999"
     properties:
       priority: integer
-      note: {type: string, inherit-value: false}
-    fields: {review.priority: 1, review.note: "Check with the reviewer"}
+      note: {type: string, formula: null}
+      labels: {type: list<string>, formula: "union(this)"}
+    fields: {review.priority: 1, review.note: "Check with the reviewer", review.labels: [a, b]}
   urgent:
     color: "#aa0000"
     tags: [review]
-    fields: {review.priority: 3}
+    fields: {review.priority: 3, review.labels: [b, c]}
 ```
 
 A node tagged `urgent` shows priority 3 and an empty note until it supplies its own values. Inspect `review` itself to
-read its note. In a project tag's viewer, press `e` on a project property to set its value for that tag. Clear the field
-to remove the override.
+read its note. In a project tag's viewer, press `e` on a project property to set its value for that tag. Press `r` to
+remove the override.
+
+On `urgent`, `review.labels` displays `[a, b, c]`. Its local `value` is `[b, c]`. The list formula `union(this)` visits
+each ancestor once and keeps the first occurrence of each item. Removing the local `b` leaves the inherited `b` visible.
+Use `a` to append a local item or `d` to remove a local item. You cannot delete an ancestor's item here.
+
+A Common Expression Language (CEL) formula can use `this.value` to read the local input. For example,
+`priority: {type: integer, formula: "this.value * 2"}` displays 8 for a local 4. Use `replace(this)` to include a
+provider when the receiver has no input. For an integer list, `union(this).filter(n, n > 0)` keeps only positive items.
+Reading the same effective property through `node.properties` creates a cycle. Ardent reports the error and keeps the
+input.
+
+Omit `formula` to inherit the property prototype's expression. Write `formula: null` to clear it. The quoted
+`formula: "null"` evaluates successfully and leaves the property unset even when it has a default. Empty text, an empty
+list, zero and false remain values. A required property needs a present result.
+
+Ardent reads older `inherit-value: false` declarations as `formula: null` and treats true as omission. Use only one
+setting per declaration. Opening a project preserves its existing declarations and detached values.
 
 Project tags can grant source actions with
 `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
@@ -630,7 +651,7 @@ including nodes that inherit it through another tag. In a property value or pick
 the row or picker choice to see the full stored address.
 
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
-by the project, including a node's own properties, you can edit `name`, `inherit-value`, `required`, `inline`,
+by the project, including a node's own properties, you can edit `name`, `formula`, `required`, `inline`,
 `show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
 Right to see each choice. Press `a` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
 an item to remove it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to
@@ -732,9 +753,9 @@ definition with `d` opens a confirmation dialog showing how many other places us
 those links and the tag's saved values, including values hidden on nodes that once carried it. A tag whose base referred
 directly to the deleted tag gets base `#system.tag`. Creating a tag with the deleted name starts with fresh values.
 
-A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
-optional property in the viewer or inline to clear its value. A cleared inherited property stays unset when the provider
-changes. Save a value with `e` to take ownership of it, even if the value is `0`, `false`, `""` or `[]`. Clearing
+With `replace(this)` a property follows its provider until you edit it on that entity. Press `x` on a writable optional
+property in the viewer or inline to clear its value. A cleared inherited property stays unset when the provider changes.
+Save a value with `e` to take ownership of it, even if the value is `0`, `false`, `""` or `[]`. Clearing
 `show-when-empty` restores the visibility rule for a missing setting. Source properties support `x` only when their
 format can remove the property.
 
@@ -742,15 +763,14 @@ In the Inspector, open a project or node-local property declaration and edit `de
 to remove the explicit default and use the type's default on the next request. Neither operation changes existing
 values. Readers sharing a project must support the schema 1 `default` key before you save it.
 
-When turning inheritance off, review the number of entities that will detach. Each required property keeps a local copy
-of its current value. Optional properties become empty. Turning inheritance on again lets new entities inherit.
-Previously detached entities keep their local ownership. Ardent stores typed values in `fields` and uses `owned-empty`
-when the entity owns an empty value without a stored field. Ardent writes schema 1 throughout the project. Inside a text
-draft, the editor keeps its usual key bindings.
+Press `x` (`@unset-value`) on the `formula` row to use only local values. Press `r` (`@restore-value`) there to inherit
+the formula again. Either change takes effect immediately and preserves every receiver's contribution. On a writable
+project field, `r` removes the receiver's override, including a previous clear. Ardent stores local values in `fields`
+and records explicit absence in `owned-empty`. During text entry the editor keeps its usual key bindings.
 
 A project tag can omit its color. Press `x` on its color row to use the normal styling for uncolored tags, or `e` to
-choose a new RGB color. The Boolean declaration settings `required`, `inline` and `inherit-value` and the action setting
-`enabled` always have values.
+choose a new RGB color. The Boolean declaration settings `required` and `inline` and the action setting `enabled` always
+have values.
 
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in

@@ -3,6 +3,7 @@ use std::{collections::BTreeMap, io};
 use ardent_core::config::Config;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::tags::{DeclarationEdit, DeclaredType, TagDefinitions};
+use ardent_core::view::FieldValue;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
 
@@ -62,11 +63,23 @@ pub(super) fn edit(
     {
         return Err(stale());
     }
-    if let Some(key) = target.kind.unset_declaration() {
+    let computed = field == DeclarationField::PropertyFormula
+        && definitions.authored_formula(&target.field).is_some();
+    if target.kind.restoring() {
+        if field != DeclarationField::PropertyFormula || !draft.is_empty() {
+            return Err(stale());
+        }
+        definitions
+            .restore_property_formula(&target.field)
+            .map_err(io::Error::other)?;
+    } else if let Some(key) = target.kind.unset_declaration() {
         if !draft.is_empty() || field.unset_key() != Some(key) {
             return Err(stale());
         }
         match field {
+            DeclarationField::PropertyFormula => definitions
+                .set_declaration_field(current.section, &target.field, field, "")
+                .map_err(io::Error::other)?,
             DeclarationField::PropertyDefault => definitions
                 .clear_property_default(&target.field)
                 .map_err(io::Error::other)?,
@@ -87,6 +100,25 @@ pub(super) fn edit(
         return Ok(());
     }
 
+    if computed {
+        let (owner, _) = target.field.rsplit_once('.').ok_or_else(stale)?;
+        if let Some(text) = definitions.authored_formula(&target.field) {
+            let (mapping, resolved) =
+                mapping_at(doc, current.section, [owner, "computed", &target.field])?;
+            return super::child_default::set_value(
+                doc,
+                &mapping,
+                &resolved,
+                "formula",
+                Some(FieldValue::Text(text.into())),
+            );
+        }
+        let (mapping, resolved) = mapping_at(doc, current.section, [owner, "computed"])?;
+        super::child_default::set_value(doc, &mapping, &resolved, &target.field, None)?;
+        if updated.local.is_none() {
+            return Ok(());
+        }
+    }
     write_setting(doc, definitions, target, field, &updated, draft)
 }
 
@@ -114,6 +146,38 @@ fn write_setting(
         mapping_at(doc, target.entry.as_str(), [target.field.as_str()])?
     };
     let fields = resolved.as_mapping().ok_or_else(stale)?;
+    if field.is_property() && target.entry != "property-overrides" {
+        if let Some(old) = fields.get("inherit-value") {
+            config_edit::detach_aliases(doc, &mapping, "inherit-value", || Ok(old.clone()))
+                .map_err(io::Error::other)?;
+            mapping.remove("inherit-value");
+            if definitions
+                .project_property_source(&target.field)
+                .is_some_and(|(_, member)| {
+                    member
+                        .local_declaration_value(DeclarationField::PropertyFormula)
+                        .as_deref()
+                        == Some("")
+                })
+            {
+                mapping.set("formula", ScalarValue::null());
+            }
+        }
+        if field == DeclarationField::PropertyFormula {
+            if let Some(old) = fields.get("formula") {
+                config_edit::detach_aliases(doc, &mapping, "formula", || Ok(old.clone()))
+                    .map_err(io::Error::other)?;
+            }
+            match updated.local.as_deref() {
+                None => {
+                    mapping.remove("formula");
+                }
+                Some("") => mapping.set("formula", ScalarValue::null()),
+                Some(text) => mapping.set("formula", ScalarValue::double_quoted(text)),
+            }
+            return Ok(());
+        }
+    }
     if field == DeclarationField::PropertyDefault {
         let (_, member) = definitions
             .project_property_source(&target.field)
@@ -163,7 +227,6 @@ fn write_setting(
     }
     match field {
         DeclarationField::PropertyInline
-        | DeclarationField::PropertyInheritValue
         | DeclarationField::PropertyRequired
         | DeclarationField::PropertyShowWhenEmpty
         | DeclarationField::TagShowWhenEmpty => {

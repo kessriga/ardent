@@ -111,6 +111,40 @@ fn restricted_local_list_shows_only_saved_items() -> io::Result<()> {
 }
 
 #[test]
+fn union_item_edits_follow_local_positions_and_skip_inherited_only_items() -> io::Result<()> {
+    let mut doc = crate::tests::editing_document(r#"["a","b","c"]"#)?;
+    let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
+    target.field = "review.labels".into();
+    target.kind = EditKind::Tag {
+        declaration: tags::ValueType::StringList,
+        original: tags::ValueType::StringList
+            .list_parse(r#"["b","c"]"#)
+            .expect("list"),
+    };
+    doc.declarations.insert((1, 2), "review.labels".into());
+    let mut definition = PropertyDefinition::new("List<String>", true);
+    definition.formula = tags::FormulaSetting::Expression("union(this)".into());
+    doc.property_definitions
+        .insert("review.labels".into(), definition);
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    unfold(&mut page, &["review.labels"]);
+    for (item, expected) in [
+        ("@item/0", None),
+        ("@item/1", Some(0)),
+        ("@item/2", Some(1)),
+    ] {
+        focus(&mut page, &["review.labels", item]);
+        let cursor = page.cursor.as_ref().expect("viewer");
+        let (target, index) = page.list_row(cursor).expect("list");
+        assert!(target.is_some());
+        assert_eq!(index, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn list_selection_preserves_duplicate_positions_and_appends_after_existing_rows() -> io::Result<()>
 {
     let text = r#"["a,b","a,b",""]"#;
@@ -243,7 +277,7 @@ tag-extensions:
     assert!(
         fields
             .iter()
-            .any(|field| field.0 == "system.property.formula" && field.1.value.is_empty())
+            .any(|field| field.0 == "system.property.formula" && field.1.value == "replace(this)")
     );
     assert!(
         fields

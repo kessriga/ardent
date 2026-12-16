@@ -21,7 +21,6 @@ mod action_overrides;
 pub(crate) mod choice_edit;
 pub(crate) mod creation_store;
 pub(crate) mod identity;
-pub(crate) mod inheritance;
 mod project_tags;
 pub(in crate::sync) mod rename;
 pub(super) mod reorder;

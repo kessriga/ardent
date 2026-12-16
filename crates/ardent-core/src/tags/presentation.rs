@@ -184,19 +184,21 @@ impl TagDefinitions {
 
     /// Whether any tag formula could read stored view inputs in the opened document.
     pub fn has_property_formulas(&self) -> bool {
-        self.formats
-            .values()
-            .map(|tag| &tag.computed)
-            .chain(self.custom.values().map(|tag| &tag.computed))
-            .any(|rules| {
-                rules.values().any(|r| {
-                    matches!(
-                        r,
-                        PropertyExpression::Formula(_)
-                            | PropertyExpression::ConditionalTemplate { .. }
-                    )
+        self.project_formulas().next().is_some()
+            || self
+                .formats
+                .values()
+                .map(|tag| &tag.computed)
+                .chain(self.custom.values().map(|tag| &tag.computed))
+                .any(|rules| {
+                    rules.values().any(|r| {
+                        matches!(
+                            r,
+                            PropertyExpression::Formula(_)
+                                | PropertyExpression::ConditionalTemplate { .. }
+                        )
+                    })
                 })
-            })
     }
 
     pub(super) fn expressions_on(&self, owner: &str) -> Option<&TagExpressions> {

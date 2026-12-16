@@ -192,23 +192,10 @@ fn property_services(
         tag_definitions.clone(),
     );
     let property_dir = root.join(ARDENT_DIR);
-    let inheritance_dir = property_dir.clone();
     let choice_sources = plugins.sources.clone();
-    let inheritance_sources = plugins.sources.clone();
-    let inheritance_defs = tag_definitions.clone();
-    let providers = plugins.computed.values.clone();
-    let uses = ardent_tui::PropertyUses::new(
-        move |target| sync::views::choice_edit::uses(&property_dir, target, &choice_sources),
-        move |target| {
-            sync::views::inheritance::preview(
-                &inheritance_dir,
-                target,
-                &inheritance_sources,
-                &inheritance_defs,
-                &providers,
-            )
-        },
-    );
+    let uses = ardent_tui::PropertyUses::new(move |target| {
+        sync::views::choice_edit::uses(&property_dir, target, &choice_sources)
+    });
     (reference_choices, uses)
 }
 
@@ -326,9 +313,8 @@ fn assemble(
             dir,
             &source,
             &source_inputs,
-            tag_definitions
-                .has_property_formulas()
-                .then_some(&mut stored),
+            // Node-local formulas can read a view even when no tag declares a formula.
+            Some(&mut stored),
         ),
         None => sync::views::ViewProperties {
             rows: source_inputs.rows.clone(),
@@ -385,6 +371,8 @@ fn assemble(
         tag_definitions,
         property_definitions: projection.definitions,
         value_types: Default::default(),
+        tag_results: Default::default(),
+        local_values: projection.local_values,
         empty_strings: projection.empty_strings,
         view_declarations: view.view_declarations,
         local_members: tag_rows
@@ -451,6 +439,8 @@ fn assemble(
                 }
             }
         });
+    document.tag_results =
+        crate::property_formulas::tag_results(&document.tag_definitions, &plugins.computed.values);
     plugins.computed.present_tags(
         &mut document,
         &source_inputs,

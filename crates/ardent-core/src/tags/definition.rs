@@ -7,6 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::actions::ActionParameter;
 
+use super::FormulaSetting;
 use super::{
     DeclarationError, DeclarationValue, DeclaredType, DefaultError, PropertyType, TagDefinitions,
     ValueType,
@@ -74,7 +75,7 @@ pub struct PropertyDefinition {
     pub value_type: PropertyType,
     pub choices: PropertyChoices,
     pub default: Option<DeclarationValue>,
-    pub inherit_value: bool,
+    pub formula: FormulaSetting,
     pub inline: bool,
     pub required: bool,
     pub show_when_empty: Option<bool>,
@@ -113,7 +114,7 @@ impl PropertyDefinition {
         Self {
             value_type: value_type.into(),
             inline,
-            inherit_value: true,
+            formula: Default::default(),
             required: false,
             choices: PropertyChoices::default(),
             default: None,
@@ -164,13 +165,8 @@ pub enum MemberDefinition {
             skip_serializing_if = "Option::is_none"
         )]
         default: Option<DeclarationValue>,
-        #[serde(
-            default = "super::default_true",
-            rename = "inherit-value",
-            deserialize_with = "super::read_boolean",
-            skip_serializing_if = "super::is_true"
-        )]
-        inherit_value: bool,
+        #[serde(flatten)]
+        formula: FormulaSetting,
         #[serde(flatten, with = "super::property_type::member_fields")]
         kind: DeclaredType,
         #[serde(default, alias = "visible")]
@@ -284,7 +280,7 @@ impl MemberDefinition {
             kind,
             default: None,
             allowed_values,
-            inherit_value: true,
+            formula: Default::default(),
             required: false,
             inline: false,
             show_when_empty: None,
@@ -328,7 +324,7 @@ impl MemberDefinition {
         if let Self::Detailed {
             description,
             required,
-            inherit_value,
+            formula,
             show_when_empty,
             default,
             allowed_values,
@@ -337,7 +333,7 @@ impl MemberDefinition {
         {
             definition.default.clone_from(default);
             definition.required = *required;
-            definition.inherit_value = *inherit_value;
+            definition.formula.clone_from(formula);
             if let Some(values) = allowed_values {
                 definition.choices = PropertyChoices::fixed(
                     values.iter().map(super::DeclarationValue::value).collect(),

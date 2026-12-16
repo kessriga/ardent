@@ -8,6 +8,7 @@ mod picker;
 mod plugin;
 mod plugin_command;
 mod project_root;
+mod property_formulas;
 mod release;
 mod staging;
 mod sync;

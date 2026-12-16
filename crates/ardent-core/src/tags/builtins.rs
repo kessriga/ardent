@@ -16,6 +16,7 @@ pub(crate) const ACTION_CALLS: &[Operation] = &[
     Operation::new(ActionVerb::AddProperty, "addProperty(arguments)"),
     Operation::new(ActionVerb::AppendListItem, "appendListItem(arguments)"),
     Operation::new(ActionVerb::UnsetValue, "unsetValue(arguments)"),
+    Operation::new(ActionVerb::RestoreValue, "restoreValue(arguments)"),
     Operation::new(ActionVerb::DeleteProperty, "deleteProperty(arguments)"),
     Operation::new(ActionVerb::DeleteNode, "deleteNode(arguments)"),
     Operation::new(ActionVerb::MoveNode, "moveNode(arguments)"),
@@ -46,8 +47,8 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
                 MemberDefinition::Type(ValueType::Boolean),
             ),
             (
-                "system.property.inherit-value",
-                MemberDefinition::Type(ValueType::Boolean),
+                "system.property.formula",
+                MemberDefinition::Type(ValueType::Formula),
             ),
         ],
         _ => &[],
@@ -219,9 +220,9 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "Whether this property appears inline in the outline.",
             ),
             (
-                "system.property.inherit-value",
-                "Boolean",
-                "Whether prototypes supply this property's value.",
+                "system.property.value",
+                "Value",
+                "The local contribution on this entity.",
             ),
             (
                 "system.property.default",
@@ -269,9 +270,7 @@ fn declared_default(key: &str) -> Option<DeclarationValue> {
     match key {
         PROPERTY_BASE => Some(DeclarationValue::Text(PROPERTY.into())),
         "system.tag.final" => Some(DeclarationValue::Flag(false)),
-        "system.root.show-when-empty" | "system.property.inherit-value" => {
-            Some(DeclarationValue::Flag(true))
-        }
+        "system.root.show-when-empty" => Some(DeclarationValue::Flag(true)),
         _ => None,
     }
 }
@@ -296,13 +295,19 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
                 | "system.property.type"
                 | "system.property.required"
                 | "system.property.inline"
-                | "system.property.inherit-value"
                 | "system.action.enabled"
         ),
-        inherit_value: !matches!(
-            key,
-            "system.tag.final" | "system.root.description" | SOURCE_RANGE
-        ),
+        formula: match key {
+            "system.tag.final"
+            | "system.root.description"
+            | "system.property.value"
+            | "system.property.formula" => super::FormulaSetting::Cleared,
+            SOURCE_RANGE => super::FormulaSetting::Expression("sourceRange(node)".into()),
+            "system.root.commands" => {
+                super::FormulaSetting::Expression(super::formula::UNION.into())
+            }
+            _ => Default::default(),
+        },
         ..PropertyDefinition::new(*kind, false)
     })
 }

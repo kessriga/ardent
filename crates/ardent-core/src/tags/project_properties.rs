@@ -50,7 +50,7 @@ fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition,
         allowed_values,
         required: definition.required,
         inline: definition.inline,
-        inherit_value: definition.inherit_value,
+        formula: definition.formula,
         description: definition.description,
         show_when_empty: definition.show_when_empty,
     })
@@ -142,7 +142,7 @@ impl TagDefinitions {
             default: None,
             required: value("system.property.required").as_deref() == Some("true"),
             inline: value("system.property.inline").as_deref() == Some("true"),
-            inherit_value: value("system.property.inherit-value").as_deref() != Some("false"),
+            formula: self.prototype_formula(id),
             description: self.tag_description(id).map(str::to_owned),
             show_when_empty: Some(self.show_when_empty(id)),
             allowed_values: None,
@@ -254,7 +254,11 @@ tag-extensions:
             defs.property_default("issue.score", &score, |_| Err("unexpected context".into()))?,
             Some(FieldValue::Integer(4))
         );
-        assert!(score.required && score.inline && !score.inherit_value);
+        assert!(
+            score.required
+                && score.inline
+                && score.formula == super::super::FormulaSetting::Cleared
+        );
         assert!(matches!(score.kind(), Some(ValueType::BoundedInteger(_))));
         assert_eq!(score.description.as_deref(), Some("Risk score"));
         assert_eq!(
@@ -426,7 +430,11 @@ tag-definitions:
         assert!(member.initial_list_value().is_none());
         let metadata = member.property_definition();
         assert_eq!(metadata.kind(), Some(ValueType::TagList));
-        assert!(metadata.required && metadata.inline && !metadata.inherit_value);
+        assert!(
+            metadata.required
+                && metadata.inline
+                && metadata.formula == super::super::FormulaSetting::Cleared
+        );
         assert_eq!(metadata.show_when_empty, Some(false));
         assert_eq!(
             metadata.description.as_deref(),
@@ -450,7 +458,11 @@ tag-definitions:
             .entry_property_definition(&view.entries[0], "@self.routes")
             .ok_or("missing local copy")?;
         assert_eq!(local.kind(), metadata.kind());
-        assert!(local.required && local.inline && !local.inherit_value);
+        assert!(
+            local.required
+                && local.inline
+                && local.formula == super::super::FormulaSetting::Cleared
+        );
         Ok(())
     }
 }

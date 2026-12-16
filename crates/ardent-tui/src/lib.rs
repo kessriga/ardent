@@ -144,6 +144,9 @@ pub struct Document {
     pub expressions: BTreeMap<(usize, usize), PropertyExpression>,
     /// Supplied String values whose text is empty, indexed by node and property row.
     pub empty_strings: BTreeSet<(usize, usize)>,
+    pub tag_results: ardent_core::project_tags::TagResults,
+    /// Local input by row. An explicit clear occupies a slot with no value.
+    pub local_values: BTreeMap<(usize, usize), Option<ardent_core::view::FieldValue>>,
     /// Empty nodes the reader hides, unless needed to reach a visible descendant.
     pub hidden_empty_nodes: BTreeSet<usize>,
     /// Presentation-only names for outline rows.
@@ -197,6 +200,8 @@ impl Document {
             highlights: Default::default(),
             properties: Default::default(),
             expressions: Default::default(),
+            tag_results: Default::default(),
+            local_values: Default::default(),
             empty_strings: Default::default(),
             hidden_empty_nodes: Default::default(),
             names: Default::default(),
@@ -1021,6 +1026,8 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            tag_results: Default::default(),
+            local_values: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             value_types: Default::default(),

@@ -53,6 +53,7 @@ impl TagDefinitions {
         member: &MemberDefinition,
     ) -> Result<(), DeclarationError> {
         let definition = member.property_definition();
+        definition.validate_formula(key, self.formula(&definition))?;
         if let Some(tag) = definition.value_type.target_tag()
             && !self.contains_tag(tag)
         {

@@ -258,7 +258,8 @@ fn declarations_and_values_have_independent_inheritance() -> Result<(), Box<dyn 
         assert_eq!(
             defs.property_definition(key)
                 .ok_or("missing property")?
-                .inherit_value,
+                .formula
+                != FormulaSetting::Cleared,
             inherit
         );
     }
@@ -730,6 +731,7 @@ tag-definitions:
         let mut expected = vec![SetProperty, AddProperty];
         if id == "system.property" {
             expected.push(ActionVerb::UnsetValue);
+            expected.push(ActionVerb::RestoreValue);
             expected.push(ActionVerb::DeleteProperty);
             expected.push(ActionVerb::AppendListItem);
         }
@@ -1130,7 +1132,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
         Some(PropertyDefinition {
             default: None,
             value_type: "Integer".into(),
-            inherit_value: true,
+            formula: Default::default(),
             required: false,
             inline: true,
             show_when_empty: None,
@@ -1256,7 +1258,7 @@ fn custom_property_subtypes_inherit_typed_members_in_base_order() -> Result<(), 
             "system.property.required",
             "system.property.type",
             "system.property.inline",
-            "system.property.inherit-value",
+            "system.property.formula",
             "issue.priority",
             "review.reviewer",
             "review.priority"

@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::SourceActions;
-use ardent_core::properties::{EditKind, EditTarget, SaveError, SaveResult};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, SaveError, SaveResult};
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions, ValueType};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
@@ -40,6 +40,25 @@ pub(crate) fn save_edit_with_result(
             target.kind.writer(),
             EditKind::Tag { .. } | EditKind::UnsetTag { .. } | EditKind::Stored
         )
+    {
+        return Err(stale().into());
+    }
+    if target.kind.restoring()
+        && (!value.is_empty()
+            || !matches!(
+                target.kind.writer(),
+                EditKind::Tag { .. }
+                    | EditKind::UnsetTag { .. }
+                    | EditKind::TagField { .. }
+                    | EditKind::Declaration {
+                        field: DeclarationField::PropertyFormula,
+                        ..
+                    }
+                    | EditKind::LocalDeclaration {
+                        field: DeclarationField::PropertyFormula,
+                        ..
+                    }
+            ))
     {
         return Err(stale().into());
     }
@@ -456,6 +475,29 @@ fn replace_tag_field(
     let definition = definitions
         .entry_property_definition(entry, &target.field)
         .ok_or_else(stale)?;
+    if let EditKind::RestoreValue { formula, .. } = &target.kind {
+        if definitions.formula(&definition) != formula.as_deref() {
+            return Err(stale());
+        }
+        if definition.required
+            && definitions
+                .prototype_value(
+                    index.node_type(&target.node).ok_or_else(stale)?,
+                    &assignment
+                        .tags
+                        .iter()
+                        .map(|(id, _)| id.clone())
+                        .collect::<Vec<_>>(),
+                    &target.field,
+                )
+                .is_none()
+        {
+            return Err(io::Error::other(format!("{} is required", target.field)));
+        }
+        entry.fields.shift_remove(&target.field);
+        index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
+        return Ok(());
+    }
     if let Some(key) = target.kind.unset_declaration() {
         if key != target.field || definition.required {
             return Err(stale());

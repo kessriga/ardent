@@ -39,12 +39,20 @@ pub(super) fn replace(
         return Err(stale());
     }
     let mut updated = current.clone();
-    if let Some(key) = target.kind.unset_declaration() {
+    if target.kind.restoring() {
+        if *field != DeclarationField::PropertyFormula || !draft.is_empty() {
+            return Err(stale());
+        }
+        updated.restore_formula().map_err(io::Error::other)?;
+    } else if let Some(key) = target.kind.unset_declaration() {
         if !draft.is_empty() || field.unset_key() != Some(key) {
             return Err(stale());
         }
         match *field {
             DeclarationField::PropertyDefault => updated.clear_default(),
+            DeclarationField::PropertyFormula => updated
+                .set_declaration_field(&target.field, *field, "")
+                .map_err(io::Error::other)?,
             DeclarationField::PropertyDescription => updated.own_empty_description(),
             _ => return Err(stale()),
         }

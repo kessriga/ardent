@@ -349,6 +349,7 @@ fn inherited_grants(doc: &Document, node: usize) -> Vec<(Vec<String>, String, Ac
                 indices.insert(identity, rows.len());
                 let key = match grant.verb {
                     ActionVerb::UnsetValue => "unset-value".into(),
+                    ActionVerb::RestoreValue => "restore-value".into(),
                     ActionVerb::DeleteProperty => "delete-property".into(),
                     ActionVerb::AppendListItem => "append-list-item".into(),
                     ActionVerb::AddProperty => "add-property".into(),

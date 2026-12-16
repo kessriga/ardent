@@ -72,6 +72,45 @@ pub fn read_project_record<T: DeserializeOwned>(text: &str) -> Result<T, ReadErr
         Err(ReadError::UnknownSchema(Some(2))) => read(text, 2),
         result => result,
     }
+    .map_err(|error| {
+        if matches!(error, ReadError::Invalid(_))
+            && text.contains("inherit-value")
+            && text.contains("formula")
+            && let Some(key) = conflicting_formula(text)
+        {
+            return ReadError::Invalid(format!(
+                "{key}: conflicting formula and inherit-value settings"
+            ));
+        }
+        error
+    })
+}
+
+// Untagged member deserialization discards the inner error. Recover its owner only on failed reads.
+fn conflicting_formula(text: &str) -> Option<String> {
+    use serde_json::Value;
+    let data: Value = serde_saphyr::from_str(text).ok()?;
+    let tags = ["tag-definitions", "tag-extensions"]
+        .into_iter()
+        .filter_map(|section| data.get(section)?.as_object())
+        .flatten()
+        .map(|(id, tag)| (id.as_str(), tag));
+    let entries = data
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|entry| (entry["id"].as_str().unwrap_or("@self"), entry));
+    for (owner, record) in tags.chain(entries) {
+        if let Some(properties) = record["properties"].as_object()
+            && let Some((name, _)) = properties.iter().find(|(_, member)| {
+                member.get("formula").is_some() && member.get("inherit-value").is_some()
+            })
+        {
+            return Some(format!("{owner}.{name}"));
+        }
+    }
+    None
 }
 
 /// How to preserve string scalar types when sharing a document with a YAML reader.

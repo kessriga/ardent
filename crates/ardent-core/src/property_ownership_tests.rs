@@ -131,7 +131,6 @@ fn clearing_a_tag_color_keeps_the_tag_and_its_writable_color_setting() -> Result
     for key in [
         "system.property.required",
         "system.property.inline",
-        "system.property.inherit-value",
         "system.action.enabled",
     ] {
         assert!(

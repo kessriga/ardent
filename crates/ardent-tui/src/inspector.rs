@@ -340,12 +340,7 @@ impl Page {
                         key: key.into(),
                         owned: row.owned_property_key(&self.document).is_some(),
                     },
-                    folds::property_fields(
-                        definition,
-                        key,
-                        &self.document.tag_definitions,
-                        row.expression(&self.document).as_ref(),
-                    ),
+                    row.inspection_fields(self, key, definition),
                 )
             }
             (InspectionKind::Property, _) => return None,

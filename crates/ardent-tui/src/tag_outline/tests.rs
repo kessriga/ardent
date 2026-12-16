@@ -20,6 +20,7 @@ struct Host {
 
 fn catalog() -> TagCatalog {
     TagCatalog {
+        results: Default::default(),
         definitions: Config::from_yaml(
             "schema: 1
 formats: {markdown: {}}
@@ -435,6 +436,7 @@ tag-extensions:
         .map_err(io::Error::other)?
         .tag_definitions;
         let mut catalog = TagCatalog {
+            results: Default::default(),
             definitions,
             revision: "fixture".into(),
         };

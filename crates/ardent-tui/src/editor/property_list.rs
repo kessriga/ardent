@@ -1,6 +1,6 @@
 use std::io;
 
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::tags::{PropertyDefinition, ValueType};
 
 use super::{Document, Draft, ListDraft, Page, ValueChoices};
@@ -35,7 +35,19 @@ impl Page {
                 .choices
                 .resolve(doc.reference_choices.load(&definition)?);
         }
-        let items = if target.original.is_empty() {
+        let items = if matches!(
+            target.kind,
+            EditKind::Tag { .. } | EditKind::UnsetTag { .. } | EditKind::TagField { .. }
+        ) && !matches!(
+            doc.tag_definitions.formula(&definition),
+            Some("replace(this)") | None
+        ) {
+            target
+                .kind
+                .local_input()
+                .and_then(|value| list_kind.list_items(&value))
+                .unwrap_or_default()
+        } else if target.original.is_empty() {
             Vec::new()
         } else {
             list_kind
@@ -141,6 +153,33 @@ mod tests {
             list.accept_item(added).map_err(io::Error::other)?;
             assert_eq!(draft.ordinary_list_value().as_deref(), Ok(expected));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn union_appends_only_to_the_receivers_items() -> io::Result<()> {
+        let shown = r#"["a","b","c"]"#;
+        let mut doc = editing_document(shown)?;
+        let mut def = PropertyDefinition::new(ValueType::StringList, false);
+        def.formula = ardent_core::tags::FormulaSetting::Expression("union(this)".into());
+        doc.property_definitions.insert("review.labels".into(), def);
+        let target = doc.edits.get_mut(&(1, 2)).expect("fixture");
+        target.field = "review.labels".into();
+        target.kind = EditKind::Tag {
+            declaration: ValueType::StringList,
+            original: FieldValue::Texts(vec!["b".into(), "c".into()]),
+        };
+        let target = target.clone();
+        let page = Page::new(doc)?;
+        let mut draft = page.property_draft(&target, PropertyEditor::Standard)?;
+        assert_eq!(draft.ordinary_list_value().as_deref(), Ok(r#"["b","c"]"#));
+        let list = draft.list.as_mut().expect("list editor");
+        list.begin_item(None).map_err(io::Error::other)?;
+        list.accept_item("d").map_err(io::Error::other)?;
+        assert_eq!(
+            draft.ordinary_list_value().as_deref(),
+            Ok(r#"["b","c","d"]"#)
+        );
         Ok(())
     }
 

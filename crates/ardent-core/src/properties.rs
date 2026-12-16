@@ -29,7 +29,7 @@ pub enum DeclarationField {
         setting: TypeSetting,
     },
     PropertyInline,
-    PropertyInheritValue,
+    PropertyFormula,
     PropertyDefault,
     PropertyRequired,
     PropertyShowWhenEmpty,
@@ -68,6 +68,7 @@ impl DeclarationField {
     /// Settings whose empty edit has a different meaning from an explicit unset.
     pub fn unset_key(self) -> Option<&'static str> {
         match self {
+            Self::PropertyFormula => Some("system.property.formula"),
             Self::PropertyDefault => Some("system.property.default"),
             Self::PropertyDescription | Self::TagDescription => Some("system.root.description"),
             _ => None,
@@ -78,7 +79,7 @@ impl DeclarationField {
         match self {
             Self::ValueTypeSetting { setting, .. } => setting.name,
             Self::PropertyInline => "inline",
-            Self::PropertyInheritValue => "inherit-value",
+            Self::PropertyFormula => "formula",
             Self::PropertyDefault => "default",
             Self::PropertyRequired => "required",
             Self::PropertyDescription | Self::TagDescription => "description",
@@ -98,7 +99,7 @@ impl DeclarationField {
             self,
             Self::ValueTypeSetting { .. }
                 | Self::PropertyInline
-                | Self::PropertyInheritValue
+                | Self::PropertyFormula
                 | Self::PropertyDefault
                 | Self::PropertyRequired
                 | Self::PropertyShowWhenEmpty
@@ -115,12 +116,6 @@ pub enum PropertyOwner {
         fingerprint: String,
     },
     Tag(String),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct InheritanceEffects {
-    pub revisions: BTreeMap<String, String>,
-    pub entities: Vec<String>,
 }
 
 /// Saved uses and their revisions at the time the list editor opens.
@@ -156,10 +151,6 @@ pub enum EditKind {
     RenameProperty {
         member: MemberDefinition,
     },
-    ChangeInheritance {
-        writer: Box<EditKind>,
-        effects: Box<InheritanceEffects>,
-    },
     FixedChoices {
         member: MemberDefinition,
         changes: Option<Box<ChoiceChanges>>,
@@ -167,6 +158,10 @@ pub enum EditKind {
     /// Clear the selected property through the writer that owns its edit target.
     UnsetValue {
         declaration: String,
+        writer: Box<EditKind>,
+    },
+    RestoreValue {
+        formula: Option<String>,
         writer: Box<EditKind>,
     },
     AppendDeclaredTag {
@@ -238,6 +233,15 @@ pub enum EditKind {
 }
 
 impl EditKind {
+    /// The receiver's contribution. An unset writer has no items of its own.
+    pub fn local_input(&self) -> Option<FieldValue> {
+        match self {
+            Self::Tag { original, .. } => Some(original.clone()),
+            Self::TagField { local, .. } => local.clone().map(Into::into),
+            _ => None,
+        }
+    }
+
     pub fn is_ordinary_list_writer(&self) -> bool {
         matches!(
             self,
@@ -260,9 +264,13 @@ impl EditKind {
         match self {
             Self::Command { writer, .. }
             | Self::UnsetValue { writer, .. }
-            | Self::ChangeInheritance { writer, .. } => writer,
+            | Self::RestoreValue { writer, .. } => writer,
             kind => kind,
         }
+    }
+
+    pub fn restoring(&self) -> bool {
+        matches!(self, Self::RestoreValue { .. })
     }
 
     pub fn unset_declaration(&self) -> Option<&str> {

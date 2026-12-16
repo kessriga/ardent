@@ -60,6 +60,7 @@ fn list_and_counter_properties_show_their_declared_cel() -> io::Result<()> {
         .map_err(io::Error::other)?;
     let catalog = Document::tag_catalog(
         TagCatalog {
+            results: Default::default(),
             definitions,
             revision: "fixture".into(),
         },

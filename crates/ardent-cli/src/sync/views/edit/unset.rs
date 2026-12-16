@@ -156,6 +156,15 @@ fn apply_to_entry(
             let definition = definitions
                 .entry_property_definition(entry, &target.field)
                 .ok_or_else(stale)?;
+            if let EditKind::RestoreValue { formula, .. } = &target.kind {
+                if definitions.formula(&definition) != formula.as_deref() {
+                    return Err(stale());
+                }
+                if !entry.owned_empty.remove(&target.field) {
+                    return Err(stale());
+                }
+                return Ok(());
+            }
             if let Some(key) = target.kind.unset_declaration() {
                 if key != target.field || definition.required {
                     return Err(stale());

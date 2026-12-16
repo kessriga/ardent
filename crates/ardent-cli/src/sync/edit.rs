@@ -129,15 +129,6 @@ impl Edit<'_> {
             .find(|file| file.path == target.file)
             .and_then(|file| formats.get_mut(file.format));
         match target.kind.writer() {
-            EditKind::Declaration {
-                field: DeclarationField::PropertyInheritValue,
-                ..
-            } if target.original != value => {
-                views::inheritance::commit(dir, report, target, value, active)
-            }
-            EditKind::ChangeInheritance { .. } => {
-                Err(io::Error::other("Invalid nested inheritance edit"))
-            }
             EditKind::RenameProperty { .. } | EditKind::DeleteProperty { .. } => {
                 views::rename::commit(dir, report, target, value, active)
             }
@@ -146,6 +137,7 @@ impl Edit<'_> {
             }
             EditKind::Command { .. }
             | EditKind::UnsetValue { .. }
+            | EditKind::RestoreValue { .. }
             | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }
             | EditKind::ActionEnabled { .. }

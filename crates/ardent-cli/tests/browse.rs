@@ -873,7 +873,10 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
         session.keys(b"ljjjljjv")?;
         session.wait_screen(&["review", "notes"], &[])?;
         session.keys(b"\x1b")?;
-        session.wait_screen(&["v view", "Y/N", "review.note (2 lines)"], &[])?;
+        session.wait_screen(
+            &["v view", "Y/N", "review.note (2 lines)"],
+            &["View review.note"],
+        )?;
         assert_eq!(fs::read_to_string(&path)?, before);
         assert!(!sidecar.exists());
         session.keys(b"y")?;

@@ -97,6 +97,7 @@ impl Browser {
                         | Action::AppendListItem
                         | Action::DeleteProperty
                         | Action::UnsetValue
+                        | Action::RestoreValue
                         | Action::CreateChild
                         | Action::Delete
                         | Action::MoveSiblingDown

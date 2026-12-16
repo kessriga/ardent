@@ -261,8 +261,10 @@ impl TagHost for Project {
         let dir = self.root.join(ARDENT_DIR);
         let _lock = sync::edit_lock(&dir, active)?;
         let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
-        let definitions = discovery::full_catalog(self, active)?.tag_definitions;
+        let report = discovery::full_catalog(self, active)?;
+        let definitions = report.tag_definitions;
         Ok(TagCatalog {
+            results: crate::property_formulas::tag_results(&definitions, &report.values),
             revision: revision(&definitions, &config),
             definitions,
         })

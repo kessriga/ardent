@@ -765,8 +765,8 @@ tag-definitions:
 }
 
 #[test]
-fn editing_rechecks_the_selected_row_before_copying_or_requiring_an_invalid_date()
--> Result<(), Box<dyn Error>> {
+fn editing_rechecks_the_selected_row_before_requiring_an_invalid_date() -> Result<(), Box<dyn Error>>
+{
     let project = project()?;
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
@@ -792,16 +792,6 @@ tag-definitions:
         "{:?}",
         report.errors
     );
-    let edit = declaration_target(&path, "review.due", DeclarationField::PropertyInheritValue)?;
-    let error = views::inheritance::preview(
-        &dir,
-        &edit,
-        &report.files,
-        &report.tag_definitions,
-        &report.values,
-    )
-    .expect_err("invalid inherited date");
-    assert!(error.to_string().contains("review.due"), "{error}");
     assert_eq!(fs::read_to_string(&path)?, config);
     let optional = config.replace("required: true", "required: false");
     fs::write(&path, &optional)?;
@@ -998,10 +988,44 @@ tag-definitions:
     assert!(saved.entries[0].owned_empty.contains(key));
     assert!(!saved.entries[0].fields.contains_key(key));
     target.original.clear();
+    let mut restore = target.clone();
+    restore.kind = EditKind::RestoreValue {
+        formula: Some("replace(this)".into()),
+        writer: Box::new(target.kind.clone()),
+    };
+    save_edit(&Project::new(root), &restore, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert!(!saved.entries[0].owned_empty.contains(key));
+    assert!(!saved.entries[0].fields.contains_key(key));
+    assert!(save_edit(&session, &restore, "", &|| true).is_err());
+    target.original = "3".into();
     save_edit(&Project::new(root), &target, "0", &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
     assert!(!saved.entries[0].owned_empty.contains(key));
     assert_eq!(saved.entries[0].fields[key], FieldValue::Integer(0));
+    assert!(save_edit(&session, &restore, "", &|| true).is_err());
+    restore.original = "0".into();
+    restore.kind = EditKind::RestoreValue {
+        formula: Some("replace(this)".into()),
+        writer: Box::new(EditKind::Tag {
+            declaration: ValueType::Integer,
+            original: FieldValue::Integer(0),
+        }),
+    };
+    fs::write(
+        &config,
+        settings.replace("default: 5", "default: 5, formula: null"),
+    )?;
+    assert!(save_edit(&session, &restore, "", &|| true).is_err());
+    assert_eq!(
+        ViewFile::from_yaml(&fs::read_to_string(&path)?)?.entries[0].fields[key],
+        FieldValue::Integer(0)
+    );
+    fs::write(&config, settings)?;
+    save_edit(&Project::new(root), &restore, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert!(!saved.entries[0].fields.contains_key(key));
+    assert!(!saved.entries[0].owned_empty.contains(key));
     assert_eq!(fs::read_to_string(config)?, settings);
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
     Ok(())
@@ -1661,10 +1685,10 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let restored = &saved.entries[0].properties["note"];
     assert_eq!(restored.property_definition(), note.property_definition());
     assert!(restored.explicit_default().is_none());
-    let inherit = target("note", restored, PropertyInheritValue, "true");
-    assert!(save_edit(&session, &inherit, "false", &|| false).is_err());
+    let inherit = target("note", restored, PropertyFormula, "replace(this)");
+    assert!(save_edit(&session, &inherit, "this.value", &|| false).is_err());
     assert_eq!(fs::read_to_string(&path)?, cleared);
-    save_edit(&session, &inherit, "false", &|| true)?;
+    save_edit(&session, &inherit, "this.value", &|| true)?;
     let stale = target("note", restored, PropertyDescription, "");
     assert!(save_edit(&session, &stale, "raced", &|| true).is_err());
 
@@ -1674,10 +1698,41 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     assert_eq!(current.id, view.entries[0].id);
     assert_eq!(current.fields, view.entries[0].fields);
     assert!(
-        !current.properties["note"]
+        current.properties["note"]
             .property_definition()
-            .inherit_value
+            .formula
+            .expression()
+            == Some("this.value")
     );
+    let mut clear = target(
+        "note",
+        &current.properties["note"],
+        PropertyFormula,
+        "this.value",
+    );
+    clear.kind = EditKind::UnsetValue {
+        declaration: "system.property.formula".into(),
+        writer: Box::new(clear.kind),
+    };
+    save_edit(&session, &clear, "", &|| true)?;
+    let cleared = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    let member = &cleared.entries[0].properties["note"];
+    assert_eq!(
+        member.local_declaration_value(PropertyFormula).as_deref(),
+        Some("")
+    );
+    let mut restore = target("note", member, PropertyFormula, "");
+    restore.kind = EditKind::RestoreValue {
+        formula: None,
+        writer: Box::new(restore.kind),
+    };
+    save_edit(&session, &restore, "", &|| true)?;
+    let reopened = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert_eq!(
+        reopened.entries[0].properties["note"].local_declaration_value(PropertyFormula),
+        None
+    );
+    assert_eq!(reopened.entries[0].fields, current.fields);
     let previous = fs::read(&path)?;
     let restriction = target(
         "link",
