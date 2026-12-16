@@ -996,7 +996,8 @@ members, modules and moves across crates are outside the current scope.
 You can also move one method or associated function to another inherent `impl` block for the same type in the same
 crate. For example, select `src/lib.rs#impl Engine.1/fn reset` and choose `src/lib.rs#impl Engine.2`. Ardent keeps the
 first block even if it becomes empty. Calls such as `engine.reset()` and `Engine::reset(&mut engine)` keep their
-targets. Review any field access or import changes needed in the destination module.
+targets. Within a module, Move keeps existing imports and call paths. Across modules, review any changes needed for
+field access or imports.
 
 The blocks must have equivalent generic arguments and bounds. If you move a constructor from `impl<T> Engine<T>` to
 `impl<Item> Engine<Item>`, the preview changes `fn new(value: T)` to `fn new(value: Item)`. Only uses of the enclosing

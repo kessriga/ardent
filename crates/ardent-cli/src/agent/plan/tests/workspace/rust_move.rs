@@ -247,7 +247,7 @@ fn live_rust_move_checks_recursive_calls_after_a_staged_edit() -> io::Result<()>
 #[test]
 #[ignore = "runs in an isolated child process"]
 fn move_recursive_method() -> io::Result<()> {
-    let source = b"struct Engine;\nimpl Engine { fn reset(&self, again:bool){ if again { self.reset(false); } } }\nimpl Engine {}\nfn run() {}\n";
+    let source = b"mod tools { pub fn helper(){} pub fn other(){} }\nuse crate::tools::{helper, other};\nstruct Engine;\nimpl Engine { fn reset(&self, again:bool){ helper(); if again { self.reset(false); } } }\nimpl Engine {}\nfn run() {}\n";
     let (dir, mut project) = crate_project(source)?;
     let target = "a.rs#impl Engine.1/fn reset";
     let parent = "a.rs#impl Engine.2";
@@ -303,7 +303,10 @@ fn move_recursive_method() -> io::Result<()> {
     review.execute(&project, revisions, &|| true, &|_, _| {})?;
     let text = fs::read_to_string(dir.path().join("a.rs"))?;
     assert!(
-        text.contains("Engine.reset(true);") && text.contains("self.reset(false);"),
+        text.contains("Engine.reset(true);")
+            && text.contains("self.reset(false);")
+            && text.contains("use crate::tools::{helper, other};")
+            && text.contains("helper(); if again"),
         "{text}"
     );
     check_crate(dir.path(), "a.rs")

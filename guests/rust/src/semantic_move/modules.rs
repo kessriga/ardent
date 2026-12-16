@@ -1,5 +1,5 @@
 use super::*;
-use crate::{actions::names, relocation};
+use crate::actions::names;
 use ardent_rust_project::{self as cargo, TargetKind};
 
 fn conditional(file: &File, node: Node<'_>) -> bool {
@@ -298,6 +298,10 @@ impl Project {
         parts.extend(inline);
         Ok(parts)
     }
+    pub(super) fn same_module(&self) -> Result<bool, String> {
+        Ok(self.module(&self.movement.selected)? == self.destination()?)
+    }
+
     pub(super) fn destination(&self) -> Result<Module, String> {
         let file = &self.movement.destination.file;
         let at = self.movement.insertion;

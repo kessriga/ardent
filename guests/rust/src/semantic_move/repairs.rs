@@ -159,7 +159,7 @@ impl Project {
         let Some(old_scope) = scope(&old_owner, old)? else {
             if inside(&self.movement.selected, site)
                 && node.kind() != "field_declaration"
-                && crate::relocation::function_owner(node).is_none()
+                && relocation::function_owner(node).is_none()
             {
                 plan.warnings.push(format!(
                     "Public path {} changes. External callers may break.",
@@ -268,7 +268,7 @@ impl Project {
         let item = source.item(selected.start, selected.end)?;
         let id = name(item)?;
         let label = source.text(id);
-        let member = crate::relocation::function_owner(item).is_some();
+        let member = relocation::function_owner(item).is_some();
         let main = site.start as usize == id.start_byte();
         let mut uses = Vec::new();
         for observed in &answer.locations {
@@ -462,7 +462,7 @@ impl Project {
             .ok_or_else(|| format!("Cannot verify dependency in {}", binding.file))?;
         let selected_file = &self.files[&selected.file];
         if selected_file.text(selected_file.node(site)?) == "Self"
-            && crate::relocation::function_owner(selected_file.item(selected.start, selected.end)?)
+            && relocation::function_owner(selected_file.item(selected.start, selected.end)?)
                 .is_some()
         {
             return Ok(());
@@ -470,7 +470,7 @@ impl Project {
         let target = file.node(binding)?;
         let owner = self.module(binding)?;
         let decl = item_owner(target);
-        if decl.and_then(crate::relocation::function_owner).is_none() {
+        if decl.and_then(relocation::function_owner).is_none() {
             self.check_access(&owner, destination)?;
         }
         let Some(decl) = decl else {
@@ -524,7 +524,6 @@ impl Project {
     }
 
     pub(super) fn repairs(&self, answers: &[Fact]) -> Result<Plan, String> {
-        let destination = self.destination()?;
         let mut plan = Plan {
             syntax: PathSyntax {
                 separator: SEPARATOR.into(),
@@ -535,6 +534,11 @@ impl Project {
             changes: Vec::new(),
             warnings: Vec::new(),
         };
+        // The enclosing module still supplies the same imports and visibility.
+        if self.same_module()? {
+            return Ok(plan);
+        }
+        let destination = self.destination()?;
         let mut dependencies = BTreeMap::new();
         let mut imports = BTreeSet::new();
         for answer in answers {

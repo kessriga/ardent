@@ -82,6 +82,49 @@ fn inherent_moves_keep_call_paths_and_both_blocks() -> Result<(), String> {
 }
 
 #[test]
+fn same_module_keeps_simple_and_grouped_imports() -> Result<(), String> {
+    let item = "fn moved() { helper() }";
+    for import in ["helper", "{helper, other}"] {
+        let text = format!(
+            "mod tools {{ pub fn helper(){{}} pub fn other(){{}} }} use crate::tools::{import}; struct E; impl E {{ {item} }} impl E {{}}"
+        );
+        let files = vec![
+            document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
+            document("a.rs", &text),
+        ];
+        let request = Request {
+            selected: occurrence("a.rs", &text, item),
+            destination: occurrence("a.rs", &text, "impl E {}"),
+            insertion: (text.len() - 1) as u32,
+        };
+        let questions = Component::queries(files.clone(), request.clone())?;
+        assert!(
+            questions
+                .iter()
+                .all(|q| q.kind != QueryKind::DependencyReferences)
+        );
+        let facts = questions
+            .into_iter()
+            .map(|question| {
+                let locations = match question.kind {
+                    QueryKind::References => vec![question.site.clone()],
+                    QueryKind::Definition => vec![occurrence("a.rs", &text, "helper")],
+                    _ => vec![],
+                };
+                Fact {
+                    question,
+                    locations,
+                }
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(facts.len(), 2);
+        let plan = Component::prepare(files, request, facts)?;
+        assert!(plan.changes.is_empty() && plan.warnings.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_mixed_parents_and_duplicate_members() {
     let src = "struct E; fn free(){} impl E { fn moved(){} fn other(){} } mod other { /*here*/ }";
     assert!(project(src, "fn moved(){}", "a.rs", "").is_err());

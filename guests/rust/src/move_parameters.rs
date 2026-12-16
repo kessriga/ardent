@@ -4,6 +4,8 @@ use ardent_format_guest::{
     move_parameters::{Extent, Guest, Parameter, Substitution},
 };
 
+use std::collections::BTreeSet;
+
 #[cfg(target_arch = "wasm32")]
 guest::move_parameters::export!(Component with_types_in guest::move_parameters);
 
@@ -21,7 +23,7 @@ impl Guest for Component {
         let sites = resolved
             .into_iter()
             .map(|e| (e.start as usize, e.end as usize))
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect::<BTreeSet<_>>();
         guest::highlighting::visit(&tree, |node| {
             let range = node.byte_range();
             if range.end <= selected.start as usize || range.start >= selected.end as usize {

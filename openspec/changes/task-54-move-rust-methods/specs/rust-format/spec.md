@@ -90,6 +90,12 @@ and views unchanged.
   targets, and unrelated methods with the same names keep their callers
 - **AND** the review shows no public path warning solely because the containing block changes
 
+#### Scenario: Move within the same module
+
+- **WHEN** a method calls `helper()` through a simple or grouped import and moves between blocks in the same module
+- **THEN** the import and call retain their spelling and Ardent verifies that the call still resolves to the same
+  function
+
 #### Scenario: Check access and dispatch together
 
 - **WHEN** a move across modules needs a visibility repair for `self.state`
