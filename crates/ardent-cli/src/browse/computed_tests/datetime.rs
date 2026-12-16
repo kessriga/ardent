@@ -346,6 +346,33 @@ tag-extensions:
 }
 
 #[test]
+fn an_unassigned_date_default_has_inspectable_fields() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    fs::write(root.join("lib.rs"), "fn observe() {}\n")?;
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1
+formats: {rust: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  issue:
+    properties: {due: {type: datetime.DateTime, default: '2028-02-29'}}
+tag-extensions:
+  rust.fn: {tags: [issue]}
+",
+    )?;
+    let document = synced(root, "lib.rs")?;
+    let fields = &document.value_types["datetime.DateTime"].values["2028-02-29"];
+    assert_eq!(fields.get("date").map(String::as_str), Some("2028-02-29"));
+    assert!(!fields.contains_key("time"));
+    Ok(())
+}
+
+#[test]
 fn inherited_date_command_rechecks_the_default_then_writes_only_the_local_value() -> TestResult {
     use crate::sync::{Project, views::save_edit};
     let temp = tempfile::tempdir()?;

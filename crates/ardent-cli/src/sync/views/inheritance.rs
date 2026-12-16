@@ -9,7 +9,7 @@ use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Inheritanc
 use ardent_core::structure;
 use ardent_core::tags::{PropertyDefinition, TAG_VIEW, TagDefinitions, ValueType};
 use ardent_core::view::{self, Anchor, AnchorIndex, FieldValue, Reference, Status, ViewEntry};
-use ardent_format::MAX_SOURCE_BYTES;
+use ardent_format::{MAX_SOURCE_BYTES, ValuePlugins};
 
 use super::defaults::Defaults;
 use super::reference_choices::Targets;
@@ -48,6 +48,7 @@ impl Snapshot {
         target: &EditTarget,
         sources: &[(String, Option<String>)],
         resolved: &TagDefinitions,
+        providers: &ValuePlugins,
     ) -> io::Result<Self> {
         let field = DeclarationField::PropertyInheritValue;
         let EditKind::Declaration {
@@ -127,6 +128,16 @@ impl Snapshot {
         }
         affected.effects.entities.sort();
         let definition = defs.property_definition(key).ok_or_else(stale)?;
+        if let Some(ValueType::Plugin(id)) = definition.kind() {
+            for (entity, value) in affected.copies() {
+                let FieldValue::Text(text) = value else {
+                    return Err(missing_required(entity, key));
+                };
+                providers
+                    .parse(id.as_str(), text)
+                    .map_err(|error| io::Error::other(format!("{entity}: {key}: {error}")))?;
+            }
+        }
         if definition.required
             && definition.kind().map(ValueType::choice_kind) == Some(ValueType::Reference)
         {
@@ -205,13 +216,7 @@ fn required_copy(
 }
 
 impl Affected {
-    fn check_references(
-        &self,
-        key: &str,
-        targets: &Targets,
-        definition: &PropertyDefinition,
-        defs: &TagDefinitions,
-    ) -> io::Result<()> {
+    fn copies(&self) -> impl Iterator<Item = (&str, &FieldValue)> {
         let tags = self
             .tags
             .iter()
@@ -221,7 +226,17 @@ impl Affected {
             .values()
             .flatten()
             .filter_map(|n| Some((n.anchor.link.path.as_str(), n.copy.as_ref()?)));
-        for (entity, value) in tags.chain(nodes) {
+        tags.chain(nodes)
+    }
+
+    fn check_references(
+        &self,
+        key: &str,
+        targets: &Targets,
+        definition: &PropertyDefinition,
+        defs: &TagDefinitions,
+    ) -> io::Result<()> {
+        for (entity, value) in self.copies() {
             let markers = match value {
                 FieldValue::Text(marker) => std::slice::from_ref(marker),
                 FieldValue::Texts(markers) => markers.as_slice(),
@@ -308,8 +323,9 @@ pub(crate) fn preview(
     target: &EditTarget,
     sources: &[(String, Option<String>)],
     defs: &TagDefinitions,
+    providers: &ValuePlugins,
 ) -> io::Result<InheritanceEffects> {
-    Ok(Snapshot::read(root, target, sources, defs)?
+    Ok(Snapshot::read(root, target, sources, defs, providers)?
         .affected
         .effects)
 }
@@ -327,7 +343,13 @@ pub(in crate::sync) fn commit(
     if !report.outlines_complete || !matches!(value, "true" | "false") || value == target.original {
         return Err(stale());
     }
-    let snapshot = Snapshot::read(root, target, &report.files, &report.tag_definitions)?;
+    let snapshot = Snapshot::read(
+        root,
+        target,
+        &report.files,
+        &report.tag_definitions,
+        &report.values,
+    )?;
     if snapshot.affected.effects != **effects {
         return Err(stale());
     }
@@ -396,7 +418,14 @@ pub(in crate::sync) fn commit(
         );
     }
     reorder::property::publish(root, writes, active, || {
-        if preview(root, target, &report.files, &report.tag_definitions)? != **effects {
+        if preview(
+            root,
+            target,
+            &report.files,
+            &report.tag_definitions,
+            &report.values,
+        )? != **effects
+        {
             return Err(stale());
         }
         Ok(())
@@ -518,7 +547,13 @@ tag-definitions:
 
     fn review(dir: &Path, report: &Report) -> io::Result<EditTarget> {
         let mut target = target(&report.tag_definitions)?;
-        let effects = preview(dir, &target, &report.files, &report.tag_definitions)?;
+        let effects = preview(
+            dir,
+            &target,
+            &report.files,
+            &report.tag_definitions,
+            &report.values,
+        )?;
         target.kind = EditKind::ChangeInheritance {
             writer: Box::new(target.kind),
             effects: Box::new(effects),
@@ -672,7 +707,8 @@ tag-definitions:
                 &dir,
                 &target(&report.tag_definitions)?,
                 &report.files,
-                &report.tag_definitions
+                &report.tag_definitions,
+                &report.values
             )?
             .entities
             .is_empty()
@@ -754,8 +790,14 @@ tag-definitions:
         fs::write(dir.join(config::FILE_NAME), settings)?;
         source(&dir, "missing.md")?;
         let defs = config(&dir)?;
-        let why = preview(&dir, &target(&defs)?, &[("missing.md".into(), None)], &defs)
-            .expect_err("required field cannot become empty");
+        let why = preview(
+            &dir,
+            &target(&defs)?,
+            &[("missing.md".into(), None)],
+            &defs,
+            &ValuePlugins::default(),
+        )
+        .expect_err("required field cannot become empty");
         assert!(why.to_string().contains("missing.md"));
         assert!(why.to_string().contains(KEY));
         assert_eq!(fs::read_to_string(dir.join(config::FILE_NAME))?, settings);
@@ -818,7 +860,8 @@ tag-definitions:
                 &dir,
                 &edit,
                 &[("first.md".into(), Some("unreadable".into()))],
-                &report.tag_definitions
+                &report.tag_definitions,
+                &report.values
             )
             .is_err()
         );

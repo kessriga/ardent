@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
-use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_core::tags::{DeclarationValue, TagDefinitions, ValueType};
 use ardent_format::{MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins};
 use ardent_tui::{BrowserTheme, BrowserUpdate, Document};
 
@@ -196,6 +196,7 @@ fn property_services(
     let choice_sources = plugins.sources.clone();
     let inheritance_sources = plugins.sources.clone();
     let inheritance_defs = tag_definitions.clone();
+    let providers = plugins.computed.values.clone();
     let uses = ardent_tui::PropertyUses::new(
         move |target| sync::views::choice_edit::uses(&property_dir, target, &choice_sources),
         move |target| {
@@ -204,6 +205,7 @@ fn property_services(
                 target,
                 &inheritance_sources,
                 &inheritance_defs,
+                &providers,
             )
         },
     );
@@ -460,6 +462,29 @@ fn assemble(
     Ok(document)
 }
 
+fn present_defaults(document: &mut Document, providers: &ValuePlugins) {
+    // Defaults can be expanded before any node stores the same value.
+    let project = document
+        .tag_definitions
+        .plugin_properties()
+        .filter_map(|(key, _)| document.tag_definitions.declared_property_definition(&key));
+    let local = document
+        .property_definitions
+        .values()
+        .filter(|d| d.default.is_some())
+        .cloned();
+    for definition in project.chain(local) {
+        if let Some(ValueType::Plugin(id)) = definition.kind()
+            && let Some(DeclarationValue::Text(text)) = definition.default
+            && let Some(ty) = document.value_types.get_mut(id.as_str())
+            && !ty.values.contains_key(&text)
+            && let Ok(fields) = providers.parse(id.as_str(), &text)
+        {
+            ty.values.insert(text, fields);
+        }
+    }
+}
+
 fn present_values(document: &mut Document, providers: &ValuePlugins) {
     use ardent_core::commands::PropertyCommand;
     use ardent_format::RuntimeError;
@@ -511,6 +536,7 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
             },
         );
     }
+    present_defaults(document, providers);
     for &(node, row) in document.declarations.keys() {
         let Some((key, definition)) = document.property_definition(node, row) else {
             continue;

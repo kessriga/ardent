@@ -51,10 +51,7 @@ pub(in crate::sync) fn validate(
     let EditKind::Declaration { field, .. } = *target.kind.writer() else {
         return Ok(None);
     };
-    if !matches!(
-        field,
-        PropertyDefault | PropertyRequired | ValueTypeSetting { .. }
-    ) {
+    if !field.affects_default() {
         return Ok(None);
     }
     let key = target.field.as_str();
@@ -121,6 +118,12 @@ pub(in crate::sync) fn validate(
             return Err(io::Error::other(format!(
                 "{owner}: the saved value of {key} is outside the edited declaration"
             )));
+        }
+        if let (ValueType::Plugin(id), FieldValue::Text(text)) = (kind, value) {
+            report
+                .values
+                .parse(id.as_str(), text)
+                .map_err(|error| io::Error::other(format!("{owner}: {key}: {error}")))?;
         }
         if let Some(targets) = targets {
             targets.validate_saved_value(owner, value, &property, report)?;
