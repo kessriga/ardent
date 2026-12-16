@@ -207,9 +207,13 @@ impl Occurrence {
     }
 }
 
-// A string declaration can inherit choices from a reference declaration via a merge key.
-// Override only its inherited sequence, keeping the declaration and its merge in place.
-fn preserve_string_choices(doc: &Document, actual: &Value, expected: &Value) -> io::Result<()> {
+// YAML merges can share a default or fixed choices across Reference and String declarations.
+// Keep the original literals on the String declaration when a reference moves.
+fn preserve_literal_declarations(
+    doc: &Document,
+    actual: &Value,
+    expected: &Value,
+) -> io::Result<()> {
     for section in SECTIONS {
         for (owner, tag) in entries(&expected[section]) {
             for (name, declaration) in entries(&tag["properties"]) {
@@ -332,7 +336,7 @@ pub(in crate::sync) fn rewrite(
             if current == expected {
                 return Ok(rendered);
             }
-            if independent && preserve_string_choices(&doc, &current, &expected).is_ok() {
+            if independent && preserve_literal_declarations(&doc, &current, &expected).is_ok() {
                 let rendered = file.to_string();
                 if read(&rendered).is_ok_and(|config| config == expected) {
                     return Ok(rendered);

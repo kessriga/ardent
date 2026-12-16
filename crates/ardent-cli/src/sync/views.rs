@@ -181,7 +181,8 @@ pub(super) fn sync(
                 &mut report.errors,
             );
             let mut invalid_field = false;
-            if complete && unreadable.is_empty() {
+            let can_check_targets = complete && unreadable.is_empty();
+            if can_check_targets {
                 for (owner, message) in tags::validate_config_references(
                     &candidates,
                     definitions,
@@ -203,19 +204,26 @@ pub(super) fn sync(
                 }
             }
             for (path, entries) in &candidates {
-                if entries.iter().any(|c| {
-                    !c.valid
-                        && c.entry
-                            .properties
-                            .iter()
-                            .any(|(_, member)| member.explicit_default().is_some())
+                if entries.iter().any(|candidate| {
+                    candidate.entry.properties.iter().any(|(_, member)| {
+                        (!candidate.valid && member.explicit_default().is_some())
+                            || (!can_check_targets && member.default_references().next().is_some())
+                    })
                 }) {
                     unreadable.insert(path.clone());
                 }
             }
             // Existing anchors still follow targets when another configured value has become invalid.
             if let Some(repair) = repair.take().filter(|repair| {
-                !report.invalid_config_default && (!invalid_field || repair.recovers_existing)
+                !report.invalid_config_default
+                    && (can_check_targets
+                        || repair
+                            .config
+                            .tag_definitions
+                            .default_references()
+                            .next()
+                            .is_none())
+                    && (!invalid_field || repair.recovers_existing)
             }) && let Some(original) = &report.config_reference_source
             {
                 let (text, config) = repair.publish(root, original)?;

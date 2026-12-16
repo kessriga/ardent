@@ -1659,6 +1659,86 @@ tag-extensions:
 }
 
 #[test]
+fn an_unreadable_view_defers_reference_default_repairs() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    let settings = ".ardent/config.yaml";
+    let header = "schema: 1\nformats: {markdown: {}}\n";
+    project.write(settings, header)?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    let properties = "bad: {type: reference, default: '@[missing.md]'}\n      peer: {type: reference, default: '@[README.md]'}";
+    let config =
+        format!("{header}tag-definitions:\n  review:\n    properties:\n      {properties}\n");
+    project.write(settings, &config)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    let view = format!(
+        "schema: 1
+entries:
+  - anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}
+    fields: {{}}
+    properties:
+      {properties}
+",
+        readme.outline.nodes[0].fingerprint
+    );
+    project.write(path, &view)?;
+    let broken = ".ardent/views/broken.md/@tags.yaml";
+    project.write(broken, "invalid: [")?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    assert!(result.stderr().contains("broken.md"), "{}", result.stderr());
+    assert_eq!(fs::read_to_string(project.path(settings))?, config);
+    assert_eq!(fs::read_to_string(project.path(path))?, view);
+    fs::remove_file(project.path(broken))?;
+    let result = project.sync()?;
+    assert_eq!(
+        result.stderr().matches("bad.default").count(),
+        2,
+        "{}",
+        result.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(settings))?, config);
+    assert_eq!(fs::read_to_string(project.path(path))?, view);
+    Ok(())
+}
+
+#[test]
+fn orphaned_entries_still_validate_their_own_defaults() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\nvalue_plugins: {datetime: {}}\n",
+    )?;
+    let path = ".ardent/views/gone.md/@tags.yaml";
+    for declaration in [
+        "{type: datetime.DateTime, default: '2027-02-29'}",
+        "{type: integer, default: false}",
+        "{type: integer, allowed-values: [1, 2], default: 3}",
+    ] {
+        let view = format!(
+            "schema: 1
+entries:
+- anchor: {{path: gone.md, fingerprint: '1234567890abcdef', status: orphan}}
+  fields: {{}}
+  properties:
+    special: {declaration}
+"
+        );
+        project.write(path, &view)?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{declaration}");
+        assert!(result.stderr().contains("special"), "{}", result.stderr());
+        assert_eq!(fs::read_to_string(project.path(path))?, view);
+    }
+    Ok(())
+}
+
+#[test]
 fn invalid_defaults_leave_the_owning_file_unchanged() -> TestResult {
     use ardent_core::structure::Structure;
     use std::fs;
