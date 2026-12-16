@@ -223,6 +223,7 @@ mod tests {
         use ardent_core::{config::Config, project_tags::TagCatalog, properties::EditKind};
 
         let catalog = TagCatalog {
+            results: Default::default(),
             definitions: Config::from_yaml(
                 "schema: 1\ntag-definitions: {review: {properties: {span: range}}}",
             )

@@ -15,8 +15,22 @@ languages assign to objects and classes.
 A *property* is a named place in an entity that holds data, much like a field in a programming language. Each property
 is itself an entity. What distinguishes it from other entities is that it has a *value* and a *value type*.
 
+The *local value* is what the entity stores for the property. Reading the property returns its *effective value*. A
+[formula](#formula) can calculate the effective value without changing the local value.
+
 The Inspector can show a property directly by its local name, such as `name`. Everywhere else, write its
 [qualified name](#qualified-name) with the prefix `⁘`, as in `⁘root.name`.
+
+## Intrinsic property
+
+Ardent supplies the value of an *intrinsic property* directly, without evaluating a formula. Every property has two
+intrinsic properties.
+
+- `⁘system.property.value` exposes the local value. Reading `value` again returns the same local value. The Inspector
+  stops expanding at that row.
+- `⁘system.property.formula` holds the expression that calculates the effective value. Ardent uses the
+  [replacement rule](#value-inheritance) to look up this expression on the property and its prototypes. This lookup
+  needs no formula of its own.
 
 ## Value type
 
@@ -59,7 +73,7 @@ default. Ardent rejects an invalid explicit default when the reader saves the de
 declaration is still valid. Ardent checks the intrinsic zero when it needs a value and rejects it for this property.
 
 Assigning a tag leaves missing optional properties unset, even if they have defaults. An explicit `false`, `0`, `""` or
-`[]` is a value. Pressing `x` (`@unset-value`) on a writable optional property clears its value without applying a
+`[]` is a value. Pressing `x` (`@unset-value`) on a writable optional property clears its local value without applying a
 default. Changing a default affects future uses only. If the reader changes the priority default from 5 to 7, nodes that
 received 5 keep it.
 
@@ -75,17 +89,24 @@ Both forms are transitive. If A has base B and B has base C, A inherits directly
 
 ### Value inheritance
 
-The `⁘system.property.inheritance` strategy determines how an entity combines its own value with values from its
-ancestors. The entity inherits the property declaration under all three strategies.
+An entity inherits a property's declaration even when it uses only its own value. The property's formula determines how
+ancestor values contribute to its effective value. Ardent provides two built-in functions for this purpose.
 
-- `none` ignores ancestor values. Local values and applicable defaults remain available.
-- `replace` uses the inherited value until the entity overrides it. A local list replaces the whole inherited list.
-  Clearing an optional property records local absence. The property stays unset even if the ancestor's value changes. A
-  separate action removes the local value or local absence and restores inheritance.
-- `union` combines local and inherited lists. Each distinct item appears once, even if several ancestors supply it. An
-  entity can edit only its own contribution. An item remains visible as long as any ancestor supplies it.
+- `replace(this)` uses the inherited value until the entity overrides it. A local list replaces the entire inherited
+  list. Clearing an optional property with `@unset-value` records local absence. The property stays unset even when an
+  ancestor's value changes. `@restore-value` removes either kind of local override and resumes inheritance.
+- `union(this)` combines lists only. It includes each distinct item once across the entity and all its ancestors, even
+  when several paths reach the same ancestor. A reader can edit only the local contribution.
 
-For example, `⁘system.root.commands` uses `union`. A command inherited through both `base` and `tags` appears once.
+For example, a node inherits `[a, b]` and stores `[b, c]` locally. With `union(this)`, the Inspector shows `[a, b, c]`
+on the property row and `[b, c]` on its `value` row. Removing `b` locally leaves it visible because an ancestor still
+supplies it. `⁘system.root.commands` uses the same formula. A command inherited through both `base` and `tags` appears
+once.
+
+`#system.property` supplies `replace(this)` by default. A property can supply its own formula or clear the inherited
+formula with `@unset-value` on the `formula` row. Without a formula, the property uses only its local value.
+`@restore-value` on that row restores the inherited formula. Changing the formula preserves local contributions and
+takes effect without confirmation.
 
 ## Qualified name
 
@@ -110,9 +131,9 @@ Examples include `#rust.fn`, `#markdown.header`, `#node`, `#action` and `#tag`.
 ### Required properties
 
 A tag lists the qualified names of the properties it requires in `⁘system.tag.requires`. A *declared requirement* comes
-from the tag's own list. Its *effective requirements* combine that list with all inherited requirements using `union`.
-The property list and inline rows mark each required property with `*`. The Inspector distinguishes declared and
-inherited requirements and names every tag that requires the property.
+from the tag's own list. Its *effective requirements* combine that list with all inherited requirements using
+`union(this)`. The property list and inline rows mark each required property with `*`. The Inspector distinguishes
+declared and inherited requirements and names every tag that requires the property.
 
 For example, `#task.task` declares an optional due date. Its descendant `#task.recurring` requires `⁘task.task.due`. A
 node that inherits `#task.recurring` is a recurring task. The reader can change the date but cannot clear it while any
@@ -130,10 +151,17 @@ unchanged.
 
 ## Formula
 
-A *formula* is a property written in Common Expression Language (CEL). The property's value type is `Formula`.
-Evaluating the expression always yields a value and has no side effects. The result has its own type. For example,
-`nextDate(node.properties["markdown.task.deadline"])` evaluates to a `datetime.DateTime` and leaves the deadline
-unchanged.
+A *formula* is an expression written in Common Expression Language (CEL) and stored as a value of type `Formula`.
+Evaluation has no side effects. For example, `nextDate(node.properties["markdown.task.deadline"])` returns a
+`datetime.DateTime` and leaves the deadline unchanged.
+
+In a formula, `this` refers to the property whose effective value Ardent is calculating. The formula can read its local
+value through `this.value`. If it reads its own effective value, directly or through another property, Ardent reports a
+circular dependency.
+
+A successful evaluation returns a value of the property's declared type or absence (`null`). Absence leaves the property
+unset without applying a default or recording a local override. If evaluation fails, Ardent identifies the property and
+reports the error.
 
 ## Action
 

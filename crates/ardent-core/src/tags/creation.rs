@@ -77,6 +77,18 @@ impl TagDefinitions {
             for members in declared {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
+                    definition
+                        .validate_formula(&format!("{owner}.{name}"), self.formula(&definition))?;
+                    if definition.formula.local().is_some()
+                        && self
+                            .expressions_on(owner)
+                            .is_some_and(|rules| rules.contains_key(&format!("{owner}.{name}")))
+                    {
+                        return Err(format!(
+                            "{owner}.{name}: conflicting formula and computed settings"
+                        )
+                        .into());
+                    }
                     if definition.default.is_some() {
                         definition.validate_declared_default(&format!("{owner}.{name}"))?;
                     }

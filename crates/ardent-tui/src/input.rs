@@ -157,6 +157,7 @@ impl Browser {
                 Some(Action::AddProperty) => Some('o'),
                 Some(Action::DeleteProperty) => Some('d'),
                 Some(Action::UnsetValue) => Some('x'),
+                Some(Action::RestoreValue) => Some('r'),
                 _ => None,
             };
             if let Some(key) = edit {

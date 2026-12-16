@@ -12,6 +12,13 @@ use super::values;
 
 type Input = Box<dyn Val>;
 
+pub(super) fn property(value: Json) -> Result<Input, ExecutionError> {
+    let Json::Object(fields) = value else {
+        return raw(value);
+    };
+    Properties::decode(fields)
+}
+
 pub(super) fn variable(value: Json) -> Result<Input, ExecutionError> {
     match value {
         Json::Array(nodes) => {

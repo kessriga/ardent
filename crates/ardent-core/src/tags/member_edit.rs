@@ -23,16 +23,7 @@ impl MemberDefinition {
                     show_when_empty, ..
                 },
             ) => show_when_empty.map(|v| v.to_string()),
-            (PropertyInheritValue, _) => Some(
-                (!matches!(
-                    self,
-                    Self::Detailed {
-                        inherit_value: false,
-                        ..
-                    }
-                ))
-                .to_string(),
-            ),
+            (PropertyFormula, Self::Detailed { formula, .. }) => formula.local().map(str::to_owned),
             (PropertyRequired, _) => {
                 Some(matches!(self, Self::Detailed { required: true, .. }).to_string())
             }
@@ -48,7 +39,12 @@ impl MemberDefinition {
         definitions: &TagDefinitions,
     ) -> String {
         self.local_declaration_value(field).unwrap_or_else(|| {
-            if field == DeclarationField::PropertyShowWhenEmpty {
+            if field == DeclarationField::PropertyFormula {
+                definitions
+                    .formula(&self.property_definition())
+                    .unwrap_or_default()
+                    .into()
+            } else if field == DeclarationField::PropertyShowWhenEmpty {
                 definitions
                     .show_when_empty(definitions.property_base(Some(self.settings().0)))
                     .to_string()
@@ -56,6 +52,25 @@ impl MemberDefinition {
                 String::new()
             }
         })
+    }
+
+    pub fn clear_formula(&mut self) {
+        if let Self::Type(kind) = self {
+            *self = Self::detailed((*kind).into(), None);
+        }
+        if let Self::Detailed { formula, .. } = self {
+            *formula = super::FormulaSetting::Cleared;
+        }
+    }
+
+    pub fn restore_formula(&mut self) -> Result<(), String> {
+        if let Self::Detailed { formula, .. } = self
+            && formula.local().is_some()
+        {
+            *formula = super::FormulaSetting::Inherit;
+            return Ok(());
+        }
+        Err("No local formula to restore".into())
     }
 
     pub fn clear_default(&mut self) {
@@ -94,7 +109,7 @@ impl MemberDefinition {
                 default,
                 required,
                 inline,
-                inherit_value,
+                formula,
                 show_when_empty,
                 description,
                 ..
@@ -114,7 +129,14 @@ impl MemberDefinition {
                     *default = Some(DeclarationValue::try_from(value)?);
                 }
                 PropertyRequired => *required = field.parse_boolean(draft)?,
-                PropertyInheritValue => *inherit_value = field.parse_boolean(draft)?,
+                PropertyFormula => {
+                    if draft.trim().is_empty() {
+                        return Err(format!("{key}: expected a formula").into());
+                    }
+                    *formula = super::FormulaSetting::Expression(draft.into());
+                    self.property_definition()
+                        .validate_formula(key, Some(draft))?;
+                }
                 PropertyInline => *inline = field.parse_boolean(draft)?,
                 PropertyShowWhenEmpty => {
                     *show_when_empty = (!draft.is_empty())

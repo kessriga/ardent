@@ -232,6 +232,8 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            tag_results: Default::default(),
+            local_values: Default::default(),
             empty_strings: Default::default(),
             property_definitions: Default::default(),
             value_types: Default::default(),

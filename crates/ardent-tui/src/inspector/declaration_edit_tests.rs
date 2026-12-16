@@ -1687,10 +1687,10 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
         press(&mut browser, Esc);
         for (row, field, inputs, expected) in [
             (
-                "system.property.inherit-value",
-                DeclarationField::PropertyInheritValue,
-                vec![KeyCode::Home],
-                "false",
+                "system.property.formula",
+                DeclarationField::PropertyFormula,
+                vec![KeyCode::End, Char(' ')],
+                "replace(this) ",
             ),
             (
                 "target-tag",
@@ -1737,15 +1737,12 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
     let saved = RefCell::new(vec!["first".to_owned(), "x,y".to_owned()]);
     let load = |_: &str| {
         let mut doc = document(false)?;
-        doc.property_uses = crate::PropertyUses::new(
-            |_| {
-                Ok(ardent_core::properties::ChoiceUses {
-                    values: vec![FieldValue::Text("first".into()); 2],
-                    ..Default::default()
-                })
-            },
-            |_| Ok(Default::default()),
-        );
+        doc.property_uses = crate::PropertyUses::new(|_| {
+            Ok(ardent_core::properties::ChoiceUses {
+                values: vec![FieldValue::Text("first".into()); 2],
+                ..Default::default()
+            })
+        });
         let choices = saved
             .borrow()
             .iter()
@@ -1938,47 +1935,25 @@ fn the_builtin_property_name_has_no_rename_writer() {
 }
 
 #[test]
-fn confirming_inheritance_renders_the_saved_boolean_while_the_edit_is_pending() {
-    let load = |_: &str| {
-        let mut doc = document(false)?;
-        doc.property_uses = crate::PropertyUses::new(
-            |_| Ok(Default::default()),
-            |_| {
-                Ok(ardent_core::properties::InheritanceEffects {
-                    entities: vec!["notes.md".into()],
-                    ..Default::default()
-                })
-            },
-        );
-        Ok(doc)
-    };
+fn editing_the_formula_saves_without_an_unlink_confirmation() {
+    let load = |_: &str| document(false);
     let mut browser = Browser::new(files(None));
     browser.enter(&load);
     browser.key(Down, 5, false, &load);
     browser.key(Char('p'), 5, false, &load);
     browser.select_inspector_path(&["review.priority"], &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["system.property.inherit-value"], &load);
-    for key in [Char('e'), KeyCode::Home, Enter] {
-        browser.key(key, 5, false, &load);
-    }
-    assert!(
-        snapshot(&browser, 110, 40)
-            .0
-            .join("\n")
-            .contains("Unlink 1 entity")
-    );
-    crate::terminal::replay(&mut browser, vec![KeyEvent::from(Enter)], |_, _| {
-        Err(io::Error::other("buffered key reached the confirmation"))
-    })
-    .expect("inheritance needs a fresh confirmation");
+    browser.select_inspector_path(&["system.property.formula"], &load);
+    browser.key(Char('e'), 5, false, &load);
+    browser.key(KeyCode::End, 5, false, &load);
+    browser.key(Char(' '), 5, false, &load);
     let (_sender, pending) = mpsc::channel();
     browser.handle_key(
         KeyEvent::from(Enter),
         &Paging::default(),
         &load,
         |_, text, _| {
-            assert_eq!(text, "false");
+            assert_eq!(text, "replace(this) ");
             Ok(pending)
         },
     );
@@ -2210,4 +2185,93 @@ fn only_the_declaring_tag_can_delete_its_property() {
         Err(io::Error::other("test writer"))
     });
     assert!(submitted.get());
+}
+
+#[test]
+fn edit_local_value_without_recursing_and_restore_either_input() {
+    use ardent_core::view::FieldValue;
+    let load = |_: &str| {
+        let mut doc = document(true)?;
+        doc.tag_definitions
+            .set_declaration_field(
+                "tag-definitions",
+                "review.priority",
+                DeclarationField::PropertyFormula,
+                "this.value * 2",
+            )
+            .map_err(io::Error::other)?;
+        let local = FieldValue::Integer(4);
+        doc.local_values.insert((1, 2), Some(local.clone()));
+        doc.edits.insert(
+            (1, 2),
+            EditTarget {
+                kind: EditKind::Tag {
+                    declaration: ValueType::Integer,
+                    original: local,
+                },
+                file: "notes.md".into(),
+                node: doc.outline.nodes[1].path.clone(),
+                plugin: TAG_VIEW.into(),
+                entry: "entry".into(),
+                field: "review.priority".into(),
+                row_name: "review.priority".into(),
+                original: "4".into(),
+            },
+        );
+        Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("fixture")[2]
+            .value = "8".into();
+        Ok(doc)
+    };
+    for key in ["system.property.value", "system.property.formula"] {
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, KeyCode::Tab, Char('p')] {
+            browser.key(key, 5, false, &load);
+        }
+        browser.select_inspector_path(&[key], &load);
+        let screen = snapshot(&browser, 120, 45).0.join("\n");
+        assert!(
+            screen.contains("value: 4") && screen.contains("this.value * 2"),
+            "{screen}"
+        );
+        if key.ends_with("value") {
+            browser.key(Char('p'), 5, false, &load);
+            browser.key(Char('e'), 5, false, &load);
+            assert!(browser.typing());
+            browser.key(Esc, 5, false, &load);
+        }
+        let sent = Cell::new(false);
+        browser.handle_key(
+            KeyEvent::from(Char('r')),
+            &Paging::default(),
+            &load,
+            |target, text, _| {
+                assert!(target.kind.restoring());
+                assert_eq!(target.field, "review.priority");
+                assert_eq!(
+                    matches!(target.kind.writer(), EditKind::Tag { .. }),
+                    key.ends_with("value")
+                );
+                assert!(text.is_empty());
+                sent.set(true);
+                let (reply, pending) = mpsc::channel();
+                reply
+                    .send(Err(SaveError::Rejected(io::Error::other(
+                        "a value is required",
+                    ))))
+                    .expect("reply");
+                Ok(pending)
+            },
+        );
+        assert!(sent.get(), "{key}");
+        assert!(browser.poll_save(&load));
+        assert!(!browser.typing());
+        let screen = snapshot(&browser, 120, 45).0.join("\n");
+        assert!(
+            screen.contains("value: 4") && screen.contains("this.value * 2"),
+            "{screen}"
+        );
+    }
 }

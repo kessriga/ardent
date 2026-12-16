@@ -7,7 +7,6 @@ use std::path::Path;
 use ardent_core::config::{self, Config};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::TagDefinitions;
-use ardent_core::view::FieldValue;
 use ardent_core::{layout, yaml};
 use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
@@ -52,7 +51,24 @@ pub(super) fn commit(
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
-    if target.kind.unset_declaration().is_none()
+    if target.kind.restoring()
+        && let EditKind::TagField { owner, .. } = target.kind.writer()
+        && let Some(definition) = candidate.tag_definitions.property_definition(&target.field)
+        && candidate
+            .tag_definitions
+            .custom_formula(&definition)
+            .is_some()
+    {
+        let results = crate::browse::tag_results(&candidate.tag_definitions, report);
+        results
+            .get(owner)
+            .and_then(|fields| fields.get(&target.field))
+            .ok_or_else(stale)?
+            .as_ref()
+            .map_err(|error| io::Error::other(format!("{}: {error}", target.field)))?;
+    }
+    if !target.kind.restoring()
+        && target.kind.unset_declaration().is_none()
         && (matches!(target.kind.writer(), EditKind::TagField { .. })
             || matches!(target.kind.writer(), EditKind::ChildDefault { .. }) && !value.is_empty())
     {
@@ -265,7 +281,15 @@ fn edit_with(
                 .owned_empty_tag_fields(owner)
                 .is_some_and(|keys| keys.contains(key));
             let clearing = target.kind.unset_declaration();
-            let typed = if let Some(declaration) = clearing {
+            let typed = if let EditKind::RestoreValue { formula, .. } = &target.kind {
+                let definition = defs.property_definition(key).ok_or_else(stale)?;
+                if defs.formula(&definition) != formula.as_deref() || !value.is_empty() {
+                    return Err(stale());
+                }
+                defs.restore_tag_field(owner, key)
+                    .map_err(io::Error::other)?;
+                None
+            } else if let Some(declaration) = clearing {
                 if declaration != key {
                     return Err(stale());
                 }
@@ -287,8 +311,21 @@ fn edit_with(
                     );
                 }
             }
-            if typed.is_some() || local.is_some() {
+            if typed.is_some() || local.is_some() || key == "system.property.formula" {
                 let (mapping, resolved) = mapping_at(&doc, section, [owner.as_str(), "fields"])?;
+                if key == "system.property.formula"
+                    && resolved
+                        .as_mapping()
+                        .is_some_and(|fields| fields.contains_key("system.property.inherit-value"))
+                {
+                    child_default::set_value(
+                        &doc,
+                        &mapping,
+                        &resolved,
+                        "system.property.inherit-value",
+                        None,
+                    )?;
+                }
                 child_default::set_value(&doc, &mapping, &resolved, key, typed)?;
             }
         }
@@ -325,64 +362,6 @@ fn edit_with(
         ));
     }
     Ok((rendered, candidate))
-}
-
-pub(in crate::sync) fn inheritance_config(
-    root: &Path,
-    original: &str,
-    target: &EditTarget,
-    value: &str,
-    defs: &TagDefinitions,
-    detached: &BTreeMap<String, Option<FieldValue>>,
-) -> io::Result<String> {
-    let parse = |text: &str| super::settings::project(root, text, super::settings::Read::Browse);
-    let mut edit = target.clone();
-    edit.kind = target.kind.writer().clone();
-    let (rendered, mut expected) = edit_with(original, &edit, value, defs, parse)?;
-    if detached.is_empty() {
-        return Ok(rendered);
-    }
-    let file = rendered.parse::<YamlFile>().map_err(io::Error::other)?;
-    let doc = file.document().ok_or_else(stale)?;
-    for (owner, copy) in detached {
-        let key = target.field.as_str();
-        let section = expected
-            .tag_definitions
-            .tag_field_section(owner)
-            .ok_or_else(stale)?;
-        if let Some(copy) = copy {
-            expected
-                .tag_definitions
-                .set_typed_tag_field(owner, key, copy.clone())
-                .map_err(io::Error::other)?;
-            let (fields, resolved) = mapping_at(&doc, section, [owner.as_str(), "fields"])?;
-            child_default::set_value(&doc, &fields, &resolved, key, Some(copy.clone()))?;
-        } else {
-            expected
-                .tag_definitions
-                .unset_tag_field(owner, key)
-                .map_err(io::Error::other)?;
-            let keys = expected
-                .tag_definitions
-                .owned_empty_tag_fields(owner)
-                .ok_or_else(stale)?;
-            let (mapping, _) = mapping_at(&doc, section, [owner.as_str()])?;
-            mapping.set(
-                "owned-empty",
-                YamlValue::Sequence(keys.iter().cloned().map(YamlValue::from).collect()),
-            );
-        }
-    }
-    let text = file.to_string();
-    let mut parsed = parse(&text).map_err(io::Error::other)?;
-    parsed.tag_definitions.use_format_metadata(defs);
-    // Detaching a utility tag can introduce the first explicit reference to its namespace.
-    if !expected.matches_plugin_selection(parsed) {
-        return Err(io::Error::other(
-            "Changing inheritance would modify other settings.",
-        ));
-    }
-    Ok(text)
 }
 
 pub(in crate::sync) fn mapping_at<'a>(

@@ -63,6 +63,24 @@ fn environment(
             )
         })
         .map_err(|e| e.to_string())?;
+    for name in ["replace", "union"] {
+        env.add_overload_with(
+            name,
+            &format!("{name}(map)"),
+            Signature::new(vec![MAP_TYPE]),
+            move |args| {
+                let [property] = args.as_slice() else {
+                    return Err(ExecutionError::invalid_argument_count(1, args.len()));
+                };
+                let value = property
+                    .as_indexer()
+                    .ok_or_else(|| ExecutionError::function_error(name, "expected this"))?
+                    .get(&CelString::from(name))?;
+                Ok(CowVal::Owned(value.into_owned()))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    }
     for function in functions {
         let name = function.name.clone();
         let kind = match function.returns {
@@ -127,7 +145,7 @@ impl Guest for Formula {
         })
     }
 
-    fn evaluate(input: String, expected: ResultType) -> Result<String, EvaluationError> {
+    fn evaluate(input: String, expected: ResultType) -> Result<Option<String>, EvaluationError> {
         let variables: HashMap<String, Json> = serde_json::from_str(&input)
             .map_err(|err| EvaluationError::Failure(err.to_string()))?;
         let value = PROGRAM.with_borrow(|slot| {
@@ -136,8 +154,12 @@ impl Guest for Formula {
                 .ok_or_else(|| EvaluationError::Failure("no compiled formula".into()))?;
             let mut context = Context::with_env(Arc::clone(&compiled.env));
             for (name, value) in variables {
-                let input = properties::variable(value)
-                    .map_err(|e| EvaluationError::Failure(e.to_string()))?;
+                let input = if name == "this" {
+                    properties::property(value)
+                } else {
+                    properties::variable(value)
+                }
+                .map_err(|e| EvaluationError::Failure(e.to_string()))?;
                 context.add_variable_as_val(name, input);
             }
             compiled
@@ -150,17 +172,46 @@ impl Guest for Formula {
                     error => EvaluationError::Failure(error.to_string()),
                 })
         })?;
+        if value == Value::Null {
+            return Ok(None);
+        }
+        let valid = match expected {
+            ResultType::Integer => matches!(value, Value::Int(_) | Value::UInt(_)),
+            ResultType::Number => matches!(value, Value::Int(_) | Value::UInt(_) | Value::Float(_)),
+            ResultType::Boolean => matches!(value, Value::Bool(_)),
+            ResultType::Text => matches!(value, Value::String(_)),
+            _ => true,
+        };
+        if !valid {
+            return Err(EvaluationError::Failure(format!(
+                "result does not satisfy {expected:?}"
+            )));
+        }
+        if matches!(expected, ResultType::Items) {
+            let Value::List(items) = value else {
+                return Err(EvaluationError::UnsupportedResult);
+            };
+            let items = items
+                .iter()
+                .map(|item| match item {
+                    Value::Int(n) => Ok(Json::from(*n)),
+                    Value::UInt(n) => Ok(Json::from(*n)),
+                    Value::Float(n) if n.is_finite() => Ok(Json::from(*n)),
+                    Value::Bool(v) => Ok(Json::from(*v)),
+                    Value::String(s) => Ok(Json::from(s.as_str())),
+                    _ => Err(EvaluationError::UnsupportedResult),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(Some(Json::Array(items).to_string()));
+        }
         if let ResultType::Plugin(kind) = expected {
             return values::text(&value, &kind)
-                .map(str::to_owned)
+                .map(|text| Some(text.to_owned()))
                 .map_err(EvaluationError::Failure);
         }
         if matches!(expected, ResultType::Range) {
-            if value == Value::Null {
-                return Ok(String::new());
-            }
             return range_endpoints(&value)
-                .map(|(start, end)| format!("{start}..{end}"))
+                .map(|(start, end)| Some(format!("{start}..{end}")))
                 .ok_or_else(|| {
                     EvaluationError::Failure(
                         "expected a Range with ordered integer endpoints".into(),
@@ -175,6 +226,7 @@ impl Guest for Formula {
             Value::Float(n) if n.is_finite() => Ok(n.to_string()),
             _ => Err(EvaluationError::UnsupportedResult),
         }
+        .map(Some)
     }
 }
 
@@ -260,6 +312,28 @@ mod tests {
     use super::{Formula, Guest, ResultType};
 
     #[test]
+    fn property_functions_preserve_typed_lists_and_absence()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let input = r#"{"this":{"value":4,"replace":3,"union":[2,-1,4]}}"#;
+        for (expr, kind, expected) in [
+            ("this.value + replace(this)", ResultType::Scalar, Some("7")),
+            (
+                "union(this).filter(n, n > 0)",
+                ResultType::Items,
+                Some("[2,4]"),
+            ),
+            ("[]", ResultType::Items, Some("[]")),
+            ("null", ResultType::Scalar, None),
+            ("null", ResultType::Plugin("date".into()), None),
+            ("''", ResultType::Scalar, Some("")),
+        ] {
+            Formula::compile(expr.into(), vec![], vec![], vec![])?;
+            assert_eq!(Formula::evaluate(input.into(), kind)?.as_deref(), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_selected_properties_decode_provider_values() -> Result<(), Box<dyn std::error::Error>> {
         let input = r#"{"children":[{"properties":{"due":"ok"}},{"properties":{"due":{"\u0000ardent-value":["issue.due"]}}}]}"#;
         for (expr, expected) in [
@@ -270,7 +344,7 @@ mod tests {
         ] {
             Formula::compile(expr.into(), vec![], vec![], vec![])?;
             assert_eq!(
-                Formula::evaluate(input.into(), ResultType::Scalar)?,
+                Formula::evaluate(input.into(), ResultType::Scalar)?.ok_or("missing value")?,
                 expected
             );
         }
@@ -284,7 +358,10 @@ mod tests {
         let raw =
             r#"{"node":{"views":{"test":[{"\u0000ardent-value":["issue.due"],"due":"raw"}]}}}"#;
         Formula::compile("node.views.test[0].due".into(), vec![], vec![], vec![])?;
-        assert_eq!(Formula::evaluate(raw.into(), ResultType::Scalar)?, "raw");
+        assert_eq!(
+            Formula::evaluate(raw.into(), ResultType::Scalar)?.ok_or("missing value")?,
+            "raw"
+        );
         Ok(())
     }
 
@@ -318,7 +395,8 @@ mod tests {
             Formula::evaluate(
                 r#"{"children":[{},{"list_position":2}]}"#.into(),
                 ResultType::Scalar
-            )?,
+            )?
+            .ok_or("missing value")?,
             "3"
         );
         let error = Formula::evaluate(r#"{"children":[{},{}]}"#.into(), ResultType::Scalar)
@@ -339,16 +417,22 @@ mod tests {
         let facts = inputs.children.expect("requested child facts");
         assert!(facts.source_range);
         assert!(facts.properties.is_some_and(|p| p.is_empty()));
-        assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "0..0");
+        assert_eq!(
+            Formula::evaluate(input.into(), ResultType::Range)?.ok_or("missing value")?,
+            "0..0"
+        );
         Formula::compile("sourceRange(children[1])".into(), vec![], vec![], vec![])?;
-        assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, "");
+        assert_eq!(Formula::evaluate(input.into(), ResultType::Range)?, None);
         Formula::compile(
             "sourceRange(children[1]) == null && sourceRange(children[0]).end == 0".into(),
             vec![],
             vec![],
             vec![],
         )?;
-        assert_eq!(Formula::evaluate(input.into(), ResultType::Scalar)?, "true");
+        assert_eq!(
+            Formula::evaluate(input.into(), ResultType::Scalar)?.ok_or("missing value")?,
+            "true"
+        );
         for expr in [
             "sourceRange({}) == null",
             "sourceRange({'kind':'file', 'source_range':42}) + 1",
@@ -377,7 +461,10 @@ mod tests {
             vec![],
             vec![],
         )?;
-        assert_eq!(Formula::evaluate(input.into(), ResultType::Scalar)?, "5");
+        assert_eq!(
+            Formula::evaluate(input.into(), ResultType::Scalar)?.ok_or("missing value")?,
+            "5"
+        );
         Formula::compile(
             "node.views.test[0].unsigned + 1u".into(),
             vec![],
@@ -385,7 +472,7 @@ mod tests {
             vec![],
         )?;
         assert_eq!(
-            Formula::evaluate(input.into(), ResultType::Scalar)?,
+            Formula::evaluate(input.into(), ResultType::Scalar)?.ok_or("missing value")?,
             "18446744073709551615"
         );
         Ok(())

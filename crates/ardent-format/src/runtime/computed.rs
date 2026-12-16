@@ -215,7 +215,8 @@ impl Formula {
         input: &str,
         remaining: &mut u64,
     ) -> Result<String, CelError> {
-        self.evaluate_with_functions(input, remaining, None, ValueType::String)
+        self.evaluate_with_functions(input, remaining, None, ValueType::Dyn)?
+            .ok_or(CelError::UnsupportedResult)
     }
 
     /// Evaluate with the node functions for this source revision and charge the caller's budget.
@@ -225,7 +226,7 @@ impl Formula {
         remaining: &mut u64,
         functions: Option<Arc<NodeFunctions>>,
         kind: ValueType,
-    ) -> Result<String, CelError> {
+    ) -> Result<Option<String>, CelError> {
         if input.len() > INPUT_BYTES {
             return Err(CelError::InputTooLarge);
         }
@@ -247,7 +248,12 @@ impl Formula {
                 store,
                 input,
                 &match kind {
+                    list if list.item_type().is_some() => ResultType::Items,
                     ValueType::Range => ResultType::Range,
+                    ValueType::Integer | ValueType::BoundedInteger(_) => ResultType::Integer,
+                    ValueType::Number => ResultType::Number,
+                    ValueType::Boolean => ResultType::Boolean,
+                    ValueType::String => ResultType::Text,
                     ValueType::Plugin(name) => ResultType::Plugin(name.to_string()),
                     _ => ResultType::Scalar,
                 },

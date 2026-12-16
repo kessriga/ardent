@@ -27,6 +27,8 @@ mod definition;
 mod edit;
 mod extensions;
 mod fields;
+mod formula;
+pub use formula::FormulaSetting;
 mod lists;
 mod local;
 mod member_edit;
@@ -274,6 +276,8 @@ pub enum ActionVerb {
     #[serde(skip)]
     UnsetValue,
     #[serde(skip)]
+    RestoreValue,
+    #[serde(skip)]
     DeleteProperty,
     #[serde(skip)]
     DeleteNode,
@@ -285,6 +289,9 @@ impl ActionVerb {
     pub fn description(self) -> &'static str {
         match self {
             Self::Workspace => "Prepares a plugin action on the project workspace.",
+            Self::RestoreValue => {
+                "Removes the local value or clear so the property follows its prototype again."
+            }
             Self::UnsetValue => {
                 "Clears the selected optional property and keeps its value empty on this entity."
             }
@@ -366,13 +373,6 @@ fn format_segment(segment: &str) -> bool {
         && segment
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-}
-
-fn read_boolean<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
-    match FieldValue::deserialize(input)? {
-        FieldValue::Flag(flag) => Ok(flag),
-        _ => Err(D::Error::custom("expected a Boolean")),
-    }
 }
 
 fn visibility_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
@@ -1065,6 +1065,15 @@ impl TagDefinitions {
         &mut self,
         namespaces: impl Iterator<Item = String>,
     ) -> Result<(), DeclarationError> {
+        for (owner, tag) in &mut self.custom {
+            tag.values.migrate_formula()?;
+            tag.properties
+                .migrate_formulas(|name| tag.computed.contains_key(&format!("{owner}.{name}")));
+        }
+        for tag in self.extensions.values_mut() {
+            tag.values.migrate_formula()?;
+            tag.properties.migrate_formulas(|_| false);
+        }
         self.package_namespaces = namespaces.collect();
         // Package manifests supply shared list declarations after reading the project configuration.
         if self
@@ -1214,6 +1223,7 @@ impl TagDefinitions {
             visit(ActionVerb::AddProperty, "");
         } else if owner == PROPERTY {
             visit(ActionVerb::UnsetValue, "");
+            visit(ActionVerb::RestoreValue, "");
             visit(ActionVerb::DeleteProperty, "");
             visit(ActionVerb::AppendListItem, "");
         } else if owner == NODE {

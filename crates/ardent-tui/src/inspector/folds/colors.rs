@@ -88,6 +88,7 @@ impl Row<'_> {
             | Contents::LiteralText
             | Contents::ValueField(_)
             | Contents::Scalar
+            | Contents::LocalValue(..)
             | Contents::SuppliedEmpty => None,
         };
         single

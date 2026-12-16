@@ -74,34 +74,56 @@ enum PrototypeField<'a> {
 impl TagDefinitions {
     /// Membership follows the same graph as declarations. A grant is checked separately.
     pub fn commands(&self, base: &str, tags: &[String]) -> BTreeMap<CommandId, String> {
-        let mut result = BTreeMap::new();
+        self.command_union(base, tags).1
+    }
+
+    pub(super) fn command_union(
+        &self,
+        base: &str,
+        tags: &[String],
+    ) -> (Option<FieldValue>, BTreeMap<CommandId, String>) {
+        let mut titles = BTreeMap::new();
+        let mut lists = Vec::new();
         let roots = std::iter::once(base).chain(tags.iter().map(String::as_str));
         if self
             .visit_prototypes(roots, |owner| {
-                if owner == NODE {
-                    result.extend(
-                        builtins::NODE_COMMANDS
-                            .iter()
-                            .filter_map(|(id, title)| Some((CommandId::new(id)?, (*title).into()))),
-                    );
-                }
-                if let Some(tag) = self.formats.get(owner) {
-                    for (key, title) in &tag.commands {
-                        if let Some(id) = CommandId::new(key) {
-                            result.insert(id, title.clone());
-                        }
+                let builtins = builtins::NODE_COMMANDS
+                    .iter()
+                    .copied()
+                    .filter(|_| owner == NODE);
+                let provided = self.formats.get(owner).into_iter().flat_map(|tag| {
+                    tag.commands
+                        .iter()
+                        .map(|(key, title)| (key.as_str(), title.as_str()))
+                });
+                let mut ids = Vec::new();
+                for (key, title) in builtins.chain(provided) {
+                    if let Some(id) = CommandId::new(key) {
+                        ids.push(id.to_string());
+                        titles.insert(id, title.to_owned());
                     }
+                }
+                if !ids.is_empty() {
+                    lists.push(FieldValue::Texts(ids));
                 }
             })
             .is_err()
         {
-            result.clear();
+            return Default::default();
         }
-        result
+        let values = super::formula::union_lists(ValueType::CommandList, lists);
+        (values, titles)
     }
 
     /// A tag can inspect its own field even when instances may not inherit its value.
     pub fn tag_property_value(&self, owner: &str, key: &str) -> Option<String> {
+        if key == "system.property.formula" {
+            return self.inherited_expression(owner).map(str::to_owned);
+        }
+        let definition = self.declared_property_definition(key)?;
+        if self.formula(&definition) == Some(super::formula::UNION) {
+            return self.prototype_value(owner, &[], key);
+        }
         if self
             .owned_empty_tag_fields(owner)
             .is_some_and(|fields| fields.contains(key))
@@ -126,7 +148,7 @@ impl TagDefinitions {
     /// The value supplied by a node's base and assigned tags when its own bindings and named defaults are absent.
     pub fn prototype_value(&self, type_tag: &str, tags: &[String], key: &str) -> Option<String> {
         let definition = self.declared_property_definition(key)?;
-        if !definition.inherit_value {
+        if self.formula(&definition).is_none() {
             return builtins::default_value(key);
         }
         match key {
@@ -188,13 +210,21 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<FieldValue> {
+        let definition = self.declared_property_definition(key)?;
+        if self.formula(&definition)? == super::formula::UNION {
+            return self.union_value(type_tag, tags, key, definition.kind()?, None);
+        }
+        self.replacement_value(type_tag, tags, key)
+    }
+
+    pub fn replacement_value(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+        key: &str,
+    ) -> Option<FieldValue> {
         if key == "system.root.commands" {
-            let ids = self
-                .commands(type_tag, tags)
-                .keys()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>();
-            return (!ids.is_empty()).then_some(FieldValue::Texts(ids));
+            return self.command_union(type_tag, tags).0;
         }
         Some(match self.prototype_field(type_tag, tags, key)? {
             PrototypeField::Value(value) => value,
@@ -218,9 +248,6 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<PrototypeField<'_>> {
-        if !self.declared_property_definition(key)?.inherit_value {
-            return None;
-        }
         if matches!(key, "system.action.arguments" | "system.command.arguments")
             && !self.matches_tag(type_tag, tags, key.strip_suffix(".arguments")?)
         {

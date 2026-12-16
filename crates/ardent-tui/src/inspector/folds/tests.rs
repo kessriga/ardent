@@ -33,6 +33,75 @@ fn an_empty_provider_default_is_distinct_from_absence() -> io::Result<()> {
 }
 
 #[test]
+fn tag_and_local_strings_keep_absence_clear_and_empty_separate() -> io::Result<()> {
+    let mut doc = crate::tests::editing_document("")?;
+    let key = "review.code";
+    doc.tag_definitions = ardent_core::config::Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  review:\n    properties: {code: string}\n    fields: {review.code: raw}\n",
+    ).expect("tag").tag_definitions;
+    let mut row = Row {
+        property: Cow::Owned(property("code", String::new())),
+        section: None,
+        root: 0,
+        path: vec![],
+        declaration: Some(key.into()),
+        node_property: None,
+        structured_kind: None,
+        contents: Contents::TagField("review".into(), tags::ValueType::String),
+        tag_leaf: false,
+    };
+    for result in [None, Some(String::new())] {
+        let supplied = result.is_some();
+        doc.tag_results
+            .entry("review".into())
+            .or_default()
+            .insert(key.into(), Ok(result));
+        assert_eq!(row.supplied_empty_string(&doc), supplied);
+    }
+    let position = (1, 2);
+    row.node_property = Some(position);
+    row.contents = Contents::Scalar;
+    doc.expressions
+        .insert(position, PropertyExpression::Formula("this.value".into()));
+    let mut page = Page::new(doc)?;
+    for (state, label, supplied) in [
+        (None, "value", false),
+        (Some(None), "cleared value", false),
+        (
+            Some(Some(ardent_core::view::FieldValue::Text(String::new()))),
+            "value",
+            true,
+        ),
+    ] {
+        if let Some(value) = state {
+            page.document.local_values.insert(position, value);
+        }
+        let fields = row.inspection_fields(
+            &page,
+            key,
+            page.document.definition(key).expect("definition"),
+        );
+        let field = |id: &str| fields.iter().find(|f| f.0 == id).expect("intrinsic");
+        assert_eq!(field("system.property.formula").1.name, "inherited formula");
+        let (_, value, _, contents) = field("system.property.value");
+        assert_eq!(value.name, label);
+        let local = Row {
+            property: Cow::Borrowed(value),
+            section: None,
+            root: 0,
+            path: vec![],
+            declaration: None,
+            node_property: None,
+            structured_kind: None,
+            contents: contents.clone(),
+            tag_leaf: false,
+        };
+        assert_eq!(local.supplied_empty_string(&page.document), supplied);
+    }
+    Ok(())
+}
+
+#[test]
 fn direct_tag_edits_index_the_authored_members_of_the_displayed_list() -> io::Result<()> {
     let mut doc = crate::tests::editing_document("#implied #review")?;
     doc.tag_definitions = ardent_core::config::Config::from_yaml(
@@ -106,6 +175,40 @@ fn restricted_local_list_shows_only_saved_items() -> io::Result<()> {
             .map(|row| row.property.value.as_str())
             .collect();
         assert_eq!(values, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn union_item_edits_follow_local_positions_and_skip_inherited_only_items() -> io::Result<()> {
+    let mut doc = crate::tests::editing_document(r#"["a","b","c"]"#)?;
+    let target = doc.edits.get_mut(&(1, 2)).expect("fixture row");
+    target.field = "review.labels".into();
+    target.kind = EditKind::Tag {
+        declaration: tags::ValueType::StringList,
+        original: tags::ValueType::StringList
+            .list_parse(r#"["b","c"]"#)
+            .expect("list"),
+    };
+    doc.declarations.insert((1, 2), "review.labels".into());
+    let mut definition = PropertyDefinition::new("List<String>", true);
+    definition.formula = tags::FormulaSetting::Expression("union(this)".into());
+    doc.property_definitions
+        .insert("review.labels".into(), definition);
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    unfold(&mut page, &["review.labels"]);
+    for (item, expected) in [
+        ("@item/0", None),
+        ("@item/1", Some(0)),
+        ("@item/2", Some(1)),
+    ] {
+        focus(&mut page, &["review.labels", item]);
+        let cursor = page.cursor.as_ref().expect("viewer");
+        let (target, index) = page.list_row(cursor).expect("list");
+        assert!(target.is_some());
+        assert_eq!(index, expected);
     }
     Ok(())
 }
@@ -243,7 +346,7 @@ tag-extensions:
     assert!(
         fields
             .iter()
-            .any(|field| field.0 == "system.property.formula" && field.1.value.is_empty())
+            .any(|field| field.0 == "system.property.formula" && field.1.value == "replace(this)")
     );
     assert!(
         fields

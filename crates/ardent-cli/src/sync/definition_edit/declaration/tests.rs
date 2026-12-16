@@ -599,20 +599,30 @@ fn format_property_overrides_only_change_the_selected_declaration() -> io::Resul
 
 #[test]
 fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::Result<()> {
-    use DeclarationField::{PropertyInheritValue, PropertyRequired};
+    use DeclarationField::{PropertyFormula, PropertyRequired};
     let formats = TagDefinitions::default();
     for key in ["review.score", "rust.struct.note"] {
         for (field, initial, changed) in [
-            (PropertyInheritValue, "true", "false"),
+            (PropertyFormula, "replace(this)", "this.value"),
             (PropertyRequired, "false", "true"),
         ] {
             let target = open_target(CONFIG, &formats, key, field)?;
             assert_eq!(target.original, initial);
-            assert_eq!(
-                definition_edit::edit(CONFIG, &target, initial, &formats)?,
-                CONFIG
-            );
-            assert!(definition_edit::edit(CONFIG, &target, "yes", &formats).is_err());
+            let explicit = definition_edit::edit(CONFIG, &target, initial, &formats)?;
+            if field == PropertyFormula {
+                let reopened = open_target(&explicit, &formats, key, field)?;
+                assert!(
+                    matches!(&reopened.kind, EditKind::Declaration { local: Some(text), .. } if text == initial)
+                );
+                assert!(definition_edit::edit(&explicit, &target, changed, &formats).is_err());
+                assert_eq!(
+                    definition_edit::edit(&explicit, &reopened, initial, &formats)?,
+                    explicit
+                );
+            } else {
+                assert_eq!(explicit, CONFIG);
+            }
+            assert!(definition_edit::edit(CONFIG, &target, "(", &formats).is_err());
             let saved = definition_edit::edit(CONFIG, &target, changed, &formats)?;
             assert_eq!(open_target(&saved, &formats, key, field)?.original, changed);
             assert!(saved.contains("# scale of 1 to 5"));
@@ -958,5 +968,126 @@ fn cancellation_and_external_edits_preserve_the_configuration() -> io::Result<()
     });
     assert!(result.is_err());
     assert_eq!(fs::read_to_string(&path)?, external);
+    Ok(())
+}
+
+#[test]
+fn edits_typed_defaults_and_formula_ownership_independently()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut source = String::from(
+        "schema: 1\ntag-definitions:\n  review:\n    properties:\n      score: {type: integer, inherit-value: false, default: 5}\n    fields: {review.score: 3}\n",
+    );
+    let key = "review.score";
+    let field = DeclarationField::PropertyFormula;
+    let mut edit = target("tag-definitions", key);
+    edit.row_name = field.name().into();
+    for (text, expected) in [
+        ("this.value * 2", Some("this.value * 2")),
+        ("null", Some("null")),
+        ("", Some("")),
+        ("", None),
+    ] {
+        let defs = Config::from_yaml(&source)?.tag_definitions;
+        let current = defs.declaration_edit(key, field).ok_or("missing formula")?;
+        edit.original = current.value;
+        edit.kind = EditKind::Declaration {
+            field,
+            member: current.member,
+            local: current.local,
+        };
+        if expected.is_none() {
+            edit.kind = EditKind::RestoreValue {
+                formula: None,
+                writer: Box::new(edit.kind),
+            };
+        } else if text.is_empty() {
+            edit.kind = EditKind::UnsetValue {
+                declaration: field.unset_key().ok_or("unset")?.into(),
+                writer: Box::new(edit.kind),
+            };
+        }
+        source = definition_edit::edit(&source, &edit, text, &defs)?;
+        assert!(!source.contains("inherit-value"));
+        let next = Config::from_yaml(&source)?.tag_definitions;
+        assert_eq!(
+            next.declaration_edit(key, field)
+                .ok_or("missing formula")?
+                .local
+                .as_deref(),
+            expected
+        );
+        assert_eq!(next.local_tag_field("review", key).as_deref(), Some("3"));
+        assert!(source.contains("default: 5"));
+        assert!(definition_edit::edit(&source, &edit, text, &next).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn edits_typed_defaults_keep_legacy_formula_at_its_original_owner()
+-> Result<(), Box<dyn std::error::Error>> {
+    let source = "schema: 1\ntag-definitions:\n  review:\n    properties: {score: integer}\n    computed:\n      review.score: {formula: '1'}\n";
+    let key = "review.score";
+    let defs = Config::from_yaml(source)?.tag_definitions;
+    let field = DeclarationField::PropertyFormula;
+    let current = defs.declaration_edit(key, field).ok_or("missing formula")?;
+    let mut edit = target("tag-definitions", key);
+    edit.row_name = field.name().into();
+    edit.original = current.value;
+    edit.kind = EditKind::Declaration {
+        field,
+        member: current.member,
+        local: current.local,
+    };
+    let saved = definition_edit::edit(source, &edit, "2", &defs)?;
+    assert_eq!(
+        Config::from_yaml(&saved)?
+            .tag_definitions
+            .authored_formula(key),
+        Some("2")
+    );
+    assert!(saved.contains("score: integer"));
+    let legacy = source.replace(
+        "score: integer",
+        "score: {type: integer, inherit-value: false}",
+    );
+    let migrated = Config::from_yaml(&legacy)?.tag_definitions;
+    let current = migrated
+        .declaration_edit(key, field)
+        .ok_or("missing computation")?;
+    let mut restore = edit.clone();
+    restore.kind = EditKind::RestoreValue {
+        formula: None,
+        writer: Box::new(EditKind::Declaration {
+            field,
+            local: current.local,
+            member: current.member,
+        }),
+    };
+    let restored = definition_edit::edit(&legacy, &restore, "", &migrated)?;
+    assert!(!restored.contains("inherit-value"));
+    let defs_after = Config::from_yaml(&restored)?.tag_definitions;
+    assert!(
+        defs_after
+            .declaration_edit(key, field)
+            .ok_or("missing property")?
+            .local
+            .is_none()
+    );
+    assert!(definition_edit::edit(source, &edit, "", &defs).is_err());
+    edit.kind = EditKind::UnsetValue {
+        declaration: "system.property.formula".into(),
+        writer: Box::new(edit.kind),
+    };
+    let cleared = definition_edit::edit(source, &edit, "", &defs)?;
+    let next = Config::from_yaml(&cleared)?.tag_definitions;
+    assert_eq!(next.authored_formula(key), None);
+    assert_eq!(
+        next.declaration_edit(key, field)
+            .ok_or("missing formula")?
+            .local
+            .as_deref(),
+        Some("")
+    );
     Ok(())
 }

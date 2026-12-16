@@ -412,11 +412,7 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
         .map(|field| field.declaration)
         .collect();
     assert!(keys.iter().any(|key| key == "system.property.type"));
-    assert!(
-        !keys
-            .iter()
-            .any(|key| key == "system.property.inherit-value")
-    );
+    assert!(!keys.iter().any(|key| key == "system.property.formula"));
     flag.fields = [
         ("system.property.type".into(), "Boolean".into()),
         ("system.property.inline".into(), "true".into()),

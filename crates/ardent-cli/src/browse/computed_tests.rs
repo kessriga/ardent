@@ -444,6 +444,34 @@ fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
     );
     assert_eq!(edit.entry, "4k2m9qx7tb");
 
+    let local = assignment.replace(
+        "    fields: {tags: [progress]}",
+        r#"    id: 8m2tw4g6kp
+    created: 2026-11-30T00:00:00Z
+    properties:
+      score: {type: integer, formula: 'descendants.exists(n, "markdown-task" in n.views) ? this.value * 2 : 0'}
+    fields: {"@self.score": 4}"#,
+    );
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1\nformats: {markdown: {}}\n",
+    )?;
+    layout::write_atomic(&dir, "views/notes.md/@tags.yaml", local.as_bytes())?;
+    let local_doc = open(&mut plugins)?;
+    let (&pos, _) = local_doc
+        .declarations
+        .iter()
+        .find(|(_, key)| key.as_str() == "@self:8m2tw4g6kp.score")
+        .ok_or("missing node-local formula")?;
+    assert_eq!(
+        local_doc.properties[&pos.0][pos.1].value, "8",
+        "{:?}",
+        local_doc.diagnostics
+    );
+    assert_eq!(local_doc.local_values[&pos], ValueType::Integer.parse("4"));
+    fs::write(dir.join("config.yaml"), PROGRESS)?;
+    layout::write_atomic(&dir, "views/notes.md/@tags.yaml", assignment.as_bytes())?;
+
     let probe_file = "views/notes.md/test-view.yaml";
     layout::write_atomic(&dir, probe_file, b"schema: [broken")?;
     check_heading(&open(&mut plugins)?, "Installation steps", 2, 3, 1);
@@ -808,5 +836,286 @@ tag-extensions:
     check(&updated, "lib.rs#params", true, "");
     assert_eq!(fs::read_to_string(root.join(path))?, source);
     assert_eq!(fs::read_to_string(dir.join(tag_file))?, yaml);
+    Ok(())
+}
+
+#[test]
+fn formulas_use_raw_contributions_after_reopening_and_changing_an_ancestor() -> TestResult {
+    use crate::sync::{self, Project, Run, views};
+    use ardent_core::view::ViewFile;
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, formula: "this.value * 2"}
+      labels: {type: list<string>, formula: "union(this)"}
+      numbers: {type: list<integer>, formula: "union(this).filter(n, n > 0)"}
+      count: {type: integer, formula: "node.properties.labels.size()"}
+      fallback: {type: integer, formula: "replace(this) + 1"}
+      hidden: {type: integer, default: 42, formula: "null"}
+      visible: {type: boolean, formula: "has(node.properties.hidden)"}
+      copied: {type: integer, formula: "node.properties.priority"}
+      next: {type: integer, formula: "node.properties.copied + 1"}
+      inverted: {type: boolean, formula: "!node.properties.visible"}
+      old: {type: integer, inherit-value: false}
+    fields: {review.priority: 5, review.labels: [a, b], review.numbers: [-1, 2], review.fallback: 3, review.old: 5}
+"#;
+    let original = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
+    let (header, _) = original.split_once("    fields:").ok_or("missing entry")?;
+    let view = format!(
+        "{header}    fields:\n      tags: [review]\n      review.priority: 4\n      review.labels: [b, c]\n      review.numbers: [2, 4]\n      review.hidden: 0\n"
+    );
+    let path = dir.join("views/notes.md/@tags.yaml");
+    fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+    fs::write(&path, &view)?;
+    for (ancestor, labels) in [
+        ("[a, b]", r#"["a","b","c"]"#),
+        ("[a, d]", r#"["a","d","b","c"]"#),
+    ] {
+        let config = config.replace("[a, b]", ancestor);
+        fs::write(dir.join("config.yaml"), &config)?;
+        let mut markdown =
+            FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+        scan(
+            root,
+            FILE,
+            &mut markdown,
+            include_str!("../../../../examples/notes.md"),
+        )?;
+        let mut plugins = DocumentPlugins::new(vec![markdown]);
+        let doc = open_document(root, FILE, &mut plugins, |_| {})?;
+        assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+        assert_eq!(
+            doc.tag_results["review"]["review.priority"]
+                .as_ref()
+                .map(|value| value.as_deref()),
+            Ok(Some("10"))
+        );
+        for (name, expected) in [
+            ("priority", "8"),
+            ("labels", labels),
+            ("count", if ancestor == "[a, b]" { "3" } else { "4" }),
+            ("numbers", "[2,4]"),
+            ("fallback", "4"),
+            ("hidden", ""),
+            ("visible", "false"),
+            ("copied", "8"),
+            ("next", "9"),
+            ("inverted", "true"),
+            ("old", ""),
+        ] {
+            let key = format!("review.{name}");
+            let (&pos, _) = doc
+                .declarations
+                .iter()
+                .find(|(_, id)| **id == key)
+                .ok_or_else(|| format!("missing {key}"))?;
+            assert_eq!(doc.properties[&pos.0][pos.1].value, expected, "{key}");
+            assert!(!doc.empty_strings.contains(&pos));
+            if name == "labels" {
+                assert_eq!(
+                    doc.local_values[&pos],
+                    ValueType::StringList.list_parse(r#"["b","c"]"#)
+                );
+            }
+        }
+        assert_eq!(fs::read_to_string(&path)?, view);
+        assert_eq!(fs::read_to_string(dir.join("config.yaml"))?, config);
+        if ancestor == "[a, d]" {
+            let (pos, _) = doc
+                .declarations
+                .iter()
+                .find(|(_, id)| id.as_str() == "review.labels")
+                .ok_or("missing labels")?;
+            let edit = doc.edits.get(pos).ok_or("no local editor")?;
+            let project = Project::new(root);
+            views::save_edit(&project, edit, r#"["c","e"]"#, &|| true)?;
+            fs::remove_file(dir.join(layout::structure_path(FILE)))?;
+            let report = sync::run_at(&project, Run::Browse { verify: None })
+                .map_err(|error| error.to_string())?;
+            assert!(report.errors.is_empty(), "{:?}", report.errors);
+            let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+            let fields = &saved.entries[0].fields;
+            assert_eq!(
+                fields.get("review.labels").cloned(),
+                ValueType::StringList.list_parse(r#"["c","e"]"#)
+            );
+            assert_eq!(
+                fields.get("review.priority").cloned(),
+                ValueType::Integer.parse("4")
+            );
+            assert_eq!(
+                fields.get("review.hidden").cloned(),
+                ValueType::Integer.parse("0")
+            );
+            assert!(!fields.contains_key("review.count"));
+            let reopened = open_document(root, FILE, &mut plugins, |_| {})?;
+            assert_eq!(
+                reopened.properties[&pos.0][pos.1].value,
+                r#"["a","d","c","e"]"#
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn required_absence_and_effective_cycles_leave_independent_results_intact() -> TestResult {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      direct: {type: integer, formula: "node.properties.direct"}
+      first: {type: integer, formula: "node.properties.second"}
+      second: {type: integer, formula: "node.properties.first"}
+      wrong: {type: integer, formula: "'4'"}
+      missing: {type: string, formula: "node.properties.unknown"}
+      needed: {type: integer, required: true, formula: "null"}
+      working: {type: integer, formula: "replace(this) * 2"}
+      empty: {type: string, formula: "''"}
+      zero: {type: integer, formula: "0"}
+      flag: {type: boolean, formula: "false"}
+      items: {type: list<integer>, formula: "[]"}
+    fields: {review.working: 3}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#;
+    fs::write(dir.join("config.yaml"), config)?;
+    let mut markdown = FormatPlugin::load(&dir, "markdown")?.ok_or("missing Markdown format")?;
+    scan(root, FILE, &mut markdown, "# One\n\n# Two\n")?;
+    let doc = open_document(
+        root,
+        FILE,
+        &mut DocumentPlugins::new(vec![markdown]),
+        |_| {},
+    )?;
+    for name in ["direct", "first", "second", "wrong", "missing", "needed"] {
+        let key = format!("review.{name}");
+        assert_eq!(
+            doc.diagnostics
+                .iter()
+                .filter(|d| d.contains(&format!("{key}:")))
+                .count(),
+            2,
+            "{key} {:?}",
+            doc.diagnostics
+        );
+    }
+    for (name, expected) in [
+        ("working", "6"),
+        ("empty", ""),
+        ("flag", "false"),
+        ("zero", "0"),
+        ("items", "[]"),
+    ] {
+        let key = format!("review.{name}");
+        let mut count = 0;
+        for (&pos, _) in doc.declarations.iter().filter(|(_, id)| **id == key) {
+            assert_eq!(doc.properties[&pos.0][pos.1].value, expected, "{key}");
+            assert_eq!(doc.empty_strings.contains(&pos), name == "empty");
+            count += 1;
+        }
+        assert_eq!(count, 2, "{key} {:?}", doc.diagnostics);
+    }
+    Ok(())
+}
+
+#[test]
+fn changing_a_shared_formula_reaches_markdown_and_rust_without_detaching_receivers() -> TestResult {
+    use crate::sync::{Project, views};
+    use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    let mut formats = Vec::new();
+    for (name, file, source) in [
+        ("markdown", FILE, "# One\n"),
+        ("rust", "lib.rs", "fn one() {}\n"),
+    ] {
+        install(&dir, name, "format.wasm")?;
+        let mut format = FormatPlugin::load(&dir, name)?.ok_or("missing format")?;
+        scan(root, file, &mut format, source)?;
+        formats.push(format);
+    }
+    let mut plugins = DocumentPlugins::new(formats);
+    let source = r#"schema: 1
+formats: {markdown: {}, rust: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: integer
+      note: {type: string, formula: null}
+      labels: {type: list<string>, formula: "union(this)"}
+    fields: {review.priority: 1, review.note: "Check with the reviewer", review.labels: [a, b]}
+  urgent:
+    tags: [review]
+    fields: {review.priority: 3, review.labels: [b, c]}
+tag-extensions:
+  markdown.heading: {tags: [urgent]}
+  rust.fn: {tags: [urgent]}
+"#;
+    let config = dir.join("config.yaml");
+    fs::write(&config, source)?;
+    let field = DeclarationField::PropertyFormula;
+    let key = "review.priority";
+    for (expected, restore) in [("3", Some(false)), ("", Some(true)), ("3", None)] {
+        for file in [FILE, "lib.rs"] {
+            let doc = open_document(root, file, &mut plugins, |_| {})?;
+            assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+            for (name, value) in [
+                (key, expected),
+                ("review.labels", r#"["a","b","c"]"#),
+                ("review.note", ""),
+            ] {
+                let (&pos, _) = doc
+                    .declarations
+                    .iter()
+                    .find(|(_, id)| id.as_str() == name)
+                    .ok_or_else(|| format!("{file}: missing {name}"))?;
+                assert_eq!(doc.properties[&pos.0][pos.1].value, value, "{file}: {name}");
+                assert!(!doc.local_values.contains_key(&pos));
+            }
+            assert!(!dir.join("views").join(file).join("@tags.yaml").exists());
+        }
+        let Some(restore) = restore else { break };
+        let defs = Config::from_yaml(&fs::read_to_string(&config)?)?.tag_definitions;
+        let edit = defs.declaration_edit(key, field).ok_or("missing formula")?;
+        let writer = Box::new(EditKind::Declaration {
+            field,
+            member: edit.member,
+            local: edit.local,
+        });
+        let target = EditTarget {
+            kind: if restore {
+                EditKind::RestoreValue {
+                    formula: None,
+                    writer,
+                }
+            } else {
+                EditKind::UnsetValue {
+                    declaration: "system.property.formula".into(),
+                    writer,
+                }
+            },
+            file: String::new(),
+            node: String::new(),
+            plugin: String::new(),
+            entry: edit.section.into(),
+            field: key.into(),
+            row_name: field.name().into(),
+            original: edit.value,
+        };
+        views::save_edit(&Project::new(root), &target, "", &|| true)?;
+    }
     Ok(())
 }

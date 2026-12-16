@@ -17,14 +17,9 @@ type LoadReferences = dyn Fn(&PropertyDefinition) -> io::Result<Vec<FieldValue>>
 type LoadUses =
     dyn Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::ChoiceUses> + Send + Sync;
 
-type LoadInheritance = dyn Fn(&crate::EditTarget) -> io::Result<ardent_core::properties::InheritanceEffects>
-    + Send
-    + Sync;
-
 #[derive(Clone)]
 pub struct PropertyUses {
     uses: Arc<LoadUses>,
-    inheritance: Arc<LoadInheritance>,
 }
 
 impl PropertyUses {
@@ -33,16 +28,9 @@ impl PropertyUses {
         + Send
         + Sync
         + 'static,
-        inheritance: impl Fn(
-            &crate::EditTarget,
-        ) -> io::Result<ardent_core::properties::InheritanceEffects>
-        + Send
-        + Sync
-        + 'static,
     ) -> Self {
         Self {
             uses: Arc::new(uses),
-            inheritance: Arc::new(inheritance),
         }
     }
 
@@ -54,20 +42,11 @@ impl PropertyUses {
         let target = target.clone();
         crate::terminal::lookup(move || uses(&target))
     }
-
-    pub(crate) fn inheritance(
-        &self,
-        target: &crate::EditTarget,
-    ) -> io::Result<ardent_core::properties::InheritanceEffects> {
-        let inheritance = self.inheritance.clone();
-        let target = target.clone();
-        crate::terminal::lookup(move || inheritance(&target))
-    }
 }
 
 impl Default for PropertyUses {
     fn default() -> Self {
-        Self::new(|_| Ok(Default::default()), |_| Ok(Default::default()))
+        Self::new(|_| Ok(Default::default()))
     }
 }
 

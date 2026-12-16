@@ -164,7 +164,15 @@ fn read_document(
     };
     let structure = Structure::new(stamp, outline);
     let revision = source::file_revision(&handle, &structure.action_revision())?;
-    let document = super::assemble(None, name, bytes, structure, document_plugins, revision)?;
+    let document = super::assemble(
+        None,
+        name,
+        bytes,
+        structure,
+        document_plugins,
+        revision,
+        None,
+    )?;
     Ok((document, handle))
 }
 

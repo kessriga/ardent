@@ -39,6 +39,13 @@ pub(crate) struct Row<'a> {
     tag_leaf: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalState {
+    Missing,
+    Cleared,
+    Present,
+}
+
 #[derive(Clone)]
 pub(crate) enum Contents {
     Action(ActionOwner, Vec<Field>, String),
@@ -47,6 +54,7 @@ pub(crate) enum Contents {
     Scalar,
     LiteralText,
     ValueField(Option<Box<EditTarget>>),
+    LocalValue(tags::ValueType, LocalState, Option<Box<EditTarget>>),
     SuppliedEmpty,
     NodePath,
     ActionEnabled { key: String, node_path: String },
@@ -188,11 +196,19 @@ impl Row<'_> {
             Contents::Definition(owner, DeclarationField::PropertyDefault) => {
                 doc.definition(owner).is_some_and(|d| d.default.is_some())
             }
-            Contents::TagField(owner, tags::ValueType::String) => self
-                .declaration
-                .as_deref()
-                .and_then(|key| doc.tag_definitions.tag_property_value(owner, key))
-                .is_some(),
+            Contents::TagField(owner, tags::ValueType::String) => {
+                self.declaration.as_deref().is_some_and(|key| {
+                    match doc
+                        .tag_results
+                        .get(owner)
+                        .and_then(|fields| fields.get(key))
+                    {
+                        Some(result) => matches!(result, Ok(Some(_))),
+                        None => doc.tag_definitions.tag_property_value(owner, key).is_some(),
+                    }
+                })
+            }
+            Contents::LocalValue(tags::ValueType::String, LocalState::Present, _) => true,
             Contents::ChildDefault(_, _, field) => {
                 field.kind == tags::ValueType::String && field.value.is_some()
             }
@@ -449,6 +465,74 @@ impl Row<'_> {
         doc.property_template(self.node_property?)
     }
 
+    pub(super) fn inspection_fields(
+        &self,
+        page: &Page,
+        key: &str,
+        definition: PropertyDefinition,
+    ) -> Vec<Field> {
+        let doc = &page.document;
+        let kind = definition.kind();
+        let expression = self.expression(doc);
+        let setting = definition.formula.local();
+        let ownership = match setting {
+            None if doc.tag_definitions.authored_formula(key).is_none() => "inherited",
+            Some("") => "cleared",
+            _ => "local",
+        };
+        let mut fields =
+            property_fields(definition, key, &doc.tag_definitions, expression.as_ref());
+        for (id, property, declaration, contents) in &mut fields {
+            if id == "system.property.formula"
+                && (key.starts_with("@self:")
+                    || doc.tag_definitions.project_property_source(key).is_some())
+            {
+                property.name = format!("{ownership} formula");
+            }
+            if id != "system.property.value" {
+                continue;
+            }
+            let Some(kind) = kind else { continue };
+            let local = match &self.contents {
+                Contents::TagField(owner, _) => doc
+                    .tag_definitions
+                    .local_tag_field(owner, key)
+                    .map(Some)
+                    .or_else(|| {
+                        doc.tag_definitions
+                            .owned_empty_tag_fields(owner)?
+                            .contains(key)
+                            .then_some(None)
+                    }),
+                Contents::Definition(owner, field) => doc
+                    .local_declaration(owner)
+                    .and_then(|(_, member)| member.local_declaration_value(*field))
+                    .or_else(|| doc.tag_definitions.declaration_edit(owner, *field)?.local)
+                    .map(|value| {
+                        (!(value.is_empty() && *field == DeclarationField::PropertyFormula))
+                            .then_some(value)
+                    }),
+                _ => self
+                    .node_property
+                    .and_then(|pos| doc.local_values.get(&pos))
+                    .map(|local| local.as_ref().and_then(|value| kind.display(value))),
+            };
+            let state = match &local {
+                None => LocalState::Missing,
+                Some(None) => {
+                    property.name = "cleared value".into();
+                    LocalState::Cleared
+                }
+                Some(Some(_)) => LocalState::Present,
+            };
+            let target = self.value_writer(page).map(|t| Box::new(t.into_owned()));
+            property.value = local.flatten().unwrap_or_default();
+            *declaration = None;
+            *contents = Contents::LocalValue(kind, state, target);
+        }
+        fields
+    }
+
     pub(super) fn expression(&self, doc: &Document) -> Option<PropertyExpression> {
         if let Some(position) = self.node_property {
             return doc.expressions.get(&position).cloned();
@@ -474,6 +558,9 @@ impl Row<'_> {
         doc: &Document,
         selected: usize,
     ) -> Option<EditTarget> {
+        if let Contents::LocalValue(_, _, target) = &self.contents {
+            return target.as_deref().cloned();
+        }
         if let Contents::FixedChoices(key, ..) | Contents::PropertyName(key) = &self.contents {
             return doc.member_edit_target(key, selected, &self.property.value, |member| {
                 if matches!(self.contents, Contents::PropertyName(_)) {
@@ -581,6 +668,7 @@ impl Row<'_> {
         !matches!(
             self.contents,
             Contents::Scalar
+                | Contents::LocalValue(..)
                 | Contents::ValueField(_)
                 | Contents::LiteralText
                 | Contents::SuppliedEmpty
@@ -1062,13 +1150,18 @@ impl<'a> Projection<'a, '_> {
         let schema = &self.page.document.tag_definitions;
         if let Some(meta) = schema.inspect_tag(id) {
             ancestors.push(id.to_owned());
-            self.entity(
-                &format!("#{id}"),
-                tag_fields(id, meta, schema),
-                root,
-                path,
-                ancestors,
-            );
+            let mut fields = tag_fields(id, meta, schema);
+            if let Some(results) = self.page.document.tag_results.get(id) {
+                for (key, property, _, _) in &mut fields {
+                    if let Some(result) = results.get(key) {
+                        property.value = match result {
+                            Ok(value) => value.clone().unwrap_or_default(),
+                            Err(error) => format!("<error: {error}>"),
+                        };
+                    }
+                }
+            }
+            self.entity(&format!("#{id}"), fields, root, path, ancestors);
             ancestors.pop();
         }
     }
@@ -1345,6 +1438,7 @@ pub(super) fn property_fields(
     });
     let editable =
         owner.starts_with("@self:") || definitions.project_property_source(owner).is_some();
+    let formula = definitions.formula(&definition).map(str::to_owned);
     let description = definition
         .description
         .or_else(|| editable.then(String::new));
@@ -1354,16 +1448,13 @@ pub(super) fn property_fields(
             "system.property.formula",
             match expression {
                 Some(PropertyExpression::Formula(text)) => Some(text.clone()),
-                _ => None,
+                Some(_) => None,
+                None => formula.or_else(|| editable.then(String::new)),
             },
         ),
         (
             "system.property.inline",
             Some(definition.inline.to_string()),
-        ),
-        (
-            "system.property.inherit-value",
-            Some(definition.inherit_value.to_string()),
         ),
         (
             "system.property.default",
@@ -1432,8 +1523,8 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
         Some("system.property.inline") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyInline)
         }
-        Some("system.property.inherit-value") => {
-            Contents::Definition(owner.into(), DeclarationField::PropertyInheritValue)
+        Some("system.property.formula") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyFormula)
         }
         Some("system.property.default") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDefault)

@@ -14,7 +14,7 @@ pub(super) fn structured_kind(
         Contents::Definition(owner, DeclarationField::PropertyDefault) => {
             doc.definition(owner)?.kind()?
         }
-        Contents::TagField(_, kind) => *kind,
+        Contents::TagField(_, kind) | Contents::LocalValue(kind, ..) => *kind,
         Contents::ChildDefault(_, _, field) => field.kind,
         Contents::Scalar => doc.definition(declaration?)?.kind()?,
         _ => return None,
@@ -161,6 +161,33 @@ impl Page {
             ([id], Some(_)) => id.strip_prefix("@item/").and_then(|i| i.parse().ok()),
             _ => None,
         };
+        let index = index.and_then(|i| {
+            let Some(target) = target.as_ref() else {
+                return Some(i);
+            };
+            if matches!(header.contents, Contents::LocalValue(..))
+                || !matches!(
+                    target.kind,
+                    EditKind::TagField { .. } | EditKind::Tag { .. } | EditKind::UnsetTag { .. }
+                )
+            {
+                return Some(i);
+            }
+            let definition = self.document.definition(header.declaration.as_deref()?)?;
+            match self.document.tag_definitions.formula(&definition) {
+                Some("union(this)") => {
+                    let kind = definition.kind()?;
+                    let item = kind.item_type()?;
+                    let shown = kind.list_items(&kind.list_parse(&header.property.value)?)?;
+                    let id = item.choice_key(shown.get(i)?)?;
+                    kind.list_items(&target.kind.local_input()?)?
+                        .iter()
+                        .position(|v| item.choice_key(v).as_ref() == Some(&id))
+                }
+                Some("replace(this)") | None => Some(i),
+                _ => None,
+            }
+        });
         Some(SelectedList {
             path: header.path.clone(),
             target,

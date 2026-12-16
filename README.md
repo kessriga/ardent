@@ -562,13 +562,16 @@ property appears at the bottom of the function's group. Press `p` on the row to 
 `e` to give it a value. Other functions keep their own declarations. To add a property to a tag shared by several nodes,
 first inspect the tag with `t`, then press `o`. The current viewer determines which entity receives the declaration.
 
-A declaration controls whether its value passes through the prototype chain. Project members default to
-`inherit-value: true`. The declarations for `system.tag.final` and `system.root.description` set it to false. A fresh
-`parse` starts with `final: false`, even though `rust.fn` is final. Declared writable properties on a final entity still
-accept edits, including new items in a list. A default supplied explicitly for a particular named child still applies to
-that child.
+Press `p` on a property to see its local `value` and its `formula`. The property row shows the result of the formula.
+The default formula, `replace(this)`, takes the last value supplied by the base and assigned tags unless the receiver
+has its own value or explicit clear. A local list replaces the entire inherited list.
 
-A project tag can supply a value under `fields`, keyed by the qualified property name. Here `urgent` inherits both
+A property with no formula shows only its local value. For example, `system.tag.final` and `system.root.description`
+have no formula. A fresh `parse` starts with `final: false`, even though `rust.fn` is final. Declared writable
+properties on a final entity still accept edits, including new items in a list. A default for a particular named child
+still applies to that child.
+
+A project tag can supply a value under `fields`, keyed by the qualified property name. Here `urgent` inherits the
 declarations from `review` and supplies its own priority:
 
 ```yaml
@@ -577,17 +580,52 @@ tag-definitions:
     color: "#999999"
     properties:
       priority: integer
-      note: {type: string, inherit-value: false}
-    fields: {review.priority: 1, review.note: "Check with the reviewer"}
+      note: {type: string, formula: null}
+      labels: {type: list<string>, formula: "union(this)"}
+    fields: {review.priority: 1, review.note: "Check with the reviewer", review.labels: [a, b]}
   urgent:
     color: "#aa0000"
     tags: [review]
-    fields: {review.priority: 3}
+    fields: {review.priority: 3, review.labels: [b, c]}
 ```
 
 A node tagged `urgent` shows priority 3 and an empty note until it supplies its own values. Inspect `review` itself to
-read its note. In a project tag's viewer, press `e` on a project property to set its value for that tag. Clear the field
-to remove the override.
+read its note. In a project tag's viewer, press `e` on a project property to set its value for that tag. Press `r` to
+remove the override.
+
+On `urgent`, `review.labels` displays `[a, b, c]`. Its local `value` is `[b, c]`. The list formula `union(this)` visits
+each ancestor once and keeps the first occurrence of each item. Removing the local `b` leaves the inherited `b` visible.
+Use `a` to append a local item or `d` to remove a local item. Appending an inherited item saves a local copy, so it
+remains visible if the ancestor drops it. You cannot delete an ancestor's item here.
+
+A Common Expression Language (CEL) formula can read the property's local input with `this.value`. On a tag or a node,
+use `replace(this)` to include a provider when the receiver has no input. For an integer list,
+`union(this).filter(n, n > 0)` keeps only positive items.
+
+Only a node supplies `node`, `children` and `descendants`. If an inline formula reads `node.properties`, inspecting the
+tag itself shows an error. To try the calculation on one node, add these properties and the local priority to that
+node's `@tags.yaml` entry. Keep any existing properties and fields.
+
+```yaml
+properties:
+  priority: {type: integer, formula: "this.value * 2"}
+  next: {type: integer, formula: "node.properties.priority + 1"}
+fields:
+  "@self.priority": 4
+```
+
+The node displays 8 for `priority` and 9 for `next`. The inline formula for `next` reads the displayed priority as an
+integer. Reading `node.properties.priority` inside the formula for `priority` creates a cycle. Ardent reports the error
+and keeps the local 4.
+
+Omit `formula` to inherit the property prototype's expression. Write `formula: null` to clear it. The quoted
+`formula: "null"` evaluates successfully and leaves the property unset even when it has a default. Empty text, an empty
+list, zero and false remain values. Use `x` to clear a formula. The editor rejects a blank expression. Before restoring
+a required property, Ardent checks that its formula still produces a valid value without the local input.
+
+Ardent reads older `inherit-value: false` declarations as `formula: null` and treats true as omission. If the declaring
+tag already supplies a `computed` expression, Ardent keeps that expression. Use only one setting per declaration.
+Opening a project preserves its existing declarations and detached values.
 
 Project tags can grant source actions with
 `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
@@ -630,7 +668,7 @@ including nodes that inherit it through another tag. In a property value or pick
 the row or picker choice to see the full stored address.
 
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
-by the project, including a node's own properties, you can edit `name`, `inherit-value`, `required`, `inline`,
+by the project, including a node's own properties, you can edit `name`, `formula`, `required`, `inline`,
 `show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
 Right to see each choice. Press `a` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
 an item to remove it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to
@@ -732,9 +770,9 @@ definition with `d` opens a confirmation dialog showing how many other places us
 those links and the tag's saved values, including values hidden on nodes that once carried it. A tag whose base referred
 directly to the deleted tag gets base `#system.tag`. Creating a tag with the deleted name starts with fresh values.
 
-A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
-optional property in the viewer or inline to clear its value. A cleared inherited property stays unset when the provider
-changes. Save a value with `e` to take ownership of it, even if the value is `0`, `false`, `""` or `[]`. Clearing
+With `replace(this)` a property follows its provider until you edit it on that entity. Press `x` on a writable optional
+property in the viewer or inline to clear its value. A cleared inherited property stays unset when the provider changes.
+Save a value with `e` to take ownership of it, even if the value is `0`, `false`, `""` or `[]`. Clearing
 `show-when-empty` restores the visibility rule for a missing setting. Source properties support `x` only when their
 format can remove the property.
 
@@ -742,15 +780,14 @@ In the Inspector, open a project or node-local property declaration and edit `de
 to remove the explicit default and use the type's default on the next request. Neither operation changes existing
 values. Readers sharing a project must support the schema 1 `default` key before you save it.
 
-When turning inheritance off, review the number of entities that will detach. Each required property keeps a local copy
-of its current value. Optional properties become empty. Turning inheritance on again lets new entities inherit.
-Previously detached entities keep their local ownership. Ardent stores typed values in `fields` and uses `owned-empty`
-when the entity owns an empty value without a stored field. Ardent writes schema 1 throughout the project. Inside a text
-draft, the editor keeps its usual key bindings.
+Press `x` (`@unset-value`) on the `formula` row to use only local values. Press `r` (`@restore-value`) there to inherit
+the formula again. Either change takes effect immediately and preserves every receiver's contribution. On a writable
+project field, `r` removes the receiver's override, including a previous clear. Ardent stores local values in `fields`
+and records explicit absence in `owned-empty`. During text entry the editor keeps its usual key bindings.
 
 A project tag can omit its color. Press `x` on its color row to use the normal styling for uncolored tags, or `e` to
-choose a new RGB color. The Boolean declaration settings `required`, `inline` and `inherit-value` and the action setting
-`enabled` always have values.
+choose a new RGB color. The Boolean declaration settings `required` and `inline` and the action setting `enabled` always
+have values.
 
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in
@@ -1349,11 +1386,16 @@ its CEL formula. You can also open the property under `utils → #utils.check-co
 leave both counts alone. A nested checklist has its own counts, and a list with no direct checkboxes keeps its ordinary
 label.
 
-To define a calculation for your project, declare a property on a tag and put its formula under that tag's `computed`
-key. Apply the tag to the nodes that need it. In Common Expression Language (CEL), `node` is the receiving node,
-`children` contains its immediate children, and `descendants` includes all levels in source order. The Markdown counter
-includes a child in the total when `'utils.checkbox.is-checked' in c.properties`, and in the checked count when
-`c.properties['utils.checkbox.is-checked'] == 'true'`. A formula can also read source properties such as
+To share a calculation across nodes, declare a property on a tag and apply the tag to those nodes. In a node formula,
+`node` is the receiving node, `children` contains its immediate children, and `descendants` includes all levels in
+source order.
+
+An inline `formula` reads integers and Booleans from `node.properties` with their declared types. The older `computed`
+syntax reads them as text. For example, when a node displays priority 8, use `node.properties.priority + 1` in an inline
+formula or `int(node.properties.priority) + 1` under `computed`. Both yield 9.
+
+The Markdown counter uses `computed`. It counts a child when `'utils.checkbox.is-checked' in c.properties` and counts it
+as checked when `c.properties['utils.checkbox.is-checked'] == 'true'`. A formula can also read source properties such as
 `node.properties.content` and stored fields through the node's `views` map. Use `in_section` to skip descendants of
 nested headings. For example,
 `descendants.filter(n, n.in_section && "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()`
@@ -1411,9 +1453,9 @@ Ardent’s `only()` helper requires exactly one match. If the key is missing, ap
 first item shows `item.1` and the browser reports the failed property. CEL formulas can also use positions. Here
 `children[0]` is the first direct child, `port` in this example.
 
-To calculate a project tag’s own property, declare the property and give its qualified name a formula under `computed`
-on the same tag. For example, a tag named `summary` can declare `first-key` as a string and set
-`summary.first-key: {formula: 'children[0].name'}`. Its `system.node.label` template can then use `${first-key}`.
+To show the first child’s name on each node tagged `summary`, declare `first-key` as a string on the tag. Under the
+tag’s `computed` key, set `summary.first-key: {formula: 'children[0].name'}`. The node’s `system.node.label` template
+can then use `${first-key}`.
 
 YAML mapping keys retain their spaces. For example, `"a b"` and `"a  b"` keep distinct node paths when reordered.
 

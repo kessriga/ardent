@@ -19,6 +19,25 @@ pub(super) struct TagFields {
     pub(super) owned_empty: BTreeSet<String>,
 }
 
+impl TagFields {
+    pub(super) fn migrate_formula(&mut self) -> Result<(), String> {
+        let key = "system.property.formula";
+        if let Some(old) = self.fields.remove("system.property.inherit-value") {
+            if self.fields.contains_key(key) || self.owned_empty.contains(key) {
+                return Err("conflicting formula and inherit-value settings".into());
+            }
+            match old {
+                DeclarationValue::Flag(false) => {
+                    self.owned_empty.insert(key.into());
+                }
+                DeclarationValue::Flag(true) => {}
+                _ => return Err("inherit-value must be a Boolean".into()),
+            }
+        }
+        Ok(())
+    }
+}
+
 impl TagDefinitions {
     /// Configuration section that stores values authored by this tag.
     pub fn tag_field_section(&self, owner: &str) -> Option<&'static str> {
@@ -118,6 +137,31 @@ impl TagDefinitions {
 
     pub fn owned_empty_tag_fields(&self, owner: &str) -> Option<&BTreeSet<String>> {
         Some(&self.tag_fields(owner)?.owned_empty)
+    }
+
+    pub fn restore_tag_field(&mut self, owner: &str, key: &str) -> Result<(), String> {
+        if self.tag_field_kind(owner, key).is_none() {
+            return Err(format!("{owner}: cannot restore {key}"));
+        }
+        let tag = self.tag_fields_mut(owner).ok_or("Missing tag")?;
+        let old = tag.fields.remove(key);
+        if old.is_none() && !tag.owned_empty.remove(key) {
+            return Err(format!("{owner}: no local {key}"));
+        }
+        if self
+            .declared_property_definition(key)
+            .is_some_and(|d| d.required && self.custom_formula(&d).is_none())
+            && self.tag_property_value(owner, key).is_none()
+        {
+            let tag = self.tag_fields_mut(owner).ok_or("Missing tag")?;
+            if let Some(value) = old {
+                tag.fields.insert(key.into(), value);
+            } else {
+                tag.owned_empty.insert(key.into());
+            }
+            return Err(format!("{key} is required"));
+        }
+        Ok(())
     }
 
     pub fn unset_tag_field(&mut self, owner: &str, key: &str) -> Result<(), String> {

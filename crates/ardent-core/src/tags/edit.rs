@@ -53,6 +53,22 @@ impl TagDefinitions {
         Ok(())
     }
 
+    pub fn authored_formula(&self, key: &str) -> Option<&str> {
+        let (owner, _) = key.rsplit_once('.')?;
+        match self.custom.get(owner)?.computed.get(key)? {
+            super::PropertyExpression::Formula(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    fn remove_authored_formula(&mut self, key: &str) {
+        if let Some((owner, _)) = key.rsplit_once('.')
+            && let Some(tag) = self.custom.get_mut(owner)
+        {
+            tag.computed.remove(key);
+        }
+    }
+
     /// Resolve a qualified property key or tag ID to the project section that owns this setting.
     pub fn declaration_edit(&self, key: &str, field: DeclarationField) -> Option<DeclarationEdit> {
         use DeclarationField::*;
@@ -62,7 +78,7 @@ impl TagDefinitions {
             | PropertyInline
             | PropertyDefault
             | PropertyRequired
-            | PropertyInheritValue
+            | PropertyFormula
             | ValueTypeSetting { .. } => {
                 let (section, member) = self.project_property_source(key)?;
                 if let ValueTypeSetting { owner, setting } = field
@@ -71,8 +87,17 @@ impl TagDefinitions {
                 {
                     return None;
                 }
-                if field == PropertyDefault {
+                if matches!(field, PropertyDefault | PropertyFormula) {
                     snapshot = Some(Box::new(member.clone()));
+                }
+                if field == PropertyFormula && self.computed_member(key) {
+                    let text = self.authored_formula(key)?.to_owned();
+                    return Some(DeclarationEdit {
+                        section,
+                        value: text.clone(),
+                        local: Some(text),
+                        member: snapshot,
+                    });
                 }
                 (section, member.local_declaration_value(field))
             }
@@ -125,7 +150,13 @@ impl TagDefinitions {
         Some(DeclarationEdit {
             member: snapshot,
             section,
-            value: local.clone().unwrap_or_default(),
+            value: if field == PropertyFormula {
+                self.project_property_source(key)?
+                    .1
+                    .declaration_editor_value(field, self)
+            } else {
+                local.clone().unwrap_or_default()
+            },
             local,
         })
     }
@@ -145,6 +176,24 @@ impl TagDefinitions {
             return Some(("tag-definitions", tag.show_when_empty));
         }
         Some(("tag-extensions", None))
+    }
+
+    pub fn clear_property_formula(&mut self, key: &str) -> Result<(), String> {
+        self.project_member_mut(key)
+            .ok_or("Unknown property")?
+            .clear_formula();
+        self.remove_authored_formula(key);
+        Ok(())
+    }
+
+    pub fn restore_property_formula(&mut self, key: &str) -> Result<(), String> {
+        if self.authored_formula(key).is_some() {
+            self.remove_authored_formula(key);
+            return Ok(());
+        }
+        self.project_member_mut(key)
+            .ok_or("Unknown property")?
+            .restore_formula()
     }
 
     pub fn clear_property_default(&mut self, key: &str) -> Result<(), DefaultError> {
@@ -216,13 +265,22 @@ impl TagDefinitions {
             | PropertyDescription
             | PropertyDefault
             | PropertyRequired
-            | PropertyInheritValue
+            | PropertyFormula
             | ValueTypeSetting { .. } => {
                 let (_, member) = self
                     .project_property_source(key)
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
                 updated.set_declaration_field(key, field, value)?;
+                if field == PropertyFormula && self.authored_formula(key).is_some() {
+                    let (owner, _) = key.rsplit_once('.').ok_or("missing property owner")?;
+                    self.custom
+                        .get_mut(owner)
+                        .ok_or("missing property owner")?
+                        .computed
+                        .insert(key.into(), super::PropertyExpression::Formula(value.into()));
+                    return Ok(());
+                }
                 if field.affects_default() {
                     self.validate_member_settings(key, &updated)?;
                 }

@@ -6,6 +6,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{self, PropertyDefinition, ValueType};
+use ardent_core::view::FieldValue;
 use ardent_tui::Document;
 use std::sync::Arc;
 
@@ -51,6 +52,7 @@ pub(super) fn hidden_empty_nodes(
 }
 
 pub(super) struct PropertyProjection {
+    pub local_values: BTreeMap<(usize, usize), Option<FieldValue>>,
     pub definitions: BTreeMap<String, PropertyDefinition>,
     pub empty_strings: BTreeSet<(usize, usize)>,
 }
@@ -91,6 +93,7 @@ pub(super) fn finish(
     let schema = defaults.schema;
     let mut definitions = BTreeMap::new();
     let mut empty_strings = BTreeSet::new();
+    let mut local_values = BTreeMap::new();
     let mut type_members = BTreeMap::new();
     for (node, item) in structure.outline.nodes.iter().enumerate() {
         let rows = properties.entry(node).or_default();
@@ -320,6 +323,44 @@ pub(super) fn finish(
                 {
                     slot.insert(definition);
                 }
+                let local = match edit.as_ref().map(|t| t.kind.writer()) {
+                    Some(EditKind::Tag { original, .. }) => Some(Some(original.clone())),
+                    _ if tag_rows
+                        .owned_empty
+                        .get(&node)
+                        .is_some_and(|keys| keys.contains(&declaration)) =>
+                    {
+                        Some(None)
+                    }
+                    _ if supplied && present.contains(&declaration) => definitions
+                        .get(&definition_key)
+                        .and_then(|d| d.kind()?.parse(&row.value))
+                        .map(Some),
+                    _ => None,
+                };
+                if let Some(value) = local {
+                    local_values.insert(position, value);
+                }
+                if let Some(definition) = definitions.get(&definition_key)
+                    && schema.formula(definition) == Some("union(this)")
+                    && let Some(kind) = definition.kind()
+                {
+                    let assigned = tag_rows
+                        .labels
+                        .get(&node)
+                        .map(Vec::as_slice)
+                        .unwrap_or_default();
+                    row.value = schema
+                        .union_value(
+                            type_tag,
+                            assigned,
+                            &declaration,
+                            kind,
+                            local_values.get(&position).and_then(Option::as_ref),
+                        )
+                        .and_then(|v| kind.display(&v))
+                        .unwrap_or_default();
+                }
                 if supplied
                     && row.value.is_empty()
                     && matches!(
@@ -351,6 +392,7 @@ pub(super) fn finish(
         }
     }
     PropertyProjection {
+        local_values,
         definitions,
         empty_strings,
     }
@@ -392,7 +434,9 @@ pub(super) fn attach_unset(doc: &mut Document, file: &str) {
             };
             doc.edits.entry(position).or_insert_with(|| {
                 let raw = &doc.properties[&node][position.1].value;
-                let (original, label_formula) = if key == "system.node.label"
+                let (original, label_formula) = if doc.local_values.get(&position) == Some(&None) {
+                    (String::new(), None)
+                } else if key == "system.node.label"
                     && raw.is_empty()
                     && !doc.empty_strings.contains(&position)
                 {

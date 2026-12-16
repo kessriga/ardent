@@ -149,6 +149,11 @@ mod tests {
             value_plugin: Some("calendar".into()),
             is_node: false,
             show_when_empty: Some(false),
+            fields: [(
+                "system.property.formula".into(),
+                DeclarationValue::Text("this.value".into()),
+            )]
+            .into(),
             ..Default::default()
         };
         let formats = [
@@ -174,8 +179,32 @@ tag-definitions:
                 .ok_or("missing member")?;
             let base = catalog.property_base(member.kind());
             assert_eq!(base, expected);
+            assert_eq!(
+                catalog.formula(&member),
+                Some(if base == PROPERTY {
+                    "replace(this)"
+                } else {
+                    "this.value"
+                })
+            );
             assert_eq!(catalog.show_when_empty(base), base == PROPERTY);
             assert!(member.inline && catalog.matches_tag("issue", &[], "marked"));
+            if name == "calendar.Day" {
+                let mut invalid = formats.clone();
+                invalid[1].1.fields.insert(
+                    "system.property.formula".into(),
+                    DeclarationValue::Text("union(this)".into()),
+                );
+                let error = Config::from_yaml(&yaml)?
+                    .tag_definitions
+                    .resolve_formats(invalid.into(), Default::default())
+                    .expect_err("union inherited by a scalar")
+                    .to_string();
+                assert!(
+                    error.contains("issue.due") && error.contains("union"),
+                    "{error}"
+                );
+            }
         }
         Ok(())
     }

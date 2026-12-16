@@ -1125,7 +1125,7 @@ mod tests {
             schema["rust.vis-item"].properties["visibility"],
             MemberDefinition::Detailed {
                 default: None,
-                inherit_value: true,
+                formula: Default::default(),
                 kind: CoreType::String.into(),
                 inline: true,
                 show_when_empty: None,
