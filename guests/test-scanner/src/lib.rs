@@ -9,6 +9,8 @@ use ardent_format_guest as guest;
 use guest::scanner::{ByteRange, Guest, Metadata, Node, ScanError};
 
 pub struct Scanner;
+#[cfg(feature = "move-provider")]
+mod movement;
 #[cfg(target_arch = "wasm32")]
 guest::export!(Scanner with_types_in guest);
 
@@ -27,6 +29,10 @@ impl Guest for Scanner {
     }
 
     fn scan(source: Vec<u8>) -> Result<Vec<Node>, ScanError> {
+        #[cfg(feature = "move-provider")]
+        if source.is_empty() {
+            return Ok(vec![]);
+        }
         if TRAPPED.get() {
             return Err(ScanError::Failure("reused a trapped instance".into()));
         }

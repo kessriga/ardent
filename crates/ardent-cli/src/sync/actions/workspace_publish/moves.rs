@@ -1,6 +1,6 @@
 //! Publish reviewed, disjoint sibling renames after all text replacements.
 mod capture;
-pub(super) use capture::Capture;
+pub(super) use capture::{Capture, remove_empty_stage, storage};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -372,6 +372,7 @@ impl State {
             self.verify(root, edit, inputs, active).map_err(failed)?;
             let endpoints = Endpoints::open(root, movement).map_err(failed)?;
             let mut progress = Progress {
+                transfer: None,
                 completed: edit.files.len() + index,
                 exchanging: None,
                 move_identities: self.recorded.clone(),

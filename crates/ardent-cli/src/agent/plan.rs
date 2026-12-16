@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ardent_core::actions::{
-    ActionId, PreviewRequest, PropertyAction, PropertyBinding, ReviewedMove, ReviewedReplacement,
-    SiblingPlacement,
+    ActionId, MoveTarget, PreviewRequest, PropertyAction, PropertyBinding, ReviewedMove,
+    ReviewedReplacement,
 };
 use ardent_core::project_tags::TagHost;
 use ardent_core::view;
@@ -95,8 +95,8 @@ impl Step {
         };
         let path = self.target.resolve(results)?;
         if matches!(self.verb, ActionId::MoveNode) {
-            let placement = SiblingPlacement::parse(&self.arguments)?;
-            if changed.includes(0, &placement.sibling) {
+            let placement = MoveTarget::parse(&self.arguments)?;
+            if changed.includes(0, placement.path()) {
                 return Err(io::Error::other(
                     "A prior action changes this move destination. Review the new outline first.",
                 ));
@@ -121,16 +121,16 @@ impl Step {
             })
         };
         // A semantic provider consults the workspace graph. Byte overlays cannot relocate its files.
-        if matches!(self.verb, ActionId::Workspace(_)) {
+        if self.request().workspace_id()?.is_some() {
             return Err(io::Error::other(
                 "Review this workspace action after the preceding file move.",
             ));
         }
         let mut paths = vec![path];
-        let sibling;
+        let destination;
         if self.verb == ActionId::MoveNode {
-            sibling = SiblingPlacement::parse(&self.arguments)?;
-            paths.push(&sibling.sibling);
+            destination = MoveTarget::parse(&self.arguments)?;
+            paths.push(destination.path());
         }
         let values = self
             .arguments
@@ -162,11 +162,20 @@ impl Step {
             Arc::make_mut(staged).remove(&file)
         };
         let (mut selection, disk_revision) =
-            project.select_preview(path, revision, active, preview)?;
+            project.select_preview(path, revision, active, preview, staged)?;
         if self.verb == ActionId::CreateNode && !staged.is_empty() {
             selection.project_reference_choices(staged);
         }
         Ok((selection, disk_revision))
+    }
+
+    fn request(&self) -> PreviewRequest {
+        PreviewRequest {
+            verb: self.verb.clone(),
+            arguments: self.arguments.clone(),
+            initialization: self.initialization.clone(),
+            scope: self.scope.clone(),
+        }
     }
 
     fn prepare(
@@ -175,12 +184,7 @@ impl Step {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(actions::PreparedEdit, String)> {
-        let request = PreviewRequest {
-            verb: self.verb.clone(),
-            arguments: self.arguments.clone(),
-            initialization: self.initialization.clone(),
-            scope: self.scope.clone(),
-        };
+        let request = self.request();
         let edit = selected
             .preview_action(path, &request, active)?
             .require_complete()?;
@@ -236,7 +240,7 @@ impl Plan {
         }
         let mut rewritten = ChangedTargets::default();
         let mut results = Vec::new();
-        let mut staged = Arc::new(BTreeMap::new());
+        let mut staged = actions::StagedWorkspace::default();
         let mut tag_revisions = actions::TagRevisions::new();
         let mut reviewed = Vec::with_capacity(self.steps.len());
         let mut moves = Vec::new();
@@ -246,14 +250,9 @@ impl Plan {
             let file = actions::source_file(&path);
             expected(revisions, &path)?;
             let (mut selected, disk_revision) =
-                action.select_projected(project, &path, None, &mut staged, active)?;
+                action.select_projected(project, &path, None, &mut staged.sources, active)?;
             super::observe(revisions, &file, &disk_revision)?;
-            if let ActionId::Workspace(id) = &action.verb {
-                if !action.initialization.is_empty() || action.scope.is_some() {
-                    return Err(io::Error::other(
-                        "Workspace action does not accept creation properties",
-                    ));
-                }
+            if let Some(id) = action.request().workspace_id()? {
                 let review = selected
                     .prepare_workspace(project, &path, id, &action.arguments, &staged, active)
                     .map_err(|error| {
@@ -264,10 +263,16 @@ impl Plan {
                     })?;
                 let request = &review.request;
                 moves.extend_from_slice(&request.edit.moves);
-                review.stage(&mut selected, Arc::make_mut(&mut staged));
+                let result_file = actions::source_file(&request.edit.result_path);
+                if result_file != file
+                    && let Some(base) = review.base.files.get(&result_file)
+                {
+                    super::observe(revisions, &result_file, base)?;
+                }
+                review.stage(&mut selected, &mut staged)?;
                 selected.finish_review()?;
                 let result = request.edit.result_path.clone();
-                rewritten.record(index, [path.clone()]);
+                rewritten.record(index, request.displaced());
                 results.push(result.clone());
                 reviewed.push(ReviewedStep {
                     replacements: request.edit.replacements.clone(),
@@ -304,7 +309,7 @@ impl Plan {
                     .arguments
                     .get_mut(1)
                     .is_some_and(|value| selected.format_agent_contents(value));
-            let (edit, hash) = action.prepare(&mut selected, &path, active)?;
+            let (mut edit, hash) = action.prepare(&mut selected, &path, active)?;
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));
             }
@@ -318,13 +323,7 @@ impl Plan {
                 }
             }
             let replacements = selected.review_replacements(&edit)?;
-            let stage = selected.stage(
-                edit.bytes,
-                edit.stored,
-                &edit.remapped,
-                edit.deleted.as_deref(),
-            );
-            rewritten.record(index, edit.displaced);
+            rewritten.record(index, std::mem::take(&mut edit.displaced));
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
                 replacements,
@@ -332,12 +331,12 @@ impl Plan {
                 replaces_body,
                 target_path: path,
                 action,
-                path: edit.path,
+                path: edit.path.clone(),
                 hash,
-                deletion_id: edit.deleted.map(|d| d.id),
+                deletion_id: edit.deleted.as_ref().map(|d| d.id.clone()),
             });
+            staged.stage_source(&mut selected, edit);
             selected.finish_review()?;
-            Arc::make_mut(&mut staged).insert(file, stage);
         }
         Ok(ReviewedPlan {
             steps: reviewed,
@@ -376,17 +375,21 @@ impl ReviewedStep {
         project: &Project,
         revisions: &BTreeMap<String, String>,
         tags: &actions::TagRevisions,
-        staged: &mut Arc<BTreeMap<String, actions::StagedSource>>,
+        staged: &mut actions::StagedWorkspace,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let path = &self.target_path;
         let revision = expected(revisions, path)?;
-        let (mut selected, _) =
-            self.action
-                .select_projected(project, path, Some(revision), staged, active)?;
+        let (mut selected, _) = self.action.select_projected(
+            project,
+            path,
+            Some(revision),
+            &mut staged.sources,
+            active,
+        )?;
         if let Some(review) = &self.workspace {
             review.verify_base(project, &selected, staged, active)?;
-            review.stage(&mut selected, Arc::make_mut(staged));
+            review.stage(&mut selected, staged)?;
             selected.finish_review()?;
         } else {
             let (view, revision) = selected.tag_revision();
@@ -396,14 +399,8 @@ impl ReviewedStep {
                 ));
             }
             let edit = self.structural_edit(&mut selected, active)?;
-            let stage = selected.stage(
-                edit.bytes,
-                edit.stored,
-                &edit.remapped,
-                edit.deleted.as_deref(),
-            );
+            staged.stage_source(&mut selected, edit);
             selected.finish_review()?;
-            Arc::make_mut(staged).insert(actions::source_file(path), stage);
         }
         Ok(())
     }
@@ -443,7 +440,7 @@ impl ReviewedPlan {
         if matches!(self.steps.as_slice(), [only] if only.workspace.is_none()) {
             return Ok(());
         }
-        let mut staged = Arc::new(BTreeMap::new());
+        let mut staged = actions::StagedWorkspace::default();
         for (index, reviewed) in self.steps.iter().enumerate() {
             if !active() {
                 return Err(io::Error::other(
@@ -530,8 +527,9 @@ impl ReviewedPlan {
                     "\n{}",
                     actions::workspace_publish::applied_summary(&request.edit)
                 ));
+                review.advance_positions(&mut revisions);
                 for (path, file) in &request.edit.files {
-                    if path != &actions::source_file(&target)
+                    if path != &actions::source_file(&changed.node_path)
                         && let Some(previous) = revisions.get_mut(path)
                     {
                         *previous = if previous.contains(':') {
@@ -556,15 +554,17 @@ impl ReviewedPlan {
                     }
                 }
             }
-            if matches!(action.verb, ActionId::MoveNode) {
+            let moved = matches!(action.verb, ActionId::MoveNode)
+                || reviewed.workspace.is_some() && changed.remapped.contains_key(&target);
+            if moved {
                 message.push_str(&format!(" (revision {new_revision})"));
             }
             report(
                 message,
-                matches!(action.verb, ActionId::DeleteNode | ActionId::MoveNode)
+                (moved || matches!(action.verb, ActionId::DeleteNode))
                     .then_some(changed.node_path.as_str()),
             );
-            revisions.insert(actions::source_file(&target), new_revision);
+            revisions.insert(actions::source_file(&changed.node_path), new_revision);
             rewritten.record(index, displaced);
             results.push(changed.node_path);
         }

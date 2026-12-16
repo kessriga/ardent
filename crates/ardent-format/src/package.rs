@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 mod language_server;
 mod session;
 mod view_tags;
-pub use language_server::{LanguageCommand, LanguageServer, bundled_rust_server};
+pub use language_server::{LanguageCommand, LanguageServer, MoveEngine, bundled_rust_server};
 pub use session::FormatSession;
 use view_tags::ViewTag;
 pub use view_tags::ViewTags;
@@ -692,7 +692,7 @@ impl FormatPlugin {
                 .any(|tag| tag.tags.iter().any(|r| TagDefinitions::is_list_tag(r.id())))
     }
 
-    fn tag_namespace(&self) -> TagNamespace<'_> {
+    pub(crate) fn tag_namespace(&self) -> TagNamespace<'_> {
         TagNamespace {
             package: &self.name,
             name: &self.namespace,
@@ -1473,6 +1473,13 @@ mod tests {
         )?;
         let packages = InstalledPackages::discover(project.path())?;
         let mut previous = packages.load_format("probe")?.expect("format");
+        let legacy = previous.outline("a.probe", b"text")?;
+        assert!(previous.relocation(b"text", &legacy, 1)?.is_none());
+        assert!(
+            previous
+                .receiving_boundary(b"text", &legacy, 0, b"other")?
+                .is_none()
+        );
         assert_eq!(
             previous.outline("a.probe", b"text")?.nodes[1].type_tag,
             "probe.text"
@@ -1519,6 +1526,18 @@ mod tests {
         let mut format =
             FormatPlugin::load(project.path(), "markdown")?.ok_or("missing Markdown plugin")?;
         let definitions = format.tag_definitions()?;
+        let section = b"# Guide\nText\n";
+        let mut outline = format.outline("a.md", section)?;
+        assert!(format.relocation(section, &outline, 1)?.is_some());
+        assert!(format.relocation(section, &outline, 2)?.is_none());
+        outline.nodes[1].range.end -= 1;
+        assert!(format.relocation(section, &outline, 1).is_err());
+        outline.nodes[0].type_tag = "other.file".into();
+        assert!(
+            format
+                .receiving_boundary(section, &outline, 0, section)?
+                .is_none()
+        );
         assert_eq!(
             definitions["notes.heading"]
                 .computed

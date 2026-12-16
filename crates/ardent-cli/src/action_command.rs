@@ -1,8 +1,8 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use ardent_core::actions::ActionId;
-use ardent_core::actions::{PreviewRequest, PropertyBinding};
+use ardent_core::actions::{ActionId, ActionPreview, PreviewRequest, PropertyBinding};
+use ardent_core::view::FieldValue;
 use clap::Subcommand;
 
 use crate::sync::{self, Project};
@@ -59,8 +59,11 @@ pub(crate) enum Action {
     /// Remove the selected node and all its descendants.
     #[command(alias = "delete")]
     DeleteNode,
-    /// Place the selected subtree immediately before or after a sibling node path.
-    MoveNode { direction: String, sibling: String },
+    /// Place the subtree before or after a sibling or into an eligible parent.
+    MoveNode {
+        direction: String,
+        destination: String,
+    },
     /// Set a granted source property on this node.
     SetProperty {
         property: String,
@@ -104,7 +107,10 @@ impl Action {
                 }
                 (ActionId::CreateNode, vec![child_type])
             }
-            Self::MoveNode { direction, sibling } => (ActionId::MoveNode, vec![direction, sibling]),
+            Self::MoveNode {
+                direction,
+                destination,
+            } => (ActionId::MoveNode, vec![direction, destination]),
             Self::DeleteNode => (ActionId::DeleteNode, vec![]),
             Self::SetProperty { property, value } => (ActionId::SetProperty, vec![property, value]),
         };
@@ -162,6 +168,26 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 )
                 .map_err(|e| e.to_string())?;
             }
+            for offer in actions
+                .workspace
+                .iter()
+                .filter(|o| o.enabled && o.id == ActionId::MoveNode)
+            {
+                for parent in offer
+                    .arguments
+                    .last()
+                    .and_then(|a| a.allowed_values.as_ref())
+                    .into_iter()
+                    .flatten()
+                {
+                    if let FieldValue::Text(path) = parent {
+                        writeln!(
+                            output,
+                            "move-node into {path:?} on {node_path} (this node and all its descendants)"
+                        ).map_err(|e| e.to_string())?;
+                    }
+                }
+            }
             for placement in actions.moves {
                 writeln!(
                     output,
@@ -196,9 +222,31 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                     bindings.initialization,
                 )
                 .map_err(|e| e.to_string())?;
-            let preview = selection
-                .public_preview(&node_path, &request, &|| true)
-                .map_err(|e| e.to_string())?;
+            let preview = if let Some(id) = request.workspace_id().map_err(|e| e.to_string())? {
+                let review = selection
+                    .prepare_workspace(
+                        &project,
+                        &node_path,
+                        id,
+                        &request.arguments,
+                        &Default::default(),
+                        &|| true,
+                    )
+                    .map_err(|e| e.to_string())?;
+                let digest = review.request.digest().map_err(|e| e.to_string())?;
+                let edit = review.request.edit;
+                ActionPreview::Complete {
+                    node_path: edit.result_path,
+                    digest,
+                    replacements: edit.replacements,
+                    notes: edit.notes,
+                    moves: edit.moves,
+                }
+            } else {
+                selection
+                    .public_preview(&node_path, &request, &|| true)
+                    .map_err(|e| e.to_string())?
+            };
             serde_json::to_writer_pretty(&mut output, &preview).map_err(|e| e.to_string())?;
             writeln!(output).map_err(|e| e.to_string())?;
         }
@@ -226,8 +274,32 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                 ActionId::CreateNode => "Created",
                 _ => "Updated",
             };
-            let (changed, revision, _) = selection
-                .commit(&project, |selected| {
+            let (changed, revision, _) = if let Some(id) =
+                request.workspace_id().map_err(|e| e.to_string())?
+            {
+                let expected = digest
+                    .ok_or("Preview the move and pass its --digest before changing parents")?;
+                let review = selection
+                    .prepare_workspace(
+                        &project,
+                        &node_path,
+                        id,
+                        &request.arguments,
+                        &Default::default(),
+                        &|| true,
+                    )
+                    .map_err(|e| e.to_string())?;
+                if expected != review.request.digest().map_err(|e| e.to_string())? {
+                    return Err("Move changed. Preview it again.".into());
+                }
+                selection.commit_workspace(
+                    &project,
+                    &review.request,
+                    &mut Default::default(),
+                    &|| true,
+                )
+            } else {
+                selection.commit(&project, |selected| {
                     if let Some(digest) = &digest {
                         return selected.confirmed_action(&node_path, &request, digest, &|| true);
                     }
@@ -235,7 +307,8 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                         .preview_action(&node_path, &request, &|| true)?
                         .require_complete()
                 })
-                .map_err(|e| e.to_string())?;
+            }
+            .map_err(|e| e.to_string())?;
             if let Some(error) = changed.refresh_error {
                 let retry = if request.verb == ActionId::MoveNode {
                     ". Run ardent sync to finish this move."

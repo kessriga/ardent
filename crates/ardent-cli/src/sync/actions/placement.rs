@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use ardent_core::actions::{MoveDirection, SiblingPlacement};
 use ardent_core::outline::{self, Node, Outline};
+use ardent_core::tags::ActionVerb;
 use ardent_format::RuntimeError;
 
 use super::{PreparedEdit, Selection};
@@ -12,7 +13,7 @@ use super::{PreparedEdit, Selection};
 mod gaps;
 
 impl Selection {
-    fn movable_siblings(&self) -> io::Result<Option<(usize, Vec<usize>)>> {
+    pub(super) fn movable_node(&self) -> io::Result<Option<usize>> {
         let Some(index) = self.index.filter(|&index| index != 0) else {
             return Ok(None);
         };
@@ -23,12 +24,22 @@ impl Selection {
                 .get(&node.path)
                 .is_some_and(|keys| keys.contains("move-node"))
             || !self
-                .definitions
-                .grants_move(&node.type_tag)
-                .map_err(io::Error::other)?
+                .tags
+                .lookup(&self.file, self.tag_outline())
+                .action_declarations(node, &self.bytes, &self.definitions)?
+                .iter()
+                .any(|grant| grant.verb == ActionVerb::MoveNode)
         {
             return Ok(None);
         }
+        Ok(Some(index))
+    }
+
+    fn movable_siblings(&self) -> io::Result<Option<(usize, Vec<usize>)>> {
+        let Some(index) = self.movable_node()? else {
+            return Ok(None);
+        };
+        let node = &self.outline.nodes[index];
         let parent = outline::parent_path(&node.path);
         let siblings = self
             .outline
@@ -175,7 +186,7 @@ struct Rotation {
     slots: Vec<(usize, Range<usize>, Range<usize>)>,
 }
 
-fn subtree_end(outline: &Outline, root: usize) -> usize {
+pub(super) fn subtree_end(outline: &Outline, root: usize) -> usize {
     let path = &outline.nodes[root].path;
     root + 1
         + outline.nodes[root + 1..]

@@ -1,5 +1,24 @@
 schema: 1
 commands:
+  lsp.move:
+    title: Move
+    description: Move one declaration and repair its resolved references.
+    base: system.action
+    call: applyWorkspace(arguments)
+    target: declaration
+    properties:
+      target:
+        type: string
+        allowed-values: [declaration]
+        description: The selection needed to run the command.
+      parent-types:
+        type: list<tag>
+        description: The allowed parent types of the selected declaration.
+    arguments:
+      destination:
+        type: nodepath
+        required: true
+        description: The node path of the new parent.
   lsp.rename:
     title: Rename
     description: Rename the selected declaration and its resolved references.

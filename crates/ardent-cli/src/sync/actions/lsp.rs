@@ -3,6 +3,7 @@ mod bindings;
 mod browser;
 mod executable;
 mod inputs;
+pub(super) mod movement;
 mod ranges;
 mod replies;
 mod scope;
@@ -29,6 +30,7 @@ use inputs::{Inputs, Revision};
 use serde_json::{Value, json};
 
 use super::lsp_session::{self, Encoding, Indexing, Session};
+use super::move_worker::Worker;
 use super::workspace::{
     ProviderEdit, SourceReplacement, WorkspaceProvider, WorkspaceRegistration, WorkspaceResolver,
     WorkspaceScope, WorkspaceSnapshot,
@@ -142,6 +144,7 @@ fn user_executable(path: Option<&Path>, package: &str, root: &Path) -> io::Resul
 }
 
 struct Documents {
+    worker: Worker,
     session: Session,
     open: BTreeMap<String, OpenDocument>,
     input_revision: Revision,
@@ -293,6 +296,22 @@ enum Query {
 }
 
 impl Server {
+    fn input_revision(
+        &self,
+        writable: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<String> {
+        let (outside, _) = Inputs::new(&self.root, &self.input_files)?.outside(writable, active)?;
+        let metadata = fs::metadata(&self.executable)?;
+        Ok(format!(
+            "{}:{:?}:{}:{}",
+            self.executable.display(),
+            metadata.modified()?,
+            metadata.len(),
+            inputs::digest(&outside)?
+        ))
+    }
+
     fn configured(project: &Project, plugin: &FormatPlugin) -> io::Result<Self> {
         let declaration = plugin
             .language_server
@@ -322,7 +341,7 @@ impl Server {
         active: &dyn Fn() -> bool,
         call: impl FnOnce(&mut Documents) -> io::Result<T>,
     ) -> io::Result<T> {
-        self.connected_at(Query::Discover, None, active, call)
+        self.connected_at(Query::Discover, None, active, |docs, _| call(docs))
     }
 
     fn connected_at<T>(
@@ -330,11 +349,12 @@ impl Server {
         query: Query,
         revision: Option<&Revision>,
         active: &dyn Fn() -> bool,
-        call: impl FnOnce(&mut Documents) -> io::Result<T>,
+        call: impl FnOnce(&mut Documents, &dyn Fn() -> bool) -> io::Result<T>,
     ) -> io::Result<T> {
         let connection = self.connection()?;
         let active = || active() && !connection.retired.load(Ordering::Acquire);
         let mut documents = connection.lock(&active)?;
+        let mut worker = None;
         if documents.as_mut().is_some_and(|docs| {
             !docs.session.is_running()
                 || revision.is_some_and(|expected| expected != &docs.input_revision)
@@ -344,22 +364,36 @@ impl Server {
                         || docs.input_revision.incomplete
                         || self.has_enclosing_workspace()))
         }) {
-            documents.take();
+            // A fresh LSP index is required even on an unchanged review. The worker
+            // receives complete snapshots and can reuse its own incremental database.
+            worker = documents.take().map(|d| d.worker);
         }
         let docs = match &mut *documents {
             Some(docs) => docs,
             empty => empty.insert(self.start(revision, &active, connection.retired.clone())?),
         };
+        if let Some(worker) = worker {
+            docs.worker = worker;
+        }
         // Each independent preview and the final authority check must see references outside this project too.
         // Keep the process that negotiated capabilities for the first preview on unchanged inputs.
         if matches!(query, Query::References | Query::Verify) {
             docs.used_index = true;
         }
-        let result = call(docs)?;
+        let result = call(docs, &active);
         if !active() {
+            docs.worker = Default::default();
             return Err(lsp_session::interrupted());
         }
-        Ok(result)
+        if result.as_ref().is_err_and(|e| {
+            matches!(
+                e.kind(),
+                io::ErrorKind::Interrupted | io::ErrorKind::TimedOut
+            )
+        }) {
+            docs.worker = Default::default();
+        }
+        result
     }
 
     /// An enclosing workspace can index sibling crates outside the project's revision and watcher.
@@ -434,6 +468,7 @@ impl Server {
             Indexing::OnDemand
         };
         Ok(Documents {
+            worker: Default::default(),
             session: Session::start(&self.executable, &self.root, indexing, active, retired)?,
             open: BTreeMap::new(),
             input_revision,
@@ -441,14 +476,9 @@ impl Server {
         })
     }
 
-    fn capability(&self, active: &dyn Fn() -> bool) -> io::Result<()> {
+    fn capability(&self, prototype: &str, active: &dyn Fn() -> bool) -> io::Result<()> {
         self.connected(active, |d| {
-            for capability in ["renameProvider", "referencesProvider"] {
-                if !advertised(&d.session.capabilities[capability]) {
-                    return Err(error(format!("Language server lacks {capability}")));
-                }
-            }
-            Ok(())
+            check_capabilities(prototype, &d.session.capabilities)
         })
     }
 
@@ -459,6 +489,35 @@ impl Server {
 
 fn advertised(value: &Value) -> bool {
     value == &Value::Bool(true) || value.is_object()
+}
+
+#[cfg(test)]
+#[test]
+fn semantic_move_requires_definition_and_references_even_with_server_commands() {
+    let mut capabilities = serde_json::json!({
+        "renameProvider": true, "referencesProvider":true,
+        "executeCommandProvider":{"commands":["rust.move"]}
+    });
+    assert!(check_capabilities("lsp.move", &capabilities).is_err());
+    capabilities["definitionProvider"] = serde_json::json!({});
+    assert!(check_capabilities("lsp.move", &capabilities).is_ok());
+    capabilities["referencesProvider"] = serde_json::json!(false);
+    assert!(check_capabilities("lsp.move", &capabilities).is_err());
+    assert!(check_capabilities("workspace/executeCommand", &capabilities).is_err());
+}
+
+fn check_capabilities(prototype: &str, capabilities: &Value) -> io::Result<()> {
+    let required = match prototype {
+        "lsp.rename" => ["renameProvider", "referencesProvider"],
+        "lsp.move" => ["definitionProvider", "referencesProvider"],
+        _ => return Err(error("Unsupported semantic action")),
+    };
+    for key in required {
+        if !advertised(&capabilities[key]) {
+            return Err(error(format!("Language server lacks {key}")));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -550,7 +609,7 @@ impl Target {
         if self.renames.is_empty() {
             return Err(error("This node has no granted semantic rename target"));
         }
-        server.capability(active)
+        server.capability("lsp.rename", active)
     }
 
     pub(super) fn rename_offer(
@@ -631,7 +690,11 @@ fn unique_rename(
     }
 }
 
-pub(crate) fn unavailable(project: &Project, plugin: &FormatPlugin) -> Option<String> {
+pub(crate) fn unavailable(
+    project: &Project,
+    plugin: &FormatPlugin,
+    prototype: &str,
+) -> Option<String> {
     Server::configured(project, plugin)
         .and_then(|server| {
             let connection = server
@@ -659,14 +722,7 @@ pub(crate) fn unavailable(project: &Project, plugin: &FormatPlugin) -> Option<St
             if !docs.session.is_running() {
                 return Err(error("Language server is offline"));
             }
-            if ["renameProvider", "referencesProvider"]
-                .iter()
-                .all(|key| advertised(&docs.session.capabilities[*key]))
-            {
-                Ok(())
-            } else {
-                Err(error("Server does not support semantic rename"))
-            }
+            check_capabilities(prototype, &docs.session.capabilities)
         })
         .err()
         .map(|e| e.to_string())
@@ -697,7 +753,7 @@ impl Rename {
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
         self.server
-            .connected_at(query, Some(&revision), active, |docs| {
+            .connected_at(query, Some(&revision), active, |docs, active| {
                 docs.close_other_documents(&uri, active)?;
                 if snapshot.relocated().next().is_some() {
                     let sources = ardent_format::patterns::compile(
@@ -752,16 +808,7 @@ impl WorkspaceResolver for Rename {
         writable: &BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<String> {
-        let (outside, _) =
-            Inputs::new(&self.server.root, &self.server.input_files)?.outside(writable, active)?;
-        let metadata = fs::metadata(&self.server.executable)?;
-        Ok(format!(
-            "{}:{:?}:{}:{}",
-            self.server.executable.display(),
-            metadata.modified()?,
-            metadata.len(),
-            inputs::digest(&outside)?
-        ))
+        self.server.input_revision(writable, active)
     }
     fn fresh_reference_scope(
         &self,
@@ -816,7 +863,7 @@ impl WorkspaceResolver for Rename {
 
 impl WorkspaceProvider for Rename {
     fn supports(&self, _node: &Node, active: &dyn Fn() -> bool) -> bool {
-        self.server.capability(active).is_ok()
+        self.server.capability("lsp.rename", active).is_ok()
     }
     fn parameters(&self) -> Vec<ActionParameter> {
         self.parameters.clone()

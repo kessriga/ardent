@@ -54,12 +54,16 @@ fn packaged_format_tags_list_every_granted_property_and_child_type() -> TestResu
         }
         for id in tags.keys() {
             let tag = definitions.inspect_tag(id).ok_or("missing tag")?;
-            let is_node = !matches!(id.as_str(), "rust.vis-item" | "rust.rename" | "lsp.rename");
+            let is_node = !matches!(
+                id.as_str(),
+                "rust.vis-item" | "rust.rename" | "lsp.rename" | "rust.move" | "lsp.move"
+            );
             assert_eq!(
                 tag.type_tag.as_deref(),
                 Some(match id.as_str() {
                     "rust.rename" => "lsp.rename",
-                    "lsp.rename" => "system.action",
+                    "rust.move" => "lsp.move",
+                    "lsp.rename" | "lsp.move" => "system.action",
                     "rust.vis-item" => "system.tag",
                     _ => "system.node",
                 }),

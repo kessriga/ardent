@@ -149,6 +149,9 @@ impl Dialog {
         let footer = match &self.stage {
             Stage::ConfirmDelete => "Delete? Y/N",
             Stage::WorkspaceInputs(WorkspaceCommand::Rename(_)) => "Enter preview · Esc cancel",
+            Stage::WorkspaceInputs(_) if !self.input.choices.is_empty() => {
+                "Type to filter · ↑↓ choose parent · Enter preview · Esc cancel"
+            }
             Stage::WorkspaceInputs(_) => "Tab next argument · Enter preview · Esc cancel",
             Stage::Prompt | Stage::Answer(_) => "Enter send · PgUp/PgDn history · Esc close",
             Stage::Clarify { .. } => "Enter send answer · Ctrl+G cancel request · Esc hide",
@@ -218,6 +221,22 @@ impl Dialog {
             Stage::WorkspaceInputs(command) => {
                 if let Some(offer) = command.offer() {
                     lines.push(format!("@{} on {}", offer.id, offer.node_path));
+                    if let Some(Some(choices)) = self.input.choices.get(self.input.focus) {
+                        let selected = choices.selected().unwrap_or_default();
+                        lines.push(format!("Destination parent matching {:?}", choices.query()));
+                        if choices.suggestions().next().is_none() {
+                            lines.push(choices.empty_message().into())
+                        }
+                        for (i, path) in choices
+                            .suggestions()
+                            .enumerate()
+                            .skip(selected.saturating_sub(3))
+                            .take(7)
+                        {
+                            let marker = if i == selected { "›" } else { " " };
+                            lines.push(format!("{marker} {path}"));
+                        }
+                    }
                     for (parameter, value) in offer.arguments.iter().zip(&self.input.values) {
                         lines.push(format!(
                             "{} ({}): {:?}",

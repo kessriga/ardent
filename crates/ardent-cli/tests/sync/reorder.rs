@@ -242,9 +242,10 @@ fn rejected_placements_preserve_source_including_intervening_edits() -> TestResu
     let listing = action(&p, &["list", "--with-revision", node])?;
     assert!(listing.status.success());
     let lines = String::from_utf8(listing.stdout)?;
+    assert!(lines.contains(&format!("move-node into {sibling:?} on {node}")));
     let moves: Vec<_> = lines
         .lines()
-        .filter(|line| line.starts_with("move-node "))
+        .filter(|line| line.starts_with("move-node ") && !line.starts_with("move-node into "))
         .collect();
     assert_eq!(
         moves,

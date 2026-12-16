@@ -10,16 +10,95 @@ use ardent_core::structure;
 use ardent_core::tags::ActionVerb;
 #[cfg(test)]
 use ardent_core::tags::FormatTag;
+use ardent_core::view::AnchorIndex;
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{
     self, PreparedWorkspaceEdit, WorkspaceRegistration, WorkspaceRevisions, WorkspaceSnapshot,
 };
 use super::{
-    PreparedEdit, Project, Selection, StagedSource, TagRevisions, action_revision,
+    PreparedEdit, Project, Selection, SourcePreview, StagedSource, TagRevisions, action_revision,
     refresh_after_edit, source_file, workspace_publish, workspace_receipt,
 };
 use crate::sync::views;
+use crate::sync::views::transfer::{Projection, Transfer};
+
+#[derive(Default)]
+pub(crate) struct StagedWorkspace {
+    pub(crate) sources: Arc<BTreeMap<String, StagedSource>>,
+    authored: Projection,
+    unprojected_views: bool,
+}
+
+impl StagedWorkspace {
+    pub(crate) fn stage_source(&mut self, selected: &mut Selection, edit: PreparedEdit) {
+        self.unprojected_views |=
+            edit.stored.is_some() || edit.deleted.is_some() || !edit.remapped.is_empty();
+        let stage = selected.stage(
+            edit.bytes,
+            edit.stored,
+            &edit.remapped,
+            edit.deleted.as_deref(),
+        );
+        Arc::make_mut(&mut self.sources).insert(selected.file.clone(), stage);
+    }
+
+    fn views_before_transfer(
+        &self,
+        project: &Project,
+        selected: &Selection,
+        snapshot: &WorkspaceSnapshot,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Projection> {
+        if self.unprojected_views {
+            return Err(io::Error::other(
+                "Review this move after the preceding change to saved entries or node paths.",
+            ));
+        }
+        let mut views = self.authored.clone();
+        if !snapshot.overlays().is_empty() {
+            let outlines = snapshot
+                .overlays()
+                .iter()
+                .map(|(file, bytes)| {
+                    let (outline, _) = project.agent_outline(file, bytes, active)?;
+                    Ok((file.as_str(), outline))
+                })
+                .collect::<io::Result<Vec<_>>>()?;
+            let index = AnchorIndex::new(outlines.iter().map(|(file, outline)| (*file, outline)));
+            // Ordinary edits refresh the surviving anchors before the next approved step.
+            let refresh = Transfer::prepare(
+                &project.root,
+                BTreeMap::new(),
+                &selected.definitions,
+                &views,
+                &index,
+            )?;
+            views.stage(&refresh);
+        }
+        Ok(views)
+    }
+
+    fn project(&self, snapshot: &mut WorkspaceSnapshot, selection: &Selection) -> io::Result<()> {
+        for (file, stage) in self.sources.iter() {
+            snapshot.project(file, stage.bytes.clone())?;
+            if let Some(tags) = &stage.tags {
+                snapshot.projected_tags.insert(file.clone(), tags.clone());
+            }
+        }
+        // The selected source may already contain an earlier step's edits.
+        snapshot.project(&selection.file, selection.bytes.clone())?;
+        if snapshot.overlays().contains_key(&selection.file)
+            && let Some(view) = selection.tags.local_view()
+        {
+            snapshot.projected_tags.insert(
+                selection.file.clone(),
+                (selection.tags.disk_revision.clone(), view.clone()),
+            );
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceActions {
@@ -32,6 +111,8 @@ pub(crate) struct WorkspaceActions {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct WorkspaceRequest {
+    #[serde(skip)]
+    pub(super) transfer: Option<Transfer>,
     pub(crate) edit: PreparedWorkspaceEdit,
     target: String,
     id: String,
@@ -44,8 +125,16 @@ pub(crate) struct WorkspaceRequest {
 #[derive(Debug)]
 pub(crate) struct WorkspaceReview {
     pub(crate) request: WorkspaceRequest,
-    base: WorkspaceRevisions,
+    pub(crate) base: WorkspaceRevisions,
     tag_revision: Option<String>,
+}
+
+fn workspace_verb(id: &str) -> ActionVerb {
+    if id == "move-node" {
+        ActionVerb::MoveNode
+    } else {
+        ActionVerb::Workspace
+    }
 }
 
 impl Selection {
@@ -66,6 +155,17 @@ impl Selection {
         &self,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Vec<WorkspaceActionOffer>> {
+        let mut offers = self.workspace_grants(active)?;
+        for provider in &self.relocation {
+            provider.discover(self, &mut offers, active)?;
+        }
+        Ok(offers)
+    }
+
+    pub(super) fn workspace_grants(
+        &self,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Vec<WorkspaceActionOffer>> {
         let Some(node) = self.index.map(|index| &self.outline.nodes[index]) else {
             return Ok(Vec::new());
         };
@@ -78,10 +178,10 @@ impl Selection {
             .action_declarations(node, &self.bytes, &self.definitions)?;
         let mut offers = Vec::new();
         for action in &self.workspace.registrations {
-            let Some(grant) = declarations
-                .iter()
-                .find(|grant| grant.verb == ActionVerb::Workspace && grant.target == action.id)
-            else {
+            let verb = workspace_verb(&action.id);
+            let Some(grant) = declarations.iter().find(|grant| {
+                grant.verb == verb && (verb == ActionVerb::MoveNode || grant.target == action.id)
+            }) else {
                 continue;
             };
             let enabled = self
@@ -95,7 +195,7 @@ impl Selection {
                     .is_none_or(|keys| !keys.contains(&action.id));
             workspace::check_active(active)?;
             let id = ActionId::try_from(action.id.clone()).map_err(io::Error::other)?;
-            if !matches!(id, ActionId::Workspace(_)) {
+            if !matches!(id, ActionId::Workspace(_) | ActionId::MoveNode) {
                 return Err(io::Error::other(format!("Reserved plugin action ID {id}")));
             }
             offers.push(WorkspaceActionOffer {
@@ -128,10 +228,10 @@ impl Selection {
         path: &str,
         id: &str,
         arguments: &[String],
-        staged: &BTreeMap<String, StagedSource>,
+        staged: &StagedWorkspace,
         active: &dyn Fn() -> bool,
     ) -> io::Result<WorkspaceReview> {
-        let offers = self.workspace_offers(active)?;
+        let offers = self.workspace_grants(active)?;
         let values = WorkspaceActionOffer::authorize(&offers, id, path, arguments)?;
         let offer = offers
             .into_iter()
@@ -141,11 +241,7 @@ impl Selection {
         let mut snapshot =
             WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         let base = snapshot.revisions();
-        // Selection may already contain an earlier step's projected target.
-        for (file, stage) in staged {
-            snapshot.project(file, stage.bytes.clone())?;
-        }
-        snapshot.project(&self.file, self.bytes.clone())?;
+        staged.project(&mut snapshot, self)?;
         if snapshot.files() != &base.files
             && (!action.resolver.supports_projection() || !action.provider.supports_projection())
         {
@@ -162,26 +258,57 @@ impl Selection {
             .files
             .get(&self.file)
             .ok_or_else(|| io::Error::other("The action did not edit its declaration"))?;
-        let expected_range = projected_declaration(&node.range, &self.file, &edit.replacements)?;
-        if source_file(&edit.result_path) != self.file
-            || !project
-                .agent_outline(&self.file, &changed.after, active)?
-                .0
-                .nodes
+        let transfer = if let Some(relocation) = self.relocation.iter().find(|r| r.handles(id)) {
+            let paths = relocation.verify(&edit, node, arguments)?;
+            let mut plugin = self.plugin.clone();
+            let outlines = edit
+                .files
                 .iter()
-                .any(|n| {
-                    n.path == edit.result_path
-                        && n.type_tag == node.type_tag
-                        && n.range == expected_range
+                .map(|(file, change)| {
+                    let outline = plugin
+                        .outline(file, &change.after)
+                        .map_err(io::Error::other)?;
+                    Ok((file.as_str(), outline))
                 })
-        {
-            return Err(io::Error::other(
-                "The action did not produce its declared node result",
-            ));
-        }
+                .collect::<io::Result<Vec<_>>>()?;
+            let index = AnchorIndex::new(outlines.iter().map(|(file, outline)| (*file, outline)));
+            let views = staged.views_before_transfer(project, self, &snapshot, active)?;
+            if let Some(revision) = views.settings_revision() {
+                edit.revisions.project_settings = revision;
+            }
+            let mut transfer =
+                Transfer::prepare(&project.root, paths, &self.definitions, &views, &index)?;
+            transfer.notes.clone_from(&edit.notes);
+            transfer.semantic_digest = edit.semantic_digest.take();
+            Some(transfer)
+        } else {
+            if let Some(revision) = staged.authored.settings_revision() {
+                edit.revisions.project_settings = revision;
+            }
+            let expected_range =
+                projected_declaration(&node.range, &self.file, &edit.replacements)?;
+            if source_file(&edit.result_path) != self.file
+                || !project
+                    .agent_outline(&self.file, &changed.after, active)?
+                    .0
+                    .nodes
+                    .iter()
+                    .any(|n| {
+                        n.path == edit.result_path
+                            && n.type_tag == node.type_tag
+                            && n.range == expected_range
+                    })
+            {
+                return Err(io::Error::other(
+                    "The action did not produce its declared node result",
+                ));
+            }
+            None
+        };
         edit.locate(project, active)?;
         Ok(WorkspaceReview {
             request: WorkspaceRequest {
+                transfer,
                 edit,
                 target: path.into(),
                 id: id.into(),
@@ -201,16 +328,17 @@ impl Selection {
         tag_revisions: &mut TagRevisions,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(Created, String, BTreeSet<String>)> {
-        let offers = self.workspace_offers(active)?;
+        let offers = self.workspace_grants(active)?;
         WorkspaceActionOffer::authorize(&offers, &request.id, &request.target, &request.arguments)?;
         if !offers.contains(&request.offer) {
             return Err(stale());
         }
+        let verb = workspace_verb(&request.id);
         let call = self
             .definitions
-            .action_call(ActionVerb::Workspace, &request.id)
+            .action_call(verb, &request.id)
             .ok_or_else(|| io::Error::other("Missing workspace action call"))?;
-        call.execute(ActionVerb::Workspace, || {
+        call.execute(verb, || {
             self.publish_workspace(project, request, tag_revisions, active)
         })
     }
@@ -225,7 +353,12 @@ impl Selection {
         let action = self.registration(&request.id)?;
         let current = WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         workspace_publish::verify_revisions(&request.edit.revisions, &current.revisions())?;
-        let changed = request.edit.files.get(&self.file).ok_or_else(stale)?;
+        let result_file = source_file(&request.edit.result_path);
+        let changed = request.edit.files.get(&result_file).ok_or_else(stale)?;
+        if let Some(transfer) = &request.transfer {
+            request.verify_transfer(&self, transfer)?;
+            transfer.preflight(&project.root)?
+        }
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
         let approval = workspace_receipt::store(&project.root, request)?;
         if let Err(error) = workspace_publish::publish(
@@ -244,8 +377,9 @@ impl Selection {
             }
             return Err(error);
         }
-        let refreshed = workspace_receipt::clear(&project.root)
-            .and_then(|()| refresh_after_edit(project, &self.file, self.lock, tag_revisions));
+        let refreshed = request
+            .finish_authored(project, tag_revisions, &approval, active)
+            .and_then(|()| refresh_after_edit(project, &result_file, self.lock, tag_revisions));
         let (revision, refresh_error) = match refreshed {
             Ok(suffix) => (views::identity::with_suffix(base, suffix), None),
             Err(error) => (
@@ -256,10 +390,19 @@ impl Selection {
                 )),
             ),
         };
-        let displaced = BTreeSet::from([request.target.clone()]);
+        let remapped = request
+            .transfer
+            .as_ref()
+            .map(|t| t.paths.clone())
+            .unwrap_or_default();
+        let displaced = remapped
+            .keys()
+            .cloned()
+            .chain([request.target.clone()])
+            .collect();
         Ok((
             Created {
-                remapped: BTreeMap::new(),
+                remapped,
                 node_path: request.edit.result_path.clone(),
                 refresh_error,
             },
@@ -312,6 +455,52 @@ fn projected_declaration(
 }
 
 impl WorkspaceRequest {
+    fn verify_transfer(&self, current: &Selection, transfer: &Transfer) -> io::Result<()> {
+        let provider = current
+            .relocation
+            .iter()
+            .find(|r| r.handles(&self.id))
+            .ok_or_else(stale)?;
+        let node = current
+            .index
+            .and_then(|index| current.outline.nodes.get(index))
+            .ok_or_else(stale)?;
+        if provider.verify(&self.edit, node, &self.arguments)? != transfer.paths {
+            return Err(stale());
+        }
+        Ok(())
+    }
+    pub(crate) fn digest(&self) -> io::Result<String> {
+        Ok(structure::content_hash(&serde_json::to_vec(&(
+            self,
+            &self.transfer,
+        ))?))
+    }
+
+    pub(crate) fn displaced(&self) -> impl Iterator<Item = String> + '_ {
+        self.transfer
+            .iter()
+            .flat_map(|transfer| transfer.paths.keys().cloned())
+            .chain([self.target.clone()])
+    }
+    fn finish_authored(
+        &self,
+        project: &Project,
+        revisions: &mut TagRevisions,
+        approval: &workspace_receipt::Approval,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        if let Some(transfer) = &self.transfer {
+            transfer.publish(
+                &project.root,
+                revisions,
+                |path| approval.checkpoint_view(path),
+                active,
+            )?;
+        }
+        workspace_receipt::clear(&project.root)
+    }
+
     fn verify_publication(
         &self,
         project: &Project,
@@ -328,25 +517,31 @@ impl WorkspaceRequest {
             &self.edit.move_directories,
             active,
         )?;
-        if !inputs.recheck_scope {
-            return Ok(());
-        }
-        // Recovery resolves the original symbol, even when some reviewed files have reached disk.
-        snapshot.restore_move_paths(&self.edit.moves[..inputs.moved])?;
-        for (file, change) in &self.edit.files {
-            if snapshot.files().get(file) != self.edit.revisions.files.get(file) {
-                snapshot.project(file, change.before.clone())?;
+        if inputs.recheck_scope {
+            // Recovery resolves the original symbol, even when some reviewed files have reached disk.
+            snapshot.restore_move_paths(&self.edit.moves[..inputs.moved])?;
+            for (file, change) in &self.edit.files {
+                if snapshot.files().get(file) != self.edit.revisions.files.get(file) {
+                    snapshot.project(file, change.before.clone())?;
+                }
+            }
+            if self.transfer.is_some() {
+                snapshot.include_grant_sources(&self.edit);
+            }
+            if self.verify_fresh_scope(&current, &snapshot, active)? {
+                // Resolution may have taken time. Recheck revisions and grants at exchange.
+                let current = self.authorized_selection(project, lock, active)?;
+                let resolver = &current.registration(&self.id)?.resolver;
+                inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
+                    project,
+                    resolver.as_ref(),
+                    active,
+                )?)?;
             }
         }
-        if self.verify_fresh_scope(&current, &snapshot, active)? {
-            // Resolution may have taken time. Recheck revisions and grants at exchange.
-            let current = self.authorized_selection(project, lock, active)?;
-            let resolver = &current.registration(&self.id)?.resolver;
-            inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
-                project,
-                resolver.as_ref(),
-                active,
-            )?)?;
+        // Destination and dependency grants live in views outside the source snapshot.
+        if let Some(transfer) = &self.transfer {
+            transfer.verify(&project.root, &Projection::default())?;
         }
         Ok(())
     }
@@ -374,6 +569,17 @@ impl WorkspaceRequest {
         };
         workspace::verify_scope(&self.edit.replacements, &scope.replacements, active)?;
         workspace::verify_moves(&self.edit.moves, &scope.moves)?;
+        if let Some(transfer) = &self.transfer {
+            self.verify_transfer(current, transfer)?;
+            if transfer.semantic_digest != scope.semantic_digest {
+                return Err(io::Error::other(
+                    "Move callers or dependencies changed. Preview the action again.",
+                ));
+            }
+            if transfer.notes != scope.notes {
+                return Err(stale());
+            }
+        }
         Ok(true)
     }
 
@@ -385,25 +591,16 @@ impl WorkspaceRequest {
     ) -> io::Result<Selection> {
         // A previous write may already have renamed this declaration. Resolve its old identity
         // against the approved source and today's authored grants before writing another file.
-        let before = &self
-            .edit
-            .files
-            .get(&source_file(&self.target))
-            .ok_or_else(stale)?
-            .before;
         let (current, _) = project.select_bytes(
             &self.target,
             None,
             Some(active),
             lock.try_clone()?,
-            Some(StagedSource {
-                bytes: before.clone(),
-                tags: None,
-            }),
+            Some(SourcePreview::Approved(&self.edit)),
             None,
         )?;
         if action_revision(&current.plugin, "") != self.format_revision
-            || !current.workspace_offers(active)?.contains(&self.offer)
+            || !current.workspace_grants(active)?.contains(&self.offer)
         {
             return Err(io::Error::other(format!(
                 "The reviewed {} grant on {} changed.",
@@ -415,11 +612,21 @@ impl WorkspaceRequest {
 }
 
 impl WorkspaceReview {
+    pub(crate) fn advance_positions(&self, revisions: &mut BTreeMap<String, String>) {
+        if let Some(transfer) = &self.request.transfer {
+            transfer.advance_positions(revisions);
+        }
+    }
+
     pub(crate) fn stage(
         &self,
         selected: &mut Selection,
-        staged: &mut BTreeMap<String, StagedSource>,
-    ) {
+        workspace: &mut StagedWorkspace,
+    ) -> io::Result<()> {
+        if let Some(transfer) = &self.request.transfer {
+            workspace.authored.stage(transfer);
+        }
+        let staged = Arc::make_mut(&mut workspace.sources);
         for (file, change) in &self.request.edit.files {
             if file == &selected.file {
                 staged.insert(
@@ -429,14 +636,22 @@ impl WorkspaceReview {
             } else {
                 StagedSource::project(staged, file, change.after.clone());
             }
+            if let Some(transfer) = &self.request.transfer
+                && let Some((base, view)) = transfer.staged_tags(file)?
+                && let Some(stage) = staged.get_mut(file)
+            {
+                let original = stage.tags.take().map_or(base, |(revision, _)| revision);
+                stage.tags = Some((original, view));
+            }
         }
+        Ok(())
     }
 
     pub(crate) fn verify_base(
         &self,
         project: &Project,
         selection: &Selection,
-        staged: &BTreeMap<String, StagedSource>,
+        staged: &StagedWorkspace,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let request = &self.request;
@@ -446,7 +661,7 @@ impl WorkspaceReview {
             return Err(stale());
         }
         let action = selection.registration(&request.id)?;
-        if !selection.workspace_offers(active)?.contains(&request.offer) {
+        if !selection.workspace_grants(active)?.contains(&request.offer) {
             return Err(io::Error::other(format!(
                 "The reviewed {} grant on {} changed. Preview the action again.",
                 request.id, request.target
@@ -455,10 +670,13 @@ impl WorkspaceReview {
         let mut current =
             WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
         workspace_publish::verify_revisions(&self.base, &current.revisions())?;
-        for (file, stage) in staged {
-            current.project(file, stage.bytes.clone())?;
+        staged.project(&mut current, selection)?;
+        if let Some(transfer) = &request.transfer {
+            transfer.verify(
+                &project.root,
+                &staged.views_before_transfer(project, selection, &current, active)?,
+            )?;
         }
-        current.project(&selection.file, selection.bytes.clone())?;
         request.verify_fresh_scope(selection, &current, active)?;
         Ok(())
     }
@@ -496,7 +714,9 @@ pub(crate) fn recover_workspace(
             |inputs| request.verify_publication(project, lock, inputs, active),
         )
         .map_err(guidance)?;
-    workspace_receipt::clear(&project.root)
+    request
+        .finish_authored(project, &mut TagRevisions::new(), &approval, active)
+        .map_err(guidance)
 }
 
 impl Project {
@@ -510,16 +730,21 @@ impl Project {
     ) -> io::Result<ActionPreview> {
         let selected = self.select(path, Some(revision), Some(active))?;
         let request = selected
-            .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
+            .prepare_workspace(
+                self,
+                path,
+                id,
+                arguments,
+                &StagedWorkspace::default(),
+                active,
+            )?
             .request;
-        let digest = structure::content_hash(&serde_json::to_vec(&(
-            &request.edit.replacements,
-            &request.edit.moves,
-        ))?);
+        let digest = request.digest()?;
         Ok(ActionPreview::Complete {
             node_path: request.edit.result_path,
             digest,
             replacements: request.edit.replacements,
+            notes: request.edit.notes,
             moves: request.edit.moves,
         })
     }
@@ -534,7 +759,14 @@ impl Project {
     ) -> io::Result<ActionPreview> {
         let selected = self.select(path, Some(revision), Some(active))?;
         let request = selected
-            .prepare_workspace(self, path, id, arguments, &BTreeMap::new(), active)?
+            .prepare_workspace(
+                self,
+                path,
+                id,
+                arguments,
+                &StagedWorkspace::default(),
+                active,
+            )?
             .request;
         // An approval belongs to exactly one review, even for identical repeated previews.
         workspace::check_active(active)?;
@@ -545,6 +777,7 @@ impl Project {
             node_path: request.edit.result_path.clone(),
             digest: digest.clone(),
             replacements: request.edit.replacements.clone(),
+            notes: request.edit.notes.clone(),
             moves: request.edit.moves.clone(),
         };
         *self

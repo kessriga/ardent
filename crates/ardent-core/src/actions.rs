@@ -20,7 +20,7 @@ mod preview;
 mod workspace;
 pub use choices::ActionChoice;
 pub use id::ActionId;
-pub use placement::{MoveDirection, SiblingPlacement};
+pub use placement::{MoveDirection, MoveTarget, SiblingPlacement};
 pub use preview::{
     ActionPreview, CreateSignature, DraftNode, DraftProperty, Initialization, PreviewRequest,
     PropertyBinding,

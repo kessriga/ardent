@@ -33,6 +33,9 @@ impl ReviewedPlan {
                     using.reverse();
                     details.push(format!("using: {}", using.join(", ")));
                 }
+                if let Some(review) = &reviewed.workspace {
+                    details.extend_from_slice(&review.request.edit.notes);
+                }
                 let (initialized_type, arguments) =
                     match (&action.verb, action.arguments.as_slice()) {
                         (ActionId::CreateNode, [kind]) if !action.initialization.is_empty() => {

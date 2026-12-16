@@ -50,6 +50,70 @@ in its ordered argument list as a required string. Ardent uses that argument for
 [`shared/lsp-commands.yaml`](shared/lsp-commands.yaml) for the shared declarations. Ardent resolves the server
 executable from User Settings or the bundled Rust default. A project copy of the package cannot select a process.
 
+### Move permissions
+
+Declare the types an eligible parent accepts in `⁘system.node.receives`, a `List<Tag>` on the parent prototype. For
+example, a project tag with `base: system.node` and `fields: {system.node.receives: [demo.item]}` permits receipt of an
+existing `demo.item`. The file root uses the selected scanner's declarations. A grant to create an empty child does not
+authorize receipt. Sibling placement needs only the source move permission.
+
+For a semantic move, declare the command on the provider prototype and grant the underlying workspace action separately.
+A reference such as `>rust.move` makes the command discoverable. Execution also needs `@rust.move`, the enabled source
+`@move-node` action and the destination's receipt permission. Changing a dependency's or field's visibility requires its
+own property edit grant.
+
+Export `source-relocation` to support a change of parent. Return local parent and child types from `receipts`. The host
+qualifies them in the format namespace. Return the complete scanned range from `select` and specify whether the
+selection supports structural placement, a local semantic command, or both. Return no selection for unsupported nodes.
+The parent in `insert` is a zero-based scanner index. An absent parent denotes the file root. The offset addresses the
+original bytes. Only whitespace may surround the transferred text. The host checks both outlines after applying all
+replacements to the same snapshot. Older components can omit the export.
+
+Semantic providers also export `semantic-relocation`. In `eligible`, check the candidate destinations against a single
+project snapshot. Return one Boolean per request in the same order. The host checks both endpoints again when preparing
+the move and calls `eligible` for the requested destination even when the caller skips the picker.
+
+Expose the declaration’s name range through the source property edit for `⁘system.root.name`. Include a reference query
+for that exact range. This lets the host check that the server looked up callers of the selected declaration. Request
+declarations, definitions and references within the selected declaration through `queries`. Each location names a
+project file and a half-open UTF-8 byte range. The host negotiates the server encoding, binds replies to the current
+documents and rejects duplicate or out-of-scope locations. In `prepare`, cite the binding that requires each repair and
+explain visibility changes. Return a conflict when the language or project forbids access. The host verifies property
+grants and checks the bindings again on the projected documents. Neither export can run a server command or write a
+file.
+
+Use a definition query to keep a call bound to its implementation. Use a declaration query as well when the language
+requires a separate declaration in scope. For example, Rust can need a trait import after a move. If the server lacks
+declaration support, the host requests the definition and the projected call must still resolve. Set the plan’s `syntax`
+to the language’s path separator, identifier escape, import keyword and anonymous alias clause. Use an empty string for
+an absent escape or alias. A repaired path must end with the resolved identifier.
+
+If the provider adds or removes imports, declare `import-keyword` on its Move command in the package manifest. The host
+checks this value against the plan before accepting an import edit.
+
+The Rust package declares `move-engine: rust` on its `lsp.move` command. The host requires this check even for older
+Rust packages that omit the key. It rejects the key on other commands and packages. Only Ardent can start the bundled
+worker. The guest cannot supply a worker path, arguments or input files. Keep the relocation plan and its grants
+independent of the worker, which can reject a proposed move but cannot add edits. Propose repairs for the paths and
+visibility of named dependencies. Leave the types exposed by those dependencies to the worker. A signature can name a
+private alias for a type that callers may use.
+
+Insert each dependency import as a single directive on its own line inside the selected declaration, before the use that
+needs it. Return an empty insertion range in the original file. In `dependency-import`, give the imported identifier's
+half-open UTF-8 byte range from the start of the replacement text. The host checks that the identifier names the owner
+of the resolved member and that the import still resolves to that owner after the move.
+
+To remove a private import, request both `definition` and `dependency-references` at the use in the selected code. Use
+`remove-import` with the range of the whole directive, an empty replacement and the identifier range relative to the
+start of the directive. Cite the use as evidence. The server must identify the declaration, the imported name and the
+uses in the selection. The host rejects removal if any other uses remain and checks the surviving references after
+projection.
+
+In `visibility`, supply the qualified key of the provider property that controls access. The host translates the key to
+the scanner namespace and checks the owning node's grant, edit range and replacement bytes.
+
+### Rust rename
+
 The Rust component also exports `source-rename-shorthands`. It identifies the source ranges that expand or contract a
 record field when the new field name and the local binding would otherwise change meaning. The host checks these edits
 against independently resolved symbol references before review. The Rust component also exports `source-rename-bindings`
@@ -99,6 +163,14 @@ scanner changes, copy its rebuilt component to the fixture directory.
 
 ```sh
 cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-cli/tests/components/test-scanner.wasm
+```
+
+Build the separate Move fixture with its optional exports. Keep the scanner-only fixture for compatibility tests.
+
+```sh
+cargo build --locked --release --manifest-path guests/Cargo.toml --target-dir target/guests \
+  --target wasm32-wasip2 -p test-scanner --features move-provider
+cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-cli/tests/components/test-move.wasm
 ```
 
 The `test-view` fixture calls the stored view host's `outline-of` and `backlinks` imports. After changing it, copy its

@@ -40,6 +40,15 @@ impl Explorer {
         self.rows.get(self.selected)
     }
 
+    pub(super) fn reveal(&mut self, file: &str) {
+        self.expanded
+            .extend(file.match_indices('/').map(|(i, _)| file[..i].to_owned()));
+        self.rows = self.visible_children("");
+        if let Some(row) = self.rows.iter().position(|entry| entry.path == file) {
+            self.selected = row;
+        }
+    }
+
     pub(super) fn is_expanded(&self, directory: &str) -> bool {
         self.expanded.contains(directory)
     }

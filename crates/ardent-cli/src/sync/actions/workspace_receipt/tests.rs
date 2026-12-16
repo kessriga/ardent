@@ -56,6 +56,25 @@ fn round_trips_authenticates_and_consumes_one_approval() -> io::Result<()> {
 }
 
 #[test]
+fn semantic_evidence_is_bound_to_the_private_approval() -> io::Result<()> {
+    let (dir, mut request) = fixture()?;
+    request.transfer = Some(serde_json::from_value(json!({
+        "paths": {}, "notes": [], "original": {}, "writes": {}, "semantic_digest": "reviewed-sites"
+    }))?);
+    let digest = request.digest()?;
+    store(dir.path(), &request)?;
+    let public = fs::read_to_string(record(dir.path()))?;
+    assert!(!public.contains("reviewed-sites"));
+    let (mut saved, _) = load(dir.path())?.expect("private approval");
+    assert_eq!(saved.digest()?, digest);
+    let transfer = saved.transfer.as_mut().expect("transfer");
+    assert_eq!(transfer.semantic_digest.as_deref(), Some("reviewed-sites"));
+    transfer.semantic_digest = Some("additional-caller".into());
+    assert_ne!(saved.digest()?, digest);
+    clear(dir.path())
+}
+
+#[test]
 fn yaml_like_text_round_trips_in_old_and_new_replacement_spans() -> io::Result<()> {
     use ardent_core::actions::ReviewedReplacement;
     let (dir, mut request) = fixture()?;

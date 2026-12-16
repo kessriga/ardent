@@ -351,6 +351,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn move_guidance_distinguishes_the_advertised_argument_lists() {
+        for term in [
+            "before or after",
+            "into",
+            "allowed-values",
+            "rust.move",
+            "notes",
+        ] {
+            assert!(contract::INSTRUCTIONS.contains(term), "{term}");
+        }
+    }
+
+    #[test]
     fn checks_effective_tool_settings_before_planning() {
         let mut config =
             json!({"features": {"skip_host_skill_discovery": true}, "web_search": "disabled"});

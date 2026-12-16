@@ -17,7 +17,6 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
         let Some(server) = &plugin.language_server else {
             continue;
         };
-        let unavailable = lsp::unavailable(project, plugin);
         for command in &server.commands {
             let mut tag = command.tag_declaration();
             tag.format_plugin = Some(plugin.name.clone());
@@ -25,7 +24,7 @@ pub(super) fn open(project: &Project, plugins: &DocumentPlugins) -> io::Result<D
             commands.push(CommandEntry {
                 plugin: plugin.name.clone(),
                 id: command.id.clone(),
-                unavailable: unavailable.clone(),
+                unavailable: lsp::unavailable(project, plugin, &command.prototype),
             });
         }
     }
@@ -226,6 +225,20 @@ mod tests {
                 .any(|node| node.path == "Commands#rust/rust.rename")
         );
         let definitions = document.tag_definitions;
+        let movement = definitions
+            .inspect_tag("rust.move")
+            .ok_or("missing move command")?;
+        assert_eq!(movement.type_tag.as_deref(), Some("lsp.move"));
+        assert_eq!(
+            definitions
+                .tag_property_value("rust.move", "system.command.arguments")
+                .as_deref(),
+            Some(r#"["destination"]"#)
+        );
+        assert_eq!(
+            definitions.tag_property_value("rust.move", "system.action.call"),
+            None
+        );
         let command = definitions
             .inspect_tag("rust.rename")
             .ok_or("missing command")?;

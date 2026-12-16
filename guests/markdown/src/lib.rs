@@ -15,6 +15,7 @@ mod placement;
 mod placement_discovery;
 mod properties;
 mod property_actions;
+mod relocation;
 mod tags;
 
 struct Component;

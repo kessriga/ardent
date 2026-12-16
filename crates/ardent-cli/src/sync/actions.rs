@@ -26,9 +26,11 @@ pub(in crate::sync) mod discovery;
 mod edit_structure;
 pub(crate) mod lsp;
 mod lsp_session;
+pub(crate) mod move_worker;
 mod placement;
 mod preview;
 mod properties;
+mod relocation;
 mod source_edit;
 pub(crate) mod workspace;
 mod workspace_host;
@@ -36,6 +38,7 @@ pub(crate) mod workspace_publish;
 mod workspace_receipt;
 pub(crate) use properties::{owner_grants, unambiguous};
 pub(crate) use source_edit::{inspect_single, prepare_single_edit};
+pub(crate) use workspace_host::StagedWorkspace;
 pub(crate) use workspace_host::WorkspaceActions;
 pub(crate) use workspace_host::WorkspaceRequest;
 pub(crate) use workspace_host::WorkspaceReview;
@@ -50,6 +53,7 @@ use discovery::ReferenceSources;
 pub(crate) struct Selection {
     root: PathBuf,
     language_target: Option<lsp::Target>,
+    relocation: Vec<Arc<relocation::Relocation>>,
     workspace: WorkspaceActions,
     action_revision: String,
     positions: Option<String>,
@@ -65,6 +69,65 @@ pub(crate) struct Selection {
     reference_sources: ReferenceSources,
     disabled_actions: BTreeMap<String, BTreeSet<String>>,
     definitions: TagDefinitions,
+}
+
+enum SourcePreview<'a> {
+    Hosted(Option<StagedSource>, &'a BTreeMap<String, StagedSource>),
+    Workspace(&'a workspace::WorkspaceSnapshot),
+    Approved(&'a workspace::PreparedWorkspaceEdit),
+}
+
+impl SourcePreview<'_> {
+    fn resolve(
+        self,
+        project: &Project,
+        file: &str,
+        disk: Vec<u8>,
+        tags: &mut views::ActionTags,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<StagedSource> {
+        let mut bind =
+            |other: &str, original: &[u8], projected: Option<&(Option<String>, ViewFile)>| {
+                tags.bind_other(other, projected, || {
+                    project
+                        .agent_outline(other, original, active)
+                        .map(|(outline, _)| outline)
+                })
+            };
+        Ok(match self {
+            Self::Hosted(local, staged) => {
+                for (other, stage) in staged {
+                    bind(other, &stage.bytes, stage.tags.as_ref())?;
+                }
+                local.unwrap_or(StagedSource {
+                    bytes: disk,
+                    tags: None,
+                })
+            }
+            Self::Workspace(snapshot) => {
+                for (other, original) in snapshot.overlays() {
+                    bind(other, original, snapshot.projected_tags.get(other))?;
+                }
+                StagedSource {
+                    bytes: snapshot.source(file)?.into_owned(),
+                    tags: snapshot.projected_tags.get(file).cloned(),
+                }
+            }
+            Self::Approved(edit) => {
+                for (other, change) in &edit.files {
+                    bind(other, &change.before, None)?;
+                }
+                let change = edit
+                    .files
+                    .get(file)
+                    .ok_or_else(|| io::Error::other("Missing approved source"))?;
+                StagedSource {
+                    bytes: change.before.clone(),
+                    tags: None,
+                }
+            }
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -239,18 +302,7 @@ pub(super) fn action_revision(plugin: &FormatPlugin, hash: &str) -> String {
     )
 }
 
-pub(crate) fn source_file(node_path: &str) -> String {
-    let mut file = String::new();
-    let mut chars = node_path.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '#' => break,
-            '\\' => file.extend(chars.next()),
-            other => file.push(other),
-        }
-    }
-    file
-}
+pub(crate) use ardent_core::outline::source_file;
 
 fn refresh(
     project: &Project,
@@ -503,6 +555,7 @@ impl Project {
         revision: Option<&str>,
         active: &dyn Fn() -> bool,
         preview: Option<StagedSource>,
+        staged: &BTreeMap<String, StagedSource>,
     ) -> io::Result<(Selection, String)> {
         let dir = self.root.join(ARDENT_DIR);
         let lock = if revision.is_some() {
@@ -511,7 +564,14 @@ impl Project {
             try_project_lock(&dir)?
         };
         let positions = views::identity::suffix(&self.root.join(ARDENT_DIR), &source_file(path))?;
-        self.select_bytes(path, revision, Some(active), lock, preview, positions)
+        self.select_bytes(
+            path,
+            revision,
+            Some(active),
+            lock,
+            Some(SourcePreview::Hosted(preview, staged)),
+            positions,
+        )
     }
 
     fn select_bytes(
@@ -520,7 +580,7 @@ impl Project {
         revision: Option<&str>,
         hosted: Option<&dyn Fn() -> bool>,
         lock: File,
-        preview: Option<StagedSource>,
+        preview: Option<SourcePreview<'_>>,
         positions: Option<String>,
     ) -> io::Result<(Selection, String)> {
         super::creation_store::require_settled(&self.root)?;
@@ -542,7 +602,21 @@ impl Project {
                 "Source changed. Review the action again on the current revision.",
             ));
         }
-        let (bytes, staged_tags) = preview.map_or((bytes, None), |stage| (stage.bytes, stage.tags));
+        let conflicts = self
+            .browse_conflicts
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        let mut tags = views::ActionTags::load(&dir, &file, conflicts)?;
+        let StagedSource {
+            bytes,
+            tags: staged_tags,
+        } = match preview {
+            Some(preview) => {
+                preview.resolve(self, &file, bytes, &mut tags, hosted.unwrap_or(&|| true))?
+            }
+            None => StagedSource { bytes, tags: None },
+        };
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
         let formats = plugin.tag_definitions().map_err(io::Error::other)?;
@@ -550,12 +624,6 @@ impl Project {
             .map_err(io::Error::other)?;
         #[cfg(test)]
         definitions.extend_format_metadata(self.workspace.declarations.clone());
-        let conflicts = self
-            .browse_conflicts
-            .read()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone();
-        let mut tags = views::ActionTags::load(&dir, &file, conflicts)?;
         if let Some((base, view)) = staged_tags {
             if base != tags.disk_revision {
                 return Err(io::Error::other("The tag view changed during review."));
@@ -568,6 +636,7 @@ impl Project {
         let mut selection = Selection {
             root: self.root.clone(),
             language_target: None,
+            relocation: Vec::new(),
             workspace: self.workspace.clone(),
             action_revision: disk_revision.clone(),
             positions,
@@ -591,6 +660,7 @@ impl Project {
                 .extend(target.registrations());
             selection.language_target = Some(target);
         }
+        selection.register_relocation(self)?;
         Ok((selection, disk_revision))
     }
 
@@ -773,7 +843,7 @@ impl SourceActions for Project {
         self.inspect_browser(node, revision, active, |selection| {
             let target = selection.lsp_target()?;
             target.check_rename(active)?;
-            target.rename_offer(selection.workspace_offers(active)?)
+            target.rename_offer(selection.workspace_grants(active)?)
         })
     }
 

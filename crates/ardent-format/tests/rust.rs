@@ -36,9 +36,19 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
         assert!(inputs.matched(file, false).is_ignore(), "{file}");
     }
     assert!(inputs.matched("README.md", false).is_none());
-    let [rename] = server.commands.as_slice() else {
-        return Err("expected one Rust command".into());
+    let [movement, rename] = server.commands.as_slice() else {
+        return Err("expected Rust Move and Rename".into());
     };
+    assert_eq!(movement.id, "rust.move");
+    assert_eq!(movement.prototype, "lsp.move");
+    assert_eq!(movement.target, "declaration");
+    assert_eq!(movement.parent_types, ["rust.file", "rust.mod"]);
+    let [destination] = movement.parameters.as_slice() else {
+        return Err("Move requires one destination".into());
+    };
+    assert_eq!(destination.name, "destination");
+    assert_eq!(destination.value_type, ValueType::NodePath);
+    assert!(destination.required);
     assert_eq!(rename.id, "rust.rename");
     assert_eq!(rename.prototype, "lsp.rename");
     assert_eq!(rename.target, "identifier");
@@ -89,6 +99,7 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
         .iter()
         .position(|node| node.path == "a.rs#impl A/fn reset")
         .ok_or("missing method")?;
+    assert!(rust.relocation(source, &outline, index)?.is_none());
     let edit = rust
         .property_edits(source, index)?
         .into_iter()

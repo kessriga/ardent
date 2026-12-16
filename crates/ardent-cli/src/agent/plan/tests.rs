@@ -1,4 +1,5 @@
 mod initialization;
+mod relocation;
 mod workspace;
 
 use std::collections::BTreeMap;

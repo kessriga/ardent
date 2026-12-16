@@ -26,6 +26,7 @@ pub(in crate::sync) struct ActionTags {
 
 pub(super) struct TagFile {
     pub(super) view: ViewFile,
+    revision: Option<String>,
     source: OnceCell<Option<Outline>>,
 }
 
@@ -82,12 +83,45 @@ impl ActionTags {
                         path,
                         TagFile {
                             view: stored.view,
+                            revision: stored.digest,
                             source: OnceCell::new(),
                         },
                     )
                 })
                 .collect(),
         })
+    }
+
+    /// A partially published file no longer matches its cache. Resolve its grants
+    /// against the reviewed outline before matching fingerprints in another file.
+    pub(in crate::sync) fn bind_other(
+        &mut self,
+        file: &str,
+        projected: Option<&(Option<String>, ViewFile)>,
+        scan: impl FnOnce() -> io::Result<Outline>,
+    ) -> io::Result<()> {
+        let path = view_path(file, TAG_VIEW);
+        if path == self.local {
+            return Ok(());
+        }
+        // A projected outline must be paired with the same step's tag assignments.
+        if let Some((base, view)) = projected {
+            if self.files.get(&path).and_then(|f| f.revision.as_ref()) != base.as_ref() {
+                return Err(io::Error::other("The tag view changed during review."));
+            }
+            self.files.insert(
+                path.clone(),
+                TagFile {
+                    view: view.clone(),
+                    revision: base.clone(),
+                    source: OnceCell::new(),
+                },
+            );
+        }
+        if let Some(remote) = self.files.get_mut(&path) {
+            remote.source = OnceCell::from(Some(scan()?));
+        }
+        Ok(())
     }
 
     /// Follow surviving and moved local anchors as sync would after the preceding approved step.
@@ -121,6 +155,7 @@ impl ActionTags {
             self.local.clone(),
             TagFile {
                 view,
+                revision: self.disk_revision.clone(),
                 source: OnceCell::new(),
             },
         );

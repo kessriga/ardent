@@ -2,7 +2,8 @@
 
 use crate::keymap::Action;
 use ardent_core::actions::{
-    ActionChoice, ActionParameter, AvailableActions, SiblingPlacement, WorkspaceActionOffer,
+    ActionChoice, ActionId, ActionParameter, AvailableActions, SiblingPlacement,
+    WorkspaceActionOffer,
 };
 use ardent_core::tags::ActionVerb;
 use ratatui::Frame;
@@ -171,6 +172,9 @@ impl ActionList {
         for offer in actions.workspace {
             let enabled = offer.enabled && !offer.granted_by.is_empty();
             let mut label = format!("@{}", offer.id);
+            if offer.id == ActionId::MoveNode {
+                label.push_str(" into a new parent")
+            }
             if offer.node_path != target {
                 label.push_str(&format!(" on {}", offer.node_path));
             }

@@ -72,7 +72,21 @@ fn rust_lsp_inspect_offline_commands() -> io::Result<()> {
     session.keys(b"C")?;
     session.wait_focused_pane("Commands")?;
     session.keys(b"jl")?;
-    session.wait_screen(&[">rust.rename", "disabled in User Settings"], &[])?;
+    session.wait_screen(
+        &[">rust.move", ">rust.rename", "disabled in User Settings"],
+        &[],
+    )?;
+    session.keys(b"jp")?;
+    session.wait_screen(
+        &[
+            ">rust.move properties",
+            ">lsp.move",
+            "arguments: [destination]",
+        ],
+        &[],
+    )?;
+    session.keys(b"\x1b")?;
+    session.wait_screen(&["Commands"], &["rust.move properties"])?;
     session.keys(b"jp")?;
     session.wait_screen(&[">rust.rename properties", ">lsp.rename"], &[])?;
     session.keys(b"\x1b")?;

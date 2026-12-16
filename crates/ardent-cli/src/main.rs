@@ -58,6 +58,9 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    if env::args_os().nth(1).as_deref() == Some(sync::actions::move_worker::ARG.as_ref()) {
+        return sync::actions::move_worker::serve().map_or_else(fail, |()| ExitCode::SUCCESS);
+    }
     let command = Cli::parse()
         .command
         .unwrap_or(Command::Browse { file: None });

@@ -1,0 +1,26 @@
+package ardent:format@0.1.0;
+
+interface relocation {
+    record receipt {
+        parent: string,
+        children: list<string>,
+    }
+    record selection {
+        start: u32,
+        end: u32,
+        structural: bool,
+        semantic: option<string>,
+    }
+    record boundary {
+        offset: u32,
+        prefix: string,
+        suffix: string,
+    }
+    receipts: func() -> list<receipt>;
+    select: func(source: list<u8>, node: u32) -> result<option<selection>, string>;
+    insert: func(source: list<u8>, parent: option<u32>, payload: list<u8>) -> result<option<boundary>, string>;
+}
+
+world source-relocation {
+    export relocation;
+}

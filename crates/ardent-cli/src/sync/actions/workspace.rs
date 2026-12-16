@@ -9,7 +9,7 @@ use ardent_core::actions::{ActionParameter, ReviewedMove, ReviewedReplacement};
 use ardent_core::config;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::structure;
-use ardent_core::view::FieldValue;
+use ardent_core::view::{FieldValue, ViewFile};
 use ardent_format::{MAX_SOURCE_BYTES, patterns};
 use serde::{Deserialize, Serialize};
 
@@ -76,10 +76,13 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceScope {
+    pub semantic_digest: Option<String>,
+    pub notes: Vec<String>,
     pub replacements: Vec<SourceReplacement>,
     pub moves: Vec<ReviewedMove>,
 }
 
+#[derive(Clone)]
 pub(crate) struct ProviderEdit {
     pub moves: Vec<ReviewedMove>,
     pub result_path: String,
@@ -103,9 +106,11 @@ pub(crate) struct WorkspaceRevisions {
     pub user_settings: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) struct WorkspaceSnapshot {
     root: PathBuf,
     projected: BTreeMap<String, Vec<u8>>,
+    pub(super) projected_tags: BTreeMap<String, (Option<String>, ViewFile)>,
     relocated: BTreeMap<String, String>,
     revisions: WorkspaceRevisions,
 }
@@ -152,6 +157,7 @@ impl WorkspaceSnapshot {
         Ok(Self {
             root: project.root.clone(),
             projected: BTreeMap::new(),
+            projected_tags: BTreeMap::new(),
             relocated: BTreeMap::new(),
             revisions: WorkspaceRevisions {
                 files: revisions,
@@ -258,6 +264,15 @@ impl WorkspaceSnapshot {
         &self.projected
     }
 
+    pub(super) fn include_grant_sources(&mut self, edit: &PreparedWorkspaceEdit) {
+        // Even a pending file can have lost its cached outline during recovery.
+        for (file, change) in &edit.files {
+            self.projected
+                .entry(file.clone())
+                .or_insert_with(|| change.before.clone());
+        }
+    }
+
     pub(crate) fn project(&mut self, file: &str, bytes: Vec<u8>) -> io::Result<()> {
         let revision = self
             .revisions
@@ -295,7 +310,7 @@ impl WorkspaceSnapshot {
         self.validate(answer, &scope, active)
     }
 
-    fn validate(
+    pub(super) fn validate(
         &self,
         edit: ProviderEdit,
         scope: &WorkspaceScope,
@@ -310,6 +325,7 @@ impl WorkspaceSnapshot {
         }
         let mut grouped = BTreeMap::<String, Vec<SourceReplacement>>::new();
         for replacement in edit.replacements {
+            check_active(active)?;
             grouped
                 .entry(replacement.file.clone())
                 .or_default()
@@ -318,6 +334,7 @@ impl WorkspaceSnapshot {
         let mut files = BTreeMap::new();
         let mut replacements = Vec::new();
         for (file, mut edits) in grouped {
+            check_active(active)?;
             let before = self.source(&file)?;
             edits.sort_by_key(|edit| (edit.range.start, edit.range.end));
             let mut end = 0;
@@ -364,6 +381,8 @@ impl WorkspaceSnapshot {
             super::workspace_publish::review_moves(&self.root, &edit.moves, self.files(), active)?;
         self.verify_move_policy(&edit.moves, &move_directories, active)?;
         Ok(PreparedWorkspaceEdit {
+            semantic_digest: scope.semantic_digest.clone(),
+            notes: scope.notes.clone(),
             result_path: edit.result_path,
             moves: edit.moves,
             move_directories,
@@ -419,6 +438,7 @@ pub(super) fn verify_scope(
 ) -> io::Result<()> {
     let mut permitted = BTreeMap::new();
     for r in scope {
+        check_active(active)?;
         let location = (r.file.as_str(), r.range.start, r.range.end);
         let replacement = (r.old.as_bytes(), r.new.as_bytes());
         if permitted
@@ -503,6 +523,10 @@ mod file_bytes {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparedWorkspaceEdit {
+    #[serde(skip)]
+    pub semantic_digest: Option<String>,
+    #[serde(skip)]
+    pub notes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<ReviewedMove>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

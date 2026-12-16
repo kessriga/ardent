@@ -7,6 +7,39 @@ const CONFIG: &str = include_str!("../../../../examples/.ardent/config.yaml");
 const ENTRY: &str = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
 
 #[test]
+fn receipt_follows_prototypes_and_is_independent_of_creation() -> Result<(), Box<dyn Error>> {
+    let mut defs = Config::from_yaml(
+        "schema: 1\nformats: {demo: {}}\ntag-definitions:\n  inbox: {base: system.node, fields: {system.node.receives: [demo.item]}}\n  nested: {tags: [inbox]}",
+    )?.tag_definitions;
+    let file = FormatTag {
+        actions: vec![CreateGrant::new("demo.item".into())],
+        ..Default::default()
+    };
+    defs.resolve_formats(
+        [
+            ("demo.file".into(), file.clone()),
+            ("demo.item".into(), FormatTag::default()),
+        ]
+        .into(),
+        BTreeSet::new(),
+    )?;
+    defs.bind_document_root("demo", "demo.file", &file);
+    assert!(!defs.accepts_subtree("demo.file", &[], "demo.item"));
+    let tags = ["nested".into()];
+    assert!(defs.accepts_subtree("demo.file", &tags, "demo.item"));
+    assert!(!defs.accepts_subtree("demo.file", &tags, "demo.file"));
+    assert_eq!(
+        defs.tag_property_value("inbox", "system.node.receives")
+            .as_deref(),
+        Some(r#"["demo.item"]"#)
+    );
+    defs.unset_tag_field("inbox", "system.node.receives")?;
+    assert!(!defs.accepts_subtree("demo.file", &tags, "demo.item"));
+    assert!(defs.grants_move("demo.item")?);
+    Ok(())
+}
+
+#[test]
 fn action_properties_round_trip_qualified_and_targeted_grants() {
     for (kind, draft) in [
         (ValueType::Action, "@rust.rename"),

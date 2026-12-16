@@ -1,0 +1,31 @@
+package ardent:format@0.1.0;
+
+/// File names are relative to one immutable workspace. Offsets are UTF-8 bytes.
+interface semantic-move {
+    record document { file: string, text: string }
+    record span { file: string, start: u32, end: u32 }
+    record request { selected: span, destination: span, insertion: u32 }
+    enum query-kind { definition, references, declaration, dependency-references }
+    record query { kind: query-kind, site: span }
+    record fact { question: query, locations: list<span> }
+    /// The imported identifier's UTF-8 byte range within the inserted or removed directive.
+    record import-target { start: u32, end: u32 }
+    /// Visibility carries the qualified property key whose grant authorizes the edit.
+    variant repair-kind { path, visibility(string), dependency-import(import-target), remove-import(import-target) }
+    record repair { kind: repair-kind, site: span, text: string, reason: string, evidence: span }
+    /// Use empty strings for an absent escape or anonymous alias.
+    record path-syntax {
+        separator: string,
+        escape: string,
+        import-keyword: string,
+        anonymous-alias: string,
+    }
+    record plan { syntax: path-syntax, changes: list<repair>, warnings: list<string> }
+    /// One answer per candidate, in request order, over a single project snapshot.
+    eligible: func(files: list<document>, movements: list<request>) -> result<list<bool>, string>;
+    queries: func(files: list<document>, movement: request) -> result<list<query>, string>;
+    prepare: func(files: list<document>, movement: request, answers: list<fact>) -> result<plan, string>;
+}
+world semantic-relocation {
+    export semantic-move;
+}
