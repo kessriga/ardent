@@ -6,7 +6,7 @@ use ide_db::{FileId, defs::Definition};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, mem};
 use syntax::{
-    AstNode, SyntaxNode, TextRange, TextSize,
+    AstNode, SyntaxNode, TextRange, TextSize, algo,
     ast::{self, HasGenericParams, HasName, HasTypeBounds},
 };
 
@@ -468,6 +468,12 @@ impl Model<'_> {
             .filter(|t| !t.kind().is_trivia())
         {
             let parent = token.parent().ok_or("Missing Rust header token")?;
+            if token.text() == ","
+                && ast::GenericArgList::can_cast(parent.kind())
+                && algo::next_non_trivia_token(token.clone()).is_some_and(|next| next.text() == ">")
+            {
+                continue;
+            }
             let part = if let Some(param) = self.parameter(&parent) {
                 let index = order.iter().position(|p| *p == param).unwrap_or_else(|| {
                     order.push(param);

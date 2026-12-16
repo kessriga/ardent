@@ -208,6 +208,17 @@ fn accepts_only_repeated_prelude_predicates_on_the_same_parameter() {
 }
 
 #[test]
+fn ignores_trailing_commas_only_in_generic_arguments() {
+    let source = "struct E<T>(T); impl<T> E<T> {fn moved(){}}";
+    assert!(candidate(&format!("{source} impl<U> E<U,> {{}}")).is_some());
+    assert!(candidate(&format!("{source} impl<U> E<(U,)> {{}}")).is_none());
+    assert!(
+        candidate("struct E<T>(T); impl<T> E<E<T>> {fn moved(){}} impl<U> E<E<U, /* keep */>,> {}")
+            .is_some()
+    );
+}
+
+#[test]
 fn rejects_const_parameter_capture_in_binding_patterns() {
     for method in [
         "fn moved() {let M=1;}",
