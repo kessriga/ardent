@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:05'
-updated_date: '2026-12-16 11:40'
+updated_date: '2026-12-16 12:01'
 labels: []
 dependencies: []
 references:
@@ -13,6 +13,7 @@ references:
   - openspec/specs/plugin-value-types/spec.md
   - openspec/specs/node-tags/spec.md
   - openspec/specs/outline-browser/spec.md
+  - openspec/changes/task-62-intrinsic-defaults
 type: feature
 ordinal: 62000
 ---
