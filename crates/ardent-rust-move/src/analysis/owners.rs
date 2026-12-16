@@ -137,7 +137,7 @@ impl FunctionNames {
             } else if let Some(name) = ast::IdentPat::cast(node).and_then(|pat| pat.name()) {
                 names
                     .patterns
-                    .insert(identifiers::normalized(name.text().as_ref()).collect());
+                    .insert(identifiers::normalized(name.text()).collect());
             }
         }
         Ok(names)
@@ -334,7 +334,7 @@ impl Model<'_> {
             let params = ast::AnyHasGenericParams::cast(scope)?.generic_param_list()?;
             params.lifetime_params().find(|p| {
                 p.lifetime()
-                    .is_some_and(|lt| identifiers::same(&lt.text(), &name))
+                    .is_some_and(|lt| identifiers::same(lt.text(), name))
             })
         })?;
         self.sema.to_def(&declaration).map(Into::into)
