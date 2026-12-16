@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
 use std::ops::Range;
+use std::str;
 use std::sync::Arc;
 
 pub(super) struct Relocation {
@@ -218,7 +219,7 @@ impl Relocation {
         if file == dest.file && (node.range.start..=node.range.end).contains(&at) {
             return Err(invalid());
         }
-        let old = std::str::from_utf8(payload)
+        let old = str::from_utf8(payload)
             .map_err(io::Error::other)?
             .to_owned();
         let new = format!("{}{old}{}", boundary.prefix, boundary.suffix);
@@ -450,8 +451,7 @@ impl<'a> MovedSubtree<'a> {
         let Some(after) = edit.files[path].after.get(new.range.clone()) else {
             return false;
         };
-        let (Ok(before), Ok(after)) = (std::str::from_utf8(before), std::str::from_utf8(after))
-        else {
+        let (Ok(before), Ok(after)) = (str::from_utf8(before), str::from_utf8(after)) else {
             return false;
         };
         before.split_ascii_whitespace().eq(old.name().split(' '))
@@ -498,8 +498,8 @@ fn repaired_label(edit: &PreparedWorkspaceEdit, file: &str, old: &Node, new: &No
         r.file == file && old.range.start <= r.start && r.start < r.end && r.end <= old.range.end
     }) {
         let (Ok(before), Ok(after)) = (
-            std::str::from_utf8(change.old.as_bytes()),
-            std::str::from_utf8(change.new.as_bytes()),
+            str::from_utf8(change.old.as_bytes()),
+            str::from_utf8(change.new.as_bytes()),
         ) else {
             return false;
         };

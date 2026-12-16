@@ -1,5 +1,6 @@
 use super::*;
 use ardent_core::view::FieldValue;
+use std::{mem, str};
 
 fn only_destination<'a>(
     offers: &'a [WorkspaceActionOffer],
@@ -226,7 +227,7 @@ fn make<T:Clone + Bound>(v:T)->Engine<T>{ Engine::new(v) }
         &Default::default(),
         &|| true,
     )?;
-    let substitutions = std::mem::take(&mut review.request.edit.substitutions);
+    let substitutions = mem::take(&mut review.request.edit.substitutions);
     let rejected =
         selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true);
     assert!(rejected.is_err_and(|e| e.to_string().contains("without changing the outline")));
@@ -260,9 +261,43 @@ fn move_private_generic() -> io::Result<()> {
 mod outer { mod hidden { impl<T> crate::E<T> { pub fn moved(x:r#T)->T {x} } } }
 impl<Item> E<Item> {}
 "#;
+    let text = move_generic_method(
+        source,
+        "a.rs#mod outer/mod hidden/impl crate::E<T>/fn moved",
+        "a.rs#impl E<Item>",
+    )?;
+    assert!(text.contains("pub fn moved(x:Item)->Item {x}"), "{text}");
+    assert!(text.contains("mod outer { mod hidden {"));
+    Ok(())
+}
+
+#[test]
+fn live_rust_move_verifies_combined_predicate_repairs() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_combined_repairs")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_combined_repairs() -> io::Result<()> {
+    let source = br#"pub trait Bound {}
+pub struct E<T>(T);
+impl<T> E<T> { pub fn moved(_: T) where T: Bound {} }
+mod child { impl<Item> crate::E<Item> {} }
+"#;
+    let text = move_generic_method(
+        source,
+        "a.rs#impl E<T>/fn moved",
+        "a.rs#mod child/impl crate::E<Item>",
+    )?;
+    assert!(
+        text.contains("pub fn moved(_: Item) where Item: crate::Bound {}"),
+        "{text}"
+    );
+    Ok(())
+}
+
+fn move_generic_method(source: &[u8], target: &str, parent: &str) -> io::Result<String> {
     let (dir, mut project) = crate_project(source)?;
-    let target = "a.rs#mod outer/mod hidden/impl crate::E<T>/fn moved";
-    let parent = "a.rs#impl E<Item>";
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
     let (actions, _) = project.action_choices(target, &revision, &|| true)?;
     only_destination(&actions.workspace, parent);
@@ -276,10 +311,8 @@ impl<Item> E<Item> {}
         &|| true,
     )?;
     selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;
-    let text = fs::read_to_string(dir.path().join("a.rs"))?;
-    assert!(text.contains("pub fn moved(x:Item)->Item {x}"), "{text}");
-    assert!(text.contains("mod outer { mod hidden {"));
-    check_crate(dir.path(), "a.rs")
+    check_crate(dir.path(), "a.rs")?;
+    fs::read_to_string(dir.path().join("a.rs"))
 }
 
 #[test]
@@ -685,7 +718,7 @@ fn move_trait_user() -> io::Result<()> {
         .iter()
         .find(|r| r.file == "control.rs")
         .expect("receiving module");
-    let text = std::str::from_utf8(inserted.new.as_bytes()).map_err(io::Error::other)?;
+    let text = str::from_utf8(inserted.new.as_bytes()).map_err(io::Error::other)?;
     for expected in [
         "use crate::engine::Draw as _;",
         "x: crate::engine::Model",

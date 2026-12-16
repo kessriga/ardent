@@ -8,7 +8,10 @@ use super::{
 };
 use crate::sync::actions::workspace::ProviderEdit;
 use ardent_format::semantic_move::{Plan, QueryKind, Repair, RepairKind};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem,
+};
 
 pub(super) fn contains(outer: &Span, inner: &Span) -> bool {
     outer.file == inner.file && outer.start <= inner.start && inner.end <= outer.end
@@ -81,10 +84,8 @@ pub(super) fn apply(
     select: impl Fn(&str) -> io::Result<Selection>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Translation> {
-    parameters.edits.sort_by_key(|e| e.range.start);
-    scope.substitutions = std::mem::take(&mut parameters.edits);
     let mut approved = Approved {
-        edits: scope.substitutions.clone(),
+        edits: mem::take(&mut parameters.edits),
         ..Default::default()
     };
     scope.notes = plan.warnings;
@@ -245,9 +246,12 @@ impl Approved {
         let at = request.insertion as usize;
         let mut result = at + prefix;
         let mut outside = vec![removal.clone(), insertion.clone()];
-        for edit in &edits {
-            if !contains(&selected, &span(&edit.file, edit.range.clone())) {
-                outside.push(edit.clone())
+        scope.substitutions.clear();
+        for edit in edits {
+            if contains(&selected, &span(&edit.file, edit.range.clone())) {
+                scope.substitutions.push(edit);
+            } else {
+                outside.push(edit);
             }
         }
         for edit in &outside {
@@ -258,9 +262,7 @@ impl Approved {
                     + edit.new.len();
             }
         }
-        let inside = Offsets::new(edits.iter().filter(|edit| {
-            edit.file == selected.file && edit.range.start >= selected.start as usize
-        }))?;
+        let inside = Offsets::new(&scope.substitutions)?;
         let external = Offsets::new(&outside)?;
         scope.replacements = outside;
         let mut map = Translation {
