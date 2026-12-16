@@ -51,6 +51,22 @@ pub(super) fn commit(
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
+    if target.kind.restoring()
+        && let EditKind::TagField { owner, .. } = target.kind.writer()
+        && let Some(definition) = candidate.tag_definitions.property_definition(&target.field)
+        && candidate
+            .tag_definitions
+            .custom_formula(&definition)
+            .is_some()
+    {
+        let results = crate::browse::tag_results(&candidate.tag_definitions, report);
+        results
+            .get(owner)
+            .and_then(|fields| fields.get(&target.field))
+            .ok_or_else(stale)?
+            .as_ref()
+            .map_err(|error| io::Error::other(format!("{}: {error}", target.field)))?;
+    }
     if !target.kind.restoring()
         && target.kind.unset_declaration().is_none()
         && (matches!(target.kind.writer(), EditKind::TagField { .. })

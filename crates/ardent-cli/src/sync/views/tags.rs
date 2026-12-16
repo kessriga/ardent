@@ -361,13 +361,17 @@ pub(crate) fn tag_properties(
     root: &Path,
     document: &super::ViewSource<'_>,
     (definitions, conflicts): (&TagDefinitions, &BTreeSet<String>),
+    candidate: Option<ViewFile>,
     properties: &mut Arc<NodeProperties>,
     edits: &mut EditTargets,
     declarations: &mut BTreeMap<(usize, usize), String>,
 ) -> TagRows {
     let (path, structure) = (document.path, document.structure);
     let relative = view_path(path, TAG_VIEW);
-    let file = match read_regular(root, &relative).and_then(|bytes| parse(&bytes)) {
+    let file = match candidate.map_or_else(
+        || read_regular(root, &relative).and_then(|bytes| parse(&bytes)),
+        Ok,
+    ) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => ViewFile::default(),
         Err(e) => {

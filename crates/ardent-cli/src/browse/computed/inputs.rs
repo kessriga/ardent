@@ -8,10 +8,11 @@ use std::sync::Arc;
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::properties::NodeProperties;
 use ardent_core::tags::{PropertyDefinition, RangeValue, SOURCE_RANGE, TagDefinitions, ValueType};
-use ardent_core::view::Fields;
+use ardent_core::view::{FieldValue, Fields};
 use ardent_format::{CEL_INPUT_BYTES, FactInputs, FormulaInputs};
 use serde::Serialize;
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
+use serde_json::{Value, json};
 
 use crate::sync::views::{SourceInputs, StoredInputs};
 
@@ -34,7 +35,54 @@ pub(super) struct Encoded {
     cost: u64,
 }
 
+pub(super) fn property(
+    defs: &TagDefinitions,
+    base: &str,
+    tags: &[String],
+    key: &str,
+    kind: ValueType,
+    local: Option<&Option<FieldValue>>,
+) -> Value {
+    let own = local.and_then(Option::as_ref);
+    let replace = local
+        .cloned()
+        .unwrap_or_else(|| defs.replacement_value(base, tags, key));
+    let union = kind
+        .item_type()
+        .and_then(|_| defs.union_value(base, tags, key, kind, own));
+    let encode = |value: Option<&FieldValue>| match (kind, value) {
+        (ValueType::Range, Some(FieldValue::Text(text))) => text
+            .parse::<RangeValue>()
+            .map(|r| json!(r.start..r.end))
+            .unwrap_or_default(),
+        (ValueType::Plugin(id), Some(FieldValue::Text(text))) => {
+            json!({"\0ardent-value":[key,id.as_str(),text]})
+        }
+        _ => json!(value),
+    };
+    json!({"value":encode(own),"replace":encode(replace.as_ref()),"union":union})
+}
+
 impl Encoded {
+    pub(super) fn tag(property: Value, limit: usize) -> Self {
+        Self::write(limit, |buffer| {
+            serde_json::to_writer(buffer, &json!({"this":property})).map_err(|e| e.to_string())
+        })
+    }
+
+    fn write(limit: usize, write: impl FnOnce(&mut LimitedJson) -> Result<(), String>) -> Self {
+        let mut buffer = LimitedJson {
+            bytes: Vec::new(),
+            limit,
+            attempted: 0,
+        };
+        let result = write(&mut buffer);
+        Self {
+            cost: (buffer.attempted as u64 + 1) * FUEL_PER_BYTE,
+            json: result.and_then(|()| String::from_utf8(buffer.bytes).map_err(|e| e.to_string())),
+        }
+    }
+
     pub(super) fn read(&self, remaining: &mut u64) -> Result<&str, String> {
         *remaining = remaining.saturating_sub(self.cost);
         self.json.as_deref().map_err(Clone::clone)
@@ -44,6 +92,7 @@ impl Encoded {
 #[derive(Clone, Copy)]
 pub(super) struct Projected<'a> {
     pub(super) tags: &'a TagDefinitions,
+    pub(super) typed_scalars: bool,
     pub(super) definitions: &'a BTreeMap<String, PropertyDefinition>,
     pub(super) list_positions: &'a BTreeMap<usize, usize>,
     pub(super) rows: &'a NodeProperties,
@@ -99,16 +148,7 @@ impl DocumentInputs<'_> {
     }
 
     pub(super) fn encode(&self, index: usize, needs: &FormulaInputs, limit: usize) -> Encoded {
-        let mut buffer = LimitedJson {
-            bytes: Vec::new(),
-            limit,
-            attempted: 0,
-        };
-        let result = self.write_context(index, needs, &mut buffer);
-        Encoded {
-            cost: (buffer.attempted as u64 + 1) * FUEL_PER_BYTE,
-            json: result.and_then(|()| String::from_utf8(buffer.bytes).map_err(|e| e.to_string())),
-        }
+        Encoded::write(limit, |buffer| self.write_context(index, needs, buffer))
     }
 
     fn write_context(
@@ -313,6 +353,7 @@ struct SourceFields<'a> {
 
 struct FieldMap<'a, M> {
     definitions: Option<&'a BTreeMap<String, PropertyDefinition>>,
+    typed_scalars: bool,
     map: M,
     names: Option<&'a [String]>,
     scope: Option<&'a BTreeMap<String, String>>,
@@ -384,10 +425,20 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
                     .definitions
                     .and_then(|defs| defs.get(id))
                     .and_then(PropertyDefinition::kind)
-                    .filter(|kind| kind.item_type().is_some())
+                    .filter(|kind| {
+                        kind.item_type().is_some()
+                            || self.typed_scalars
+                                && matches!(
+                                    kind,
+                                    ValueType::Integer
+                                        | ValueType::BoundedInteger(_)
+                                        | ValueType::Number
+                                        | ValueType::Boolean
+                                )
+                    })
                 {
-                    if let Some(items) = kind.list_parse(value) {
-                        self.map.serialize_entry(name, &items)?;
+                    if let Some(typed) = kind.parse(value) {
+                        self.map.serialize_entry(name, &typed)?;
                     } else {
                         self.map.serialize_entry(name, value)?;
                     }
@@ -410,6 +461,7 @@ impl Serialize for SourceFields<'_> {
         let resolved = self.resolved.get(&self.node);
         let mut output = FieldMap {
             definitions: self.projected.map(|p| p.definitions),
+            typed_scalars: self.projected.is_some_and(|p| p.typed_scalars),
             map: serializer.serialize_map(None)?,
             names: self.names,
             scope: self.scope,
@@ -703,6 +755,7 @@ mod tests {
         let definitions = BTreeMap::new();
         let tags = Default::default();
         inputs.projected = Some(Projected {
+            typed_scalars: false,
             tags: &tags,
             definitions: &definitions,
             list_positions: &positions,

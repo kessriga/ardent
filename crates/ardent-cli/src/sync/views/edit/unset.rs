@@ -24,6 +24,15 @@ pub(super) fn save(
     if matches!(target.kind, EditKind::UnsetTag { .. })
         && !draft.is_empty()
         && draft == target.original
+        && report
+            .tag_definitions
+            .property_definition(&target.field)
+            .is_some_and(|definition| {
+                matches!(
+                    report.tag_definitions.formula(&definition),
+                    None | Some("replace(this)")
+                )
+            })
     {
         return Ok(());
     }

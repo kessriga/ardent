@@ -83,6 +83,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
         &dir,
         &views::ViewSource::new("notes.md", &structure),
         (&report.tag_definitions, &report.conflicting_tag_nodes),
+        None,
         &mut Arc::default(),
         &mut edits,
         &mut Default::default(),
@@ -256,6 +257,7 @@ fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn E
         &dir,
         &views::ViewSource::new("notes.md", &structure),
         (&report.tag_definitions, &report.conflicting_tag_nodes),
+        None,
         &mut rows,
         &mut edits,
         &mut declarations,
@@ -756,6 +758,14 @@ tag-definitions:
     let error = save_edit(&session, &target, "", &|| true).expect_err("missing provider");
     assert!(error.to_string().contains("datetime"), "{error}");
     assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, text);
+    let mut restore = target.clone();
+    restore.kind = EditKind::RestoreValue {
+        formula: Some("replace(this)".into()),
+        writer: Box::new(target.kind.writer().clone()),
+    };
+    let error = save_edit(&session, &restore, "", &|| true).expect_err("missing provider");
+    assert!(error.to_string().contains("datetime"), "{error}");
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, text);
     fs::write(plugin, provider)?;
     save_edit(&session, &target, "", &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
@@ -1021,6 +1031,36 @@ tag-definitions:
         ViewFile::from_yaml(&fs::read_to_string(&path)?)?.entries[0].fields[key],
         FieldValue::Integer(0)
     );
+    let before = fs::read(&path)?;
+    let mut custom = restore.clone();
+    for (formula, valid) in [("this.value", false), ("7", true)] {
+        let mut config_text = settings.replace(
+            "default: 5",
+            &format!("required: true, formula: '{formula}'"),
+        );
+        if valid {
+            config_text = config_text.replace("    fields: {review.priority: 3}\n", "");
+        }
+        fs::write(&config, config_text)?;
+        custom.kind = EditKind::RestoreValue {
+            formula: Some(formula.into()),
+            writer: Box::new(restore.kind.writer().clone()),
+        };
+        let result = save_edit(&Project::new(root), &custom, "", &|| true);
+        if valid {
+            result?;
+            assert!(
+                !ViewFile::from_yaml(&fs::read_to_string(&path)?)?.entries[0]
+                    .fields
+                    .contains_key(key)
+            );
+            fs::write(&path, &before)?;
+        } else {
+            let error = result.expect_err("the local value is the only input");
+            assert!(error.to_string().contains("required"), "{error}");
+            assert_eq!(fs::read(&path)?, before);
+        }
+    }
     fs::write(&config, settings)?;
     save_edit(&Project::new(root), &restore, "", &|| true)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
@@ -1028,6 +1068,109 @@ tag-definitions:
     assert!(!saved.entries[0].owned_empty.contains(key));
     assert_eq!(fs::read_to_string(config)?, settings);
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_restoring_a_required_tag_field()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let path = root.join(layout::ARDENT_DIR).join("config.yaml");
+    for formula in ["this.value", "7"] {
+        let config = format!(
+            "schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      score: {{type: integer, required: true, formula: '{formula}'}}
+    fields: {{review.score: 4}}
+"
+        );
+        fs::write(&path, &config)?;
+        let key = "review.score";
+        let defs = Config::from_yaml(&config)?.tag_definitions;
+        let target = EditTarget {
+            kind: EditKind::RestoreValue {
+                formula: Some(formula.into()),
+                writer: Box::new(EditKind::TagField {
+                    owner: "review".into(),
+                    declaration: ValueType::Integer,
+                    local: defs.local_tag_field_value("review", key).cloned(),
+                }),
+            },
+            file: "notes.md".into(),
+            node: String::new(),
+            plugin: TAG_VIEW.into(),
+            entry: "tag-definitions".into(),
+            field: key.into(),
+            row_name: key.into(),
+            original: "4".into(),
+        };
+        let result = save_edit(&Project::new(root), &target, "", &|| true);
+        let saved = fs::read_to_string(&path)?;
+        if formula == "this.value" {
+            let error = result.expect_err("the local value is the only input");
+            assert!(error.to_string().contains("required"), "{error}");
+            assert_eq!(saved, config);
+        } else {
+            result?;
+            assert!(
+                Config::from_yaml(&saved)?
+                    .tag_definitions
+                    .local_tag_field("review", key)
+                    .is_none()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_keeps_a_union_contribution_equal_to_its_ancestor()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = "schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      labels: {type: list<string>, formula: 'union(this)'}
+    fields: {review.labels: [a]}
+";
+    fs::write(dir.join("config.yaml"), config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    let key = "review.labels";
+    let target = EditTarget {
+        kind: EditKind::UnsetTag {
+            label_formula: None,
+            declaration: ValueType::StringList,
+            type_tag: "markdown.checkbox".into(),
+            fingerprint: entry.anchor.link.fingerprint.clone(),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing id")?,
+        field: key.into(),
+        row_name: key.into(),
+        original: r#"["a"]"#.into(),
+    };
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
+    save_edit(&Project::new(root), &target, &target.original, &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        saved.entries[0].fields[key],
+        FieldValue::Texts(vec!["a".into()])
+    );
     Ok(())
 }
 

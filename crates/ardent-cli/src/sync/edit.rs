@@ -86,9 +86,11 @@ impl Edit<'_> {
             .map(|node| node.type_tag)
     }
 
-    fn check_unset_provider(self, report: &Report) -> io::Result<()> {
-        let Some(key) = self.target.kind.unset_declaration() else {
-            return Ok(());
+    fn check_value_provider(self, report: &Report) -> io::Result<()> {
+        let key = match &self.target.kind {
+            EditKind::RestoreValue { .. } => self.target.field.as_str(),
+            EditKind::UnsetValue { declaration, .. } => declaration,
+            _ => return Ok(()),
         };
         let kind = match self.target.kind.writer() {
             EditKind::Tag { declaration, .. }
@@ -118,7 +120,7 @@ impl Edit<'_> {
         formats: &mut [FormatPlugin],
         views: &mut [ViewPlugin],
     ) -> io::Result<()> {
-        self.check_unset_provider(report)?;
+        self.check_value_provider(report)?;
         let Self {
             target,
             value,

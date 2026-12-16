@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use ardent_format::{CelEngine, Formula, FunctionSignature, ValuePlugins};
 
-mod inherited;
+pub(super) mod inherited;
 mod inputs;
 
 use inputs::Inputs;

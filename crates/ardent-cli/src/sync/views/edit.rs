@@ -248,6 +248,28 @@ pub(in crate::sync) fn commit(
             return Err(stale());
         }
     }
+    if target.kind.restoring()
+        && matches!(
+            target.kind.writer(),
+            EditKind::Tag { .. } | EditKind::UnsetTag { .. }
+        )
+    {
+        let mut candidate = files.get(&path).ok_or_else(stale)?.view.clone();
+        let entry = candidate
+            .entries
+            .iter_mut()
+            .find(|e| e.id.as_deref() == Some(&target.entry))
+            .ok_or_else(stale)?;
+        let definition = report
+            .tag_definitions
+            .entry_property_definition(entry, &target.field)
+            .ok_or_else(stale)?;
+        if definition.required || report.tag_definitions.custom_formula(&definition).is_some() {
+            entry.fields.shift_remove(&target.field);
+            entry.owned_empty.remove(&target.field);
+            crate::browse::validate_restore(root, report, format, plugins, target, candidate)?;
+        }
+    }
     if matches!(
         target.kind.writer(),
         EditKind::UnsetTag { .. } | EditKind::AssignedTags { .. } | EditKind::AddProperty { .. }
@@ -368,6 +390,7 @@ pub(in crate::sync) fn commit(
             ));
         }
         if (first_save
+            || target.kind.restoring()
             || matches!(target.kind, EditKind::Command { .. })
             || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
             && read_regular(project, Path::new(&target.file))? != bytes
@@ -478,21 +501,6 @@ fn replace_tag_field(
     if let EditKind::RestoreValue { formula, .. } = &target.kind {
         if definitions.formula(&definition) != formula.as_deref() {
             return Err(stale());
-        }
-        if definition.required
-            && definitions
-                .prototype_value(
-                    index.node_type(&target.node).ok_or_else(stale)?,
-                    &assignment
-                        .tags
-                        .iter()
-                        .map(|(id, _)| id.clone())
-                        .collect::<Vec<_>>(),
-                    &target.field,
-                )
-                .is_none()
-        {
-            return Err(io::Error::other(format!("{} is required", target.field)));
         }
         entry.fields.shift_remove(&target.field);
         index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));

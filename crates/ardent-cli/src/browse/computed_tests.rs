@@ -859,6 +859,9 @@ tag-definitions:
       fallback: {type: integer, formula: "replace(this) + 1"}
       hidden: {type: integer, default: 42, formula: "null"}
       visible: {type: boolean, formula: "has(node.properties.hidden)"}
+      copied: {type: integer, formula: "node.properties.priority"}
+      next: {type: integer, formula: "node.properties.copied + 1"}
+      inverted: {type: boolean, formula: "!node.properties.visible"}
       old: {type: integer, inherit-value: false}
     fields: {review.priority: 5, review.labels: [a, b], review.numbers: [-1, 2], review.fallback: 3, review.old: 5}
 "#;
@@ -901,6 +904,9 @@ tag-definitions:
             ("fallback", "4"),
             ("hidden", ""),
             ("visible", "false"),
+            ("copied", "8"),
+            ("next", "9"),
+            ("inverted", "true"),
             ("old", ""),
         ] {
             let key = format!("review.{name}");

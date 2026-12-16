@@ -4,8 +4,11 @@ use std::sync::Arc;
 
 use ardent_core::config::NameTemplate;
 use ardent_core::outline;
+use ardent_core::project_tags::TagResults;
 use ardent_core::properties::Property;
-use ardent_core::tags::{PropertyExpression, SOURCE_RANGE, TagDefinitions, ValueType};
+use ardent_core::tags::{
+    PropertyDefinition, PropertyExpression, SOURCE_RANGE, TagDefinitions, ValueType,
+};
 use ardent_format::{CelEngine, Formula, NodeFunctions};
 use ardent_tui::Document;
 
@@ -25,14 +28,97 @@ struct Field {
     scope: Arc<BTreeMap<String, String>>,
 }
 
+struct TagField {
+    key: String,
+    definition: PropertyDefinition,
+    text: String,
+    receivers: Vec<String>,
+}
+
 #[derive(Default)]
 struct Plan {
+    tags: Vec<TagField>,
     fields: BTreeMap<usize, Vec<Field>>,
     positions: BTreeMap<usize, usize>,
     expressions: BTreeMap<String, usize>,
 }
 
+pub(crate) fn tag_results(defs: &TagDefinitions, report: &crate::sync::Report) -> TagResults {
+    let mut rules = Rules::default();
+    rules.set_cache_dir(report.compilation_dir.as_deref());
+    rules.set_values(report.values.clone());
+    let mut plan = Plan::default();
+    plan.include_tags(defs);
+    let mut fuel = rules.prepare_tag_formulas(&plan);
+    plan.evaluate_tags(defs, &mut rules.programs, &mut fuel)
+}
+
 impl Plan {
+    fn include_tags(&mut self, defs: &TagDefinitions) {
+        for (owner, key, definition, text) in defs.project_formulas() {
+            let receivers: Vec<_> = defs
+                .tag_names()
+                .filter(|id| *id == owner || defs.matches_tag(id, &[], owner))
+                .map(str::to_owned)
+                .collect();
+            *self.expressions.entry(text.clone()).or_default() += receivers.len();
+            self.tags.push(TagField {
+                key,
+                definition,
+                text,
+                receivers,
+            });
+        }
+    }
+
+    fn evaluate_tags(
+        &self,
+        defs: &TagDefinitions,
+        programs: &mut Programs,
+        fuel: &mut Fuel,
+    ) -> TagResults {
+        let mut results = TagResults::new();
+        for TagField {
+            key,
+            definition,
+            text,
+            receivers,
+        } in &self.tags
+        {
+            let Some(kind) = definition.kind() else {
+                continue;
+            };
+            for receiver in receivers {
+                let result = programs
+                    .get_mut(text)
+                    .ok_or_else(|| "missing compiled formula".to_owned())
+                    .and_then(|formula| {
+                        fuel.run(formula, kind, |_, limit| {
+                            let local = defs
+                                .local_tag_field_value(receiver, key)
+                                .cloned()
+                                .map(|value| Some(value.into()))
+                                .or_else(|| {
+                                    defs.owned_empty_tag_fields(receiver)?
+                                        .contains(key)
+                                        .then_some(None)
+                                });
+                            inputs::Encoded::tag(
+                                inputs::property(defs, receiver, &[], key, kind, local.as_ref()),
+                                limit,
+                            )
+                        })
+                    })
+                    .and_then(|value| validate_result(definition, value));
+                results
+                    .entry(receiver.clone())
+                    .or_default()
+                    .insert(key.clone(), result);
+            }
+        }
+        results
+    }
+
     fn supplied_scalar(&self, doc: &Document, index: usize, row: usize) -> bool {
         if self
             .fields
@@ -58,6 +144,7 @@ impl Plan {
         if fuel.formulas > 0 {
             inputs.projected = Some(Projected {
                 tags: &document.tag_definitions,
+                typed_scalars: true,
                 definitions: &document.property_definitions,
                 list_positions: &self.positions,
                 rows: &document.properties,
@@ -114,8 +201,7 @@ impl Plan {
                 let custom = document
                     .property_definitions
                     .get(key)
-                    .and_then(|definition| document.tag_definitions.formula(definition))
-                    .filter(|text| !matches!(*text, "replace(this)" | "union(this)"));
+                    .and_then(|definition| document.tag_definitions.custom_formula(definition));
                 if key != LABEL && !sources.contains(key) && custom.is_none() {
                     continue;
                 }
@@ -220,8 +306,10 @@ impl Rules {
         stored: &StoredInputs,
         source_error: Option<&str>,
         functions: Option<Arc<NodeFunctions>>,
-    ) {
-        let plan = Plan::collect(document, source);
+        restore: Option<(usize, usize)>,
+    ) -> Result<(), String> {
+        let mut plan = Plan::collect(document, source);
+        plan.include_tags(&document.tag_definitions);
         let signatures = functions
             .as_ref()
             .map(|f| f.signatures())
@@ -231,6 +319,8 @@ impl Rules {
             self.signatures = signatures;
         }
         let mut fuel = self.prepare_tag_formulas(&plan);
+        document.tag_results =
+            plan.evaluate_tags(&document.tag_definitions, &mut self.programs, &mut fuel);
         fuel.functions = functions;
         let inputs = Inputs {
             properties: source,
@@ -239,11 +329,41 @@ impl Rules {
             source_error,
         };
         let mut outputs = plan.evaluate(document, inputs, &mut self.programs, &mut fuel);
+        if let Some((node, row)) = restore {
+            let key = document
+                .declarations
+                .get(&(node, row))
+                .ok_or("missing property declaration")?;
+            if let Some(result) = outputs.get(&node).and_then(|results| results.get(&row)) {
+                result.as_ref().map_err(|error| format!("{key}: {error}"))?;
+            } else {
+                let definition = document
+                    .property_definitions
+                    .get(key)
+                    .ok_or_else(|| format!("missing declaration {key}"))?;
+                if document
+                    .tag_definitions
+                    .custom_formula(definition)
+                    .is_some()
+                {
+                    return Err(format!("{key}: could not evaluate formula"));
+                }
+                if definition.required
+                    && (!plan.supplied_scalar(document, node, row)
+                        || definition
+                            .parse(&document.properties[&node][row].value)
+                            .is_none())
+                {
+                    return Err(format!("{key} is required"));
+                }
+            }
+        }
         for (index, fields) in plan.fields {
             if let Some(results) = outputs.remove(&index) {
                 publish(document, index, fields, results);
             }
         }
+        Ok(())
     }
 
     fn prepare_tag_formulas(&mut self, plan: &Plan) -> Fuel {
@@ -460,11 +580,22 @@ impl Fuel {
         index: usize,
         kind: ValueType,
     ) -> Result<Option<String>, String> {
+        self.run(formula, kind, |f, limit| {
+            inputs.encode(index, f.inputs(), limit)
+        })
+    }
+
+    fn run(
+        &mut self,
+        formula: &mut Result<Formula, String>,
+        kind: ValueType,
+        encode: impl FnOnce(&Formula, usize) -> inputs::Encoded,
+    ) -> Result<Option<String>, String> {
         let formula = formula.as_mut().map_err(|e| e.clone())?;
         let allowance = self.remaining / self.formulas.max(1) as u64;
         self.formulas = self.formulas.saturating_sub(1);
         let mut remaining = allowance;
-        let encoded = inputs.encode(index, formula.inputs(), inputs::byte_limit(remaining));
+        let encoded = encode(formula, inputs::byte_limit(remaining));
         let result = encoded.read(&mut remaining).and_then(|json| {
             formula
                 .evaluate_with_functions(json, &mut remaining, self.functions.clone(), kind)
@@ -520,6 +651,10 @@ fn evaluate_node(
         }
         let field = &fields[i];
         inputs.scope = Some(Arc::clone(&field.scope));
+        if let Some(projected) = &mut inputs.projected {
+            // Existing computed rules compare source scalars to their display text.
+            projected.typed_scalars = !field.legacy_computed;
+        }
         let expression = &mut expressions[i];
         let kind = doc
             .property_definitions
@@ -536,7 +671,7 @@ fn evaluate_node(
             .map(|_| {
                 let local = doc.local_values.get(&(index, field.row));
                 let tags = doc.tags.get(&index).map(Vec::as_slice).unwrap_or_default();
-                crate::property_formulas::inputs(
+                inputs::property(
                     &doc.tag_definitions,
                     &node.type_tag,
                     tags,
@@ -598,16 +733,12 @@ fn evaluate_node(
             }
             _ => Err("expected a Boolean template predicate".to_owned()),
         };
-        let result = result.and_then(|value| match value {
-            None if doc
+        let result = result.and_then(|value| {
+            let definition = doc
                 .property_definitions
                 .get(&field.declaration)
-                .is_some_and(|d| d.required) =>
-            {
-                Err("a value is required".into())
-            }
-            Some(v) => validate_result(doc, field, v).map(Some),
-            None => Ok(None),
+                .ok_or_else(|| format!("missing property declaration {}", field.declaration))?;
+            validate_result(definition, value)
         });
         if let Ok(Some(value)) = &result {
             values
@@ -649,11 +780,17 @@ fn evaluate_node(
     results
 }
 
-fn validate_result(doc: &Document, field: &Field, value: String) -> Result<String, String> {
-    let definition = doc
-        .property_definitions
-        .get(&field.declaration)
-        .ok_or_else(|| format!("missing property declaration {}", field.declaration))?;
+fn validate_result(
+    definition: &PropertyDefinition,
+    value: Option<String>,
+) -> Result<Option<String>, String> {
+    let Some(value) = value else {
+        return if definition.required {
+            Err("a value is required".into())
+        } else {
+            Ok(None)
+        };
+    };
     let Some(kind) = definition.kind() else {
         return Err(format!(
             "unsupported computed result type {}",
@@ -666,7 +803,7 @@ fn validate_result(doc: &Document, field: &Field, value: String) -> Result<Strin
         );
     }
     if definition.parse(&value).is_some() {
-        Ok(value)
+        Ok(Some(value))
     } else if definition.required && value.is_empty() {
         Err("a value is required".to_owned())
     } else if definition.choices.allowed().is_some() && kind.parse(&value).is_some() {

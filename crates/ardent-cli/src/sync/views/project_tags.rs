@@ -262,9 +262,10 @@ impl TagHost for Project {
         let _lock = sync::edit_lock(&dir, active)?;
         let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
         let report = discovery::full_catalog(self, active)?;
+        let results = crate::browse::tag_results(&report.tag_definitions, &report);
         let definitions = report.tag_definitions;
         Ok(TagCatalog {
-            results: crate::property_formulas::tag_results(&definitions, &report.values),
+            results,
             revision: revision(&definitions, &config),
             definitions,
         })

@@ -1,6 +1,9 @@
 //! Connect the terminal browser to project discovery, sync, and the source files on disk.
 
 use ardent_core::project_tags::TagHost;
+use ardent_core::properties::EditTarget;
+use ardent_core::view::ViewFile;
+pub(crate) use computed::inherited::tag_results;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -11,7 +14,7 @@ use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
 use ardent_core::tags::{DeclarationValue, TagDefinitions, ValueType};
-use ardent_format::{MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins};
+use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins, ViewPlugin};
 use ardent_tui::{BrowserTheme, BrowserUpdate, Document};
 
 use crate::sync;
@@ -216,13 +219,49 @@ fn open_document(
     load(root, path, plugins, observed)
 }
 
-/// Read the source and its cached structure as a pair. A failed scan can leave an older structure
-/// with ranges that still fit inside the current file. Only a matching source hash makes them usable.
+pub(crate) fn validate_restore(
+    dir: &Path,
+    report: &sync::Report,
+    format: &FormatPlugin,
+    views: &[ViewPlugin],
+    target: &EditTarget,
+    candidate: ViewFile,
+) -> io::Result<()> {
+    let mut plugins = DocumentPlugins::new(vec![format.clone()]);
+    plugins.views = views.to_vec();
+    plugins.tag_definitions = report.tag_definitions.clone();
+    plugins.compilation_dir.clone_from(&report.compilation_dir);
+    plugins.computed.set_values(report.values.clone());
+    let root = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project root"))?;
+    load_candidate(
+        root,
+        &target.file,
+        &mut plugins,
+        |_| {},
+        Some((target, candidate)),
+    )?;
+    Ok(())
+}
+
 fn load(
     root: &Path,
     path: &str,
     plugins: &mut DocumentPlugins,
     observed: impl FnOnce(Preview),
+) -> io::Result<Document> {
+    load_candidate(root, path, plugins, observed, None)
+}
+
+/// Read the source and its cached structure as a pair. A failed scan can leave an older structure
+/// with ranges that still fit inside the current file. Only a matching source hash makes them usable.
+fn load_candidate(
+    root: &Path,
+    path: &str,
+    plugins: &mut DocumentPlugins,
+    observed: impl FnOnce(Preview),
+    restore: Option<(&EditTarget, ViewFile)>,
 ) -> io::Result<Document> {
     let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
     let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
@@ -263,7 +302,15 @@ fn load(
     let revision = plugins
         .positions
         .revision(path, structure.action_revision());
-    assemble(Some(root), path, bytes, structure, plugins, revision)
+    assemble(
+        Some(root),
+        path,
+        bytes,
+        structure,
+        plugins,
+        revision,
+        restore,
+    )
 }
 
 fn assemble(
@@ -273,7 +320,9 @@ fn assemble(
     mut structure: Structure,
     plugins: &mut DocumentPlugins,
     action_revision: String,
+    restore: Option<(&EditTarget, ViewFile)>,
 ) -> io::Result<Document> {
+    let (target, candidate) = restore.unzip();
     let ardent_dir = project.map(|root| root.join(ARDENT_DIR));
     let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
     let (tag_definitions, metadata_error) =
@@ -330,6 +379,7 @@ fn assemble(
             dir,
             &source,
             (&tag_definitions, &plugins.conflicting_tag_nodes),
+            candidate,
             &mut view.rows,
             &mut view.edits,
             &mut view.declarations,
@@ -439,15 +489,31 @@ fn assemble(
                 }
             }
         });
-    document.tag_results =
-        crate::property_formulas::tag_results(&document.tag_definitions, &plugins.computed.values);
-    plugins.computed.present_tags(
-        &mut document,
-        &source_inputs,
-        &stored,
-        details.property_error.as_deref(),
-        functions,
-    );
+    let restored = target
+        .map(|target| {
+            document
+                .edits
+                .iter()
+                .find_map(|(&position, edit)| {
+                    (edit.entry == target.entry
+                        && edit.node == target.node
+                        && edit.field == target.field)
+                        .then_some(position)
+                })
+                .ok_or_else(|| io::Error::other("restored property is unavailable"))
+        })
+        .transpose()?;
+    plugins
+        .computed
+        .present_tags(
+            &mut document,
+            &source_inputs,
+            &stored,
+            details.property_error.as_deref(),
+            functions,
+            restored,
+        )
+        .map_err(io::Error::other)?;
     present_values(&mut document, &plugins.computed.values);
     Ok(document)
 }
