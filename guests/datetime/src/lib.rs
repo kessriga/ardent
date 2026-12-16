@@ -88,7 +88,10 @@ impl commands::Guest for Datetime {
 #[cfg(not(feature = "interactive-test"))]
 impl ardent_value_bindings::exports::ardent::value::defaults::Guest for Datetime {
     fn describe_defaults() -> Vec<(String, Option<String>)> {
-        vec![(TYPE.into(), None)]
+        vec![(
+            TYPE.into(),
+            cfg!(feature = "fixed-default-test").then(|| "2028-02-29".into()),
+        )]
     }
 }
 
@@ -147,7 +150,8 @@ mod tests {
     #[test]
     fn datetime_does_not_invent_a_date() {
         use ardent_value_bindings::exports::ardent::value::defaults::Guest as _;
-        assert_eq!(Datetime::describe_defaults(), [(TYPE.into(), None)]);
+        let expected = cfg!(feature = "fixed-default-test").then(|| "2028-02-29".into());
+        assert_eq!(Datetime::describe_defaults(), [(TYPE.into(), expected)]);
         assert!(Datetime::parse(TYPE.into(), String::new()).is_err());
     }
 

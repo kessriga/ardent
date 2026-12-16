@@ -2082,9 +2082,16 @@ fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
     let kind = scalar.kind().ok_or("no scalar type")?;
     assert_eq!(list.kind().and_then(ValueType::item_type), Some(kind));
     assert_eq!(kind.to_string(), "Integer (min 1, max 5)");
-    assert!(defs.property_default("review.score", &scalar).is_err());
+    assert!(
+        defs.property_default(
+            "review.score",
+            &scalar,
+            |_| Err("unexpected context".into())
+        )
+        .is_err()
+    );
     assert_eq!(
-        defs.property_default("review.scores", &list)?,
+        defs.property_default("review.scores", &list, |_| Err("unexpected context".into()))?,
         Some(FieldValue::Texts(vec![]))
     );
     let wire = serde_json::to_value(MemberDefinition::Type(kind))?;

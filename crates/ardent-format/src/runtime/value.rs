@@ -131,6 +131,12 @@ impl ValuePlugins {
             .insert(plugin.metadata.name.clone(), Arc::new(plugin));
     }
 
+    pub fn revisions(&self) -> impl ExactSizeIterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|(name, plugin)| (name.as_str(), plugin.revision.as_str()))
+    }
+
     pub fn types(&self) -> impl Iterator<Item = (String, &Declaration)> {
         self.0.iter().flat_map(|(name, p)| {
             p.metadata

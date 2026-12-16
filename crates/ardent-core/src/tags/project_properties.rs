@@ -250,7 +250,7 @@ tag-extensions:
             .map_err(String::as_str)?
             .property_definition();
         assert_eq!(
-            defs.property_default("issue.score", &score)?,
+            defs.property_default("issue.score", &score, |_| Err("unexpected context".into()))?,
             Some(FieldValue::Integer(4))
         );
         assert!(score.required && score.inline && !score.inherit_value);

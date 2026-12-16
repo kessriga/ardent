@@ -444,12 +444,13 @@ pub(in crate::sync) fn validate_default(
     report: &Report,
     definition: &PropertyDefinition,
 ) -> io::Result<()> {
-    if let Some(value) = &definition.default {
-        let text = definition
-            .kind()
-            .and_then(|kind| kind.display(&value.clone().into()))
-            .ok_or_else(|| io::Error::other("Invalid property default"))?;
-        validate(root, report, definition, &text)?;
+    if definition.default.is_some() {
+        report
+            .tag_definitions
+            .property_default("default", definition, |text| {
+                validate(root, report, definition, text).map_err(|error| error.to_string())
+            })
+            .map_err(io::Error::other)?;
     }
     Ok(())
 }

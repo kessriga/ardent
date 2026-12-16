@@ -1136,14 +1136,19 @@ tag-definitions:
         .property_definition("review.reviewer")
         .ok_or("missing reviewer")?;
     assert_eq!(
-        defs.property_default("review.reviewer", &reviewer)?,
+        defs.property_default("review.reviewer", &reviewer, |marker| {
+            assert_eq!(marker, "@[team.md#Grace]");
+            Ok(())
+        })?,
         Some(grace.clone())
     );
     let literal = defs
         .property_definition("review.literal")
         .ok_or("missing literal")?;
     assert_eq!(
-        defs.property_default("review.literal", &literal)?,
+        defs.property_default("review.literal", &literal, |_| Err(
+            "unexpected context".into()
+        ))?,
         Some(FieldValue::Text("@[people.md#Grace]".into()))
     );
     assert_eq!(

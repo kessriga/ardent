@@ -293,6 +293,15 @@ cp target/command-test/wasm32-wasip2/release/ardent_datetime_component.wasm \
   crates/ardent-format/tests/components/test-command.wasm
 ```
 
+The fixed-default fixture supplies a leap day so host tests can check the value after reopening a project.
+
+```sh
+cargo build --manifest-path guests/Cargo.toml --target-dir target/default-test --target wasm32-wasip2 \
+  --release --locked -p ardent-datetime-component --features fixed-default-test
+cp target/default-test/wasm32-wasip2/release/ardent_datetime_component.wasm \
+  crates/ardent-format/tests/components/test-default.wasm
+```
+
 ## Selecting the scanner world
 
 A scanner that generates bindings with `wit-bindgen` must select `format-plugin`. If your crate previously called

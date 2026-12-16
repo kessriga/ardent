@@ -66,7 +66,8 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
 }
 
 #[test]
-fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Result<(), String> {
+fn configured_integer_reaches_creation_and_preserves_choice_intersection()
+-> Result<(), Box<dyn std::error::Error>> {
     let source = CONFIG
         .replace(
             "priority: {type: string, required: true, allowed-values: [low, high]}",
@@ -119,8 +120,10 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
         .ok_or("missing property")?;
     definition.required = false;
     assert!(
-        defs.property_default("review.priority", &definition)
-            .is_err()
+        defs.property_default("review.priority", &definition, |_| Err(
+            "unexpected context".into()
+        ))
+        .is_err()
     );
     defs.set_declaration_field(
         "tag-definitions",
@@ -133,7 +136,9 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
         .ok_or("missing property")?;
     unbounded.required = false;
     assert_eq!(
-        defs.property_default("review.priority", &unbounded)?,
+        defs.property_default("review.priority", &unbounded, |_| Err(
+            "unexpected context".into()
+        ))?,
         Some(FieldValue::Integer(0))
     );
     Ok(())

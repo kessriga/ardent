@@ -123,7 +123,7 @@ impl TagDefinitions {
     pub fn prototype_value(&self, type_tag: &str, tags: &[String], key: &str) -> Option<String> {
         let definition = self.declared_property_definition(key)?;
         if !definition.inherit_value {
-            return builtins::default_value(key).map(str::to_owned);
+            return builtins::default_value(key);
         }
         match key {
             "system.node.edit-action" => {
@@ -137,7 +137,7 @@ impl TagDefinitions {
             }
             _ => {
                 let Some(value) = self.prototype_field_value(type_tag, tags, key) else {
-                    return builtins::default_value(key).map(str::to_owned);
+                    return builtins::default_value(key);
                 };
                 if key == "system.tag.color" {
                     return ValueType::String.display(&value);

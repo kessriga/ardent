@@ -1,52 +1,113 @@
-use super::{PropertyDefinition, TagDefinitions, ValueType};
+use super::{FormatTag, PropertyDefinition, TagDefinitions, ValueType};
 use crate::view::FieldValue;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum DefaultError {
+    #[error("Unknown value type {0}")]
+    UnknownType(String),
+    #[error("Unknown property {0}")]
+    UnknownProperty(String),
+    #[error("{0} requires a value")]
+    Required(String),
+    #[error("{key}: default {value:?} is outside the permitted {kind} values")]
+    Invalid {
+        key: String,
+        kind: String,
+        value: FieldValue,
+    },
+    #[error("{key}: {reason}")]
+    Validation { key: String, reason: String },
+    #[error("{0}")]
+    Child(String),
+}
 
 impl TagDefinitions {
+    fn default_provider(&self, id: &str) -> Result<&FormatTag, DefaultError> {
+        self.formats
+            .get(id)
+            .filter(|tag| tag.is_provider_type())
+            .ok_or_else(|| DefaultError::UnknownType(id.into()))
+    }
+
     /// A type's starting value, before checking the property's constraints.
-    pub fn intrinsic_default(&self, kind: ValueType) -> Result<Option<FieldValue>, String> {
+    pub fn intrinsic_default(&self, kind: ValueType) -> Result<Option<FieldValue>, DefaultError> {
         Ok(match kind.unconfigured() {
             ValueType::String => Some(FieldValue::Text(String::new())),
             ValueType::Boolean => Some(FieldValue::Flag(false)),
             ValueType::Integer | ValueType::Number => Some(FieldValue::Integer(0)),
             ValueType::Range => Some(FieldValue::Text("0..0".into())),
-            ValueType::Plugin(id) => {
-                let tag = self
-                    .formats
-                    .get(id.as_str())
-                    .filter(|tag| tag.is_provider_type())
-                    .ok_or_else(|| format!("Unknown value type {id}"))?;
-                tag.intrinsic_default.clone().map(FieldValue::Text)
-            }
+            ValueType::Plugin(id) => self
+                .default_provider(id.as_str())?
+                .intrinsic_default
+                .clone()
+                .map(FieldValue::Text),
             list if list.item_type().is_some() => Some(FieldValue::Texts(Vec::new())),
             _ => None,
         })
     }
 
-    /// Request a starting value only after ordinary lookup has found no value.
+    /// Request a starting value after ordinary lookup has found no value. The caller
+    /// checks plugin text and node references against the current project.
     pub fn property_default(
         &self,
         key: &str,
         definition: &PropertyDefinition,
-    ) -> Result<Option<FieldValue>, String> {
+        validate: impl FnOnce(&str) -> Result<(), String>,
+    ) -> Result<Option<FieldValue>, DefaultError> {
         let kind = definition
             .kind()
-            .ok_or_else(|| format!("{key}: unknown value type"))?;
+            .ok_or_else(|| DefaultError::UnknownType(key.into()))?;
         let candidate = match &definition.default {
-            Some(value) => Some(value.value()),
-            None => self.intrinsic_default(kind)?,
+            Some(value) => {
+                if let ValueType::Plugin(id) = kind {
+                    self.default_provider(id.as_str())?;
+                }
+                value.value()
+            }
+            None => match self.intrinsic_default(kind)? {
+                Some(value) => value,
+                None if definition.required => return Err(DefaultError::Required(key.into())),
+                None => return Ok(None),
+            },
         };
-        let Some(value) = candidate else {
-            return if definition.required {
-                Err(format!("{key} requires a value"))
-            } else {
-                Ok(None)
-            };
-        };
+        let (text, value) = definition.checked_default(key, candidate)?;
+        if matches!(
+            kind.choice_kind(),
+            ValueType::Reference | ValueType::Plugin(_)
+        ) {
+            validate(&text).map_err(|reason| DefaultError::Validation {
+                key: key.into(),
+                reason,
+            })?;
+        }
+        Ok(Some(value))
+    }
+}
+
+impl PropertyDefinition {
+    /// Check declaration constraints before plugins and project targets are available.
+    pub(super) fn validate_declared_default(&self, key: &str) -> Result<(), DefaultError> {
+        if let Some(value) = &self.default {
+            self.checked_default(key, value.value())?;
+        }
+        Ok(())
+    }
+
+    fn checked_default(
+        &self,
+        key: &str,
+        value: FieldValue,
+    ) -> Result<(String, FieldValue), DefaultError> {
+        let kind = self
+            .kind()
+            .ok_or_else(|| DefaultError::UnknownType(key.into()))?;
         kind.display(&value)
-            .and_then(|text| definition.parse(&text))
-            .map(Some)
-            .ok_or_else(|| {
-                format!("{key}: default {value:?} is outside the permitted {kind} values")
+            .and_then(|text| self.parse(&text).map(|parsed| (text, parsed)))
+            .ok_or_else(|| DefaultError::Invalid {
+                key: key.into(),
+                kind: kind.to_string(),
+                value,
             })
     }
 }
@@ -57,7 +118,7 @@ mod tests {
     use crate::config::Config;
 
     #[test]
-    fn catalog_defaults_are_fixed_and_typed() -> Result<(), String> {
+    fn catalog_defaults_are_fixed_and_typed() -> Result<(), Box<dyn std::error::Error>> {
         let catalog = TagDefinitions::default();
         for &name in ValueType::TYPE_NAMES {
             let kind = ValueType::from_member_type_name(name).ok_or("missing type")?;
@@ -96,7 +157,7 @@ mod tests {
             let def = member.property_definition();
             assert!(
                 TagDefinitions::default()
-                    .property_default("test", &def)?
+                    .property_default("test", &def, |_| Err("unexpected context".into()))?
                     .is_some()
             );
         }
@@ -115,28 +176,46 @@ mod tests {
     }
 
     #[test]
-    fn plugin_absence_is_distinct_from_an_unavailable_type_and_a_fixed_value() -> Result<(), String>
-    {
-        use crate::tags::FormatTag;
+    fn plugin_absence_is_distinct_from_an_unavailable_type_and_a_fixed_value()
+    -> Result<(), Box<dyn std::error::Error>> {
         let mut catalog = TagDefinitions::default();
         for (name, default) in [
             ("datetime.DateTime", None),
             ("example.Day", Some("2028-02-29")),
+            ("example.Code", Some("")),
         ] {
             let kind = ValueType::from_member_type_name(name).ok_or("missing plugin type")?;
             assert!(catalog.intrinsic_default(kind).is_err());
+            let mut explicit = PropertyDefinition::new(name, false);
+            explicit.default = Some(crate::tags::DeclarationValue::Text("bad".into()));
+            assert!(matches!(
+                catalog.property_default("review.due", &explicit, |_| Ok(())),
+                Err(DefaultError::UnknownType(_))
+            ));
             let mut ty = FormatTag::value_type(None, vec![], &[]);
             ty.value_plugin = Some(name.split('.').next().ok_or("missing package")?.into());
             ty.intrinsic_default = default.map(str::to_owned);
             catalog.extend_format_metadata([(name.to_owned(), ty)].into());
+            assert!(matches!(
+                catalog.property_default("review.due", &explicit, |_| Err("invalid date".into())),
+                Err(DefaultError::Validation { .. })
+            ));
             let mut property = PropertyDefinition::new(name, false);
             assert_eq!(
-                catalog.property_default("review.due", &property)?,
+                catalog.property_default("review.due", &property, |text| {
+                    assert_eq!(Some(text), default);
+                    Ok(())
+                })?,
                 default.map(|v| FieldValue::Text(v.into()))
             );
             property.required = true;
             assert_eq!(
-                catalog.property_default("review.due", &property).is_ok(),
+                catalog
+                    .property_default("review.due", &property, |text| {
+                        assert_eq!(Some(text), default);
+                        Ok(())
+                    })
+                    .is_ok(),
                 default.is_some()
             );
         }
@@ -176,10 +255,8 @@ tag-definitions:
         )?
         .tag_definitions;
         let get = |key| {
-            defs.property_default(
-                key,
-                &defs.property_definition(key).ok_or("missing property")?,
-            )
+            let property = defs.property_definition(key).expect("missing property");
+            defs.property_default(key, &property, |_| Err("unexpected context".into()))
         };
         assert_eq!(get("review.priority")?, Some(FieldValue::Integer(5)));
         assert_eq!(get("review.score")?, Some(FieldValue::Integer(0)));

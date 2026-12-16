@@ -555,6 +555,70 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
 }
 
 #[test]
+fn provider_defaults_survive_reopening_and_provider_changes_invalidate_verification()
+-> Result<(), Box<dyn Error>> {
+    use crate::sync::views::{context, files::Files, reference_choices};
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: datetime.DateTime
+      peer: {type: reference, default: '@[notes.md]'}
+      peers: {type: list<reference>, default: ['@[notes.md]']}
+";
+    fs::write(dir.join("config.yaml"), config)?;
+    let open = || {
+        sync::run_at(&sync::Project::new(root), Run::Browse { verify: None })
+            .map_err(|error| io::Error::other(error.to_string()))
+    };
+    let bundled = open()?;
+    assert!(bundled.errors.is_empty(), "{:?}", bundled.errors);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ardent-format/tests/components/test-default.wasm");
+    fs::copy(fixture, dir.join("plugins/datetime/value.wasm"))?;
+    for _ in 0..2 {
+        let mut report = open()?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let key = "review.due";
+        let definition = report
+            .tag_definitions
+            .property_definition(key)
+            .ok_or("missing due")?;
+        let value = report
+            .tag_definitions
+            .property_default(key, &definition, |text| {
+                reference_choices::validate(&dir, &report, &definition, text)
+                    .map_err(|e| e.to_string())
+            })?;
+        assert_eq!(value, Some(FieldValue::Text("2028-02-29".into())));
+        let fields = report.values.parse("datetime.DateTime", "2028-02-29")?;
+        assert_eq!(fields.get("date").map(String::as_str), Some("2028-02-29"));
+        assert!(!fields.contains_key("time"));
+        let before = context::signature(&report, &[], true, &Files::default());
+        report.values = bundled.values.clone();
+        assert_ne!(
+            before,
+            context::signature(&report, &[], true, &Files::default())
+        );
+    }
+    fs::remove_file(root.join("notes.md"))?;
+    let reopened = open()?;
+    for key in ["review.peer", "review.peers"] {
+        let peer = reopened
+            .tag_definitions
+            .property_definition(key)
+            .ok_or("missing peer")?;
+        assert!(reference_choices::validate_default(&dir, &reopened, &peer).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn editing_rechecks_the_selected_row_before_changing_a_declaration_default()
 -> Result<(), Box<dyn Error>> {
     let project = project()?;

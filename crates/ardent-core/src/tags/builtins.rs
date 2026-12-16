@@ -265,27 +265,30 @@ pub(super) fn expressions(owner: &str) -> Option<&'static TagExpressions> {
     (owner == NODE).then(|| &*NODE_FORMULAS)
 }
 
-pub(super) fn default_value(key: &str) -> Option<&'static str> {
+fn declared_default(key: &str) -> Option<DeclarationValue> {
     match key {
-        PROPERTY_BASE => Some(PROPERTY),
-        "system.tag.final" => Some("false"),
-        "system.property.inherit-value" => Some("true"),
+        PROPERTY_BASE => Some(DeclarationValue::Text(PROPERTY.into())),
+        "system.tag.final" => Some(DeclarationValue::Flag(false)),
+        "system.root.show-when-empty" | "system.property.inherit-value" => {
+            Some(DeclarationValue::Flag(true))
+        }
         _ => None,
     }
+}
+
+pub(super) fn default_value(key: &str) -> Option<String> {
+    if key == "system.root.show-when-empty" {
+        return None;
+    }
+    let definition = property(key)?;
+    definition.kind()?.display(&definition.default?.into())
 }
 
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (owner, _) = key.rsplit_once('.')?;
     let (_, kind, description) = properties(owner).iter().find(|(id, _, _)| *id == key)?;
     Some(PropertyDefinition {
-        default: match key {
-            "system.root.show-when-empty" | "system.property.inherit-value" => {
-                Some(DeclarationValue::Flag(true))
-            }
-            "system.tag.final" => Some(DeclarationValue::Flag(false)),
-            PROPERTY_BASE => Some(DeclarationValue::Text(PROPERTY.into())),
-            _ => None,
-        },
+        default: declared_default(key),
         description: Some((*description).into()),
         required: matches!(
             key,
