@@ -1,17 +1,17 @@
 ---
 id: TASK-54
 title: Move Rust methods between inherent impl blocks
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-15 09:33'
-updated_date: '2026-12-16 10:08'
+updated_date: '2026-12-16 10:53'
 labels: []
 dependencies:
   - TASK-38
 references:
   - TASK-41
-  - openspec/changes/task-54-move-rust-methods
+  - openspec/changes/archive/2026-12-16-task-54-move-rust-methods
 type: feature
 ordinal: 54000
 ---
@@ -35,12 +35,12 @@ separately from trait members.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -62,22 +62,31 @@ Live rust-analyzer tests cover cross-file moves, generic constructors and recurs
 the outline and agent previews, denied access, stale approval, cancellation, retained view entries and the resulting
 node path. The moved fixtures also pass rustc.
 
-The worker identifies inherent functions and rejects const parameter capture. Move preserves imports within a module and
-hides destinations that require an unsupported edit. Tests cover raw identifiers in a private module and a repeated
-`Clone` bound. A changed outline label must match the verified substitutions. Missing evidence blocks publication
-without writing.
+The worker and Rust plugin use `unicode-normalization` to compare names. Checks cover raw identifiers in a private
+module, repeated bounds, trailing commas, const parameter capture and combined parameter and trait path changes in one
+predicate. The host rejects a changed outline label without matching evidence.
 
-After the second review fixes, `just check-fast`, 215 guest tests, three packaging tests and strict OpenSpec validation
-passed. The maintainer will run `just check` before finalization. Record that result and archive the OpenSpec change in
-this PR.
-
-The third review fixes reject conflicts across raw lifetimes and equivalent Unicode spellings, accept trailing commas in
-generic arguments and verify parameter and trait path changes in the same predicate. The worker and Rust plugin share
-`unicode-normalization` so they compare names consistently. After the fixes, `just check-fast`, 215 guest tests, three
-packaging tests and all 20 strict OpenSpec checks passed. The full maintainer run is still pending.
-
-The worker now distinguishes an inherent `main` from the binary entry point and resolves lifetime uses independently of
-labels. A live test moves a method with both plain and raw lifetime uses and compiles the result. After these fixes,
-`just check-fast` and strict OpenSpec validation passed. Separate checks with the worker, packaged component and `rustc`
-covered 25 lifetime cases.
+The worker distinguishes inherent `main` from the binary entry point and resolves lifetime uses independently of labels.
+A live test moves a method with both plain and raw lifetime uses and compiles the result. Separate checks with the
+worker, packaged component and `rustc` covered 25 lifetime cases.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The outline and agent can move a method or associated function between compatible inherent `impl` blocks in one crate.
+Rust Move checks the receiver type, bounds, parameter uses, field access and call targets. It keeps both blocks and
+returns the new node path after sync.
+
+On 2026-12-16 the maintainer delegated the full suite. `RUST_TEST_THREADS=4 just check` passed on `1868e1ba` after the
+last code fix. Formatting, Clippy, 1,453 workspace tests, the build and 11 recipe tests passed. Cargo marked 25
+subprocess entry points as ignored. The fast suite, 215 guest tests and three packaging tests also passed. All 19 strict
+OpenSpec checks passed after the archive.
+
+In 92 extra cases the outline and agent offered identical destinations. All 26 unsafe moves were blocked. Of 66 valid
+moves, 65 produced the expected files and node path and compiled. All 27 refusals left the source files unchanged.
+
+Two limitations remain. If a declaration and a use spell the same Unicode name with different normalization, preview can
+reject a valid move. If a local `struct Item` would shadow a renamed parameter, discovery can offer the destination.
+Preview blocks the move before approval.
+<!-- SECTION:FINAL_SUMMARY:END -->
