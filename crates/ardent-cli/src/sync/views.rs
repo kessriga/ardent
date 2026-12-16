@@ -10,11 +10,11 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::view::{self, FieldValue, Fields, ViewEntry, ViewFile};
+use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, Reference, ViewEntry, ViewFile};
 use ardent_format::{RuntimeError, ViewPlugin};
 
 use super::source::read_relative as read_regular;
-use super::{CacheNames, Report};
+use super::{CacheNames, Report, config_references::Repair};
 use crate::tracked::TrackedFile;
 
 mod action_overrides;
@@ -94,12 +94,73 @@ fn blocked(root: &Path, path: &Path, unreadable: &HashSet<PathBuf>) -> bool {
     })
 }
 
+fn preserve_defaults(entries: &[Candidate], can_check_targets: bool) -> bool {
+    entries.iter().any(|candidate| {
+        candidate.entry.properties.values().any(|member| {
+            (!candidate.valid && member.explicit_default().is_some())
+                || (!can_check_targets && member.default_references().next().is_some())
+        })
+    })
+}
+
+fn checked_repair(
+    report: &mut Report,
+    candidates: &mut Candidates,
+    index: &AnchorIndex<'_>,
+    unreadable: &mut HashSet<PathBuf>,
+    repair: Option<Repair>,
+    config_refs: &[Reference],
+) -> Option<Repair> {
+    let definitions = repair
+        .as_ref()
+        .map_or(&report.tag_definitions, |r| &r.config.tag_definitions);
+    report.conflicting_tag_nodes = tags::validate(
+        candidates,
+        definitions,
+        index,
+        &report.values,
+        &mut report.errors,
+    );
+    let mut invalid_field = false;
+    let can_check_targets = report.outlines_complete && unreadable.is_empty();
+    if can_check_targets {
+        for (owner, message) in tags::validate_references(
+            candidates,
+            definitions,
+            index,
+            repair.as_ref().map_or(config_refs, |r| &r.config.refs),
+        ) {
+            match owner {
+                tags::ReferenceOwner::Field => invalid_field = true,
+                tags::ReferenceOwner::Default => report.invalid_config_value = true,
+                tags::ReferenceOwner::Local(path) => {
+                    unreadable.insert(path);
+                }
+            }
+            if !report.errors.contains(&message) {
+                report.errors.push(message);
+            }
+        }
+    }
+    for (path, entries) in candidates.iter() {
+        if preserve_defaults(entries, can_check_targets) {
+            unreadable.insert(path.clone());
+        }
+    }
+    repair.filter(|repair| {
+        // Existing anchors may still follow moves when an unrelated field is invalid.
+        !report.invalid_config_value
+            && (can_check_targets || !repair.has_reference_defaults())
+            && (!invalid_field || repair.recovers_existing)
+    })
+}
+
 pub(super) fn sync(
     root: &Path,
     tracked: &[TrackedFile],
     plugins: &mut [ViewPlugin],
     invalid_views: &HashSet<String>,
-    config_refs: &[view::Reference],
+    config_refs: &[Reference],
     mode: &super::Run<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
@@ -143,7 +204,7 @@ pub(super) fn sync(
     )?;
     let index = context.index();
     let mut repair = if !verified && let Some(original) = &report.config_reference_source {
-        super::config_references::Repair::prepare(
+        Repair::prepare(
             root,
             original,
             &report.tag_definitions,
@@ -170,61 +231,14 @@ pub(super) fn sync(
             &mut report.errors,
         )?;
         if !verified {
-            let definitions = repair
-                .as_ref()
-                .map_or(&report.tag_definitions, |r| &r.config.tag_definitions);
-            report.conflicting_tag_nodes = tags::validate(
+            if let Some(repair) = checked_repair(
+                report,
                 &mut candidates,
-                definitions,
                 &index,
-                &report.values,
-                &mut report.errors,
-            );
-            let mut invalid_field = false;
-            let can_check_targets = complete && unreadable.is_empty();
-            if can_check_targets {
-                for (owner, message) in tags::validate_config_references(
-                    &candidates,
-                    definitions,
-                    &index,
-                    repair
-                        .as_ref()
-                        .map_or(config_refs.as_ref(), |r| &r.config.refs),
-                ) {
-                    match owner {
-                        tags::ReferenceOwner::Field => invalid_field = true,
-                        tags::ReferenceOwner::Default => report.invalid_config_default = true,
-                        tags::ReferenceOwner::Local(path) => {
-                            unreadable.insert(path);
-                        }
-                    }
-                    if !report.errors.contains(&message) {
-                        report.errors.push(message);
-                    }
-                }
-            }
-            for (path, entries) in &candidates {
-                if entries.iter().any(|candidate| {
-                    candidate.entry.properties.iter().any(|(_, member)| {
-                        (!candidate.valid && member.explicit_default().is_some())
-                            || (!can_check_targets && member.default_references().next().is_some())
-                    })
-                }) {
-                    unreadable.insert(path.clone());
-                }
-            }
-            // Existing anchors still follow targets when another configured value has become invalid.
-            if let Some(repair) = repair.take().filter(|repair| {
-                !report.invalid_config_default
-                    && (can_check_targets
-                        || repair
-                            .config
-                            .tag_definitions
-                            .default_references()
-                            .next()
-                            .is_none())
-                    && (!invalid_field || repair.recovers_existing)
-            }) && let Some(original) = &report.config_reference_source
+                &mut unreadable,
+                repair.take(),
+                &config_refs,
+            ) && let Some(original) = &report.config_reference_source
             {
                 let (text, config) = repair.publish(root, original)?;
                 report.tag_definitions = config.tag_definitions;
@@ -517,7 +531,7 @@ pub(crate) struct ViewProperties {
 pub(crate) struct ViewSource<'a> {
     path: &'a str,
     structure: &'a Structure,
-    index: OnceCell<view::AnchorIndex<'a>>,
+    index: OnceCell<AnchorIndex<'a>>,
 }
 
 impl<'a> ViewSource<'a> {
@@ -531,7 +545,7 @@ impl<'a> ViewSource<'a> {
 
     fn target(&self, anchor: &view::Anchor) -> Option<usize> {
         self.index
-            .get_or_init(|| view::AnchorIndex::new([(self.path, &self.structure.outline)]))
+            .get_or_init(|| AnchorIndex::new([(self.path, &self.structure.outline)]))
             .display_target(self.path, anchor)
     }
 }

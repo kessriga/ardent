@@ -15,7 +15,7 @@ use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STR
 use ardent_core::properties::SaveError;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::{DeclarationValue, TagDefinitions};
-use ardent_core::view::Reference;
+use ardent_core::view::{FieldValue, Reference};
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
     FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ValuePlugins,
@@ -120,7 +120,7 @@ pub struct Report {
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,
     config_reference_source: Option<String>,
-    invalid_config_default: bool,
+    invalid_config_value: bool,
     pub scanned: usize,
     pub removed: usize,
     pub warnings: Vec<String>,
@@ -437,24 +437,7 @@ fn run_with_lock(
         path: ardent_dir.join(config::FILE_NAME),
         source: ConfigError::InvalidTags(reason.into()),
     })?;
-    let types: BTreeSet<_> = report.values.types().map(|(name, _)| name).collect();
-    for (key, kind) in report.tag_definitions.plugin_properties() {
-        let default = report
-            .tag_definitions
-            .property_definition(&key)
-            .and_then(|d| d.default);
-        if !types.contains(kind.as_str()) {
-            report.invalid_config_default |= default.is_some();
-            report
-                .errors
-                .push(format!("{key}: unknown value type {kind}"));
-        } else if let Some(DeclarationValue::Text(text)) = default
-            && let Err(error) = report.values.parse(&kind, &text)
-        {
-            report.invalid_config_default = true;
-            report.errors.push(format!("{key}.default: {error}"));
-        }
-    }
+    validate_config_values(&mut report);
     if let Run::Edit(edit) = mode {
         edit.commit(&ardent_dir, &report, &walk.files, &mut plugins, &mut views)
             .map_err(|error| SyncError::Edit(error.into()))?;
@@ -479,6 +462,37 @@ fn run_with_lock(
         report.compilation_dir = cache_dir;
     }
     Ok(report)
+}
+
+fn validate_config_values(report: &mut Report) {
+    for (key, kind) in report.tag_definitions.plugin_properties() {
+        let default = report
+            .tag_definitions
+            .property_definition(&key)
+            .and_then(|d| d.default);
+        let mut configured = report.tag_definitions.configured_property_values(&key);
+        if report.values.require_type(&kind).is_err() {
+            report.invalid_config_value |= default.is_some() || configured.next().is_some();
+            report
+                .errors
+                .push(format!("{key}: unknown value type {kind}"));
+            continue;
+        }
+        if let Some(DeclarationValue::Text(text)) = default
+            && let Err(error) = report.values.parse(&kind, &text)
+        {
+            report.invalid_config_value = true;
+            report.errors.push(format!("{key}.default: {error}"));
+        }
+        for (owner, value) in configured {
+            if let FieldValue::Text(text) = value
+                && let Err(error) = report.values.parse(&kind, &text)
+            {
+                report.invalid_config_value = true;
+                report.errors.push(format!("{owner}: {key}: {error}"));
+            }
+        }
+    }
 }
 
 fn scan_files(

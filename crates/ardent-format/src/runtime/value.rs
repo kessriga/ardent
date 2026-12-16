@@ -146,6 +146,11 @@ impl ValuePlugins {
         })
     }
 
+    /// Check provider availability for operations that do not supply text, such as clearing a value.
+    pub fn require_type(&self, kind: &str) -> Result<(), RuntimeError> {
+        self.resolve(kind).map(|_| ())
+    }
+
     pub fn intrinsic_default(&self, kind: &str) -> Option<&str> {
         let (plugin, ty) = self.resolve(kind).ok()?;
         plugin.defaults.get(&ty.name).map(String::as_str)

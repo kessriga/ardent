@@ -1706,6 +1706,55 @@ entries:
 }
 
 #[test]
+fn invalid_target_tags_defer_project_and_local_reference_repairs() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::error::Error;
+    use std::fs;
+
+    let project = Project::new()?;
+    let settings = ".ardent/config.yaml";
+    let header = "schema: 1\nformats: {markdown: {}}\n";
+    project.write(settings, header)?;
+    project.write("other.md", "# Other\n")?;
+    project.sync()?.assert_success();
+    let entry = |file: &str, fields: &str| -> Result<String, Box<dyn Error>> {
+        let structure = Structure::from_yaml(&project.structure(file)?)?;
+        Ok(format!(
+            "schema: 1\nentries:\n- anchor: {{path: {file}, fingerprint: '{}', status: confirmed}}\n  fields: {fields}\n",
+            structure.outline.nodes[0].fingerprint
+        ))
+    };
+    let declaration = "peer: {type: reference, target-tag: review, default: '@[README.md]'}";
+    let config =
+        format!("{header}tag-definitions:\n  review:\n    properties:\n      {declaration}\n");
+    let other = ".ardent/views/other.md/@tags.yaml";
+    let local = format!(
+        "{}  properties:\n    {declaration}\n",
+        entry("other.md", "{}")?
+    );
+    project.write(settings, &config)?;
+    project.write(other, &local)?;
+    let target = ".ardent/views/README.md/@tags.yaml";
+    project.write(target, &entry("README.md", "{tags: [bogus]}")?)?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    assert_eq!(
+        result.stderr().matches("peer.default").count(),
+        2,
+        "{}",
+        result.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(settings))?, config);
+    assert_eq!(fs::read_to_string(project.path(other))?, local);
+    project.write(target, &entry("README.md", "{tags: [review]}")?)?;
+    project.sync()?.assert_success();
+    for file in [settings, other] {
+        assert!(fs::read_to_string(project.path(file))?.contains("refs:"));
+    }
+    Ok(())
+}
+
+#[test]
 fn orphaned_entries_still_validate_their_own_defaults() -> TestResult {
     use std::fs;
     let project = Project::new()?;
@@ -1799,6 +1848,7 @@ entries:
 fn sync_checks_dates_and_preserves_owned_empty_and_explicit_values() -> TestResult {
     use ardent_core::structure::Structure;
     use ardent_core::view::{FieldValue, ViewFile};
+    use ardent_core::yaml;
     use std::fs;
     let project = Project::new()?;
     install_task(&project)?;
@@ -1857,6 +1907,23 @@ entries:
         entry.fields["review.due"],
         FieldValue::Text("2026-12-01".into())
     );
+    for invalid in ["", "2027-02-29"] {
+        let mut view = ViewFile::from_yaml(&saved)?;
+        view.entries[0]
+            .fields
+            .insert("review.due".into(), FieldValue::Text(invalid.into()));
+        let text = yaml::to_string(&view)?;
+        project.write(path, &text)?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1));
+        assert!(
+            result.stderr().contains("review.due"),
+            "{}",
+            result.stderr()
+        );
+        assert_eq!(fs::read_to_string(project.path(path))?, text);
+    }
+    project.write(path, &saved)?;
     project.write(settings, &config.replace("2028-02-29", "2027-02-29"))?;
     let rejected = project.sync()?;
     assert_eq!(rejected.code(), Some(1));

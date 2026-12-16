@@ -68,6 +68,17 @@ pub(super) fn validate(
             if orphan {
                 continue;
             }
+            for (key, value) in &entry.fields {
+                if let FieldValue::Text(text) = value
+                    && let Some(ValueType::Plugin(id)) = definitions
+                        .entry_property_definition(entry, key)
+                        .and_then(|d| d.kind())
+                    && let Err(error) = values.parse(id.as_str(), text)
+                {
+                    candidate.valid = false;
+                    errors.push(format!("{node}: {key}: {error}"));
+                }
+            }
             if let Err(error) = assignment(definitions, type_tag, entry) {
                 candidate.valid = false;
                 // Sync already reports the missing package or failed scan that prevents validation.
@@ -190,8 +201,8 @@ fn local_references<'a>(
         })
 }
 
-/// Check project configuration against the same snapshot used to reconcile tag assignments.
-pub(super) fn validate_config_references(
+/// Check project and node-local references against the reconciled tag assignments.
+pub(super) fn validate_references(
     candidates: &Candidates,
     definitions: &TagDefinitions,
     index: &AnchorIndex<'_>,
@@ -224,14 +235,26 @@ pub(super) fn validate_config_references(
                     outline::parent_path(parent)
                 });
                 if ancestors.any(|parent| entries.get(parent).is_some_and(|entry| !entry.valid)) {
+                    if matches!(owner, ReferenceOwner::Field) {
+                        continue;
+                    }
+                    "cannot verify the target while its parent has invalid tags".to_owned()
+                } else {
+                    "target is unavailable".to_owned()
+                }
+            }
+            Some(_)
+                if required.is_some()
+                    && entries.get(path).is_some_and(|candidate| !candidate.valid) =>
+            {
+                if matches!(owner, ReferenceOwner::Field) {
                     continue;
                 }
-                "target is unavailable".to_owned()
+                "cannot verify the target while its tags are invalid".to_owned()
             }
             Some(type_tag) => {
                 let Some(required) = required else { continue };
                 let assigned = match entries.get(path) {
-                    Some(candidate) if !candidate.valid => continue,
                     Some(candidate) => match candidate.entry.fields.get("tags") {
                         Some(FieldValue::Texts(tags)) => tags.as_slice(),
                         _ => &[],
@@ -457,7 +480,7 @@ mod tests {
         let config = Config::from_yaml(
             "schema: 1\nformats: {demo: {}}\ntag-extensions:\n  demo.item:\n    properties: {links: list<reference>}\n    fields: {demo.item.links: ['@[missing.md]']}\n"
         ).map_err(io::Error::other)?;
-        let error = validate_config_references(
+        let error = validate_references(
             &Candidates::new(),
             &config.tag_definitions,
             &AnchorIndex::new([]),
@@ -481,8 +504,7 @@ mod tests {
         let candidates = Candidates::new();
         let index = AnchorIndex::new([]);
         let check = |refs: &[Reference]| {
-            validate_config_references(&candidates, &config.tag_definitions, &index, refs)
-                .is_empty()
+            validate_references(&candidates, &config.tag_definitions, &index, refs).is_empty()
         };
         let mut saved = Reference {
             path: path.into(),
