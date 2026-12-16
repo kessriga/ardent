@@ -6,7 +6,8 @@ use super::{
 use ardent_core::structure;
 use ardent_execution as execution;
 use ardent_format::{MAX_SOURCE_BYTES, MoveEngine, semantic_move::Span};
-use ardent_rust_move::{Conflict, Engine, Evidence, Site, Snapshot};
+use ardent_rust_move::{Candidates, Conflict, Engine, Evidence, Site, Snapshot};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
     env,
@@ -21,7 +22,11 @@ use tokio::{
 
 pub(crate) const ARG: &str = "--internal-rust-move";
 const MAX_FRAME: usize = 2 * MAX_SOURCE_BYTES;
-type Reply = Result<Evidence, Conflict>;
+#[derive(Serialize, Deserialize)]
+enum Request {
+    Analyze(Snapshot),
+    Candidates(Snapshot, Vec<Site>),
+}
 
 fn frame_size(size: usize) -> io::Result<u32> {
     if size == 0 || size > MAX_FRAME {
@@ -43,9 +48,14 @@ pub(crate) fn serve() -> io::Result<()> {
         let size = frame_size(u32::from_be_bytes(size) as usize)?;
         let mut bytes = vec![0; size as usize];
         input.read_exact(&mut bytes)?;
-        let snapshot = serde_json::from_slice(&bytes)?;
+        let request = serde_json::from_slice(&bytes)?;
         drop(bytes);
-        let reply = serde_json::to_vec(&engine.analyze(snapshot))?;
+        let reply = match request {
+            Request::Analyze(snapshot) => serde_json::to_vec(&engine.analyze(snapshot))?,
+            Request::Candidates(snapshot, sites) => {
+                serde_json::to_vec(&engine.candidates(snapshot, &sites))?
+            }
+        };
         output.write_all(&frame_size(reply.len())?.to_be_bytes())?;
         output.write_all(&reply)?;
         output.flush()?;
@@ -97,6 +107,7 @@ pub(super) struct Review<'a> {
     pub before: &'a WorkspaceSnapshot,
     pub after: &'a WorkspaceSnapshot,
     pub identifier: &'a Span,
+    pub destination_owner: Option<&'a Span>,
     pub visibility: &'a [Span],
     pub removed_imports: &'a [Span],
 }
@@ -137,6 +148,17 @@ impl Worker {
         let before_digest = structure::content_hash(&serde_json::to_vec(&original)?);
         next.previous = Some(std::mem::take(&mut original.access));
         let projected = self.analyze(next, active)?;
+        let expected = review
+            .destination_owner
+            .map(&translate)
+            .transpose()?
+            .as_ref()
+            .map(site);
+        if projected.owner.as_ref().map(|o| &o.self_type) != expected.as_ref() {
+            return Err(io::Error::other(
+                "Move did not reach the verified implementation",
+            ));
+        }
         let digest = structure::content_hash(&serde_json::to_vec(&(before_digest, &projected))?);
         original
             .verify(
@@ -157,8 +179,38 @@ impl Worker {
     }
 
     fn analyze(&mut self, snapshot: Snapshot, active: &dyn Fn() -> bool) -> io::Result<Evidence> {
+        self.send(Request::Analyze(snapshot), active)
+    }
+
+    pub(super) fn candidates(
+        &mut self,
+        snapshot: &WorkspaceSnapshot,
+        identifier: &Span,
+        locations: Vec<Site>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Option<Candidates>> {
+        let count = locations.len();
+        let reply: Option<Candidates> = self.send(
+            Request::Candidates(input(snapshot, identifier, active)?, locations),
+            active,
+        )?;
+        workspace::check_active(active)?;
+        if reply
+            .as_ref()
+            .is_some_and(|c| c.destinations.len() != count)
+        {
+            return Err(io::Error::other("Incomplete Rust Move candidate set"));
+        }
+        Ok(reply)
+    }
+
+    fn send<T: DeserializeOwned>(
+        &mut self,
+        request: Request,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<T> {
         let reply = lsp_session::wait(
-            self.exchange(snapshot),
+            self.exchange::<T>(request),
             active,
             Instant::now() + Duration::from_secs(30),
         );
@@ -171,8 +223,11 @@ impl Worker {
         }
     }
 
-    async fn exchange(&mut self, snapshot: Snapshot) -> io::Result<Reply> {
-        let request = serde_json::to_vec(&snapshot)?;
+    async fn exchange<T: DeserializeOwned>(
+        &mut self,
+        request: Request,
+    ) -> io::Result<Result<T, Conflict>> {
+        let request = serde_json::to_vec(&request)?;
         let size = frame_size(request.len())?;
         if self.0.is_none() {
             self.0 = Some(Self::start().await?);
@@ -304,6 +359,40 @@ mod tests {
                 ("lib.rs".into(), text.into()),
             ]),
         }
+    }
+
+    #[test]
+    fn checks_one_snapshot_for_a_batch_of_impls() -> io::Result<()> {
+        let src = "struct S; struct T; impl S { fn moved(){} } impl T {} impl S {}";
+        let sites = src
+            .match_indices("{}")
+            .skip(1)
+            .map(|(i, _)| Site {
+                file: "lib.rs".into(),
+                start: i as u32 + 1,
+                end: i as u32 + 2,
+            })
+            .collect::<Vec<_>>();
+        let mut worker = Worker::default();
+        let request = || Request::Candidates(snapshot(src), sites.clone());
+        assert!(
+            worker
+                .send::<Option<Candidates>>(request(), &|| false)
+                .is_err()
+        );
+        let reply = worker.send::<Option<Candidates>>(request(), &|| true)?;
+        assert!(matches!(
+            reply.expect("inherent owner").destinations.as_slice(),
+            [None, Some(_)]
+        ));
+        let changed = src.replace("impl S {}", "impl T {}");
+        let reply = worker
+            .send::<Option<Candidates>>(Request::Candidates(snapshot(&changed), sites), &|| true)?;
+        assert!(matches!(
+            reply.expect("inherent owner").destinations.as_slice(),
+            [None, None]
+        ));
+        Ok(())
     }
 
     fn compile(text: &str, error: Option<&str>) -> io::Result<()> {

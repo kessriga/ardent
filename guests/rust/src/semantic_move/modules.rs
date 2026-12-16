@@ -191,14 +191,12 @@ impl Project {
                 ));
             }
         }
-        if target == source {
-            return Err("Use sibling placement in the current Rust module".into());
-        }
         let selected = &self.movement.selected;
         let syntax = &self.files[&selected.file];
         let item = syntax.item(selected.start, selected.end)?;
         let label = syntax.text(name(item)?);
-        if source.is_empty()
+        if relocation::function_owner(item).is_none()
+            && source.is_empty()
             && self.binaries.contains(&selected.file)
             && item.kind() == "function_item"
             && names::same(label, "main")
@@ -239,6 +237,32 @@ impl Project {
                 .find(|n| n.kind() == "declaration_list")
                 .ok_or("Expected inline Rust module")?
         };
+        let from = relocation::function_owner(item);
+        let to = body.parent().filter(|p| relocation::inherent(*p));
+        match (from, to) {
+            (Some(a), Some(b)) => {
+                if (selected.file == self.movement.destination.file && a == b)
+                    || conditional(syntax, a)
+                    || conditional(destination, b)
+                    || !inside(
+                        &self.movement.destination,
+                        &span(&self.movement.destination.file, b),
+                    )
+                    || at + 1 != body.end_byte()
+                {
+                    return Err("Invalid or conditional inherent implementation".into());
+                }
+            }
+            (None, None) if target != source => {}
+            (None, None) => {
+                return Err("Use sibling placement in the current Rust module".into());
+            }
+            _ => {
+                return Err(
+                    "An inherent function must move between inherent implementations".into(),
+                );
+            }
+        }
         let mut cursor = body.walk();
         if body.named_children(&mut cursor).any(|n| {
             name(n).is_ok_and(|id| names::same(destination.text(id), label))
@@ -274,6 +298,10 @@ impl Project {
         parts.extend(inline);
         Ok(parts)
     }
+    pub(super) fn same_module(&self) -> Result<bool, String> {
+        Ok(self.module(&self.movement.selected)? == self.destination()?)
+    }
+
     pub(super) fn destination(&self) -> Result<Module, String> {
         let file = &self.movement.destination.file;
         let at = self.movement.insertion;

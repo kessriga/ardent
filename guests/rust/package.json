@@ -19,7 +19,7 @@
         "move-engine": "rust",
         "import-keyword": "use",
         "granted-by": ["const", "enum", "fn", "static", "struct", "type"],
-        "parent-types": ["file", "mod"]
+        "parent-types": ["file", "mod", "inherent-impl"]
       },
       "rename": {
         "base": "lsp.rename",

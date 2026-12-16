@@ -1,4 +1,4 @@
-use super::{Engine, Site, Snapshot};
+use super::{Engine, Owner, Site, Snapshot};
 use std::collections::BTreeMap;
 
 fn input(text: &str, name: &str) -> Snapshot {
@@ -35,6 +35,16 @@ fn distinguishes_implicit_fields_without_a_reference_token() {
         .analyze(input(&accessible, "Model"))
         .expect("legal update");
     assert!(engine.analyze(input(source, "Model")).is_err());
+}
+
+#[test]
+fn checks_self_constructor_fields_across_modules() {
+    let source =
+        "mod a { pub struct E(u8); } mod b { impl crate::a::E { fn moved()->Self { Self(0) } } }";
+    let err = Engine::default()
+        .analyze(input(source, "moved"))
+        .expect_err("private field");
+    assert!(err.to_string().contains("tuple constructor"), "{err}");
 }
 
 #[test]
@@ -75,19 +85,52 @@ fn recognizes_all_move_declarations() {
     }
 }
 
-#[test]
-fn manifest_changes_invalidate_ownership() {
-    let mut engine = Engine::default();
-    let mut s = input("fn main() {}", "main");
-    engine
-        .analyze(input("fn main() {}", "main"))
-        .expect("library");
-    s.files.insert(
+fn binary_main(source: &str) -> Snapshot {
+    let mut snapshot = input(source, "main");
+    snapshot.files.insert(
         "Cargo.toml".into(),
         "[package]\nname='app'\nautolib=false\n[[bin]]\nname='app'\npath='src/lib.rs'".into(),
     );
-    let error = engine.analyze(s).expect_err("binary entry point");
+    snapshot
+}
+
+#[test]
+fn manifest_changes_invalidate_ownership() {
+    let mut engine = Engine::default();
+    let source = "fn main() {}";
+    engine.analyze(input(source, "main")).expect("library");
+    let error = engine
+        .analyze(binary_main(source))
+        .expect_err("binary entry point");
     assert!(error.to_string().contains("entry point"), "{error}");
+}
+
+#[test]
+fn distinguishes_inherent_main_from_the_binary_entry_point() {
+    let mut engine = Engine::default();
+    for (receiver, call) in [("&self", "E.main()"), ("", "E::main()")] {
+        let source = format!(
+            "struct E; impl E {{ fn main({receiver}) {{}} }} impl E {{}} fn main() {{ {call}; }}"
+        );
+        let at = source.rfind("{}").expect("destination") as u32 + 1;
+        let destination = Site {
+            file: "src/lib.rs".into(),
+            start: at,
+            end: at + 1,
+        };
+        let candidates = engine
+            .candidates(binary_main(&source), &[destination])
+            .expect("binary")
+            .expect("inherent");
+        assert!(candidates.destinations[0].is_some());
+        assert!(
+            engine
+                .analyze(binary_main(&source))
+                .expect("method")
+                .owner
+                .is_some()
+        );
+    }
 }
 
 #[test]
@@ -109,15 +152,197 @@ fn checks_implicit_fields_through_type_aliases_and_self() {
 }
 
 #[test]
-fn rejects_associated_and_nested_functions() {
+fn accepts_inherent_functions_with_or_without_a_receiver() {
     for text in [
         "struct T; impl T { fn moved() {} }",
+        "struct T; impl T { fn moved(&self) {} }",
+    ] {
+        Engine::default().analyze(input(text, "moved")).expect(text);
+    }
+}
+
+#[test]
+fn rejects_trait_members_and_nested_functions() {
+    for text in [
+        "trait T { fn moved(); }",
+        "trait T {} struct S; impl T for S { fn moved() {} }",
+        "fn outer() { struct T; impl T { fn moved() {} } }",
         "fn outer() { fn moved() {} }",
     ] {
         let error = Engine::default()
             .analyze(input(text, "moved"))
             .expect_err("not a module item");
         assert!(error.to_string().contains("module-level"), "{error}");
+    }
+}
+
+fn candidate(source: &str) -> Option<Owner> {
+    let at = source.rfind("{}").expect("empty destination") as u32 + 1;
+    Engine::default()
+        .candidates(
+            input(source, "moved"),
+            &[Site {
+                file: "src/lib.rs".into(),
+                start: at,
+                end: at + 1,
+            }],
+        )
+        .expect("source")
+        .expect("inherent function")
+        .destinations
+        .pop()
+        .expect("destination")
+}
+
+#[test]
+fn compares_resolved_owners_and_constraints_even_without_callers() {
+    let clone = "struct E<T>(T); impl<T: Clone> E<T> { fn moved(){} }";
+    assert!(
+        candidate(&format!(
+            "{clone} impl<Item> E<Item> where Item: Clone {{}}"
+        ))
+        .is_some()
+    );
+    assert!(candidate(&format!("{clone} impl<Item: Copy> E<Item> {{}}")).is_none());
+    assert!(
+        candidate(&format!(
+            "{clone} mod child {{ impl<Item: Clone> super::E<Item> {{}} }}"
+        ))
+        .is_none()
+    );
+    let source = "trait Bound {} struct Engine<T>(T); impl<T: Bound> Engine<T> { fn moved(value:T)->T {value} }";
+    assert!(candidate(&format!("{source} impl<U> Engine<U> where U: Bound {{}}")).is_some());
+    for block in [
+        "impl<U> Engine<U> {}",
+        "impl Engine<u8> {}",
+        "impl<U:Bound> Engine<U> where U:Copy {}",
+    ] {
+        assert!(candidate(&format!("{source} {block}")).is_none(), "{block}");
+    }
+    assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved(){}} impl<A,B> E<B> {}").is_none());
+    assert!(candidate("struct E; impl E {fn moved(){}} mod other {struct E; impl E {}}").is_none());
+    assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved<U>(){}} impl<U> E<U> {}").is_none());
+}
+
+#[test]
+fn accepts_only_repeated_prelude_predicates_on_the_same_parameter() {
+    let source = "struct E<T,U>(T,U); impl<T: Clone,U> E<T,U> {fn moved(x:T) where T: Clone {}}";
+    let mut engine = Engine::default();
+    let owner = engine
+        .analyze(input(source, "moved"))
+        .expect("same bound")
+        .owner
+        .expect("inherent");
+    assert_eq!(owner.repeated_bounds.len(), 1);
+    for bound in ["U: Clone", "T: Missing", "T: Copy"] {
+        let changed = source.replace("where T: Clone", &format!("where {bound}"));
+        assert!(engine.analyze(input(&changed, "moved")).is_err(), "{bound}");
+    }
+}
+
+#[test]
+fn ignores_trailing_commas_only_in_generic_arguments() {
+    let source = "struct E<T>(T); impl<T> E<T> {fn moved(){}}";
+    assert!(candidate(&format!("{source} impl<U> E<U,> {{}}")).is_some());
+    assert!(candidate(&format!("{source} impl<U> E<(U,)> {{}}")).is_none());
+    assert!(
+        candidate("struct E<T>(T); impl<T> E<E<T>> {fn moved(){}} impl<U> E<E<U, /* keep */>,> {}")
+            .is_some()
+    );
+}
+
+#[test]
+fn rejects_capture_across_equivalent_identifier_spellings() {
+    for source in [
+        "struct E<'a>(&'a u8); impl<'a> E<'a> {fn moved<'r#b>(){}} impl<'b> E<'b> {}",
+        "struct E<'a>(&'a u8); impl<'a> E<'a> {fn moved<'b>(){}} impl<'r#b> E<'r#b> {}",
+        "struct E<T>(T); impl<T> E<T> {fn moved<Cafe\u{301}>(){}} impl<Café> E<Café> {}",
+        "struct E<const N:usize>; impl<const N:usize> E<N> {fn moved(){let Cafe\u{301}=1;}} impl<const Café:usize> E<Café> {}",
+    ] {
+        assert!(candidate(source).is_none(), "{source}");
+    }
+    assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved<'b>(){}} impl<b> E<b> {}").is_some());
+}
+
+#[test]
+fn rejects_const_parameter_capture_in_binding_patterns() {
+    for method in [
+        "fn moved() {let M=1;}",
+        "fn moved(M: usize) {}",
+        "fn moved(){let (r#M, _)=(1,2);}",
+        "fn moved() {let f=|M:usize| M;}",
+    ] {
+        let text = format!(
+            "struct E<const N: usize>; impl<const N: usize> E<N> {{ {method} }} impl<const M: usize> E<M> {{}}"
+        );
+        assert!(candidate(&text).is_none(), "{method}");
+    }
+    assert!(candidate("struct E<const N:usize>; impl<const N:usize> E<N>{fn moved(){fn inner(M:usize){}}} impl<const M:usize> E<M> {}").is_some());
+    assert!(
+        candidate("struct E<T>(T); impl<T> E<T>{fn moved(){let M=1;}} impl<M> E<M> {}").is_some()
+    );
+}
+
+#[test]
+fn rejects_a_different_bound_in_the_test_build() {
+    let source = "trait A {} trait B {} #[cfg(test)] use A as Bound; #[cfg(not(test))] use B as Bound; struct E<T>(T); impl<T: Bound> E<T> {fn moved(){}} impl<T:B> E<T> {}";
+    assert!(Engine::default().analyze(input(source, "moved")).is_err());
+}
+
+#[test]
+fn matches_enclosing_parameters_by_use_in_the_receiver() {
+    let text = "struct E<'a,T,const N:usize>(&'a [T;N]); impl<'a,T,const N:usize> E<'a,T,N> { fn moved(x:&'a [T;N])->&'a [T;N] { x } } impl<'b,const M:usize,Item> E<'b,Item,M> {}";
+    let dest = candidate(text).expect("compatible");
+    assert_eq!(
+        dest.parameters
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["'b", "Item", "M"]
+    );
+    let owner = Engine::default()
+        .analyze(input(text, "moved"))
+        .expect("evidence")
+        .owner
+        .expect("owner");
+    assert!(
+        owner.parameters.iter().all(|p| p.uses.len() == 2),
+        "{owner:?}"
+    );
+}
+
+#[test]
+fn lifetime_uses_exclude_labels_and_local_parameters() {
+    for (decl, usage) in [
+        ("'a", "'a"),
+        ("'r#a", "'a"),
+        ("'a", "'r#a"),
+        ("'é", "'e\u{301}"),
+    ] {
+        let source = format!(
+            "struct E<'a>(&'a u8); impl<{decl}> E<{decl}> {{
+                fn moved(x:&{usage} u8) {{
+                    'a: loop {{ if false {{ continue 'a; }} break 'a; }}
+                    'a: {{ break 'a; }}
+                    fn nested<'a>(_: &'a u8) {{}}
+                }}
+            }}"
+        );
+        let owner = Engine::default()
+            .analyze(input(&source, "moved"))
+            .expect("method")
+            .owner
+            .expect("inherent");
+        let start = source.find("x:&").expect("parameter") + 3;
+        assert_eq!(
+            owner.parameters[0].uses,
+            [Site {
+                file: "src/lib.rs".into(),
+                start: start as u32,
+                end: (start + usage.len()) as u32,
+            }],
+            "{source}"
+        );
     }
 }
 

@@ -876,7 +876,7 @@ impl WorkspaceProvider for Rename {
         snapshot: &WorkspaceSnapshot,
         _node: &Node,
         args: &[FieldValue],
-        scope: &[SourceReplacement],
+        scope: &WorkspaceScope,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit> {
         let name = new_name(args)?;
@@ -908,7 +908,12 @@ impl WorkspaceProvider for Rename {
                 if self.server.language == "rust"
                     && let Some(bare) = name.strip_prefix("r#")
                 {
-                    scope::preserve_raw_spelling(&mut replacements, scope, name, bare);
+                    scope::preserve_raw_spelling(
+                        &mut replacements,
+                        &scope.replacements,
+                        name,
+                        bare,
+                    );
                 }
                 replacements.retain(|edit| edit.old != edit.new);
                 Ok((replacements, changes.moves))

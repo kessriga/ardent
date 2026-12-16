@@ -15,10 +15,28 @@ mod consumers;
 mod coverage;
 mod diagnostics;
 mod impact;
+pub(crate) mod owners;
 mod types;
 use types::TypeCheck;
 
 const MAX_SITES: usize = 16384;
+
+fn module_level(item: &SyntaxNode) -> bool {
+    item.parent()
+        .is_some_and(|p| ast::SourceFile::can_cast(p.kind()) || ast::ItemList::can_cast(p.kind()))
+}
+
+fn inherent(block: &ast::Impl) -> bool {
+    block.trait_().is_none() && module_level(block.syntax())
+}
+
+fn inherent_owner(item: &SyntaxNode) -> Option<ast::Impl> {
+    if !ast::Fn::can_cast(item.kind()) {
+        return None;
+    }
+    let list = ast::AssocItemList::cast(item.parent()?)?;
+    ast::Impl::cast(list.syntax().parent()?).filter(inherent)
+}
 
 fn at(path: &str, node: &SyntaxNode, why: String) -> String {
     format!(
@@ -39,6 +57,7 @@ pub(super) fn collect(
         sema: Semantics::new(&project.db),
     };
     let mut evidence = Evidence {
+        owner: None,
         coverage: Coverage::Complete,
         root: String::new(),
         access: Access::default(),
@@ -53,6 +72,11 @@ pub(super) fn collect(
     for build in Build::ALL {
         let file = project.id(&identifier.file, build)?;
         let (root, item, def) = model.selected(file, &identifier)?;
+        let owner = model.owner(file, &item)?;
+        let repeated = owner
+            .as_ref()
+            .map_or(&[][..], |o| o.repeated_bounds.as_slice());
+        let dependencies = model.dependencies(file, &item, repeated)?;
         let access = match def {
             Definition::Adt(adt) => model.type_access(adt, previous)?,
             _ => Access::default(),
@@ -61,12 +85,13 @@ pub(super) fn collect(
         if build == Build::Normal {
             evidence.root = path.into();
             evidence.access = access;
-        } else if evidence.root != path || evidence.access != access {
+            evidence.owner = owner;
+        } else if evidence.root != path || evidence.access != access || evidence.owner != owner {
             return Err("Rust declaration has different ownership or visibility in tests".into());
         }
         let bindings = evidence.bindings(build);
         bindings.diagnostics = model.diagnostics(changed, build)?;
-        bindings.dependencies = model.dependencies(file, &item)?;
+        bindings.dependencies = dependencies;
         model.impact(def, &identifier, &visibility, build, &mut evidence)?;
     }
     Ok(evidence)
@@ -87,10 +112,10 @@ impl<'db> Model<'db> {
         let root = project.root(&self.sema, file)?;
         let name = self.name(file, identifier)?;
         let item = name.syntax().parent().ok_or("Missing Rust declaration")?;
-        if !item.parent().is_some_and(|p| {
-            ast::SourceFile::can_cast(p.kind()) || ast::ItemList::can_cast(p.kind())
-        }) {
-            return Err("Rust Move requires a module-level declaration".into());
+        if !module_level(&item) && inherent_owner(&item).is_none() {
+            return Err(
+                "Rust Move requires a module-level declaration or inherent function".into(),
+            );
         }
         let def = NameClass::classify(&self.sema, &name)
             .and_then(NameClass::defined)
@@ -105,8 +130,10 @@ impl<'db> Model<'db> {
         ) {
             return Err("Unsupported Rust Move declaration".into());
         }
-        if project.targets[project.path(root)?].kind == TargetKind::Binary
-            && matches!(def, Definition::Function(f) if f.is_main(&project.db))
+        if let Definition::Function(function) = def
+            && project.targets[project.path(root)?].kind == TargetKind::Binary
+            && (function.exported_main(&project.db)
+                || module_level(&item) && function.is_main(&project.db))
         {
             return Err("Cannot move the binary entry point".into());
         }
@@ -212,18 +239,14 @@ impl<'db> Model<'db> {
         let db = self.sema.db;
         let target = match def {
             Definition::Function(it) => self.item(it, scope, node)?,
-            Definition::Adt(it) => {
-                if let Adt::Struct(s) = it
-                    && let Some(path) = node.ancestors().find_map(ast::Path::cast)
-                    && path.parent_path().is_none()
-                    && path
-                        .syntax()
-                        .parent()
-                        .is_some_and(|p| ast::PathExpr::can_cast(p.kind()))
-                    && s.fields(db).iter().any(|f| !f.is_visible_from(db, scope))
-                {
-                    return Err(format!("Cannot access tuple constructor {node}"));
+            Definition::SelfType(owner) => {
+                if let Some(adt) = owner.self_ty(db).as_adt() {
+                    self.check_constructor(adt, scope, node)?;
                 }
+                return Ok(None);
+            }
+            Definition::Adt(it) => {
+                self.check_constructor(it, scope, node)?;
                 self.visible(it, scope, node)?
             }
             Definition::TypeAlias(it) => self.item(it, scope, node)?,
@@ -236,11 +259,26 @@ impl<'db> Model<'db> {
             | Definition::Crate(_)
             | Definition::Local(_)
             | Definition::GenericParam(_)
-            | Definition::SelfType(_)
             | Definition::BuiltinType(_) => return Ok(None),
             _ => return Err(format!("Cannot verify Rust dependency {node}")),
         };
         Ok(Some(target))
+    }
+
+    fn check_constructor(&self, it: Adt, scope: Module, node: &SyntaxNode) -> Result<(), String> {
+        let db = self.sema.db;
+        if let Adt::Struct(s) = it
+            && let Some(path) = node.ancestors().find_map(ast::Path::cast)
+            && path.parent_path().is_none()
+            && path
+                .syntax()
+                .parent()
+                .is_some_and(|p| ast::PathExpr::can_cast(p.kind()))
+            && s.fields(db).iter().any(|f| !f.is_visible_from(db, scope))
+        {
+            return Err(format!("Cannot access tuple constructor {node}"));
+        }
+        Ok(())
     }
 
     fn item<T: AsAssocItem + HasSource + HasVisibility + Copy>(
@@ -277,6 +315,7 @@ impl<'db> Model<'db> {
         &self,
         file: FileId,
         item: &SyntaxNode,
+        repeated: &[Site],
     ) -> Result<BTreeSet<Dependency>, String> {
         let mut sites = BTreeSet::new();
         let path = self.project.path(file)?;
@@ -294,6 +333,14 @@ impl<'db> Model<'db> {
             }
             if let Some(expr) = ast::Expr::cast(node.clone()) {
                 expressions.push(expr);
+            }
+            if ast::NameRef::can_cast(node.kind())
+                && !repeated.is_empty()
+                && repeated
+                    .binary_search(&self.site(file, node.text_range())?)
+                    .is_ok()
+            {
+                continue;
             }
             let Some(def) = self.reference(&node)? else {
                 continue;

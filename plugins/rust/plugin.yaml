@@ -14,7 +14,7 @@ language-server:
       "move-engine": "rust"
       "import-keyword": "use"
       "granted-by": ["const", "enum", "fn", "static", "struct", "type"]
-      "parent-types": ["file", "mod"]
+      "parent-types": ["file", "mod", "inherent-impl"]
     "rename":
       "base": "lsp.rename"
       "granted-by": ["const", "enum", "field", "fn", "generic", "macro", "mod", "parameter", "static", "struct", "trait", "type", "union", "variant"]
