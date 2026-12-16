@@ -1490,9 +1490,9 @@ first declaration.
 ### Requirement: Edit a project property declaration
 
 The property viewer SHALL let readers edit the name, description, inline visibility, empty visibility, required flag,
-fixed choices and inherit-value flag of properties declared in project configuration or directly on a node. Reference
-properties SHALL also offer a target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner
-SHALL still permit changes to these settings.
+fixed choices and formula of properties declared in project configuration or directly on a node. Reference properties
+SHALL also offer a target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner SHALL
+still permit changes to these settings.
 
 #### Scenario: Rename a property
 
@@ -1504,9 +1504,9 @@ SHALL still permit changes to these settings.
 #### Scenario: Change inheritance from a function
 
 - **GIVEN** `review.priority` is optional, has the prototype value 3 and two functions carry `review`
-- **WHEN** a reader inspects that declaration from either function and confirms changing `inherit-value` to false
+- **WHEN** a reader inspects that declaration from either function and clears its `formula` row
 - **THEN** functions without a local value show an empty priority and a function's own priority remains visible
-- **AND** the review tag retains its value of 3
+- **AND** the review tag retains its value of 3 and restoring the formula reconnects the inheritors
 
 #### Scenario: Change restrictions on a node-local Reference
 
@@ -1560,10 +1560,10 @@ summaries SHALL follow the single-line truncation rule.
 
 ### Requirement: Edit a writable list in the property viewer
 
-The viewer SHALL unfold writable lists and fixed choices into typed rows. On an item, `e` SHALL edit that occurrence and
-`d` (delete-property) SHALL remove it. Both SHALL preserve the order and values of other items. On a list header or
-anywhere inside a list, `@append-list-item` SHALL append to the nearest enclosing list if it is writable. The viewer and
-inline rows SHALL bind `a` to `@append-list-item` and `o` to `@add-property` by default.
+The viewer SHALL unfold writable lists and fixed choices into typed rows. On an editable item, `e` SHALL edit that
+occurrence and `d` (delete-property) SHALL remove it. Both SHALL preserve the order and values of other items. On a list
+header or anywhere inside a list, `@append-list-item` SHALL append to the nearest enclosing list if it is writable. The
+viewer and inline rows SHALL bind `a` to `@append-list-item` and `o` to `@add-property` by default.
 
 #### Scenario: Declare a property while a list item is selected
 
@@ -1626,7 +1626,7 @@ inline rows SHALL bind `a` to `@append-list-item` and `o` to `@add-property` by 
 - **WHEN** the reader adds the first item to an empty writable list and saves
 - **THEN** the item appears after reopening
 - **WHEN** the reader removes that last item and saves
-- **THEN** the writable list is empty and can accept another first item
+- **THEN** the local list is empty and can accept another first item
 
 ### Requirement: Delete a project property from its declaring owner
 
@@ -1668,9 +1668,9 @@ keep the intrinsic default read-only. Editing a default SHALL leave existing val
 ### Requirement: Unset a selected property value
 
 The browser SHALL expose `@unset-value`, bound by default to `x` on a property row in the property viewer and inline. It
-SHALL clear a writable optional value through its owning writer without applying a default. The action SHALL be
-unavailable for required or read-only properties and where the writer cannot represent absence. The declaration SHALL
-remain available for another edit.
+SHALL clear a writable optional local contribution through its owning writer without applying a default. The action
+SHALL be unavailable for required or read-only properties and where the writer cannot represent absence. The declaration
+SHALL remain available for another edit.
 
 #### Scenario: Use a type default
 
@@ -1690,11 +1690,11 @@ remain available for another edit.
 
 - **WHEN** a reader unsets an inherited optional integer inline, reopens the viewer and inspects the property
 - **THEN** the node has no value and its prototype retains its original value
-- **WHEN** a reader clears an optional list that contains items
+- **WHEN** a reader clears an optional replacement list that contains items
 - **THEN** the list is unset and an explicitly saved empty list still displays as `[]`
 - **WHEN** the reader unsets the optional fixed choices on a required String property
 - **THEN** the property still requires a String and accepts a previously unlisted String
-- **WHEN** the reader tries the same action on the required String itself or on a computed row
+- **WHEN** the reader tries the same action on the required String itself or on a read-only computed row
 - **THEN** the stored values stay intact
 
 #### Scenario: Restore visibility
@@ -1718,16 +1718,15 @@ remain available for another edit.
 
 - **WHEN** a reader unsets the color of a project tag and reopens the viewer
 - **THEN** its labels use the existing uncolored style and its color row accepts another edit
-- **WHEN** the selected setting is `required`, `inline`, `inherit-value` or `enabled`
+- **WHEN** the selected setting is `required`, `inline` or `enabled`
 - **THEN** its Boolean value is required and the unset action is unavailable
 
 ### Requirement: Preview the effects of a property edit
 
 An edit that would exclude a saved choice SHALL show its number of uses and offer replacement with a remaining eligible
-choice or cancellation. Changing `inherit-value` to false SHALL require confirmation when entities would lose an
-inheritance link. The warning SHALL name the declaration, count only the entities that will detach and explain that
-re-enabling inheritance will not reconnect them. Inline and viewer edits SHALL use the same effects and confirmation
-rules.
+choice or cancellation. Inline and viewer edits SHALL use the same confirmation rules for choice replacement. Changing,
+clearing or restoring a formula SHALL take effect without an inheritance preview or confirmation. Other receivers SHALL
+keep their local contributions.
 
 #### Scenario: Replace an option in use
 
@@ -1742,13 +1741,19 @@ rules.
 #### Scenario: Unlink only entities that inherit
 
 - **GIVEN** two entities inherit a property and a third already owns a value
-- **WHEN** a reader switches off inheritance
-- **THEN** the warning counts two entities and offers cancellation before any write
-- **WHEN** the reader confirms
-- **THEN** those two entities own empty values for an optional property, or local copies of their current values for a
-  required property, and the third keeps its value
-- **WHEN** an edit to the flag would unlink zero entities
-- **THEN** the reader can save without an unlink warning
+- **WHEN** a reader clears the formula
+- **THEN** the first two stop displaying the inherited value and the third keeps its own
+- **AND** no confirmation appears and no entity acquires a new local override
+- **WHEN** the reader restores the formula
+- **THEN** the first two resume inheritance and the third still owns its value
+
+#### Scenario: Switch between union and replacement
+
+- **GIVEN** a receiver stores `[c]` and inherits `[a, b]` under `union(this)`
+- **WHEN** a reader saves `replace(this)`
+- **THEN** the receiver shows `[c]` immediately without a confirmation prompt
+- **WHEN** the reader switches back to `union(this)`
+- **THEN** the receiver shows `[a, b, c]` and still stores only `[c]`
 
 ### Requirement: Inspect and edit a value type's settings
 
@@ -2576,3 +2581,54 @@ shortcuts SHALL retain their direct behavior.
 
 - **WHEN** a reader presses `Alt+j` or `Alt+k` with an eligible neighboring sibling
 - **THEN** the subtree changes sibling position without opening a destination picker or requesting semantic review
+
+### Requirement: Inspect effective and local property values
+
+The Inspector SHALL distinguish the effective value on the property from the receiver's typed local `value` and the
+effective `formula` on its declaration. Reading `value` again SHALL refer to the same local value and the Inspector
+SHALL stop unfolding it. The Inspector SHALL distinguish an explicit clear from an inherited setting. Writable local
+inputs SHALL retain their existing type, choice, permission and writer checks.
+
+#### Scenario: Inspect a calculated value
+
+- **WHEN** a property with local value 4 and formula `this.value * 2` is inspected
+- **THEN** the property shows 8, its `value` row shows 4 and its `formula` row shows the expression
+- **WHEN** the reader edits the writable local value to 5
+- **THEN** the property shows 10 and the local row shows 5 without an additional nested `value` row
+- **AND** a provider that exposes only a read-only result gains no writer
+
+#### Scenario: Edit a union without taking ownership of inherited items
+
+- **GIVEN** a node inherits `[a, b]` and contributes `[b, c]` to a union
+- **WHEN** the reader inspects the property
+- **THEN** the property displays `[a, b, c]` and its local editor contains only `[b, c]`
+- **AND** the inherited contribution remains visible and the reader cannot delete `a` locally
+- **WHEN** the reader deletes the local `b` and appends `d` inline
+- **THEN** reopening shows `[a, b, c, d]` with local value `[c, d]`
+- **WHEN** the reader clears the optional local contribution
+- **THEN** only `[a, b]` remains visible and the provider is unchanged
+
+### Requirement: Restore an inherited value or formula
+
+Ardent SHALL offer `@restore-value` in the viewer and inline for a writable local override or explicit absence where the
+writer can restore inheritance. The action SHALL remove the override, resolve the property again and retain its
+declaration. It SHALL apply to the selected value or formula independently. A stale, unauthorized or invalid restore
+SHALL leave all data unchanged.
+
+#### Scenario: Restore from an empty row
+
+- **WHEN** a reader clears an inherited optional priority with `x` and reopens its empty row
+- **THEN** the reader can invoke `@restore-value` to see the provider's current priority
+- **AND** the action becomes unavailable once no local override remains
+
+#### Scenario: Restore the formula independently
+
+- **WHEN** a reader clears `formula` on an editable declaration with a local list
+- **THEN** its receivers use only their own contributions and the declaration shows an explicit clear
+- **WHEN** the reader uses `@restore-value` on that formula row
+- **THEN** the inherited formula reappears and local lists remain unchanged
+
+#### Scenario: Recheck a restore before writing
+
+- **WHEN** another session changes the local contribution, formula or write permission before restoration
+- **THEN** the browser reports a stale edit and preserves the newer state
