@@ -26,7 +26,7 @@ pub use agent::{
     AgentFeedback, AgentPlan, AgentReply, AgentRequest, CommittedAgentEdit, ConversationTurn,
     HostedAgent, Speaker,
 };
-use ardent_core::actions::SourceActions;
+use ardent_core::{actions::SourceActions, outline};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -516,9 +516,7 @@ impl Browser {
                     .as_ref()
                     .is_some_and(|f| f.path == dialog.request.file)
             {
-                follow = selections
-                    .last()
-                    .map(|p| ardent_core::outline::source_file(p));
+                follow = selections.last().map(|p| outline::source_file(p));
             }
         }
         self.restore_failed_command();
@@ -538,7 +536,7 @@ impl Browser {
                 && let Some(target) = selections
                     .into_iter()
                     .rev()
-                    .find(|node| ardent_core::outline::source_file(node) == path)
+                    .find(|node| outline::source_file(node) == path)
             {
                 page.select_created(target);
             }

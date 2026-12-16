@@ -1,8 +1,8 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use ardent_core::actions::ActionId;
-use ardent_core::actions::{PreviewRequest, PropertyBinding};
+use ardent_core::actions::{ActionId, ActionPreview, PreviewRequest, PropertyBinding};
+use ardent_core::view::FieldValue;
 use clap::Subcommand;
 
 use crate::sync::{self, Project};
@@ -180,7 +180,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                     .into_iter()
                     .flatten()
                 {
-                    if let ardent_core::view::FieldValue::Text(path) = parent {
+                    if let FieldValue::Text(path) = parent {
                         writeln!(
                             output,
                             "move-node into {path:?} on {node_path} (this node and all its descendants)"
@@ -235,7 +235,7 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
                     .map_err(|e| e.to_string())?;
                 let digest = review.request.digest().map_err(|e| e.to_string())?;
                 let edit = review.request.edit;
-                ardent_core::actions::ActionPreview::Complete {
+                ActionPreview::Complete {
                     node_path: edit.result_path,
                     digest,
                     replacements: edit.replacements,

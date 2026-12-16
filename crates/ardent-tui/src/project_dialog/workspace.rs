@@ -2,7 +2,7 @@ use std::io;
 
 use crate::value_choices::ValueChoices;
 use ardent_core::actions::{
-    ActionPreview, Created, PreviewRequest, SourceActions, WorkspaceActionOffer,
+    ActionId, ActionPreview, Created, PreviewRequest, SourceActions, WorkspaceActionOffer,
 };
 use ardent_core::commands::{Command, CommandError, NodeCommands, Target};
 use ardent_core::{tags::ValueType, view::FieldValue};
@@ -105,7 +105,7 @@ impl Dialog {
                         _ => None,
                     })
                     .collect();
-                if offer.id == ardent_core::actions::ActionId::MoveNode && supplied.is_empty() {
+                if offer.id == ActionId::MoveNode && supplied.is_empty() {
                     self.input.values[0] = "into".into();
                 }
                 self.input.focus = offer.arguments.len() - 1;

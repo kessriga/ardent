@@ -1,4 +1,4 @@
-use super::{Component, actions::scan};
+use super::{Component, actions};
 use ardent_format_guest::relocation::{Boundary, Guest, Receipt, Selection};
 
 #[cfg(target_arch = "wasm32")]
@@ -16,7 +16,7 @@ impl Guest for Component {
     }
 
     fn select(source: Vec<u8>, node: u32) -> Result<Option<Selection>, String> {
-        let nodes = scan(&source)?;
+        let nodes = actions::scan(&source)?;
         let Some(section) = nodes.get(node as usize).filter(|n| n.kind == "heading") else {
             return Ok(None);
         };
@@ -37,7 +37,7 @@ impl Guest for Component {
         parent: Option<u32>,
         payload: Vec<u8>,
     ) -> Result<Option<Boundary>, String> {
-        let nodes = scan(&source)?;
+        let nodes = actions::scan(&source)?;
         let offset = if let Some(index) = parent {
             let Some(section) = nodes.get(index as usize).filter(|n| n.kind == "heading") else {
                 return Ok(None);
@@ -73,7 +73,7 @@ impl Guest for Component {
             .concat();
             let start = offset + prefix.len();
             let end = start + payload.len() + suffix.len();
-            if scan(&candidate)?.iter().any(|node| {
+            if actions::scan(&candidate)?.iter().any(|node| {
                 node.span.start as usize == start
                     && node.kind == "heading"
                     && node.parent == parent
