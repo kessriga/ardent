@@ -1,10 +1,11 @@
 ---
 id: TASK-61
 title: Let tags require local and inherited properties
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@codex'
 created_date: '2026-12-16 10:44'
-updated_date: '2026-12-16 11:39'
+updated_date: '2026-12-16 22:53'
 labels: []
 dependencies:
   - TASK-62
@@ -16,6 +17,9 @@ references:
   - openspec/specs/ardent-schemas/spec.md
   - openspec/specs/outline-browser/spec.md
   - wit/format.wit
+  - openspec/changes/task-61-tag-requirements
+  - openspec/specs/computed-node-properties/spec.md
+  - openspec/specs/source-actions/spec.md
 type: feature
 ordinal: 61000
 ---
@@ -49,6 +53,9 @@ action arguments, tag applications and fields of composite values. TASK-60 owns 
 - [ ] #14 Canceling or invalid input leaves declarations and values intact. Saved edits survive sync and reopen.
 - [ ] #15 Mark required properties with `*` in the property list and inline. Remove the mark with the last requirement.
 - [ ] #16 Change the default from 5 to 7. After sync and reopen, 100 nodes that received 5 keep it. New drafts offer 7.
+- [ ] #17 Only the local list is editable. The formula of `⁘system.tag.requires` stays fixed at `union(this)`.
+- [ ] #18 Reject required formulas that read optional properties, even indirectly, when declarations change.
+- [ ] #19 Each initialized node owns its value through provider edits and can restore valid inheritance independently.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -60,3 +67,11 @@ action arguments, tag applications and fields of composite values. TASK-60 owns 
 - [ ] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Specify requirements, formula checks and initialization. Review storage and migration before implementation.
+2. Apply the reviewed change with tests for inheritance, creation, edits and persistence.
+3. Verify the behavior, update documentation and archive the change after the final checks.
+<!-- SECTION:PLAN:END -->
