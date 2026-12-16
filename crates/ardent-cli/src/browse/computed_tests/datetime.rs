@@ -284,6 +284,7 @@ fn synced(root: &Path, path: &str) -> TestResult<Document> {
 fn standalone_property_recomputes_its_base_after_a_saved_type_edit() -> TestResult {
     use crate::sync::{Project, views};
     use ardent_core::project_tags::TagHost;
+    use ardent_core::tags::{DeclarationValue, ValueType};
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -323,7 +324,8 @@ tag-extensions:
         let target = EditTarget {
             kind: EditKind::TagField {
                 owner: "due".into(),
-                local: Some(from.into()),
+                declaration: ValueType::TypeReference,
+                local: Some(DeclarationValue::Text(from.into())),
             },
             file: "Tags".into(),
             node: "Tags#project/due".into(),
@@ -340,6 +342,33 @@ tag-extensions:
     change("String", "datetime.DateTime")?;
     check("datetime.date-property", false)?;
     assert!(!fs::read_to_string(path)?.contains("base: datetime.date-property"));
+    Ok(())
+}
+
+#[test]
+fn an_unassigned_date_default_has_inspectable_fields() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    fs::write(root.join("lib.rs"), "fn observe() {}\n")?;
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1
+formats: {rust: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  issue:
+    properties: {due: {type: datetime.DateTime, default: '2028-02-29'}}
+tag-extensions:
+  rust.fn: {tags: [issue]}
+",
+    )?;
+    let document = synced(root, "lib.rs")?;
+    let fields = &document.value_types["datetime.DateTime"].values["2028-02-29"];
+    assert_eq!(fields.get("date").map(String::as_str), Some("2028-02-29"));
+    assert!(!fields.contains_key("time"));
     Ok(())
 }
 

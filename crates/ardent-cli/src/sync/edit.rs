@@ -6,7 +6,7 @@ use std::path::Path;
 use ardent_core::layout;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{ReferenceType, TagDefinitions};
+use ardent_core::tags::{ReferenceType, TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, ViewPlugin};
 
 use super::tag_definitions::Catalog;
@@ -36,7 +36,8 @@ impl Edit<'_> {
             | EditKind::AddProperty { .. }
             | EditKind::Declaration {
                 field:
-                    DeclarationField::ValueTypeSetting {
+                    DeclarationField::PropertyDefault
+                    | DeclarationField::ValueTypeSetting {
                         setting: ReferenceType::TARGET_TAG,
                         ..
                     },
@@ -44,7 +45,8 @@ impl Edit<'_> {
             }
             | EditKind::LocalDeclaration {
                 field:
-                    DeclarationField::ValueTypeSetting {
+                    DeclarationField::PropertyDefault
+                    | DeclarationField::ValueTypeSetting {
                         setting: ReferenceType::TARGET_TAG,
                         ..
                     },
@@ -84,6 +86,30 @@ impl Edit<'_> {
             .map(|node| node.type_tag)
     }
 
+    fn check_unset_provider(self, report: &Report) -> io::Result<()> {
+        let Some(key) = self.target.kind.unset_declaration() else {
+            return Ok(());
+        };
+        let kind = match self.target.kind.writer() {
+            EditKind::Tag { declaration, .. }
+            | EditKind::UnsetTag { declaration, .. }
+            | EditKind::TagField { declaration, .. }
+            | EditKind::ChildDefault { declaration, .. } => Some(*declaration),
+            EditKind::Stored | EditKind::UnsetStored { .. } => report
+                .tag_definitions
+                .property_definition(key)
+                .and_then(|d| d.kind()),
+            _ => None,
+        };
+        if let Some(ValueType::Plugin(id)) = kind {
+            report
+                .values
+                .require_type(id.as_str())
+                .map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn commit(
         self,
         dir: &Path,
@@ -92,6 +118,7 @@ impl Edit<'_> {
         formats: &mut [FormatPlugin],
         views: &mut [ViewPlugin],
     ) -> io::Result<()> {
+        self.check_unset_provider(report)?;
         let Self {
             target,
             value,
@@ -118,7 +145,6 @@ impl Edit<'_> {
                 views::choice_edit::commit(dir, report, target, active)
             }
             EditKind::Command { .. }
-            | EditKind::ResetValue { .. }
             | EditKind::UnsetValue { .. }
             | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }
@@ -137,17 +163,9 @@ impl Edit<'_> {
                 owner: PropertyOwner::Node { .. },
                 ..
             } => views::commit(dir, report, format, views, target, value, active),
-            EditKind::ChildDefault { .. } | EditKind::TagField { .. } => {
-                let definition = report.tag_definitions.property_definition(&target.field);
-                let check = match definition.filter(|_| !value.is_empty()) {
-                    Some(definition) => {
-                        views::reference_choices::validate(dir, report, &definition, value)
-                    }
-                    None => Ok(()),
-                };
-                check.and_then(|()| definition_edit::commit(dir, target, value, active, report))
-            }
-            EditKind::Declaration { .. }
+            EditKind::ChildDefault { .. }
+            | EditKind::TagField { .. }
+            | EditKind::Declaration { .. }
             | EditKind::AppendDeclaredTag { .. }
             | EditKind::AddProperty {
                 owner: PropertyOwner::Tag(_),

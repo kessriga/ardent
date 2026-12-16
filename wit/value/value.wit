@@ -54,6 +54,20 @@ world command-plugin {
     export commands;
 }
 
+interface defaults {
+    /// Each declared type supplies its canonical text or explicitly has no value.
+    describe-defaults: func() -> list<tuple<string, option<string>>>;
+}
+
+world default-provider {
+    export defaults;
+}
+
+world datetime-plugin {
+    include command-plugin;
+    include default-provider;
+}
+
 world interactive-plugin {
     include command-plugin;
     import prompt: func(label: string) -> string;

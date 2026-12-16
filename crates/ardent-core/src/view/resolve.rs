@@ -345,12 +345,14 @@ impl ViewEntry {
         for member in self.properties.values() {
             if let MemberDefinition::Detailed {
                 kind,
-                allowed_values: Some(choices),
+                allowed_values,
+                default,
                 ..
             } = member
                 && kind.kind().choice_kind() == ValueType::Reference
             {
-                for choice in choices {
+                let defaults = default.iter().flat_map(DeclarationValue::items);
+                for choice in allowed_values.iter().flatten().chain(defaults) {
                     if let DeclarationValue::Text(text) = choice {
                         visit_text(text);
                     }
@@ -440,12 +442,14 @@ impl ViewEntry {
         for member in self.properties.values_mut() {
             if let MemberDefinition::Detailed {
                 kind,
-                allowed_values: Some(choices),
+                allowed_values,
+                default,
                 ..
             } = member
                 && kind.kind().choice_kind() == ValueType::Reference
             {
-                for choice in choices {
+                let defaults = default.iter_mut().flat_map(DeclarationValue::items_mut);
+                for choice in allowed_values.iter_mut().flatten().chain(defaults) {
                     if let DeclarationValue::Text(text) = choice {
                         visit(text);
                     }

@@ -4,7 +4,7 @@ title: Let properties declare how they inherit values
 status: To Do
 assignee: []
 created_date: '2026-12-16 11:06'
-updated_date: '2026-12-16 11:07'
+updated_date: '2026-12-16 11:40'
 labels: []
 dependencies: []
 references:
@@ -35,6 +35,8 @@ list, but `⁘system.root.commands` collects commands from several ancestors. TA
 - [ ] #7 `⁘system.root.commands` uses `union`. Each command appears once and still needs its underlying action.
 - [ ] #8 For ordinary properties, `false` maps to `none`. `true` or an omitted `inherit-value` maps to `replace`.
 - [ ] #9 Tests cover shared ancestors, local edits, sync and reopen. Document how to update old declarations.
+- [ ] #10 With `replace`, clearing an optional property keeps it unset through ancestor edits, sync and reopen.
+- [ ] #11 With `replace`, a separate action removes a local value or local absence and restores inheritance.
 <!-- AC:END -->
 
 ## Definition of Done

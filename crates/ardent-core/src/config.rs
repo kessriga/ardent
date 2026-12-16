@@ -8,7 +8,7 @@ use std::fmt;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::tags::{TagDefinitions, TagExtension};
+use crate::tags::{DeclarationError, TagDefinitions, TagExtension};
 use crate::view::Reference;
 use crate::yaml::{self, ReadError};
 
@@ -137,7 +137,7 @@ pub enum ConfigScope {
 pub enum ConfigError {
     Read(ReadError),
     InvalidThemeSelector,
-    InvalidTags(String),
+    InvalidTags(DeclarationError),
     ProjectBrowserPreferences,
     /// A plugin name breaks the rule of the spec `ardent-layout`, "Plugin names".
     InvalidPluginName(String),

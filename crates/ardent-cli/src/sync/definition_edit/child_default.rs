@@ -40,11 +40,9 @@ pub(super) fn edit(
         if declaration != key || !draft.is_empty() {
             return Err(stale());
         }
-        Some(
-            definitions
-                .reset_child_default(owner, child, key)
-                .map_err(io::Error::other)?,
-        )
+        definitions
+            .unset_child_default(owner, child, key)
+            .map_err(io::Error::other)?
     } else {
         if draft.is_empty() && local.is_none() {
             return Ok(());
@@ -160,10 +158,21 @@ tag-definitions:
         })
     }
 
+    fn assert_override_removed(saved: &str, key: &str) -> io::Result<()> {
+        let fields = Config::browse_settings(saved)
+            .map_err(io::Error::other)?
+            .tag_definitions
+            .child_default_fields("review", "reminder")
+            .ok_or_else(stale)?;
+        assert!(!fields.iter().any(|field| field.key == key), "{saved}");
+        Ok(())
+    }
+
     #[test]
     fn resetting_a_named_default_saves_a_local_empty_and_preserves_a_restriction() -> io::Result<()>
     {
-        let config = CONFIG.replace("priority: number", "priority: {type: number, allowed-values: [3]}, choice: tag, other: reference")
+        let config = CONFIG.replace("priority: number", "priority: {type: number, allowed-values: [3]}, choice: tag, other: reference, status: {type: string, allowed-values: [open, closed]}")
+            .replace("review.priority: 3", "review.priority: 3, review.status: open")
             .replace("system.root.description: \"initial\"", "review.choice: review, review.other: '@[a.md]', system.root.description: \"initial\"");
         let defs = Config::browse_settings(&config)
             .map_err(io::Error::other)?
@@ -183,19 +192,20 @@ tag-definitions:
             assert!(!target(&saved, "note", key)?.original.is_empty());
             assert!(definition_edit::edit(&saved, &field, "", &defs).is_err());
         }
-        let mut restricted = target(&config, "reminder", "review.priority")?;
-        restricted.kind = EditKind::ResetValue {
-            declaration: restricted.field.clone(),
-            writer: Box::new(restricted.kind),
-        };
-        let error = definition_edit::edit(&config, &restricted, "0", &defs)
-            .expect_err("zero is outside allowed choices");
-        assert!(error.to_string().contains("does not permit its default"));
+        for key in ["review.priority", "review.status"] {
+            let mut restricted = target(&config, "reminder", key)?;
+            restricted.kind = EditKind::UnsetValue {
+                declaration: restricted.field.clone(),
+                writer: Box::new(restricted.kind),
+            };
+            let saved = definition_edit::edit(&config, &restricted, "", &defs)?;
+            assert_override_removed(&saved, key)?;
+        }
         Ok(())
     }
 
     #[test]
-    fn resetting_a_number_uses_the_representation_of_the_permitted_zero() -> io::Result<()> {
+    fn an_explicit_zero_is_preserved_until_cleared() -> io::Result<()> {
         let config = CONFIG.replace(
             "priority: number",
             "priority: {type: number, allowed-values: [0.0, 3]}",
@@ -203,14 +213,16 @@ tag-definitions:
         let defs = Config::browse_settings(&config)
             .map_err(io::Error::other)?
             .tag_definitions;
-        let mut field = target(&config, "reminder", "review.priority")?;
-        field.kind = EditKind::ResetValue {
+        let field = target(&config, "reminder", "review.priority")?;
+        let saved = definition_edit::edit(&config, &field, "0", &defs)?;
+        let mut field = target(&saved, "reminder", "review.priority")?;
+        assert_eq!(field.original, "0");
+        field.kind = EditKind::UnsetValue {
             declaration: field.field.clone(),
             writer: Box::new(field.kind),
         };
-        let saved = definition_edit::edit(&config, &field, "0", &defs)?;
-        assert_eq!(target(&saved, "reminder", "review.priority")?.original, "0");
-        Ok(())
+        let cleared = definition_edit::edit(&saved, &field, "", &defs)?;
+        assert_override_removed(&cleared, "review.priority")
     }
 
     #[test]

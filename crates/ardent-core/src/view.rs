@@ -794,6 +794,20 @@ mod tests {
         entry.visit_node_paths(None, |p| visited.push(p.to_owned()));
         assert!(visited.ends_with(&[old.to_owned(), other.to_owned()]));
 
+        let defaults = |first: &str, second: &str| {
+            let mut member = MemberDefinition::draft(ValueType::ReferenceList, Some(vec![]));
+            if let MemberDefinition::Detailed { default, .. } = &mut member {
+                *default = Some(DeclarationValue::List(vec![
+                    DeclarationValue::Text(format!("@[{first}]")),
+                    DeclarationValue::Text(format!("@[{second}]")),
+                ]));
+            }
+            member
+        };
+        entry
+            .properties
+            .insert("peers".into(), defaults(old, other));
+        assert!(entry.properties["peers"].explicit_default().is_some());
         let before = outline(&[(old, "0000000000000001"), (other, "0000000000000002")]);
         AnchorIndex::new([("notes.md", &before)]).update_refs_after_edit(entry, None);
         assert!(entry.refs.iter().any(|r| r.path == old));
@@ -812,6 +826,7 @@ mod tests {
             None
         ));
         assert_eq!(entry.properties["next"], choices(&[renamed, moved]));
+        assert_eq!(entry.properties["peers"], defaults(renamed, moved));
         assert_eq!(
             entry.fields["@self.next"],
             FieldValue::Text(format!("@[{moved}]"))

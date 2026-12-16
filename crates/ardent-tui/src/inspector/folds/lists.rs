@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::tags::{TagDefinitions, ValueType};
 
 use super::{Contents, Document, Field, Page, PropertyCursor, PropertyList, Row, property};
@@ -11,6 +11,9 @@ pub(super) fn structured_kind(
     contents: &Contents,
 ) -> Option<ValueType> {
     let kind = match contents {
+        Contents::Definition(owner, DeclarationField::PropertyDefault) => {
+            doc.definition(owner)?.kind()?
+        }
         Contents::TagField(_, kind) => *kind,
         Contents::ChildDefault(_, _, field) => field.kind,
         Contents::Scalar => doc.definition(declaration?)?.kind()?,
@@ -108,15 +111,11 @@ impl Row<'_> {
             .edit_target(&page.document)
             .cloned()
             .or_else(|| self.declaration_edit_target(&page.document, page.tree.selected))?;
-        matches!(
-            &target.kind,
-            EditKind::AssignedTags { .. }
-                | EditKind::FixedChoices { .. }
-                | EditKind::TagField { .. }
-                | EditKind::Tag { .. }
-                | EditKind::UnsetTag { .. }
-                | EditKind::ChildDefault { .. }
-        )
+        (target.kind.is_ordinary_list_writer()
+            || matches!(
+                &target.kind,
+                EditKind::AssignedTags { .. } | EditKind::FixedChoices { .. }
+            ))
         .then_some(target)
     }
 }

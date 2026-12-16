@@ -506,6 +506,16 @@ choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or 
 project's known tags. For `List<Tag>`, this rule applies to each item. For example, `system.root.tags` shows
 `allowed-values: []` and its editor offers the current tags.
 
+A property can supply a starting value when an operation asks for a default. For example,
+`priority: {type: integer, default: 5}` supplies 5 for that property alone. Ardent checks an explicit default when you
+save the declaration. Without one, Ardent checks the type's default when the operation requests it. For example, an
+Integer can have a minimum of 1 even though its intrinsic zero falls outside that range.
+
+Boolean defaults to `false`, Integer and Number to zero, String to `""`, List to `[]` and Range to `0..0`. Other
+built-in types and `datetime.DateTime` supply no value. A plugin can supply its own fixed default. Assigning a tag
+leaves missing optional properties unset. A default never replaces an existing value or answers a creation prompt on
+your behalf.
+
 A newly declared constrained String starts unset. Its value stays blank until you press `e` and pick a choice. If you
 choose the empty String, the row shows `(empty)`.
 
@@ -723,10 +733,14 @@ those links and the tag's saved values, including values hidden on nodes that on
 directly to the deleted tag gets base `#system.tag`. Creating a tag with the deleted name starts with fresh values.
 
 A property with value inheritance enabled follows its provider until you edit it on that entity. Press `x` on a writable
-optional property in the viewer or inline to set its local default. Lists become empty, Strings become `""`, numbers
-become zero, and Booleans default to false unless their declaration supplies a different default. For example,
-`show-when-empty` defaults to true. A Tag or Reference can have no selection. If the default is outside the permitted
-values, the edit leaves the current value in place. Later changes on the provider leave a local default alone.
+optional property in the viewer or inline to clear its value. A cleared inherited property stays unset when the provider
+changes. Save a value with `e` to take ownership of it, even if the value is `0`, `false`, `""` or `[]`. Clearing
+`show-when-empty` restores the visibility rule for a missing setting. Source properties support `x` only when their
+format can remove the property.
+
+In the Inspector, open a project or node-local property declaration and edit `default` with `e`. Press `x` on that row
+to remove the explicit default and use the type's default on the next request. Neither operation changes existing
+values. Readers sharing a project must support the schema 1 `default` key before you save it.
 
 When turning inheritance off, review the number of entities that will detach. Each required property keeps a local copy
 of its current value. Optional properties become empty. Turning inheritance on again lets new entities inherit.

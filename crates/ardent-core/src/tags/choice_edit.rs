@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{DeclarationValue, MemberDefinition, ValueType};
+use super::{DeclarationError, DeclarationValue, MemberDefinition, ValueType};
 use crate::view::FieldValue;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,11 +27,12 @@ impl ChoiceEdit {
     /// declaration. An edited item's origin refers to that baseline. A replacement maps a removed
     /// baseline item to the index of its replacement in the final list.
     pub fn new(
+        key: &str,
         original: &MemberDefinition,
         baseline: &[FieldValue],
         edited: &[(Option<usize>, FieldValue)],
         replacements: &BTreeMap<usize, usize>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, DeclarationError> {
         let definition = original.property_definition();
         let declared = original.settings().0;
         let kind = declared.choice_kind();
@@ -63,7 +64,7 @@ impl ChoiceEdit {
                     .0
                     .is_some_and(|origin| groups.get(key).is_some_and(|g| g.contains(&origin)))
                 {
-                    return Err(format!("Choice {} is a duplicate.", index + 1));
+                    return Err(format!("Choice {} is a duplicate.", index + 1).into());
                 }
             }
         }
@@ -113,6 +114,9 @@ impl ChoiceEdit {
             MemberDefinition::Type(_) => updated = MemberDefinition::draft(declared, Some(values)),
             MemberDefinition::Detailed { allowed_values, .. } => *allowed_values = Some(values),
         }
+        updated
+            .property_definition()
+            .validate_declared_default(key)?;
         Ok(Self {
             updated,
             choices,
@@ -217,7 +221,7 @@ mod tests {
             (Some(0), baseline[1].clone()),
             (Some(1), baseline[0].clone()),
         ];
-        let edit = ChoiceEdit::new(&original, &baseline, &edited, &BTreeMap::new())?;
+        let edit = ChoiceEdit::new("test", &original, &baseline, &edited, &BTreeMap::new())?;
         assert_eq!(edit.remap(&baseline[0]), Ok(baseline[1].clone()));
         assert_eq!(edit.remap(&baseline[1]), Ok(baseline[0].clone()));
         assert_eq!(edit.choices(), &[baseline[1].clone(), baseline[0].clone()]);
@@ -232,15 +236,21 @@ mod tests {
         let baseline = [text("a"), text("b")];
         let original = member(&["a", "b"]);
         let edited = [(Some(1), text("b"))];
-        let edit = ChoiceEdit::new(&original, &baseline, &edited, &BTreeMap::new())?;
+        let edit = ChoiceEdit::new("test", &original, &baseline, &edited, &BTreeMap::new())?;
         assert_eq!(edit.remap(&text("b")), Ok(text("b")));
         assert_eq!(
             edit.remap(&text("a")),
             Err(ChoiceRemapError::ReplacementRequired(0))
         );
-        let edit = ChoiceEdit::new(&original, &baseline, &edited, &BTreeMap::from([(0, 0)]))?;
+        let edit = ChoiceEdit::new(
+            "test",
+            &original,
+            &baseline,
+            &edited,
+            &BTreeMap::from([(0, 0)]),
+        )?;
         assert_eq!(edit.remap(&text("a")), Ok(text("b")));
-        let edit = ChoiceEdit::new(&original, &baseline, &[], &BTreeMap::new())?;
+        let edit = ChoiceEdit::new("test", &original, &baseline, &[], &BTreeMap::new())?;
         assert_eq!(edit.remap(&text("a")), Ok(text("a")));
         assert_eq!(edit.remap(&text("b")), Ok(text("b")));
         Ok(())
@@ -251,12 +261,12 @@ mod tests {
         let baseline = [text("a")];
         let edited = [(Some(0), text(""))];
         let mut original = member(&["a"]);
-        let edit = ChoiceEdit::new(&original, &baseline, &edited, &BTreeMap::new())?;
+        let edit = ChoiceEdit::new("test", &original, &baseline, &edited, &BTreeMap::new())?;
         assert_eq!(edit.remap(&text("a")), Ok(text("")));
         if let MemberDefinition::Detailed { required, .. } = &mut original {
             *required = true;
         }
-        let edit = ChoiceEdit::new(&original, &baseline, &edited, &BTreeMap::new())?;
+        let edit = ChoiceEdit::new("test", &original, &baseline, &edited, &BTreeMap::new())?;
         assert!(matches!(
             edit.remap(&text("a")),
             Err(ChoiceRemapError::Invalid(_))
@@ -283,7 +293,7 @@ mod tests {
         let original = MemberDefinition::draft(ValueType::Number, Some(options));
         let decide = |edited: &[(Option<usize>, FieldValue)],
                       replacements: BTreeMap<usize, usize>| {
-            ChoiceEdit::new(&original, &baseline, edited, &replacements)
+            ChoiceEdit::new("test", &original, &baseline, edited, &replacements)
         };
 
         // One edit repairs the ones. The duplicate zeros are still attached to their own origins.
@@ -370,12 +380,12 @@ mod tests {
         let baseline = [text("a")];
         let original = member(&["a"]);
         let invalid = |edited: &[(Option<usize>, FieldValue)]| {
-            ChoiceEdit::new(&original, &baseline, edited, &BTreeMap::new()).is_err()
+            ChoiceEdit::new("test", &original, &baseline, edited, &BTreeMap::new()).is_err()
         };
         assert!(invalid(&[(Some(1), text("a"))]));
         assert!(invalid(&[(Some(0), FieldValue::Flag(true))]));
         assert!(invalid(&[(Some(0), text("a")), (Some(0), text("b"))]));
         assert!(invalid(&[(Some(0), text("a")), (None, text("a"))]));
-        assert!(ChoiceEdit::new(&original, &[], &[], &BTreeMap::new()).is_err());
+        assert!(ChoiceEdit::new("test", &original, &[], &[], &BTreeMap::new()).is_err());
     }
 }

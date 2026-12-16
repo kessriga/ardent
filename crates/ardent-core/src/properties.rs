@@ -7,7 +7,7 @@ use crate::layout::{DirectorySync, PublishedDirectory, RecoveryRequired};
 
 use crate::actions::ArgumentEditor;
 use crate::commands::CommandId;
-use crate::tags::{MemberDefinition, ReferenceType, TypeSetting, ValueType};
+use crate::tags::{DeclarationValue, MemberDefinition, ReferenceType, TypeSetting, ValueType};
 use crate::view::FieldValue;
 
 /// A named display value. Its provider chooses whether it may appear beneath a node.
@@ -30,6 +30,7 @@ pub enum DeclarationField {
     },
     PropertyInline,
     PropertyInheritValue,
+    PropertyDefault,
     PropertyRequired,
     PropertyShowWhenEmpty,
     PropertyDescription,
@@ -46,6 +47,14 @@ impl DeclarationField {
         }
     }
 
+    /// Changes that can invalidate an explicit property default.
+    pub fn affects_default(self) -> bool {
+        matches!(
+            self,
+            Self::PropertyDefault | Self::PropertyRequired | Self::ValueTypeSetting { .. }
+        )
+    }
+
     pub fn is_reference_target(self) -> bool {
         matches!(
             self,
@@ -56,11 +65,21 @@ impl DeclarationField {
         )
     }
 
+    /// Settings whose empty edit has a different meaning from an explicit unset.
+    pub fn unset_key(self) -> Option<&'static str> {
+        match self {
+            Self::PropertyDefault => Some("system.property.default"),
+            Self::PropertyDescription | Self::TagDescription => Some("system.root.description"),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::ValueTypeSetting { setting, .. } => setting.name,
             Self::PropertyInline => "inline",
             Self::PropertyInheritValue => "inherit-value",
+            Self::PropertyDefault => "default",
             Self::PropertyRequired => "required",
             Self::PropertyDescription | Self::TagDescription => "description",
             Self::TagColor => "color",
@@ -80,6 +99,7 @@ impl DeclarationField {
             Self::ValueTypeSetting { .. }
                 | Self::PropertyInline
                 | Self::PropertyInheritValue
+                | Self::PropertyDefault
                 | Self::PropertyRequired
                 | Self::PropertyShowWhenEmpty
                 | Self::PropertyDescription
@@ -144,11 +164,6 @@ pub enum EditKind {
         member: MemberDefinition,
         changes: Option<Box<ChoiceChanges>>,
     },
-    /// Recheck the optional declaration and its default under the writer's lock.
-    ResetValue {
-        declaration: String,
-        writer: Box<EditKind>,
-    },
     /// Clear the selected property through the writer that owns its edit target.
     UnsetValue {
         declaration: String,
@@ -166,7 +181,8 @@ pub enum EditKind {
     },
     TagField {
         owner: String,
-        local: Option<String>,
+        declaration: ValueType,
+        local: Option<DeclarationValue>,
     },
     AddProperty {
         owner: PropertyOwner,
@@ -196,6 +212,7 @@ pub enum EditKind {
     Declaration {
         field: DeclarationField,
         local: Option<String>,
+        member: Option<Box<MemberDefinition>>,
     },
     LocalDeclaration {
         field: DeclarationField,
@@ -221,32 +238,31 @@ pub enum EditKind {
 }
 
 impl EditKind {
+    pub fn is_ordinary_list_writer(&self) -> bool {
+        matches!(
+            self,
+            Self::TagField { .. }
+                | Self::Tag { .. }
+                | Self::UnsetTag { .. }
+                | Self::ChildDefault { .. }
+                | Self::Declaration {
+                    field: DeclarationField::PropertyDefault,
+                    ..
+                }
+                | Self::LocalDeclaration {
+                    field: DeclarationField::PropertyDefault,
+                    ..
+                }
+        )
+    }
+
     pub fn writer(&self) -> &Self {
         match self {
             Self::Command { writer, .. }
-            | Self::ResetValue { writer, .. }
             | Self::UnsetValue { writer, .. }
             | Self::ChangeInheritance { writer, .. } => writer,
             kind => kind,
         }
-    }
-
-    pub fn validate_reset(
-        &self,
-        key: &str,
-        definition: Option<&crate::tags::PropertyDefinition>,
-        draft: &str,
-    ) -> Result<(), String> {
-        if let Self::ResetValue { declaration, .. } = self {
-            let default = definition
-                .filter(|_| declaration == key)
-                .ok_or_else(|| format!("{key}: the property declaration changed"))?
-                .reset_value(key)?;
-            if default != Some(draft) {
-                return Err(format!("{key}: the property default changed"));
-            }
-        }
-        Ok(())
     }
 
     pub fn unset_declaration(&self) -> Option<&str> {

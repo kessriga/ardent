@@ -33,6 +33,7 @@ fn target(section: &str, key: &str) -> EditTarget {
     EditTarget {
         kind: EditKind::Declaration {
             field: DeclarationField::PropertyInline,
+            member: None,
             local: Some("false".into()),
         },
         file: String::new(),
@@ -135,7 +136,10 @@ fn list_created_on_a_format_tag_preserves_values_across_edits() -> io::Result<()
     field.original = before.into();
     field.kind = EditKind::TagField {
         owner: owner.into(),
-        local: Some(before.into()),
+        declaration: ValueType::StringList,
+        local: Some(DeclarationValue::List(
+            ["b", "a"].map(|v| DeclarationValue::Text(v.into())).into(),
+        )),
     };
     let edited = definition_edit::edit(&saved, &field, r#"["a"]"#, &formats)?;
     assert!(definition_edit::edit(&edited, &field, "[]", &formats).is_err());
@@ -231,6 +235,7 @@ fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
     let mut field = target("tag-definitions", "base.priority");
     field.kind = EditKind::TagField {
         owner: "review".into(),
+        declaration: ValueType::Integer,
         local: None,
     };
     field.row_name.clone_from(&field.field);
@@ -246,32 +251,35 @@ fn edits_and_clears_the_existing_field_of_a_final_tag() -> io::Result<()> {
     );
     field.kind = EditKind::TagField {
         owner: "review".into(),
-        local: Some("3".into()),
+        declaration: ValueType::Integer,
+        local: defs
+            .local_tag_field_value("review", "base.priority")
+            .cloned(),
     };
     field.original = "3".into();
-    field.kind = EditKind::ResetValue {
+    field.kind = EditKind::UnsetValue {
         declaration: field.field.clone(),
         writer: Box::new(field.kind),
     };
-    let cleared = definition_edit::edit(&saved, &field, "0", &resolved)?;
+    let cleared = definition_edit::edit(&saved, &field, "", &resolved)?;
     let defs = Config::browse_settings(&cleared)
         .map_err(io::Error::other)?
         .tag_definitions;
     assert_eq!(
         defs.local_tag_field("review", "base.priority").as_deref(),
-        Some("0")
+        None
     );
     assert_eq!(
         defs.tag_property_value("review", "base.priority")
             .as_deref(),
-        Some("0")
+        None
     );
     let restricted = saved.replace(
         "priority: integer",
         "priority: {type: integer, allowed-values: [1, 3]}",
     );
     assert_ne!(saved, restricted);
-    assert!(definition_edit::edit(&restricted, &field, "0", &resolved).is_err());
+    definition_edit::edit(&restricted, &field, "", &resolved)?;
     Ok(())
 }
 
@@ -361,11 +369,46 @@ fn open_target(
         kind: EditKind::Declaration {
             field,
             local: current.local,
+            member: current.member,
         },
         row_name: field.name().into(),
         original: current.value,
         ..target(current.section, key)
     })
+}
+
+#[test]
+fn edits_typed_defaults_without_overwriting_values_or_other_declarations() -> io::Result<()> {
+    let formats = extensible_format();
+    let config=CONFIG.replace("    properties:\n      score:", "    fields: {review.score: 7}\n    properties:\n      active: boolean\n      labels: 'list<string>'\n      score:");
+    for (key, first, second) in [
+        ("review.score", "0", "5"),
+        ("review.active", "true", "false"),
+        ("review.labels", r#"["done"]"#, "[]"),
+        ("rust.struct.note", "notes", ""),
+    ] {
+        let open = |s: &str| open_target(s, &formats, key, DeclarationField::PropertyDefault);
+        let target = open(&config)?;
+        let saved = definition_edit::edit(&config, &target, first, &formats)?;
+        assert_eq!(open(&saved)?.original, first);
+        assert!(definition_edit::edit(&saved, &target, second, &formats).is_err());
+        let changed = definition_edit::edit(&saved, &open(&saved)?, second, &formats)?;
+        let mut clear = open(&changed)?;
+        assert_eq!(clear.original, second);
+        assert!(matches!(&clear.kind,EditKind::Declaration{local:Some(value),..} if value==second));
+        clear.kind = EditKind::UnsetValue {
+            declaration: "system.property.default".into(),
+            writer: Box::new(clear.kind),
+        };
+        let removed = definition_edit::edit(&changed, &clear, "", &formats)?;
+        assert!(matches!(
+            open(&removed)?.kind,
+            EditKind::Declaration { local: None, .. }
+        ));
+        assert!(removed.contains("review.score: 7"));
+        assert!(removed.contains("description: words # keep this"));
+    }
+    Ok(())
 }
 
 #[test]
@@ -507,6 +550,13 @@ fn format_property_overrides_only_change_the_selected_declaration() -> io::Resul
     let edited = definition_edit::edit(original, &target, "false", &formats)?;
     assert!(edited.contains("# enabled"));
     assert!(edited.contains("property-overrides:"));
+    let clear = open_target(&edited, &formats, key, field)?;
+    let removed = definition_edit::edit(&edited, &clear, "", &formats)?;
+    assert!(!removed.contains("show-when-empty"));
+    assert_eq!(
+        open_target(&removed, &formats, key, field)?.original,
+        "true"
+    );
     assert!(definition_edit::edit(&edited, &target, "true", &formats).is_err());
     let mut defs = Config::browse_settings(&edited)
         .map_err(io::Error::other)?

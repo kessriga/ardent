@@ -64,7 +64,13 @@ fn locations(config: &Value) -> Vec<Occurrence> {
     for section in SECTIONS {
         for (owner, tag) in entries(&config[section]) {
             for (name, declaration) in entries(&tag["properties"]) {
-                if reference_kind(declaration).is_some() {
+                if let Some(kind) = reference_kind(declaration) {
+                    record(
+                        &mut result,
+                        &[section, owner, "properties", name, "default"],
+                        kind,
+                        &declaration["default"],
+                    );
                     record(
                         &mut result,
                         &[section, owner, "properties", name, "allowed-values"],
@@ -201,12 +207,29 @@ impl Occurrence {
     }
 }
 
-// A string declaration can inherit choices from a reference declaration via a merge key.
-// Override only its inherited sequence, keeping the declaration and its merge in place.
-fn preserve_string_choices(doc: &Document, actual: &Value, expected: &Value) -> io::Result<()> {
+// YAML merges can share a default or fixed choices across Reference and String declarations.
+// Keep the original literals on the String declaration when a reference moves.
+fn preserve_literal_declarations(
+    doc: &Document,
+    actual: &Value,
+    expected: &Value,
+) -> io::Result<()> {
     for section in SECTIONS {
         for (owner, tag) in entries(&expected[section]) {
             for (name, declaration) in entries(&tag["properties"]) {
+                if reference_kind(declaration).is_none()
+                    && let Some(value) = declaration.get("default")
+                    && Some(value) != actual[section][owner]["properties"][name].get("default")
+                {
+                    let keys = [section, owner, "properties", name].map(str::to_owned);
+                    let node = resolved_node(doc, &keys)?;
+                    let mapping = node.as_mapping().ok_or_else(invalid)?;
+                    mapping.set(
+                        "default",
+                        YamlValue::parse_raw(&serde_json::to_string(value)?)
+                            .map_err(io::Error::other)?,
+                    );
+                }
                 let choices = &declaration["allowed-values"];
                 if reference_kind(declaration).is_some()
                     || choices == &actual[section][owner]["properties"][name]["allowed-values"]
@@ -313,7 +336,7 @@ pub(in crate::sync) fn rewrite(
             if current == expected {
                 return Ok(rendered);
             }
-            if independent && preserve_string_choices(&doc, &current, &expected).is_ok() {
+            if independent && preserve_literal_declarations(&doc, &current, &expected).is_ok() {
                 let rendered = file.to_string();
                 if read(&rendered).is_ok_and(|config| config == expected) {
                     return Ok(rendered);
@@ -390,6 +413,9 @@ tag-definitions:
     properties:
       peers: {type: {list: {reference: {target-tag: review}}}, allowed-values: ['@[old]', '@[keep]']}
       words: 'list<string>'
+      preferred: {type: reference, default: '@[old]'}
+      targets: {type: 'list<reference>', default: ['@[old]', '@[keep]']}
+      literal: {type: string, default: '@[old]', allowed-values: ['@[old]']}
     fields:
       review.peers: ['@[old]', '@[keep]', '@[old]']
       review.words: ['@[old]'] # literal list
@@ -404,7 +430,7 @@ tag-extensions:
 "##;
         assert_eq!(
             occurrences(config)?.iter().filter(|p| *p == "old").count(),
-            6
+            8
         );
         let rewritten = rewrite(
             config,
@@ -413,6 +439,13 @@ tag-extensions:
         )?;
         let document = read(&rewritten)?;
         let review = &document["tag-definitions"]["review"];
+        let properties = &review["properties"];
+        assert_eq!(properties["preferred"]["default"], "@[new]");
+        assert_eq!(
+            properties["targets"]["default"],
+            serde_json::json!(["@[new]", "@[keep]"])
+        );
+        assert_eq!(properties["literal"]["default"], "@[old]");
         assert_eq!(
             review["fields"]["review.peers"],
             serde_json::json!(["@[new]", "@[keep]", "@[new]"])

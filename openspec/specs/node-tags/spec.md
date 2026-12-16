@@ -414,6 +414,56 @@ identity SHALL include its declaring tag's full ID.
 - **WHEN** two enabled plugins declare the local tag `task` in the namespace `markdown`
 - **THEN** Ardent reports the conflicting `markdown.task` declaration and identifies both plugins
 
+### Requirement: Define a fixed intrinsic default for every value type
+
+Each built-in and plugin value type SHALL define one intrinsic default. It SHALL be a fixed value or absence. Readers
+SHALL NOT be able to change it. Configuring a type on one declaration SHALL preserve its intrinsic default.
+
+#### Scenario: Request built-in defaults
+
+- **WHEN** a caller requests the intrinsic defaults of Boolean, Integer, Number, String, List and Range
+- **THEN** it receives `false`, `0`, `0`, `""`, `[]` and `0..0` respectively
+- **AND** every List has the same empty default regardless of item type or fixed choices
+
+#### Scenario: Request a default with no value
+
+- **WHEN** a caller requests the intrinsic default of Reference, Tag, Type, Node, NodePath, Property, Action, Argument,
+  Command, Formula, Operation, Color, Value or Dyn
+- **THEN** the result is absence, with no selected target, expression or operation
+
+### Requirement: Select and validate a property default on request
+
+When a caller requests a default, Ardent SHALL choose the property's explicit default if present and otherwise the
+type's intrinsic default. It SHALL check the result against the current declaration and context. It SHALL report an
+invalid result without substituting another value. Absence SHALL fail a requirement. Ordinary lookup SHALL keep missing
+optional properties unset and preserve existing values.
+
+#### Scenario: Keep a default local to its declaration
+
+- **GIVEN** `issue.priority` and `issue.score` are Integers and only `priority` declares a default of 5
+- **WHEN** a caller requests both defaults
+- **THEN** the results are 5 and 0 respectively
+- **WHEN** the default changes to 7
+- **THEN** the next request returns 7 and nodes that already hold 5 or 0 keep their values
+
+#### Scenario: Assign a tag without filling optional properties
+
+- **WHEN** a reader assigns a tag with an optional priority default of 5 to a node with no priority
+- **THEN** the property viewer shows an unset priority and the view entry has no priority field
+- **AND** local, inherited, named child and derived values on other nodes still take precedence over the default
+
+#### Scenario: Check an intrinsic value only when requested
+
+- **WHEN** a reader declares an Integer with minimum 1 and no explicit default
+- **THEN** the declaration succeeds
+- **WHEN** a caller requests a default for that property
+- **THEN** Ardent reports that zero falls outside the range and leaves the property unchanged
+
+#### Scenario: Require a target or a date
+
+- **WHEN** a caller requests a default for a required Reference or `datetime.DateTime` without an explicit default
+- **THEN** Ardent identifies the missing required value and supplies neither a target nor a date
+
 ### Requirement: Control value inheritance on a property declaration
 
 `#system.property` SHALL declare Boolean `inherit-value`, defaulting to true. The viewer and action eligibility SHALL
@@ -426,7 +476,7 @@ entity and property default SHALL remain available.
 - **WHEN** a reader edits an inherited list
 - **THEN** the editor starts with the effective list and saves the edited list on the entity
 - **WHEN** the reader unsets an inherited optional property
-- **THEN** the entity owns its validated default
+- **THEN** the entity records local absence and the provider keeps its value
 
 #### Scenario: Disable inheritance for linked entities
 
@@ -480,7 +530,7 @@ entity and property default SHALL remain available.
 - **THEN** the node sees the priority from `urgent` and can supply its own priority or note
 - **AND** the note authored on `review` is visible in that tag's own viewer and stays unset on the fresh node
 - **WHEN** the reader edits the priority on a final project tag and later clears that override
-- **THEN** the viewer saves each edit and the priority stays at zero after reopening and after a prototype edit
+- **THEN** the viewer saves each edit and the priority stays unset after reopening and after a prototype edit
 
 #### Scenario: Detach on first list edit
 

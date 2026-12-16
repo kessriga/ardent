@@ -1,6 +1,9 @@
 //! Project-owned tag and property settings.
 
-use super::{TagDefinitions, builtins, extensions::PropertyOverride};
+use super::{
+    DeclarationError, DefaultError, MemberDefinition, TagDefinitions, builtins,
+    extensions::PropertyOverride,
+};
 use crate::properties::DeclarationField;
 use crate::theme::Rgb;
 
@@ -10,6 +13,7 @@ pub struct DeclarationEdit {
     pub section: &'static str,
     pub value: String,
     pub local: Option<String>,
+    pub member: Option<Box<MemberDefinition>>,
 }
 
 impl TagDefinitions {
@@ -52,9 +56,11 @@ impl TagDefinitions {
     /// Resolve a qualified property key or tag ID to the project section that owns this setting.
     pub fn declaration_edit(&self, key: &str, field: DeclarationField) -> Option<DeclarationEdit> {
         use DeclarationField::*;
+        let mut snapshot = None;
         let (section, local) = match field {
             PropertyDescription
             | PropertyInline
+            | PropertyDefault
             | PropertyRequired
             | PropertyInheritValue
             | ValueTypeSetting { .. } => {
@@ -64,6 +70,9 @@ impl TagDefinitions {
                         || !member.declared_type().setting_fields().contains(&setting))
                 {
                     return None;
+                }
+                if field == PropertyDefault {
+                    snapshot = Some(Box::new(member.clone()));
                 }
                 (section, member.local_declaration_value(field))
             }
@@ -87,6 +96,7 @@ impl TagDefinitions {
                     };
                 let definition = self.property_definition(key)?;
                 return Some(DeclarationEdit {
+                    member: None,
                     section,
                     value: definition
                         .show_when_empty
@@ -105,6 +115,7 @@ impl TagDefinitions {
             TagShowWhenEmpty => {
                 let (section, local) = self.visibility_destination(key)?;
                 return Some(DeclarationEdit {
+                    member: None,
                     section,
                     value: self.show_when_empty(key).to_string(),
                     local: local.map(|v| v.to_string()),
@@ -112,6 +123,7 @@ impl TagDefinitions {
             }
         };
         Some(DeclarationEdit {
+            member: snapshot,
             section,
             value: local.clone().unwrap_or_default(),
             local,
@@ -133,6 +145,13 @@ impl TagDefinitions {
             return Some(("tag-definitions", tag.show_when_empty));
         }
         Some(("tag-extensions", None))
+    }
+
+    pub fn clear_property_default(&mut self, key: &str) -> Result<(), DefaultError> {
+        self.project_member_mut(key)
+            .ok_or_else(|| DefaultError::UnknownProperty(key.into()))?
+            .clear_default();
+        Ok(())
     }
 
     pub fn own_empty_description(
@@ -164,7 +183,7 @@ impl TagDefinitions {
         key: &str,
         field: DeclarationField,
         value: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), DeclarationError> {
         use DeclarationField::*;
         if self
             .declaration_edit(key, field)
@@ -173,12 +192,19 @@ impl TagDefinitions {
             return Err(format!(
                 "{key}.{} has no project declaration in {section}",
                 field.name()
-            ));
+            )
+            .into());
         }
         match field {
             PropertyShowWhenEmpty if section == "property-overrides" => {
-                let show_when_empty = field.parse_boolean(value)?;
                 let (owner, name) = key.rsplit_once('.').ok_or("missing property owner")?;
+                if value.is_empty() {
+                    if let Some(extension) = self.extensions.get_mut(owner) {
+                        extension.property_overrides.remove(name);
+                    }
+                    return Ok(());
+                }
+                let show_when_empty = field.parse_boolean(value)?;
                 self.extensions
                     .entry(owner.to_owned())
                     .or_default()
@@ -188,6 +214,7 @@ impl TagDefinitions {
             PropertyInline
             | PropertyShowWhenEmpty
             | PropertyDescription
+            | PropertyDefault
             | PropertyRequired
             | PropertyInheritValue
             | ValueTypeSetting { .. } => {
@@ -195,10 +222,9 @@ impl TagDefinitions {
                     .project_property_source(key)
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
-                updated.set_declaration_field(field, value)?;
-                if matches!(field, ValueTypeSetting { .. }) {
-                    let (_, name) = key.rsplit_once('.').ok_or("missing property owner")?;
-                    self.validate_member(name, &updated)?;
+                updated.set_declaration_field(key, field, value)?;
+                if field.affects_default() {
+                    self.validate_member_settings(key, &updated)?;
                 }
                 *self
                     .project_member_mut(key)
@@ -218,7 +244,9 @@ impl TagDefinitions {
                 self.custom.get_mut(key).ok_or("missing custom tag")?.color = color;
             }
             TagShowWhenEmpty => {
-                let value = Some(field.parse_boolean(value)?);
+                let value = (!value.is_empty())
+                    .then(|| field.parse_boolean(value))
+                    .transpose()?;
                 if section == "tag-definitions" {
                     self.custom
                         .get_mut(key)

@@ -51,7 +51,7 @@ pub(in crate::sync) fn validate(
     let EditKind::Declaration { field, .. } = *target.kind.writer() else {
         return Ok(None);
     };
-    if !matches!(field, PropertyRequired | ValueTypeSetting { .. }) {
+    if !field.affects_default() {
         return Ok(None);
     }
     let key = target.field.as_str();
@@ -59,6 +59,10 @@ pub(in crate::sync) fn validate(
         .project_property_source(key)
         .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;
     let property = member.property_definition();
+    super::validate_default(root, report, key, &property)?;
+    if field == PropertyDefault {
+        return Ok(None);
+    }
     if field == PropertyRequired && !property.required
         || field.is_reference_target() && property.value_type.target_tag().is_none()
     {
@@ -115,6 +119,12 @@ pub(in crate::sync) fn validate(
                 "{owner}: the saved value of {key} is outside the edited declaration"
             )));
         }
+        if let (ValueType::Plugin(id), FieldValue::Text(text)) = (kind, value) {
+            report
+                .values
+                .parse(id.as_str(), text)
+                .map_err(|error| io::Error::other(format!("{owner}: {key}: {error}")))?;
+        }
         if let Some(targets) = targets {
             targets.validate_saved_value(owner, value, &property, report)?;
         }
@@ -136,6 +146,9 @@ impl Targets {
         property: &PropertyDefinition,
         report: &Report,
     ) -> io::Result<()> {
+        if let Some(default) = &property.default {
+            self.validate_saved_value(owner, &default.clone().into(), property, report)?;
+        }
         for value in property.choices.allowed().into_iter().flatten() {
             self.validate_reference(owner, value, property, report)?;
         }

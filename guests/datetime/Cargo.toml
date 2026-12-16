@@ -8,6 +8,7 @@ publish.workspace = true
 crate-type = ["cdylib"]
 
 [features]
+fixed-default-test = []
 interactive-test = ["ardent-value-bindings/interactive-test"]
 
 [dependencies]

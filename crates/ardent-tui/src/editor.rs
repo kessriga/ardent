@@ -244,6 +244,7 @@ impl Draft {
         {
             changes.items = list.items().to_vec();
             let plan = ChoiceEdit::new(
+                &self.target.field,
                 member,
                 &changes.baseline,
                 &changes.items,
@@ -718,6 +719,15 @@ impl Page {
         Ok(draft)
     }
 
+    fn can_unset_source(&self, target: &EditTarget, key: &str) -> bool {
+        self.document
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path == target.node)
+            .is_some_and(|node| self.document.source_unsets.contains(&(node, key.into())))
+    }
+
     fn unset_target(
         &self,
         target: &EditTarget,
@@ -738,20 +748,19 @@ impl Page {
             return Ok(Some((draft, operation)));
         }
         let mut operation = target.clone();
-        let value = match &target.kind {
+        let declaration = match &target.kind {
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 match field {
                     DeclarationField::PropertyShowWhenEmpty
-                    | DeclarationField::TagShowWhenEmpty => "true",
-                    DeclarationField::PropertyDescription | DeclarationField::TagDescription => {
-                        operation.kind = EditKind::UnsetValue {
-                            declaration: "system.root.description".into(),
-                            writer: Box::new(target.kind.clone()),
+                    | DeclarationField::TagShowWhenEmpty
+                    | DeclarationField::TagColor
+                    | DeclarationField::ValueTypeSetting { .. } => None,
+                    _ => {
+                        let Some(key) = field.unset_key() else {
+                            return Ok(None);
                         };
-                        ""
+                        Some(key.to_owned())
                     }
-                    DeclarationField::TagColor | DeclarationField::ValueTypeSetting { .. } => "",
-                    _ => return Ok(None),
                 }
             }
             _ => {
@@ -759,69 +768,33 @@ impl Page {
                     return Ok(None);
                 };
                 let key = self.document.declaration_for_row(&id);
-                let Some(definition) = self.document.definition(key).filter(|d| !d.required) else {
+                if self.document.definition(key).is_none_or(|d| d.required) {
                     return Ok(None);
-                };
-                let value = definition.reset_value(key).map_err(io::Error::other)?;
-                let Some(writer) = self.reset_writer(target, key, value) else {
-                    return Ok(None);
-                };
-                operation.kind = writer;
-                value.unwrap_or_default()
-            }
-        };
-        let mut draft = Draft::new(target, preset, None);
-        draft.text = value.into();
-        draft.caret = draft.text.len();
-        Ok(Some((draft, operation)))
-    }
-
-    fn reset_writer(
-        &self,
-        target: &EditTarget,
-        key: &str,
-        value: Option<&str>,
-    ) -> Option<EditKind> {
-        let own_empty = match target.kind {
-            EditKind::AssignedTags { .. } => true,
-            EditKind::ChildDefault { .. } => value.is_none_or(str::is_empty),
-            EditKind::Source { .. } => {
-                let node = self
-                    .document
-                    .outline
-                    .nodes
-                    .iter()
-                    .position(|node| node.path == target.node)?;
-                let native_unset = value.is_none_or(str::is_empty)
-                    && self.document.source_unsets.contains(&(node, key.into()));
-                if value.is_none() && !native_unset {
-                    return None;
                 }
-                native_unset
+                match target.kind {
+                    EditKind::Source { .. } if self.can_unset_source(target, key) => {
+                        Some(key.to_owned())
+                    }
+                    EditKind::Tag { .. } | EditKind::UnsetTag { .. } => Some(target.field.clone()),
+                    EditKind::AssignedTags { .. }
+                    | EditKind::ChildDefault { .. }
+                    | EditKind::TagField { .. }
+                    | EditKind::Stored
+                    | EditKind::UnsetStored { .. } => Some(key.to_owned()),
+                    _ => return Ok(None),
+                }
             }
-            EditKind::Tag { .. }
-            | EditKind::UnsetTag { .. }
-            | EditKind::TagField { .. }
-            | EditKind::Stored
-            | EditKind::UnsetStored { .. } => value.is_none(),
-            _ => return None,
         };
-        let declaration = match target.kind {
-            EditKind::Tag { .. } | EditKind::UnsetTag { .. } => target.field.clone(),
-            _ => key.to_owned(),
-        };
-        let writer = Box::new(target.kind.clone());
-        Some(if own_empty {
-            EditKind::UnsetValue {
+        if let Some(declaration) = declaration {
+            operation.kind = EditKind::UnsetValue {
                 declaration,
-                writer,
-            }
-        } else {
-            EditKind::ResetValue {
-                declaration,
-                writer,
-            }
-        })
+                writer: Box::new(target.kind.clone()),
+            };
+        }
+        let mut draft = Draft::new(target, preset, None);
+        draft.text.clear();
+        draft.caret = 0;
+        Ok(Some((draft, operation)))
     }
 
     fn choice_declaration<'a>(
@@ -835,6 +808,14 @@ impl Page {
             }
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 let key = match field {
+                    DeclarationField::PropertyDefault => {
+                        let id = if matches!(target.kind, EditKind::LocalDeclaration { .. }) {
+                            &target.row_name
+                        } else {
+                            &target.field
+                        };
+                        return Some((id.as_str().into(), None));
+                    }
                     DeclarationField::PropertyRequired => "system.property.required",
                     DeclarationField::PropertyInheritValue => "system.property.inherit-value",
                     DeclarationField::PropertyInline => "system.property.inline",

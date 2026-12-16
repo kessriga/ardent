@@ -44,6 +44,7 @@ pub(super) fn commit(
         views::reference_choices::validate_fixed_choices(
             root,
             report,
+            &target.field,
             &member.property_definition(),
         )?;
     }
@@ -51,14 +52,14 @@ pub(super) fn commit(
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
-    if !value.is_empty()
-        && target.kind.unset_declaration().is_none()
-        && matches!(
-            target.kind.writer(),
-            EditKind::TagField { .. } | EditKind::ChildDefault { .. }
-        )
-        && let Some(definition) = candidate.tag_definitions.property_definition(&target.field)
+    if target.kind.unset_declaration().is_none()
+        && (matches!(target.kind.writer(), EditKind::TagField { .. })
+            || matches!(target.kind.writer(), EditKind::ChildDefault { .. }) && !value.is_empty())
     {
+        let definition = candidate
+            .tag_definitions
+            .property_definition(&target.field)
+            .ok_or_else(stale)?;
         views::reference_choices::validate(root, report, &definition, value)?;
     }
     let integer_setting = matches!(
@@ -188,17 +189,6 @@ fn edit_with(
     let doc = file.document().ok_or_else(stale)?;
     crate::config_edit::set_project_schema(&doc).map_err(io::Error::other)?;
     expected.tag_definitions.use_format_metadata(resolved);
-    target
-        .kind
-        .validate_reset(
-            &target.field,
-            expected
-                .tag_definitions
-                .property_definition(&target.field)
-                .as_ref(),
-            value,
-        )
-        .map_err(io::Error::other)?;
     match target.kind.writer() {
         EditKind::AppendDeclaredTag { owner, original } => {
             let definitions = &mut expected.tag_definitions;
@@ -252,16 +242,21 @@ fn edit_with(
                 child_default::set_value(&doc, &fields, &resolved, &key, Some(value))?;
             }
         }
-        EditKind::Declaration { field, local } => {
-            declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
+        EditKind::Declaration { .. } => {
+            declaration::edit(&mut expected, &doc, target, value)?;
         }
-        EditKind::TagField { owner, local } => {
+        EditKind::TagField {
+            owner,
+            declaration,
+            local,
+        } => {
             let key = target.field.as_str();
             let defs = &mut expected.tag_definitions;
             let section = defs.tag_field_section(owner).ok_or_else(stale)?;
             if target.entry != section
                 || target.row_name != key
-                || defs.local_tag_field(owner, key).as_ref() != local.as_ref()
+                || defs.tag_field_kind(owner, key) != Some(*declaration)
+                || defs.local_tag_field_value(owner, key) != local.as_ref()
                 || defs.tag_property_value(owner, key).unwrap_or_default() != target.original
             {
                 return Err(stale());

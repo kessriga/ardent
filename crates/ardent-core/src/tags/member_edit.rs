@@ -1,5 +1,5 @@
 //! Editing authored settings on a project or node-local property declaration.
-use super::{MemberDefinition, TagDefinitions};
+use super::{DeclarationError, DeclarationValue, DefaultError, MemberDefinition, TagDefinitions};
 use crate::properties::DeclarationField;
 
 impl MemberDefinition {
@@ -12,6 +12,10 @@ impl MemberDefinition {
             {
                 member.declared_type().setting_value(setting)
             }
+            (PropertyDefault, member) => member
+                .settings()
+                .0
+                .display(&member.explicit_default()?.value()),
             (PropertyDescription, Self::Detailed { description, .. }) => description.clone(),
             (
                 PropertyShowWhenEmpty,
@@ -54,6 +58,12 @@ impl MemberDefinition {
         })
     }
 
+    pub fn clear_default(&mut self) {
+        if let Self::Detailed { default, .. } = self {
+            *default = None;
+        }
+    }
+
     pub fn own_empty_description(&mut self) {
         if let Self::Type(kind) = self {
             *self = Self::detailed((*kind).into(), None);
@@ -66,20 +76,22 @@ impl MemberDefinition {
     /// Edit a setting in place, retaining a shorthand declaration when the draft matches its default.
     pub fn set_declaration_field(
         &mut self,
+        key: &str,
         field: DeclarationField,
         draft: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), DeclarationError> {
         use DeclarationField::*;
         match self {
             Self::Type(kind) => {
                 let mut detailed = Self::detailed((*kind).into(), None);
-                detailed.set_declaration_field(field, draft)?;
+                detailed.set_declaration_field(key, field, draft)?;
                 if self.local_declaration_value(field) != detailed.local_declaration_value(field) {
                     *self = detailed;
                 }
             }
             Self::Detailed {
                 kind,
+                default,
                 required,
                 inline,
                 inherit_value,
@@ -90,12 +102,27 @@ impl MemberDefinition {
                 ValueTypeSetting { owner, setting } if owner == kind.kind().unconfigured() => {
                     *kind = kind.with_setting(setting, draft)?
                 }
+                PropertyDefault => {
+                    let value = kind
+                        .kind()
+                        .parse(draft)
+                        .ok_or_else(|| DefaultError::Draft {
+                            key: key.into(),
+                            kind: kind.kind().to_string(),
+                            draft: draft.into(),
+                        })?;
+                    *default = Some(DeclarationValue::try_from(value)?);
+                }
                 PropertyRequired => *required = field.parse_boolean(draft)?,
                 PropertyInheritValue => *inherit_value = field.parse_boolean(draft)?,
                 PropertyInline => *inline = field.parse_boolean(draft)?,
-                PropertyShowWhenEmpty => *show_when_empty = Some(field.parse_boolean(draft)?),
+                PropertyShowWhenEmpty => {
+                    *show_when_empty = (!draft.is_empty())
+                        .then(|| field.parse_boolean(draft))
+                        .transpose()?
+                }
                 PropertyDescription => *description = (!draft.is_empty()).then(|| draft.to_owned()),
-                _ => return Err(format!("{} is unavailable on this property", field.name())),
+                _ => return Err(format!("{} is unavailable on this property", field.name()).into()),
             },
         }
         Ok(())

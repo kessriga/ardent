@@ -122,21 +122,14 @@ pub(crate) fn compact_tag_list<'a>(
     }))
 }
 
-/// Show empty lists and distinguish an empty String from the literal text "(empty)".
+/// Distinguish an empty String from the literal text "(empty)". Stored lists already include brackets.
 pub(super) fn display_empty_value(
     property: &mut Cow<'_, Property>,
     doc: &crate::Document,
     key: Option<&str>,
     supplied_empty: bool,
 ) {
-    if property.value.is_empty()
-        && key
-            .and_then(|key| doc.definition(key))
-            .is_some_and(|definition| definition.value_type.as_str().starts_with("List<"))
-        && !property.name.is_empty()
-    {
-        property.to_mut().value = "[]".into();
-    } else if supplied_empty
+    if supplied_empty
         || (property.value == "(empty)"
             && key
                 .and_then(|key| doc.definition(key))
@@ -356,6 +349,31 @@ pub(super) fn printable_len(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_saved_empty_list_displays_brackets() {
+        use crate::Document;
+        use ardent_core::outline::Outline;
+        use ardent_core::tags::PropertyDefinition;
+
+        let mut document =
+            Document::read_only(Outline::build("demo", "note.md", b"", &[]), Vec::new());
+        document.property_definitions.insert(
+            "review.labels".into(),
+            PropertyDefinition::new(ValueType::StringList, true),
+        );
+        for value in ["", "[]"] {
+            let property = Property {
+                name: "labels".into(),
+                value: value.into(),
+                inline: true,
+            };
+            let mut display =
+                display_property(&property, Some("review.labels"), None, &document, None);
+            display_empty_value(&mut display, &document, Some("review.labels"), false);
+            assert_eq!(display.value, value);
+        }
+    }
 
     #[test]
     fn previews_keep_filenames_ordinals_and_escaped_node_names() {

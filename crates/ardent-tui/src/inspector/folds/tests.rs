@@ -8,6 +8,31 @@ use super::*;
 use crate::tests::scanned_document;
 
 #[test]
+fn an_empty_provider_default_is_distinct_from_absence() -> io::Result<()> {
+    let mut doc = crate::tests::editing_document("")?;
+    let key = "review.code";
+    let row = Row {
+        property: Cow::Owned(property("default", String::new())),
+        section: None,
+        root: 0,
+        path: vec![],
+        declaration: Some("system.property.default".into()),
+        node_property: None,
+        structured_kind: None,
+        contents: Contents::Definition(key.into(), DeclarationField::PropertyDefault),
+        tag_leaf: false,
+    };
+    let mut definition = PropertyDefinition::new("example.Code", false);
+    doc.property_definitions
+        .insert(key.into(), definition.clone());
+    assert!(!row.supplied_empty_string(&doc));
+    definition.default = Some(tags::DeclarationValue::Text(String::new()));
+    doc.property_definitions.insert(key.into(), definition);
+    assert!(row.supplied_empty_string(&doc));
+    Ok(())
+}
+
+#[test]
 fn direct_tag_edits_index_the_authored_members_of_the_displayed_list() -> io::Result<()> {
     let mut doc = crate::tests::editing_document("#implied #review")?;
     doc.tag_definitions = ardent_core::config::Config::from_yaml(

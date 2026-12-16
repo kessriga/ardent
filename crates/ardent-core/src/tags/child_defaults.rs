@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AssignmentError, NODE, TagDefinitions, ValueType};
+use super::{AssignmentError, DefaultError, NODE, TagDefinitions, ValueType};
 use crate::view::{FieldValue, Fields};
 
 pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DeclarationValue>>;
@@ -53,6 +53,20 @@ impl From<DeclarationValue> for FieldValue {
 }
 
 impl DeclarationValue {
+    pub(crate) fn items(&self) -> &[Self] {
+        match self {
+            Self::List(items) => items,
+            scalar => std::slice::from_ref(scalar),
+        }
+    }
+
+    pub(crate) fn items_mut(&mut self) -> &mut [Self] {
+        match self {
+            Self::List(items) => items,
+            scalar => std::slice::from_mut(scalar),
+        }
+    }
+
     pub(super) fn value(&self) -> FieldValue {
         match self {
             Self::Text(v) => FieldValue::Text(v.clone()),
@@ -349,29 +363,28 @@ impl TagDefinitions {
         Ok(stored)
     }
 
-    /// Take local ownership even when a String is empty or a Tag or Reference has no selection.
-    pub fn reset_child_default(
+    /// Keep a local empty selection or permitted empty String. Otherwise remove the override.
+    pub fn unset_child_default(
         &mut self,
         owner: &str,
         child: &str,
         key: &str,
-    ) -> Result<FieldValue, String> {
+    ) -> Result<Option<FieldValue>, DefaultError> {
         let definition = self
             .property_definition(key)
-            .ok_or_else(|| format!("unknown property {key}"))?;
-        let value = match definition.reset_value(key)? {
-            Some(draft) => definition
-                .parse(draft)
-                .ok_or_else(|| format!("{key}: invalid child default"))?,
-            None => FieldValue::Text(String::new()),
+            .ok_or_else(|| DefaultError::UnknownProperty(key.into()))?;
+        if definition.required {
+            return Err(DefaultError::Required(key.into()));
+        }
+        let empty = match definition.kind() {
+            Some(ValueType::Tag | ValueType::Reference) => true,
+            Some(ValueType::String) => definition.parse("").is_some(),
+            _ => false,
         };
-        self.write_child_default(
-            owner,
-            child,
-            key,
-            Some(DeclarationValue::try_from(value.clone())?),
-        )?;
-        Ok(value)
+        let value = empty.then(|| DeclarationValue::Text(String::new()));
+        self.write_child_default(owner, child, key, value.clone())
+            .map_err(DefaultError::Child)?;
+        Ok(value.map(Into::into))
     }
 
     fn write_child_default(

@@ -439,12 +439,31 @@ pub(in crate::sync) fn validate(
     Ok(())
 }
 
+pub(in crate::sync) fn validate_default(
+    root: &Path,
+    report: &Report,
+    key: &str,
+    definition: &PropertyDefinition,
+) -> io::Result<()> {
+    if definition.default.is_some() {
+        report
+            .tag_definitions
+            .property_default(key, definition, |text| {
+                validate(root, report, definition, text).map_err(|error| error.to_string())
+            })
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 /// New restrictions may only offer references that are eligible in the current project.
 pub(in crate::sync) fn validate_fixed_choices(
     root: &Path,
     report: &Report,
+    key: &str,
     definition: &PropertyDefinition,
 ) -> io::Result<()> {
+    validate_default(root, report, key, definition)?;
     if definition.kind().map(ValueType::choice_kind) != Some(ValueType::Reference) {
         return Ok(());
     }
@@ -614,7 +633,7 @@ mod tests {
             b"schema: 1\nentries: []\n",
         )?;
         list.choices.resolve(vec![marker("b.md"), marker("a.md")]);
-        let error = validate_fixed_choices(root, &report, &list)
+        let error = validate_fixed_choices(root, &report, "review.peers", &list)
             .expect_err("a surviving option lost its target tag");
         assert!(error.to_string().contains("@[b.md]"));
         assert!(validate(root, &report, &member, "@[b.md]").is_err());

@@ -27,7 +27,7 @@ pub(super) static BUILTINS: LazyLock<BTreeMap<String, FormatTag>> = LazyLock::ne
 });
 
 impl FormatTag {
-    fn is_provider_type(&self) -> bool {
+    pub(super) fn is_provider_type(&self) -> bool {
         self.value_plugin.is_some() && self.type_tag.as_deref() == Some(TYPE)
     }
 

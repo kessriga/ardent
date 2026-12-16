@@ -3,8 +3,8 @@
 use std::{io, path::Path};
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::TAG_VIEW;
-use ardent_core::view::{AnchorIndex, Status, ViewEntry};
+use ardent_core::tags::{TAG_VIEW, ValueType};
+use ardent_core::view::{AnchorIndex, FieldValue, Status, ViewEntry};
 
 use super::{Report, stale, tags};
 use crate::sync::views::reference_choices;
@@ -40,19 +40,38 @@ pub(super) fn replace(
     }
     let mut updated = current.clone();
     if let Some(key) = target.kind.unset_declaration() {
-        if *field != DeclarationField::PropertyDescription
-            || key != "system.root.description"
-            || !draft.is_empty()
-        {
+        if !draft.is_empty() || field.unset_key() != Some(key) {
             return Err(stale());
         }
-        updated.own_empty_description();
+        match *field {
+            DeclarationField::PropertyDefault => updated.clear_default(),
+            DeclarationField::PropertyDescription => updated.own_empty_description(),
+            _ => return Err(stale()),
+        }
     } else {
         updated
-            .set_declaration_field(*field, draft)
+            .set_declaration_field(&target.row_name, *field, draft)
             .map_err(io::Error::other)?;
     }
+    if field.affects_default() {
+        let property = updated.property_definition();
+        reference_choices::validate_default(root, report, &target.row_name, &property)?;
+        if *field == DeclarationField::PropertyRequired
+            && property.required
+            && let Some(ValueType::Plugin(id)) = property.kind()
+            && let Some(FieldValue::Text(text)) =
+                entry.fields.get(&format!("@self.{}", target.field))
+        {
+            report
+                .values
+                .parse(id.as_str(), text)
+                .map_err(|error| io::Error::other(format!("{}: {error}", target.row_name)))?;
+        }
+    }
     entry.properties.insert(target.field.clone(), updated);
+    if *field == DeclarationField::PropertyDefault {
+        index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
+    }
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
 

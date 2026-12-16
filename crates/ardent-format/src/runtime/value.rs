@@ -8,6 +8,7 @@ use ardent_core::tags::ValueType;
 use wasmtime::{CacheConfig, Store, component::InstancePre};
 
 mod command;
+mod defaults;
 pub use command::ValueCommand;
 
 mod bindings {
@@ -21,6 +22,7 @@ const FUEL: u64 = 4_000_000;
 pub struct ValuePlugin {
     compiled: InstancePre<HostState>,
     metadata: Metadata,
+    defaults: BTreeMap<String, String>,
     commands: BTreeMap<String, Vec<ValueCommand>>,
     revision: String,
 }
@@ -85,7 +87,9 @@ impl ValuePlugin {
         let metadata = bindings.ardent_value_provider().call_describe(&mut store)?;
         validate(&metadata, name, version)?;
         let commands = command::describe(&compiled, &metadata)?;
+        let defaults = defaults::load(&compiled, &metadata)?;
         Ok(Self {
+            defaults,
             commands,
             compiled,
             metadata,
@@ -127,6 +131,12 @@ impl ValuePlugins {
             .insert(plugin.metadata.name.clone(), Arc::new(plugin));
     }
 
+    pub fn revisions(&self) -> impl ExactSizeIterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|(name, plugin)| (name.as_str(), plugin.revision.as_str()))
+    }
+
     pub fn types(&self) -> impl Iterator<Item = (String, &Declaration)> {
         self.0.iter().flat_map(|(name, p)| {
             p.metadata
@@ -134,6 +144,16 @@ impl ValuePlugins {
                 .iter()
                 .map(move |d| (format!("{name}.{}", d.name), d))
         })
+    }
+
+    /// Check provider availability for operations that do not supply text, such as clearing a value.
+    pub fn require_type(&self, kind: &str) -> Result<(), RuntimeError> {
+        self.resolve(kind).map(|_| ())
+    }
+
+    pub fn intrinsic_default(&self, kind: &str) -> Option<&str> {
+        let (plugin, ty) = self.resolve(kind).ok()?;
+        plugin.defaults.get(&ty.name).map(String::as_str)
     }
 
     pub fn commands(&self, kind: &str) -> &[ValueCommand] {
@@ -187,13 +207,7 @@ impl ValuePlugins {
         *fuel -= allowance;
         let (mut store, bindings) = instantiate(&plugin.compiled, allowance)?;
         let guest = bindings.ardent_value_provider();
-        let mut value = guest
-            .call_parse(&mut store, &ty.name, text)?
-            .map_err(RuntimeError::Value)?;
-        check(ty, &value)?;
-        if value.text != text {
-            return Err(RuntimeError::Invalid("noncanonical value"));
-        }
+        let mut value = parse_instance(&bindings, &mut store, ty, text)?;
         if let Some(op) = operation {
             if !ty.operations.iter().any(|name| name == op) {
                 return Err(RuntimeError::Invalid("operation does not accept this type"));
@@ -218,6 +232,23 @@ impl ValuePlugins {
             .collect();
         Ok((value.text, fields))
     }
+}
+
+fn parse_instance(
+    bindings: &bindings::ValuePlugin,
+    store: &mut Store<HostState>,
+    ty: &Declaration,
+    text: &str,
+) -> Result<Instance, RuntimeError> {
+    let value = bindings
+        .ardent_value_provider()
+        .call_parse(store, &ty.name, text)?
+        .map_err(RuntimeError::Value)?;
+    check(ty, &value)?;
+    if value.text != text {
+        return Err(RuntimeError::Invalid("noncanonical value"));
+    }
+    Ok(value)
 }
 
 fn check(ty: &Declaration, value: &Instance) -> Result<(), RuntimeError> {

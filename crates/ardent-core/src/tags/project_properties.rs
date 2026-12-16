@@ -46,6 +46,7 @@ fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition,
         .transpose()?;
     Ok(MemberDefinition::Detailed {
         kind: kind.clone(),
+        default: definition.default,
         allowed_values,
         required: definition.required,
         inline: definition.inline,
@@ -105,6 +106,7 @@ impl TagDefinitions {
             .and_then(|ext| ext.property_overrides.get(name))
         {
             member.set_declaration_field(
+                name,
                 DeclarationField::PropertyShowWhenEmpty,
                 &setting.show_when_empty.to_string(),
             )?;
@@ -137,6 +139,7 @@ impl TagDefinitions {
         })?;
         Ok(MemberDefinition::Detailed {
             kind: kind.into(),
+            default: None,
             required: value("system.property.required").as_deref() == Some("true"),
             inline: value("system.property.inline").as_deref() == Some("true"),
             inherit_value: value("system.property.inherit-value").as_deref() != Some("false"),
@@ -153,6 +156,7 @@ mod tests {
     use crate::{
         config::Config,
         tags::{FormatTag, PropertyChoices},
+        view::FieldValue,
     };
 
     #[test]
@@ -164,7 +168,7 @@ formats: {demo: {}}
 tag-definitions:
   issue:
     properties:
-      score: {type: {integer: {min: 1, max: 5}}, allowed-values: [4, 2], required: true, inline: true, inherit-value: false, description: Risk score}
+      score: {type: {integer: {min: 1, max: 5}}, allowed-values: [4, 2], default: 4, required: true, inline: true, inherit-value: false, description: Risk score}
       target: {type: reference, target-tag: issue}
       shortcode: {type: string, allowed-values: []}
   issue.score: {base: system.property, fields: {system.property.type: Boolean}}
@@ -246,6 +250,10 @@ tag-extensions:
             .as_ref()
             .map_err(String::as_str)?
             .property_definition();
+        assert_eq!(
+            defs.property_default("issue.score", &score, |_| Err("unexpected context".into()))?,
+            Some(FieldValue::Integer(4))
+        );
         assert!(score.required && score.inline && !score.inherit_value);
         assert!(matches!(score.kind(), Some(ValueType::BoundedInteger(_))));
         assert_eq!(score.description.as_deref(), Some("Risk score"));

@@ -146,6 +146,14 @@ pub(super) struct Repair {
 }
 
 impl Repair {
+    pub(super) fn has_reference_defaults(&self) -> bool {
+        self.config
+            .tag_definitions
+            .default_references()
+            .next()
+            .is_some()
+    }
+
     pub(super) fn prepare<'a>(
         root: &Path,
         original: &str,

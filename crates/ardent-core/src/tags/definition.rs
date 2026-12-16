@@ -3,13 +3,16 @@ use std::hash::{Hash, Hasher};
 use std::ops::{Deref, Index};
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::actions::ActionParameter;
 
-use super::{DeclaredType, PropertyType, TagDefinitions, ValueType};
+use super::{
+    DeclarationError, DeclarationValue, DeclaredType, DefaultError, PropertyType, TagDefinitions,
+    ValueType,
+};
 use crate::properties::DeclarationField;
-use crate::view::FieldValue;
+use crate::view::{FieldValue, Reference};
 
 impl std::fmt::Display for ValueType {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -70,6 +73,7 @@ impl PropertyChoices {
 pub struct PropertyDefinition {
     pub value_type: PropertyType,
     pub choices: PropertyChoices,
+    pub default: Option<DeclarationValue>,
     pub inherit_value: bool,
     pub inline: bool,
     pub required: bool,
@@ -80,10 +84,10 @@ pub struct PropertyDefinition {
 impl PropertyDefinition {
     /// Read an editor value using the same type and membership checks as an action argument.
     pub fn parse(&self, draft: &str) -> Option<crate::view::FieldValue> {
-        if self.required && draft.is_empty() {
+        let kind = self.kind()?;
+        if self.required && draft.is_empty() && !matches!(kind, ValueType::Plugin(_)) {
             return None;
         }
-        let kind = self.kind()?;
         let value = kind.parse_allowed(draft, self.choices.allowed())?;
         if self.required
             && kind
@@ -93,26 +97,6 @@ impl PropertyDefinition {
             return None;
         }
         Some(value)
-    }
-
-    /// The local reset value, or no selection for a type without a default.
-    pub fn reset_value(&self, key: &str) -> Result<Option<&'static str>, String> {
-        if self.required {
-            return Err(format!("{key} is required"));
-        }
-        let value = match self.kind().map(ValueType::unconfigured) {
-            Some(ValueType::String) => "",
-            Some(ValueType::Boolean) if key == "system.root.show-when-empty" => "true",
-            Some(ValueType::Boolean) => "false",
-            Some(ValueType::Integer | ValueType::Number) => "0",
-            Some(kind) if kind.item_type().is_some() => "[]",
-            Some(_) => return Ok(None),
-            None => return Err(format!("{key} has no editable default")),
-        };
-        if self.parse(value).is_none() {
-            return Err(format!("{key} does not permit its default value {value:?}"));
-        }
-        Ok(Some(value))
     }
 
     pub fn kind(&self) -> Option<ValueType> {
@@ -132,6 +116,7 @@ impl PropertyDefinition {
             inherit_value: true,
             required: false,
             choices: PropertyChoices::default(),
+            default: None,
             show_when_empty: None,
             description: None,
         }
@@ -174,6 +159,12 @@ pub enum MemberDefinition {
         )]
         allowed_values: Option<Vec<super::DeclarationValue>>,
         #[serde(
+            default,
+            deserialize_with = "read_default",
+            skip_serializing_if = "Option::is_none"
+        )]
+        default: Option<DeclarationValue>,
+        #[serde(
             default = "super::default_true",
             rename = "inherit-value",
             deserialize_with = "super::read_boolean",
@@ -194,6 +185,10 @@ pub enum MemberDefinition {
         #[serde(default)]
         description: Option<String>,
     },
+}
+
+fn read_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<DeclarationValue>, D::Error> {
+    DeclarationValue::deserialize(input).map(Some)
 }
 
 // A bare member declaration is a type name. Configured types belong under `type`.
@@ -218,6 +213,24 @@ mod member_shorthand {
 }
 
 impl MemberDefinition {
+    pub fn explicit_default(&self) -> Option<&DeclarationValue> {
+        match self {
+            Self::Detailed { default, .. } => default.as_ref(),
+            Self::Type(_) => None,
+        }
+    }
+
+    pub fn default_references(&self) -> impl Iterator<Item = &str> {
+        self.explicit_default()
+            .filter(|_| self.settings().0.choice_kind() == ValueType::Reference)
+            .into_iter()
+            .flat_map(DeclarationValue::items)
+            .filter_map(|item| match item {
+                DeclarationValue::Text(marker) => Reference::path_in_text(marker),
+                _ => None,
+            })
+    }
+
     /// An empty authored list leaves membership unrestricted. Computed selectors can still have no candidates.
     fn fixed_choices(&self) -> Option<&[super::DeclarationValue]> {
         match self {
@@ -269,6 +282,7 @@ impl MemberDefinition {
     ) -> Self {
         Self::Detailed {
             kind,
+            default: None,
             allowed_values,
             inherit_value: true,
             required: false,
@@ -316,10 +330,12 @@ impl MemberDefinition {
             required,
             inherit_value,
             show_when_empty,
+            default,
             allowed_values,
             ..
         } = self
         {
+            definition.default.clone_from(default);
             definition.required = *required;
             definition.inherit_value = *inherit_value;
             if let Some(values) = allowed_values {
@@ -335,7 +351,7 @@ impl MemberDefinition {
 }
 
 impl TagDefinitions {
-    fn project_members(&self) -> impl Iterator<Item = (&str, &Members)> {
+    pub(super) fn project_members(&self) -> impl Iterator<Item = (&str, &Members)> {
         self.custom
             .iter()
             .map(|(owner, tag)| (owner.as_str(), &tag.properties))
@@ -388,13 +404,24 @@ impl TagDefinitions {
         })
     }
 
+    pub fn default_references(&self) -> impl Iterator<Item = (&str, &str, &str, Option<&str>)> {
+        self.project_members().flat_map(|(owner, members)| {
+            members.iter().flat_map(move |(name, member)| {
+                member
+                    .default_references()
+                    .map(move |path| (owner, name.as_str(), path, member.target_tag()))
+            })
+        })
+    }
+
     /// Whether project declarations, tag fields or child defaults contain authored node references.
     pub fn has_project_references(&self) -> bool {
         self.reference_properties().any(|(_, property)| {
-            property
-                .choices
-                .allowed()
-                .is_some_and(|values| !values.is_empty())
+            property.default.is_some()
+                || property
+                    .choices
+                    .allowed()
+                    .is_some_and(|values| !values.is_empty())
         }) || self.tag_field_references().next().is_some()
             || self
                 .custom
@@ -429,6 +456,33 @@ impl TagDefinitions {
         })
     }
 
+    fn tag_defaults(&self) -> impl Iterator<Item = (&str, &str, &DeclarationValue)> {
+        self.project_members().flat_map(|(owner, members)| {
+            members
+                .iter()
+                .filter(|(_, member)| member.settings().0.choice_kind() == ValueType::Tag)
+                .filter_map(move |(name, member)| {
+                    Some((owner, name.as_str(), member.explicit_default()?))
+                })
+        })
+    }
+
+    pub(super) fn tag_reference_error(&self, tag: &str, reason: String) -> DeclarationError {
+        let Some((owner, name, _)) = self.tag_defaults().find(|(_, _, value)| {
+            value
+                .items()
+                .iter()
+                .any(|item| matches!(item, DeclarationValue::Text(id) if id == tag))
+        }) else {
+            return reason.into();
+        };
+        DefaultError::Validation {
+            key: format!("{owner}.{name}.default"),
+            reason,
+        }
+        .into()
+    }
+
     pub(super) fn configured_tag_values(&self) -> impl Iterator<Item = &str> {
         let choices = self.project_members().flat_map(|(_, members)| {
             members.iter().flat_map(|(_, member)| match member {
@@ -457,12 +511,11 @@ impl TagDefinitions {
                 }
                 (kind.choice_kind() == ValueType::Tag).then_some(value)
             });
+        let defaults = self.tag_defaults().map(|(_, _, value)| value);
         let literals = choices
+            .chain(defaults)
             .chain(fields)
-            .flat_map(|value| match value {
-                super::DeclarationValue::List(items) => items.as_slice(),
-                scalar => std::slice::from_ref(scalar),
-            })
+            .flat_map(DeclarationValue::items)
             .filter_map(|value| match value {
                 super::DeclarationValue::Text(tag) => Some(tag.as_str()),
                 _ => None,
@@ -502,6 +555,7 @@ impl TagDefinitions {
         };
         member
             .set_declaration_field(
+                key,
                 DeclarationField::PropertyInline,
                 if inline { "true" } else { "false" },
             )

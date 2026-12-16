@@ -1102,7 +1102,8 @@ tag-definitions:
   review:
     color: '#334455'
     properties:
-      reviewer: {type: reference, allowed-values: ['@[people.md#Ada]', '@[people.md#Grace]']}
+      reviewer: {type: reference, default: '@[people.md#Grace]', allowed-values: ['@[people.md#Ada]', '@[people.md#Grace]']}
+      literal: {type: string, default: '@[people.md#Grace]', allowed-values: ['@[people.md#Grace]']}
     fields: {review.reviewer: '@[people.md#Ada]'} # default reviewer
   team:
     color: '#667788'
@@ -1134,6 +1135,22 @@ tag-definitions:
     let reviewer = defs
         .property_definition("review.reviewer")
         .ok_or("missing reviewer")?;
+    assert_eq!(
+        defs.property_default("review.reviewer", &reviewer, |marker| {
+            assert_eq!(marker, "@[team.md#Grace]");
+            Ok(())
+        })?,
+        Some(grace.clone())
+    );
+    let literal = defs
+        .property_definition("review.literal")
+        .ok_or("missing literal")?;
+    assert_eq!(
+        defs.property_default("review.literal", &literal, |_| Err(
+            "unexpected context".into()
+        ))?,
+        Some(FieldValue::Text("@[people.md#Grace]".into()))
+    );
     assert_eq!(
         reviewer.choices.into_allowed(),
         Some(vec![ada.clone(), grace])
@@ -1638,6 +1655,284 @@ tag-extensions:
             result.stderr()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_view_defers_reference_default_repairs() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    let settings = ".ardent/config.yaml";
+    let header = "schema: 1\nformats: {markdown: {}}\n";
+    project.write(settings, header)?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    let properties = "bad: {type: reference, default: '@[missing.md]'}\n      peer: {type: reference, default: '@[README.md]'}";
+    let config =
+        format!("{header}tag-definitions:\n  review:\n    properties:\n      {properties}\n");
+    project.write(settings, &config)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    let view = format!(
+        "schema: 1
+entries:
+  - anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}
+    fields: {{}}
+    properties:
+      {properties}
+",
+        readme.outline.nodes[0].fingerprint
+    );
+    project.write(path, &view)?;
+    let broken = ".ardent/views/broken.md/@tags.yaml";
+    project.write(broken, "invalid: [")?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    assert!(result.stderr().contains("broken.md"), "{}", result.stderr());
+    assert_eq!(fs::read_to_string(project.path(settings))?, config);
+    assert_eq!(fs::read_to_string(project.path(path))?, view);
+    fs::remove_file(project.path(broken))?;
+    let result = project.sync()?;
+    assert_eq!(
+        result.stderr().matches("bad.default").count(),
+        2,
+        "{}",
+        result.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(settings))?, config);
+    assert_eq!(fs::read_to_string(project.path(path))?, view);
+    Ok(())
+}
+
+#[test]
+fn invalid_target_tags_defer_project_and_local_reference_repairs() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::error::Error;
+    use std::fs;
+
+    let project = Project::new()?;
+    let settings = ".ardent/config.yaml";
+    let header = "schema: 1\nformats: {markdown: {}}\n";
+    project.write(settings, header)?;
+    project.write("other.md", "# Other\n")?;
+    project.sync()?.assert_success();
+    let entry = |file: &str, fields: &str| -> Result<String, Box<dyn Error>> {
+        let structure = Structure::from_yaml(&project.structure(file)?)?;
+        Ok(format!(
+            "schema: 1\nentries:\n- anchor: {{path: {file}, fingerprint: '{}', status: confirmed}}\n  fields: {fields}\n",
+            structure.outline.nodes[0].fingerprint
+        ))
+    };
+    let declaration = "peer: {type: reference, target-tag: review, default: '@[README.md]'}";
+    let config =
+        format!("{header}tag-definitions:\n  review:\n    properties:\n      {declaration}\n");
+    let other = ".ardent/views/other.md/@tags.yaml";
+    let local = format!(
+        "{}  properties:\n    {declaration}\n",
+        entry("other.md", "{}")?
+    );
+    project.write(settings, &config)?;
+    project.write(other, &local)?;
+    let target = ".ardent/views/README.md/@tags.yaml";
+    project.write(target, &entry("README.md", "{tags: [bogus]}")?)?;
+    let result = project.sync()?;
+    assert_eq!(result.code(), Some(1));
+    assert_eq!(
+        result.stderr().matches("peer.default").count(),
+        2,
+        "{}",
+        result.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(settings))?, config);
+    assert_eq!(fs::read_to_string(project.path(other))?, local);
+    project.write(target, &entry("README.md", "{tags: [review]}")?)?;
+    project.sync()?.assert_success();
+    for file in [settings, other] {
+        assert!(fs::read_to_string(project.path(file))?.contains("refs:"));
+    }
+    Ok(())
+}
+
+#[test]
+fn orphaned_entries_still_validate_their_own_defaults() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\nvalue_plugins: {datetime: {}}\n",
+    )?;
+    let path = ".ardent/views/gone.md/@tags.yaml";
+    for declaration in [
+        "{type: datetime.DateTime, default: '2027-02-29'}",
+        "{type: integer, default: false}",
+        "{type: integer, allowed-values: [1, 2], default: 3}",
+    ] {
+        let view = format!(
+            "schema: 1
+entries:
+- anchor: {{path: gone.md, fingerprint: '1234567890abcdef', status: orphan}}
+  fields: {{}}
+  properties:
+    special: {declaration}
+"
+        );
+        project.write(path, &view)?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{declaration}");
+        assert!(result.stderr().contains("special"), "{}", result.stderr());
+        assert_eq!(fs::read_to_string(project.path(path))?, view);
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_defaults_leave_the_owning_file_unchanged() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    let settings = ".ardent/config.yaml";
+    let header = "schema: 1\nformats: {markdown: {}}\nvalue_plugins: {datetime: {}}\n";
+    let invalid = [
+        ("datetime.DateTime", "2027-02-29"),
+        ("reference", "@[missing.md]"),
+    ];
+    let check = |path: &str, text: &str| -> TestResult {
+        project.write(path, text)?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        assert!(
+            result.stderr().contains("bad.default"),
+            "{}",
+            result.stderr()
+        );
+        assert_eq!(fs::read_to_string(project.path(path))?, text);
+        Ok(())
+    };
+    for (kind, value) in invalid {
+        let config = format!(
+            "{header}tag-definitions:
+  review:
+    properties:
+      bad: {{type: {kind}, default: '{value}'}}
+      peer: {{type: reference, default: '@[README.md]'}}
+"
+        );
+        check(settings, &config)?;
+    }
+
+    project.write(settings, header)?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    for (kind, value) in invalid {
+        let view = format!(
+            "schema: 1
+entries:
+- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}
+  fields: {{}}
+  properties:
+    bad: {{type: {kind}, default: '{value}'}}
+    peer: {{type: reference, default: '@[README.md]'}}
+",
+            readme.outline.nodes[0].fingerprint
+        );
+        check(path, &view)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_checks_dates_and_preserves_owned_empty_and_explicit_values() -> TestResult {
+    use ardent_core::structure::Structure;
+    use ardent_core::view::{FieldValue, ViewFile};
+    use ardent_core::yaml;
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    let config = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: {type: datetime.DateTime, default: '2028-02-29'}
+      rank: {type: integer, default: 5}
+      inherited: integer
+      active: boolean
+      count: integer
+      note: string
+      labels: 'list<string>'
+    fields: {review.inherited: 4}
+";
+    let settings = ".ardent/config.yaml";
+    project.write(settings, config)?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    project.write(
+        path,
+        &format!(
+            "schema: 1
+entries:
+- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}
+  owned-empty: [review.inherited]
+  fields:
+    tags: [review]
+    review.active: false
+    review.count: 0
+    review.note: ''
+    review.labels: []
+    review.due: '2026-12-01'
+",
+            readme.outline.nodes[0].fingerprint
+        ),
+    )?;
+    project.sync()?.assert_success();
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    let saved = fs::read_to_string(project.path(path))?;
+    let entry = &ViewFile::from_yaml(&saved)?.entries[0];
+    assert!(!entry.fields.contains_key("review.rank"));
+    assert!(!entry.owned_empty.contains("review.rank"));
+    assert!(entry.owned_empty.contains("review.inherited"));
+    assert!(!entry.fields.contains_key("review.inherited"));
+    assert_eq!(entry.fields["review.active"], FieldValue::Flag(false));
+    assert_eq!(entry.fields["review.count"], FieldValue::Integer(0));
+    assert_eq!(entry.fields["review.note"], FieldValue::Text(String::new()));
+    assert_eq!(entry.fields["review.labels"], FieldValue::Texts(vec![]));
+    assert_eq!(
+        entry.fields["review.due"],
+        FieldValue::Text("2026-12-01".into())
+    );
+    for invalid in ["", "2027-02-29"] {
+        let mut view = ViewFile::from_yaml(&saved)?;
+        view.entries[0]
+            .fields
+            .insert("review.due".into(), FieldValue::Text(invalid.into()));
+        let text = yaml::to_string(&view)?;
+        project.write(path, &text)?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1));
+        assert!(
+            result.stderr().contains("review.due"),
+            "{}",
+            result.stderr()
+        );
+        assert_eq!(fs::read_to_string(project.path(path))?, text);
+    }
+    project.write(path, &saved)?;
+    project.write(settings, &config.replace("2028-02-29", "2027-02-29"))?;
+    let rejected = project.sync()?;
+    assert_eq!(rejected.code(), Some(1));
+    assert!(
+        rejected.stderr().contains("review.due"),
+        "{}",
+        rejected.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(path))?, saved);
     Ok(())
 }
 

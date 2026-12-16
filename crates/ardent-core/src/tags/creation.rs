@@ -1,7 +1,9 @@
 //! Resolve a format's prospective nodes against the declarations in force at each draft owner.
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{NODE, PropertyDefinition, TagApplication, TagDefinitions, TagReference};
+use super::{
+    DeclarationError, NODE, PropertyDefinition, TagApplication, TagDefinitions, TagReference,
+};
 use crate::actions::{CreateSignature, DraftNode, DraftProperty};
 use crate::view::Fields;
 
@@ -39,7 +41,7 @@ impl TagDefinitions {
             .collect()
     }
 
-    pub(super) fn validate_creation_declarations(&self) -> Result<(), String> {
+    pub(super) fn validate_creation_declarations(&self) -> Result<(), DeclarationError> {
         for owner in self
             .custom
             .keys()
@@ -50,10 +52,9 @@ impl TagDefinitions {
             let mut seen = BTreeSet::new();
             for reference in self.declared_tag_refs(owner) {
                 if !seen.insert(reference.id()) {
-                    return Err(format!(
-                        "{owner}: duplicate tag reference {:?}",
-                        reference.id()
-                    ));
+                    return Err(
+                        format!("{owner}: duplicate tag reference {:?}", reference.id()).into(),
+                    );
                 }
                 if let TagReference::Application(edge) = reference
                     && !self.custom.contains_key(&edge.tag)
@@ -64,7 +65,8 @@ impl TagDefinitions {
                     return Err(format!(
                         "{owner}: applied tag {:?} must be a custom tag",
                         edge.tag
-                    ));
+                    )
+                    .into());
                 }
             }
             let declared = self
@@ -75,6 +77,9 @@ impl TagDefinitions {
             for members in declared {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
+                    if definition.default.is_some() {
+                        definition.validate_declared_default(&format!("{owner}.{name}"))?;
+                    }
                     let kind = member.settings().0.choice_kind();
                     if let Some(choices) = definition.choices.allowed()
                         && let Some(value) =
@@ -83,7 +88,8 @@ impl TagDefinitions {
                         return Err(format!(
                             "{owner}.{name}: allowed value {value:?} is outside its {} declaration",
                             kind.type_name()
-                        ));
+                        )
+                        .into());
                     }
                 }
             }

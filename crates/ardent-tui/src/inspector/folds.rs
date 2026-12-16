@@ -185,6 +185,9 @@ impl Row<'_> {
                     .and_then(|d| d.kind())
                     == Some(tags::ValueType::String)
             }
+            Contents::Definition(owner, DeclarationField::PropertyDefault) => {
+                doc.definition(owner).is_some_and(|d| d.default.is_some())
+            }
             Contents::TagField(owner, tags::ValueType::String) => self
                 .declaration
                 .as_deref()
@@ -494,6 +497,7 @@ impl Row<'_> {
                         EditKind::Declaration {
                             field,
                             local: edit.local,
+                            member: edit.member,
                         },
                         edit.section,
                         key,
@@ -503,11 +507,15 @@ impl Row<'_> {
                 }
                 (_, Contents::TagField(owner, _)) => {
                     let key = self.declaration.as_ref()?;
-                    doc.tag_definitions.tag_field_kind(owner, key)?;
+                    let declaration = doc.tag_definitions.tag_field_kind(owner, key)?;
                     (
                         EditKind::TagField {
                             owner: owner.clone(),
-                            local: doc.tag_definitions.local_tag_field(owner, key),
+                            declaration,
+                            local: doc
+                                .tag_definitions
+                                .local_tag_field_value(owner, key)
+                                .cloned(),
                         },
                         doc.tag_definitions.tag_field_section(owner)?,
                         key.as_str(),
@@ -1358,6 +1366,13 @@ pub(super) fn property_fields(
             Some(definition.inherit_value.to_string()),
         ),
         (
+            "system.property.default",
+            definition
+                .default
+                .and_then(|v| declared?.display(&v.into()))
+                .or_else(|| editable.then(String::new)),
+        ),
+        (
             "system.property.required",
             Some(definition.required.to_string()),
         ),
@@ -1419,6 +1434,9 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
         }
         Some("system.property.inherit-value") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyInheritValue)
+        }
+        Some("system.property.default") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyDefault)
         }
         Some("system.property.required") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyRequired)

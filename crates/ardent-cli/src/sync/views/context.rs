@@ -79,6 +79,12 @@ pub(super) fn signature(
         hash_part(&mut hash, text.as_bytes());
     }
     hash.update(&[u8::from(complete)]);
+    let revisions = report.values.revisions();
+    hash.update(&(revisions.len() as u64).to_le_bytes());
+    for (name, revision) in revisions {
+        hash_part(&mut hash, name.as_bytes());
+        hash_part(&mut hash, revision.as_bytes());
+    }
     hash.update(&(plugins.len() as u64).to_le_bytes());
     for plugin in plugins {
         hash_part(&mut hash, plugin.name.as_bytes());

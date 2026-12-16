@@ -2,13 +2,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
+use ardent_core::tags::{
+    AssignmentError, DeclarationValue, Members, TAG_VIEW, TagAssignment, TagDefinitions, ValueType,
+};
 use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
+use ardent_format::ValuePlugins;
 
 use super::{Candidates, parse, read_regular, view_path};
 
@@ -28,6 +31,7 @@ pub(super) fn validate(
     candidates: &mut Candidates,
     definitions: &TagDefinitions,
     index: &AnchorIndex<'_>,
+    values: &ValuePlugins,
     errors: &mut Vec<String>,
 ) -> BTreeSet<String> {
     let mut counts = BTreeMap::new();
@@ -44,9 +48,36 @@ pub(super) fn validate(
             let entry = &candidate.entry;
             let node = &entry.anchor.link.path;
             let type_tag = index.node_type(node);
-            // An orphan retains values contributed by its missing type until the anchor resolves.
-            if type_tag.is_none() && entry.anchor.link.status.is_orphan() {
+            // An orphan retains values from its missing type. Its own defaults still have a declaration.
+            let orphan = type_tag.is_none() && entry.anchor.link.status.is_orphan();
+            for (name, member) in entry.properties.iter() {
+                let Some(value) = member.explicit_default() else {
+                    continue;
+                };
+                if orphan && let Err(error) = definitions.validate_member(name, member) {
+                    candidate.valid = false;
+                    errors.push(format!("{node}: {error}"));
+                } else if let (ValueType::Plugin(id), DeclarationValue::Text(text)) =
+                    (member.declared_type().kind(), value)
+                    && let Err(error) = values.parse(id.as_str(), text)
+                {
+                    candidate.valid = false;
+                    errors.push(format!("{node}: {name}.default: {error}"));
+                }
+            }
+            if orphan {
                 continue;
+            }
+            for (key, value) in &entry.fields {
+                if let FieldValue::Text(text) = value
+                    && let Some(ValueType::Plugin(id)) = definitions
+                        .entry_property_definition(entry, key)
+                        .and_then(|d| d.kind())
+                    && let Err(error) = values.parse(id.as_str(), text)
+                {
+                    candidate.valid = false;
+                    errors.push(format!("{node}: {key}: {error}"));
+                }
             }
             if let Err(error) = assignment(definitions, type_tag, entry) {
                 candidate.valid = false;
@@ -77,16 +108,110 @@ pub(super) fn validate(
     conflicts
 }
 
-/// Check project configuration against the same snapshot used to reconcile tag assignments.
-pub(super) fn validate_config_references(
+pub(super) enum ReferenceOwner {
+    Field,
+    Default,
+    Local(PathBuf),
+}
+
+struct ReferenceUse<'a> {
+    owner: ReferenceOwner,
+    location: String,
+    path: &'a str,
+    required: Option<&'a str>,
+    orphaned: bool,
+}
+
+fn orphan_paths(refs: &[Reference]) -> BTreeSet<&str> {
+    refs.iter()
+        .filter(|r| r.status.is_orphan())
+        .map(|r| r.path.as_str())
+        .collect()
+}
+
+fn reference_uses<'a>(
+    candidates: &'a Candidates,
+    definitions: &'a TagDefinitions,
+    stored: &'a [Reference],
+) -> impl Iterator<Item = ReferenceUse<'a>> {
+    let orphans = orphan_paths(stored);
+    let config = definitions
+        .tag_field_references()
+        .map(|(owner, key, path, required)| {
+            let section = definitions
+                .tag_field_section(owner)
+                .unwrap_or("tag-definitions");
+            (
+                ReferenceOwner::Field,
+                format!("config.yaml: {section}.{owner}.fields.{key}"),
+                path,
+                required,
+            )
+        })
+        .chain(
+            definitions
+                .default_references()
+                .map(|(owner, name, path, required)| {
+                    (
+                        ReferenceOwner::Default,
+                        format!("config.yaml: {owner}.properties.{name}.default"),
+                        path,
+                        required,
+                    )
+                }),
+        )
+        .map(move |(owner, location, path, required)| ReferenceUse {
+            owner,
+            location,
+            path,
+            required,
+            orphaned: orphans.contains(path),
+        });
+    let local = candidates
+        .iter()
+        .filter(|(path, _)| is_tag_file(path))
+        .flat_map(|(file, entries)| {
+            entries
+                .iter()
+                .filter(|c| c.valid)
+                .flat_map(move |candidate| local_references(file, &candidate.entry))
+        });
+    config.chain(local)
+}
+
+fn local_references<'a>(
+    file: &'a Path,
+    entry: &'a ViewEntry,
+) -> impl Iterator<Item = ReferenceUse<'a>> {
+    let orphans = orphan_paths(&entry.refs);
+    entry
+        .properties
+        .iter()
+        .flat_map(move |(name, member)| {
+            member
+                .default_references()
+                .map(move |path| (name, path, member.target_tag()))
+        })
+        .map(move |(name, path, required)| ReferenceUse {
+            owner: ReferenceOwner::Local(file.to_owned()),
+            location: format!("{}: {name}.default", entry.anchor.link.path),
+            path,
+            required,
+            orphaned: orphans.contains(path),
+        })
+}
+
+/// Check project and node-local references against the reconciled tag assignments.
+pub(super) fn validate_references(
     candidates: &Candidates,
     definitions: &TagDefinitions,
     index: &AnchorIndex<'_>,
     stored: &[Reference],
-) -> io::Result<()> {
-    let mut references = definitions.tag_field_references().peekable();
+) -> Vec<(ReferenceOwner, String)> {
+    let mut references = reference_uses(candidates, definitions, stored).peekable();
+    let mut errors = Vec::new();
     if references.peek().is_none() {
-        return Ok(());
+        return errors;
     }
     let entries: BTreeMap<_, _> = candidates
         .iter()
@@ -94,28 +219,42 @@ pub(super) fn validate_config_references(
         .flat_map(|(_, entries)| entries)
         .map(|candidate| (candidate.entry.anchor.link.path.as_str(), candidate))
         .collect();
-    let orphans: BTreeSet<_> = stored
-        .iter()
-        .filter(|reference| reference.status.is_orphan())
-        .map(|reference| reference.path.as_str())
-        .collect();
-    for (owner, key, path, required) in references {
+    for ReferenceUse {
+        owner,
+        location,
+        path,
+        required,
+        orphaned,
+    } in references
+    {
         let reason = match index.node_type(path) {
-            None if orphans.contains(path) => continue,
+            None if orphaned => continue,
             None => {
                 // A failed assignment can be the only declaration of this named child.
                 let mut ancestors = std::iter::successors(outline::parent_path(path), |parent| {
                     outline::parent_path(parent)
                 });
                 if ancestors.any(|parent| entries.get(parent).is_some_and(|entry| !entry.valid)) {
+                    if matches!(owner, ReferenceOwner::Field) {
+                        continue;
+                    }
+                    "cannot verify the target while its parent has invalid tags".to_owned()
+                } else {
+                    "target is unavailable".to_owned()
+                }
+            }
+            Some(_)
+                if required.is_some()
+                    && entries.get(path).is_some_and(|candidate| !candidate.valid) =>
+            {
+                if matches!(owner, ReferenceOwner::Field) {
                     continue;
                 }
-                "target is unavailable".to_owned()
+                "cannot verify the target while its tags are invalid".to_owned()
             }
             Some(type_tag) => {
                 let Some(required) = required else { continue };
                 let assigned = match entries.get(path) {
-                    Some(candidate) if !candidate.valid => continue,
                     Some(candidate) => match candidate.entry.fields.get("tags") {
                         Some(FieldValue::Texts(tags)) => tags.as_slice(),
                         _ => &[],
@@ -128,14 +267,9 @@ pub(super) fn validate_config_references(
                 format!("target does not carry #{required}")
             }
         };
-        let section = definitions
-            .tag_field_section(owner)
-            .ok_or_else(|| io::Error::other(format!("Missing field owner #{owner}")))?;
-        return Err(io::Error::other(format!(
-            "config.yaml: {section}.{owner}.fields.{key}: @[{path}]: {reason}"
-        )));
+        errors.push((owner, format!("{location}: @[{path}]: {reason}")));
     }
-    Ok(())
+    errors
 }
 
 pub(super) fn duplicate(node: &str) -> String {
@@ -346,16 +480,15 @@ mod tests {
         let config = Config::from_yaml(
             "schema: 1\nformats: {demo: {}}\ntag-extensions:\n  demo.item:\n    properties: {links: list<reference>}\n    fields: {demo.item.links: ['@[missing.md]']}\n"
         ).map_err(io::Error::other)?;
-        let error = validate_config_references(
+        let error = validate_references(
             &Candidates::new(),
             &config.tag_definitions,
             &AnchorIndex::new([]),
             &[],
-        )
-        .expect_err("missing reference target");
+        );
         assert!(
-            error
-                .to_string()
+            error[0]
+                .1
                 .contains("tag-extensions.demo.item.fields.demo.item.links: @[missing.md]")
         );
         Ok(())
@@ -371,7 +504,7 @@ mod tests {
         let candidates = Candidates::new();
         let index = AnchorIndex::new([]);
         let check = |refs: &[Reference]| {
-            validate_config_references(&candidates, &config.tag_definitions, &index, refs)
+            validate_references(&candidates, &config.tag_definitions, &index, refs).is_empty()
         };
         let mut saved = Reference {
             path: path.into(),
@@ -379,10 +512,10 @@ mod tests {
             status: Status::Deleted,
             was: None,
         };
-        check(std::slice::from_ref(&saved))?;
-        assert!(check(&[]).is_err());
+        assert!(check(std::slice::from_ref(&saved)));
+        assert!(!check(&[]));
         saved.path.push_str("/another");
-        assert!(check(&[saved]).is_err());
+        assert!(!check(&[saved]));
         Ok(())
     }
 }

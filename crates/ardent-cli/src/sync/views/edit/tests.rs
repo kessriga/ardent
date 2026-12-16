@@ -1,15 +1,16 @@
-use ardent_core::properties::DeclarationField;
 use std::error::Error;
 use std::fs;
 use std::sync::Arc;
 
+use ardent_core::config::Config;
+use ardent_core::properties::DeclarationField;
 use ardent_core::structure::Structure;
 use ardent_core::tags::{DeclaredType, MemberDefinition, ReferenceType, ValueType};
 use ardent_core::view::ViewFile;
 use ardent_core::{layout, yaml};
 
 use super::*;
-use crate::sync::views;
+use crate::sync::{Project, views};
 
 const NOTES: &str = include_str!("../../../../../../examples/notes.md");
 const VIEW: &str =
@@ -50,7 +51,7 @@ fn a_custom_tag_cannot_store_a_second_value_for_its_nodes_native_property()
 -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let dir = root.join(layout::ARDENT_DIR);
     fs::write(
         dir.join("config.yaml"),
@@ -121,7 +122,7 @@ fn required_reference_list_repair_checks_the_whole_draft_before_writing()
     let project = project()?;
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     fs::write(
         dir.join("config.yaml"),
         "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    color: '#334455'\n    properties: {links: {type: list<reference>, required: true, target-tag: markdown.file}}\n",
@@ -204,7 +205,7 @@ fn clearing_a_required_string_preserves_the_authored_value() -> Result<(), Box<d
         original: "Ada".into(),
     };
     layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let report = sync::run_at(&session, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
     assert!(report.errors.is_empty(), "{:?}", report.errors);
@@ -222,7 +223,7 @@ fn clearing_a_required_string_preserves_the_authored_value() -> Result<(), Box<d
 fn tag_edit_uses_its_declaration_after_a_label_changes() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let dir = root.join(layout::ARDENT_DIR);
     let config = CONFIG.replace(
         "description: \"Priority of the review.\"",
@@ -392,7 +393,7 @@ fn a_pending_move_protects_the_edit_until_sync_recovers_the_duplicate() -> Resul
 {
     let project = project()?;
     let root = project.path();
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let ardent = root.join(layout::ARDENT_DIR);
     let old = "views/old.md/markdown-task.yaml";
     layout::write_atomic(&ardent, VIEW_PATH, VIEW.as_bytes())?;
@@ -442,7 +443,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
 {
     let project = project()?;
     let root = project.path();
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let ardent = root.join(layout::ARDENT_DIR);
     let view_path = ardent.join(VIEW_PATH);
     let mut view = ViewFile::from_yaml(VIEW)?;
@@ -524,11 +525,485 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     assert!(save_edit(&session, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, bytes);
 
+    let mut clear = target.clone();
+    clear.kind = EditKind::UnsetValue {
+        declaration: "markdown.task.deadline".into(),
+        writer: Box::new(clear.kind),
+    };
+    assert!(save_edit(&session, &clear, "", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&view_path)?, bytes);
+    clear.original = "2028-02-29".into();
+    let plugin = ardent.join("plugins/datetime/value.wasm");
+    let provider = fs::read(&plugin)?;
+    fs::remove_file(&plugin)?;
+    assert!(save_edit(&session, &clear, "", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&view_path)?, bytes);
+    fs::write(plugin, provider)?;
+    save_edit(&session, &clear, "", &|| true)?;
+    let cleared = ViewFile::from_yaml(&fs::read_to_string(&view_path)?)?;
+    assert_eq!(cleared.entries[0], concurrent.entries[0]);
+    assert!(
+        cleared.entries[1]
+            .owned_empty
+            .contains("markdown.task.deadline")
+    );
+    assert!(!cleared.entries[1].fields.contains_key("deadline"));
+    assert_eq!(
+        cleared.entries[1].fields["note"],
+        FieldValue::Text("Keep this".into())
+    );
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
     concurrent.entries.remove(1);
     let removed = yaml::to_string(&concurrent)?;
     fs::write(&view_path, &removed)?;
     assert!(save_edit(&session, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, removed);
+    Ok(())
+}
+
+#[test]
+fn provider_defaults_survive_reopening_and_provider_changes_invalidate_verification()
+-> Result<(), Box<dyn Error>> {
+    use crate::sync::views::{context, files::Files, reference_choices};
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: datetime.DateTime
+      peer: {type: reference, default: '@[notes.md]'}
+      peers: {type: list<reference>, default: ['@[notes.md]']}
+";
+    fs::write(dir.join("config.yaml"), config)?;
+    let open = || {
+        sync::run_at(&Project::new(root), Run::Browse { verify: None })
+            .map_err(|error| io::Error::other(error.to_string()))
+    };
+    let bundled = open()?;
+    assert!(bundled.errors.is_empty(), "{:?}", bundled.errors);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../ardent-format/tests/components/test-default.wasm");
+    fs::copy(fixture, dir.join("plugins/datetime/value.wasm"))?;
+    for _ in 0..2 {
+        let mut report = open()?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let key = "review.due";
+        let definition = report
+            .tag_definitions
+            .property_definition(key)
+            .ok_or("missing due")?;
+        let value = report
+            .tag_definitions
+            .property_default(key, &definition, |text| {
+                reference_choices::validate(&dir, &report, &definition, text)
+                    .map_err(|e| e.to_string())
+            })?;
+        assert_eq!(value, Some(FieldValue::Text("2028-02-29".into())));
+        let fields = report.values.parse("datetime.DateTime", "2028-02-29")?;
+        assert_eq!(fields.get("date").map(String::as_str), Some("2028-02-29"));
+        assert!(!fields.contains_key("time"));
+        let before = context::signature(&report, &[], true, &Files::default());
+        report.values = bundled.values.clone();
+        assert_ne!(
+            before,
+            context::signature(&report, &[], true, &Files::default())
+        );
+    }
+    fs::remove_file(root.join("notes.md"))?;
+    let reopened = open()?;
+    for key in ["review.peer", "review.peers"] {
+        let peer = reopened
+            .tag_definitions
+            .property_definition(key)
+            .ok_or("missing peer")?;
+        assert!(reference_choices::validate_default(&dir, &reopened, key, &peer).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_type_and_rejects_empty_dates() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let session = Project::new(root);
+    let path = root.join(layout::ARDENT_DIR).join("config.yaml");
+    let source = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: integer
+      due: {type: datetime.DateTime, required: true}
+    fields: {review.priority: 3, review.due: '2028-02-29'}
+";
+    fs::write(&path, source)?;
+    let defs = Config::browse_settings(source)?.tag_definitions;
+    let target = |key: &str| EditTarget {
+        kind: EditKind::TagField {
+            owner: "review".into(),
+            declaration: defs.tag_field_kind("review", key).expect("editable field"),
+            local: defs.local_tag_field_value("review", key).cloned(),
+        },
+        file: "Tags".into(),
+        node: "Tags#project/review".into(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: key.into(),
+        row_name: key.into(),
+        original: defs.tag_property_value("review", key).expect("saved value"),
+    };
+    let date = target("review.due");
+    let error = save_edit(&session, &date, "", &|| true).expect_err("empty date");
+    assert!(error.to_string().contains("YYYY-MM-DD"), "{error}");
+    assert_eq!(fs::read_to_string(&path)?, source);
+    let mut stale = target("review.priority");
+    let replacement = source
+        .replace("priority: integer", "priority: string")
+        .replace("priority: 3", "priority: '3'");
+    fs::write(&path, &replacement)?;
+    assert!(save_edit(&session, &stale, "4", &|| true).is_err());
+    stale.kind = EditKind::UnsetValue {
+        declaration: stale.field.clone(),
+        writer: Box::new(stale.kind),
+    };
+    assert!(save_edit(&session, &stale, "", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&path)?, replacement);
+    Ok(())
+}
+
+fn declaration_target(
+    path: &Path,
+    key: &str,
+    field: DeclarationField,
+) -> Result<EditTarget, Box<dyn Error>> {
+    let edit = Config::browse_settings(&fs::read_to_string(path)?)?
+        .tag_definitions
+        .declaration_edit(key, field)
+        .ok_or("missing declaration row")?;
+    Ok(EditTarget {
+        kind: EditKind::Declaration {
+            field,
+            local: edit.local,
+            member: edit.member,
+        },
+        file: String::new(),
+        node: String::new(),
+        plugin: String::new(),
+        entry: edit.section.into(),
+        field: key.into(),
+        row_name: field.name().into(),
+        original: edit.value,
+    })
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_provider_before_clearing_an_optional_date()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let session = Project::new(root);
+    fs::write(
+        dir.join("config.yaml"),
+        "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties: {due: datetime.DateTime}
+",
+    )?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let owner = &mut view.entries[0];
+    owner.fields.clear();
+    owner
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    let key = "review.due";
+    let date = "2028-02-29";
+    let original = FieldValue::Text(date.into());
+    owner.fields.insert(key.into(), original.clone());
+    let definition = Config::browse_settings(&fs::read_to_string(dir.join("config.yaml"))?)?
+        .tag_definitions
+        .property_definition(key)
+        .ok_or("missing date declaration")?;
+    let target = EditTarget {
+        kind: EditKind::UnsetValue {
+            declaration: key.into(),
+            writer: Box::new(EditKind::Tag {
+                declaration: definition.kind().ok_or("missing date type")?,
+                original,
+            }),
+        },
+        file: "notes.md".into(),
+        node: owner.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: owner.id.clone().ok_or("missing test entry ID")?,
+        field: key.into(),
+        row_name: key.into(),
+        original: date.into(),
+    };
+    let text = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, text.as_bytes())?;
+    let plugin = dir.join("plugins/datetime/value.wasm");
+    let provider = fs::read(&plugin)?;
+    fs::remove_file(&plugin)?;
+    let error = save_edit(&session, &target, "", &|| true).expect_err("missing provider");
+    assert!(error.to_string().contains("datetime"), "{error}");
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, text);
+    fs::write(plugin, provider)?;
+    save_edit(&session, &target, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert!(saved.entries[0].owned_empty.contains(key));
+    assert!(!saved.entries[0].fields.contains_key(key));
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_copying_or_requiring_an_invalid_date()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    let session = Project::new(root);
+    let config = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties: {due: {type: datetime.DateTime, required: true}}
+    fields: {review.due: ''}
+  linked: {tags: [review]}
+";
+    fs::write(&path, config)?;
+    let report =
+        sync::run_at(&session, Run::Browse { verify: None }).map_err(|error| error.to_string())?;
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| e.contains("review.due") && e.contains("YYYY-MM-DD")),
+        "{:?}",
+        report.errors
+    );
+    let edit = declaration_target(&path, "review.due", DeclarationField::PropertyInheritValue)?;
+    let error = views::inheritance::preview(
+        &dir,
+        &edit,
+        &report.files,
+        &report.tag_definitions,
+        &report.values,
+    )
+    .expect_err("invalid inherited date");
+    assert!(error.to_string().contains("review.due"), "{error}");
+    assert_eq!(fs::read_to_string(&path)?, config);
+    let optional = config.replace("required: true", "required: false");
+    fs::write(&path, &optional)?;
+    let edit = declaration_target(&path, "review.due", DeclarationField::PropertyRequired)?;
+    let error = save_edit(&session, &edit, "true", &|| true).expect_err("invalid saved date");
+    assert!(error.to_string().contains("YYYY-MM-DD"), "{error}");
+    assert_eq!(fs::read_to_string(&path)?, optional);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_requiring_a_property_with_a_default()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    let config = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: {type: datetime.DateTime, default: '2028-02-29'}
+      peer: {type: reference, default: '@[gone.md]'}
+";
+    fs::write(&path, config)?;
+    let session = Project::new(root);
+    fs::remove_file(dir.join("plugins/datetime/value.wasm"))?;
+    for key in ["review.due", "review.peer"] {
+        let target = declaration_target(&path, key, DeclarationField::PropertyRequired)?;
+        let error =
+            save_edit(&session, &target, "true", &|| true).expect_err("invalid retained default");
+        assert!(error.to_string().contains(key), "{error}");
+        assert_eq!(fs::read_to_string(&path)?, config);
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_requiring_a_local_reference()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let session = Project::new(root);
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let owner = &mut view.entries[0];
+    owner.fields.clear();
+    let member: MemberDefinition =
+        serde_json::from_str(r#"{"type":"reference","default":"@[missing.md]"}"#)?;
+    owner.properties.insert("peer".into(), member.clone());
+    let id = owner.id.as_ref().ok_or("missing test entry ID")?;
+    let target = EditTarget {
+        kind: EditKind::LocalDeclaration {
+            field: DeclarationField::PropertyRequired,
+            member,
+        },
+        file: "notes.md".into(),
+        node: owner.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: id.clone(),
+        row_name: format!("@self:{id}.peer"),
+        field: "peer".into(),
+        original: "false".into(),
+    };
+    let text = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, text.as_bytes())?;
+    let error =
+        save_edit(&session, &target, "true", &|| true).expect_err("missing reference target");
+    assert!(error.to_string().contains("peer"), "{error}");
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, text);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_changing_a_declaration_default()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = dir.join("config.yaml");
+    fs::write(
+        &config,
+        "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: datetime.DateTime
+      priority: {type: {integer: {min: 1}}, default: 5}
+      rank: {type: integer, allowed-values: [1, 2]}
+      next: {type: reference, target-tag: markdown.checkbox}
+",
+    )?;
+    let session = Project::new(root);
+    let target = |name: &str| {
+        declaration_target(
+            &config,
+            &format!("review.{name}"),
+            DeclarationField::PropertyDefault,
+        )
+    };
+    let date = target("due")?;
+    save_edit(&session, &date, "2028-02-29", &|| true)?;
+    let saved = fs::read_to_string(&config)?;
+    assert!(saved.contains("2028-02-29"));
+    assert!(save_edit(&session, &date, "2028-03-01", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&config)?, saved);
+    for (edit, value) in [
+        (target("due")?, "2027-02-29"),
+        (target("priority")?, "0"),
+        (target("rank")?, "3"),
+        (target("next")?, "@[notes.md]"),
+    ] {
+        let error = save_edit(&session, &edit, value, &|| true).expect_err("invalid default");
+        assert!(error.to_string().contains(&edit.field), "{error}");
+        assert_eq!(fs::read_to_string(&config)?, saved);
+    }
+    let mut stale = target("priority")?;
+    let replacement = saved.replace("{integer: {min: 1}}, default: 5", "string, default: '5'");
+    assert_ne!(saved, replacement);
+    fs::write(&config, &replacement)?;
+    assert_eq!(target("priority")?.original, stale.original);
+    assert!(save_edit(&session, &stale, "6", &|| true).is_err());
+    stale.kind = EditKind::UnsetValue {
+        declaration: "system.property.default".into(),
+        writer: Box::new(stale.kind),
+    };
+    assert!(save_edit(&session, &stale, "", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&config)?, replacement);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_clearing_an_inherited_priority()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = dir.join("config.yaml");
+    let settings = "schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, default: 5}
+    fields: {review.priority: 3}
+";
+    fs::write(&config, settings)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    let key = "review.priority";
+    let mut target = EditTarget {
+        kind: EditKind::UnsetTag {
+            label_formula: None,
+            declaration: ValueType::Integer,
+            type_tag: "markdown.checkbox".into(),
+            fingerprint: entry.anchor.link.fingerprint.clone(),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing id")?,
+        field: key.into(),
+        row_name: key.into(),
+        original: "3".into(),
+    };
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    let session = Project::new(root);
+    let mut clear = target.clone();
+    clear.kind = EditKind::UnsetValue {
+        declaration: key.into(),
+        writer: Box::new(clear.kind),
+    };
+    let path = dir.join(TAG_PATH);
+    for changed in [
+        settings.replace("default: 5", "required: true"),
+        settings.replace("priority: 3", "priority: 4"),
+    ] {
+        fs::write(&config, changed)?;
+        assert!(save_edit(&session, &clear, "", &|| true).is_err());
+        assert_eq!(fs::read_to_string(&path)?, original);
+    }
+    fs::write(&config, settings)?;
+    save_edit(&session, &clear, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert!(saved.entries[0].owned_empty.contains(key));
+    assert!(!saved.entries[0].fields.contains_key(key));
+    target.original.clear();
+    save_edit(&Project::new(root), &target, "0", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert!(!saved.entries[0].owned_empty.contains(key));
+    assert_eq!(saved.entries[0].fields[key], FieldValue::Integer(0));
+    assert_eq!(fs::read_to_string(config)?, settings);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
     Ok(())
 }
 
@@ -552,7 +1027,7 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
     fs::write(dir.join("config.yaml"), config)?;
     let source = "fn observe() {}\n";
     fs::write(root.join("lib.rs"), source)?;
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let report = sync::run_at(&session, Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
     assert!(report.errors.is_empty(), "{:?}", report.errors);
@@ -642,7 +1117,7 @@ fn adding_a_local_declaration_creates_one_entry_and_checks_its_owner() -> Result
     let project = project()?;
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let node = deadline_target(root)?;
     let EditKind::UnsetStored { fingerprint, .. } = node.kind else {
         return Err("missing node fingerprint".into());
@@ -808,7 +1283,7 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
         original: structure.action_revision(),
         ..node
     };
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let mut invalid = target.clone();
     let EditKind::AddProperty { member, .. } = &mut invalid.kind else {
         return Err("expected a property draft".into());
@@ -850,10 +1325,8 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
         },
         ..target
     };
-    save_edit(&sync::Project::new(root), &tag_target, "", &|| true)?;
-    let config = ardent_core::config::Config::browse_settings(&fs::read_to_string(
-        dir.join("config.yaml"),
-    )?)?;
+    save_edit(&Project::new(root), &tag_target, "", &|| true)?;
+    let config = Config::browse_settings(&fs::read_to_string(dir.join("config.yaml"))?)?;
     assert_eq!(config.refs, entry.refs);
     let both = MemberDefinition::draft(
         ValueType::ReferenceList,
@@ -872,9 +1345,7 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
     };
     *member = both.clone();
     save_edit(&session, &list, "", &|| true)?;
-    let config = ardent_core::config::Config::browse_settings(&fs::read_to_string(
-        dir.join("config.yaml"),
-    )?)?;
+    let config = Config::browse_settings(&fs::read_to_string(dir.join("config.yaml"))?)?;
     assert_eq!(
         config
             .tag_definitions
@@ -901,7 +1372,7 @@ fn first_declaration_save_records_its_unselected_reference_target() -> Result<()
 }
 
 fn deadline_target(root: &Path) -> Result<EditTarget, Box<dyn Error>> {
-    let report = sync::run_at(&sync::Project::new(root), Run::Browse { verify: None })
+    let report = sync::run_at(&Project::new(root), Run::Browse { verify: None })
         .map_err(|error| io::Error::other(error.to_string()))?;
     assert!(report.errors.is_empty(), "{:?}", report.errors);
     let structure = Structure::from_yaml(&fs::read_to_string(
@@ -995,13 +1466,7 @@ fn first_stored_edit_retries_only_the_unflushed_directory() -> Result<(), Box<dy
     assert_eq!(error.directory.path(), parent);
     target.kind = EditKind::SyncDirectory(error.directory);
     fs::write(&path, "later edit")?;
-    save_edit_with_result(
-        &sync::Project::new(root),
-        &target,
-        "unused",
-        &|| true,
-        |_| {},
-    )?;
+    save_edit_with_result(&Project::new(root), &target, "unused", &|| true, |_| {})?;
     assert_eq!(fs::read_to_string(path)?, "later edit");
     Ok(())
 }
@@ -1010,7 +1475,7 @@ fn first_stored_edit_retries_only_the_unflushed_directory() -> Result<(), Box<dy
 fn first_stored_edit_validates_then_creates_one_anchored_entry() -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let path = root.join(layout::ARDENT_DIR).join(VIEW_PATH);
     let target = deadline_target(root)?;
     assert!(!path.exists());
@@ -1044,7 +1509,7 @@ fn first_stored_edit_reuses_only_the_expected_sole_entry() -> Result<(), Box<dyn
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
     let path = dir.join(VIEW_PATH);
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let mut target = deadline_target(root)?;
     let mut view = ViewFile::from_yaml(VIEW)?;
     let entry = &mut view.entries[0];
@@ -1099,7 +1564,7 @@ fn first_stored_edit_rechecks_a_project_tag_that_inherits_the_provider()
         "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\ntag-definitions:\n  scheduled: {color: '#123456', tags: [markdown.task]}\n",
     )?;
     let target = deadline_target(root)?;
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     assert!(save_edit(&session, &target, "2028-02-29", &|| true).is_err());
     assert!(!dir.join(VIEW_PATH).exists());
 
@@ -1131,7 +1596,7 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
 
     let project = project()?;
     let root = project.path();
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let dir = root.join(layout::ARDENT_DIR);
     let mut view = ViewFile::from_yaml(TAGS)?;
     let owner = &mut view.entries[0];
@@ -1173,11 +1638,34 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let yaml = yaml::to_string(&view)?;
     layout::write_atomic(&dir, TAG_PATH, yaml.as_bytes())?;
     let path = dir.join(TAG_PATH);
-    let inherit = target("note", &note, PropertyInheritValue, "true");
+    let default = target("note", &note, PropertyDefault, "");
+    save_edit(&session, &default, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    let current = &saved.entries[0];
+    assert_eq!(current.fields, view.entries[0].fields);
+    let authored = &current.properties["note"];
+    assert_eq!(
+        authored.local_declaration_value(PropertyDefault).as_deref(),
+        Some("")
+    );
+    let mut clear = target("note", authored, PropertyDefault, "");
+    clear.kind = EditKind::UnsetValue {
+        declaration: "system.property.default".into(),
+        writer: Box::new(clear.kind),
+    };
+    save_edit(&session, &clear, "", &|| true)?;
+    let cleared = fs::read_to_string(&path)?;
+    let saved = ViewFile::from_yaml(&cleared)?;
+    assert_eq!(saved.entries[0].id, view.entries[0].id);
+    assert_eq!(saved.entries[0].fields, view.entries[0].fields);
+    let restored = &saved.entries[0].properties["note"];
+    assert_eq!(restored.property_definition(), note.property_definition());
+    assert!(restored.explicit_default().is_none());
+    let inherit = target("note", restored, PropertyInheritValue, "true");
     assert!(save_edit(&session, &inherit, "false", &|| false).is_err());
-    assert_eq!(fs::read_to_string(&path)?, yaml);
+    assert_eq!(fs::read_to_string(&path)?, cleared);
     save_edit(&session, &inherit, "false", &|| true)?;
-    let stale = target("note", &note, PropertyDescription, "");
+    let stale = target("note", restored, PropertyDescription, "");
     assert!(save_edit(&session, &stale, "raced", &|| true).is_err());
 
     let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
@@ -1270,7 +1758,7 @@ fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
     let project = project()?;
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let source = root.join("target.md");
     fs::write(&source, "# Target\n")?;
     let config_file = dir.join("config.yaml");
@@ -1306,6 +1794,7 @@ fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
     let inherited = EditTarget {
         kind: EditKind::Declaration {
             field: target_tag,
+            member: None,
             local: None,
         },
         entry: "tag-definitions".into(),
@@ -1344,7 +1833,7 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
     let root = project.path();
     let dir = root.join(layout::ARDENT_DIR);
     let path = dir.join(TAG_PATH);
-    let session = sync::Project::new(root);
+    let session = Project::new(root);
     let marker = "@[removed.md]";
     let member = MemberDefinition::draft(
         DeclaredType::from(ValueType::Reference)

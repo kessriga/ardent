@@ -7,8 +7,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use super::ValueType;
 use super::{
-    ActionVerb, AssignmentError, FormatTag, MemberDefinition, Members, NODE, PropertyExpression,
-    ROOT, TAG, TagDefinitions, builtins,
+    ActionVerb, AssignmentError, DeclarationError, DeclarationValue, FormatTag, MemberDefinition,
+    Members, NODE, PropertyExpression, ROOT, TAG, TagDefinitions, builtins,
 };
 use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::commands::{CommandId, Operation};
@@ -112,8 +112,12 @@ impl TagDefinitions {
             .or_else(|| self.prototype_value(owner, &[], key))
     }
 
+    pub fn local_tag_field_value(&self, owner: &str, key: &str) -> Option<&DeclarationValue> {
+        self.tag_fields(owner)?.fields.get(key)
+    }
+
     pub fn local_tag_field(&self, owner: &str, key: &str) -> Option<String> {
-        let value = self.tag_fields(owner)?.fields.get(key)?;
+        let value = self.local_tag_field_value(owner, key)?;
         self.declared_property_definition(key)?
             .kind()?
             .display(&value.value())
@@ -123,7 +127,7 @@ impl TagDefinitions {
     pub fn prototype_value(&self, type_tag: &str, tags: &[String], key: &str) -> Option<String> {
         let definition = self.declared_property_definition(key)?;
         if !definition.inherit_value {
-            return builtins::default_value(key).map(str::to_owned);
+            return builtins::default_value(key);
         }
         match key {
             "system.node.edit-action" => {
@@ -137,7 +141,7 @@ impl TagDefinitions {
             }
             _ => {
                 let Some(value) = self.prototype_field_value(type_tag, tags, key) else {
-                    return builtins::default_value(key).map(str::to_owned);
+                    return builtins::default_value(key);
                 };
                 if key == "system.tag.color" {
                     return ValueType::String.display(&value);
@@ -361,7 +365,7 @@ impl TagDefinitions {
     }
 
     /// Validate a candidate project configuration against the already loaded plugin declarations.
-    pub fn resolve_with_metadata(&mut self, resolved: &Self) -> Result<(), String> {
+    pub fn resolve_with_metadata(&mut self, resolved: &Self) -> Result<(), DeclarationError> {
         self.resolve_formats(resolved.formats.clone(), resolved.deferred_tags.clone())
     }
 

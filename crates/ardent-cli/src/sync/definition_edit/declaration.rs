@@ -1,8 +1,8 @@
 use std::{collections::BTreeMap, io};
 
 use ardent_core::config::Config;
-use ardent_core::properties::{DeclarationField, EditTarget};
-use ardent_core::tags::DeclaredType;
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
+use ardent_core::tags::{DeclarationEdit, DeclaredType, TagDefinitions};
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
 
@@ -39,10 +39,17 @@ pub(super) fn edit(
     expected: &mut Config,
     doc: &Document,
     target: &EditTarget,
-    field: DeclarationField,
-    local: Option<&str>,
     draft: &str,
 ) -> io::Result<()> {
+    let EditKind::Declaration {
+        field,
+        local,
+        member,
+    } = target.kind.writer()
+    else {
+        return Err(stale());
+    };
+    let field = *field;
     let definitions = &mut expected.tag_definitions;
     let current = definitions
         .declaration_edit(&target.field, field)
@@ -50,17 +57,24 @@ pub(super) fn edit(
     if target.row_name != field.name()
         || target.entry != current.section
         || target.original != current.value
-        || local != current.local.as_deref()
+        || local != &current.local
+        || member != &current.member
     {
         return Err(stale());
     }
     if let Some(key) = target.kind.unset_declaration() {
-        if key != "system.root.description" || !draft.is_empty() {
+        if !draft.is_empty() || field.unset_key() != Some(key) {
             return Err(stale());
         }
-        definitions
-            .own_empty_description(&target.field, field)
-            .map_err(io::Error::other)?;
+        match field {
+            DeclarationField::PropertyDefault => definitions
+                .clear_property_default(&target.field)
+                .map_err(io::Error::other)?,
+            DeclarationField::TagDescription | DeclarationField::PropertyDescription => definitions
+                .own_empty_description(&target.field, field)
+                .map_err(io::Error::other)?,
+            _ => return Err(stale()),
+        }
     } else {
         definitions
             .set_declaration_field(current.section, &target.field, field, draft)
@@ -73,17 +87,52 @@ pub(super) fn edit(
         return Ok(());
     }
 
+    write_setting(doc, definitions, target, field, &updated, draft)
+}
+
+fn write_setting(
+    doc: &Document,
+    definitions: &TagDefinitions,
+    target: &EditTarget,
+    field: DeclarationField,
+    updated: &DeclarationEdit,
+    draft: &str,
+) -> io::Result<()> {
     let (mapping, resolved) = if field.is_property() {
         let (owner, name) = target.field.rsplit_once('.').ok_or_else(stale)?;
-        if current.section == "property-overrides" {
+        if target.entry.as_str() == "property-overrides" {
+            if updated.local.is_none() {
+                let (parent, fields) =
+                    mapping_at(doc, "tag-extensions", [owner, "property-overrides"])?;
+                return super::child_default::set_value(doc, &parent, &fields, name, None);
+            }
             mapping_at(doc, "tag-extensions", [owner, "property-overrides", name])?
         } else {
-            property_mapping(doc, current.section, owner, name)?
+            property_mapping(doc, target.entry.as_str(), owner, name)?
         }
     } else {
-        mapping_at(doc, current.section, [target.field.as_str()])?
+        mapping_at(doc, target.entry.as_str(), [target.field.as_str()])?
     };
     let fields = resolved.as_mapping().ok_or_else(stale)?;
+    if field == DeclarationField::PropertyDefault {
+        let (_, member) = definitions
+            .project_property_source(&target.field)
+            .ok_or_else(stale)?;
+        return super::child_default::set_value(
+            doc,
+            &mapping,
+            &resolved,
+            "default",
+            member.explicit_default().cloned().map(Into::into),
+        );
+    }
+    if matches!(
+        field,
+        DeclarationField::PropertyShowWhenEmpty | DeclarationField::TagShowWhenEmpty
+    ) && updated.local.is_none()
+    {
+        return super::child_default::set_value(doc, &mapping, &resolved, field.name(), None);
+    }
     if matches!(field, DeclarationField::ValueTypeSetting { .. }) {
         let kind = definitions
             .project_property_source(&target.field)

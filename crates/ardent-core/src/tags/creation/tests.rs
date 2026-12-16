@@ -1,3 +1,5 @@
+use std::error::Error;
+
 use super::*;
 use crate::{
     config::Config,
@@ -66,7 +68,8 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
 }
 
 #[test]
-fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Result<(), String> {
+fn configured_integer_reaches_creation_and_preserves_choice_intersection()
+-> Result<(), Box<dyn Error>> {
     let source = CONFIG
         .replace(
             "priority: {type: string, required: true, allowed-values: [low, high]}",
@@ -118,7 +121,12 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
         .property_definition("review.priority")
         .ok_or("missing property")?;
     definition.required = false;
-    assert!(definition.reset_value("review.priority").is_err());
+    assert!(
+        defs.property_default("review.priority", &definition, |_| Err(
+            "unexpected context".into()
+        ))
+        .is_err()
+    );
     defs.set_declaration_field(
         "tag-definitions",
         "review.priority",
@@ -129,7 +137,12 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
         .property_definition("review.priority")
         .ok_or("missing property")?;
     unbounded.required = false;
-    assert_eq!(unbounded.reset_value("review.priority")?, Some("0"));
+    assert_eq!(
+        defs.property_default("review.priority", &unbounded, |_| Err(
+            "unexpected context".into()
+        ))?,
+        Some(FieldValue::Integer(0))
+    );
     Ok(())
 }
 
@@ -253,12 +266,12 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
 }
 
 #[test]
-fn the_tags_value_on_a_final_format_type_contributes_required_members()
--> Result<(), Box<dyn std::error::Error>> {
+fn the_tags_value_on_a_final_format_type_contributes_required_members() -> Result<(), Box<dyn Error>>
+{
     let yaml = r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  review: {color: '#123456', properties: {priority: {type: integer, required: true}}}
+  review: {color: '#123456', properties: {priority: {type: integer, required: true, default: 5}}}
   label: {color: '#654321'}
 tag-extensions:
   rust.field: {tags: [review, {tag: label, required: false}]}
@@ -276,12 +289,12 @@ tag-extensions:
     defs.resolve_creation(&mut draft)?;
     assert_eq!(draft.properties.len(), 1);
     assert_eq!(draft.properties[0].declaration, "review.priority");
+    assert_eq!(draft.properties[0].default_value, None);
     Ok(())
 }
 
 #[test]
-fn old_member_and_catalog_spellings_round_trip_without_new_flags()
--> Result<(), Box<dyn std::error::Error>> {
+fn old_member_and_catalog_spellings_round_trip_without_new_flags() -> Result<(), Box<dyn Error>> {
     use crate::yaml;
     let old = "tags: []\nproperties: {label: string}\nchildren: []\nallow_custom_children: false\nallow_custom_properties: false\n";
     let catalog: FormatTag = serde_saphyr::from_str(old)?;
@@ -390,7 +403,7 @@ tag-extensions:
             BTreeSet::new(),
         )
         .expect_err("cyclic application");
-    assert!(error.contains("cyclic tag hierarchy"));
+    assert!(error.to_string().contains("cyclic tag hierarchy"));
     assert_eq!(defs, original);
     Ok(())
 }
