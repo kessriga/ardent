@@ -1,11 +1,11 @@
 ---
 id: TASK-62
 title: Define an intrinsic default for every value type
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:05'
-updated_date: '2026-12-16 15:35'
+updated_date: '2026-12-16 16:26'
 labels: []
 dependencies: []
 references:
@@ -13,7 +13,7 @@ references:
   - openspec/specs/plugin-value-types/spec.md
   - openspec/specs/node-tags/spec.md
   - openspec/specs/outline-browser/spec.md
-  - openspec/changes/task-62-intrinsic-defaults
+  - openspec/changes/archive/2026-12-16-task-62-intrinsic-defaults
 type: feature
 ordinal: 62000
 ---
@@ -42,12 +42,12 @@ and how to apply a new requirement to existing nodes.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -57,7 +57,7 @@ and how to apply a new requirement to existing nodes.
 2. Load and validate plugin defaults and rebuild the datetime guest.
 3. Store and edit typed defaults. Check constraints and Reference tracking.
 4. Clear optional values through their owning writers and test persistence.
-5. Follow the verification and finalization steps in openspec/changes/task-62-intrinsic-defaults/tasks.md.
+5. Verify and finalize the change as listed in openspec/changes/archive/2026-12-16-task-62-intrinsic-defaults/tasks.md.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -101,3 +101,16 @@ timed out in creation and rename tests. All passed together on retry without cha
 CLI checks confirmed that invalid dates and unverifiable reference defaults preserve authored files and that repairs
 resume when the target is valid. The maintainer’s full just check and the OpenSpec archive remain open.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Each type now has a fixed default, which may be absence. A property's explicit default takes precedence when requested.
+Clearing an optional value leaves it unset through sync and reopen. Required values cannot be cleared.
+
+At the maintainer's request, I ran `RUST_TEST_THREADS=2 just check` after the last fix on e783d07e. Formatting, Clippy,
+the build, 1,479 workspace tests and 11 recipe tests passed. Cargo marked 25 subprocess entry points as ignored. All 216
+guest tests and 3 packaging tests also passed.
+
+Synced four specs and archived the change in PR #87. All 19 strict OpenSpec checks passed after archiving.
+<!-- SECTION:FINAL_SUMMARY:END -->

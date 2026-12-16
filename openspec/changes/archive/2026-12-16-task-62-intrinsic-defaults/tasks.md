@@ -43,7 +43,7 @@
 - [x] 5.1 Run `just check-fast` after each code or input change, including the final review fix. Resolve failures.
 - [x] 5.2 Format changed documentation with `just fmt-md`, read TASK-62 through Backlog and run
   `openspec validate --all --strict`. Review the complete diff.
-- [ ] 5.3 At finalization, record the maintainer's passing `just check` after the last fix, or run it if delegated.
+- [x] 5.3 At finalization, record the maintainer's passing `just check` after the last fix, or run it if delegated.
 
 ## Workflow follow-up
 
