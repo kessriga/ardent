@@ -180,31 +180,43 @@ pub(super) fn sync(
                 &report.values,
                 &mut report.errors,
             );
-            let reference_error = if complete && unreadable.is_empty() {
-                tags::validate_config_references(
+            let mut invalid_field = false;
+            if complete && unreadable.is_empty() {
+                for (owner, message) in tags::validate_config_references(
                     &candidates,
                     definitions,
                     &index,
                     repair
                         .as_ref()
                         .map_or(config_refs.as_ref(), |r| &r.config.refs),
-                )
-                .err()
-            } else {
-                None
-            };
-            let valid = reference_error.is_none();
-            if let Some(error) = reference_error {
-                let message = error.to_string();
-                if !report.errors.contains(&message) {
-                    report.errors.push(message);
+                ) {
+                    match owner {
+                        tags::ReferenceOwner::Field => invalid_field = true,
+                        tags::ReferenceOwner::Default => report.invalid_config_default = true,
+                        tags::ReferenceOwner::Local(path) => {
+                            unreadable.insert(path);
+                        }
+                    }
+                    if !report.errors.contains(&message) {
+                        report.errors.push(message);
+                    }
+                }
+            }
+            for (path, entries) in &candidates {
+                if entries.iter().any(|c| {
+                    !c.valid
+                        && c.entry
+                            .properties
+                            .iter()
+                            .any(|(_, member)| member.explicit_default().is_some())
+                }) {
+                    unreadable.insert(path.clone());
                 }
             }
             // Existing anchors still follow targets when another configured value has become invalid.
-            if let Some(repair) = repair
-                .take()
-                .filter(|repair| valid || repair.recovers_existing)
-                && let Some(original) = &report.config_reference_source
+            if let Some(repair) = repair.take().filter(|repair| {
+                !report.invalid_config_default && (!invalid_field || repair.recovers_existing)
+            }) && let Some(original) = &report.config_reference_source
             {
                 let (text, config) = repair.publish(root, original)?;
                 report.tag_definitions = config.tag_definitions;

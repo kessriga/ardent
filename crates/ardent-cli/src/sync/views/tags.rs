@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
@@ -89,13 +89,19 @@ pub(super) fn validate(
     conflicts
 }
 
+pub(super) enum ReferenceOwner {
+    Field,
+    Default,
+    Local(PathBuf),
+}
+
 /// Check project configuration against the same snapshot used to reconcile tag assignments.
 pub(super) fn validate_config_references(
     candidates: &Candidates,
     definitions: &TagDefinitions,
     index: &AnchorIndex<'_>,
     stored: &[Reference],
-) -> io::Result<()> {
+) -> Vec<(ReferenceOwner, String)> {
     let fields = definitions
         .tag_field_references()
         .map(|(owner, key, path, required)| {
@@ -103,6 +109,7 @@ pub(super) fn validate_config_references(
                 .tag_field_section(owner)
                 .unwrap_or("tag-definitions");
             (
+                ReferenceOwner::Field,
                 format!("config.yaml: {section}.{owner}.fields.{key}"),
                 path,
                 required,
@@ -113,6 +120,7 @@ pub(super) fn validate_config_references(
         .default_references()
         .map(|(owner, name, path, required)| {
             (
+                ReferenceOwner::Default,
                 format!("config.yaml: {owner}.properties.{name}.default"),
                 path,
                 required,
@@ -122,13 +130,18 @@ pub(super) fn validate_config_references(
     let local = candidates
         .iter()
         .filter(|(path, _)| is_tag_file(path))
-        .flat_map(|(_, entries)| entries)
-        .filter(|candidate| candidate.valid)
-        .flat_map(|candidate| {
+        .flat_map(|(file, entries)| {
+            entries
+                .iter()
+                .filter(|candidate| candidate.valid)
+                .map(move |candidate| (file, candidate))
+        })
+        .flat_map(|(file, candidate)| {
             let entry = &candidate.entry;
             entry.properties.iter().flat_map(move |(name, member)| {
                 member.default_references().map(move |path| {
                     (
+                        ReferenceOwner::Local(file.clone()),
                         format!("{}: {name}.default", entry.anchor.link.path),
                         path,
                         member.target_tag(),
@@ -138,8 +151,9 @@ pub(super) fn validate_config_references(
             })
         });
     let mut references = fields.chain(defaults).chain(local).peekable();
+    let mut errors = Vec::new();
     if references.peek().is_none() {
-        return Ok(());
+        return errors;
     }
     let entries: BTreeMap<_, _> = candidates
         .iter()
@@ -147,7 +161,7 @@ pub(super) fn validate_config_references(
         .flat_map(|(_, entries)| entries)
         .map(|candidate| (candidate.entry.anchor.link.path.as_str(), candidate))
         .collect();
-    for (location, path, required, refs) in references {
+    for (owner, location, path, required, refs) in references {
         let reason = match index.node_type(path) {
             None if refs.iter().any(|r| r.status.is_orphan() && r.path == path) => continue,
             None => {
@@ -176,9 +190,9 @@ pub(super) fn validate_config_references(
                 format!("target does not carry #{required}")
             }
         };
-        return Err(io::Error::other(format!("{location}: @[{path}]: {reason}")));
+        errors.push((owner, format!("{location}: @[{path}]: {reason}")));
     }
-    Ok(())
+    errors
 }
 
 pub(super) fn duplicate(node: &str) -> String {
@@ -394,11 +408,10 @@ mod tests {
             &config.tag_definitions,
             &AnchorIndex::new([]),
             &[],
-        )
-        .expect_err("missing reference target");
+        );
         assert!(
-            error
-                .to_string()
+            error[0]
+                .1
                 .contains("tag-extensions.demo.item.fields.demo.item.links: @[missing.md]")
         );
         Ok(())
@@ -415,6 +428,7 @@ mod tests {
         let index = AnchorIndex::new([]);
         let check = |refs: &[Reference]| {
             validate_config_references(&candidates, &config.tag_definitions, &index, refs)
+                .is_empty()
         };
         let mut saved = Reference {
             path: path.into(),
@@ -422,10 +436,10 @@ mod tests {
             status: Status::Deleted,
             was: None,
         };
-        check(std::slice::from_ref(&saved))?;
-        assert!(check(&[]).is_err());
+        assert!(check(std::slice::from_ref(&saved)));
+        assert!(!check(&[]));
         saved.path.push_str("/another");
-        assert!(check(&[saved]).is_err());
+        assert!(!check(&[saved]));
         Ok(())
     }
 }

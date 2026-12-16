@@ -1659,6 +1659,63 @@ tag-extensions:
 }
 
 #[test]
+fn invalid_defaults_leave_the_owning_file_unchanged() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    let settings = ".ardent/config.yaml";
+    let header = "schema: 1\nformats: {markdown: {}}\nvalue_plugins: {datetime: {}}\n";
+    let invalid = [
+        ("datetime.DateTime", "2027-02-29"),
+        ("reference", "@[missing.md]"),
+    ];
+    let check = |path: &str, text: &str| -> TestResult {
+        project.write(path, text)?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        assert!(
+            result.stderr().contains("bad.default"),
+            "{}",
+            result.stderr()
+        );
+        assert_eq!(fs::read_to_string(project.path(path))?, text);
+        Ok(())
+    };
+    for (kind, value) in invalid {
+        let config = format!(
+            "{header}tag-definitions:
+  review:
+    properties:
+      bad: {{type: {kind}, default: '{value}'}}
+      peer: {{type: reference, default: '@[README.md]'}}
+"
+        );
+        check(settings, &config)?;
+    }
+
+    project.write(settings, header)?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    for (kind, value) in invalid {
+        let view = format!(
+            "schema: 1
+entries:
+- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}
+  fields: {{}}
+  properties:
+    bad: {{type: {kind}, default: '{value}'}}
+    peer: {{type: reference, default: '@[README.md]'}}
+",
+            readme.outline.nodes[0].fingerprint
+        );
+        check(path, &view)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn sync_checks_dates_and_preserves_owned_empty_and_explicit_values() -> TestResult {
     use ardent_core::structure::Structure;
     use ardent_core::view::{FieldValue, ViewFile};

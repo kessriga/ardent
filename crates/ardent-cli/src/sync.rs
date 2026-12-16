@@ -14,7 +14,7 @@ use ardent_core::config::{self, Config, ConfigError};
 use ardent_core::layout::{self, ARDENT_DIR, CACHE_DIR, FILES_DIR, LOCK_FILE, STRUCTURE_FILE};
 use ardent_core::properties::SaveError;
 use ardent_core::structure::{self, Stamp, Structure};
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{DeclarationValue, TagDefinitions};
 use ardent_core::view::Reference;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
@@ -120,6 +120,7 @@ pub struct Report {
     outlines_complete: bool,
     structure_inputs: blake3::Hasher,
     config_reference_source: Option<String>,
+    invalid_config_default: bool,
     pub scanned: usize,
     pub removed: usize,
     pub warnings: Vec<String>,
@@ -438,16 +439,19 @@ fn run_with_lock(
     })?;
     let types: BTreeSet<_> = report.values.types().map(|(name, _)| name).collect();
     for (key, kind) in report.tag_definitions.plugin_properties() {
+        let default = report
+            .tag_definitions
+            .property_definition(&key)
+            .and_then(|d| d.default);
         if !types.contains(kind.as_str()) {
+            report.invalid_config_default |= default.is_some();
             report
                 .errors
                 .push(format!("{key}: unknown value type {kind}"));
-        } else if let Some(ardent_core::tags::DeclarationValue::Text(text)) = report
-            .tag_definitions
-            .property_definition(&key)
-            .and_then(|d| d.default)
+        } else if let Some(DeclarationValue::Text(text)) = default
             && let Err(error) = report.values.parse(&kind, &text)
         {
+            report.invalid_config_default = true;
             report.errors.push(format!("{key}.default: {error}"));
         }
     }
