@@ -719,6 +719,15 @@ impl Page {
         Ok(draft)
     }
 
+    fn can_unset_source(&self, target: &EditTarget, key: &str) -> bool {
+        self.document
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path == target.node)
+            .is_some_and(|node| self.document.source_unsets.contains(&(node, key.into())))
+    }
+
     fn unset_target(
         &self,
         target: &EditTarget,
@@ -763,19 +772,7 @@ impl Page {
                     return Ok(None);
                 }
                 match target.kind {
-                    EditKind::Source { .. } => {
-                        let Some(node) = self
-                            .document
-                            .outline
-                            .nodes
-                            .iter()
-                            .position(|node| node.path == target.node)
-                        else {
-                            return Ok(None);
-                        };
-                        if !self.document.source_unsets.contains(&(node, key.into())) {
-                            return Ok(None);
-                        }
+                    EditKind::Source { .. } if self.can_unset_source(target, key) => {
                         Some(key.to_owned())
                     }
                     EditKind::Tag { .. } | EditKind::UnsetTag { .. } => Some(target.field.clone()),
