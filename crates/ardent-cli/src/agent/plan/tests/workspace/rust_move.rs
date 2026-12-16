@@ -296,6 +296,28 @@ mod child { impl<Item> crate::E<Item> {} }
     Ok(())
 }
 
+#[test]
+fn live_rust_move_keeps_labels_when_renaming_a_lifetime() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_lifetime_with_label")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_lifetime_with_label() -> io::Result<()> {
+    let source = br#"struct E<'a>(&'a u8);
+impl<'a> E<'a> {
+    fn moved(x: &'a u8, y: &'r#a u8) { 'a: loop { break 'a; } }
+}
+impl<'b> E<'b> {}
+"#;
+    let text = move_generic_method(source, "a.rs#impl E<'a>/fn moved", "a.rs#impl E<'b>")?;
+    assert!(
+        text.contains("fn moved(x: &'b u8, y: &'b u8) { 'a: loop { break 'a; } }"),
+        "{text}"
+    );
+    Ok(())
+}
+
 fn move_generic_method(source: &[u8], target: &str, parent: &str) -> io::Result<String> {
     let (dir, mut project) = crate_project(source)?;
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;

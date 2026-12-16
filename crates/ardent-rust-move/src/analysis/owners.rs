@@ -7,7 +7,7 @@ use ide_db::{FileId, defs::Definition};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, mem};
 use syntax::{
-    AstNode, SyntaxNode, TextRange, TextSize, algo,
+    AstNode, SyntaxKind, SyntaxNode, TextRange, TextSize, algo,
     ast::{self, HasGenericParams, HasName, HasTypeBounds},
 };
 
@@ -309,12 +309,35 @@ impl Model<'_> {
 
     fn parameter(&self, node: &SyntaxNode) -> Option<GenericParam> {
         if let Some(lifetime) = ast::Lifetime::cast(node.clone()) {
-            return self.sema.resolve_lifetime_param(&lifetime).map(Into::into);
+            return self.lifetime_parameter(&lifetime);
         }
         match self.reference(node).ok()?? {
             Definition::GenericParam(p) => Some(p),
             _ => None,
         }
+    }
+
+    fn lifetime_parameter(&self, lifetime: &ast::Lifetime) -> Option<GenericParam> {
+        let node = lifetime.syntax();
+        if matches!(
+            node.parent()?.kind(),
+            SyntaxKind::LABEL
+                | SyntaxKind::BREAK_EXPR
+                | SyntaxKind::CONTINUE_EXPR
+                | SyntaxKind::LIFETIME_PARAM
+        ) {
+            return None;
+        }
+        // rust-analyzer's lifetime lookup compares source text, so it misses equivalent raw spellings.
+        let name = lifetime.text();
+        let declaration = node.ancestors().find_map(|scope| {
+            let params = ast::AnyHasGenericParams::cast(scope)?.generic_param_list()?;
+            params.lifetime_params().find(|p| {
+                p.lifetime()
+                    .is_some_and(|lt| identifiers::same(&lt.text(), &name))
+            })
+        })?;
+        self.sema.to_def(&declaration).map(Into::into)
     }
 
     fn declaration_parts(

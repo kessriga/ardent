@@ -312,6 +312,41 @@ fn matches_enclosing_parameters_by_use_in_the_receiver() {
 }
 
 #[test]
+fn lifetime_uses_exclude_labels_and_local_parameters() {
+    for (decl, usage) in [
+        ("'a", "'a"),
+        ("'r#a", "'a"),
+        ("'a", "'r#a"),
+        ("'é", "'e\u{301}"),
+    ] {
+        let source = format!(
+            "struct E<'a>(&'a u8); impl<{decl}> E<{decl}> {{
+                fn moved(x:&{usage} u8) {{
+                    'a: loop {{ if false {{ continue 'a; }} break 'a; }}
+                    'a: {{ break 'a; }}
+                    fn nested<'a>(_: &'a u8) {{}}
+                }}
+            }}"
+        );
+        let owner = Engine::default()
+            .analyze(input(&source, "moved"))
+            .expect("method")
+            .owner
+            .expect("inherent");
+        let start = source.find("x:&").expect("parameter") + 3;
+        assert_eq!(
+            owner.parameters[0].uses,
+            [Site {
+                file: "src/lib.rs".into(),
+                start: start as u32,
+                end: (start + usage.len()) as u32,
+            }],
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn inherits_the_edition_from_the_reviewed_workspace_only() {
     let mut snapshot = input("pub async fn moved() {}", "moved");
     snapshot.identifier.file = "member/src/lib.rs".into();
