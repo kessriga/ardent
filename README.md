@@ -598,11 +598,25 @@ each ancestor once and keeps the first occurrence of each item. Removing the loc
 Use `a` to append a local item or `d` to remove a local item. Appending an inherited item saves a local copy, so it
 remains visible if the ancestor drops it. You cannot delete an ancestor's item here.
 
-A Common Expression Language (CEL) formula can use `this.value` to read the local input. For example,
-`priority: {type: integer, formula: "this.value * 2"}` displays 8 for a local 4. Use `replace(this)` to include a
-provider when the receiver has no input. For an integer list, `union(this).filter(n, n > 0)` keeps only positive items.
-Another integer property can read `node.properties.priority + 1` and display 9. Reading `node.properties.priority`
-inside the formula for `priority` creates a cycle. Ardent reports the error and keeps the input.
+A Common Expression Language (CEL) formula can read the property's local input with `this.value`. On a tag or a node,
+use `replace(this)` to include a provider when the receiver has no input. For an integer list,
+`union(this).filter(n, n > 0)` keeps only positive items.
+
+Only a node supplies `node`, `children` and `descendants`. If an inline formula reads `node.properties`, inspecting the
+tag itself shows an error. To try the calculation on one node, add these properties and the local priority to that
+node's `@tags.yaml` entry. Keep any existing properties and fields.
+
+```yaml
+properties:
+  priority: {type: integer, formula: "this.value * 2"}
+  next: {type: integer, formula: "node.properties.priority + 1"}
+fields:
+  "@self.priority": 4
+```
+
+The node displays 8 for `priority` and 9 for `next`. The inline formula for `next` reads the displayed priority as an
+integer. Reading `node.properties.priority` inside the formula for `priority` creates a cycle. Ardent reports the error
+and keeps the local 4.
 
 Omit `formula` to inherit the property prototype's expression. Write `formula: null` to clear it. The quoted
 `formula: "null"` evaluates successfully and leaves the property unset even when it has a default. Empty text, an empty
@@ -1372,11 +1386,16 @@ its CEL formula. You can also open the property under `utils → #utils.check-co
 leave both counts alone. A nested checklist has its own counts, and a list with no direct checkboxes keeps its ordinary
 label.
 
-To define a calculation for your project, declare a property on a tag and put its formula under that tag's `computed`
-key. Apply the tag to the nodes that need it. In Common Expression Language (CEL), `node` is the receiving node,
-`children` contains its immediate children, and `descendants` includes all levels in source order. The Markdown counter
-includes a child in the total when `'utils.checkbox.is-checked' in c.properties`, and in the checked count when
-`c.properties['utils.checkbox.is-checked'] == 'true'`. A formula can also read source properties such as
+To share a calculation across nodes, declare a property on a tag and apply the tag to those nodes. In a node formula,
+`node` is the receiving node, `children` contains its immediate children, and `descendants` includes all levels in
+source order.
+
+An inline `formula` reads integers and Booleans from `node.properties` with their declared types. The older `computed`
+syntax reads them as text. For example, when a node displays priority 8, use `node.properties.priority + 1` in an inline
+formula or `int(node.properties.priority) + 1` under `computed`. Both yield 9.
+
+The Markdown counter uses `computed`. It counts a child when `'utils.checkbox.is-checked' in c.properties` and counts it
+as checked when `c.properties['utils.checkbox.is-checked'] == 'true'`. A formula can also read source properties such as
 `node.properties.content` and stored fields through the node's `views` map. Use `in_section` to skip descendants of
 nested headings. For example,
 `descendants.filter(n, n.in_section && "markdown-task" in n.views && n.views["markdown-task"].exists(e, has(e.deadline))).size()`
@@ -1434,9 +1453,9 @@ Ardent’s `only()` helper requires exactly one match. If the key is missing, ap
 first item shows `item.1` and the browser reports the failed property. CEL formulas can also use positions. Here
 `children[0]` is the first direct child, `port` in this example.
 
-To calculate a project tag’s own property, declare the property and give its qualified name a formula under `computed`
-on the same tag. For example, a tag named `summary` can declare `first-key` as a string and set
-`summary.first-key: {formula: 'children[0].name'}`. Its `system.node.label` template can then use `${first-key}`.
+To show the first child’s name on each node tagged `summary`, declare `first-key` as a string on the tag. Under the
+tag’s `computed` key, set `summary.first-key: {formula: 'children[0].name'}`. The node’s `system.node.label` template
+can then use `${first-key}`.
 
 YAML mapping keys retain their spaces. For example, `"a b"` and `"a  b"` keep distinct node paths when reordered.
 

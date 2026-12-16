@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:06'
-updated_date: '2026-12-16 20:23'
+updated_date: '2026-12-16 21:28'
 labels: []
 dependencies: []
 references:
@@ -68,19 +68,13 @@ properties.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Implemented intrinsic value and formula, typed replacement and union, and independent restoration with r
-(@restore-value). The CLI tests cover shared formulas across Markdown and Rust, legacy declarations, successful absence,
-cycles and local lists after a cache rebuild. The WASI SDK 34 release build, 217 guest tests and 3 packaging tests
-passed.
+Implemented intrinsic `value` and `formula`, typed replacement and union, and independent restoration with `r`
+(`@restore-value`). Restores check the provider and the result before saving. Tag and node formulas share evaluation
+limits and validation. Regression tests cover legacy declarations, typed dependencies, cycles, absence, overlapping list
+contributions and local edits after reopening.
 
-After review, just check-fast passed with the rebuilt evaluator and plugin packages. The regression tests cover scalar
-union inherited through a type prototype, a node-local formula reading a stored view and clearing and restoring a local
-formula. All 20 OpenSpec validations passed. The maintainer’s full just check and the OpenSpec archive remain pending.
-
-Fixed the review findings. Restores check the candidate result and provider before writing. Tag and node formulas share
-evaluation limits and validation. Tests cover typed dependencies, overlapping union contributions, Inspector ownership
-and absence, rejected blank edits and legacy computations. Terminal checks confirmed that rejected restores preserve the
-displayed and stored value. The final `just check-fast` run passed. It ran 1,118 Rust tests and the installation test,
-and skipped 25 tests marked as ignored. The guest suite passed 217 tests and the packaging suite passed 3. All 20
-OpenSpec validations passed.
+The WASI SDK 34 release build and `just check-fast` passed. The fast suite passed 1,118 Rust tests and the installation
+test, with 25 Rust tests ignored. All 217 guest tests, 3 packaging tests and 20 OpenSpec validations passed. Terminal
+checks confirmed that rejected restores preserve the displayed and stored value and that both README formula examples
+yield 9. The maintainer’s full `just check` and the OpenSpec archive remain pending.
 <!-- SECTION:NOTES:END -->
