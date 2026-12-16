@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:06'
-updated_date: '2026-12-16 19:43'
+updated_date: '2026-12-16 20:23'
 labels: []
 dependencies: []
 references:
@@ -76,4 +76,11 @@ passed.
 After review, just check-fast passed with the rebuilt evaluator and plugin packages. The regression tests cover scalar
 union inherited through a type prototype, a node-local formula reading a stored view and clearing and restoring a local
 formula. All 20 OpenSpec validations passed. The maintainer’s full just check and the OpenSpec archive remain pending.
+
+Fixed the review findings. Restores check the candidate result and provider before writing. Tag and node formulas share
+evaluation limits and validation. Tests cover typed dependencies, overlapping union contributions, Inspector ownership
+and absence, rejected blank edits and legacy computations. Terminal checks confirmed that rejected restores preserve the
+displayed and stored value. The final `just check-fast` run passed. It ran 1,118 Rust tests and the installation test,
+and skipped 25 tests marked as ignored. The guest suite passed 217 tests and the packaging suite passed 3. All 20
+OpenSpec validations passed.
 <!-- SECTION:NOTES:END -->

@@ -595,20 +595,23 @@ remove the override.
 
 On `urgent`, `review.labels` displays `[a, b, c]`. Its local `value` is `[b, c]`. The list formula `union(this)` visits
 each ancestor once and keeps the first occurrence of each item. Removing the local `b` leaves the inherited `b` visible.
-Use `a` to append a local item or `d` to remove a local item. You cannot delete an ancestor's item here.
+Use `a` to append a local item or `d` to remove a local item. Appending an inherited item saves a local copy, so it
+remains visible if the ancestor drops it. You cannot delete an ancestor's item here.
 
 A Common Expression Language (CEL) formula can use `this.value` to read the local input. For example,
 `priority: {type: integer, formula: "this.value * 2"}` displays 8 for a local 4. Use `replace(this)` to include a
 provider when the receiver has no input. For an integer list, `union(this).filter(n, n > 0)` keeps only positive items.
-Reading the same effective property through `node.properties` creates a cycle. Ardent reports the error and keeps the
-input.
+Another integer property can read `node.properties.priority + 1` and display 9. Reading `node.properties.priority`
+inside the formula for `priority` creates a cycle. Ardent reports the error and keeps the input.
 
 Omit `formula` to inherit the property prototype's expression. Write `formula: null` to clear it. The quoted
 `formula: "null"` evaluates successfully and leaves the property unset even when it has a default. Empty text, an empty
-list, zero and false remain values. A required property needs a present result.
+list, zero and false remain values. Use `x` to clear a formula. The editor rejects a blank expression. Before restoring
+a required property, Ardent checks that its formula still produces a valid value without the local input.
 
-Ardent reads older `inherit-value: false` declarations as `formula: null` and treats true as omission. Use only one
-setting per declaration. Opening a project preserves its existing declarations and detached values.
+Ardent reads older `inherit-value: false` declarations as `formula: null` and treats true as omission. If the declaring
+tag already supplies a `computed` expression, Ardent keeps that expression. Use only one setting per declaration.
+Opening a project preserves its existing declarations and detached values.
 
 Project tags can grant source actions with
 `actions: [[create-node, rust.fn], [set-property, rust.vis-item.visibility]]`. For `set-property`, use the property’s
