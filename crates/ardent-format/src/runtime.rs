@@ -17,6 +17,7 @@ mod highlight;
 mod namespace;
 pub(crate) use namespace::TagNamespace;
 mod content_edits;
+pub mod move_parameters;
 pub(crate) mod node_functions;
 mod nodes;
 mod placement;

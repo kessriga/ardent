@@ -210,6 +210,7 @@ impl Project {
         let file = &self.files[&selected.file];
         let item = file.item(selected.start, selected.end)?;
         let declaration = name(item)?;
+        let inherent = crate::relocation::function_owner(item).is_some();
         let mut questions = vec![Query {
             kind: QueryKind::References,
             site: span(&selected.file, declaration),
@@ -226,6 +227,7 @@ impl Project {
                 return false;
             }
             if node == declaration
+                || inherent && node.parent().is_some_and(|p| p.kind() == "lifetime")
                 || !matches!(
                     node.kind(),
                     "identifier" | "type_identifier" | "field_identifier"

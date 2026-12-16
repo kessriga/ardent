@@ -157,7 +157,10 @@ impl Project {
         let modifier = visibility(node);
         let old = modifier.map_or("", |v| file.text(v));
         let Some(old_scope) = scope(&old_owner, old)? else {
-            if inside(&self.movement.selected, site) && node.kind() != "field_declaration" {
+            if inside(&self.movement.selected, site)
+                && node.kind() != "field_declaration"
+                && crate::relocation::function_owner(node).is_none()
+            {
                 plan.warnings.push(format!(
                     "Public path {} changes. External callers may break.",
                     path(&old_owner, file.text(name(node)?))
@@ -265,6 +268,7 @@ impl Project {
         let item = source.item(selected.start, selected.end)?;
         let id = name(item)?;
         let label = source.text(id);
+        let member = crate::relocation::function_owner(item).is_some();
         let main = site.start as usize == id.start_byte();
         let mut uses = Vec::new();
         for observed in &answer.locations {
@@ -280,9 +284,11 @@ impl Project {
             if self.owner(&observed.file)?.0 != self.owner(&selected.file)?.0 {
                 return Err("Reference in another Rust crate".into());
             }
-            self.check_access(destination, &caller)?;
+            if !member {
+                self.check_access(destination, &caller)?;
+            }
             uses.push((caller.clone(), observed.clone()));
-            if !main {
+            if !main || member {
                 continue;
             }
             let file = &self.files[&observed.file];
@@ -454,13 +460,23 @@ impl Project {
             .files
             .get(&binding.file)
             .ok_or_else(|| format!("Cannot verify dependency in {}", binding.file))?;
+        let selected_file = &self.files[&selected.file];
+        if selected_file.text(selected_file.node(site)?) == "Self"
+            && crate::relocation::function_owner(selected_file.item(selected.start, selected.end)?)
+                .is_some()
+        {
+            return Ok(());
+        }
         let target = file.node(binding)?;
         let owner = self.module(binding)?;
-        self.check_access(&owner, destination)?;
-        let Some(decl) = item_owner(target) else {
+        let decl = item_owner(target);
+        if decl.and_then(crate::relocation::function_owner).is_none() {
+            self.check_access(&owner, destination)?;
+        }
+        let Some(decl) = decl else {
             return Ok(());
         };
-        let token = self.files[&selected.file].node(site)?;
+        let token = selected_file.node(site)?;
         if owner != self.module(selected)?
             && module_body(token).is_some_and(|body| {
                 body.named_children(&mut body.walk()).any(|n| {

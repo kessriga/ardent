@@ -20,6 +20,17 @@ fn module_level(node: Node<'_>) -> bool {
     }
 }
 
+pub(super) fn inherent(node: Node<'_>) -> bool {
+    node.kind() == "impl_item" && node.child_by_field_name("trait").is_none() && module_level(node)
+}
+
+pub(super) fn function_owner(item: Node<'_>) -> Option<Node<'_>> {
+    if item.kind() != "function_item" {
+        return None;
+    }
+    item.parent()?.parent().filter(|n| inherent(*n))
+}
+
 impl Guest for Component {
     fn receipts() -> Vec<Receipt> {
         ["file", "mod"]
@@ -28,6 +39,10 @@ impl Guest for Component {
                 parent: name.into(),
                 children: ITEMS.iter().map(|s| s.to_string()).collect(),
             })
+            .chain([Receipt {
+                parent: "inherent-impl".into(),
+                children: vec!["fn".into()],
+            }])
             .collect()
     }
     fn select(source: Vec<u8>, node: u32) -> Result<Option<Selection>, String> {
@@ -37,13 +52,13 @@ impl Guest for Component {
                 .map_err(ToString::to_string)?
                 .with_siblings(&source, &[node], |items| {
                     let item = items.first()?;
-                    (ITEMS.contains(&item.kind.as_str()) && module_level(item.syntax)).then(|| {
-                        Selection {
-                            start: item.span.start as u32,
-                            end: item.span.end as u32,
-                            structural: false,
-                            semantic: Some("move".into()),
-                        }
+                    (ITEMS.contains(&item.kind.as_str())
+                        && (module_level(item.syntax) || function_owner(item.syntax).is_some()))
+                    .then(|| Selection {
+                        start: item.span.start as u32,
+                        end: item.span.end as u32,
+                        structural: false,
+                        semantic: Some("move".into()),
                     })
                 })
                 .map_err(|e| e.to_string())
@@ -61,7 +76,9 @@ impl Guest for Component {
                     .map_err(ToString::to_string)?
                     .with_siblings(&source, &[index], |items| {
                         let module = items.first()?.syntax;
-                        if module.kind() != "mod_item" || !module_level(module) {
+                        if !(inherent(module)
+                            || module.kind() == "mod_item" && module_level(module))
+                        {
                             return None;
                         }
                         module
@@ -102,7 +119,7 @@ impl Guest for Component {
 mod tests {
     use super::*;
     #[test]
-    fn only_module_level_items_offer_semantic_move() -> Result<(), String> {
+    fn selects_module_items_and_only_inherent_functions() -> Result<(), String> {
         for body in [
             "fn f() {}",
             "struct S;",
@@ -118,17 +135,38 @@ mod tests {
             assert_eq!(selection.start, 0);
             assert_eq!(selection.end as usize, source.len());
         }
+        let source = b"impl E {\n/// docs\n#[inline]\nfn f(&self){}\nfn new(){}\n} impl E {}";
+        let nodes = ardent_format_guest::scan(super::super::plugin().as_ref(), source)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut functions = 0;
+        for (index, n) in nodes.iter().enumerate() {
+            if n.kind == "fn" {
+                let s =
+                    Component::select(source.to_vec(), index as u32)?.ok_or("missing function")?;
+                if functions == 0 {
+                    assert!(source[s.start as usize..].starts_with(b"/// docs"));
+                }
+                functions += 1;
+            }
+        }
+        assert_eq!(functions, 2);
+        let boundary = Component::insert(source.to_vec(), Some((nodes.len() - 1) as u32), vec![])?
+            .ok_or("empty impl")?;
+        assert_eq!(boundary.offset as usize, source.len() - 1);
         for source in [
             "mod a {}",
             "trait T { fn f(); }",
-            "impl T { fn f(){} }",
+            "impl Trait for T { fn f(){} }",
+            "impl T { const N: usize = 0; }",
             "fn outer(){fn inner(){}}",
         ] {
             let nodes =
                 ardent_format_guest::scan(super::super::plugin().as_ref(), source.as_bytes())
                     .map_err(|e| format!("{e:?}"))?;
             for (index, n) in nodes.iter().enumerate() {
-                if n.kind == "mod" || (n.kind == "fn" && n.parent.is_some()) {
+                if n.kind == "mod"
+                    || (matches!(n.kind.as_str(), "fn" | "const") && n.parent.is_some())
+                {
                     assert!(Component::select(source.as_bytes().to_vec(), index as u32)?.is_none());
                 }
             }

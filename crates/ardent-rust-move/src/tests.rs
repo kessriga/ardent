@@ -38,6 +38,16 @@ fn distinguishes_implicit_fields_without_a_reference_token() {
 }
 
 #[test]
+fn checks_self_constructor_fields_across_modules() {
+    let source =
+        "mod a { pub struct E(u8); } mod b { impl crate::a::E { fn moved()->Self { Self(0) } } }";
+    let err = Engine::default()
+        .analyze(input(source, "moved"))
+        .expect_err("private field");
+    assert!(err.to_string().contains("tuple constructor"), "{err}");
+}
+
+#[test]
 fn distinguishes_constructor_use_from_type_use() {
     let mut engine = Engine::default();
     let source =
@@ -109,9 +119,21 @@ fn checks_implicit_fields_through_type_aliases_and_self() {
 }
 
 #[test]
-fn rejects_associated_and_nested_functions() {
+fn accepts_inherent_functions_with_or_without_a_receiver() {
     for text in [
         "struct T; impl T { fn moved() {} }",
+        "struct T; impl T { fn moved(&self) {} }",
+    ] {
+        Engine::default().analyze(input(text, "moved")).expect(text);
+    }
+}
+
+#[test]
+fn rejects_trait_members_and_nested_functions() {
+    for text in [
+        "trait T { fn moved(); }",
+        "trait T {} struct S; impl T for S { fn moved() {} }",
+        "fn outer() { struct T; impl T { fn moved() {} } }",
         "fn outer() { fn moved() {} }",
     ] {
         let error = Engine::default()
@@ -119,6 +141,81 @@ fn rejects_associated_and_nested_functions() {
             .expect_err("not a module item");
         assert!(error.to_string().contains("module-level"), "{error}");
     }
+}
+
+fn candidate(source: &str) -> Option<super::Owner> {
+    let at = source.rfind("{}").expect("empty destination") as u32 + 1;
+    Engine::default()
+        .candidates(
+            input(source, "moved"),
+            &[Site {
+                file: "src/lib.rs".into(),
+                start: at,
+                end: at + 1,
+            }],
+        )
+        .expect("source")
+        .destinations
+        .pop()
+        .expect("destination")
+}
+
+#[test]
+fn compares_resolved_owners_and_constraints_even_without_callers() {
+    let clone = "struct E<T>(T); impl<T: Clone> E<T> { fn moved(){} }";
+    assert!(
+        candidate(&format!(
+            "{clone} impl<Item> E<Item> where Item: Clone {{}}"
+        ))
+        .is_some()
+    );
+    assert!(candidate(&format!("{clone} impl<Item: Copy> E<Item> {{}}")).is_none());
+    assert!(
+        candidate(&format!(
+            "{clone} mod child {{ impl<Item: Clone> super::E<Item> {{}} }}"
+        ))
+        .is_none()
+    );
+    let source = "trait Bound {} struct Engine<T>(T); impl<T: Bound> Engine<T> { fn moved(value:T)->T {value} }";
+    assert!(candidate(&format!("{source} impl<U> Engine<U> where U: Bound {{}}")).is_some());
+    for block in [
+        "impl<U> Engine<U> {}",
+        "impl Engine<u8> {}",
+        "impl<U:Bound> Engine<U> where U:Copy {}",
+    ] {
+        assert!(candidate(&format!("{source} {block}")).is_none(), "{block}");
+    }
+    assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved(){}} impl<A,B> E<B> {}").is_none());
+    assert!(candidate("struct E; impl E {fn moved(){}} mod other {struct E; impl E {}}").is_none());
+    assert!(candidate("struct E<T>(T); impl<T> E<T> {fn moved<U>(){}} impl<U> E<U> {}").is_none());
+}
+
+#[test]
+fn rejects_a_different_bound_in_the_test_build() {
+    let source = "trait A {} trait B {} #[cfg(test)] use A as Bound; #[cfg(not(test))] use B as Bound; struct E<T>(T); impl<T: Bound> E<T> {fn moved(){}} impl<T:B> E<T> {}";
+    assert!(Engine::default().analyze(input(source, "moved")).is_err());
+}
+
+#[test]
+fn matches_enclosing_parameters_by_use_in_the_receiver() {
+    let text = "struct E<'a,T,const N:usize>(&'a [T;N]); impl<'a,T,const N:usize> E<'a,T,N> { fn moved(x:&'a [T;N])->&'a [T;N] { x } } impl<'b,const M:usize,Item> E<'b,Item,M> {}";
+    let dest = candidate(text).expect("compatible");
+    assert_eq!(
+        dest.parameters
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["'b", "Item", "M"]
+    );
+    let owner = Engine::default()
+        .analyze(input(text, "moved"))
+        .expect("evidence")
+        .owner
+        .expect("owner");
+    assert!(
+        owner.parameters.iter().all(|p| p.uses.len() == 2),
+        "{owner:?}"
+    );
 }
 
 #[test]

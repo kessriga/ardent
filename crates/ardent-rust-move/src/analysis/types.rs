@@ -1,6 +1,6 @@
 //! Check types exposed by dependencies and by expressions with no explicit type name.
 use super::Model;
-use hir::{Adt, HasVisibility, Module, Type};
+use hir::{Adt, GenericParam, HasVisibility, Module, Type};
 use ide_db::{active_parameter::ActiveParameter, defs::Definition};
 use syntax::{AstNode, Edition, ast};
 
@@ -34,6 +34,17 @@ impl<'db> Model<'db> {
         mode: TypeCheck,
     ) -> Result<(), String> {
         let node = expr.syntax();
+        // A const parameter in an array length may lack expression inference in a signature.
+        if let ast::Expr::PathExpr(path) = expr
+            && let Some(name) = path
+                .path()
+                .and_then(|p| p.segment())
+                .and_then(|s| s.name_ref())
+            && let Some(Definition::GenericParam(GenericParam::ConstParam(p))) =
+                self.reference(name.syntax())?
+        {
+            return self.check_type(p.ty(self.sema.db), self.module(node)?, mode);
+        }
         let mut ty = self
             .sema
             .type_of_expr(expr)

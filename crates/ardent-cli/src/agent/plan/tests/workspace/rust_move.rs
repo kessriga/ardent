@@ -1,4 +1,313 @@
 use super::*;
+use ardent_core::view::FieldValue;
+
+#[test]
+fn live_rust_move_preserves_inherent_calls() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_inherent_method")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_inherent_method() -> io::Result<()> {
+    let source = br#"mod engine {
+pub struct Engine { state: bool }
+/// Keep this block
+impl Engine {
+    /// Clear state
+    #[inline]
+    pub fn reset(&mut self) { self.state = false; }
+}
+}
+use engine::Engine;
+struct Other;
+impl Other { fn reset(&mut self) {} }
+mod control;
+fn calls(e:&mut Engine,o:&mut Other){ e.reset(); Engine::reset(e); o.reset(); }
+"#;
+    let (dir, mut project) = crate_project(source)?;
+    let root = dir.path();
+    let dest = "impl crate::engine::Engine {}\n";
+    fs::write(root.join("control.rs"), dest)?;
+    let target = "a.rs#mod engine/impl Engine/fn reset";
+    let parent = "control.rs#impl crate::engine::Engine";
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let owner = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == "a.rs#mod engine/impl Engine")
+        .expect("owner");
+    let views = root.join(".ardent/views/a.rs");
+    fs::create_dir_all(&views)?;
+    let note = views.join("note.yaml");
+    fs::write(
+        &note,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{note: 'Keep'}}\n",
+            owner.path, owner.fingerprint
+        ),
+    )?;
+    let (outline_actions, _) = project.action_choices(target, &revision, &|| true)?;
+    let offer = outline_actions
+        .workspace
+        .iter()
+        .find(|o| o.id.as_str() == "rust.move")
+        .expect("method move");
+    let (agent, _) = project.agent_action_choices(target, &|| true)?;
+    assert!(agent.workspace.contains(offer));
+    assert_eq!(
+        offer.arguments[0].allowed_values,
+        Some(vec![FieldValue::Text(parent.into())])
+    );
+    for invalid in [
+        "a.rs#impl Other",
+        "control.rs",
+        "a.rs#mod engine/impl Engine",
+    ] {
+        assert!(
+            project
+                .review_workspace_action(target, &revision, "rust.move", &[invalid.into()], &|| {
+                    true
+                })
+                .is_err()
+        );
+    }
+    let field = outline
+        .nodes
+        .iter()
+        .find(|n| n.kind == "field")
+        .expect("state field");
+    let tags = views.join("@tags.yaml");
+    fs::write(
+        &tags,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: ['set-property rust.vis-item.visibility']}}\n",
+            field.path, field.fingerprint
+        ),
+    )?;
+    let (_, denied_revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let denied = project
+        .review_workspace_action(
+            target,
+            &denied_revision,
+            "rust.move",
+            &[parent.into()],
+            &|| true,
+        )
+        .expect_err("missing field grant");
+    assert!(denied.to_string().contains("state"), "{denied}");
+    fs::remove_file(tags)?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let preview = project.review_workspace_action(
+        target,
+        &revision,
+        "rust.move",
+        &[parent.into()],
+        &|| true,
+    )?;
+    let response = serde_json::to_value(&preview)?;
+    assert!(!response["notes"].to_string().contains("Public path"));
+    let ActionPreview::Complete {
+        node_path,
+        replacements,
+        ..
+    } = preview
+    else {
+        return Err(io::Error::other("missing method preview"));
+    };
+    assert_eq!(node_path, format!("{parent}/fn reset"));
+    let plan = || {
+        serde_json::from_value::<Plan>(
+            json!({"steps":[{"reason":"Regroup","verb":"rust.move","target":{"node_path":target},"arguments":[parent]}]}),
+        )
+    };
+    let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
+    let review = plan()?.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(review.steps[0].replacements, replacements);
+    assert_eq!(review.steps[0].path, node_path);
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    assert_eq!(fs::read_to_string(root.join("control.rs"))?, dest);
+    let saved = fs::read(&note)?;
+    assert!(
+        review
+            .execute(&project, revisions.clone(), &|| false, &|_, _| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(&note)?, saved);
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    assert_eq!(fs::read_to_string(root.join("control.rs"))?, dest);
+    let review = plan()?.review(&project, &mut revisions, &|| true)?;
+    let changed = "impl crate::Other {}\n";
+    fs::write(root.join("control.rs"), changed)?;
+    assert!(
+        review
+            .execute(&project, revisions.clone(), &|| true, &|_, _| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    assert_eq!(fs::read_to_string(root.join("control.rs"))?, changed);
+    fs::write(root.join("control.rs"), dest)?;
+    let review = plan()?.review(&project, &mut revisions, &|| true)?;
+    let result = RefCell::new(None);
+    review.execute(&project, revisions, &|| true, &|_, path| {
+        if let Some(path) = path {
+            *result.borrow_mut() = Some(path.to_owned());
+        }
+    })?;
+    assert_eq!(result.into_inner(), Some(node_path));
+    let old = fs::read_to_string(root.join("a.rs"))?;
+    assert!(
+        old.contains("/// Keep this block\nimpl Engine {")
+            && old.contains("pub(crate) state: bool"),
+        "{old}"
+    );
+    assert!(old.contains("e.reset(); Engine::reset(e); o.reset();"));
+    assert_eq!(old.matches("fn reset").count(), 1);
+    let new = fs::read_to_string(root.join("control.rs"))?;
+    assert!(
+        new.contains("/// Clear state")
+            && new.contains("#[inline]")
+            && new.contains("pub fn reset(&mut self) { self.state = false; }"),
+        "{new}"
+    );
+    assert!(fs::read_to_string(note)?.contains("a.rs#mod engine/impl Engine"));
+    check_crate(root, "a.rs")
+}
+
+#[test]
+fn live_rust_move_rebinds_only_enclosing_parameters() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_inherent_constructor")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_inherent_constructor() -> io::Result<()> {
+    let source = br#"trait Bound {}
+struct Engine<T>(T);
+impl<T: Bound> Engine<T> {
+    /// Keep T
+    fn new(value:T)->Self where T: Bound { let x:T=value; Self(x) }
+    fn again(value:T)->Self { Self::new(value) }
+}
+impl<Item> Engine<Item> where Item: Bound {}
+impl<U> Engine<U> {}
+fn make<T:Bound>(v:T)->Engine<T>{ Engine::new(v) }
+"#;
+    let (dir, mut project) = crate_project(source)?;
+    let target = "a.rs#impl Engine<T>/fn new";
+    let parent = "a.rs#impl Engine<Item>";
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let (actions, _) = project.action_choices(target, &revision, &|| true)?;
+    let offer = actions
+        .workspace
+        .iter()
+        .find(|o| o.id.as_str() == "rust.move")
+        .expect("constructor move");
+    assert_eq!(
+        offer.arguments[0].allowed_values,
+        Some(vec![FieldValue::Text(parent.into())])
+    );
+    assert!(
+        project
+            .review_workspace_action(
+                target,
+                &revision,
+                "rust.move",
+                &["a.rs#impl Engine<U>".into()],
+                &|| true
+            )
+            .is_err()
+    );
+    let selected = project.select(target, Some(&revision), Some(&|| true))?;
+    let review = selected.prepare_workspace(
+        &project,
+        target,
+        "rust.move",
+        &[parent.into()],
+        &Default::default(),
+        &|| true,
+    )?;
+    selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;
+    let text = fs::read_to_string(dir.path().join("a.rs"))?;
+    assert!(
+        text.contains("fn new(value:Item)->Self where Item: Bound { let x:Item=value; Self(x) }"),
+        "{text}"
+    );
+    assert!(
+        text.contains("/// Keep T")
+            && text.contains("fn again(value:T)->Self { Self::new(value) }")
+    );
+    check_crate(dir.path(), "a.rs")
+}
+
+#[test]
+fn live_rust_move_checks_recursive_calls_after_a_staged_edit() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_recursive_method")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_recursive_method() -> io::Result<()> {
+    let source = b"struct Engine;\nimpl Engine { fn reset(&self, again:bool){ if again { self.reset(false); } } }\nimpl Engine {}\nfn run() {}\n";
+    let (dir, mut project) = crate_project(source)?;
+    let target = "a.rs#impl Engine.1/fn reset";
+    let parent = "a.rs#impl Engine.2";
+    let (outline, _) = project.agent_outline("a.rs", source, &|| true)?;
+    let dest = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == parent)
+        .expect("second impl");
+    let views = dir.path().join(".ardent/views/a.rs");
+    fs::create_dir_all(&views)?;
+    let tags = views.join("@tags.yaml");
+    fs::write(
+        &tags,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{parent}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: ['move-node']}}\n",
+            dest.fingerprint
+        ),
+    )?;
+    let (_, disabled) = project.agent_outline("a.rs", source, &|| true)?;
+    let (choices, _) = project.action_choices(target, &disabled, &|| true)?;
+    assert!(
+        !choices
+            .workspace
+            .iter()
+            .any(|o| o.id.as_str() == "rust.move" && o.enabled)
+    );
+    assert!(
+        project
+            .review_workspace_action(target, &disabled, "rust.move", &[parent.into()], &|| true)
+            .is_err()
+    );
+    fs::remove_file(tags)?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let (choices, _) = project.action_choices(target, &revision, &|| true)?;
+    let offer = choices
+        .workspace
+        .iter()
+        .find(|o| o.id.as_str() == "rust.move")
+        .expect("recursive move");
+    assert_eq!(
+        offer.arguments[0].allowed_values,
+        Some(vec![FieldValue::Text(parent.into())])
+    );
+    let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"reason":"Call reset","verb":"set-property","target":{"node_path":"a.rs#fn run/body"},"arguments":["system.node.content","Engine.reset(true);"]},
+        {"reason":"Regroup","verb":"rust.move","target":{"node_path":target},"arguments":[parent]}
+    ]}))?;
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(review.steps[1].path, "a.rs#impl Engine.2/fn reset");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let text = fs::read_to_string(dir.path().join("a.rs"))?;
+    assert!(
+        text.contains("Engine.reset(true);") && text.contains("self.reset(false);"),
+        "{text}"
+    );
+    check_crate(dir.path(), "a.rs")
+}
 
 #[test]
 fn live_rust_move_updates_callers_and_leaves_the_helper_in_place() -> io::Result<()> {

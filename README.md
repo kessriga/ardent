@@ -990,8 +990,18 @@ the same move. For example, ask it to move `src/lib.rs#mod engine/fn reset` into
 Review the caller changes, imports and any changes to visibility before approving. Only the declaration and its
 descendants move. Dependencies and implementation blocks stay in place. A public path change can break callers outside
 the project. Move requires a language server that can verify bindings in both versions of the workspace. If Ardent
-cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Methods,
-trait members, modules and moves across crates are outside the current scope.
+cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Trait
+members, modules and moves across crates are outside the current scope.
+
+You can also move one method or associated function to another inherent `impl` block for the same type in the same
+crate. For example, select `src/lib.rs#impl Engine.1/fn reset` and choose `src/lib.rs#impl Engine.2`. Ardent keeps the
+first block even if it becomes empty. Calls such as `engine.reset()` and `Engine::reset(&mut engine)` keep their
+targets. Review any field access or import changes needed in the destination module.
+
+The blocks must have equivalent generic arguments and bounds. If you move a constructor from `impl<T> Engine<T>` to
+`impl<Item> Engine<Item>`, the preview changes `fn new(value: T)` to `fn new(value: Item)`. Only uses of the enclosing
+parameter change. Ardent refuses the move if a name would refer to a different declaration or if it cannot verify the
+correspondence. A function without callers must pass the same checks.
 
 Rust Move reads `Cargo.toml` to identify targets and local dependencies. It leaves the manifest unchanged. Ardent
 follows Cargo library and binary targets, including binaries in `src/bin/`, and ordinary Rust module declarations. A

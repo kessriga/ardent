@@ -23,11 +23,15 @@ use std::{
     ops::Range,
 };
 mod imports;
+mod parameters;
+use ardent_rust_move::{Candidates, Site};
+use parameters::Parameters;
 mod repairs;
 
 pub(in crate::sync::actions) struct Semantic {
     pub(in crate::sync::actions) command: LanguageCommand,
     identifier: Span,
+    pub(in crate::sync::actions) inherent: bool,
     plugin: FormatPlugin,
     server: Server,
 }
@@ -136,6 +140,8 @@ impl Semantic {
             .find(|edit| edit.key() == "system.root.name")?;
         Some(Self {
             identifier: span(&selection.file, name.range),
+            inherent: command.move_engine.is_some()
+                && owner.type_tag == format!("{}.inherent-impl", plugin.namespace),
             command: command.clone(),
             plugin: plugin.clone(),
             server: Server::configured(project, plugin).ok()?,
@@ -236,7 +242,45 @@ impl Semantic {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Vec<bool>> {
         let files = self.documents(snapshot, active)?;
-        self.check_destinations(&files, requests)
+        let mut allowed = self.check_destinations(&files, requests)?;
+        if self.inherent && allowed.contains(&true) {
+            let revision = Inputs::new(&self.server.root, &self.server.input_files)?
+                .revision(snapshot.files(), active)?;
+            self.with_documents(&revision, active, |docs, active| {
+                let valid = requests
+                    .iter()
+                    .zip(&allowed)
+                    .filter_map(|(r, ok)| ok.then_some(r));
+                let candidates = self.candidates(docs, snapshot, valid, active)?;
+                for (entry, dest) in allowed
+                    .iter_mut()
+                    .filter(|ok| **ok)
+                    .zip(candidates.destinations)
+                {
+                    *entry = dest.is_some();
+                }
+                Ok(())
+            })?;
+        }
+        Ok(allowed)
+    }
+
+    fn candidates<'a>(
+        &self,
+        docs: &mut Documents,
+        snapshot: &WorkspaceSnapshot,
+        requests: impl Iterator<Item = &'a Request>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Candidates> {
+        let sites = requests
+            .map(|r| Site {
+                file: r.destination.file.clone(),
+                start: r.insertion,
+                end: r.insertion.saturating_add(1),
+            })
+            .collect();
+        docs.worker
+            .candidates(snapshot, &self.identifier, sites, active)
     }
 
     fn check_destinations(
@@ -274,13 +318,27 @@ impl Semantic {
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
         self.with_documents(&revision, active, |docs, active| {
+            let parameters = if self.inherent {
+                let proof = self.candidates(docs, snapshot, std::iter::once(&movement), active)?;
+                Parameters::checked(&self.plugin, snapshot, &movement, proof)?
+            } else {
+                Parameters::default()
+            };
             let facts = self.collect_facts(docs, snapshot, queries, active)?;
             let plan = self
                 .plugin
                 .move_repairs(&files, &movement, &facts)
                 .map_err(io::Error::other)?;
             imports::check_syntax(&plan, self.command.import_keyword.as_deref())?;
-            let map = repairs::apply(&files, &movement, &facts, plan, &mut scope, select, active)?;
+            let map = repairs::apply(
+                &files,
+                &movement,
+                &facts,
+                (plan, parameters),
+                &mut scope,
+                select,
+                active,
+            )?;
             let projected = repairs::project(snapshot, &scope, &node.path, active)?;
             let worker = self
                 .command
@@ -292,6 +350,7 @@ impl Semantic {
                             before: snapshot,
                             after: &projected,
                             identifier: &self.identifier,
+                            destination_owner: map.parameters.owner.as_ref(),
                             visibility: &map.visibility,
                             removed_imports: &map.removed_imports,
                         },
@@ -380,7 +439,7 @@ impl Semantic {
                 .filter(|loc| !removed.contains(&key(loc)))
                 .map(|loc| {
                     workspace::check_active(active)?;
-                    map.translate(loc)
+                    map.translate(map.parameters.definition(&fact.question.site, loc))
                 })
                 .collect::<io::Result<Vec<_>>>()?;
             let actual: BTreeSet<_> = actual.iter().map(key).collect();

@@ -13,6 +13,19 @@ use ardent_core::tags::TagReference;
 use ardent_core::yaml;
 
 #[test]
+fn semantic_rename_older_components_cannot_substitute_parameters() -> Result<(), Box<dyn Error>> {
+    use ardent_format::move_parameters::Extent;
+    let plugin = common::plugin("markdown")?;
+    let range = Extent { start: 0, end: 1 };
+    assert!(
+        plugin
+            .move_parameters(b"T", range, &[], &[range])?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
 fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
 -> Result<(), Box<dyn Error>> {
     use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
@@ -42,7 +55,10 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
     assert_eq!(movement.id, "rust.move");
     assert_eq!(movement.prototype, "lsp.move");
     assert_eq!(movement.target, "declaration");
-    assert_eq!(movement.parent_types, ["rust.file", "rust.mod"]);
+    assert_eq!(
+        movement.parent_types,
+        ["rust.file", "rust.inherent-impl", "rust.mod"]
+    );
     let [destination] = movement.parameters.as_slice() else {
         return Err("Move requires one destination".into());
     };
@@ -62,6 +78,9 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
     let signature = rename.parameters.clone();
     let mut catalog = TagDefinitions::default();
     catalog.resolve_formats(rust.tag_definitions()?, Default::default())?;
+    assert!(catalog.accepts_subtree("rust.inherent-impl", &[], "rust.fn"));
+    assert!(!catalog.accepts_subtree("rust.trait-impl", &[], "rust.fn"));
+    assert!(!catalog.accepts_subtree("rust.inherent-impl", &[], "rust.const"));
     let tag = catalog
         .inspect_tag("rust.rename")
         .ok_or("missing Rust command tag")?;
@@ -99,7 +118,11 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
         .iter()
         .position(|node| node.path == "a.rs#impl A/fn reset")
         .ok_or("missing method")?;
-    assert!(rust.relocation(source, &outline, index)?.is_none());
+    let movement = rust
+        .relocation(source, &outline, index)?
+        .ok_or("missing inherent move")?;
+    assert_eq!(movement.semantic.as_deref(), Some("move"));
+    assert!(!movement.structural);
     let edit = rust
         .property_edits(source, index)?
         .into_iter()

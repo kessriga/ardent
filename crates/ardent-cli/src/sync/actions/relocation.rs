@@ -338,7 +338,7 @@ impl Relocation {
                 .outline(path, &change.after)
                 .map_err(io::Error::other)?;
             let order = subtree.expected_order(path, before, &after)?;
-            self.map_nodes(edit, path, (node, parent), order, &after, &mut mapping)?;
+            self.map_nodes(edit, path, (&subtree, parent), order, &after, &mut mapping)?;
         }
         mapping.retain(|old, new| old != new);
         Ok(mapping)
@@ -383,11 +383,12 @@ impl Relocation {
         &self,
         edit: &PreparedWorkspaceEdit,
         path: &str,
-        (node, parent): (&Node, &str),
+        (subtree, parent): (&MovedSubtree, &str),
         order: Vec<&Node>,
         after: &Outline,
         mapping: &mut BTreeMap<String, String>,
     ) -> io::Result<()> {
+        let node = subtree.moved.first().ok_or_else(invalid)?;
         for (old, new) in order.into_iter().zip(&after.nodes) {
             let expected = if old.path == node.path {
                 Some(parent)
@@ -398,7 +399,10 @@ impl Relocation {
                 .map(|p| mapping.get(p).map(String::as_str).ok_or_else(invalid))
                 .transpose()?;
             if !(old.name() == new.name()
-                || self.semantic.is_some() && repaired_label(edit, path, old, new))
+                || self.semantic.as_ref().is_some_and(|s| {
+                    repaired_label(edit, path, old, new)
+                        || s.inherent && subtree.repaired_descendant(edit, path, old, new)
+                }))
                 || old.kind != new.kind
                 || old.type_tag != new.type_tag
                 || outline::parent_path(&new.path) != expected
@@ -420,6 +424,30 @@ struct MovedSubtree<'a> {
 }
 
 impl<'a> MovedSubtree<'a> {
+    // A whole predicate can be its own label. The resolver already checked every byte of the insertion.
+    fn repaired_descendant(
+        &self,
+        edit: &PreparedWorkspaceEdit,
+        path: &str,
+        old: &Node,
+        new: &Node,
+    ) -> bool {
+        if path != self.destination
+            || !self.inserted.contains(&new.range.start)
+            || new.range.end > self.inserted.end
+            || !self.moved.iter().skip(1).any(|n| n.path == old.path)
+        {
+            return false;
+        }
+        let written = |node: &Node, bytes: &[u8]| {
+            bytes
+                .get(node.range.clone())
+                .and_then(|b| std::str::from_utf8(b).ok())
+                .is_some_and(|s| s.split_ascii_whitespace().eq(node.name().split(' ')))
+        };
+        written(old, &edit.files[self.source].before) && written(new, &edit.files[path].after)
+    }
+
     fn expected_order(
         &self,
         path: &str,

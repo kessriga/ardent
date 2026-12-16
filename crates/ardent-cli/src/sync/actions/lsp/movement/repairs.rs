@@ -3,7 +3,7 @@ use super::{
     error, io, key, range, same, span, workspace,
 };
 use super::{
-    PathSyntax,
+    Parameters, PathSyntax,
     imports::{self, Import},
 };
 use crate::sync::actions::workspace::ProviderEdit;
@@ -76,12 +76,15 @@ pub(super) fn apply(
     files: &[Document],
     request: &Request,
     facts: &[Fact],
-    plan: Plan,
+    (plan, mut parameters): (Plan, Parameters),
     scope: &mut WorkspaceScope,
     select: impl Fn(&str) -> io::Result<Selection>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Translation> {
-    let mut approved = Approved::default();
+    let mut approved = Approved {
+        edits: std::mem::take(&mut parameters.edits),
+        ..Default::default()
+    };
     let evidence = Evidence::new(facts, files);
     scope.notes = plan.warnings;
     for change in plan.changes {
@@ -92,7 +95,7 @@ pub(super) fn apply(
         approved.authorize(request, &evidence, &plan.syntax, change, &select, active)?;
     }
     workspace::check_active(active)?;
-    approved.relocate(request, scope)
+    approved.relocate(request, scope, parameters)
 }
 
 type Location<'a> = (&'a str, u32, u32);
@@ -207,7 +210,12 @@ impl Approved {
         Ok(())
     }
 
-    fn relocate(self, request: &Request, scope: &mut WorkspaceScope) -> io::Result<Translation> {
+    fn relocate(
+        self,
+        request: &Request,
+        scope: &mut WorkspaceScope,
+        parameters: Parameters,
+    ) -> io::Result<Translation> {
         let Self {
             mut edits,
             visibility,
@@ -250,6 +258,7 @@ impl Approved {
         let external = Offsets::new(&outside)?;
         scope.replacements = outside;
         let mut map = Translation {
+            parameters,
             selected,
             destination: request.destination.file.clone(),
             result,
@@ -370,6 +379,7 @@ impl Offsets {
 }
 
 pub(super) struct Translation {
+    pub parameters: Parameters,
     selected: Span,
     destination: String,
     result: usize,
@@ -414,7 +424,11 @@ impl Translation {
             &site.file
         };
         let start = end
-            .checked_sub(range(site).len())
+            .checked_sub(if moved {
+                self.parameters.length(site)
+            } else {
+                range(site).len()
+            })
             .ok_or_else(|| error("Invalid projected location"))?;
         Ok(span(file, start..end))
     }
@@ -447,6 +461,29 @@ mod tests {
     }
 
     #[test]
+    fn swaps_parameter_names_on_original_ranges_only() -> io::Result<()> {
+        let request = Request {
+            selected: span("lib.rs", 10..19),
+            destination: span("b.rs", 0..0),
+            insertion: 0,
+        };
+        let edit = |range, old: &str, new: &str| SourceReplacement {
+            file: "lib.rs".into(),
+            range,
+            old: old.into(),
+            new: new.into(),
+        };
+        let mut edits = [edit(11..12, "T", "Item"), edit(14..18, "Item", "T")];
+        assert_eq!(
+            repaired_payload(&request, "(T, Item)", &edits)?,
+            "(Item, T)"
+        );
+        edits[0].range.end = 15;
+        assert!(repaired_payload(&request, "(T, Item)", &edits).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn cancelled_repairs_stop_before_validating_the_next_change() {
         let request = Request {
             selected: span("lib.rs", 0..5),
@@ -473,7 +510,7 @@ mod tests {
             &[],
             &request,
             &[],
-            plan,
+            (plan, Parameters::default()),
             &mut WorkspaceScope::default(),
             |_| Err(error("unexpected selection")),
             &|| false,

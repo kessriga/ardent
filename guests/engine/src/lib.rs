@@ -43,6 +43,11 @@ pub mod creation_drafts;
 pub mod placement_discovery;
 pub mod relocation;
 pub mod semantic_move;
+
+pub mod move_parameters {
+    wit_bindgen::generate!({ path: "../../wit", world: "source-move-parameters", pub_export_macro: true });
+    pub use exports::ardent::format::move_parameters::{Extent, Guest, Parameter, Substitution};
+}
 pub mod tag_descriptions;
 pub mod tag_layouts;
 pub mod tags;

@@ -42,6 +42,70 @@ fn project(source: &str, item: &str, dest: &str, body: &str) -> Result<Project, 
 }
 
 #[test]
+fn inherent_moves_keep_call_paths_and_both_blocks() -> Result<(), String> {
+    let item = "pub fn reset(&mut self){}";
+    for source in [
+        format!("struct E; impl E {{ {item} }} impl E {{}}"),
+        format!("struct E; impl E {{}} impl E {{ {item} }}"),
+    ] {
+        let start = source.find("impl E {}").expect("empty");
+        let text = format!("{source} fn caller(e:&mut E){{ e.reset(); E::reset(e); }}");
+        let mut request = Request {
+            selected: occurrence("a.rs", &text, item),
+            destination: occurrence("a.rs", &text, "impl E {}"),
+            insertion: (start + 8) as u32,
+        };
+        let files = || {
+            vec![
+                document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
+                document("a.rs", &text),
+            ]
+        };
+        let p = Project::new(files(), request.clone())?;
+        let facts = vec![Fact {
+            question: p.questions()?.remove(0),
+            locations: text
+                .match_indices("reset")
+                .map(|(i, _)| Span {
+                    file: "a.rs".into(),
+                    start: i as u32,
+                    end: i as u32 + 5,
+                })
+                .collect(),
+        }];
+        let plan = p.repairs(&facts)?;
+        assert!(plan.changes.is_empty() && plan.warnings.is_empty());
+        request.insertion = text.len() as u32;
+        assert!(Project::new(files(), request).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn rejects_mixed_parents_and_duplicate_members() {
+    let src = "struct E; fn free(){} impl E { fn moved(){} fn other(){} } mod other { /*here*/ }";
+    assert!(project(src, "fn moved(){}", "a.rs", "").is_err());
+    for (item, block) in [
+        ("fn free(){}", "impl E {}"),
+        ("fn moved(){}", "impl E { fn moved(){} }"),
+        ("fn moved(){}", "impl Trait for E {}"),
+        ("fn moved(){}", "impl E { const moved: u8 = 0; }"),
+    ] {
+        let text = format!("{src} {block}");
+        let request = Request {
+            selected: occurrence("a.rs", &text, item),
+            destination: occurrence("a.rs", &text, block),
+            insertion: (text.len() - 1) as u32,
+        };
+        let files = vec![
+            document("Cargo.toml", "[package]\nname='app'\n[lib]\npath='a.rs'\n"),
+            document("a.rs", &text),
+        ];
+        assert!(Project::new(files, request).is_err());
+    }
+}
+
+#[test]
 fn crate_membership_comes_from_declared_targets_and_modules() -> Result<(), String> {
     let src = "mod engine { fn f(){} } mod control; mod inline { /*here*/ }";
     let p = project(src, "fn f(){}", "control.rs", "")?;

@@ -1,4 +1,4 @@
-use crate::{Bindings, Conflict, Coverage, Dependency, Diagnostics, Evidence, Site};
+use crate::{Bindings, Conflict, Coverage, Dependency, Diagnostics, Evidence, Owner, Site};
 use std::collections::BTreeSet;
 
 impl Evidence {
@@ -21,6 +21,33 @@ impl Evidence {
         projected.require_complete()?;
         if self.root != projected.root {
             return Err(Conflict::Resolution("Move changes the owning crate".into()));
+        }
+        match (self.owner, projected.owner) {
+            (None, None) => {}
+            (Some(mut before), Some(after)) => {
+                before.contract.translate(&translate)?;
+                let uses = |o: &Owner| {
+                    o.parameters
+                        .iter()
+                        .map(|p| p.uses.clone())
+                        .chain([o.self_uses.clone()])
+                        .collect::<Vec<_>>()
+                };
+                let mut expected = uses(&before);
+                for site in expected.iter_mut().flatten() {
+                    *site = translate(site.clone())?;
+                }
+                if before.contract != after.contract || expected != uses(&after) {
+                    return Err(Conflict::Resolution(
+                        "Move changes Rust implementation bindings".into(),
+                    ));
+                }
+            }
+            _ => {
+                return Err(Conflict::Resolution(
+                    "Move changes Rust declaration kind".into(),
+                ));
+            }
         }
         let removed = removed_imports.into_iter().collect();
         self.production
