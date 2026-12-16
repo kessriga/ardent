@@ -16,7 +16,7 @@ rule on every task.
 - Mark required properties with `*` in the property list and inline. On creation and tag assignment, offer a valid
   default for each missing value and ask once per owner and property.
 - When a tag gains a requirement, initialize existing nodes together. Ask once per property if a default is absent or
-  invalid. Each node owns its initial value even when many nodes share one stored copy.
+  invalid. Save the default or replacement in each affected node's `fields` so the node owns its value.
 
 ## Capabilities
 
@@ -38,6 +38,6 @@ None.
 `ardent-tui` displays the results. Formula checks use the existing Common Expression Language (CEL) support in
 `ardent-format` and the computed guest. Existing format plugin exports remain valid.
 
-The proposed configuration and tag view changes need review before implementation. Update the object model and migration
-instructions with the feature. TASK-60 owns the task plugin and scheduling. This change leaves action arguments, tag
-applications and composite fields under their existing rules.
+Review the `requires` migration before implementation. Update the object model and migration instructions with the
+feature. TASK-60 owns the task plugin and scheduling. This change leaves action arguments, tag applications and
+composite fields under their existing rules.

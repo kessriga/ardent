@@ -144,10 +144,10 @@ with a valid [default](#default-value). A valid local, inherited or derived valu
 Absence never satisfies a requirement. For example, a recurring task with no due date needs a date from the reader
 unless the property supplies a valid default.
 
-When a tag gains a requirement, Ardent uses the same default for existing nodes that lack a value. It can supply a valid
-default without saving a copy on each node. If the default fails validation, Ardent asks once for a replacement that
-works for all affected nodes. If the reader cancels or the replacement fails validation, the tag and nodes stay
-unchanged.
+When a tag gains a requirement, Ardent fills missing values on existing nodes automatically. If the default is absent or
+invalid, Ardent asks once for a replacement that works for all affected nodes. Each node stores its own value. Changing
+the default later leaves those values intact. If the reader cancels or the replacement fails validation, the tag and
+nodes stay unchanged.
 
 ## Formula
 

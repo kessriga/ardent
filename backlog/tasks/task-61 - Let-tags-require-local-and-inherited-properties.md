@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 10:44'
-updated_date: '2026-12-16 22:53'
+updated_date: '2026-12-16 22:59'
 labels: []
 dependencies:
   - TASK-62
@@ -48,7 +48,7 @@ action arguments, tag applications and fields of composite values. TASK-60 owns 
 - [ ] #9 Built-in, plugin and project requirements still apply. Docs explain how to update old declarations.
 - [ ] #10 The property editor and saved property declarations no longer use the per-property `required` flag.
 - [ ] #11 Adding a requirement to a tag fills missing values on existing nodes with a valid property or type default.
-- [ ] #12 Test 100 existing nodes. A valid default needs no prompt or per-node copy. Existing values stay intact.
+- [ ] #12 Save a valid default locally on 100 nodes without prompting. Preserve all existing valid values.
 - [ ] #13 For an absent or invalid default, ask once per property for a replacement valid for all affected nodes.
 - [ ] #14 Canceling or invalid input leaves declarations and values intact. Saved edits survive sync and reopen.
 - [ ] #15 Mark required properties with `*` in the property list and inline. Remove the mark with the last requirement.

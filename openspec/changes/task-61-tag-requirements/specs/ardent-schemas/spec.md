@@ -6,8 +6,8 @@
 
 A project tag definition SHALL accept a `base` tag ID, an optional six-digit `#RRGGBB` color and named, typed members.
 Omitting `base` SHALL select `system.tag`. It MAY list contributing prototypes in `tags`. Entries SHALL store tag IDs in
-`fields.tags` and direct values under declaration-qualified keys in `fields`. Ardent SHALL validate references and value
-types and preserve invalid data for correction.
+`fields.tags` and values under declaration-qualified keys in `fields`. Ardent SHALL validate references and value types
+and preserve invalid data for correction.
 
 #### Scenario: Declare a member
 
@@ -64,27 +64,6 @@ types and preserve invalid data for correction.
   Dyn
 - **THEN** the stored member retains the declared type and settings after reopening
 - **AND** copying a declaration copies its metadata. Its local values use the ordinary member writer.
-
-### Requirement: Preserve local contributions across formula evaluation and restoration
-
-Ardent SHALL store direct local values in `fields` and explicit local absence in `owned-empty` where these records
-apply. Evaluating a formula SHALL NOT write any contribution. Restoring a value SHALL remove its local field,
-initialization link or absence marker without changing the declaration, other fields or the provider. The distinction
-SHALL survive sync, anchor reconciliation, cache rebuild and reopen.
-
-#### Scenario: Clear, restore and follow a provider
-
-- **GIVEN** a tag and a node each inherit an optional priority of 3 through `replace(this)`
-- **WHEN** both clear the priority, the provider changes to 5 and the reader syncs and reopens
-- **THEN** both still have an absence marker and neither displays 5
-- **WHEN** one stores zero and both use `@restore-value` before a cache rebuild and reopen
-- **THEN** both display 5 and neither stores the priority key in `fields` or `owned-empty`
-- **AND** later provider edits reach both receivers
-
-#### Scenario: Preserve the input of an absent result
-
-- **WHEN** a formula returns `null` for a stored zero and the reader syncs and reopens
-- **THEN** the field still contains zero, no absence marker was added and the effective property is unset
 
 ### Requirement: Commit declaration edits with their affected uses
 
@@ -165,17 +144,16 @@ preserve the original files.
 - **THEN** the tag definition and the node's tag view entry each hold their own `requires` list
 - **AND** neither property writes the old flag and an action argument's `required` flag remains intact
 
-### Requirement: Preserve individually owned initial values without copying the payload
+### Requirement: Store each initialized value as a local field
 
-For a bulk initialization Ardent SHALL store one typed value per declaration and chosen value in `initial-values` in the
-project configuration. Each affected tag view entry SHALL link the qualified property to that record in `initialized`.
-The link SHALL count as a local value and exclude a simultaneous direct value or explicit absence for the same key.
-Links SHALL follow the anchored entries through moves, sync, cache rebuild and reopen.
+When a new requirement initializes missing values, Ardent SHALL save the typed default or the reader's replacement under
+its qualified key in each affected node's tag view `fields`. It SHALL create missing view entries, remove any matching
+`owned-empty` marker and preserve unrelated fields and existing valid values.
 
 #### Scenario: Preserve the original value across provider changes
 
 - **WHEN** a new requirement initializes 100 issues with priority 5 across two files
-- **THEN** one record holds the initial 5 and only those issues link to it
+- **THEN** each of the 100 tag view entries contains `issue.priority: 5` in `fields`
 - **WHEN** the default changes to 7, a prototype supplies 9 and the project reopens after a cache rebuild
 - **THEN** the original 100 still own 5 and a new inheritor sees 9
 
@@ -185,9 +163,11 @@ Links SHALL follow the anchored entries through moves, sync, cache rebuild and r
 - **THEN** the first owns 3, the second follows its provider and the remaining 98 keep 5
 - **AND** removing the requirement leaves their values intact
 - **WHEN** a later node receives the same node path as a removed issue without inheriting its anchor
-- **THEN** it receives no initialization link from that issue
+- **THEN** the later node does not acquire the removed issue's local priority
 
-#### Scenario: Reject a broken initialization link
+#### Scenario: Initialize a previously cleared property
 
-- **WHEN** a record is missing, belongs to another declaration or conflicts with an owned field or absence
-- **THEN** Ardent names the file and property and preserves the invalid data for correction
+- **GIVEN** one issue has explicitly cleared its priority and another inherits a valid priority
+- **WHEN** a new requirement initializes the first issue with a replacement of 4
+- **THEN** the first entry stores `issue.priority: 4` in `fields` and drops the key from `owned-empty`
+- **AND** the second issue keeps following its provider without a local priority

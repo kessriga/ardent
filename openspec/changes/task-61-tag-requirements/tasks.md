@@ -2,8 +2,8 @@
 
 ## 1. Resolve requirements by tag
 
-- [ ] 1.1 Confirm maintainer approval of the proposed configuration and view representation before changing the format.
-      Record the reviewed example in the change.
+- [ ] 1.1 Confirm maintainer approval of the `requires` migration before changing the format. Record the reviewed
+      example in the change.
 - [ ] 1.2 Declare `⁘system.tag.requires` with fixed `union(this)` in `ardent-core`. Test local edits, shared ancestors,
       distinct contributors, duplicate short names, unavailable references and attempts to override the formula.
 - [ ] 1.3 Import built-in and plugin requirements on their owners. Test Rust field creation with a project extension and
@@ -34,11 +34,10 @@
 
 ## 4. Initialize existing nodes
 
-- [ ] 4.1 Persist shared typed values and individual links. Test invalid links, exclusive ownership, local edits,
-      restore, rename, orphan handling, moves and reference repair through sync and a cache rebuild.
-- [ ] 4.2 Compare affected receivers across tracked sources, including nodes without entries. Test 100 missing values
-      across files, one stored payload, a default change from 5 to 7, a later provider value of 9 and independent
-      overrides.
+- [ ] 4.1 Save each initial value in the node's tag view `fields`. Test missing entries, explicit clears, independent
+      edits and restores, renames, orphan handling, moves and reference repair through sync and a cache rebuild.
+- [ ] 4.2 Initialize 100 missing priorities across files without prompting. Verify each entry keeps 5 after the default
+      changes to 7 and a provider supplies 9. Check that existing valid values keep their ownership.
 - [ ] 4.3 Collect one replacement per property when necessary. Test incompatible constraints, unavailable writers,
       absent defaults, cancellation and preservation of valid values. Document the bulk edit and check the example after
       reopening.

@@ -13,8 +13,8 @@ and formulas. Their existing behavior for optional properties stays intact.
 ## Goals / Non-Goals
 
 One resolution for a given receiver must serve previews, rendering and writes. Validate the rules before changing data.
-Preserve each node's ownership without duplicating a bulk value. Keep source writes, approval, validation of plugin
-values and action grants with their existing owners.
+Store each initial value as a local field. Keep source writes, approval, validation of plugin values and action grants
+with their existing owners.
 
 This change does not add a general constraint language, a new value inheritance mode or a scheduler. The recurring task
 example is a test fixture.
@@ -78,36 +78,20 @@ restores that could uncover absence.
 
 ### Give each initialized node independent ownership
 
-A live lookup of the default would change existing values when the default changes. Copying that value into every entry
-defeats the bulk requirement. The proposed schema 1 representation stores a typed value once in project configuration. A
-qualified key in each affected anchored tag view entry points to that record. For example, these are excerpts from two
-files.
-
-`config.yaml`
+Use the ordinary tag view writer. If 100 issues need a priority and 5 is valid for each, Ardent fills all 100 without
+prompting. Each affected node's anchored entry in `@tags.yaml` contains the same local field.
 
 ```yaml
-initial-values:
-  p1: {property: issue.priority, value: 5}
+fields:
+  issue.priority: 5
 ```
 
-A node's entry in `@tags.yaml`
+A reader who supplies a replacement once gets the same result. Create an entry where needed and remove the matching
+`owned-empty` marker on success. Leave valid local, inherited and derived values untouched.
 
-```yaml
-initialized:
-  issue.priority: p1
-```
-
-Use a stable project-local identifier independent of the property name and node path. Reuse the record for equal typed
-values of that property. Validate the key, type, link and exclusive ownership on read. Treat the linked value as the
-node's local contribution for `this.value`, formulas, validation and inspection. The identifier never becomes a property
-value. This uses the existing anchor, sync and storage decisions (decision-1, decision-2 and decision-4). The cache
-cannot carry ownership.
-
-A local edit replaces only that entry's link with a direct field. A permitted clear replaces it with explicit absence. A
-valid restore removes it. Dropping the requirement preserves ownership. Follow existing rename, move, orphan and
-reference reconciliation for these records. Include links in saved-use checks. Retire a record only after checking all
-uses including orphaned entries. One node's edit must never mutate another's value. This proposal needs maintainer
-approval before changing the on-disk format.
+The field belongs to its node. Changing the default to 7 or the provider's value to 9 leaves the stored 5 intact.
+Restoring inheritance on one issue removes only its field. Existing anchor, sync and storage rules apply (decision-1,
+decision-2 and decision-4).
 
 ### Publish a requirement edit as one change
 
@@ -132,8 +116,7 @@ the preview. An independent write per source would risk publishing a requirement
   effective requirements. Ordinary optional value edits need no dependency repair.
 - **Unprovable reads.** Some dynamic expressions remain usable only for optional results. Identify the read and context
   so the author can choose a qualified, guaranteed input.
-- **Shared storage.** A link adds an ownership state. Test it across cache loss, moves, reference repair and deletion.
-  Reject broken or conflicting records before writing.
+- **Larger view edits.** A bulk change can touch many entries. Group writes by file and preserve unrelated fields.
 - **External changes.** A plugin or source change can leave incomplete data. Preserve affected records, identify the
   property and leave independent nodes usable. Do not turn a calculation error into a default.
 
@@ -143,8 +126,8 @@ the preview. An independent write per source would risk publishing a requirement
    entry. Merge equivalent contributions and diagnose ambiguous mappings. Leave argument, application and composite
    field flags alone.
 2. On the next save of that declaration, write qualified `requires` entries and omit its old flag. Leave untouched files
-   alone. Document the equivalent manual change and the new ownership keys in the README. Update the object model to
-   explain formula guarantees.
+   alone. Document the equivalent manual change and the local fields in the README. Update the object model to explain
+   formula guarantees.
 3. Older readers reject unknown keys. Before rollout, preserve a matching revision of configuration and authored views.
    To roll back after a write, finish pending recovery, preserve subsequent user edits and restore a compatible set
-   together. Do not discard links or restore configuration alone.
+   together.
