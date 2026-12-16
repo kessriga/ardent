@@ -1,6 +1,8 @@
 //! Project-owned tag and property settings.
 
-use super::{TagDefinitions, builtins, extensions::PropertyOverride};
+use super::{
+    DefaultError, MemberDefinition, TagDefinitions, builtins, extensions::PropertyOverride,
+};
 use crate::properties::DeclarationField;
 use crate::theme::Rgb;
 
@@ -10,6 +12,7 @@ pub struct DeclarationEdit {
     pub section: &'static str,
     pub value: String,
     pub local: Option<String>,
+    pub member: Option<Box<MemberDefinition>>,
 }
 
 impl TagDefinitions {
@@ -52,6 +55,7 @@ impl TagDefinitions {
     /// Resolve a qualified property key or tag ID to the project section that owns this setting.
     pub fn declaration_edit(&self, key: &str, field: DeclarationField) -> Option<DeclarationEdit> {
         use DeclarationField::*;
+        let mut snapshot = None;
         let (section, local) = match field {
             PropertyDescription
             | PropertyInline
@@ -65,6 +69,9 @@ impl TagDefinitions {
                         || !member.declared_type().setting_fields().contains(&setting))
                 {
                     return None;
+                }
+                if field == PropertyDefault {
+                    snapshot = Some(Box::new(member.clone()));
                 }
                 (section, member.local_declaration_value(field))
             }
@@ -88,6 +95,7 @@ impl TagDefinitions {
                     };
                 let definition = self.property_definition(key)?;
                 return Some(DeclarationEdit {
+                    member: None,
                     section,
                     value: definition
                         .show_when_empty
@@ -106,6 +114,7 @@ impl TagDefinitions {
             TagShowWhenEmpty => {
                 let (section, local) = self.visibility_destination(key)?;
                 return Some(DeclarationEdit {
+                    member: None,
                     section,
                     value: self.show_when_empty(key).to_string(),
                     local: local.map(|v| v.to_string()),
@@ -113,6 +122,7 @@ impl TagDefinitions {
             }
         };
         Some(DeclarationEdit {
+            member: snapshot,
             section,
             value: local.clone().unwrap_or_default(),
             local,
@@ -136,9 +146,9 @@ impl TagDefinitions {
         Some(("tag-extensions", None))
     }
 
-    pub fn clear_property_default(&mut self, key: &str) -> Result<(), String> {
+    pub fn clear_property_default(&mut self, key: &str) -> Result<(), DefaultError> {
         self.project_member_mut(key)
-            .ok_or("missing property declaration")?
+            .ok_or_else(|| DefaultError::UnknownProperty(key.into()))?
             .clear_default();
         Ok(())
     }

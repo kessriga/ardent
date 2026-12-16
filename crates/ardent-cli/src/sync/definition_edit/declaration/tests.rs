@@ -33,6 +33,7 @@ fn target(section: &str, key: &str) -> EditTarget {
     EditTarget {
         kind: EditKind::Declaration {
             field: DeclarationField::PropertyInline,
+            member: None,
             local: Some("false".into()),
         },
         file: String::new(),
@@ -361,6 +362,7 @@ fn open_target(
         kind: EditKind::Declaration {
             field,
             local: current.local,
+            member: current.member,
         },
         row_name: field.name().into(),
         original: current.value,

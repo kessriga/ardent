@@ -1,6 +1,6 @@
 use std::io;
 
-use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
+use ardent_core::properties::EditTarget;
 use ardent_core::tags::{PropertyDefinition, ValueType};
 
 use super::{Document, Draft, ListDraft, Page, ValueChoices};
@@ -10,21 +10,7 @@ impl Page {
         &self,
         target: &EditTarget,
     ) -> io::Result<Option<(ListDraft, PropertyDefinition)>> {
-        if !matches!(
-            &target.kind,
-            EditKind::TagField { .. }
-                | EditKind::Tag { .. }
-                | EditKind::UnsetTag { .. }
-                | EditKind::ChildDefault { .. }
-                | EditKind::Declaration {
-                    field: DeclarationField::PropertyDefault,
-                    ..
-                }
-                | EditKind::LocalDeclaration {
-                    field: DeclarationField::PropertyDefault,
-                    ..
-                }
-        ) {
+        if !target.kind.is_ordinary_list_writer() {
             return Ok(None);
         }
         let Some((key, fallback)) = self.choice_declaration(target) else {
@@ -103,6 +89,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use ardent_core::config::PropertyEditor;
+    use ardent_core::properties::EditKind;
     use ardent_core::view::FieldValue;
 
     use super::*;

@@ -53,6 +53,7 @@ impl Snapshot {
         let EditKind::Declaration {
             field: edited,
             local,
+            ..
         } = target.kind.writer()
         else {
             return Err(stale());
@@ -503,6 +504,7 @@ tag-definitions:
             kind: EditKind::Declaration {
                 field,
                 local: edit.local,
+                member: edit.member,
             },
             field: KEY.into(),
             entry: edit.section.into(),

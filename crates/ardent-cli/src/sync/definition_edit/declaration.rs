@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, io};
 
 use ardent_core::config::Config;
-use ardent_core::properties::{DeclarationField, EditTarget};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::tags::DeclaredType;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, ScalarValue, YamlValue};
@@ -39,10 +39,17 @@ pub(super) fn edit(
     expected: &mut Config,
     doc: &Document,
     target: &EditTarget,
-    field: DeclarationField,
-    local: Option<&str>,
     draft: &str,
 ) -> io::Result<()> {
+    let EditKind::Declaration {
+        field,
+        local,
+        member,
+    } = target.kind.writer()
+    else {
+        return Err(stale());
+    };
+    let field = *field;
     let definitions = &mut expected.tag_definitions;
     let current = definitions
         .declaration_edit(&target.field, field)
@@ -50,7 +57,8 @@ pub(super) fn edit(
     if target.row_name != field.name()
         || target.entry != current.section
         || target.original != current.value
-        || local != current.local.as_deref()
+        || local != &current.local
+        || member != &current.member
     {
         return Err(stale());
     }
@@ -59,16 +67,17 @@ pub(super) fn edit(
             return Err(stale());
         }
         match (field, key) {
-            (DeclarationField::PropertyDefault, "system.property.default") => {
-                definitions.clear_property_default(&target.field)
-            }
+            (DeclarationField::PropertyDefault, "system.property.default") => definitions
+                .clear_property_default(&target.field)
+                .map_err(io::Error::other)?,
             (
                 DeclarationField::TagDescription | DeclarationField::PropertyDescription,
                 "system.root.description",
-            ) => definitions.own_empty_description(&target.field, field),
+            ) => definitions
+                .own_empty_description(&target.field, field)
+                .map_err(io::Error::other)?,
             _ => return Err(stale()),
         }
-        .map_err(io::Error::other)?;
     } else {
         definitions
             .set_declaration_field(current.section, &target.field, field, draft)

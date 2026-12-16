@@ -111,23 +111,11 @@ impl Row<'_> {
             .edit_target(&page.document)
             .cloned()
             .or_else(|| self.declaration_edit_target(&page.document, page.tree.selected))?;
-        matches!(
-            &target.kind,
-            EditKind::AssignedTags { .. }
-                | EditKind::FixedChoices { .. }
-                | EditKind::TagField { .. }
-                | EditKind::Tag { .. }
-                | EditKind::UnsetTag { .. }
-                | EditKind::ChildDefault { .. }
-                | EditKind::Declaration {
-                    field: DeclarationField::PropertyDefault,
-                    ..
-                }
-                | EditKind::LocalDeclaration {
-                    field: DeclarationField::PropertyDefault,
-                    ..
-                }
-        )
+        (target.kind.is_ordinary_list_writer()
+            || matches!(
+                &target.kind,
+                EditKind::AssignedTags { .. } | EditKind::FixedChoices { .. }
+            ))
         .then_some(target)
     }
 }

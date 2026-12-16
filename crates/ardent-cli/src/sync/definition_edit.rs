@@ -241,8 +241,8 @@ fn edit_with(
                 child_default::set_value(&doc, &fields, &resolved, &key, Some(value))?;
             }
         }
-        EditKind::Declaration { field, local } => {
-            declaration::edit(&mut expected, &doc, target, *field, local.as_deref(), value)?;
+        EditKind::Declaration { .. } => {
+            declaration::edit(&mut expected, &doc, target, value)?;
         }
         EditKind::TagField { owner, local } => {
             let key = target.field.as_str();

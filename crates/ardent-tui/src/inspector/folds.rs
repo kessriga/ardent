@@ -185,9 +185,9 @@ impl Row<'_> {
                     .and_then(|d| d.kind())
                     == Some(tags::ValueType::String)
             }
-            Contents::Definition(owner, DeclarationField::PropertyDefault) => doc
-                .definition(owner)
-                .is_some_and(|d| d.default.is_some() && d.kind() == Some(tags::ValueType::String)),
+            Contents::Definition(owner, DeclarationField::PropertyDefault) => {
+                doc.definition(owner).is_some_and(|d| d.default.is_some())
+            }
             Contents::TagField(owner, tags::ValueType::String) => self
                 .declaration
                 .as_deref()
@@ -497,6 +497,7 @@ impl Row<'_> {
                         EditKind::Declaration {
                             field,
                             local: edit.local,
+                            member: edit.member,
                         },
                         edit.section,
                         key,

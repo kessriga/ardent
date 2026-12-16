@@ -194,6 +194,7 @@ pub enum EditKind {
     Declaration {
         field: DeclarationField,
         local: Option<String>,
+        member: Option<Box<MemberDefinition>>,
     },
     LocalDeclaration {
         field: DeclarationField,
@@ -219,6 +220,24 @@ pub enum EditKind {
 }
 
 impl EditKind {
+    pub fn is_ordinary_list_writer(&self) -> bool {
+        matches!(
+            self,
+            Self::TagField { .. }
+                | Self::Tag { .. }
+                | Self::UnsetTag { .. }
+                | Self::ChildDefault { .. }
+                | Self::Declaration {
+                    field: DeclarationField::PropertyDefault,
+                    ..
+                }
+                | Self::LocalDeclaration {
+                    field: DeclarationField::PropertyDefault,
+                    ..
+                }
+        )
+    }
+
     pub fn writer(&self) -> &Self {
         match self {
             Self::Command { writer, .. }

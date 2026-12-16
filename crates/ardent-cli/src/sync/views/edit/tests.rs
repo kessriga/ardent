@@ -639,32 +639,53 @@ tag-definitions:
 ",
     )?;
     let session = sync::Project::new(root);
-    let target = |key: &str, original: Option<&str>| EditTarget {
-        kind: EditKind::Declaration {
-            field: DeclarationField::PropertyDefault,
-            local: original.map(str::to_owned),
-        },
-        file: String::new(),
-        node: String::new(),
-        plugin: String::new(),
-        entry: "tag-definitions".into(),
-        field: format!("review.{key}"),
-        row_name: "default".into(),
-        original: original.unwrap_or_default().into(),
+    let target = |name: &str| -> Result<EditTarget, Box<dyn Error>> {
+        let field = DeclarationField::PropertyDefault;
+        let key = format!("review.{name}");
+        let edit = ardent_core::config::Config::browse_settings(&fs::read_to_string(&config)?)?
+            .tag_definitions
+            .declaration_edit(&key, field)
+            .ok_or("missing default row")?;
+        Ok(EditTarget {
+            kind: EditKind::Declaration {
+                field,
+                local: edit.local,
+                member: edit.member,
+            },
+            file: String::new(),
+            node: String::new(),
+            plugin: String::new(),
+            entry: edit.section.into(),
+            field: key,
+            row_name: field.name().into(),
+            original: edit.value,
+        })
     };
-    let date = target("due", None);
+    let date = target("due")?;
     save_edit(&session, &date, "2028-02-29", &|| true)?;
     let saved = fs::read_to_string(&config)?;
     assert!(saved.contains("2028-02-29"));
     for (edit, value) in [
         (date, "2028-03-01"),
-        (target("due", Some("2028-02-29")), "2027-02-29"),
-        (target("priority", Some("5")), "0"),
-        (target("next", None), "@[notes.md]"),
+        (target("due")?, "2027-02-29"),
+        (target("priority")?, "0"),
+        (target("next")?, "@[notes.md]"),
     ] {
         assert!(save_edit(&session, &edit, value, &|| true).is_err());
         assert_eq!(fs::read_to_string(&config)?, saved);
     }
+    let mut stale = target("priority")?;
+    let replacement = saved.replace("{integer: {min: 1}}, default: 5", "string, default: '5'");
+    assert_ne!(saved, replacement);
+    fs::write(&config, &replacement)?;
+    assert_eq!(target("priority")?.original, stale.original);
+    assert!(save_edit(&session, &stale, "6", &|| true).is_err());
+    stale.kind = EditKind::UnsetValue {
+        declaration: "system.property.default".into(),
+        writer: Box::new(stale.kind),
+    };
+    assert!(save_edit(&session, &stale, "", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&config)?, replacement);
     Ok(())
 }
 
@@ -1395,14 +1416,18 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
         writer: Box::new(clear.kind),
     };
     save_edit(&session, &clear, "", &|| true)?;
-    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
-    let note = saved.entries[0].properties["note"].clone();
-    assert!(note.explicit_default().is_none());
-    let inherit = target("note", &note, PropertyInheritValue, "true");
+    let cleared = fs::read_to_string(&path)?;
+    let saved = ViewFile::from_yaml(&cleared)?;
+    assert_eq!(saved.entries[0].id, view.entries[0].id);
+    assert_eq!(saved.entries[0].fields, view.entries[0].fields);
+    let restored = &saved.entries[0].properties["note"];
+    assert_eq!(restored.property_definition(), note.property_definition());
+    assert!(restored.explicit_default().is_none());
+    let inherit = target("note", restored, PropertyInheritValue, "true");
     assert!(save_edit(&session, &inherit, "false", &|| false).is_err());
-    assert_eq!(fs::read_to_string(&path)?, yaml);
+    assert_eq!(fs::read_to_string(&path)?, cleared);
     save_edit(&session, &inherit, "false", &|| true)?;
-    let stale = target("note", &note, PropertyDescription, "");
+    let stale = target("note", restored, PropertyDescription, "");
     assert!(save_edit(&session, &stale, "raced", &|| true).is_err());
 
     let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
@@ -1531,6 +1556,7 @@ fn tightening_a_reference_restriction_requires_its_target_source_to_scan()
     let inherited = EditTarget {
         kind: EditKind::Declaration {
             field: target_tag,
+            member: None,
             local: None,
         },
         entry: "tag-definitions".into(),
