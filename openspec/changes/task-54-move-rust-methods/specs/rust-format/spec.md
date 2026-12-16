@@ -40,6 +40,12 @@ cannot establish compatibility, it SHALL exclude the destination and reject the 
 - **THEN** both offer the second block by its distinct node path and omit the original block and the trait block
 - **AND** neither a module nor a file root can receive the method, and a free function cannot move into either block
 
+#### Scenario: Distinguish an inherent function from the binary entry point
+
+- **GIVEN** a binary defines a free `fn main()` and an inherent function named `main` on `E`
+- **WHEN** a caller asks where to move each function
+- **THEN** only the inherent function can move to another compatible `impl E`, with or without a receiver
+
 #### Scenario: Ignore a trailing comma in generic arguments
 
 - **WHEN** a reader moves a method from `impl<T> E<T>` to `impl<U> E<U,>`
@@ -67,6 +73,12 @@ with ambiguous correspondence, name capture or a change to the meaning of `Self`
 - **THEN** the preview shows `fn new(value: Item) -> Self` and changes uses of the same `T` in the body and function
   bounds to `Item`
 - **AND** both headers, unrelated names, comments and string literals retain their original bytes
+
+#### Scenario: Keep labels separate from lifetimes
+
+- **GIVEN** a method uses its enclosing lifetime `'a` as both `'a` and `'r#a` and contains `'a: loop { break 'a; }`
+- **WHEN** the method moves to an implementation that calls the lifetime `'b`
+- **THEN** both lifetime uses become `'b` and the loop label and its reference stay unchanged
 
 #### Scenario: Repeat an enclosing bound on the function
 

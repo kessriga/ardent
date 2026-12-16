@@ -1007,16 +1007,18 @@ move a method across modules, Ardent can rename the parameter and qualify a trai
 `where T: Bound` can become `where Item: crate::Bound`.
 
 Ardent refuses the move if a name would refer to a different declaration or if it cannot verify the correspondence. It
-checks for conflicts even when Rust allows different spellings of the same name, such as `'b` and `'r#b`. A function
-without callers must pass the same checks.
+checks for conflicts even when Rust allows different spellings of the same name, such as `'b` and `'r#b`. Renaming a
+lifetime leaves loop and block labels alone, even if they share its spelling. A function without callers must pass the
+same checks.
 
 Rust Move reads `Cargo.toml` to identify targets and local dependencies. It leaves the manifest unchanged. Ardent
 follows Cargo library and binary targets, including binaries in `src/bin/`, and ordinary Rust module declarations. A
-binary’s entry point must stay at the crate root. Ardent also checks whether a module doubles as an example, integration
-test, benchmark or build script. You cannot move declarations from these shared files. When a type moves, `Self` in its
-implementations continues to refer to that type. Ardent stops if module ownership is ambiguous, a module overrides its
-path, or conditional compilation controls the source or destination module. It also stops for macros or conditional
-compilation in the selection, a grouped import it would need to split, or a name conflict at the destination.
+binary’s entry point must stay at the crate root. You can still move a method or associated function named `main`.
+Ardent also checks whether a module doubles as an example, integration test, benchmark or build script. You cannot move
+declarations from these shared files. When a type moves, `Self` in its implementations continues to refer to that type.
+Ardent stops if module ownership is ambiguous, a module overrides its path, or conditional compilation controls the
+source or destination module. It also stops for macros or conditional compilation in the selection, a grouped import it
+would need to split, or a name conflict at the destination.
 
 If only the moved code uses a simple private import, Ardent can remove that import from the original module. It keeps an
 import that another caller still uses. A glob import such as `use crate::*;` can prevent Ardent from checking which

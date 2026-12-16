@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-15 09:33'
-updated_date: '2026-12-16 09:34'
+updated_date: '2026-12-16 10:08'
 labels: []
 dependencies:
   - TASK-38
@@ -75,4 +75,9 @@ The third review fixes reject conflicts across raw lifetimes and equivalent Unic
 generic arguments and verify parameter and trait path changes in the same predicate. The worker and Rust plugin share
 `unicode-normalization` so they compare names consistently. After the fixes, `just check-fast`, 215 guest tests, three
 packaging tests and all 20 strict OpenSpec checks passed. The full maintainer run is still pending.
+
+The worker now distinguishes an inherent `main` from the binary entry point and resolves lifetime uses independently of
+labels. A live test moves a method with both plain and raw lifetime uses and compiles the result. After these fixes,
+`just check-fast` and strict OpenSpec validation passed. Separate checks with the worker, packaged component and `rustc`
+covered 25 lifetime cases.
 <!-- SECTION:NOTES:END -->
