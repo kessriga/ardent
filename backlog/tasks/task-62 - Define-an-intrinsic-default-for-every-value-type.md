@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:05'
-updated_date: '2026-12-16 12:43'
+updated_date: '2026-12-16 13:29'
 labels: []
 dependencies: []
 references:
@@ -66,4 +66,14 @@ and how to apply a new requirement to existing nodes.
 Implemented typed defaults and Inspector editing in PR #87. Clearing an optional value now uses the owning writer.
 RUST_TEST_THREADS=2 just check-fast passed, including stale edits, date validation, reference moves and cache rebuilds.
 Guest tests and packaging tests passed. The maintainer’s full just check and OpenSpec archive remain open.
+
+Review plan: reject stale default edits, preserve authored files on validation errors, check requested defaults against
+live targets and providers, and invalidate cached checks when providers change. Cover these paths, child overrides, and
+empty values with regression tests. Run the fast gate after the fixes.
+
+Fixed all eleven review findings. Default edits now recheck the declaration, and sync leaves files with invalid defaults
+unchanged. Requests check live providers and reference targets. The fast gate now covers child overrides, cancellation,
+stale edits and reopening a provider with a fixed date. RUST_TEST_THREADS=2 just check-fast passed with 47 browser tests
+and 84 sync tests. Guest and packaging tests passed. The maintainer’s full just check and the OpenSpec archive remain
+open.
 <!-- SECTION:NOTES:END -->
