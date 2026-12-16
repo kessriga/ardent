@@ -13,7 +13,7 @@ use ardent_core::tags::TagReference;
 use ardent_core::yaml;
 
 #[test]
-fn semantic_rename_older_components_cannot_substitute_parameters() -> Result<(), Box<dyn Error>> {
+fn semantic_move_older_components_cannot_substitute_parameters() -> Result<(), Box<dyn Error>> {
     use ardent_format::move_parameters::Extent;
     let plugin = common::plugin("markdown")?;
     assert!(!plugin.supports_move_parameters()?);
