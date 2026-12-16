@@ -104,27 +104,19 @@ pub(crate) fn prepare_single_edit(
     with_single_source(plugin, file, bytes, &target.node, |source| {
         match target.kind.writer() {
             EditKind::Source { .. } if target.kind.unset_declaration().is_some() => {
+                if !value.is_empty() {
+                    return Err(io::Error::other(
+                        "Clearing a source property cannot supply a value.",
+                    ));
+                }
                 source.prepare_unset(target, active)
             }
-            EditKind::Source { .. } => {
-                target
-                    .kind
-                    .validate_reset(
-                        &target.row_name,
-                        source
-                            .definitions
-                            .property_definition(&target.row_name)
-                            .as_ref(),
-                        value,
-                    )
-                    .map_err(io::Error::other)?;
-                source.prepare_property(
-                    &target.node,
-                    &target.field,
-                    value,
-                    Some((&target.row_name, active)),
-                )
-            }
+            EditKind::Source { .. } => source.prepare_property(
+                &target.node,
+                &target.field,
+                value,
+                Some((&target.row_name, active)),
+            ),
             _ => Err(io::Error::other("This edit requires a project.")),
         }
     })

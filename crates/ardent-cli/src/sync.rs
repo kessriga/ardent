@@ -442,6 +442,13 @@ fn run_with_lock(
             report
                 .errors
                 .push(format!("{key}: unknown value type {kind}"));
+        } else if let Some(ardent_core::tags::DeclarationValue::Text(text)) = report
+            .tag_definitions
+            .property_definition(&key)
+            .and_then(|d| d.default)
+            && let Err(error) = report.values.parse(&kind, &text)
+        {
+            report.errors.push(format!("{key}.default: {error}"));
         }
     }
     if let Run::Edit(edit) = mode {

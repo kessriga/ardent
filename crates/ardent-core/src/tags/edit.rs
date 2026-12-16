@@ -55,6 +55,7 @@ impl TagDefinitions {
         let (section, local) = match field {
             PropertyDescription
             | PropertyInline
+            | PropertyDefault
             | PropertyRequired
             | PropertyInheritValue
             | ValueTypeSetting { .. } => {
@@ -135,6 +136,13 @@ impl TagDefinitions {
         Some(("tag-extensions", None))
     }
 
+    pub fn clear_property_default(&mut self, key: &str) -> Result<(), String> {
+        self.project_member_mut(key)
+            .ok_or("missing property declaration")?
+            .clear_default();
+        Ok(())
+    }
+
     pub fn own_empty_description(
         &mut self,
         key: &str,
@@ -177,8 +185,14 @@ impl TagDefinitions {
         }
         match field {
             PropertyShowWhenEmpty if section == "property-overrides" => {
-                let show_when_empty = field.parse_boolean(value)?;
                 let (owner, name) = key.rsplit_once('.').ok_or("missing property owner")?;
+                if value.is_empty() {
+                    if let Some(extension) = self.extensions.get_mut(owner) {
+                        extension.property_overrides.remove(name);
+                    }
+                    return Ok(());
+                }
+                let show_when_empty = field.parse_boolean(value)?;
                 self.extensions
                     .entry(owner.to_owned())
                     .or_default()
@@ -188,6 +202,7 @@ impl TagDefinitions {
             PropertyInline
             | PropertyShowWhenEmpty
             | PropertyDescription
+            | PropertyDefault
             | PropertyRequired
             | PropertyInheritValue
             | ValueTypeSetting { .. } => {
@@ -196,7 +211,10 @@ impl TagDefinitions {
                     .ok_or("missing property declaration")?;
                 let mut updated = member.clone();
                 updated.set_declaration_field(field, value)?;
-                if matches!(field, ValueTypeSetting { .. }) {
+                if matches!(
+                    field,
+                    PropertyDefault | PropertyRequired | ValueTypeSetting { .. }
+                ) {
                     let (_, name) = key.rsplit_once('.').ok_or("missing property owner")?;
                     self.validate_member(name, &updated)?;
                 }
@@ -218,7 +236,9 @@ impl TagDefinitions {
                 self.custom.get_mut(key).ok_or("missing custom tag")?.color = color;
             }
             TagShowWhenEmpty => {
-                let value = Some(field.parse_boolean(value)?);
+                let value = (!value.is_empty())
+                    .then(|| field.parse_boolean(value))
+                    .transpose()?;
                 if section == "tag-definitions" {
                     self.custom
                         .get_mut(key)

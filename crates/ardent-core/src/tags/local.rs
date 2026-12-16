@@ -40,6 +40,9 @@ impl TagDefinitions {
         {
             return Err(format!("{name}: unknown target tag {tag:?}"));
         }
+        if definition.default.is_some() {
+            self.property_default(name, &self.resolve_member_choices(definition.clone()))?;
+        }
         let kind = member.settings().0.choice_kind();
         if let Some(values) = definition.choices.allowed() {
             for value in values {

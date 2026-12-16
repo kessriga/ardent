@@ -439,12 +439,28 @@ pub(in crate::sync) fn validate(
     Ok(())
 }
 
+pub(in crate::sync) fn validate_default(
+    root: &Path,
+    report: &Report,
+    definition: &PropertyDefinition,
+) -> io::Result<()> {
+    if let Some(value) = &definition.default {
+        let text = definition
+            .kind()
+            .and_then(|kind| kind.display(&value.clone().into()))
+            .ok_or_else(|| io::Error::other("Invalid property default"))?;
+        validate(root, report, definition, &text)?;
+    }
+    Ok(())
+}
+
 /// New restrictions may only offer references that are eligible in the current project.
 pub(in crate::sync) fn validate_fixed_choices(
     root: &Path,
     report: &Report,
     definition: &PropertyDefinition,
 ) -> io::Result<()> {
+    validate_default(root, report, definition)?;
     if definition.kind().map(ValueType::choice_kind) != Some(ValueType::Reference) {
         return Ok(());
     }

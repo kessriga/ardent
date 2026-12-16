@@ -12,6 +12,10 @@ impl MemberDefinition {
             {
                 member.declared_type().setting_value(setting)
             }
+            (PropertyDefault, member) => member
+                .settings()
+                .0
+                .display(&member.explicit_default()?.value()),
             (PropertyDescription, Self::Detailed { description, .. }) => description.clone(),
             (
                 PropertyShowWhenEmpty,
@@ -54,6 +58,12 @@ impl MemberDefinition {
         })
     }
 
+    pub fn clear_default(&mut self) {
+        if let Self::Detailed { default, .. } = self {
+            *default = None;
+        }
+    }
+
     pub fn own_empty_description(&mut self) {
         if let Self::Type(kind) = self {
             *self = Self::detailed((*kind).into(), None);
@@ -80,6 +90,7 @@ impl MemberDefinition {
             }
             Self::Detailed {
                 kind,
+                default,
                 required,
                 inline,
                 inherit_value,
@@ -90,10 +101,21 @@ impl MemberDefinition {
                 ValueTypeSetting { owner, setting } if owner == kind.kind().unconfigured() => {
                     *kind = kind.with_setting(setting, draft)?
                 }
+                PropertyDefault => {
+                    let value = kind
+                        .kind()
+                        .parse(draft)
+                        .ok_or_else(|| format!("Expected a {} default", kind.kind()))?;
+                    *default = Some(super::DeclarationValue::try_from(value)?);
+                }
                 PropertyRequired => *required = field.parse_boolean(draft)?,
                 PropertyInheritValue => *inherit_value = field.parse_boolean(draft)?,
                 PropertyInline => *inline = field.parse_boolean(draft)?,
-                PropertyShowWhenEmpty => *show_when_empty = Some(field.parse_boolean(draft)?),
+                PropertyShowWhenEmpty => {
+                    *show_when_empty = (!draft.is_empty())
+                        .then(|| field.parse_boolean(draft))
+                        .transpose()?
+                }
                 PropertyDescription => *description = (!draft.is_empty()).then(|| draft.to_owned()),
                 _ => return Err(format!("{} is unavailable on this property", field.name())),
             },

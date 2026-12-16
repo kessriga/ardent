@@ -185,6 +185,9 @@ impl Row<'_> {
                     .and_then(|d| d.kind())
                     == Some(tags::ValueType::String)
             }
+            Contents::Definition(owner, DeclarationField::PropertyDefault) => doc
+                .definition(owner)
+                .is_some_and(|d| d.default.is_some() && d.kind() == Some(tags::ValueType::String)),
             Contents::TagField(owner, tags::ValueType::String) => self
                 .declaration
                 .as_deref()
@@ -1358,6 +1361,13 @@ pub(super) fn property_fields(
             Some(definition.inherit_value.to_string()),
         ),
         (
+            "system.property.default",
+            definition
+                .default
+                .and_then(|v| declared?.display(&v.into()))
+                .or_else(|| editable.then(String::new)),
+        ),
+        (
             "system.property.required",
             Some(definition.required.to_string()),
         ),
@@ -1419,6 +1429,9 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
         }
         Some("system.property.inherit-value") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyInheritValue)
+        }
+        Some("system.property.default") => {
+            Contents::Definition(owner.into(), DeclarationField::PropertyDefault)
         }
         Some("system.property.required") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyRequired)

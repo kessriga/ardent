@@ -1124,6 +1124,7 @@ mod tests {
         assert_eq!(
             schema["rust.vis-item"].properties["visibility"],
             MemberDefinition::Detailed {
+                default: None,
                 inherit_value: true,
                 kind: CoreType::String.into(),
                 inline: true,

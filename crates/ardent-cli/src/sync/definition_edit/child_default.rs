@@ -40,11 +40,9 @@ pub(super) fn edit(
         if declaration != key || !draft.is_empty() {
             return Err(stale());
         }
-        Some(
-            definitions
-                .reset_child_default(owner, child, key)
-                .map_err(io::Error::other)?,
-        )
+        definitions
+            .unset_child_default(owner, child, key)
+            .map_err(io::Error::other)?
     } else {
         if draft.is_empty() && local.is_none() {
             return Ok(());
@@ -184,18 +182,20 @@ tag-definitions:
             assert!(definition_edit::edit(&saved, &field, "", &defs).is_err());
         }
         let mut restricted = target(&config, "reminder", "review.priority")?;
-        restricted.kind = EditKind::ResetValue {
+        restricted.kind = EditKind::UnsetValue {
             declaration: restricted.field.clone(),
             writer: Box::new(restricted.kind),
         };
-        let error = definition_edit::edit(&config, &restricted, "0", &defs)
-            .expect_err("zero is outside allowed choices");
-        assert!(error.to_string().contains("does not permit its default"));
+        let saved = definition_edit::edit(&config, &restricted, "", &defs)?;
+        assert!(matches!(
+            target(&saved, "reminder", "review.priority")?.kind,
+            EditKind::ChildDefault { local: None, .. }
+        ));
         Ok(())
     }
 
     #[test]
-    fn resetting_a_number_uses_the_representation_of_the_permitted_zero() -> io::Result<()> {
+    fn an_explicit_zero_is_preserved_until_cleared() -> io::Result<()> {
         let config = CONFIG.replace(
             "priority: number",
             "priority: {type: number, allowed-values: [0.0, 3]}",
@@ -203,13 +203,19 @@ tag-definitions:
         let defs = Config::browse_settings(&config)
             .map_err(io::Error::other)?
             .tag_definitions;
-        let mut field = target(&config, "reminder", "review.priority")?;
-        field.kind = EditKind::ResetValue {
+        let field = target(&config, "reminder", "review.priority")?;
+        let saved = definition_edit::edit(&config, &field, "0", &defs)?;
+        let mut field = target(&saved, "reminder", "review.priority")?;
+        assert_eq!(field.original, "0");
+        field.kind = EditKind::UnsetValue {
             declaration: field.field.clone(),
             writer: Box::new(field.kind),
         };
-        let saved = definition_edit::edit(&config, &field, "0", &defs)?;
-        assert_eq!(target(&saved, "reminder", "review.priority")?.original, "0");
+        let cleared = definition_edit::edit(&saved, &field, "", &defs)?;
+        assert!(matches!(
+            target(&cleared, "reminder", "review.priority")?.kind,
+            EditKind::ChildDefault { local: None, .. }
+        ));
         Ok(())
     }
 

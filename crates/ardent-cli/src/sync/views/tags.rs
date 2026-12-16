@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{EditKind, EditTarget, EditTargets, NodeProperties, Property};
-use ardent_core::tags::{AssignmentError, Members, TAG_VIEW, TagAssignment, TagDefinitions};
+use ardent_core::tags::{
+    AssignmentError, DeclarationValue, Members, TAG_VIEW, TagAssignment, TagDefinitions, ValueType,
+};
 use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
 
 use super::{Candidates, parse, read_regular, view_path};
@@ -28,6 +30,7 @@ pub(super) fn validate(
     candidates: &mut Candidates,
     definitions: &TagDefinitions,
     index: &AnchorIndex<'_>,
+    values: &ardent_format::ValuePlugins,
     errors: &mut Vec<String>,
 ) -> BTreeSet<String> {
     let mut counts = BTreeMap::new();
@@ -59,6 +62,15 @@ pub(super) fn validate(
                     errors.push(message);
                 }
             }
+            for (name, member) in entry.properties.iter() {
+                if let Some(DeclarationValue::Text(text)) = member.explicit_default()
+                    && let ValueType::Plugin(id) = member.declared_type().kind()
+                    && let Err(error) = values.parse(id.as_str(), text)
+                {
+                    candidate.valid = false;
+                    errors.push(format!("{node}: {name}.default: {error}"));
+                }
+            }
             if counts.get(node).is_some_and(|count| *count > 1) {
                 candidate.valid = false;
             }
@@ -84,7 +96,48 @@ pub(super) fn validate_config_references(
     index: &AnchorIndex<'_>,
     stored: &[Reference],
 ) -> io::Result<()> {
-    let mut references = definitions.tag_field_references().peekable();
+    let fields = definitions
+        .tag_field_references()
+        .map(|(owner, key, path, required)| {
+            let section = definitions
+                .tag_field_section(owner)
+                .unwrap_or("tag-definitions");
+            (
+                format!("config.yaml: {section}.{owner}.fields.{key}"),
+                path,
+                required,
+                stored,
+            )
+        });
+    let defaults = definitions
+        .default_references()
+        .map(|(owner, name, path, required)| {
+            (
+                format!("config.yaml: {owner}.properties.{name}.default"),
+                path,
+                required,
+                stored,
+            )
+        });
+    let local = candidates
+        .iter()
+        .filter(|(path, _)| is_tag_file(path))
+        .flat_map(|(_, entries)| entries)
+        .filter(|candidate| candidate.valid)
+        .flat_map(|candidate| {
+            let entry = &candidate.entry;
+            entry.properties.iter().flat_map(move |(name, member)| {
+                member.default_references().map(move |path| {
+                    (
+                        format!("{}: {name}.default", entry.anchor.link.path),
+                        path,
+                        member.target_tag(),
+                        entry.refs.as_slice(),
+                    )
+                })
+            })
+        });
+    let mut references = fields.chain(defaults).chain(local).peekable();
     if references.peek().is_none() {
         return Ok(());
     }
@@ -94,14 +147,9 @@ pub(super) fn validate_config_references(
         .flat_map(|(_, entries)| entries)
         .map(|candidate| (candidate.entry.anchor.link.path.as_str(), candidate))
         .collect();
-    let orphans: BTreeSet<_> = stored
-        .iter()
-        .filter(|reference| reference.status.is_orphan())
-        .map(|reference| reference.path.as_str())
-        .collect();
-    for (owner, key, path, required) in references {
+    for (location, path, required, refs) in references {
         let reason = match index.node_type(path) {
-            None if orphans.contains(path) => continue,
+            None if refs.iter().any(|r| r.status.is_orphan() && r.path == path) => continue,
             None => {
                 // A failed assignment can be the only declaration of this named child.
                 let mut ancestors = std::iter::successors(outline::parent_path(path), |parent| {
@@ -128,12 +176,7 @@ pub(super) fn validate_config_references(
                 format!("target does not carry #{required}")
             }
         };
-        let section = definitions
-            .tag_field_section(owner)
-            .ok_or_else(|| io::Error::other(format!("Missing field owner #{owner}")))?;
-        return Err(io::Error::other(format!(
-            "config.yaml: {section}.{owner}.fields.{key}: @[{path}]: {reason}"
-        )));
+        return Err(io::Error::other(format!("{location}: @[{path}]: {reason}")));
     }
     Ok(())
 }

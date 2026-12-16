@@ -26,6 +26,59 @@ fn keys(draft: &mut Draft, commands: &str) {
 }
 
 #[test]
+fn unset_requires_a_writable_optional_property_and_a_verified_source_removal() -> io::Result<()> {
+    use super::{ArgumentEditor, EditKind, Page};
+    use ardent_core::config::Config;
+    let mut doc = editing_document("true")?;
+    doc.tag_definitions = Config::from_yaml(
+        "schema: 1
+tag-definitions:
+  review:
+    properties:
+      active: {type: boolean, default: true}
+      priority: {type: integer, required: true}
+      labels: 'list<string>'
+",
+    )
+    .map_err(io::Error::other)?
+    .tag_definitions;
+    let mut target = doc.edits[&(1, 2)].clone();
+    target.kind = EditKind::Source {
+        revision: "v1".into(),
+        editor: ArgumentEditor::SingleLine,
+    };
+    target.row_name = "review.active".into();
+    doc.edits.insert((1, 2), target.clone());
+    doc.declarations.insert((1, 2), target.row_name.clone());
+    let mut page = Page::new(doc)?;
+    let clear = |page: &Page| page.unset_target(&target, PropertyEditor::Vim);
+    assert!(clear(&page)?.is_none());
+    page.document
+        .source_unsets
+        .insert((1, target.row_name.clone()));
+    let (draft, operation) = clear(&page)?.expect("native removal");
+    assert_eq!(operation.kind.unset_declaration(), Some("review.active"));
+    assert!(draft.text.is_empty());
+    target.kind = EditKind::TagField {
+        owner: "review".into(),
+        local: None,
+    };
+    for (name, available) in [("priority", false), ("labels", true), ("active", true)] {
+        target.field = format!("review.{name}");
+        let result = page.unset_target(&target, PropertyEditor::Vim)?;
+        assert_eq!(result.is_some(), available);
+        if let Some((draft, operation)) = result {
+            assert!(draft.text.is_empty());
+            assert_eq!(
+                operation.kind.unset_declaration(),
+                Some(target.field.as_str())
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn picker_footer_follows_the_preview() {
     use super::PickerPreview;
 

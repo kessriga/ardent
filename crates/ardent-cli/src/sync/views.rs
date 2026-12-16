@@ -173,8 +173,13 @@ pub(super) fn sync(
             let definitions = repair
                 .as_ref()
                 .map_or(&report.tag_definitions, |r| &r.config.tag_definitions);
-            report.conflicting_tag_nodes =
-                tags::validate(&mut candidates, definitions, &index, &mut report.errors);
+            report.conflicting_tag_nodes = tags::validate(
+                &mut candidates,
+                definitions,
+                &index,
+                &report.values,
+                &mut report.errors,
+            );
             let reference_error = if complete && unreadable.is_empty() {
                 tags::validate_config_references(
                     &candidates,

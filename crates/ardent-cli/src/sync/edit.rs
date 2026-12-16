@@ -36,7 +36,8 @@ impl Edit<'_> {
             | EditKind::AddProperty { .. }
             | EditKind::Declaration {
                 field:
-                    DeclarationField::ValueTypeSetting {
+                    DeclarationField::PropertyDefault
+                    | DeclarationField::ValueTypeSetting {
                         setting: ReferenceType::TARGET_TAG,
                         ..
                     },
@@ -44,7 +45,8 @@ impl Edit<'_> {
             }
             | EditKind::LocalDeclaration {
                 field:
-                    DeclarationField::ValueTypeSetting {
+                    DeclarationField::PropertyDefault
+                    | DeclarationField::ValueTypeSetting {
                         setting: ReferenceType::TARGET_TAG,
                         ..
                     },
@@ -118,7 +120,6 @@ impl Edit<'_> {
                 views::choice_edit::commit(dir, report, target, active)
             }
             EditKind::Command { .. }
-            | EditKind::ResetValue { .. }
             | EditKind::UnsetValue { .. }
             | EditKind::Source { .. }
             | EditKind::ReviewedSource { .. }

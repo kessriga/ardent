@@ -97,6 +97,7 @@ impl ViewDeclarations {
                 })
                 .collect();
             let mut tag = FormatTag::value_type(base, fields, &ty.operations);
+            tag.intrinsic_default = values.intrinsic_default(&id).map(str::to_owned);
             tag.value_plugin = Some(package.to_owned());
             self.tags.insert(id, tag);
         }

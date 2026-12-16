@@ -45,6 +45,72 @@ fn document(visible: bool) -> io::Result<Document> {
 }
 
 #[test]
+fn the_default_row_edits_the_declaration_and_clears_it_separately() {
+    let value = Cell::new(None);
+    let load = |_: &str| {
+        let mut doc = document(true)?;
+        if let Some(text) = value.get() {
+            doc.tag_definitions
+                .set_declaration_field(
+                    "tag-definitions",
+                    "review.priority",
+                    DeclarationField::PropertyDefault,
+                    text,
+                )
+                .map_err(io::Error::other)?;
+        }
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    for key in [Down, KeyCode::Tab, Char('p')] {
+        browser.key(key, 5, false, &load);
+    }
+    browser.select_inspector_path(&["system.property.default"], &load);
+    for key in [Char('e'), Char('5')] {
+        browser.key(key, 5, false, &load);
+    }
+    save(
+        &mut browser,
+        &load,
+        (
+            "tag-definitions",
+            "review.priority",
+            DeclarationField::PropertyDefault,
+        ),
+        |text| {
+            assert_eq!(text, "5");
+            value.set(Some("5"));
+        },
+    );
+    assert!(
+        snapshot(&browser, 100, 42)
+            .0
+            .join("\n")
+            .contains("default: 5")
+    );
+    browser.handle_key(
+        KeyEvent::from(Char('x')),
+        &Paging::default(),
+        &load,
+        |target, text, _| {
+            assert_eq!(
+                target.kind.unset_declaration(),
+                Some("system.property.default")
+            );
+            assert_eq!(target.original, "5");
+            assert!(text.is_empty());
+            value.set(None);
+            let (sender, pending) = mpsc::channel();
+            sender.send(Ok(None)).expect("live receiver");
+            Ok(pending)
+        },
+    );
+    assert!(browser.poll_save(&load));
+    assert_eq!(value.get(), None);
+}
+
+#[test]
 fn edit_inline_visibility_through_the_declaration_and_keep_it_open_after_hiding() {
     let visible = Cell::new(true);
     let load = |_: &str| document(visible.get());
@@ -473,7 +539,7 @@ fn edit_format_default_without_a_declaration_hint() {
         &Paging::default(),
         &load,
         |target, text, _| {
-            assert_eq!(text, "true");
+            assert_eq!(text, "");
             defs.borrow_mut()
                 .set_declaration_field(
                     &target.entry,
@@ -488,7 +554,7 @@ fn edit_format_default_without_a_declaration_hint() {
         },
     );
     assert!(browser.poll_save(&load));
-    assert!(screen(&browser).contains("> ⚬ show-when-empty: true"));
+    assert!(screen(&browser).contains("> ⚬ show-when-empty: false"));
 }
 
 #[test]
@@ -554,7 +620,7 @@ tag-definitions:
         assert!(text.is_empty());
         assert!(matches!(target.kind.writer(), EditKind::ChildDefault { local: Some(previous), .. } if previous == "note"));
         assert_eq!(target.kind.unset_declaration(), Some("system.root.description"));
-        definitions.borrow_mut().reset_child_default("review", "params", "system.root.description").map_err(io::Error::other)?;
+        definitions.borrow_mut().unset_child_default("review", "params", "system.root.description").map_err(io::Error::other)?;
         let (sender, pending) = mpsc::channel();
         sender.send(Ok(None)).expect("live receiver");
         Ok(pending)
@@ -1248,7 +1314,7 @@ fn edit_an_existing_noninheriting_field_on_a_final_tag_and_inspect_its_reference
     let load = |_: &str| {
         let mut doc = document(false)?;
         let own = if cleared.get() {
-            "{audit.private: false}"
+            "{}\n    owned-empty: [audit.private]"
         } else {
             "{audit.private: true}"
         };
@@ -1299,15 +1365,15 @@ tag-definitions:
         assert_eq!(target.row_name, "audit.private");
         assert_eq!(target.original, "true");
         assert!(matches!(target.kind.writer(), EditKind::TagField {owner, local} if owner == "review" && local.as_deref() == Some("true")));
-        assert_eq!(target.kind.unset_declaration(), None);
-        assert_eq!(text, "false");
+        assert_eq!(target.kind.unset_declaration(), Some("audit.private"));
+        assert_eq!(text, "");
         cleared.set(true);
         let (sender, pending) = mpsc::channel();
         sender.send(Ok(None)).expect("live receiver");
         Ok(pending)
     });
     assert!(browser.poll_save(&load));
-    assert!(screen(&browser).contains("> ⚬ private: false"));
+    assert!(!screen(&browser).contains("private: false"));
     assert!(!screen(&browser).contains("private: true"));
 
     browser.select_inspector_path(&["review.next"], &load);

@@ -1,6 +1,6 @@
 use std::io;
 
-use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
 use ardent_core::tags::{PropertyDefinition, ValueType};
 
 use super::{Document, Draft, ListDraft, Page, ValueChoices};
@@ -16,6 +16,14 @@ impl Page {
                 | EditKind::Tag { .. }
                 | EditKind::UnsetTag { .. }
                 | EditKind::ChildDefault { .. }
+                | EditKind::Declaration {
+                    field: DeclarationField::PropertyDefault,
+                    ..
+                }
+                | EditKind::LocalDeclaration {
+                    field: DeclarationField::PropertyDefault,
+                    ..
+                }
         ) {
             return Ok(None);
         }

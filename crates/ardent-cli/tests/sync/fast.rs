@@ -1102,7 +1102,8 @@ tag-definitions:
   review:
     color: '#334455'
     properties:
-      reviewer: {type: reference, allowed-values: ['@[people.md#Ada]', '@[people.md#Grace]']}
+      reviewer: {type: reference, default: '@[people.md#Grace]', allowed-values: ['@[people.md#Ada]', '@[people.md#Grace]']}
+      literal: {type: string, default: '@[people.md#Grace]', allowed-values: ['@[people.md#Grace]']}
     fields: {review.reviewer: '@[people.md#Ada]'} # default reviewer
   team:
     color: '#667788'
@@ -1134,6 +1135,17 @@ tag-definitions:
     let reviewer = defs
         .property_definition("review.reviewer")
         .ok_or("missing reviewer")?;
+    assert_eq!(
+        defs.property_default("review.reviewer", &reviewer)?,
+        Some(grace.clone())
+    );
+    let literal = defs
+        .property_definition("review.literal")
+        .ok_or("missing literal")?;
+    assert_eq!(
+        defs.property_default("review.literal", &literal)?,
+        Some(FieldValue::Text("@[people.md#Grace]".into()))
+    );
     assert_eq!(
         reviewer.choices.into_allowed(),
         Some(vec![ada.clone(), grace])
@@ -1638,6 +1650,80 @@ tag-extensions:
             result.stderr()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn sync_checks_dates_and_preserves_owned_empty_and_explicit_values() -> TestResult {
+    use ardent_core::structure::Structure;
+    use ardent_core::view::{FieldValue, ViewFile};
+    use std::fs;
+    let project = Project::new()?;
+    install_task(&project)?;
+    let config = "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: {type: datetime.DateTime, default: '2028-02-29'}
+      rank: {type: integer, default: 5}
+      inherited: integer
+      active: boolean
+      count: integer
+      note: string
+      labels: 'list<string>'
+    fields: {review.inherited: 4}
+";
+    let settings = ".ardent/config.yaml";
+    project.write(settings, config)?;
+    project.sync()?.assert_success();
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    project.write(
+        path,
+        &format!(
+            "schema: 1
+entries:
+- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}
+  owned-empty: [review.inherited]
+  fields:
+    tags: [review]
+    review.active: false
+    review.count: 0
+    review.note: ''
+    review.labels: []
+    review.due: '2026-12-01'
+",
+            readme.outline.nodes[0].fingerprint
+        ),
+    )?;
+    project.sync()?.assert_success();
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    let saved = fs::read_to_string(project.path(path))?;
+    let entry = &ViewFile::from_yaml(&saved)?.entries[0];
+    assert!(!entry.fields.contains_key("review.rank"));
+    assert!(!entry.owned_empty.contains("review.rank"));
+    assert!(entry.owned_empty.contains("review.inherited"));
+    assert!(!entry.fields.contains_key("review.inherited"));
+    assert_eq!(entry.fields["review.active"], FieldValue::Flag(false));
+    assert_eq!(entry.fields["review.count"], FieldValue::Integer(0));
+    assert_eq!(entry.fields["review.note"], FieldValue::Text(String::new()));
+    assert_eq!(entry.fields["review.labels"], FieldValue::Texts(vec![]));
+    assert_eq!(
+        entry.fields["review.due"],
+        FieldValue::Text("2026-12-01".into())
+    );
+    project.write(settings, &config.replace("2028-02-29", "2027-02-29"))?;
+    let rejected = project.sync()?;
+    assert_eq!(rejected.code(), Some(1));
+    assert!(
+        rejected.stderr().contains("review.due"),
+        "{}",
+        rejected.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(path))?, saved);
     Ok(())
 }
 

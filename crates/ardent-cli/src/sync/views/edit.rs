@@ -44,19 +44,20 @@ pub(crate) fn save_edit_with_result(
         return Err(stale().into());
     }
     if target.kind.unset_declaration().is_some()
-        && !matches!(
-            target.kind.writer(),
-            EditKind::Source { .. }
-                | EditKind::Tag { .. }
-                | EditKind::UnsetTag { .. }
-                | EditKind::TagField { .. }
-                | EditKind::Stored
-                | EditKind::UnsetStored { .. }
-                | EditKind::AssignedTags { .. }
-                | EditKind::Declaration { .. }
-                | EditKind::LocalDeclaration { .. }
-                | EditKind::ChildDefault { .. }
-        )
+        && (!value.is_empty()
+            || !matches!(
+                target.kind.writer(),
+                EditKind::Source { .. }
+                    | EditKind::Tag { .. }
+                    | EditKind::UnsetTag { .. }
+                    | EditKind::TagField { .. }
+                    | EditKind::Stored
+                    | EditKind::UnsetStored { .. }
+                    | EditKind::AssignedTags { .. }
+                    | EditKind::Declaration { .. }
+                    | EditKind::LocalDeclaration { .. }
+                    | EditKind::ChildDefault { .. }
+            ))
     {
         return Err(stale().into());
     }
@@ -300,19 +301,6 @@ pub(in crate::sync) fn commit(
         let properties = source_index
             .map(|i| source.for_view(i, &outline.nodes[node].type_tag))
             .unwrap_or_default();
-        if let EditKind::ResetValue { .. } = target.kind {
-            let key = plugin
-                .property_declaration(&target.row_name)
-                .ok_or_else(stale)?;
-            target
-                .kind
-                .validate_reset(
-                    key,
-                    report.tag_definitions.property_definition(key).as_ref(),
-                    draft,
-                )
-                .map_err(io::Error::other)?;
-        }
         if let Some(key) = target.kind.unset_declaration()
             && (plugin.property_declaration(&target.row_name) != Some(key)
                 || report
@@ -468,10 +456,6 @@ fn replace_tag_field(
     let definition = definitions
         .entry_property_definition(entry, &target.field)
         .ok_or_else(stale)?;
-    target
-        .kind
-        .validate_reset(&target.field, Some(&definition), draft)
-        .map_err(io::Error::other)?;
     if let Some(key) = target.kind.unset_declaration() {
         if key != target.field || definition.required {
             return Err(stale());

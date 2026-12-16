@@ -51,7 +51,10 @@ pub(in crate::sync) fn validate(
     let EditKind::Declaration { field, .. } = *target.kind.writer() else {
         return Ok(None);
     };
-    if !matches!(field, PropertyRequired | ValueTypeSetting { .. }) {
+    if !matches!(
+        field,
+        PropertyDefault | PropertyRequired | ValueTypeSetting { .. }
+    ) {
         return Ok(None);
     }
     let key = target.field.as_str();
@@ -59,6 +62,10 @@ pub(in crate::sync) fn validate(
         .project_property_source(key)
         .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;
     let property = member.property_definition();
+    if field == PropertyDefault {
+        super::validate_default(root, report, &property)?;
+        return Ok(None);
+    }
     if field == PropertyRequired && !property.required
         || field.is_reference_target() && property.value_type.target_tag().is_none()
     {
@@ -136,6 +143,9 @@ impl Targets {
         property: &PropertyDefinition,
         report: &Report,
     ) -> io::Result<()> {
+        if let Some(default) = &property.default {
+            self.validate_saved_value(owner, &default.clone().into(), property, report)?;
+        }
         for value in property.choices.allowed().into_iter().flatten() {
             self.validate_reference(owner, value, property, report)?;
         }

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 11:05'
-updated_date: '2026-12-16 12:01'
+updated_date: '2026-12-16 12:43'
 labels: []
 dependencies: []
 references:
@@ -28,16 +28,16 @@ and how to apply a new requirement to existing nodes.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each built-in and plugin type defines a fixed intrinsic default. It may be absence. Readers cannot change it.
-- [ ] #2 Boolean defaults to `false`, numbers to zero, String to `""`, List to `[]` and Reference to no target.
-- [ ] #3 Document and test each composite default. Range defaults to `0..0` and `datetime.DateTime` to no date.
-- [ ] #4 A property can specify its own default. It takes precedence without changing the type or other properties.
-- [ ] #5 Assigning a tag leaves missing optional properties unset. A default never replaces an existing value.
-- [ ] #6 Reject out-of-range intrinsic zero at use and absence for a required Reference or `datetime.DateTime`.
-- [ ] #7 After sync and reopen, distinguish an unset property from a saved `false`, `0`, `""` or `[]`.
-- [ ] #8 Reject invalid explicit defaults when saving the property declaration. Keep the previous declaration intact.
-- [ ] #9 `x` (`@unset-value`) clears writable optional values without applying defaults. Block it on required rows.
-- [ ] #10 Test every built-in default in AOM.md. Test plugins that supply a value and plugins that declare absence.
+- [x] #1 Each built-in and plugin type defines a fixed intrinsic default. It may be absence. Readers cannot change it.
+- [x] #2 Boolean defaults to `false`, numbers to zero, String to `""`, List to `[]` and Reference to no target.
+- [x] #3 Document and test each composite default. Range defaults to `0..0` and `datetime.DateTime` to no date.
+- [x] #4 A property can specify its own default. It takes precedence without changing the type or other properties.
+- [x] #5 Assigning a tag leaves missing optional properties unset. A default never replaces an existing value.
+- [x] #6 Reject out-of-range intrinsic zero at use and absence for a required Reference or `datetime.DateTime`.
+- [x] #7 After sync and reopen, distinguish an unset property from a saved `false`, `0`, `""` or `[]`.
+- [x] #8 Reject invalid explicit defaults when saving the property declaration. Keep the previous declaration intact.
+- [x] #9 `x` (`@unset-value`) clears writable optional values without applying defaults. Block it on required rows.
+- [x] #10 Test every built-in default in AOM.md. Test plugins that supply a value and plugins that declare absence.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -45,7 +45,25 @@ and how to apply a new requirement to existing nodes.
 - [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
 - [ ] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Separate typed default resolution from ordinary lookup and creation preview. Test the built-in catalog.
+2. Load and validate plugin defaults and rebuild the datetime guest.
+3. Store and edit typed defaults. Check constraints and Reference tracking.
+4. Clear optional values through their owning writers and test persistence.
+5. Follow the verification and finalization steps in openspec/changes/task-62-intrinsic-defaults/tasks.md.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented typed defaults and Inspector editing in PR #87. Clearing an optional value now uses the owning writer.
+RUST_TEST_THREADS=2 just check-fast passed, including stale edits, date validation, reference moves and cache rebuilds.
+Guest tests and packaging tests passed. The maintainer’s full just check and OpenSpec archive remain open.
+<!-- SECTION:NOTES:END -->

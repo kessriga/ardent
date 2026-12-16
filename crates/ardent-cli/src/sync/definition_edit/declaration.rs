@@ -55,12 +55,20 @@ pub(super) fn edit(
         return Err(stale());
     }
     if let Some(key) = target.kind.unset_declaration() {
-        if key != "system.root.description" || !draft.is_empty() {
+        if !draft.is_empty() {
             return Err(stale());
         }
-        definitions
-            .own_empty_description(&target.field, field)
-            .map_err(io::Error::other)?;
+        match (field, key) {
+            (DeclarationField::PropertyDefault, "system.property.default") => {
+                definitions.clear_property_default(&target.field)
+            }
+            (
+                DeclarationField::TagDescription | DeclarationField::PropertyDescription,
+                "system.root.description",
+            ) => definitions.own_empty_description(&target.field, field),
+            _ => return Err(stale()),
+        }
+        .map_err(io::Error::other)?;
     } else {
         definitions
             .set_declaration_field(current.section, &target.field, field, draft)
@@ -76,6 +84,11 @@ pub(super) fn edit(
     let (mapping, resolved) = if field.is_property() {
         let (owner, name) = target.field.rsplit_once('.').ok_or_else(stale)?;
         if current.section == "property-overrides" {
+            if updated.local.is_none() {
+                let (parent, fields) =
+                    mapping_at(doc, "tag-extensions", [owner, "property-overrides"])?;
+                return super::child_default::set_value(doc, &parent, &fields, name, None);
+            }
             mapping_at(doc, "tag-extensions", [owner, "property-overrides", name])?
         } else {
             property_mapping(doc, current.section, owner, name)?
@@ -84,6 +97,25 @@ pub(super) fn edit(
         mapping_at(doc, current.section, [target.field.as_str()])?
     };
     let fields = resolved.as_mapping().ok_or_else(stale)?;
+    if field == DeclarationField::PropertyDefault {
+        let (_, member) = definitions
+            .project_property_source(&target.field)
+            .ok_or_else(stale)?;
+        return super::child_default::set_value(
+            doc,
+            &mapping,
+            &resolved,
+            "default",
+            member.explicit_default().cloned().map(Into::into),
+        );
+    }
+    if matches!(
+        field,
+        DeclarationField::PropertyShowWhenEmpty | DeclarationField::TagShowWhenEmpty
+    ) && updated.local.is_none()
+    {
+        return super::child_default::set_value(doc, &mapping, &resolved, field.name(), None);
+    }
     if matches!(field, DeclarationField::ValueTypeSetting { .. }) {
         let kind = definitions
             .project_property_source(&target.field)

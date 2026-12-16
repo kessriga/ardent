@@ -349,29 +349,33 @@ impl TagDefinitions {
         Ok(stored)
     }
 
-    /// Take local ownership even when a String is empty or a Tag or Reference has no selection.
-    pub fn reset_child_default(
+    /// Named child Strings and selections encode a local empty value as empty text.
+    pub fn unset_child_default(
         &mut self,
         owner: &str,
         child: &str,
         key: &str,
-    ) -> Result<FieldValue, String> {
+    ) -> Result<Option<FieldValue>, String> {
         let definition = self
             .property_definition(key)
             .ok_or_else(|| format!("unknown property {key}"))?;
-        let value = match definition.reset_value(key)? {
-            Some(draft) => definition
-                .parse(draft)
-                .ok_or_else(|| format!("{key}: invalid child default"))?,
-            None => FieldValue::Text(String::new()),
-        };
-        self.write_child_default(
-            owner,
-            child,
-            key,
-            Some(DeclarationValue::try_from(value.clone())?),
-        )?;
-        Ok(value)
+        if definition.required {
+            return Err(format!("{key} is required"));
+        }
+        if matches!(
+            definition.kind(),
+            Some(ValueType::String | ValueType::Tag | ValueType::Reference)
+        ) {
+            self.write_child_default(
+                owner,
+                child,
+                key,
+                Some(DeclarationValue::Text(String::new())),
+            )?;
+            Ok(Some(FieldValue::Text(String::new())))
+        } else {
+            self.set_child_default(owner, child, key, "")
+        }
     }
 
     fn write_child_default(

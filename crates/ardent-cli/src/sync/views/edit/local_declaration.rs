@@ -40,19 +40,30 @@ pub(super) fn replace(
     }
     let mut updated = current.clone();
     if let Some(key) = target.kind.unset_declaration() {
-        if *field != DeclarationField::PropertyDescription
-            || key != "system.root.description"
-            || !draft.is_empty()
-        {
+        if !draft.is_empty() {
             return Err(stale());
         }
-        updated.own_empty_description();
+        match (*field, key) {
+            (DeclarationField::PropertyDefault, "system.property.default") => {
+                updated.clear_default()
+            }
+            (DeclarationField::PropertyDescription, "system.root.description") => {
+                updated.own_empty_description()
+            }
+            _ => return Err(stale()),
+        }
     } else {
         updated
             .set_declaration_field(*field, draft)
             .map_err(io::Error::other)?;
     }
+    if *field == DeclarationField::PropertyDefault {
+        reference_choices::validate_default(root, report, &updated.property_definition())?;
+    }
     entry.properties.insert(target.field.clone(), updated);
+    if *field == DeclarationField::PropertyDefault {
+        index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
+    }
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
 

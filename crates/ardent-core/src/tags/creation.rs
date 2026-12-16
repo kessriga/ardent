@@ -75,6 +75,9 @@ impl TagDefinitions {
             for members in declared {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
+                    if definition.default.is_some() {
+                        self.property_default(&format!("{owner}.{name}"), &definition)?;
+                    }
                     let kind = member.settings().0.choice_kind();
                     if let Some(choices) = definition.choices.allowed()
                         && let Some(value) =

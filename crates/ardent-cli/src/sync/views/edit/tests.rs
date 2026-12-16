@@ -524,11 +524,153 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
     assert!(save_edit(&session, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, bytes);
 
+    let mut clear = target.clone();
+    clear.kind = EditKind::UnsetValue {
+        declaration: "markdown.task.deadline".into(),
+        writer: Box::new(clear.kind),
+    };
+    assert!(save_edit(&session, &clear, "", &|| true).is_err());
+    assert_eq!(fs::read_to_string(&view_path)?, bytes);
+    clear.original = "2028-02-29".into();
+    save_edit(&session, &clear, "", &|| true)?;
+    let cleared = ViewFile::from_yaml(&fs::read_to_string(&view_path)?)?;
+    assert_eq!(cleared.entries[0], concurrent.entries[0]);
+    assert!(
+        cleared.entries[1]
+            .owned_empty
+            .contains("markdown.task.deadline")
+    );
+    assert!(!cleared.entries[1].fields.contains_key("deadline"));
+    assert_eq!(
+        cleared.entries[1].fields["note"],
+        FieldValue::Text("Keep this".into())
+    );
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
     concurrent.entries.remove(1);
     let removed = yaml::to_string(&concurrent)?;
     fs::write(&view_path, &removed)?;
     assert!(save_edit(&session, target, "2029-01-01", &|| true).is_err());
     assert_eq!(fs::read_to_string(&view_path)?, removed);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_changing_a_declaration_default()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = dir.join("config.yaml");
+    fs::write(
+        &config,
+        "schema: 1
+formats: {markdown: {}}
+value_plugins: {datetime: {}}
+tag-definitions:
+  review:
+    properties:
+      due: datetime.DateTime
+      priority: {type: {integer: {min: 1}}, default: 5}
+      next: {type: reference, target-tag: markdown.checkbox}
+",
+    )?;
+    let session = sync::Project::new(root);
+    let target = |key: &str, original: Option<&str>| EditTarget {
+        kind: EditKind::Declaration {
+            field: DeclarationField::PropertyDefault,
+            local: original.map(str::to_owned),
+        },
+        file: String::new(),
+        node: String::new(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: format!("review.{key}"),
+        row_name: "default".into(),
+        original: original.unwrap_or_default().into(),
+    };
+    let date = target("due", None);
+    save_edit(&session, &date, "2028-02-29", &|| true)?;
+    let saved = fs::read_to_string(&config)?;
+    assert!(saved.contains("2028-02-29"));
+    for (edit, value) in [
+        (date, "2028-03-01"),
+        (target("due", Some("2028-02-29")), "2027-02-29"),
+        (target("priority", Some("5")), "0"),
+        (target("next", None), "@[notes.md]"),
+    ] {
+        assert!(save_edit(&session, &edit, value, &|| true).is_err());
+        assert_eq!(fs::read_to_string(&config)?, saved);
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_clearing_an_inherited_priority()
+-> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = dir.join("config.yaml");
+    let settings = "schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, default: 5}
+    fields: {review.priority: 3}
+";
+    fs::write(&config, settings)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    let key = "review.priority";
+    let mut target = EditTarget {
+        kind: EditKind::UnsetTag {
+            label_formula: None,
+            declaration: ValueType::Integer,
+            type_tag: "markdown.checkbox".into(),
+            fingerprint: entry.anchor.link.fingerprint.clone(),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing id")?,
+        field: key.into(),
+        row_name: key.into(),
+        original: "3".into(),
+    };
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    let session = sync::Project::new(root);
+    let mut clear = target.clone();
+    clear.kind = EditKind::UnsetValue {
+        declaration: key.into(),
+        writer: Box::new(clear.kind),
+    };
+    let path = dir.join(TAG_PATH);
+    for changed in [
+        settings.replace("default: 5", "required: true"),
+        settings.replace("priority: 3", "priority: 4"),
+    ] {
+        fs::write(&config, changed)?;
+        assert!(save_edit(&session, &clear, "", &|| true).is_err());
+        assert_eq!(fs::read_to_string(&path)?, original);
+    }
+    fs::write(&config, settings)?;
+    save_edit(&session, &clear, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert!(saved.entries[0].owned_empty.contains(key));
+    assert!(!saved.entries[0].fields.contains_key(key));
+    target.original.clear();
+    save_edit(&sync::Project::new(root), &target, "0", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    assert!(!saved.entries[0].owned_empty.contains(key));
+    assert_eq!(saved.entries[0].fields[key], FieldValue::Integer(0));
+    assert_eq!(fs::read_to_string(config)?, settings);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
     Ok(())
 }
 
@@ -1173,6 +1315,25 @@ fn editing_local_metadata_preserves_the_owner_and_its_values() -> Result<(), Box
     let yaml = yaml::to_string(&view)?;
     layout::write_atomic(&dir, TAG_PATH, yaml.as_bytes())?;
     let path = dir.join(TAG_PATH);
+    let default = target("note", &note, PropertyDefault, "");
+    save_edit(&session, &default, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    let current = &saved.entries[0];
+    assert_eq!(current.fields, view.entries[0].fields);
+    let authored = &current.properties["note"];
+    assert_eq!(
+        authored.local_declaration_value(PropertyDefault).as_deref(),
+        Some("")
+    );
+    let mut clear = target("note", authored, PropertyDefault, "");
+    clear.kind = EditKind::UnsetValue {
+        declaration: "system.property.default".into(),
+        writer: Box::new(clear.kind),
+    };
+    save_edit(&session, &clear, "", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    let note = saved.entries[0].properties["note"].clone();
+    assert!(note.explicit_default().is_none());
     let inherit = target("note", &note, PropertyInheritValue, "true");
     assert!(save_edit(&session, &inherit, "false", &|| false).is_err());
     assert_eq!(fs::read_to_string(&path)?, yaml);

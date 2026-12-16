@@ -22,6 +22,7 @@ mod choice_edit;
 pub use choice_edit::{ChoiceEdit, ChoiceRemapError};
 mod composite;
 mod creation;
+mod defaults;
 mod definition;
 mod edit;
 mod extensions;
@@ -136,6 +137,8 @@ pub struct FormatTag {
     /// Provider that owns this value type or its property prototype.
     #[serde(skip)]
     pub value_plugin: Option<String>,
+    #[serde(skip)]
+    pub intrinsic_default: Option<String>,
     /// Enabled stored view that owns instance values of this declaration's local properties.
     #[serde(skip)]
     pub view_plugin: Option<String>,
@@ -231,6 +234,7 @@ impl Default for FormatTag {
             type_tag: None,
             format_plugin: None,
             value_plugin: None,
+            intrinsic_default: None,
             view_plugin: None,
             is_node: true,
             is_final: true,

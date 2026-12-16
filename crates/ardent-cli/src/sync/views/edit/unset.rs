@@ -4,7 +4,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
-use ardent_core::tags::{MemberDefinition, TAG_VIEW, ValueType};
+use ardent_core::tags::{TAG_VIEW, ValueType};
 use ardent_core::view::{self, Anchor, FieldValue, Fields, Status, ViewEntry};
 use ardent_core::{outline, structure};
 
@@ -129,11 +129,8 @@ fn apply_to_entry(
             definitions
                 .validate_new_member(&target.field, member)
                 .map_err(io::Error::other)?;
-            super::super::reference_choices::validate_fixed_choices(
-                root,
-                report,
-                &member.property_definition(),
-            )?;
+            let definition = member.property_definition();
+            super::super::reference_choices::validate_fixed_choices(root, report, &definition)?;
             entry
                 .properties
                 .insert(target.field.clone(), member.clone());
@@ -142,9 +139,8 @@ fn apply_to_entry(
                     .fields
                     .insert(format!("@self.{}", target.field), value);
             }
-            if matches!(member, MemberDefinition::Detailed {
-                kind, allowed_values: Some(choices), ..
-            } if !choices.is_empty() && kind.kind().choice_kind() == ValueType::Reference)
+            if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Reference)
+                && (definition.default.is_some() || definition.choices.allowed().is_some())
             {
                 context
                     .index()
@@ -155,10 +151,6 @@ fn apply_to_entry(
             let definition = definitions
                 .entry_property_definition(entry, &target.field)
                 .ok_or_else(stale)?;
-            target
-                .kind
-                .validate_reset(&target.field, Some(&definition), draft)
-                .map_err(io::Error::other)?;
             if let Some(key) = target.kind.unset_declaration() {
                 if key != target.field || definition.required {
                     return Err(stale());
@@ -247,7 +239,11 @@ pub(super) fn validate(
             None => &[],
             _ => return Err(stale()),
         };
-        if target.field != "system.root.tags"
+        if target
+            .kind
+            .unset_declaration()
+            .is_some_and(|key| key != target.field)
+            || target.field != "system.root.tags"
             || saved != original
             || tags.iter().collect::<std::collections::BTreeSet<_>>().len() != tags.len()
         {

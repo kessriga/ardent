@@ -1128,6 +1128,7 @@ fn metadata_is_inherited_and_descriptions_belong_to_individual_entities()
     assert_eq!(
         defs.property_definition("issue.priority"),
         Some(PropertyDefinition {
+            default: None,
             value_type: "Integer".into(),
             inherit_value: true,
             required: false,
@@ -2081,8 +2082,11 @@ fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
     let kind = scalar.kind().ok_or("no scalar type")?;
     assert_eq!(list.kind().and_then(ValueType::item_type), Some(kind));
     assert_eq!(kind.to_string(), "Integer (min 1, max 5)");
-    assert!(scalar.reset_value("review.score").is_err());
-    assert_eq!(list.reset_value("review.scores")?, Some("[]"));
+    assert!(defs.property_default("review.score", &scalar).is_err());
+    assert_eq!(
+        defs.property_default("review.scores", &list)?,
+        Some(FieldValue::Texts(vec![]))
+    );
     let wire = serde_json::to_value(MemberDefinition::Type(kind))?;
     assert_eq!(
         wire,

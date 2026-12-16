@@ -118,7 +118,10 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
         .property_definition("review.priority")
         .ok_or("missing property")?;
     definition.required = false;
-    assert!(definition.reset_value("review.priority").is_err());
+    assert!(
+        defs.property_default("review.priority", &definition)
+            .is_err()
+    );
     defs.set_declaration_field(
         "tag-definitions",
         "review.priority",
@@ -129,7 +132,10 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection() -> Re
         .property_definition("review.priority")
         .ok_or("missing property")?;
     unbounded.required = false;
-    assert_eq!(unbounded.reset_value("review.priority")?, Some("0"));
+    assert_eq!(
+        defs.property_default("review.priority", &unbounded)?,
+        Some(FieldValue::Integer(0))
+    );
     Ok(())
 }
 
@@ -258,7 +264,7 @@ fn the_tags_value_on_a_final_format_type_contributes_required_members()
     let yaml = r##"schema: 1
 formats: {rust: {}}
 tag-definitions:
-  review: {color: '#123456', properties: {priority: {type: integer, required: true}}}
+  review: {color: '#123456', properties: {priority: {type: integer, required: true, default: 5}}}
   label: {color: '#654321'}
 tag-extensions:
   rust.field: {tags: [review, {tag: label, required: false}]}
@@ -276,6 +282,7 @@ tag-extensions:
     defs.resolve_creation(&mut draft)?;
     assert_eq!(draft.properties.len(), 1);
     assert_eq!(draft.properties[0].declaration, "review.priority");
+    assert_eq!(draft.properties[0].default_value, None);
     Ok(())
 }
 

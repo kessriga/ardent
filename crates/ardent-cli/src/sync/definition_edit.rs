@@ -188,17 +188,6 @@ fn edit_with(
     let doc = file.document().ok_or_else(stale)?;
     crate::config_edit::set_project_schema(&doc).map_err(io::Error::other)?;
     expected.tag_definitions.use_format_metadata(resolved);
-    target
-        .kind
-        .validate_reset(
-            &target.field,
-            expected
-                .tag_definitions
-                .property_definition(&target.field)
-                .as_ref(),
-            value,
-        )
-        .map_err(io::Error::other)?;
     match target.kind.writer() {
         EditKind::AppendDeclaredTag { owner, original } => {
             let definitions = &mut expected.tag_definitions;

@@ -83,6 +83,11 @@ impl Edit<'_> {
                 map.remove("target-tag");
                 map.insert(key.into(), serde_json::to_value(kind)?);
             }
+            if let Some(value) = map.get_mut("default")
+                && !self.value("default", Some(parsed.property_definition()), value)
+            {
+                map.remove("default");
+            }
             if let Some(kind) = parsed.property_definition().kind()
                 && let Some(values) = map.get_mut("allowed-values").and_then(Value::as_array_mut)
             {

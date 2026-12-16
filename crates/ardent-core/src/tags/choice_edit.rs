@@ -113,6 +113,16 @@ impl ChoiceEdit {
             MemberDefinition::Type(_) => updated = MemberDefinition::draft(declared, Some(values)),
             MemberDefinition::Detailed { allowed_values, .. } => *allowed_values = Some(values),
         }
+        if let Some(value) = updated.explicit_default() {
+            let property = updated.property_definition();
+            if declared
+                .display(&value.value())
+                .and_then(|text| property.parse(&text))
+                .is_none()
+            {
+                return Err("The choices exclude the explicit property default.".into());
+            }
+        }
         Ok(Self {
             updated,
             choices,
