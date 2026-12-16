@@ -16,6 +16,8 @@ entries. Moving a Rust function can also break its callers and cut it off from t
 - Introduce `>rust.move` based on `>lsp.move`. Move a module-level free function, struct, enum, constant, static or type
   alias within a crate. Move only that declaration and its descendants. Repair uses, imports and paths in both
   directions. Existing `impl` blocks and dependencies stay where they are.
+- Bundle a Rust worker that checks both versions against a separate rust-analyzer index. Keep the language server
+  checks. Run compiler comparisons in tests only.
 - Show the smallest necessary visibility increases and why each is needed. Widening a field or dependency requires its
   own grant. Warn about public paths used outside the project. Reject an unsafe or incomplete move before writing.
 - Review every affected file together. Recover interrupted writes and keep view entries, tags, references and backlinks

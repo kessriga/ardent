@@ -45,6 +45,12 @@ SHALL leave all files intact.
 - **THEN** approval fails before the first write and identifies the stale or denied input
 - **AND** Ardent requires a fresh preview for a changed edit
 
+#### Scenario: Additional semantic evidence leaves the edits unchanged
+
+- **WHEN** a fresh check discovers a different caller or dependency target but proposes the same edits
+- **THEN** Ardent rejects the old approval before writing or resuming publication
+- **AND** a different order of the same reference locations does not invalidate approval
+
 #### Scenario: Return a result in another file
 
 - **WHEN** the approved transfer from one file to another succeeds

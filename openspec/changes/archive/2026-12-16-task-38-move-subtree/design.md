@@ -81,6 +81,84 @@ edit. A server action title or a text search cannot establish binding identity.
    bindings. If macros, conditional compilation or incomplete server answers prevent verification, report the specific
    uncertainty and preserve the original files. Discard projected documents on cancellation or completion.
 
+### Verify Rust moves in a bundled worker
+
+A reference query cannot name every field copied by a struct update. A compiler can accept a call that silently switches
+to a different function. Check identity and access in both snapshots with the rust-analyzer libraries in
+`ardent-rust-move`. Keep the stock language server for workspace references and the guest for repair proposals. Use
+compiler fixtures in tests to check the engine’s conclusions without compiling projects during interaction.
+
+The host starts its own executable in worker mode on the first Rust verification. Only the Rust Move command uses this
+worker. Neither a project nor a guest can select worker code or arguments. Pass the reviewed files and the selected name
+range over bounded private pipes. Include the name range of each declaration whose visibility the host has approved for
+repair. Build the crate graph from those files in memory. Do not execute Cargo, build scripts or procedural macros.
+Reuse the database across requests, replacing changed source text and rebuilding the graph when manifests or file
+membership change. Stop the worker on cancellation, communication failure, timeout or session retirement. A failed
+request blocks the move. A later request can start a fresh worker.
+
+The Rust guest and worker share Cargo target discovery in `ardent-rust-project`. Resolve relative paths inside the
+reviewed project before checking target ownership. Use each target’s edition override or the package edition, including
+editions inherited from a workspace. Apply the package edition’s discovery rules. Track examples, integration tests,
+benchmarks and build scripts as additional owners. A file that serves as both a library module and a build script could
+lose its entry point if the guest treated it as an ordinary module. The host chooses the Rust sources and Cargo
+manifests independently of the package’s file patterns.
+
+Read both array forms for Cargo targets, including `[[bin]]` and `bin = [{...}]`. Treat manifests as read-only inputs.
+Connect each package’s binaries, examples, integration tests and benchmarks to its library. Resolve reviewed path
+dependencies by their crate names, including renamed dependencies and paths inherited from the workspace. Resolve a
+workspace path from the workspace root. Link build scripts through their build dependencies.
+
+Give each ordinary build and test build its own source root in the worker’s database. Enable `cfg(test)` and add
+development dependencies for unit tests. Both builds link to ordinary libraries. This lets a test helper depend on the
+library it tests. Keep evidence for the two builds separate through comparison and approval. A test-only use cannot keep
+an import alive in an ordinary build.
+
+Include a local Cargo patch that could satisfy a version dependency. Resolve the patch from the workspace root and honor
+package aliases. The worker cannot determine which version Cargo would choose from manifests alone. It can therefore
+check an extra consumer or reject an ambiguous patch. It never writes a manifest.
+
+Check the declaring target and its affected local consumers before comparing bindings. The worker does not enumerate
+feature or platform combinations. Check the reviewed sources of inactive branches for possible references and glob
+imports. Keep stricter checks where a field or inferred type can lose access without any explicit reference. Report
+incomplete evidence when the worker cannot rule out an effect. Limit the guest’s refusal of path overrides to the crates
+it needs for the move. Check the ownership of edited files across targets in the worker.
+
+The Rust guest proposes path, import and visibility edits. The worker uses rust-analyzer to resolve declarations, field
+identities, expression types and signatures. A function value can expose a private parameter or result type before
+anyone calls it. Inspect the signature as well as the inferred type, including the trait behind a trait object. Check
+expressions inside the moved declaration and uses of the moved type elsewhere in the crate.
+
+Resolve a dependency’s type in the worker. The guest cannot tell from the spelling of an alias whether a caller can use
+the underlying type. Check the resolved signature of a function or method and the types of aliases, constants, statics
+and fields. For an argument such as `&[]`, rust-analyzer may know the parameter type even when it cannot infer the
+element type from the literal alone. Use the resolved parameter in that case. Stop if the type remains unknown.
+
+For each type and field, record the outermost module that has access in the original snapshot. Pass those module paths
+to the projected check. Compare paths across snapshots because the analysis database can assign different identifiers
+after a move. Check implicit uses in modules that lose access. Skip that check in siblings that never had access. In an
+affected module, stop if a macro, conditional compilation, missing source or unresolved use prevents verification. The
+worker cannot establish what an inactive branch would do in another build configuration.
+
+Compare the owning crate, caller sites and dependency uses with their definitions through the host’s reviewed byte
+mapping. Keep the comparison in the Rust engine. The host supplies the mapping and transports the evidence. Reject
+missing or additional sites, changed targets and inaccessible uses.
+
+Compare the references to each declaration whose visibility changes. Exclude only the exact import names that the host
+approved for removal. For example, a newly visible inherent method can take precedence over a trait method at an
+untouched call site. For each glob import, compare which of the moved or widened declarations the importing module can
+see through the glob. Reject gains and losses because a gain can make another call ambiguous and a loss can leave an
+unused import. Check public declarations in dependent targets as well. Locate candidate stars in the source, then verify
+the import syntax and resolve the imported module in each snapshot.
+
+Use the changed file revisions to limit the cost of checking local bindings and imports. Compare static names visible to
+pattern bindings in both snapshots. The reference index can treat a parameter as a local even when Rust forbids it from
+shadowing a static. Compare the uses of module and trait imports by scope and resolved declaration. A trait method can
+use a trait imported as `_`. Reject a newly unused import unless the host approved its removal. An existing unused
+import alone does not block the move.
+
+Resolve struct constructions through aliases and `Self` to check implicit field access. The worker supplies evidence
+only. Keep the existing checks on grants, projected server replies and interrupted writes.
+
 ### Authorize one relocation and its necessary repairs
 
 Reuse the workspace resolver and provider in `ardent-cli`. Resolve permitted ranges independently of the proposed
@@ -96,9 +174,10 @@ returned revision from the destination and its saved identity. A workspace resou
 cannot represent a subtree transfer.
 
 Bind approval to the original and projected selections, providers, grants, relevant source and view revisions, resolver
-inputs, warnings and exact replacements. Under the project lock, verify the whole request again before the first write.
-A changed caller set, permission or destination requires fresh review. Keep existing conflict checks at each publication
-boundary.
+inputs, warnings, semantic evidence and exact replacements. Keep a digest of the server answers and worker evidence in
+the private approval. Order reference locations by file and range so a reordered reply preserves approval. Under the
+project lock, verify the whole request again before the first write. A changed caller set, permission or destination
+requires fresh review. Keep existing conflict checks at each publication boundary.
 
 ### Recover source and authored data in order
 
@@ -123,6 +202,8 @@ approvals.
 
 ## Risks / Trade-offs
 
+- The worker adds a second index and increases the binary size. Its source-only graph cannot establish every binding
+  involving external crates, generated code or the standard library. Reject moves that require unresolved evidence.
 - Partial LSP coverage → reject unresolved moves and explain the missing evidence. Sibling placement remains available.
 - Large projects → filter candidate parents before requesting semantic checks. Cancel stale work on selection changes.
 - External consumers → warn about changed public paths. Ardent can verify only the project it can resolve.

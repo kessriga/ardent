@@ -25,3 +25,9 @@ direct write access.
   parent
 - **THEN** Ardent identifies the invalid candidate and offers no approval
 - **AND** an edit that omits a required repair fails even when the remaining replacements are permitted
+
+#### Scenario: Select a bundled verifier
+
+- **WHEN** a Rust package declares `move-engine: rust` on its semantic Move command or omits that key
+- **THEN** the host requires the bundled Rust verifier in either case
+- **AND** it rejects that verifier on another package or command and accepts no worker path or arguments

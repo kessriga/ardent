@@ -66,14 +66,35 @@ Run `just check-fast` after code or input changes, including review fixes. Keep 
 - [x] 6.3 Add README examples for both interfaces. Compare the preview, approved replacements and resulting node path
       for the same Rust move in browser and agent tests.
 
+## Rust semantic engine
+
+- [x] 6.4 Bundle a worker with Ardent. Start it on demand, reuse it across Rust moves and stop it on cancellation or
+      retirement. Keep the executable choice outside project and plugin control.
+- [x] 6.5 Check both snapshots with rust-analyzer libraries. Verify caller identity, dependencies and access, including
+      implicit fields. Block incomplete checks and retain independent LSP, grant and recovery checks.
+- [x] 6.6 Test the worker against compiler fixtures and live moves. Document its trust boundary, availability and
+      limits.
+
+- [x] 6.7 Check consumer coverage before comparing bindings. Test conditional modules, missing files and local
+      development dependencies.
+- [x] 6.8 Bind approval and recovery to the reviewed semantic evidence. Test changes that leave the edits unchanged.
+- [x] 6.9 Group reference processing by file, compare sets and honor cancellation during repairs and projection.
+
+- [x] 6.10 Separate ordinary and test targets and their evidence. Cover development cycles and local Cargo patches.
+- [x] 6.11 Scope coverage checks to affected sources and keep unrelated module overrides out of move eligibility.
+- [x] 6.12 Check the reported failures and controls in the browser, measure workspace coverage and update the contract.
+
 ## 7. Integration and final verification
 
 - [x] 7.1 Run the native guest and packaging tests from `guests/README.md` at finalization. Verify the real-server move
       test ran and record any skipped checks.
 - [x] 7.2 Format changed Markdown with `just fmt-md` excluding snapshot inputs, read TASK-38 through Backlog and run
       `openspec validate --all --strict`. Review the final diff against the task.
-- [ ] 7.3 Record the maintainer’s passing `just check` after the last fix, or the delegated result. Leave verification
+- [x] 7.3 Record the maintainer’s passing `just check` after the last fix, or the delegated result. Leave verification
       unchecked until that run passes.
+
+The delegated `RUST_TEST_THREADS=2 just check` passed on 2026-12-16 after the final test assertion fix. Formatting,
+Clippy, 1,429 Rust tests, the workspace build and 11 recipe tests passed.
 
 ## Workflow follow-up
 
