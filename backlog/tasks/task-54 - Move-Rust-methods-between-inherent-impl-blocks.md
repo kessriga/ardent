@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-15 09:33'
-updated_date: '2026-12-16 09:05'
+updated_date: '2026-12-16 09:34'
 labels: []
 dependencies:
   - TASK-38
@@ -70,4 +70,9 @@ without writing.
 After the second review fixes, `just check-fast`, 215 guest tests, three packaging tests and strict OpenSpec validation
 passed. The maintainer will run `just check` before finalization. Record that result and archive the OpenSpec change in
 this PR.
+
+The third review fixes reject conflicts across raw lifetimes and equivalent Unicode spellings, accept trailing commas in
+generic arguments and verify parameter and trait path changes in the same predicate. The worker and Rust plugin share
+`unicode-normalization` so they compare names consistently. After the fixes, `just check-fast`, 215 guest tests, three
+packaging tests and all 20 strict OpenSpec checks passed. The full maintainer run is still pending.
 <!-- SECTION:NOTES:END -->

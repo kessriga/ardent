@@ -42,10 +42,12 @@ destination. Rebuilding the project for every candidate would make discovery nee
 
 In the worker’s analysis, resolve both inherent implementations in ordinary and test builds. Match the defining type,
 then match the applied type arguments structurally to establish a unique one-to-one mapping of enclosing type, lifetime
-and const parameters. Respect parameter kinds and repeated occurrences. Compare resolved bounds and `where` predicates
-under that mapping, including implicit constraints. Equivalent inline and `where` bounds must match. Reject
-specialization, changes in either direction, capture by a function parameter, incomplete evidence or disagreement
-between builds. Equal labels cannot establish identity. Comparing caller sets alone misses changes to unused functions.
+and const parameters. Respect parameter kinds and repeated occurrences. Ignore optional trailing commas in generic
+argument lists. For name conflicts, strip raw prefixes and compare identifiers in Unicode normalization form C (NFC).
+Keep the apostrophe that distinguishes lifetimes from type names. Compare resolved bounds and `where` predicates under
+that mapping, including implicit constraints. Equivalent inline and `where` bounds must match. Reject specialization,
+changes in either direction, capture by a function parameter, incomplete evidence or disagreement between builds. Equal
+labels cannot establish identity. Comparing caller sets alone misses changes to unused functions.
 
 When a function repeats a bare prelude trait bound from its implementation, compare the predicate with the enclosing
 contract. The worker can verify `where T: Clone` this way only if both blocks share the same module and the bound
@@ -69,8 +71,8 @@ Keep language server queries inside the selected subtree. When checking projecte
 definition to its counterpart only for a proven use inside the moved function. The original declaration still exists for
 other functions. Apply the same rule to references to the enclosing `Self` when the server identifies the block. Track
 both ends of a replaced token so a longer name such as `Item` resolves at its full projected range. Check changed
-descendant labels by applying the verified substitutions to the original node bytes. Recovery recomputes these
-substitutions from the reviewed inputs.
+descendant labels by replaying every authorized edit within the original node’s byte range. One predicate can contain
+both a parameter substitution and a qualified trait path. Recovery recomputes these edits from the reviewed inputs.
 
 ### Verify calls through the type
 

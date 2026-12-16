@@ -40,6 +40,12 @@ cannot establish compatibility, it SHALL exclude the destination and reject the 
 - **THEN** both offer the second block by its distinct node path and omit the original block and the trait block
 - **AND** neither a module nor a file root can receive the method, and a free function cannot move into either block
 
+#### Scenario: Ignore a trailing comma in generic arguments
+
+- **WHEN** a reader moves a method from `impl<T> E<T>` to `impl<U> E<U,>`
+- **THEN** the trailing comma leaves the destination eligible
+- **AND** `impl<U> E<(U,)>` remains ineligible because its argument is a tuple
+
 #### Scenario: Reject lookalikes even without callers
 
 - **WHEN** a destination names a different module’s `Engine`, specializes `Engine<T>` to `Engine<u8>`, or adds or
@@ -69,6 +75,13 @@ with ambiguous correspondence, name capture or a change to the meaning of `Self`
 - **THEN** the preview shows `where Item: Clone` and the corresponding outline label
 - **AND** a change to that label without the verified substitution prevents publication
 
+#### Scenario: Verify two changes in one predicate
+
+- **GIVEN** a method at the crate root uses `where T: Bound` and the root defines the public trait `Bound`
+- **WHEN** the method moves into a child module whose implementation names the parameter `Item`
+- **THEN** Ardent accepts the outline label `Item: crate::Bound` only when both the parameter and path changes match the
+  verified edits
+
 #### Scenario: Move a generic function out of a private module
 
 - **GIVEN** a private nested module contains `impl<T> crate::E<T>` and the crate root contains `impl<Item> E<Item>`
@@ -80,6 +93,12 @@ with ambiguous correspondence, name capture or a change to the meaning of `Self`
 - **WHEN** moving `fn pair<U>(value: T, other: U)` from `impl<T> Engine<T>` to `impl<U> Engine<U>` would give two
   parameters the same name
 - **THEN** Ardent rejects the move without renaming the function’s own parameter or writing either block
+
+#### Scenario: Detect conflicts across equivalent spellings
+
+- **WHEN** a function declares `'r#b` and the destination declares `'b`, or their type parameters differ only in Unicode
+  normalization
+- **THEN** Ardent rejects the move even if the function never uses the conflicting parameter
 
 #### Scenario: A const parameter would capture a pattern
 

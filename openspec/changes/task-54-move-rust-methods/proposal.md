@@ -35,5 +35,5 @@ None.
 
 The Rust format plugin and release package, the component interface and `ardent-format` host, the `ardent-cli` Move
 workflow and the `ardent-rust-move` worker change together. The command still takes one destination node path. The
-existing grants, review, publication, recovery and sync rules apply. This requires no new dependency or change to the
-`.ardent/` format.
+existing grants, review, publication, recovery and sync rules apply. The worker shares the Rust plugin’s
+`unicode-normalization` dependency to compare identifiers consistently. The `.ardent/` format stays the same.
