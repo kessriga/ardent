@@ -77,7 +77,7 @@ pub(super) fn signature(
     report.tag_definitions.hash(&mut tag_hash);
     hash.update(&tag_hash.finish().to_le_bytes());
     // A format can change the functions available to required formulas without changing a source.
-    hash.update(b"required-formulas-v3");
+    hash.update(b"required-formulas-v4");
     hash.update(&[u8::from(validate_values)]);
     for format in &report.browse_formats {
         hash_part(&mut hash, format.name.as_bytes());

@@ -1036,6 +1036,23 @@ tag-definitions:
     let valid = project.sync()?;
     valid.assert_success();
     assert!(!valid.stderr().contains("@self.due"), "{}", valid.stderr());
+    for (tags, input) in [
+        ("", r#"node.properties["@self.start"]"#),
+        ("tags: [task], task.start: 12, ", "node.properties.start"),
+    ] {
+        let local = format!(
+            r#"{anchor}  properties:
+    due: {{type: integer, formula: '{input} == 8 ? 9 : null'}}
+    start: {{type: integer, formula: 'this.value * 2'}}
+  requires: ['@self.due', '@self.start']
+  fields: {{{tags}'@self.start': 4}}
+"#
+        );
+        project.write(path, &local)?;
+        let valid = project.sync()?;
+        valid.assert_success();
+        assert!(!valid.stderr().contains("@self."), "{}", valid.stderr());
+    }
     let inherited = local
         .replace("start: integer, ", "")
         .replace("'@self.start': 4", "tags: [scheduled], task.start: 4");

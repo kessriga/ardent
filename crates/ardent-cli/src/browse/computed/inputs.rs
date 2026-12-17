@@ -367,14 +367,25 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
             .is_none_or(|names| names.binary_search_by(|n| n.as_str().cmp(key)).is_ok())
     }
 
-    fn requested_keys(&self, display: &'a str, id: &'a str) -> [Option<&'a str>; 2] {
+    fn requested_keys(&self, display: &'a str, id: &'a str) -> [Option<&'a str>; 3] {
         let local = id.rsplit('.').next().unwrap_or(id);
         let short = match self.scope.and_then(|scope| scope.get(local)) {
             Some(bound) if bound == id => Some(local),
             Some(_) if display == local => None,
             _ => Some(display),
         };
-        [short, self.scope.map(|_| id)].map(|key| key.filter(|name| self.requested(name)))
+        let alias = self
+            .scope
+            .filter(|_| id.starts_with("@self:"))
+            .and_then(|scope| scope.get_key_value(&format!("@self.{local}")))
+            .filter(|(_, key)| *key == id)
+            .map(|(name, _)| name.as_str());
+        [
+            short,
+            self.scope.map(|_| id).filter(|key| Some(*key) != short),
+            alias,
+        ]
+        .map(|key| key.filter(|name| self.requested(name)))
     }
 
     fn emit<'v>(
@@ -383,19 +394,16 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
         id: &'a str,
         value: impl FnOnce() -> Option<&'v str>,
     ) -> Result<(), M::Error> {
-        let mut names = self
-            .requested_keys(display, id)
-            .into_iter()
-            .flatten()
-            .filter(|key| {
+        let names = self.requested_keys(display, id).map(|name| {
+            name.filter(|key| {
                 self.written
                     .as_ref()
                     .is_none_or(|written| !written.contains(*key))
-            });
-        let Some(first) = names.next() else {
+            })
+        });
+        if names.iter().all(Option::is_none) {
             return Ok(());
-        };
-        let second = names.next().filter(|key| *key != first);
+        }
         if let Some(value) = value() {
             let range = if id == SOURCE_RANGE
                 || self
@@ -409,7 +417,7 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
             } else {
                 None
             };
-            for name in Some(first).into_iter().chain(second) {
+            for name in names.into_iter().flatten() {
                 if let Some(ValueType::Plugin(kind)) = self
                     .definitions
                     .and_then(|defs| defs.get(id))

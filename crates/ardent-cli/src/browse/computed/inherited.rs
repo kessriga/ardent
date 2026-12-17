@@ -7,7 +7,7 @@ use ardent_core::outline;
 use ardent_core::project_tags::TagResults;
 use ardent_core::properties::Property;
 use ardent_core::tags::{
-    AssignmentError, PropertyDefinition, PropertyExpression, ROOT, RequiredValueError,
+    AssignmentError, Members, PropertyDefinition, PropertyExpression, ROOT, RequiredValueError,
     RequirementError, SOURCE_RANGE, TagDefinitions, ValueType,
 };
 use ardent_core::view::ViewEntry;
@@ -268,9 +268,18 @@ impl Plan {
                     PropertyExpression::Template(_) => {}
                 }
                 let owner = author.unwrap_or(&node.type_tag);
-                let scope = scopes
-                    .entry(owner.to_owned())
-                    .or_insert_with(|| Arc::new(scope_keys(&document.tag_definitions, owner, &[])));
+                let scope = scopes.entry(owner.to_owned()).or_insert_with(|| {
+                    let defs = &document.tag_definitions;
+                    let local = owner
+                        .strip_prefix("@self:")
+                        .and_then(|id| document.local_members.get(id));
+                    Arc::new(match local {
+                        Some((_, members)) => {
+                            local_scope(defs, &node.type_tag, tags, owner, members)
+                        }
+                        None => scope_keys(defs, owner, &[]),
+                    })
+                });
                 plan.fields.entry(index).or_default().push(Field {
                     scope: Arc::clone(scope),
                     legacy_computed: sources.contains(key),
@@ -385,12 +394,7 @@ pub(crate) fn validate_receivers<'a>(
             let scope = if owner == "@self"
                 && let Some(entry) = entry
             {
-                let owner = if defs.contains_tag(base) { base } else { ROOT };
-                let mut scope = scope_keys(defs, owner, tags);
-                for name in entry.properties.keys() {
-                    scope.insert(name.clone(), format!("@self.{name}"));
-                }
-                scope
+                local_scope(defs, base, tags, owner, &entry.properties)
             } else {
                 scope_keys(defs, owner, &[])
             };
@@ -416,6 +420,23 @@ pub(crate) fn validate_receivers<'a>(
         }
     }
     Ok(depths)
+}
+
+fn local_scope(
+    defs: &TagDefinitions,
+    base: &str,
+    tags: &[String],
+    owner: &str,
+    members: &Members,
+) -> BTreeMap<String, String> {
+    let base = if defs.contains_tag(base) { base } else { ROOT };
+    let mut scope = scope_keys(defs, base, tags);
+    for name in members.keys() {
+        let key = format!("{owner}.{name}");
+        scope.insert(name.clone(), key.clone());
+        scope.insert(format!("@self.{name}"), key);
+    }
+    scope
 }
 
 fn scope_keys(
@@ -582,7 +603,9 @@ impl Rules {
                     match &scope.properties {
                         Some(names) => {
                             if let Some(properties) = &mut fuel.properties {
-                                properties.extend(names.iter().cloned());
+                                properties.extend(names.iter().map(|name| {
+                                    name.strip_prefix("@self.").unwrap_or(name).to_owned()
+                                }));
                             }
                         }
                         None => fuel.properties = None,
