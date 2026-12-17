@@ -1072,6 +1072,10 @@ fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
     use super::{Run, common};
 
     let first = project.sync()?;
+    first.assert_success();
+    let index = project.path(".ardent/cache/backlinks.yaml");
+    let original = std::fs::read(&index)?;
+    std::fs::remove_file(&index)?;
     let empty_cache = common::temp_dir()?;
     let repeated = Run(common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
         .env("XDG_CACHE_HOME", empty_cache.path())
@@ -1080,6 +1084,7 @@ fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
         .output()?);
     let files = snapshot(empty_cache.path())?;
     assert!(files.values().all(Option::is_none), "{files:?}");
+    assert_eq!(std::fs::read(index)?, original);
     for missing in [first, repeated] {
         missing.assert_success();
         assert!(
