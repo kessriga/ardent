@@ -123,6 +123,9 @@ pub(in crate::sync::views) fn candidate(
     }
     tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
         .map_err(io::Error::other)?;
+    if matches!(target.kind.writer(), EditKind::UnsetTag { .. }) {
+        super::check_formula_input(root, report, target, &view, Some(&item.type_tag))?;
+    }
     Ok(view)
 }
 
@@ -199,6 +202,7 @@ fn apply_to_entry(
                 entry.owned_empty.insert(key.into());
                 return Ok(());
             }
+            definition.required &= definitions.custom_formula(&definition).is_none();
             let value = definition.parse(draft).ok_or_else(|| {
                 io::Error::other(format!(
                     "{}: expected a permitted {} value",

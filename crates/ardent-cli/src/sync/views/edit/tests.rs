@@ -2641,3 +2641,64 @@ tag-extensions:
     save_edit(&session, &target, "", &|| true)?;
     Ok(())
 }
+
+#[test]
+fn editing_rechecks_the_selected_row_validates_the_result_of_empty_string_input()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  issue:
+    properties:
+      note: {type: string, formula: "this.value == '' ? 'default' : this.value"}
+    requires: [issue.note]
+"#;
+    let path = dir.join("config.yaml");
+    fs::write(&path, config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["issue".into()]));
+    entry
+        .fields
+        .insert("issue.note".into(), FieldValue::Text("old".into()));
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::String,
+            original: FieldValue::Text("old".into()),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing id")?,
+        field: "issue.note".into(),
+        row_name: "issue.note".into(),
+        original: "old".into(),
+    };
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    let session = Project::new(temp.path());
+    fs::write(&path, config.replace("'default'", "''"))?;
+    let error = save_edit(&session, &target, "", &|| true).expect_err("empty result");
+    assert!(error.to_string().contains("issue.note"), "{error}");
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+    fs::write(&path, config)?;
+    save_edit(&session, &target, "", &|| true)?;
+    let report = sync::run_at(&session, Run::Once).map_err(|e| io::Error::other(e.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        !report.warnings.iter().any(|e| e.contains("issue.note")),
+        "{:?}",
+        report.warnings
+    );
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        saved.entries[0].fields["issue.note"],
+        FieldValue::Text(String::new())
+    );
+    Ok(())
+}

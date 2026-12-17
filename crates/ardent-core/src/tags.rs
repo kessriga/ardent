@@ -1502,6 +1502,11 @@ impl TagDefinitions {
             if let Some(value) = entry.fields.get(key)
                 && let Some(mut definition) = self.entry_property_definition(entry, key)
             {
+                // The raw contribution is type checked below. A custom formula can turn an
+                // empty contribution into a valid required result.
+                if self.custom_formula(&definition).is_some() {
+                    continue;
+                }
                 definition.required = true;
                 let union = if self.formula(&definition) == Some(formula::UNION) {
                     definition.kind().and_then(|kind| {

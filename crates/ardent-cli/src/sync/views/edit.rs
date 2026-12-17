@@ -344,6 +344,7 @@ pub(in crate::sync) fn commit(
         local_declaration::replace(root, report, entry, target, draft, &index)?;
     } else if target.plugin == TAG_VIEW {
         replace_tag_field(root, report, entry, target, draft, &index)?;
+        check_formula_input(root, report, target, &view, index.node_type(&target.node))?;
     } else {
         let plugin = plugin.take().ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
@@ -491,6 +492,39 @@ pub(super) fn snapshot(
     Ok((context, files))
 }
 
+fn check_formula_input(
+    root: &Path,
+    report: &Report,
+    target: &EditTarget,
+    view: &ardent_core::view::ViewFile,
+    base: Option<&str>,
+) -> io::Result<()> {
+    if target.kind.restoring() || target.kind.unset_declaration().is_some() {
+        return Ok(());
+    }
+    let definitions = &report.tag_definitions;
+    let entry = view
+        .entries
+        .iter()
+        .find(|entry| entry.anchor.link.path == target.node)
+        .ok_or_else(stale)?;
+    if definitions.required_on_entry(base, entry, &target.field)
+        && definitions
+            .entry_property_definition(entry, &target.field)
+            .is_some_and(|def| definitions.custom_formula(&def).is_some())
+    {
+        let doc = crate::browse::requirement_candidate(
+            root,
+            report,
+            definitions,
+            &target.file,
+            view.clone(),
+        )?;
+        crate::browse::check_calculation(&doc, &target.node, &target.field)?;
+    }
+    Ok(())
+}
+
 fn replace_tag_field(
     root: &Path,
     report: &Report,
@@ -540,6 +574,7 @@ fn replace_tag_field(
         index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
         return Ok(());
     }
+    definition.required &= definitions.custom_formula(&definition).is_none();
     super::reference_choices::validate(root, report, &definition, draft)?;
     if draft == target.original {
         return Ok(());
