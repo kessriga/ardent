@@ -31,6 +31,7 @@ pub(super) use action_overrides::save_action_enabled;
 mod action_tags;
 pub(crate) mod children;
 pub(super) use action_tags::ActionTags;
+mod backlinks;
 mod context;
 mod defaults;
 pub(crate) use defaults::Defaults;
@@ -206,12 +207,16 @@ pub(super) fn sync(
             .map_err(io::Error::other)?;
     }
     if files.is_empty() && report.config_reference_source.is_none() && !validate_values {
-        if !verified && report.errors.is_empty() {
-            context::save(root, &signature, &[])?;
+        if report.errors.is_empty() {
+            backlinks::save(root, &files)?;
+            if !verified {
+                context::save(root, &signature, &[])?;
+            }
         }
         return Ok(());
     }
     if verified {
+        backlinks::save(root, &files)?;
         identity::remember(root, &files);
     }
     if verified && matches!(mode, super::Run::Once) {
@@ -355,6 +360,7 @@ pub(super) fn sync(
                 report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             if report.errors.is_empty() {
+                backlinks::save(root, &files)?;
                 context::save(root, &next, &report.warnings[prior_warnings..])?;
                 for (path, after) in &mut report.reviewed_tags {
                     *after = files.get(path).and_then(|f| f.digest.clone());

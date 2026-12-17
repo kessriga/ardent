@@ -2193,3 +2193,33 @@ fn sync_reports_full_chains_for_broken_components() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn sync_rebuilds_the_stored_backlink_index_on_a_verified_cache_hit() -> TestResult {
+    use ardent_core::{structure, yaml};
+    use std::fs;
+    let project = Project::new()?;
+    let name = "views/docs/spec.md/comments.yaml";
+    let view = format!(".ardent/{name}");
+    project.write(&view, "schema: 1\nentries:\n  - anchor: {path: 'docs/spec.md#Example', fingerprint: '0000000000000000', status: confirmed}\n    fields: {text: 'See @[docs/spec.md#Example]'}\n")?;
+    project.sync()?.assert_success();
+    let path = project.path(".ardent/cache/backlinks.yaml");
+    let original = fs::read_to_string(&path)?;
+    let index: serde_json::Value = yaml::read(&original, 1)?;
+    let bytes = fs::read(project.path(&view))?;
+    assert_eq!(index["view_files"][name]["size"], bytes.len());
+    assert_eq!(
+        index["view_files"][name]["hash"],
+        structure::content_hash(&bytes)
+    );
+    let links = &index["targets"]["docs/spec.md#Example"];
+    assert_eq!(links[0]["file"], "docs/spec.md");
+    assert_eq!(links[0]["view"], "comments");
+    assert_eq!(links[0]["link"], "anchor");
+    assert_eq!(links[1]["link"], "ref");
+    assert_eq!(links[1]["entry"], links[0]["entry"]);
+    fs::remove_file(&path)?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(&path)?, original);
+    Ok(())
+}
