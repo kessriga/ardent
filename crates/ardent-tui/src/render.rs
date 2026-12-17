@@ -322,7 +322,6 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
             frame.render_widget("No tracked source files", files);
         }
     } else {
-        let branches = Branches::new(entries.iter().map(|entry| entry.depth));
         let items = entries
             .iter()
             .enumerate()
@@ -355,9 +354,11 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
                 } else {
                     Line::from(label)
                 };
-                branches
-                    .guides(index, usize::from(files.width) / 2)
-                    .line(line, 0)
+                Guides::new(
+                    browser.explorer.siblings(&entry.path),
+                    usize::from(files.width) / 2,
+                )
+                .line(line, 0)
             });
         selected_list(frame, files, items, selected.saturating_sub(start));
     }
