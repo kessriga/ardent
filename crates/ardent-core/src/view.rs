@@ -140,6 +140,14 @@ impl PartialEq for ViewEntry {
 }
 
 impl ViewEntry {
+    /// Read the stored tag names. Use assignment_for_entry to validate the fields.
+    pub fn assigned_tags(&self) -> &[String] {
+        match self.fields.get("tags") {
+            Some(FieldValue::Texts(tags)) => tags,
+            _ => &[],
+        }
+    }
+
     fn validate(&self) -> Result<(), &'static str> {
         if self
             .id

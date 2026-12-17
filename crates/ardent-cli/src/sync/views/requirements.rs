@@ -23,13 +23,6 @@ fn stale() -> io::Error {
     io::Error::other("The affected nodes changed. Review the requirement again.")
 }
 
-fn assigned(entry: &ViewEntry) -> &[String] {
-    match entry.fields.get("tags") {
-        Some(FieldValue::Texts(tags)) => tags,
-        _ => &[],
-    }
-}
-
 #[derive(Default)]
 struct Plan {
     inputs: BTreeMap<String, Vec<(String, usize)>>,
@@ -74,7 +67,7 @@ pub(super) fn check_entries<'a>(
     let mut shared = BTreeSet::new();
     let mut local = Vec::new();
     for (base, entry) in entries {
-        let tags = entry.map_or(&[][..], assigned);
+        let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
         if entry.is_some_and(|e| !e.requires.is_empty()) {
             local.push((base, tags, entry));
         } else {
@@ -116,7 +109,9 @@ fn labels(outline: &Outline, entries: &BTreeMap<&str, &ViewEntry>) -> BTreeMap<u
         .nodes
         .iter()
         .enumerate()
-        .filter_map(|(i, node)| Some((i, assigned(entries.get(node.path.as_str())?).to_vec())))
+        .filter_map(|(i, node)| {
+            Some((i, entries.get(node.path.as_str())?.assigned_tags().to_vec()))
+        })
         .collect()
 }
 
@@ -129,7 +124,7 @@ fn scalar_present(
     key: &str,
 ) -> Option<bool> {
     let defs = defaults.schema;
-    let tags = entry.map_or(&[][..], assigned);
+    let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
     let mut def = defs.property_definition(key)?;
     let kind = def.kind()?;
     if !matches!(
@@ -194,7 +189,7 @@ pub(super) fn missing_values(
         let defaults = Defaults::resolve(defs, outline, &labels(outline, &entries));
         for (index, node) in outline.nodes.iter().enumerate() {
             let entry = entries.get(node.path.as_str()).copied();
-            let tags = entry.map_or(&[][..], assigned);
+            let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
             let required = defs
                 .requirements(&node.type_tag, tags)
                 .map_err(io::Error::other)?;
@@ -296,7 +291,7 @@ impl Change<'_> {
                 _ => None,
             };
             let entry = entries.get(node.path.as_str()).copied();
-            let tags = entry.map_or(&[][..], assigned);
+            let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
             let base = &node.type_tag;
             let before = self
                 .report

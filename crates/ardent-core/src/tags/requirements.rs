@@ -236,10 +236,7 @@ impl TagDefinitions {
     }
 
     pub fn required_on_entry(&self, base: Option<&str>, entry: &ViewEntry, key: &str) -> bool {
-        let tags = match entry.fields.get("tags") {
-            Some(crate::view::FieldValue::Texts(tags)) => tags.as_slice(),
-            _ => &[],
-        };
+        let tags = entry.assigned_tags();
         entry.requires.iter().any(|k| k == key)
             || self
                 .requirements(base.unwrap_or_default(), tags)

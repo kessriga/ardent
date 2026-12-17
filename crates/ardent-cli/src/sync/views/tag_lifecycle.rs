@@ -9,7 +9,7 @@ use ardent_core::layout;
 use ardent_core::outline::Outline;
 use ardent_core::structure::{self, Structure};
 use ardent_core::tags::{DISABLED_ACTIONS, NODE, TagDefinitions, TagSource};
-use ardent_core::view::{FieldValue, Status, ViewEntry};
+use ardent_core::view::{Status, ViewEntry};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 
 use super::{Context, children, files, read_regular, rename, reorder, requirements, resolve};
@@ -227,13 +227,6 @@ fn source_outline(
     }
 }
 
-fn assignments(entry: &ViewEntry) -> &[String] {
-    match entry.fields.get("tags") {
-        Some(FieldValue::Texts(tags)) => tags,
-        _ => &[],
-    }
-}
-
 fn change_entry(
     entry: &mut ViewEntry,
     defs: &TagDefinitions,
@@ -241,7 +234,7 @@ fn change_entry(
     ty: Option<&str>,
     edit: &Edit<'_>,
 ) -> io::Result<()> {
-    let before = assignments(entry).to_vec();
+    let before = entry.assigned_tags().to_vec();
     let after: Vec<_> = before
         .iter()
         .filter(|id| id.as_str() != edit.old)
