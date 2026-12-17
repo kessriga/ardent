@@ -286,25 +286,30 @@ impl Draft {
 
     pub(super) fn lines(
         &self,
-        indent: usize,
+        guides: &render::Guides,
         width: usize,
         orphans: &BTreeSet<String>,
     ) -> Vec<Line<'static>> {
-        let lead = " ".repeat(indent);
-        let property_lead = format!("{lead}  {} ", render::PROPERTY_MARKER);
         match &self.step {
-            Step::Type(choices) => vec![Line::from(vec![
-                Span::raw(format!("{lead}child-type: ")),
-                Span::raw(choices.field_label()),
-            ])],
+            Step::Type(choices) => vec![guides.line(
+                Line::from(vec![
+                    Span::raw("child-type: "),
+                    Span::raw(choices.field_label()),
+                ]),
+                0,
+            )],
             Step::Ready { .. } => Vec::new(),
             Step::Fields(properties, fields) => {
                 let kind = render::printable(&self.types[self.chosen].child_type);
-                let mut rows = vec![Line::from(format!("{lead}{kind}"))];
+                let mut rows = vec![guides.line(Line::from(kind), 0)];
                 rows.extend(properties.iter().zip(&fields.values).enumerate().flat_map(
                     |(i, (property, value))| {
-                        let label =
-                            format!("{property_lead}{}: ", render::printable(&property.label()));
+                        let field = guides.child(i + 1 < properties.len(), width.saturating_sub(2));
+                        let label = format!(
+                            "{} {}: ",
+                            render::PROPERTY_MARKER,
+                            render::printable(&property.label())
+                        );
                         let focused = i == fields.focus;
                         if let Some(Some(choices)) = fields.choices.get(i) {
                             let mut line = if focused {
@@ -320,16 +325,20 @@ impl Draft {
                                     .unwrap_or_default()
                             };
                             line.spans.insert(0, Span::raw(label));
-                            return vec![line];
+                            return vec![field.line(line, 0)];
                         }
                         arguments::value_lines(
                             label,
                             value,
                             focused.then_some(fields.caret),
                             focused && fields.selected,
-                            width,
+                            width - field.width,
                             orphans,
                         )
+                        .into_iter()
+                        .enumerate()
+                        .map(|(offset, line)| field.line(line, offset))
+                        .collect()
                     },
                 ));
                 rows

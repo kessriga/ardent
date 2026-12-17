@@ -196,6 +196,30 @@ impl Tree {
         self.shown_from(index + 1, self.rows[index].end)
     }
 
+    fn next_sibling(&self, index: usize) -> Option<usize> {
+        let row = &self.rows[index];
+        self.shown_from(row.end, self.rows[row.parent?].end)
+    }
+
+    /// Walk from the row to its displayed root, including a draft appended to a tag group.
+    pub(crate) fn siblings(
+        &self,
+        index: usize,
+        draft_parent: Option<usize>,
+    ) -> impl Iterator<Item = bool> + '_ {
+        let mut current = self.row_for(index);
+        std::iter::from_fn(move || {
+            let i = current?;
+            let row = &self.rows[i];
+            if row.depth <= self.first_row {
+                return None;
+            }
+            let parent = row.parent?;
+            current = Some(parent);
+            Some(self.next_sibling(i).is_some() || Some(self.rows[parent].node) == draft_parent)
+        })
+    }
+
     pub(crate) fn visible(&self) -> impl Iterator<Item = usize> + '_ {
         self.visible_rows().map(|index| self.rows[index].node)
     }
@@ -285,9 +309,7 @@ impl Tree {
             }
             Action::Next => self.visible_rows().find(|&j| j > i),
             Action::Previous => self.visible_rows().take_while(|&j| j < i).last(),
-            Action::NextSibling => row
-                .parent
-                .and_then(|parent| self.shown_from(row.end, self.rows[parent].end)),
+            Action::NextSibling => self.next_sibling(i),
             Action::PreviousSibling => (0..i)
                 .rev()
                 .find(|&j| self.shown(j) && self.rows[j].parent == row.parent),
@@ -480,11 +502,16 @@ mod tests {
             assert_eq!(tree.selected, selected, "{action:?}");
         }
         assert_eq!(tree.visible().collect::<Vec<_>>(), [0, 1, 4, 6, 7, 8]);
+        assert_eq!(tree.siblings(4, None).collect::<Vec<_>>(), [true, true]);
         hidden.insert(7);
         let mut refreshed = Tree::new(&outline, &hidden)?;
         refreshed.restore(&outline, &tree, &outline);
         assert_eq!(refreshed.selected, 1);
         assert_eq!(refreshed.visible().collect::<Vec<_>>(), [0, 1, 4, 8]);
+        assert_eq!(
+            refreshed.siblings(4, None).collect::<Vec<_>>(),
+            [false, true]
+        );
         hidden.remove(&7);
         let mut restored = Tree::new(&outline, &hidden)?;
         restored.restore(&outline, &refreshed, &outline);

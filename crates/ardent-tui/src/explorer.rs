@@ -32,6 +32,17 @@ impl Explorer {
         &self.rows
     }
 
+    /// Walk from the entry towards the root. Folding hides whole sibling groups at once.
+    pub(super) fn siblings<'a>(&'a self, mut path: &'a str) -> impl Iterator<Item = bool> + 'a {
+        std::iter::from_fn(move || {
+            let (parent, _) = path.rsplit_once('/')?;
+            let last = self.children.get(parent)?.last()?;
+            let more = last.path != path;
+            path = parent;
+            Some(more)
+        })
+    }
+
     pub(super) fn selected(&self) -> usize {
         self.selected
     }
@@ -253,6 +264,17 @@ mod tests {
                 "{action:?}"
             );
         }
+    }
+
+    #[test]
+    fn sibling_guides_follow_directory_order_after_refresh() {
+        let path = "src/sub/code.rs";
+        let mut explorer = Explorer::new(&files(&["src/a.rs", path]));
+        explorer.reveal(path);
+        assert!(explorer.siblings(path).eq([false, true]));
+        explorer.refresh(&files(&[path, "src/sub/test.rs"]));
+        assert!(explorer.siblings(path).eq([true, false]));
+        assert!(explorer.siblings("src").next().is_none());
     }
 
     #[test]

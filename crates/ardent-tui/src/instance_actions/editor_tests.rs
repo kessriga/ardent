@@ -392,7 +392,7 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     press(&mut browser, &[Char('l')]);
     select(&mut browser, "@set-property");
     let catalog = screen(&browser);
-    assert!(catalog.contains(">   ▸ @set-property"), "{catalog}");
+    assert!(catalog.contains("> ├─▸ @set-property"), "{catalog}");
     press(&mut browser, &[Char('p')]);
     assert!(screen(&browser).contains("arguments: [property, value]"));
     press(&mut browser, &[KeyCode::Esc]);

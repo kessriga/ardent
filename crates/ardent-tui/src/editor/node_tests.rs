@@ -291,7 +291,7 @@ fn hidden_child_row_opens_its_inspector_and_remains_read_only() {
     browser.key(Char('e'), 6, false, &load);
     assert!(!browser.typing());
     let rows = snapshot(&browser, 100, 30).0.join("\n");
-    assert!(rows.contains(">   ▸ body"), "{rows}");
+    assert!(rows.contains("> └─▸ body"), "{rows}");
     browser.key(Char('p'), 6, false, &load);
     let inspected = snapshot(&browser, 100, 30).0.join("\n");
     assert!(inspected.contains("┌─body properties─"), "{inspected}");
@@ -308,7 +308,7 @@ fn hidden_child_row_opens_its_inspector_and_remains_read_only() {
         snapshot(&browser, 100, 30)
             .0
             .join("\n")
-            .contains(">   ▸ body")
+            .contains("> └─▸ body")
     );
 }
 

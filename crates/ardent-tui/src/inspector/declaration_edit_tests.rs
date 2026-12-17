@@ -242,7 +242,7 @@ fn following_an_action_switches_from_the_tag_border_to_magenta() {
     select(&mut browser, "> ▸ actions:", &load);
     browser.key(Right, 5, false, &load);
     for (verb, list) in [("set-property", "property"), ("create-node", "child-type")] {
-        select(&mut browser, &format!(">   ▸ @{verb}"), &load);
+        select(&mut browser, &format!("> ├─▸ @{verb}"), &load);
         browser.key(Char('p'), 5, false, &load);
         assert_border(&browser, Color::Magenta);
         let screen = snapshot(&browser, 90, 32).0.join("\n");
@@ -602,7 +602,7 @@ tag-definitions:
     );
     press(&mut browser, Esc);
     press(&mut browser, Right);
-    select(&mut browser, ">   ▸ params", &load);
+    select(&mut browser, "> └─▸ params", &load);
     press(&mut browser, Char('p'));
     assert!(
         snapshot(&browser, 90, 32)
@@ -671,11 +671,11 @@ tag-definitions:
         snapshot(&browser, 90, 32)
             .0
             .join("\n")
-            .contains(">   ▸ params")
+            .contains("> └─▸ params")
     );
     assert_border(&browser, Color::LightBlue);
     press(&mut browser, Right);
-    select(&mut browser, ">     ⚬ priority: 7", &load);
+    select(&mut browser, ">   └─⚬ priority: 7", &load);
     press(&mut browser, Char('e'));
     assert!(browser.typing());
     definitions.replace(
@@ -1551,7 +1551,8 @@ fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> 
             assert!(submitted.get());
             assert!(browser.poll_save(&load));
             let screen = snapshot(&browser, 110, 50).0.join("\n");
-            let selected = format!(">   ⚬ {}: {}", setting.name, expected);
+            let arm = if setting == min { "├─" } else { "└─" };
+            let selected = format!("> {arm}⚬ {}: {}", setting.name, expected);
             assert!(screen.contains(&selected), "{screen}");
         }
     }

@@ -109,10 +109,10 @@ impl TagInput {
         matches!(self.field, Field::Rename { .. })
     }
 
-    pub(crate) fn line(&self, indent: usize, width: usize) -> Line<'static> {
+    pub(crate) fn line(&self, width: usize) -> Line<'static> {
         if let Field::Rename { text, caret, .. } = &self.field {
             let mut line = render::editable_line(
-                format!("{}  New tag name: ", " ".repeat(indent)),
+                "  New tag name: ".into(),
                 text,
                 *caret,
                 width,
@@ -123,7 +123,7 @@ impl TagInput {
             }
             return line;
         }
-        Line::raw(format!("{}{}", " ".repeat(indent), self.label()))
+        Line::raw(self.label())
     }
 
     pub(crate) fn deleting(&self) -> bool {
