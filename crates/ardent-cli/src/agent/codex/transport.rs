@@ -44,6 +44,14 @@ pub(super) struct Server {
     next_id: u64,
 }
 
+// Limit both the payload and queue overhead while waiting for the other pipe.
+fn check_pending(bytes: usize, lines: usize) -> io::Result<()> {
+    if bytes > 8 * 1024 * 1024 || lines > 8192 {
+        return Err(io::Error::other("Too much pending Codex output"));
+    }
+    Ok(())
+}
+
 // Keep draining notifications while a large tool result fills the other pipe.
 fn read_output(stdout: ChildStdout) -> io::Result<mpsc::Receiver<io::Result<String>>> {
     let (sender, receiver) = mpsc::channel(16);
@@ -149,10 +157,7 @@ impl Server {
                     line = self.output.recv(), if !closed => {
                         let Some(line) = line else {closed=true;continue};
                         let line = line?;
-                        // Bound both the payload and queue overhead while the other pipe is blocked.
-                        if self.pending_bytes + line.len() > 8 * 1024 * 1024 || self.pending.len() >= 8192 {
-                            return Err(io::Error::other("Too much pending Codex output during a write"));
-                        }
+                        check_pending(self.pending_bytes + line.len(), self.pending.len() + 1)?;
                         self.pending_bytes += line.len();
                         self.pending.push_back(line);
                     }
@@ -199,12 +204,34 @@ impl Server {
         self.next_id += 1;
         let id = self.next_id;
         self.send(json!({"id":id,"method":method,"params":params}), tools)?;
+        let mut early = VecDeque::new();
+        let mut bytes = 0;
         loop {
             let response = self.receive(tools)?;
             if response.get("method").is_some() && response.get("id").is_some() {
                 return Err(io::Error::other("Codex requested an unexpected capability"));
             }
+            // The server can finish before acknowledging the start request.
+            if matches!(
+                (method, response["method"].as_str()),
+                ("turn/start", Some("item/completed" | "turn/completed"))
+                    | ("account/login/start", Some("account/login/completed"))
+            ) {
+                let line = response.to_string();
+                bytes += line.len();
+                check_pending(
+                    self.pending_bytes + bytes,
+                    self.pending.len() + early.len() + 1,
+                )?;
+                early.push_back(line);
+                continue;
+            }
             if response["id"].as_u64() == Some(id) {
+                if !early.is_empty() {
+                    early.append(&mut self.pending);
+                    self.pending = early;
+                    self.pending_bytes += bytes;
+                }
                 if response.get("error").is_some() {
                     let diagnostic = response
                         .pointer("/error/message")
@@ -395,18 +422,53 @@ mod startup_tests {
         }
     }
 
+    struct Deadline(Instant);
+    impl Tools for Deadline {
+        fn call(&mut self, _: &str, _: Value) -> io::Result<Value> {
+            Err(io::Error::other("unexpected tool"))
+        }
+        fn status(&mut self, _: &str) {}
+        fn cancelled(&self) -> bool {
+            Instant::now() >= self.0
+        }
+    }
+
+    #[test]
+    fn keeps_early_completions_in_order_until_the_start_reply() -> io::Result<()> {
+        let child = execution::wait(async {
+            Command::new("python3")
+                .args([
+                    "-c",
+                    r#"
+import json, sys
+for methods in [["item/completed", "turn/completed"], ["account/login/completed"]]:
+    request = json.loads(sys.stdin.readline())
+    for method in methods:
+        print(json.dumps({"method": method}))
+    print(json.dumps({"id": request["id"], "result": {}}))
+    print(json.dumps({"method": "later"}), flush=True)
+"#,
+                ])
+                .kill_on_drop(true)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+        })??;
+        let mut server = Server::from_child(child, tempfile::tempdir()?)?;
+        let tools = Deadline(Instant::now() + Duration::from_secs(5));
+        server.request("turn/start", json!({}), &tools)?;
+        for method in ["item/completed", "turn/completed", "later"] {
+            assert_eq!(server.receive(&tools)?["method"], method);
+        }
+        server.request("account/login/start", json!({}), &tools)?;
+        assert_eq!(server.receive(&tools)?["method"], "account/login/completed");
+        assert_eq!(server.receive(&tools)?["method"], "later");
+        assert_eq!(server.pending_bytes, 0);
+        Ok(())
+    }
+
     #[test]
     fn drains_a_burst_of_notifications_while_sending_a_large_tool_result() -> io::Result<()> {
-        struct Deadline(Instant);
-        impl Tools for Deadline {
-            fn call(&mut self, _: &str, _: Value) -> io::Result<Value> {
-                Err(io::Error::other("unexpected tool"))
-            }
-            fn status(&mut self, _: &str) {}
-            fn cancelled(&self) -> bool {
-                Instant::now() >= self.0
-            }
-        }
         let child = execution::wait(async {
             Command::new("python3")
                 .args([
