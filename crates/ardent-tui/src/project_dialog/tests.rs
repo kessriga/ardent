@@ -2345,18 +2345,18 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(start.contains("> ▸ 1 Short") && start.contains("▸ 2 Long") && !start.contains("a();"));
     key(&mut browser, Char('l'));
     for label in [
-        "target: math.rs#fn a/body",
-        "action: @set-property",
-        "using: step 1, step 2",
-        "reason: (2 lines)",
-        "argument (2 lines)",
+        "├─⚬ target: math.rs#fn a/body",
+        "├─⚬ action: @set-property",
+        "├─⚬ using: step 1, step 2",
+        "├─⚬ reason: (2 lines)",
+        "└─⚬ argument (2 lines)",
     ] {
         key(&mut browser, Char('j'));
-        assert!(screen(&browser).contains(&format!(">   ⚬ {label}")));
+        assert!(screen(&browser).contains(&format!("> {label}")));
     }
     key(&mut browser, Char('k'));
     key(&mut browser, Char('l'));
-    assert!(screen(&browser).contains(">   ⚬ reason: (2 lines)"));
+    assert!(screen(&browser).contains("> ├─⚬ reason: (2 lines)"));
     key(&mut browser, Char('v'));
     assert!(
         screen(&browser).contains("View reason")
@@ -2375,7 +2375,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     assert!(browser.text_viewer.is_some());
     key(&mut browser, Esc);
     assert!(
-        screen(&browser).contains(">   ⚬ argument (2 lines)") && !screen(&browser).contains("a();")
+        screen(&browser).contains("> └─⚬ argument (2 lines)") && !screen(&browser).contains("a();")
     );
     for ch in ['j', 'l', 'j', 'j', 'j', 'j'] {
         key(&mut browser, Char(ch));
@@ -2383,7 +2383,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     let review = screen(&browser);
     let mut rows = review
         .lines()
-        .skip_while(|row| !row.contains(">   ⚬ reason: Rename"));
+        .skip_while(|row| !row.contains("> ├─⚬ reason: Rename"));
     assert!(rows.next().is_some_and(|row| row.contains('…')), "{review}");
     assert!(
         rows.next()
@@ -2417,7 +2417,7 @@ fn inspect_multiline_steps_without_approving_them() -> io::Result<()> {
     }
     assert!(reached_end);
     key(&mut browser, Char('q'));
-    assert!(screen(&browser).contains(">   ⚬ argument (5 lines)"));
+    assert!(screen(&browser).contains("> └─⚬ argument (5 lines)"));
     key(&mut browser, Char('n'));
     assert!(browser.dialog.as_ref().is_some_and(|d| d.minimized));
     Ok(())

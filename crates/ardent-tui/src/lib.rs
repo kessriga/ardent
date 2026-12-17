@@ -1683,9 +1683,24 @@ mod tests {
                 && r[1]
                     .trim_end_matches('│')
                     .trim_end()
-                    .ends_with("⚬ flag: on")
-                && r[2].trim_end_matches('│').trim_end().ends_with("child")),
+                    .ends_with("├─⚬ flag: on")
+                && r[2].trim_end_matches('│').trim_end().ends_with("└─  child")),
             "{rows:?}"
+        );
+        for key in [KeyCode::Esc, KeyCode::Left] {
+            browser.key(key, 3, false, &load);
+        }
+        let folded = snapshot(&browser, 100, 16).0.join("\n");
+        assert!(
+            folded.contains("└─⚬ flag: on") && !folded.contains("└─  child"),
+            "{folded}"
+        );
+        browser.key(Right, 3, false, &load);
+        assert!(
+            snapshot(&browser, 100, 16)
+                .0
+                .join("\n")
+                .contains("├─⚬ flag: on")
         );
     }
 

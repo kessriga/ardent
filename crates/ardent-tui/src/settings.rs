@@ -139,6 +139,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(labels(&page), ["system", "tools", "yaml"]);
+        assert_eq!(page.tree.siblings(page.tree.selected, None).next(), None);
         page.tree.navigate(Action::FirstChild);
         assert_eq!(
             page.document.outline.nodes[page.tree.selected].path,
@@ -147,6 +148,12 @@ mod tests {
         page.tree.navigate(Action::Next);
         page.tree.navigate(Action::FirstChild);
         let port = "config.yaml#formats/tools/port";
+        assert_eq!(
+            page.tree
+                .siblings(page.tree.selected, None)
+                .collect::<Vec<_>>(),
+            [false]
+        );
         let node = &page.document.outline.nodes[page.tree.selected];
         assert_eq!(node.path, port);
         assert_eq!(&page.document.bytes[node.range.clone()], b"port: 80");

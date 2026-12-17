@@ -4,6 +4,7 @@ use ardent_core::actions::{ReviewedMove, ReviewedReplacement};
 use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::Rect;
+use ratatui::text::{Line, Text};
 
 use super::review_text;
 use crate::keymap::{Action, Context, Keymap};
@@ -107,27 +108,72 @@ pub(crate) struct PlanOutline {
 #[derive(Default)]
 struct Rows {
     lines: Vec<String>,
-    positions: Vec<(Node, usize)>,
+    positions: Vec<Position>,
+}
+
+struct Position {
+    node: Node,
+    line: usize,
+    depth: usize,
 }
 
 impl Rows {
-    fn header(&mut self, node: Node, label: &str, width: usize) {
-        self.positions.push((node, self.lines.len()));
+    fn start(&mut self, node: Node, depth: usize, width: usize) -> usize {
+        self.positions.push(Position {
+            node,
+            line: self.lines.len(),
+            depth,
+        });
+        width - (2 * depth).min(width.saturating_sub(2))
+    }
+
+    fn header(&mut self, node: Node, depth: usize, label: &str, width: usize) {
+        let width = self.start(node, depth, width);
         self.lines.push(render::ellipsize(label, width));
     }
 
-    fn text(&mut self, prefix: &str, text: &str, width: usize) {
-        if text.is_empty() {
-            self.lines.push(String::new());
-        } else {
-            self.lines.extend(
-                render::wrapped(
-                    &review_text(text),
-                    width.saturating_sub(prefix.len()).max(1),
-                )
-                .map(|part| format!("{prefix}{part}")),
+    fn text(&mut self, node: Node, depth: usize, text: &str, width: usize) {
+        let width = self.start(node, depth, width);
+        self.lines
+            .extend(render::wrapped(&review_text(text), width.max(1)));
+    }
+
+    fn visible(
+        self,
+        first: usize,
+        end: usize,
+        width: usize,
+        selected: Node,
+    ) -> (Vec<Text<'static>>, Option<usize>) {
+        let branches = render::Branches::new(self.positions.iter().map(|pos| pos.depth));
+        let mut lines = self.lines.into_iter().skip(first);
+        let mut items = Vec::new();
+        let mut cursor = None;
+        let start = self
+            .positions
+            .partition_point(|pos| pos.line <= first)
+            .saturating_sub(1);
+        for (index, pos) in self.positions.iter().enumerate().skip(start) {
+            if pos.line >= end {
+                break;
+            }
+            if pos.node == selected {
+                cursor = Some(items.len());
+            }
+            let stop = self
+                .positions
+                .get(index + 1)
+                .map_or(end, |next| next.line.min(end));
+            let guides = branches.guides(index, width.saturating_sub(2));
+            let visible = pos.line.max(first)..stop;
+            items.push(
+                visible
+                    .zip(&mut lines)
+                    .map(|(i, line)| guides.line(Line::raw(line), i - pos.line))
+                    .collect(),
             );
         }
+        (items, cursor)
     }
 }
 
@@ -211,14 +257,17 @@ impl PlanOutline {
                     let suffix = format!(" {}", line_count(preview_lines(value).len()));
                     label = render::ellipsize(&label, width.saturating_sub(suffix.len())) + &suffix;
                 }
-                rows.header(node, &label, width);
+                rows.header(node, 0, &label, width);
                 continue;
             }
-            rows.header(node, &label, width);
+            rows.header(node, 0, &label, width);
             for (i, detail) in step.details.iter().enumerate() {
-                rows.positions
-                    .push(((index, Part::Detail(i)), rows.lines.len()));
-                rows.text("  ", &format!("{PROPERTY_MARKER} {detail}"), width);
+                rows.text(
+                    (index, Part::Detail(i)),
+                    1,
+                    &format!("{PROPERTY_MARKER} {detail}"),
+                    width,
+                );
             }
             let reason = if step.reason.contains('\n') {
                 line_count(step.reason.lines().count())
@@ -227,14 +276,14 @@ impl PlanOutline {
             };
             rows.header(
                 (index, Part::Reason),
-                &format!("  {PROPERTY_MARKER} reason: {reason}"),
+                1,
+                &format!("{PROPERTY_MARKER} reason: {reason}"),
                 width,
             );
             let fields_visible = if let Some(kind) = &step.initialized_type {
                 let group = (index, Part::Initializer);
-                let header = format!("  {} argument: {kind:?}", self.marker(group));
-                rows.positions.push((group, rows.lines.len()));
-                rows.text("", &header, width);
+                let header = format!("{} argument: {kind:?}", self.marker(group));
+                rows.text(group, 1, &header, width);
                 self.open.contains(&group)
             } else {
                 true
@@ -246,7 +295,10 @@ impl PlanOutline {
             }
             self.change_rows(&mut rows, index, width);
             if step.arguments.is_empty() && step.details.is_empty() && reviewed.changes.is_empty() {
-                rows.text("    ", &step.summary, width);
+                rows.lines.extend(
+                    render::wrapped(&review_text(&step.summary), width.saturating_sub(4).max(1))
+                        .map(|line| format!("  {line}")),
+                );
             }
         }
         rows
@@ -267,9 +319,9 @@ impl PlanOutline {
             } else {
                 PROPERTY_MARKER
             };
-            rows.positions.push((node, rows.lines.len()));
             rows.text(
-                &"  ".repeat(depth + 1),
+                node,
+                depth + 1,
                 &format!("{marker} {}", change.label),
                 width,
             );
@@ -278,26 +330,22 @@ impl PlanOutline {
 
     fn argument_rows(&self, rows: &mut Rows, node: Node, label: &str, value: &str, width: usize) {
         let step = &self.steps[node.0].plan;
-        let indent = if step.initialized_type.is_some() {
-            "    "
-        } else {
-            "  "
-        };
-        rows.positions.push((node, rows.lines.len()));
+        let depth = 1 + usize::from(step.initialized_type.is_some());
         if !step.replaces_contents && !value.contains('\n') {
             rows.text(
-                indent,
+                node,
+                depth,
                 &format!("{PROPERTY_MARKER} {label}: {value:?}"),
                 width,
             );
             return;
         }
         let header = format!(
-            "{indent}{PROPERTY_MARKER} {} {}",
+            "{PROPERTY_MARKER} {} {}",
             review_text(label),
             line_count(preview_lines(value).len())
         );
-        rows.text("", &header, width);
+        rows.text(node, depth, &header, width);
     }
 
     pub(super) fn selected_text(&self) -> Option<(&str, &str)> {
@@ -340,20 +388,8 @@ impl PlanOutline {
         let first = scroll.min(rows.lines.len().saturating_sub(height));
         let end = first + height;
         let more = end < rows.lines.len();
-        let selected = rows
-            .positions
-            .iter()
-            .enumerate()
-            .find_map(|(i, &(node, start))| {
-                let stop = rows
-                    .positions
-                    .get(i + 1)
-                    .map_or(rows.lines.len(), |&(_, row)| row);
-                (node == self.selected && start < end && first < stop)
-                    .then(|| start.saturating_sub(first))
-            });
-        let visible = rows.lines.into_iter().skip(first).take(height);
-        render::selected_list(frame, area, visible, selected);
+        let (visible, selected) = rows.visible(first, end, width, self.selected);
+        render::selected_list(frame, area, visible.into_iter(), selected);
         Paging {
             width,
             page_height: height,
@@ -371,7 +407,7 @@ impl PlanOutline {
         let rows = self.rows(paging.width);
         let index = rows
             .positions
-            .partition_point(|(node, _)| *node < self.selected);
+            .partition_point(|pos| pos.node < self.selected);
         let mut destination = index;
         match action {
             Action::Next => destination = (index + 1).min(rows.positions.len() - 1),
@@ -381,7 +417,7 @@ impl PlanOutline {
                     && let Some(part) = self.steps[self.selected.0].parent(self.selected.1)
                 {
                     let parent = (self.selected.0, part);
-                    destination = rows.positions.partition_point(|(node, _)| *node < parent);
+                    destination = rows.positions.partition_point(|pos| pos.node < parent);
                 }
             }
             Action::Unfold => {
@@ -394,9 +430,9 @@ impl PlanOutline {
                     return true;
                 }
                 if !self.open.insert(self.selected)
-                    && let Some(((step, part), _)) = rows.positions.get(index + 1)
-                    && *step == self.selected.0
-                    && self.steps[*step].parent(*part) == Some(self.selected.1)
+                    && let Some(child) = rows.positions.get(index + 1)
+                    && child.node.0 == self.selected.0
+                    && self.steps[child.node.0].parent(child.node.1) == Some(self.selected.1)
                 {
                     destination = index + 1;
                 }
@@ -409,15 +445,16 @@ impl PlanOutline {
                 } else {
                     first.saturating_sub(paging.page_height)
                 };
-                let count = rows.positions.partition_point(|(_, row)| *row <= *scroll);
-                self.selected = rows.positions[count.saturating_sub(1)].0;
+                let count = rows.positions.partition_point(|pos| pos.line <= *scroll);
+                self.selected = rows.positions[count.saturating_sub(1)].node;
                 return true;
             }
             _ => return false,
         }
         // Folding only changes rows following the affected header.
-        let (node, header) = rows.positions[destination];
-        self.selected = node;
+        let position = &rows.positions[destination];
+        let header = position.line;
+        self.selected = position.node;
         if header < first
             || header >= first + paging.page_height
             || (action == Action::Unfold && header + 1 >= first + paging.page_height)
@@ -431,13 +468,29 @@ impl PlanOutline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::{Terminal, backend::TestBackend, style::Modifier};
+
+    fn screen(outline: &PlanOutline, width: usize) -> String {
+        let rows = outline.rows(width);
+        let end = rows.lines.len();
+        let (items, _) = rows.visible(0, end, width, outline.selected);
+        items
+            .iter()
+            .flat_map(|item| &item.lines)
+            .map(|line| {
+                assert!(line.width() <= width, "{line}");
+                line.to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 
     #[test]
     fn paging_a_wrapped_replacement_keeps_its_cursor_and_folding_preserves_other_targets()
     -> std::io::Result<()> {
         let source = [b'x'; 100];
         let edit = |target, range| {
-            ReviewedReplacement::from_range("f.rs", Some(target), &source, range, "y")
+            ReviewedReplacement::from_range("f.rs", Some(target), &source, range, &"界".repeat(12))
         };
         let mut outline = PlanOutline::new(vec![PlanStep {
             summary: "Rename".into(),
@@ -472,26 +525,50 @@ mod tests {
         navigate(&mut outline, &mut scroll, Action::Next); // old
         let rows = outline.rows(20);
         let old = outline.selected;
+        let narrow = screen(&outline, 20);
+        assert!(
+            narrow.contains("  │ ├─⚬ old:") && narrow.contains("  │ └─⚬ new:"),
+            "{narrow}"
+        );
+        assert_eq!(narrow.matches('界').count(), 24);
         assert!(
             rows.positions
                 .iter()
-                .any(|&(node, line)| node == old && rows.lines[line].contains("old:"))
+                .any(|pos| pos.node == old && rows.lines[pos.line].contains("old:"))
         );
         let start = scroll;
         navigate(&mut outline, &mut scroll, Action::PageDown);
         assert!(outline.selected == old && scroll > start);
+        let mut terminal = Terminal::new(TestBackend::new(22, 2)).expect("terminal");
+        terminal
+            .draw(|frame| {
+                outline.draw(frame, frame.area(), scroll);
+            })
+            .expect("draw page");
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(0, 0)].symbol(), ">");
+        for y in 0..2 {
+            let prefix: String = (2..8).map(|x| buffer[(x, y)].symbol()).collect();
+            assert_eq!(prefix, "  │ │ ");
+            assert!(buffer[(8, y)].modifier.contains(Modifier::BOLD));
+        }
         navigate(&mut outline, &mut scroll, Action::Fold);
         navigate(&mut outline, &mut scroll, Action::Fold);
-        let rows = outline.rows(100).lines.join("\n");
-        assert!(rows.contains("▸ target: f.rs#first"));
+        let rows = screen(&outline, 100);
+        assert!(rows.contains("└─▾ file: f.rs"));
+        assert!(rows.contains("  ├─▸ target: f.rs#first"));
         assert!(!rows.contains("range: 1:1\n"));
-        assert!(rows.contains("▾ target: f.rs#second") && rows.contains("range: 1:100"));
+        assert!(rows.contains("  └─▾ target: f.rs#second") && rows.contains("range: 1:100"));
+        navigate(&mut outline, &mut scroll, Action::Fold);
+        navigate(&mut outline, &mut scroll, Action::Fold);
+        let folded = screen(&outline, 100);
+        assert!(folded.contains("└─▸ file: f.rs") && !folded.contains("target:"));
         Ok(())
     }
 
     #[test]
     fn named_multiline_arguments_open_separately_and_keep_the_original_values() {
-        let value = "\n\tfirst\n\n\t  second\n";
+        let value = "\n\tfirst │ ├─\n\n\t  second\n";
         let mut outline = PlanOutline::new(vec![PlanStep {
             summary: "Create item".into(),
             reason: "User request".into(),
@@ -524,8 +601,11 @@ mod tests {
         ] {
             outline.navigate(action, &paging, &mut scroll);
         }
-        let rows = outline.rows(40).lines.join("\n");
-        assert!(rows.contains("⚬ name: \"example\"") && rows.contains("⚬ description (3 lines)"));
+        let rows = screen(&outline, 40);
+        assert!(rows.contains("└─▾ argument:") && rows.contains("  ├─⚬ name: \"example\""));
+        assert!(
+            rows.contains("  ├─⚬ description (3 lines)") && rows.contains("  └─⚬ notes (2 lines)")
+        );
         assert!(!rows.contains("second"));
         outline.navigate(Action::Next, &paging, &mut scroll);
         assert!(outline.selected == (0, Part::Value(0)));
@@ -536,7 +616,7 @@ mod tests {
         outline.navigate(Action::Next, &paging, &mut scroll);
         assert_eq!(
             outline.viewer().expect("description").text,
-            "first\n\n  second"
+            "first │ ├─\n\n  second"
         );
         outline.navigate(Action::Next, &paging, &mut scroll);
         assert_eq!(outline.viewer().expect("notes").text, "a\nb");

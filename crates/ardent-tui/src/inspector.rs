@@ -695,7 +695,7 @@ mod tests {
         }
         let tags = screen(&browser);
         assert!(
-            tags.contains("▸ #urgent") && tags.contains(">   ▸ #review"),
+            tags.contains("├─▸ #urgent") && tags.contains("> └─▸ #review"),
             "{tags}"
         );
         press(&mut browser, Char('p'));
@@ -887,7 +887,7 @@ mod tests {
                 assert!(!browser.typing());
                 let screen = snapshot(&browser, 90, 32).0.join("\n");
                 assert!(
-                    screen.contains(">   ⚬ description: prototype description"),
+                    screen.contains("> ├─⚬ description: prototype description"),
                     "{screen}"
                 );
                 continue;

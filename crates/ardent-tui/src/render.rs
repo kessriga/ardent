@@ -4,6 +4,8 @@ mod description;
 pub(super) mod dropdown;
 pub(crate) use description::{description_page, description_preview};
 mod formula;
+mod guides;
+pub(crate) use guides::{Branches, Guides};
 mod pane_hints;
 mod properties;
 mod property_style;
@@ -318,6 +320,7 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
             frame.render_widget("No tracked source files", files);
         }
     } else {
+        let branches = Branches::new(entries.iter().map(|entry| entry.depth));
         let items = entries
             .iter()
             .enumerate()
@@ -325,12 +328,6 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
             .take(list_height)
             .map(|(index, entry)| {
                 let name = entry.path.rsplit('/').next().unwrap_or(&entry.path);
-                let indent = " ".repeat(
-                    entry
-                        .depth
-                        .saturating_mul(2)
-                        .min(usize::from(files.width) / 2),
-                );
                 let name = printable(name);
                 let label = if entry.directory {
                     let marker = if browser.explorer.is_expanded(&entry.path) {
@@ -338,22 +335,27 @@ fn explorer(frame: &mut Frame<'_>, area: Rect, browser: &Browser) {
                     } else {
                         '▸'
                     };
-                    format!("{indent}{marker} {name}/")
+                    format!("{marker} {name}/")
                 } else {
                     let failed = browser
                         .list
                         .file(&entry.path)
                         .is_some_and(|(_, error)| error.is_some());
                     let marker = if failed { "! " } else { "" };
-                    format!("{indent}{marker}{name}")
+                    format!("{marker}{name}")
                 };
-                if browser.settings_scope.is_none() && browser.open_path() == Some(&entry.path) {
+                let line = if browser.settings_scope.is_none()
+                    && browser.open_path() == Some(&entry.path)
+                {
                     Line::styled(label, Color::Cyan)
                 } else if index == selected {
                     Line::styled(label, Color::Yellow)
                 } else {
                     Line::from(label)
-                }
+                };
+                branches
+                    .guides(index, usize::from(files.width) / 2)
+                    .line(line, 0)
             });
         selected_list(frame, files, items, selected.saturating_sub(start));
     }
@@ -512,7 +514,7 @@ fn source_content(frame: &mut Frame<'_>, body: Rect, open: &Page, browser: &Brow
 pub(super) const PROPERTY_MARKER: char = '⚬';
 
 enum OutlineProperty<'a> {
-    Inline(usize, &'a Property),
+    Inline(usize, &'a Property, bool),
     Projected(usize, &'a crate::inspector::Row<'a>),
 }
 
@@ -534,23 +536,41 @@ fn outline_rows(
         .map(|c| open.fold_rows(c.list, None, &c.folds))
         .unwrap_or_default();
     let focused = inline.map(|cursor| cursor.folds.position(&projected, cursor.row));
+    let width = usize::from(nodes.width);
+    let depth = open.tree.row_prefix(selected).0;
+    let indent = outline_indent(depth, width);
+    let child_indent = outline_indent(depth + 1, width);
+    let field_indent =
+        |levels: usize| (child_indent + 2 * levels.saturating_sub(1)).min(width.saturating_sub(4));
+    let show_child = open.tree.has_visible_child(selected);
+    // The projected rows sit between the selected node and its first visible child.
+    let field_branches = Branches::new(
+        std::iter::once(0)
+            .chain(projected.iter().map(|row| row.path.len()))
+            .chain(show_child.then_some(1)),
+    );
     let focused_row = outline_cursor
         .and(focused)
         .and_then(|i| projected.get(i)?.node_property);
     let rows = || {
         open.tree.visible().flat_map(|index| {
             let use_projection = index == selected && inline.is_some();
-            let ordinary = open
+            let mut properties = open
                 .property_rows(index, PropertyList::Inline)
                 .take(if use_projection { 0 } else { usize::MAX })
-                .map(|(i, p)| Some(OutlineProperty::Inline(i, p)));
+                .peekable();
+            let ordinary = std::iter::from_fn(move || {
+                let (i, p) = properties.next()?;
+                let more = properties.peek().is_some() || open.tree.has_visible_child(index);
+                Some(OutlineProperty::Inline(i, p, more))
+            });
             let fields = projected
                 .iter()
                 .enumerate()
                 .take(if use_projection { projected.len() } else { 0 })
                 .map(|(i, row)| Some(OutlineProperty::Projected(i, row)));
             std::iter::once(None)
-                .chain(ordinary)
+                .chain(ordinary.map(Some))
                 .chain(fields)
                 .map(move |p| (index, p))
         })
@@ -561,8 +581,13 @@ fn outline_rows(
                 if (row.is_value_field() || row.composite_kind().is_some())
                     && let Some(cursor) = inline =>
             {
-                let indent = outline_indent(open.tree.row_prefix(index).0 + 1, nodes.width.into());
-                let prefix = format!("{}{}", " ".repeat(indent), row.prefix(&cursor.folds));
+                let guides = Guides::new(
+                    field_branches
+                        .siblings(i + 1)
+                        .chain(open.tree.siblings(index, None)),
+                    field_indent(row.path.len()),
+                );
+                let prefix = row.prefix(&cursor.folds);
                 let draft = outline_cursor.and_then(|c| c.draft.as_ref());
                 let mut display = row.property.clone();
                 if let Some(text) = draft.and_then(|d| d.inactive_field_text(&row.path)) {
@@ -575,18 +600,26 @@ fn outline_rows(
                     row.name_tag_color(&open.document.tag_definitions),
                     Vec::new(),
                 );
-                return property_line(
+                let content = property_line(
                     &prefix,
                     &display,
                     &style,
                     draft.filter(|_| Some(i) == focused),
-                    nodes.width.into(),
+                    width - guides.width,
                 );
+                return guides.line(content, 0);
             }
-            Some(OutlineProperty::Projected(_, row)) => {
-                row.node_property.map(|(_, i)| (i, row.property.as_ref()))
-            }
-            Some(OutlineProperty::Inline(i, p)) => Some((i, p)),
+            Some(OutlineProperty::Projected(position, row)) => row.node_property.map(|(_, i)| {
+                (
+                    i,
+                    row.property.as_ref(),
+                    field_branches
+                        .siblings(position + 1)
+                        .next()
+                        .unwrap_or(false),
+                )
+            }),
+            Some(OutlineProperty::Inline(i, p, more)) => Some((i, p, more)),
             None => None,
         };
         outline_line(open, index, field, nodes.width, theme, focused_row)
@@ -601,19 +634,22 @@ fn outline_rows(
             let end = open.tree.subtree_end(selected);
             (
                 rows().take_while(|(index, _)| *index < end).count(),
-                outline_indent(open.tree.row_prefix(selected).0 + 1, nodes.width.into()),
+                child_indent,
             )
         } else {
             (node_position + 1, 0)
         };
         let start = position.saturating_sub(height.saturating_sub(1));
+        let guides = Guides::new(
+            std::iter::once(false).chain(open.tree.siblings(selected, None)),
+            indent,
+        );
+        let width = usize::from(nodes.width.saturating_sub(2)) - guides.width;
         let visible = rows()
             .take(position)
             .skip(start)
             .map(line)
-            .chain(std::iter::once(
-                input.line(indent, usize::from(nodes.width.saturating_sub(2))),
-            ))
+            .chain(std::iter::once(guides.line(input.line(width), 0)))
             .chain(rows().skip(position).map(line))
             .take(height);
         selected_list(frame, nodes, visible, position - start);
@@ -639,18 +675,31 @@ fn outline_rows(
         let insertion = node_position + 1;
         let position = insertion + draft.focused_row();
         let start = position.saturating_sub(height.saturating_sub(1));
-        let indent = (2 * (open.tree.row_prefix(selected).0 + 1)).min(usize::from(nodes.width) / 2);
+        let more = show_child
+            || open
+                .property_rows(selected, PropertyList::Inline)
+                .next()
+                .is_some();
+        let guides = Guides::new(
+            std::iter::once(more).chain(open.tree.siblings(selected, None)),
+            child_indent,
+        );
         let before = rows().take(insertion).skip(start).map(line);
         let draft_lines = draft.lines(
-            indent,
+            &guides,
             usize::from(nodes.width).saturating_sub(2),
             &open.document.orphaned_references,
         );
-        // Finite-choice rows keep the field label in their first span.
-        let column = draft_lines
-            .get(draft.focused_row())
-            .and_then(|line| line.spans.first())
-            .map_or(2, |label| 2 + label.width());
+        // The last span is the focused choice. Its prefix includes guides and the label.
+        let column = draft_lines.get(draft.focused_row()).map_or(2, |line| {
+            2 + line
+                .spans
+                .iter()
+                .rev()
+                .skip(1)
+                .map(Span::width)
+                .sum::<usize>()
+        });
         let after = rows().skip(insertion).map(line);
         let visible = before
             .chain(
@@ -678,7 +727,6 @@ fn outline_rows(
         || open.property_rows(selected, PropertyList::Inline).count(),
         |_| projected.len(),
     );
-    let show_child = open.tree.has_visible_child(selected);
     let block_height = 1 + properties + usize::from(show_child);
     let (position, start) = match &open.cursor {
         Some(cursor) if cursor.list == PropertyList::Inline && properties > 0 => {
@@ -699,7 +747,6 @@ fn outline_rows(
     let visible = rows().skip(start).take(height).map(line);
     selected_list(frame, nodes, visible, position - start);
     if let Some(menu) = menu.filter(|_| open.cursor.is_none() || inline.is_some()) {
-        let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
         menu.draw(
             frame,
             nodes,
@@ -709,18 +756,15 @@ fn outline_rows(
         );
     }
     if let Some(values) = outline_cursor.and_then(|cursor| cursor.draft.as_ref()?.value_choices()) {
-        let indent = outline_indent(open.tree.row_prefix(selected).0, nodes.width.into());
-        let column = open
-            .cursor
-            .as_ref()
-            .filter(|cursor| cursor.list == PropertyList::Inline)
-            .and_then(|cursor| {
-                open.property_rows(selected, PropertyList::Inline)
-                    .nth(cursor.row)
-            })
-            .map_or(indent + 4, |(_, property)| {
-                let prefix = inline_property_prefix(indent, nodes.width.into());
-                2 + Line::from(property_text(&prefix, &property.name, "")).width()
+        let column = focused
+            .and_then(|i| projected.get(i))
+            .map_or(indent + 4, |row| {
+                let cells = if row.is_value_field() || row.composite_kind().is_some() {
+                    field_indent(row.path.len())
+                } else {
+                    inline_indent(indent, width)
+                };
+                4 + cells + Line::from(property_text("", &row.property.name, "")).width()
             });
         dropdown::values(
             frame,
@@ -741,36 +785,38 @@ fn outline_indent(depth: usize, width: usize) -> usize {
         .min(width.saturating_sub(4))
 }
 
-fn inline_property_prefix(indent: usize, width: usize) -> String {
-    format!(
-        "{}{PROPERTY_MARKER} ",
-        " ".repeat((indent + 2).min(width.saturating_sub(6)))
-    )
+fn inline_indent(indent: usize, width: usize) -> usize {
+    (indent + 2).min(width.saturating_sub(6))
 }
 
 fn outline_line(
     open: &Page,
     index: usize,
-    property: Option<(usize, &Property)>,
+    property: Option<(usize, &Property, bool)>,
     width: u16,
     theme: &Theme,
     focused_row: Option<(usize, usize)>,
 ) -> Line<'static> {
     let (depth, marker) = open.tree.row_prefix(index);
-    let marker = if index == open.tree.selected
-        && open
-            .tag_input
-            .as_ref()
-            .is_some_and(|input| input.creates_in_project_group())
-    {
+    let draft_parent = open
+        .tag_input
+        .as_ref()
+        .is_some_and(|input| input.creates_in_project_group())
+        .then_some(open.tree.selected);
+    let siblings = open.tree.siblings(index, draft_parent);
+    let marker = if draft_parent == Some(index) {
         '-'
     } else {
         marker
     };
     let width = usize::from(width);
     let node_indent = outline_indent(depth, width);
-    if let Some((row, property)) = property {
-        let prefix = inline_property_prefix(node_indent, width);
+    if let Some((row, property, more)) = property {
+        let guides = Guides::new(
+            std::iter::once(more).chain(siblings),
+            inline_indent(node_indent, width),
+        );
+        let prefix = format!("{PROPERTY_MARKER} ");
         let focused = focused_row == Some((index, row));
         let draft = open
             .cursor
@@ -823,11 +869,12 @@ fn outline_line(
         }
         let property = &display;
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, colors);
-        return property_line(&prefix, property, &style, draft, width);
+        let content = property_line(&prefix, property, &style, draft, width - guides.width);
+        return guides.line(content, 0);
     }
     let node = &open.document.outline.nodes[index];
     let label = open.document.node_label(index);
-    let indent = " ".repeat(node_indent);
+    let guides = Guides::new(siblings, node_indent);
     if index == open.tree.selected
         && let Some(cursor) = &open.cursor
         && cursor.list == PropertyList::Node
@@ -836,16 +883,17 @@ fn outline_line(
             .as_ref()
             .filter(|draft| draft.multiline_name().is_none() && draft.value_choices().is_none())
     {
-        return editable_line(
-            format!("{indent}{marker} "),
+        let content = editable_line(
+            format!("{marker} "),
             &draft.text,
             draft.caret,
-            width.saturating_sub(2),
+            width.saturating_sub(2 + guides.width),
             |text, _| Line::raw(text),
         );
+        return guides.line(content, 0);
     }
     let mut line = Line::from(vec![
-        Span::raw(format!("{indent}{marker}")),
+        Span::raw(marker.to_string()),
         Span::styled(
             format!(" {}", printable(label)),
             theme
@@ -866,7 +914,7 @@ fn outline_line(
             }
         }));
     }
-    line
+    guides.line(line, 0)
 }
 
 fn property_line(
@@ -1207,10 +1255,16 @@ mod tests {
         let theme = Theme::default();
         for width in [40, 7] {
             let branch = outline_line(&page, 10, None, width, &theme, None).to_string();
-            let row =
-                outline_line(&page, 10, Some((0, &property)), width, &theme, None).to_string();
-            let marker = branch.find('+').expect("collapsed branch");
-            let bullet = row.find('⚬').expect("property marker");
+            let row = outline_line(&page, 10, Some((0, &property, false)), width, &theme, None)
+                .to_string();
+            let marker = branch
+                .chars()
+                .position(|ch| ch == '+')
+                .expect("collapsed branch");
+            let bullet = row
+                .chars()
+                .position(|ch| ch == '⚬')
+                .expect("property marker");
             if width == 7 {
                 assert_eq!(row, " ⚬...");
             } else {
@@ -1301,14 +1355,16 @@ mod tests {
         let line = |y| (0..40).map(|x| buffer[(x, y)].symbol()).collect::<String>();
         assert!(!line(0).contains('#'));
         let selected = line(1);
-        assert!(selected.starts_with('>'));
+        assert!(selected.starts_with("> └─  computed"));
+        assert_eq!(buffer[(2, 1)].fg, Color::DarkGray);
         assert!(selected.trim_end().ends_with("computed #urgent #review"));
         for (text, color) in [
             ("computed", Color::Rgb(1, 2, 3)),
             ("#urgent", Color::Rgb(255, 0, 0)),
             ("#review", Color::Rgb(0, 0, 255)),
         ] {
-            let first = selected.find(text).expect("present in selected row") as u16;
+            let (before, _) = selected.split_once(text).expect("present in selected row");
+            let first = Line::from(before).width() as u16;
             for x in first..first + text.len() as u16 {
                 assert_eq!(buffer[(x, 1)].fg, color);
             }
@@ -1329,7 +1385,7 @@ mod tests {
             .expect("inline deadline");
         let theme = Theme::default();
         for focus in [None, Some((1, row - 1)), Some((1, row))] {
-            let line = outline_line(&page, 1, Some((row, property)), 80, &theme, focus);
+            let line = outline_line(&page, 1, Some((row, property, false)), 80, &theme, focus);
             if focus == Some((1, row)) {
                 assert!(line.to_string().ends_with(&value));
             } else {
@@ -1368,6 +1424,45 @@ mod tests {
             label
         );
         Ok(())
+    }
+
+    #[test]
+    fn explorer_guides_follow_siblings_outside_the_viewport() {
+        let mut browser = Browser::new(crate::FileList {
+            files: vec![
+                ("src/render/description.rs".into(), None),
+                ("src/render/source.rs".into(), None),
+                ("src/tree.rs".into(), None),
+                ("z.rs".into(), Some("scan error".into())),
+            ],
+            messages: vec![],
+            update_notice: None,
+        });
+        browser.explorer.reveal("src/render/source.rs");
+        let rows = snapshot(&browser, 48, 12).0.join("\n");
+        for expected in [
+            "  ▾ src/",
+            "  ├─▾ render/",
+            "  │ ├─description.rs",
+            "> │ └─source.rs",
+            "  └─tree.rs",
+            "  ! z.rs",
+        ] {
+            assert!(rows.contains(expected), "{rows}");
+        }
+        let short = snapshot(&browser, 48, 5).0.join("\n");
+        assert!(
+            short.contains("> │ └─source.rs") && !short.contains("tree.rs"),
+            "{short}"
+        );
+        browser.explorer.navigate(Action::Previous);
+        browser.explorer.navigate(Action::Previous);
+        browser.explorer.navigate(Action::Fold);
+        let folded = snapshot(&browser, 48, 12).0.join("\n");
+        assert!(
+            folded.contains("> ├─▸ render/") && !folded.contains("source.rs"),
+            "{folded}"
+        );
     }
 
     #[test]
@@ -1624,7 +1719,7 @@ mod tests {
             messages: vec![],
             update_notice: None,
         });
-        let first_row = format!("{}❤️", "x".repeat(36));
+        let first_row = format!("│ ├─{}❤️", "x".repeat(32));
         let text = format!("{first_row}Z");
         browser.enter(&|path| {
             Ok(Document {

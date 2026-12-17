@@ -151,7 +151,11 @@ mod tests {
                     .reveal(&page.document.outline, "Commands#Rust/rust.rename")
             );
             let screen = |b: &Browser| render::snapshot(b, 120, 35).0.join("\n");
-            assert!(screen(&browser).contains(">rust.rename (server offline)"));
+            let catalog = screen(&browser);
+            assert!(
+                catalog.contains("└─  >rust.rename (server offline)"),
+                "{catalog}"
+            );
             for key in ['e', 'o', 'd', 'r', 'A'] {
                 browser.key(KeyCode::Char(key), 25, false, &load);
             }

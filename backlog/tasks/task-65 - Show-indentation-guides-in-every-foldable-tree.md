@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-17 15:05'
-updated_date: '2026-12-17 15:13'
+updated_date: '2026-12-17 17:25'
 labels: []
 dependencies: []
 references:
@@ -27,12 +27,12 @@ the Inspector, the action list and foldable previews of edits and agent plans.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Show ├─ before each child and └─ before the last or only child. Leave top-level rows clear.
-- [ ] #2 Continue the vertical line (│) through a subtree only where a later sibling follows at that level.
-- [ ] #3 Use the whole unfolded tree to choose connectors, even when parents or later siblings are offscreen.
-- [ ] #4 Folding a branch updates the connectors and keeps any visible inline properties connected to their node.
-- [ ] #5 Continue guides on wrapped lines without extra arms. Preserve marker and label positions in narrow panes.
-- [ ] #6 Keep selection, navigation, editing, flat lists, source text and plain-text transcripts unchanged.
+- [x] #1 Show ├─ before each child and └─ before the last or only child. Leave top-level rows clear.
+- [x] #2 Continue the vertical line (│) through a subtree only where a later sibling follows at that level.
+- [x] #3 Use the whole unfolded tree to choose connectors, even when parents or later siblings are offscreen.
+- [x] #4 Folding a branch updates the connectors and keeps any visible inline properties connected to their node.
+- [x] #5 Continue guides on wrapped lines without extra arms. Preserve marker and label positions in narrow panes.
+- [x] #6 Keep selection, navigation, editing, flat lists, source text and plain-text transcripts unchanged.
 <!-- AC:END -->
 
 ## Definition of Done
@@ -71,4 +71,14 @@ installed browser at 84 and 38 columns, folding `enum Reading` in `examples/rust
 
 Review wrapping subtracts `prefix.len()` in bytes. Measure connectors in terminal cells. Some tests in
 `crates/ardent-cli/tests/browse.rs` split rows at every `│` and would mistake a guide for a pane border.
+
+The browser draws connectors from the unfolded rows before scrolling. Tests cover hidden siblings, nested lists, draft
+alignment and wrapped reviews. The connectors stay out of values, Source and transcripts.
+
+I checked examples/rust/gauge.rs in 38- and 84-column terminals. Folding enum Reading changed the arm beside visibility
+from ├─ to └─. Unfolding restored the arm at the same column.
+
+All 16 OpenSpec implementation items passed. The final `just check-fast` run used `RUST_TEST_THREADS=1` after parallel
+runs timed out in browser tests. All 362 terminal UI tests and 47 browser tests selected by the gate passed. Strict
+OpenSpec validation passed all 20 items. The maintainer’s full `just check` run and the OpenSpec archive remain pending.
 <!-- SECTION:NOTES:END -->

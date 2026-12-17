@@ -363,6 +363,7 @@ impl ActionList {
             return paging;
         }
         let visible: Vec<_> = self.visible_indices().collect();
+        let branches = render::Branches::new(visible.iter().map(|&i| self.entries[i].depth));
         let selected = visible
             .iter()
             .position(|&i| i == self.selected)
@@ -382,11 +383,9 @@ impl ActionList {
                     Some(false) => '▸',
                     None => '⚬',
                 };
-                let label = format!(
-                    "{}{marker} {}",
-                    "  ".repeat(row.depth),
-                    review_text(&row.label)
-                );
+                let guides = branches.guides(index, width.saturating_sub(2));
+                let width = width - guides.width;
+                let label = format!("{marker} {}", review_text(&row.label));
                 let offset = if index == selected { scroll } else { 0 };
                 let (lines, paging) = match &row.description {
                     Some(description) if row.expanded == Some(true) => render::description_page(
@@ -396,17 +395,23 @@ impl ActionList {
                         offset,
                     ),
                     Some(description) => {
-                        return Text::from(render::description_preview(&label, description, width));
+                        let preview = render::description_preview(&label, description, width);
+                        return Text::from(guides.line(preview.into(), 0));
                     }
                     None if row.expanded == Some(false) => {
-                        return Text::from(render::ellipsize(&label, width));
+                        return Text::from(guides.line(render::ellipsize(&label, width).into(), 0));
                     }
                     None => render::wrapped_page(&label, width, height, offset),
                 };
+                let first = paging.first_row.unwrap_or(0);
                 if index == selected {
                     selected_page = paging;
                 }
-                Text::from(lines)
+                lines
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, line)| guides.line(line, first + i))
+                    .collect::<Text>()
             });
         render::selected_list(frame, area, items, selected.saturating_sub(start));
         selected_page
@@ -540,28 +545,27 @@ mod tests {
         parameter.description = Some(
             "Choose one.\r\n\r\nUse the values defined by the project. Preserve END\u{202e}".into(),
         );
+        let mut entries = vec![Entry::branch(0, "action".into(), None)];
+        entries.extend(Entry::parameter(1, &parameter, parameter.name.clone()));
+        entries.push(Entry::detail(1, "next".into()));
         let mut list = ActionList {
-            entries: Entry::parameter(1, &parameter, parameter.name.clone()),
+            entries,
             selected: 0,
             rejections: Default::default(),
         };
+        list.navigate(Action::Unfold);
+        list.navigate(Action::Next);
         let (compact, _) = view(&list, 30, 2, 0);
-        assert!(compact.contains("▸ value: Choose one.…"), "{compact}");
-        assert_eq!(compact.lines().filter(|l| !l.trim().is_empty()).count(), 1);
+        assert!(compact.contains("> ├─▸ value: Choose one.…"), "{compact}");
         list.navigate(Action::Unfold);
         let (first, page) = view(&list, 30, 2, 0);
-        assert!(first.contains("▾ value: Choose one."), "{first}");
-        assert!(
-            first
-                .lines()
-                .nth(1)
-                .expect("blank paragraph")
-                .trim()
-                .is_empty(),
-            "{first}"
-        );
+        assert!(first.contains("> ├─▾ value: Choose one."), "{first}");
+        assert_eq!(first.lines().nth(1).expect("blank paragraph").trim(), "│");
         let (next, _) = view(&list, 30, 2, page.page_height);
-        assert!(next.contains("Use the values defined"), "{next}");
+        assert!(
+            next.contains("> │ Use the values defined") && !next.contains("├─"),
+            "{next}"
+        );
         assert!(page.more);
         let (last, page) = view(&list, 30, 2, usize::MAX);
         assert!(last.contains(r"END\u{202e}"), "{last}");
@@ -642,7 +646,7 @@ mod tests {
             list.navigate(action);
         }
         let (rows, _) = view(&list, 74, 9, 0);
-        assert!(rows.contains(">   ▸ visibility (disabled)"));
+        assert!(rows.contains("> ├─▸ visibility (disabled)"), "{rows}");
         assert!(list.selected_invocation().is_none());
         assert!(rows.contains("▸ visibility on /body/fn nested"));
         assert!(rows.contains("▸ visibility on engine.rs#fn resetting/body/fn nested"));
@@ -686,7 +690,7 @@ mod tests {
         for _ in 0..20 {
             list.navigate(Action::Next);
         }
-        assert!(view(&list, 25, 3, 0).0.contains(">   ▸ field-19"));
+        assert!(view(&list, 25, 3, 0).0.contains("> └─▸ field-19"));
         list.navigate(Action::Unfold);
         list.navigate(Action::Next);
         list.navigate(Action::Next);
@@ -695,11 +699,13 @@ mod tests {
             list.navigate(Action::Next);
         }
         let (first, page) = view(&list, 25, 3, 0);
-        assert!(first.contains(">       ⚬ constraint:"));
+        assert!(first.contains(">     ├─⚬ constraint:"), "{first}");
+        assert_eq!(first.matches("├─").count(), 1);
         assert!(page.more);
         let (last, page) = view(&list, 25, 3, usize::MAX);
         assert!(
-            last.replace(['\n', ' '], "").contains(r"END\u{202e}"),
+            last.lines().all(|line| line.contains("│ "))
+                && last.replace(['\n', ' ', '│'], "").contains(r"END\u{202e}"),
             "{last}"
         );
         assert!(!page.more);

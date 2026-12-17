@@ -275,6 +275,21 @@ keys go. Repeated sibling labels display as `item.1`, `item.2` or `Install.1`, `
 original label. Below 60 columns, Explorer and the right side take turns using the full width. The right side keeps its
 split or minimized line when you visit Explorer.
 
+In every foldable tree, `├─` means another sibling follows and `└─` marks the last or only child. Follow `│` down to
+find the next sibling, even if it is below the screen. In this example, the selected file `source.rs` belongs to
+`render/`, and `tree.rs` belongs to `src/`.
+
+```text
+  ▾ src/
+  ├─▾ render/
+  │ ├─description.rs
+> │ └─source.rs
+  └─tree.rs
+```
+
+In a narrow pane, the outermost guides disappear first. Folding a branch updates the connectors for the rows that remain
+visible, including inline properties.
+
 Press Tab to show the selected node’s inline properties before its children. Press Tab again to hide them. You can keep
 several nodes’ properties open while you read. For example, a Markdown checkbox item shows `⚬ checked: true` or
 `⚬ checked: false`. Each plugin chooses which properties to show. The Rust plugin shows written visibility and types

@@ -202,7 +202,7 @@ pub(super) fn value_lines(
         let prefix = if index == 0 {
             label.clone()
         } else {
-            "    ".to_owned()
+            "  ".to_owned()
         };
         let end = start + line.len();
         let row = if selected {

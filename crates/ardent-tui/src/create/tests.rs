@@ -5,6 +5,7 @@ use ardent_core::actions::{Created, Initialization, SourceActions};
 use ardent_core::outline::ScannedNode;
 use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
 use crossterm::event::KeyEventKind;
+use ratatui::style::Modifier;
 
 use super::*;
 use crate::render::snapshot;
@@ -744,13 +745,22 @@ fn type_menu_scrolls_in_the_outline_and_leaves_field_typing_alone() {
         press(&mut browser, Down, &load);
     }
     browser.dropdown_visible_rows = 3;
-    let menu = snapshot(&browser, 70, 26).0.join("\n");
-    assert!(
-        menu.contains("child-type: #rust.kind16")
-            && menu.contains("#rust.kind14")
-            && !menu.contains("#rust.kind13"),
-        "{menu}"
-    );
+    for width in [36, 110] {
+        let rows = snapshot(&browser, width, 26).0;
+        let column = |label: &str| {
+            rows.iter().find_map(|row| {
+                row.split_once(label)
+                    .map(|(before, _)| Line::from(before).width())
+            })
+        };
+        assert!(
+            rows.iter()
+                .any(|row| row.contains("> └─child-type: #rust.kind16")),
+            "{rows:?}"
+        );
+        assert_eq!(column("#rust.kind14"), column("#rust.kind16"), "{rows:?}");
+        assert_eq!(column("#rust.kind13"), None);
+    }
     press(&mut browser, Enter, &load);
     for c in "hjkl".chars() {
         press(&mut browser, Char(c), &load);
@@ -968,8 +978,25 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     assert_eq!(unchanged.scope.as_deref(), Some("generated"));
     assert_eq!(unchanged.initialization[1].value, "a\nb");
     assert_eq!(unchanged.initialization[1].owner, "generated/child");
-    assert_eq!(draft.lines(0, 80, &Default::default()).len(), 4);
+    let guides = render::Guides::new(std::iter::once(false), 2);
+    let lines = draft.lines(&guides, 80, &Default::default());
+    assert_eq!(lines.len(), 4);
+    assert!(lines[0].to_string().starts_with("└─"));
+    assert!(lines[1].to_string().starts_with("  ├─⚬ "));
+    assert!(lines[2].to_string().starts_with("  └─⚬ "));
     draft.key(Char('V').into());
+    for width in [5, 80] {
+        let lines = draft.lines(&guides, width, &Default::default());
+        let spans = &lines[1].spans;
+        let caret = spans
+            .iter()
+            .position(|span| span.style.add_modifier.contains(Modifier::REVERSED))
+            .expect("caret");
+        assert!(
+            spans[..caret].iter().map(Span::width).sum::<usize>() < width,
+            "{lines:?}"
+        );
+    }
     if let Step::Fields(properties, _) = &mut draft.step {
         properties[1].allowed_values = Some(Vec::new());
     }

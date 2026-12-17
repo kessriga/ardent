@@ -744,10 +744,7 @@ impl Row<'_> {
         } else {
             '▸'
         };
-        format!(
-            "{}{marker} ",
-            "  ".repeat(self.path.len().saturating_sub(1))
-        )
+        format!("{marker} ")
     }
 }
 

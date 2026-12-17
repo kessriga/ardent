@@ -6,7 +6,7 @@ use ardent_core::properties::{EditKind, Property};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span, Text};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Clear;
 
 use super::property_style::{PropertyStyle, compact_references, tag_label};
@@ -173,6 +173,9 @@ pub(super) fn draw(
     if rows.is_empty() {
         frame.render_widget("No properties", list);
     } else {
+        let branches =
+            super::Branches::new(rows.iter().map(|row| row.path.len().saturating_sub(1)));
+        let guides_for = |index| branches.guides(index, usize::from(list.width.saturating_sub(4)));
         let items = rows
             .iter()
             .enumerate()
@@ -190,10 +193,10 @@ pub(super) fn draw(
                     } else {
                         ""
                     };
-                    return Text::from(Line::styled(
+                    return Line::styled(
                         format!("┄ {}{suffix} {rule}", printable(&label)),
                         Style::default().fg(Color::DarkGray),
-                    ));
+                    );
                 }
                 let draft = cursor.draft.as_ref().filter(|draft| {
                     index == selected
@@ -271,13 +274,14 @@ pub(super) fn draw(
                     row.name_tag_color(&open.document.tag_definitions),
                     value_tags,
                 );
-                let width = usize::from(list.width);
+                let guides = guides_for(index);
+                let width = usize::from(list.width) - guides.width;
                 let cells = width.saturating_sub(2);
-                if draft.is_none()
+                let line = if draft.is_none()
                     && let Some(description) = row.description().filter(|text| !text.is_empty())
                 {
                     let label = property_text(&prefix, &property.name, &property.value);
-                    return Text::from(if index == selected {
+                    if index == selected {
                         style.description_preview(&label, description, cells)
                     } else {
                         style.with_description_preview(
@@ -286,9 +290,8 @@ pub(super) fn draw(
                             cells,
                             &open.document.orphaned_references,
                         )
-                    });
-                }
-                if index == selected
+                    }
+                } else if index == selected
                     && draft.is_none()
                     && !row.is_list_summary()
                     && row.path_expanded(folds) != Some(false)
@@ -297,8 +300,9 @@ pub(super) fn draw(
                     paging = page;
                     text
                 } else {
-                    Text::from(property_line(&prefix, property, &style, draft, width))
-                }
+                    property_line(&prefix, property, &style, draft, width)
+                };
+                guides.line(line, 0)
             });
         selected_list(frame, list, items, selected.saturating_sub(start));
         if let Some(menu) = browser.row_menu() {
@@ -318,8 +322,9 @@ pub(super) fn draw(
         {
             let anchor = selected.saturating_sub(start);
             let row = &rows[selected];
-            let column =
-                2 + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
+            let column = 2
+                + guides_for(selected).width
+                + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
             super::dropdown::values(
                 frame,
                 list,
@@ -364,7 +369,7 @@ impl PropertyValue {
         property: &Property,
         style: &PropertyStyle,
         width: usize,
-    ) -> (Text<'static>, Paging) {
+    ) -> (Line<'static>, Paging) {
         let mut rendered = self.rendered.borrow_mut();
         if rendered.text.is_empty() || rendered.prefix != prefix {
             *rendered = RenderedValue {
@@ -375,7 +380,7 @@ impl PropertyValue {
         }
         let text = &rendered.text;
         if super::prefix(text, width) == text || width <= 3 {
-            return (Text::from(style.preview(text, width)), Paging::default());
+            return (style.preview(text, width), Paging::default());
         }
         let page_width = width - 3;
         let mut start = self.scroll;
@@ -386,7 +391,7 @@ impl PropertyValue {
                 // A wider terminal can put the saved offset past the last page.
                 let all = source::visible_rows(&rendered.index, text, page_width, 0).enumerate();
                 let Some((last, row)) = all.last() else {
-                    return (Text::default(), Paging::default());
+                    return (Line::default(), Paging::default());
                 };
                 start = last;
                 row
@@ -402,7 +407,7 @@ impl PropertyValue {
             style.line(remaining.into(), row.start)
         };
         (
-            Text::from(line),
+            line,
             Paging {
                 width,
                 page_height: 1,
@@ -683,12 +688,11 @@ mod tests {
             let line = property_line(marker, &property, &PropertyStyle::default(), None, 60);
             assert_eq!(line.to_string(), expected);
             let (wide, _) = value.page(marker, &property, &PropertyStyle::default(), 60);
-            assert_eq!(wide.lines[0].to_string(), expected);
+            assert_eq!(wide.to_string(), expected);
             let (narrow, page) = value.page(marker, &property, &PropertyStyle::default(), 12);
             assert!(page.more);
-            assert_eq!(narrow.lines.len(), 1);
             let line = property_line(marker, &property, &PropertyStyle::default(), None, 14);
-            assert_eq!(narrow.lines[0], line);
+            assert_eq!(narrow, line);
             assert_eq!(line.to_string(), format!("{marker}tags:..."));
         }
     }
@@ -710,7 +714,7 @@ mod tests {
         value.refresh_text(prefix, &property);
         assert_eq!(value.scroll, 0);
         let (page, _) = value.page(prefix, &property, &PropertyStyle::default(), 25);
-        assert!(page.lines[0].to_string().starts_with("⚬ description: This"));
+        assert!(page.to_string().starts_with("⚬ description: This"));
     }
 
     #[test]

@@ -217,9 +217,13 @@ fn property_row_label(row: &str) -> &str {
 
 fn selected_property_row(view: &str) -> Option<&str> {
     view.lines()
-        .flat_map(|line| line.split('│'))
-        .filter_map(|cell| cell.trim().strip_prefix("> "))
-        .map(str::trim_start)
+        .flat_map(|line| line.split("> ").skip(1))
+        .map(|row| row.trim_start_matches([' ', '│', '├', '└', '─']))
+        .map(|row| {
+            row.split_once('│')
+                .map_or(row, |(label, _)| label)
+                .trim_end()
+        })
         .find(|row| row.starts_with(['▸', '▾', '⚬', '┄']))
 }
 
@@ -532,8 +536,10 @@ fn outline_shortcuts_move_an_expanded_module_past_one_sibling_per_press() -> io:
                 .lines()
                 .skip_while(|line| !line.contains("┌─Outline"))
                 .skip(1)
-                .map_while(|line| line.split_once("││").map(|(_, outline)| outline))
-                .filter_map(|outline| outline.split('│').next());
+                .map_while(|line| {
+                    line.split_once("││")
+                        .map(|(_, outline)| outline.trim_end_matches('│'))
+                });
             let selected = rows
                 .clone()
                 .any(|row| row.trim_start().starts_with("> ") && row.contains("mod topic"));
@@ -1717,9 +1723,9 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     session.wait_for("notes.md")?;
     session.open_selected_file()?;
     session.keys(b"\x1b[C")?;
-    session.wait_source_color(">     One", 6, Rgb(0x80, 0xbb, 0xff))?;
+    session.wait_source_color("> ├─  One", 6, Rgb(0x80, 0xbb, 0xff))?;
     session.keys(b"]")?;
-    session.wait_source_color(">     Two", 6, Rgb(0x80, 0xbb, 0xff))?;
+    session.wait_source_color("> └─  Two", 6, Rgb(0x80, 0xbb, 0xff))?;
     session.wait_source_color("# Two", 0, Rgb(0xe6, 0xbb, 0x70))?;
 
     let lock = File::options()
@@ -1733,7 +1739,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
         fs::write(themes.join("catppuccin.yaml"), "schema: 1\n")?;
         thread::sleep(Duration::from_millis(1500));
         session.keys(b"\x1b[Z")?;
-        session.wait_source_color(">     Two", 6, Rgb(0x80, 0xbb, 0xff))?;
+        session.wait_source_color("> └─  Two", 6, Rgb(0x80, 0xbb, 0xff))?;
         fs::write(themes.join("catppuccin.yaml"), example)?;
         fs::write(&config, format!("{original}\ntheme: catppuccin\n"))?;
         session.keys(b"\x1b[Z")?;
@@ -1750,7 +1756,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     session.wait_source_color("# Two", 0, Rgb(0xe6, 0xbb, 0x70))?;
     fs::write(&daylight, "schema: 1\nsource: {heading: '#123456'}")?;
     session.wait_source_color("# Two", 0, Rgb(0x12, 0x34, 0x56))?;
-    session.wait_source_color(">     Two", 6, Idx(6))?;
+    session.wait_source_color("> └─  Two", 6, Idx(6))?;
 
     fs::write(&user_config, "schema: 1\ntheme: catppuccin\n")?;
     session.wait_source_color("# Two", 0, Rgb(0xe6, 0xbb, 0x70))?;
@@ -1774,7 +1780,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     session.wait_screen(&["notes.md"], &["daylight.yaml"])?;
     session.keys(b"\x1b[Z")?;
     session.wait_source_color("# Two", 0, Idx(3))?;
-    session.wait_source_color(">     Two", 6, Idx(6))?;
+    session.wait_source_color("> └─  Two", 6, Idx(6))?;
     session.keys(b"q")?;
     assert!(session.child.wait()?.success());
     Ok(())
@@ -1986,17 +1992,17 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     session.keys(b"jj\r")?;
     session.wait_for("# Intro")?;
     session.keys(b"\x1b[C\x1b[C\x1b[C")?;
-    session.wait_for(">       paragraph")?;
+    session.wait_for("> │ └─  paragraph")?;
     fs::write(&markdown, source.replace("first passage", "edited passage"))?;
     let edited = session.wait_for("edited passage")?;
     // A terminal would consume "[31m" if the source's escape byte reached the output.
     assert!(
-        edited.contains(">       paragraph") && edited.contains("[31m"),
+        edited.contains("> │ └─  paragraph") && edited.contains("[31m"),
         "{edited}"
     );
     assert!(!edited.contains("source-line-00"));
     session.keys(b"\x1b[D]")?;
-    let heading = session.wait_for(">   + Next")?;
+    let heading = session.wait_for("> └─+ Next")?;
     assert!(!heading.contains("source-line-02"));
     session.keys(b"\x1b[6~")?;
     session.wait_for("source-line-02")?;
@@ -2007,12 +2013,12 @@ fn browses_from_a_subdirectory_and_refreshes_while_open() -> io::Result<()> {
     fs::write(&rust, "fn healthy() {}\n")?;
     session.wait_for("fn healthy() {}")?;
     session.keys(b"\x1b[C")?;
-    session.wait_for(">     fn healthy")?;
+    session.wait_for("> └─  fn healthy")?;
     fs::write(&rust, "fn healthy(")?;
     let broken = session.wait_for("syntax error")?;
     assert!(!broken.contains("fn healthy() {}"), "{broken}");
     fs::write(&rust, "fn first() {}\nfn healthy() {}\n")?;
-    let repaired = session.wait_for(">     fn healthy")?;
+    let repaired = session.wait_for("> └─  fn healthy")?;
     assert!(
         repaired.contains("fn healthy() {}") && !repaired.contains("fn first() {}"),
         "{repaired}"
@@ -2430,8 +2436,8 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     session.wait_screen(
         &[
             "Project Settings",
-            "system",
-            "markdown",
+            "│  + system",
+            "│> + markdown",
             "Explorer",
             "caller.md",
         ],
@@ -2439,7 +2445,9 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     )?;
     fs::write(root.join("next.md"), "# Switched file\n")?;
     session.wait_screen(&["Project Settings", "Explorer", "next.md"], &[])?;
-    session.keys(b"ljljp")?;
+    session.keys(b"ljlj")?;
+    session.wait_for("└─- files")?;
+    session.keys(b"p")?;
     session.wait_screen(
         &[
             "properties",
@@ -2473,10 +2481,12 @@ fn cycles_and_edits_settings() -> io::Result<()> {
     fs::write(&user_path, user_yaml)?;
     session.keys(b"SS")?;
     session.wait_screen(
-        &["User Settings", "system", "Explorer", "caller.md"],
+        &["User Settings", "│> + system", "Explorer", "caller.md"],
         &["markdown"],
     )?;
-    session.keys(b"ljjlje")?;
+    session.keys(b"ljjlj")?;
+    session.wait_for(">   └─  dropdown_visible_rows")?;
+    session.keys(b"e")?;
     session.wait_for("Editing")?;
     session.keys(b"\x7f0\r")?;
     session.wait_for("Editing")?;
@@ -3149,17 +3159,19 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
             &[],
         )?;
         session.keys(b"jljj")?;
-        session.wait_for(">   ▸ #review")?;
+        session.wait_for("> └─▸ #review")?;
         session.keys(b"t")?;
         session.wait_screen(&["#review properties", "final: false"], &[])?;
         session.keys(b"\x1b")?;
-        session.wait_screen(&[">   ▸ #review"], &["#review properties"])?;
+        session.wait_screen(&["> └─▸ #review"], &["#review properties"])?;
         session.keys(b"l")?;
-        let definition = session.wait_for("      ⚬ review.priority:")?;
-        assert!(definition.lines().any(|line| {
-            line.split('│')
-                .any(|cell| cell.trim() == "⚬ review.priority:")
-        }));
+        let definition = session.wait_for("    ├─⚬ review.priority:")?;
+        assert!(
+            definition.lines().any(|line| line
+                .split_once("│    ├─⚬ review.priority:")
+                .is_some_and(|(_, rest)| rest.trim_start().starts_with('│'))),
+            "{definition}"
+        );
         session.keys(b"hhh")?;
         session.select_lower_property_row("▸ tags:", "⚬ review.priority:")?;
         Ok(session)

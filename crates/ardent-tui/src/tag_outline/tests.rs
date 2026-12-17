@@ -221,12 +221,13 @@ fn create_from_the_catalog_root_reveals_project_and_scrolls_to_the_last_child() 
     assert!(!view(&browser).contains("#tagged"));
     key(&mut browser, Char('o'));
     let screen = view(&browser);
-    let last = screen.find("#tagged").expect("unfolded project tags");
-    let draft = screen.find("New tag:").expect("name input");
+    let last = screen.find("├─+ #tagged").expect("unfolded project tags");
+    let draft = screen.find("└─  New tag:").expect("name input");
     assert!(last < draft, "{screen}");
     let short = snapshot(&browser, 110, 5).0.join("\n");
-    assert!(short.contains("New tag:"), "{short}");
+    assert!(short.contains("└─  New tag:"), "{short}");
     key(&mut browser, Esc);
+    assert!(view(&browser).contains("└─+ #tagged"));
     assert!(saved.lock().expect("writes").is_empty());
 }
 
