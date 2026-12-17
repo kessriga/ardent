@@ -1,5 +1,6 @@
 //! Display every property of the selected node in its document order.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 
 use ardent_core::properties::{EditKind, Property};
@@ -251,13 +252,10 @@ pub(super) fn draw(
                 } else {
                     compact_references(&mut display, &open.document.orphaned_references)
                 };
-                if row
-                    .node_property
-                    .and_then(|(node, index)| open.document.property_definition(node, index))
-                    .is_some_and(|(_, d)| d.required)
-                    && !display.name.is_empty()
+                if let Cow::Owned(name) =
+                    super::property_name(&open.document, row.node_property, &display.name)
                 {
-                    display.to_mut().name.push('*');
+                    display.to_mut().name = name;
                 }
                 let property = &display;
                 let prefix = row.prefix(folds);
@@ -323,9 +321,12 @@ pub(super) fn draw(
         {
             let anchor = selected.saturating_sub(start);
             let row = &rows[selected];
-            let column = 2
-                + guides_for(selected).width
-                + Line::from(property_text(&row.prefix(folds), &row.property.name, "")).width();
+            let column = super::value_column(
+                &open.document,
+                row.node_property,
+                &row.property.name,
+                guides_for(selected).width,
+            );
             super::dropdown::values(
                 frame,
                 list,
@@ -601,6 +602,43 @@ mod tests {
                 unreachable!()
             };
             assert_eq!(page.document.properties[&1][2].value, "Friday");
+        }
+    }
+
+    #[test]
+    fn required_choices_align_with_the_value_in_both_property_views() {
+        use ardent_core::tags::PropertyDefinition;
+
+        let load = |_: &str| {
+            let mut doc = editing_document("true")?;
+            doc.declarations.insert((1, 2), "demo.flag".into());
+            let mut flag = PropertyDefinition::new("Boolean", true);
+            flag.required = true;
+            doc.property_definitions.insert("demo.flag".into(), flag);
+            Ok(doc)
+        };
+        for view in [Tab, Char('p')] {
+            let mut browser = Browser::new(files(None));
+            browser.enter(&load);
+            for key in [Down, view] {
+                browser.key(key, 6, false, &load);
+            }
+            browser.select_inspector_path(&["demo.flag"], &load);
+            browser.key(Char('e'), 6, false, &load);
+            for width in [54, 140] {
+                let (rows, _) = snapshot(&browser, width, 24);
+                let columns: Vec<_> = rows
+                    .iter()
+                    .filter_map(|line| line.split_once("true"))
+                    .map(|(prefix, _)| Line::from(prefix).width())
+                    .collect();
+                assert!(
+                    rows.iter().any(|line| line.contains("deadline*: true")),
+                    "{rows:?}"
+                );
+                assert_eq!(columns.len(), 2, "{rows:?}");
+                assert_eq!(columns[0], columns[1], "{rows:?}");
+            }
         }
     }
 

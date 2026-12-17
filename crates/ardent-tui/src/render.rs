@@ -16,6 +16,8 @@ use property_style::PropertyStyle;
 pub(super) mod source;
 use source::styled_rows;
 
+use std::borrow::Cow;
+
 use ardent_core::properties::Property;
 use ardent_core::theme::{Rgb, Theme};
 use ratatui::Frame;
@@ -31,7 +33,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::command_menu::Menu;
 use crate::editor::{Draft, PropertyCursor, PropertyList};
 use crate::keymap::{Action, Context};
-use crate::{Browser, Focus, Page, Screen};
+use crate::{Browser, Document, Focus, Page, Screen};
 
 /// The number of wrapped rows the focused pane can page through on this frame.
 #[derive(Default)]
@@ -759,12 +761,12 @@ fn outline_rows(
         let column = focused
             .and_then(|i| projected.get(i))
             .map_or(indent + 4, |row| {
-                let cells = if row.is_value_field() || row.composite_kind().is_some() {
-                    field_indent(row.path.len())
+                let (cells, property) = if row.is_value_field() || row.composite_kind().is_some() {
+                    (field_indent(row.path.len()), None)
                 } else {
-                    inline_indent(indent, width)
+                    (inline_indent(indent, width), row.node_property)
                 };
-                4 + cells + Line::from(property_text("", &row.property.name, "")).width()
+                value_column(&open.document, property, &row.property.name, cells)
             });
         dropdown::values(
             frame,
@@ -859,13 +861,8 @@ fn outline_line(
                 .tag_definitions
                 .property_owner_color(key, &property.name)
         });
-        if open
-            .document
-            .property_definition(index, row)
-            .is_some_and(|(_, d)| d.required)
-            && !display.name.is_empty()
-        {
-            display.to_mut().name.push('*');
+        if let Cow::Owned(name) = property_name(&open.document, Some((index, row)), &display.name) {
+            display.to_mut().name = name;
         }
         let property = &display;
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, colors);
@@ -917,6 +914,32 @@ fn outline_line(
     guides.line(line, 0)
 }
 
+fn property_name<'a>(
+    doc: &Document,
+    property: Option<(usize, usize)>,
+    name: &'a str,
+) -> Cow<'a, str> {
+    if !name.is_empty()
+        && property
+            .and_then(|(node, row)| doc.property_definition(node, row))
+            .is_some_and(|(_, definition)| definition.required)
+    {
+        Cow::Owned(format!("{name}*"))
+    } else {
+        Cow::Borrowed(name)
+    }
+}
+
+fn value_column(
+    doc: &Document,
+    property: Option<(usize, usize)>,
+    name: &str,
+    indent: usize,
+) -> usize {
+    let name = property_name(doc, property, name);
+    4 + indent + Line::from(property_text("", &name, "")).width()
+}
+
 fn property_line(
     row_prefix: &str,
     property: &Property,
@@ -925,11 +948,7 @@ fn property_line(
     width: usize,
 ) -> Line<'static> {
     if let Some(draft) = draft.filter(|draft| draft.multiline_name().is_none()) {
-        let label = if property.name.is_empty() {
-            row_prefix.to_owned()
-        } else {
-            format!("{row_prefix}{}: ", printable(&property.name))
-        };
+        let label = property_text(row_prefix, &property.name, "");
         if let Some(choices) = draft
             .value_choices()
             .filter(|_| !draft.editing_property_name())
