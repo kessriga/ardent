@@ -1,4 +1,5 @@
 use ardent_execution as execution;
+use std::collections::VecDeque;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -37,6 +38,8 @@ pub(super) struct Server {
     process: Option<Child>,
     input: ChildStdin,
     output: mpsc::Receiver<io::Result<String>>,
+    pending: VecDeque<String>,
+    pending_bytes: usize,
     scratch: TempDir,
     next_id: u64,
 }
@@ -119,6 +122,8 @@ impl Server {
             process: Some(process),
             input: stdin,
             output: read_output(stdout)?,
+            pending: VecDeque::new(),
+            pending_bytes: 0,
             scratch,
             next_id: 0,
         })
@@ -134,12 +139,23 @@ impl Server {
         execution::wait(async {
             let write = tokio::time::timeout(Duration::from_secs(30), self.input.write_all(&bytes));
             tokio::pin!(write);
+            let mut closed = false;
             loop {
                 check(tools)?;
                 tokio::select! {
                     result = &mut write => return result.map_err(|_| {
                         io::Error::new(io::ErrorKind::TimedOut, "Codex stopped reading its input")
                     })?,
+                    line = self.output.recv(), if !closed => {
+                        let Some(line) = line else {closed=true;continue};
+                        let line = line?;
+                        // Bound both the payload and queue overhead while the other pipe is blocked.
+                        if self.pending_bytes + line.len() > 8 * 1024 * 1024 || self.pending.len() >= 8192 {
+                            return Err(io::Error::other("Too much pending Codex output during a write"));
+                        }
+                        self.pending_bytes += line.len();
+                        self.pending.push_back(line);
+                    }
                     _ = tokio::time::sleep(Duration::from_millis(50)) => (),
                 }
             }
@@ -156,9 +172,14 @@ impl Server {
 
     pub(super) fn poll(&mut self, tools: &impl Tools) -> io::Result<Option<Value>> {
         check(tools)?;
-        let result = execution::wait(async {
-            tokio::time::timeout(Duration::from_millis(100), self.output.recv()).await
-        })?;
+        let result = if let Some(line) = self.pending.pop_front() {
+            self.pending_bytes -= line.len();
+            Ok(Some(Ok(line)))
+        } else {
+            execution::wait(async {
+                tokio::time::timeout(Duration::from_millis(100), self.output.recv()).await
+            })?
+        };
         check(tools)?;
         match result {
             Err(_) => Ok(None),
@@ -375,7 +396,7 @@ mod startup_tests {
     }
 
     #[test]
-    fn drains_a_notification_while_sending_a_large_tool_result() -> io::Result<()> {
+    fn drains_a_burst_of_notifications_while_sending_a_large_tool_result() -> io::Result<()> {
         struct Deadline(Instant);
         impl Tools for Deadline {
             fn call(&mut self, _: &str, _: Value) -> io::Result<Value> {
@@ -393,6 +414,8 @@ mod startup_tests {
                     r#"
 import json, sys
 print(json.dumps({"notice": "n" * 300000}), flush=True)
+for i in range(64):
+    print(json.dumps({"sequence":i,"notice":"x"*16384}),flush=True)
 print(json.dumps({"length": len(json.loads(sys.stdin.readline())["text"])}), flush=True)
 "#,
                 ])
@@ -408,6 +431,9 @@ print(json.dumps({"length": len(json.loads(sys.stdin.readline())["text"])}), flu
             server.receive(&tools)?["notice"].as_str().map(str::len),
             Some(300000)
         );
+        for i in 0..64 {
+            assert_eq!(server.receive(&tools)?["sequence"], i);
+        }
         assert_eq!(server.receive(&tools)?["length"], 300000);
         Ok(())
     }
