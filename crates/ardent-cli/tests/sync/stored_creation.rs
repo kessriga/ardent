@@ -608,3 +608,27 @@ fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> Tes
     assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
     Ok(())
 }
+
+#[test]
+fn rename_rejects_a_new_required_calculation_error_before_publication() -> TestResult {
+    let project = scoring_project("10 / (size(node.properties.name) - 3)")?;
+    let original = "# Open\n\n# Bad\n";
+    project.write("notes.md", original)?;
+    for verb in ["preview", "run"] {
+        let message = rejected(action(
+            &project,
+            &[verb, "notes.md#Open", "set-property", "name", "New"],
+        )?);
+        assert!(message.contains("review.score"), "{message}");
+        assert_eq!(fs::read_to_string(project.path("notes.md"))?, original);
+    }
+    successful(action(
+        &project,
+        &["run", "notes.md#Open", "set-property", "name", "Good"],
+    )?)?;
+    assert_eq!(
+        fs::read_to_string(project.path("notes.md"))?,
+        "# Good\n\n# Bad\n"
+    );
+    Ok(())
+}

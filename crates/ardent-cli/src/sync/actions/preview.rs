@@ -252,14 +252,6 @@ impl Selection {
         let checks = resolved.calculations(&self.definitions, &outline)?;
         if !checks.is_empty() {
             let report = super::discovery::full_catalog(&Project::new(&self.root), active)?;
-            let stamp = structure::Stamp {
-                size: edit.bytes.len() as u64,
-                mtime: std::time::SystemTime::UNIX_EPOCH,
-                hash: structure::content_hash(&edit.bytes),
-                format: self.plugin.name.clone(),
-                format_version: self.plugin.version.clone(),
-                format_hash: self.plugin.format_hash.clone(),
-            };
             let view = edit
                 .stored
                 .as_ref()
@@ -267,11 +259,12 @@ impl Selection {
                 .or_else(|| self.tags.local_view())
                 .cloned()
                 .unwrap_or_default();
-            let document = crate::browse::creation_candidate(
+            let document = crate::browse::source_candidate(
                 &self.root,
                 &self.file,
                 &edit.bytes,
-                structure::Structure::new(stamp, outline),
+                outline,
+                &self.plugin,
                 &report,
                 view,
             )?;

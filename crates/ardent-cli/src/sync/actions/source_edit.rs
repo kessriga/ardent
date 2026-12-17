@@ -1,6 +1,7 @@
 //! Prepare a format-owned edit from the source snapshot the reader inspected.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
 
 use ardent_core::actions::AvailableActions;
 use ardent_core::outline::Outline;
@@ -18,7 +19,7 @@ pub(super) struct EditSource<'a> {
     pub(super) index: Option<usize>,
     pub(super) plugin: &'a mut FormatPlugin,
     pub(super) definitions: &'a TagDefinitions,
-    pub(super) project_tags: Option<(&'a views::ActionTags, &'a Outline)>,
+    pub(super) project_tags: Option<(&'a Path, &'a views::ActionTags, &'a Outline)>,
     pub(super) disabled_actions: &'a BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -32,6 +33,7 @@ impl Selection {
             plugin: &mut self.plugin,
             definitions: &self.definitions,
             project_tags: Some((
+                &self.root,
                 &self.tags,
                 self.tag_outline.as_ref().unwrap_or(&self.outline),
             )),
