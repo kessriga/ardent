@@ -25,6 +25,10 @@ pub(super) struct MetadataStamp {
 }
 
 impl MetadataStamp {
+    pub(super) fn same_access(&self, other: &Self) -> bool {
+        self.owner == other.owner && self.group == other.group && self.dacl == other.dacl
+    }
+
     pub(super) fn read(path: &Path, metadata: &Metadata) -> io::Result<Self> {
         // CopyFileEx may substitute a different encryption key or change sparse/compressed storage.
         const COPYABLE_ATTRIBUTES: u32 = 0x2 | 0x4 | 0x20 | 0x80 | 0x2000;

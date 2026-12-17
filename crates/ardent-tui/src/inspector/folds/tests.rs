@@ -435,6 +435,7 @@ fn unavailable_workspace_actions_keep_their_signature_and_prototype() -> Result<
         "a.rs",
         AvailableActions {
             workspace: vec![WorkspaceActionOffer {
+                destination_effects: Default::default(),
                 id: ActionId::Workspace("demo.rename".into()),
                 node_path: "a.rs".into(),
                 granted_by: vec!["demo.file".into()],

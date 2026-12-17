@@ -19,6 +19,824 @@ fn only_destination<'a>(
 }
 
 #[test]
+fn live_rust_move_transfers_trait_members() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_trait_members")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_trait_members() -> io::Result<()> {
+    let source = br#"pub trait Engine {
+    fn start(&self) {}
+    /// Keep the default
+    fn reset(&self) -> u8 { 1 }
+}
+pub struct Motor;
+pub struct Pump;
+impl Engine for Motor {
+    /// Keep the override
+    fn reset(&self) -> u8 { 2 }
+}
+impl Engine for Pump {}
+mod extra;
+mod recipients;
+mod control;
+mod calls {
+    use crate::{Engine,Motor};
+    fn run(m:&Motor) { m.start(); m.reset(); Engine::reset(m); <Motor as Engine>::reset(m); }
+}
+mod spare { trait Other {fn reset(&self);} struct Spare; impl Other for Spare { fn reset(&self){} } fn call(s:Spare){ s.reset(); } }
+"#;
+    let (dir, mut project) = crate_project(source)?;
+    let root = dir.path();
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        "schema: 1\nformats: {rust: {}}\nexclude: [excluded.rs]\n",
+    )?;
+    let companion =
+        b"pub struct Third; impl crate::Engine for Third { #[inline] fn reset(&self)->u8 { 3 } }";
+    fs::write(root.join("extra.rs"), companion)?;
+    let recipients = root.join("recipients.rs");
+    let later = "struct Later; impl crate::control::Control for Later {}";
+    fs::write(&recipients, "")?;
+    let dest = "pub trait Control {}\nimpl Control for crate::Motor {}\nimpl Control for crate::Pump {}\nimpl Control for crate::extra::Third {}\nstruct Extra; impl Control for Extra {}\n";
+    fs::write(root.join("control.rs"), dest)?;
+    let target = "a.rs#trait Engine/fn reset";
+    let parent = "control.rs#trait Control";
+    let (outline, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let (choices, _) = project.action_choices(target, &revision, &|| true)?;
+    let offer = only_destination(&choices.workspace, parent);
+    let (agent, _) = project.agent_action_choices(target, &|| true)?;
+    assert!(agent.workspace.contains(offer));
+    let effects = &offer.destination_effects[parent];
+    for label in ["Motor", "Pump", "Extra", "Third", "Run the build and tests"] {
+        assert!(
+            effects.iter().any(|note| note.contains(label)),
+            "{effects:?}"
+        );
+    }
+    for expected in [
+        "Inherit default: a.rs#impl Engine for Pump → control.rs#impl Control for crate::Pump",
+        "Gain default: control.rs#impl Control for Extra",
+    ] {
+        assert!(effects.iter().any(|note| note == expected), "{effects:?}");
+    }
+    let signatures = action_signatures(target, agent, vec![]);
+    assert!(
+        signatures
+            .iter()
+            .any(|s| s["destination-effects"][parent] == json!(effects))
+    );
+    let def = outline
+        .nodes
+        .iter()
+        .find(|n| n.path == "a.rs#impl Engine for Motor/fn reset")
+        .expect("override");
+    let views = root.join(".ardent/views/a.rs");
+    fs::create_dir_all(&views)?;
+    let tags = views.join("@tags.yaml");
+    fs::write(
+        &tags,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: ['move-node']}}\n",
+            def.path, def.fingerprint
+        ),
+    )?;
+    let (_, denied) = project.agent_outline("a.rs", source, &|| true)?;
+    let err = project
+        .review_workspace_action(target, &denied, "rust.move", &[parent.into()], &|| true)
+        .expect_err("denied override");
+    assert!(err.to_string().contains("Motor"), "{err}");
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    assert_eq!(fs::read_to_string(root.join("control.rs"))?, dest);
+    fs::remove_file(&tags)?;
+    fs::write(root.join(".gitignore"), "extra.rs\n")?;
+    let (_, current) = project.agent_outline("a.rs", source, &|| true)?;
+    project
+        .review_workspace_action(target, &current, "rust.move", &[parent.into()], &|| true)
+        .expect_err("excluded definition");
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    assert_eq!(fs::read(root.join("extra.rs"))?, companion);
+    assert_eq!(fs::read_to_string(root.join("control.rs"))?, dest);
+    fs::write(root.join(".gitignore"), "")?;
+    let note = views.join("note.yaml");
+    fs::write(
+        &note,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{note: 'Keep'}}\n",
+            def.path, def.fingerprint
+        ),
+    )?;
+    let (others, _) = project.agent_outline("extra.rs", companion, &|| true)?;
+    let other = others
+        .nodes
+        .iter()
+        .find(|n| n.path.ends_with("/fn reset"))
+        .expect("third override");
+    let other_note = root.join(".ardent/views/extra.rs/note.yaml");
+    fs::create_dir_all(root.join(".ardent/views/extra.rs"))?;
+    fs::write(
+        &other_note,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{note: 'Third override @[{target}]'}}\n",
+            other.path, other.fingerprint
+        ),
+    )?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let preview = project.review_workspace_action(
+        target,
+        &revision,
+        "rust.move",
+        &[parent.into()],
+        &|| true,
+    )?;
+    let ActionPreview::Complete {
+        notes,
+        node_path,
+        replacements,
+        ..
+    } = preview
+    else {
+        return Err(io::Error::other("missing trait preview"));
+    };
+    for label in ["Motor", "Pump", "Extra", "Third", "Run the build and tests"] {
+        assert!(notes.iter().any(|note| note.contains(label)), "{notes:?}");
+    }
+    assert_eq!(node_path, format!("{parent}/fn reset"));
+    let plan = || {
+        serde_json::from_value::<Plan>(
+            json!({"steps":[{"reason":"Share reset","verb":"rust.move","target":{"node_path":target},"arguments":[parent]}]}),
+        )
+    };
+    let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
+    let review = plan()?.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(review.steps[0].replacements, replacements);
+    assert!(
+        review
+            .execute(&project, revisions.clone(), &|| false, &|_, _| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    let review = plan()?.review(&project, &mut revisions, &|| true)?;
+    fs::write(&recipients, later)?;
+    assert!(
+        review
+            .execute(&project, revisions.clone(), &|| true, &|_, _| {})
+            .is_err()
+    );
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    fs::write(&recipients, "")?;
+    let review = plan()?.review(&project, &mut revisions, &|| true)?;
+    let (receiving, _) = project.agent_outline("control.rs", dest.as_bytes(), &|| true)?;
+    let block = receiving
+        .nodes
+        .iter()
+        .find(|n| n.type_tag == "rust.trait-impl" && n.path.contains("Motor"))
+        .expect("receiving impl");
+    let receiving_tags = root.join(".ardent/views/control.rs/@tags.yaml");
+    fs::create_dir_all(root.join(".ardent/views/control.rs"))?;
+    fs::write(
+        &receiving_tags,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: ['move-node']}}\n",
+            block.path, block.fingerprint
+        ),
+    )?;
+    assert!(
+        review
+            .execute(&project, revisions, &|| true, &|_, _| {})
+            .is_err()
+    );
+    let (_, current) = project.agent_outline("a.rs", source, &|| true)?;
+    project
+        .review_workspace_action(target, &current, "rust.move", &[parent.into()], &|| true)
+        .expect_err("denied receipt");
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    assert_eq!(fs::read(root.join("extra.rs"))?, companion);
+    assert_eq!(fs::read_to_string(root.join("control.rs"))?, dest);
+    let allowed = fs::read_to_string(&receiving_tags)?.replace("move-node", "rust.rename");
+    fs::write(&receiving_tags, &allowed)?;
+    fs::write(
+        &tags,
+        format!(
+            "schema: 1\nentries:\n- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{disabled-actions: ['rust.rename']}}\n",
+            def.path, def.fingerprint
+        ),
+    )?;
+    let selected = project.select(target, None, Some(&|| true))?;
+    let review = selected.prepare_workspace(
+        &project,
+        target,
+        "rust.move",
+        &[parent.into()],
+        &Default::default(),
+        &|| true,
+    )?;
+    let receiver = root.join(".ardent/views/control.rs/note.yaml");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let original = fs::read(&note)?;
+        let other_original = fs::read(&other_note)?;
+        fs::set_permissions(&note, fs::Permissions::from_mode(0o600))?;
+        fs::set_permissions(&other_note, fs::Permissions::from_mode(0o644))?;
+        let denied =
+            selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true);
+        let err = denied.expect_err("incompatible view permissions");
+        assert!(
+            err.to_string().contains("Incompatible view permissions"),
+            "{err}"
+        );
+        assert_eq!(fs::read(root.join("a.rs"))?, source);
+        assert_eq!(fs::read(root.join("extra.rs"))?, companion);
+        assert_eq!(fs::read_to_string(root.join("control.rs"))?, dest);
+        assert_eq!(fs::read(&note)?, original);
+        assert_eq!(fs::read(&other_note)?, other_original);
+        assert_eq!(fs::read_to_string(&receiving_tags)?, allowed);
+        assert!(!receiver.exists());
+        fs::set_permissions(&other_note, fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(unix)]
+    let selected = project.select(target, None, Some(&|| true))?;
+    let active =
+        || !receiver.exists() || fs::read_to_string(&receiving_tags).is_ok_and(|s| s == allowed);
+    let (result, _, _) =
+        selected.commit_workspace(&project, &review.request, &mut Default::default(), &active)?;
+    assert!(result.refresh_error.is_some());
+    assert!(note.exists() && other_note.exists());
+    let updated_tags = fs::read_to_string(&receiving_tags)?;
+    assert_ne!(updated_tags, allowed);
+    assert!(updated_tags.contains("rust.rename") && updated_tags.contains("/fn reset"));
+    let saved = fs::read(&receiver)?;
+    let excluded = root.join("excluded.rs");
+    fs::write(&excluded, "fn extra(m:&crate::Motor){m.reset();}")?;
+    assert!(sync::run(root).is_err());
+    assert!(note.exists() && other_note.exists());
+    fs::remove_file(excluded)?;
+    let manifest = root.join(".ardent/plugins/rust/plugin.yaml");
+    let original = fs::read_to_string(&manifest)?;
+    fs::write(
+        &manifest,
+        format!("{original}\n# changed after source publication\n"),
+    )?;
+    assert!(sync::run(root).is_err());
+    assert!(note.exists() && other_note.exists());
+    fs::write(&manifest, original)?;
+    fs::write(&recipients, later)?;
+    assert!(sync::run(root).is_err());
+    assert!(note.exists() && other_note.exists());
+    fs::write(&recipients, "")?;
+    fs::write(&receiver, "schema: 1\nentries: []\n")?;
+    assert!(sync::run(root).is_err());
+    assert!(note.exists() && other_note.exists());
+    fs::write(&receiver, saved)?;
+    run_sync(&project)?;
+    run_sync(&project)?;
+    let entries = fs::read_to_string(&receiver)?;
+    assert_eq!(entries.matches("Third override").count(), 1);
+    assert_eq!(
+        entries
+            .matches("@[control.rs#trait Control/fn reset]")
+            .count(),
+        1
+    );
+    assert_eq!(entries.matches("Keep").count(), 1);
+    assert!(!note.exists() && !other_note.exists());
+    let old = fs::read_to_string(root.join("a.rs"))?;
+    let new = fs::read_to_string(root.join("control.rs"))?;
+    assert!(
+        new.contains("Keep the override")
+            && new.contains("Keep the default")
+            && new.contains("#[inline]")
+            && new.matches("fn reset").count() == 3,
+        "{new}"
+    );
+    assert!(
+        old.contains("use crate::{Engine,Motor};")
+            && old.contains("use crate::control::Control as _;")
+            && old.contains("<Motor as crate::control::Control>::reset")
+            && old.contains("fn call(s:Spare){ s.reset(); }"),
+        "{old}"
+    );
+    assert!(
+        fs::read_to_string(root.join(".ardent/views/control.rs/note.yaml"))?.contains("fn reset")
+    );
+    check_crate(root, "a.rs")?;
+    notes_follow_entries_across_opposing_source_moves()
+}
+
+fn notes_follow_entries_across_opposing_source_moves() -> io::Result<()> {
+    let source = b"pub trait Engine {fn reset(&self);}
+pub struct Motor; pub struct Pump;
+mod b; mod d;
+impl b::Control for Motor {}
+impl b::Control for Pump {}";
+    let (dir, project) = crate_project(source)?;
+    let root = dir.path();
+    fs::write(
+        root.join("b.rs"),
+        "use crate::{Engine,Motor}; pub trait Control {} impl Engine for Motor {fn reset(&self){}}",
+    )?;
+    fs::write(
+        root.join("d.rs"),
+        "use crate::{Engine,Pump}; impl Engine for Pump {fn reset(&self){}}",
+    )?;
+    let views = root.join(".ardent/views");
+    let target = "a.rs#trait Engine/fn reset";
+    for (file, path, note) in [
+        ("a.rs", target, "Declaration"),
+        ("b.rs", "b.rs#impl Engine for Motor/fn reset", "Opposing"),
+        ("d.rs", "d.rs#impl Engine for Pump/fn reset", "Override"),
+    ] {
+        fs::create_dir_all(views.join(file))?;
+        fs::write(
+            views.join(file).join("note.yaml"),
+            format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{path}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{note: '{note}'}}\n"
+            ),
+        )?;
+    }
+    run_sync(&project)?;
+    let selected = project.select(target, None, Some(&|| true))?;
+    let preview = || {
+        selected.prepare_workspace(
+            &project,
+            target,
+            "rust.move",
+            &["b.rs#trait Control".into()],
+            &Default::default(),
+            &|| true,
+        )
+    };
+    let err = preview().expect_err("cyclic notes must fail before approval");
+    assert!(err.to_string().contains("cycle of view transfers"), "{err}");
+    assert_eq!(fs::read(root.join("a.rs"))?, source);
+    let opposing = views.join("b.rs/note.yaml");
+    assert!(fs::read_to_string(&opposing)?.contains("Opposing"));
+    fs::remove_file(opposing)?;
+    let review = preview()?;
+    let (result, _, _) =
+        selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;
+    assert_eq!(result.refresh_error, None);
+    run_sync(&project)?;
+    assert!(fs::read_to_string(views.join("b.rs/note.yaml"))?.contains("Declaration"));
+    assert!(fs::read_to_string(views.join("a.rs/note.yaml"))?.contains("Override"));
+    assert!(!views.join("d.rs/note.yaml").exists());
+    Ok(())
+}
+
+fn execute_trait_move(text: &str, path: &str, parent: &str) -> io::Result<String> {
+    let (dir, project) = crate_project(text.as_bytes())?;
+    let (_, rev) = project.agent_outline("a.rs", text.as_bytes(), &|| true)?;
+    let plan = serde_json::from_value::<Plan>(
+        json!({"steps":[{"reason":"Move","verb":"rust.move","target":{"node_path":path},"arguments":[parent]}]}),
+    )?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), rev)]);
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    check_crate(dir.path(), "a.rs")?;
+    fs::read_to_string(dir.path().join("a.rs"))
+}
+
+#[test]
+fn live_rust_move_preserves_trait_signatures_and_imports() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_trait_signatures")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_trait_signatures() -> io::Result<()> {
+    let candidates = b"trait Engine {fn reset(&self) {}} struct Motor; impl Engine for Motor {}
+        struct Pump; impl Engine for Pump {fn reset(&self) {}}
+        trait First {} impl First for Motor {} impl First for Pump {}
+        trait Missing {}
+        mod other;";
+    let (dir, mut project) = crate_project(candidates)?;
+    fs::write(
+        dir.path().join("other.rs"),
+        "pub trait Second {} impl Second for crate::Motor {} impl Second for crate::Pump {}",
+    )?;
+    let (_, revision) = project.agent_outline("a.rs", candidates, &|| true)?;
+    let (choices, _) = project.action_choices("a.rs#trait Engine/fn reset", &revision, &|| true)?;
+    let offer = choices
+        .workspace
+        .iter()
+        .find(|o| o.id.as_str() == "rust.move")
+        .expect("trait destinations");
+    assert_eq!(
+        offer.arguments[0].allowed_values,
+        Some(vec![
+            FieldValue::Text("a.rs#trait First".into()),
+            FieldValue::Text("other.rs#trait Second".into())
+        ])
+    );
+    for name in ["First", "Second"] {
+        let (_, effects) = offer
+            .destination_effects
+            .iter()
+            .find(|(path, _)| path.ends_with(name))
+            .expect("destination notes");
+        assert!(
+            effects
+                .iter()
+                .any(|note| note.contains(name) && note.contains("Motor"))
+                && effects
+                    .iter()
+                    .any(|note| note.contains(name) && note.contains("Pump")),
+            "{effects:?}"
+        );
+    }
+    for (decl, body, kind, name, usage) in [
+        (
+            "type Output;",
+            "type Output=u8;",
+            "type",
+            "Output",
+            "type Out = <Motor as Engine>::Output;",
+        ),
+        (
+            "const LIMIT:u8;",
+            "const LIMIT:u8=10;",
+            "const",
+            "LIMIT",
+            "const N:u8 = <Motor as Engine>::LIMIT;",
+        ),
+        (
+            "fn run(&self);",
+            "fn run(&self){}",
+            "fn",
+            "run",
+            "fn f(m:Motor){m.run();}",
+        ),
+    ] {
+        let text = format!(
+            "trait Engine {{ {decl} }} trait Control {{}} struct Motor; impl Engine for Motor {{ {body} }} impl Control for Motor {{}} {usage}"
+        );
+        let path = format!("a.rs#trait Engine/{kind} {name}");
+        let changed = execute_trait_move(&text, &path, "a.rs#trait Control")?;
+        assert!(
+            changed.contains(&format!("trait Control {{\n{decl}"))
+                && changed.contains(&format!("impl Control for Motor {{\n{body}")),
+            "{changed}"
+        );
+    }
+    let wrapped = "trait Engine {fn reset(&self,x:&Outer<Wrapper<Self>>);} trait Control {} struct Wrapper<T:?Sized>(*const T); struct Outer<T>(T);";
+    let changed = execute_trait_move(wrapped, "a.rs#trait Engine/fn reset", "a.rs#trait Control")?;
+    assert!(
+        changed.contains("trait Control {\nfn reset(&self,x:&Outer<Wrapper<Self>>);"),
+        "{changed}"
+    );
+    let generic = "trait Source {type Item;} trait Dest {} struct Wrap<T>(T); impl<T> Source for Wrap<T> {type Item=T;} impl<Value> Dest for Wrap<Value> {}";
+    let after = execute_trait_move(generic, "a.rs#trait Source/type Item", "a.rs#trait Dest")?;
+    assert!(after.contains("type Item=Value;"), "{after}");
+    let source = "trait Source<T> {fn take(x:T);} trait Dest<Value> {} struct Motor; impl Source<u8> for Motor {fn take(x:u8){}} impl Dest<u8> for Motor {}";
+    let after = execute_trait_move(source, "a.rs#trait Source/fn take", "a.rs#trait Dest")?;
+    assert!(after.contains("fn take(x:Value);"), "{after}");
+    let nested = "trait Engine<T> {fn reset(&self,x:T){read(Wrapper(x))}}
+        trait Control<Value> {} struct Wrapper<U>(U); fn read<K>(_:K){}
+        struct Motor; impl Engine<u8> for Motor {} impl Control<u8> for Motor {}
+        fn main(){Motor.reset(1)}";
+    let after = execute_trait_move(nested, "a.rs#trait Engine/fn reset", "a.rs#trait Control")?;
+    assert!(
+        after.contains("fn reset(&self,x:Value){read(Wrapper(x))}"),
+        "{after}"
+    );
+    let existing = b"trait Engine {fn reset(&self)->u8{1}} trait Control {} struct Motor; impl Engine for Motor {} impl Control for Motor {} fn main(){let _:bool=Engine::reset(&Motor);}";
+    let (_dir, project) = crate_project(existing)?;
+    let (_, rev) = project.agent_outline("a.rs", existing, &|| true)?;
+    project.review_workspace_action(
+        "a.rs#trait Engine/fn reset",
+        &rev,
+        "rust.move",
+        &["a.rs#trait Control".into()],
+        &|| true,
+    )?;
+
+    let dependencies = "trait Engine {fn reset(&self)->u8 {helper()}}
+        mod other {pub trait Control {} impl Control for crate::Motor {}}
+        pub fn helper()->u8{4} struct Motor;
+        impl Engine for Motor {fn reset(&self)->u8 {helper()}}
+        fn main(){let _ = Motor.reset();}";
+    let after = execute_trait_move(
+        dependencies,
+        "a.rs#trait Engine/fn reset",
+        "a.rs#mod other/trait Control",
+    )?;
+    assert_eq!(after.matches("{crate::helper()}").count(), 2, "{after}");
+
+    let private = "mod engine {pub trait Engine {fn reset(&self)->u8 {helper()}}
+        fn helper()->u8{4} impl Engine for crate::Motor {fn reset(&self)->u8{helper()}}}
+        mod other {pub trait Control {} impl Control for crate::Motor {}}
+        struct Motor; fn main(){}";
+    let after = execute_trait_move(
+        private,
+        "a.rs#mod engine/trait Engine/fn reset",
+        "a.rs#mod other/trait Control",
+    )?;
+    assert_eq!(
+        after.matches("crate::engine::helper()").count(),
+        2,
+        "{after}"
+    );
+    assert!(after.contains("pub(crate) fn helper"), "{after}");
+
+    let reexport = "trait Engine { fn reset(&self) {} }
+        mod api { mod hidden { pub trait Control {} } pub use hidden::Control; }
+        struct Motor; impl Engine for Motor {} impl api::Control for Motor {}
+        mod calls { use crate::Engine; pub fn run() {crate::Motor.reset();} }
+        fn main(){calls::run()}";
+    let after = execute_trait_move(
+        reexport,
+        "a.rs#trait Engine/fn reset",
+        "a.rs#mod api/mod hidden/trait Control",
+    )?;
+    assert!(after.contains("use crate::api::Control as _;"), "{after}");
+
+    let source = "trait Engine {fn reset(&self)->&Self {self} fn start(&self){}} trait Control {fn stop(&self){}} struct Motor; impl Engine for Motor {} impl Control for Motor {}";
+    for calls in [
+        "fn f(m:crate::Motor){Engine::reset(&m);}",
+        "use crate::Control; fn f(m:crate::Motor){m.reset(); m.stop();}",
+    ] {
+        let input = format!("{source} mod calls {{use crate::Engine; {calls}}}");
+        let after = execute_trait_move(&input, "a.rs#trait Engine/fn reset", "a.rs#trait Control")?;
+        assert!(
+            !after.contains("use crate::Engine;") && !after.contains("as _;"),
+            "{after}"
+        );
+    }
+    for calls in [
+        "fn f(m:crate::Motor){m.reset(); Engine::reset(&m);}",
+        "fn f(m:crate::Motor){m.reset(); crate::Engine::start(&m);}",
+        "fn f(m:crate::Motor){m.reset();} mod inner {use crate::Engine; fn g(m:crate::Motor){m.start();}}",
+        "fn f(m:crate::Motor){Engine::reset(&m); m.reset();}",
+        "fn f(m:crate::Motor){Engine::reset(&m); m.reset(); m.start();}",
+        "#[cfg(test)] fn check(m:crate::Motor){m.reset();} fn f(m:crate::Motor){m.reset();}",
+        "fn f(m:crate::Motor){m.reset();} #[cfg(test)] fn check(m:crate::Motor){m.reset();}",
+        "#[cfg(test)] fn check(m:crate::Motor){m.reset();} fn f(m:crate::Motor){m.reset();m.start();}",
+    ] {
+        let input = format!("{source} mod calls {{use crate::Engine; {calls}}}");
+        let after = execute_trait_move(&input, "a.rs#trait Engine/fn reset", "a.rs#trait Control")?;
+        assert!(
+            after.matches("use crate::Control as _;").count() == 1
+                && after.matches("use crate::Engine;").count()
+                    == usize::from(calls.contains("m.start()")),
+            "{after}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn live_rust_move_uses_the_callers_dependency_name() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_trait_consumer")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_trait_consumer() -> io::Result<()> {
+    let source = b"pub trait Engine {fn keep(&self) {} fn reset(&self) {}} pub trait Control {}";
+    let (dir, project) = crate_project(source)?;
+    let root = dir.path();
+    let package = fs::read_to_string(root.join("Cargo.toml"))?;
+    fs::write(
+        root.join("Cargo.toml"),
+        format!("{package}[workspace]\nmembers=['other']\n"),
+    )?;
+    fs::create_dir_all(root.join("other/src"))?;
+    fs::write(
+        root.join("other/Cargo.toml"),
+        "[package]\nname='other'\nversion='0.1.0'\nedition='2024'\n[dependencies]\napp={package='movement',path='..'}\n",
+    )?;
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"movement\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"other\"\nversion = \"0.1.0\"\ndependencies = [\"movement\"]\n",
+    )?;
+    let caller = "use app::Engine; struct Local; impl Engine for Local {} impl app::Control for Local {} fn run(m:&Local){m.keep(); m.reset(); <Local as app::Engine>::reset(m);}";
+    fs::write(root.join("other/src/lib.rs"), caller)?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let preview = project.review_workspace_action(
+        "a.rs#trait Engine/fn reset",
+        &revision,
+        "rust.move",
+        &["a.rs#trait Control".into()],
+        &|| true,
+    )?;
+    let ActionPreview::Complete { replacements, .. } = preview else {
+        return Err(io::Error::other("missing consumer preview"));
+    };
+    for text in ["use app::Control as _;\n", "app::Control"] {
+        assert!(
+            replacements
+                .iter()
+                .any(|r| r.file == "other/src/lib.rs" && r.new.as_bytes() == text.as_bytes()),
+            "{replacements:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn live_rust_move_checks_defaults_and_contracts() -> io::Result<()> {
+    run_live_rust_case(module_path!(), "move_trait_defaults")
+}
+
+#[test]
+#[ignore = "runs in an isolated child process"]
+fn move_trait_defaults() -> io::Result<()> {
+    let source = br#"trait Shape { fn area(&self) -> u8 { 1 } }
+trait Circle: Shape { fn is_empty(&self) -> bool { self.area() == 0 } }
+struct Disc;
+struct Ring;
+struct Rectangle;
+impl Shape for Disc {}
+impl Shape for Ring {}
+impl Shape for Rectangle {}
+impl Circle for Ring {}
+impl Circle for Disc { fn is_empty(&self) -> bool { false } }
+fn test(c: &impl Circle) -> bool { c.is_empty() }
+"#;
+    let (dir, project) = crate_project(source)?;
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"reason":"Change the area","verb":"set-property","target":{"node_path":"a.rs#trait Shape/fn area/body"},"arguments":["system.node.content","2"]},
+        {"reason":"Share is_empty","verb":"rust.move","target":{"node_path":"a.rs#trait Circle/fn is_empty"},"arguments":["a.rs#trait Shape"]},
+        {"reason":"Write the full type","verb":"set-property","target":{"step":2},"arguments":["return-type","(bool)"]}
+    ]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(review.steps[2].target_path, "a.rs#trait Shape/fn is_empty");
+    review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let after = fs::read_to_string(dir.path().join("a.rs"))?;
+    assert_eq!(after.matches("fn is_empty").count(), 2);
+    assert!(after.contains("self.area() == 0") && after.contains("trait Circle: Shape"));
+    check_crate(dir.path(), "a.rs")?;
+
+    let generic = b"trait Engine<T> {fn reset(&self)->u8;} trait Control<T> {}
+struct Motor;
+impl Engine<u8> for Motor {fn reset(&self)->u8{1}} impl Control<u8> for Motor {}
+impl Engine<u16> for Motor {fn reset(&self)->u8{2}} impl Control<u16> for Motor {}
+fn call<T: Engine<u8> + Control<u16>>(m:&T) -> u8 {m.reset()}";
+    let (dir, project) = crate_project(generic)?;
+    let (_, rev) = project.agent_outline("a.rs", generic, &|| true)?;
+    let err = project
+        .review_workspace_action(
+            "a.rs#trait Engine/fn reset",
+            &rev,
+            "rust.move",
+            &["a.rs#trait Control".into()],
+            &|| true,
+        )
+        .expect_err("the call would switch from the u8 to the u16 implementation");
+    assert!(err.to_string().contains("trait arguments"), "{err}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, generic);
+    let same = std::str::from_utf8(generic)
+        .expect("fixture")
+        .replace("+ Control<u16>", "+ Control<u8>");
+    execute_trait_move(&same, "a.rs#trait Engine/fn reset", "a.rs#trait Control")?;
+
+    let indirect = b"trait Engine: Base<u8> { fn reset(&self)->u8 { read(self) } }
+trait Control: Base<u16> {}
+trait Base<N> {fn value(&self)->u8;}
+fn read<N,T:Base<N>+?Sized>(v:&T)->u8{v.value()}
+struct Motor;
+impl Engine for Motor {}
+impl Control for Motor {}
+impl Base<u8> for Motor {fn value(&self)->u8{1}}
+impl Base<u16> for Motor {fn value(&self)->u8{2}}
+fn main(){let _ = Motor.reset();}";
+    let (dir, project) = crate_project(indirect)?;
+    let (_, rev) = project.agent_outline("a.rs", indirect, &|| true)?;
+    let err = project
+        .review_workspace_action(
+            "a.rs#trait Engine/fn reset",
+            &rev,
+            "rust.move",
+            &["a.rs#trait Control".into()],
+            &|| true,
+        )
+        .expect_err("read(self) would switch from Base<u8> to Base<u16>");
+    assert!(err.to_string().contains("arguments"), "{err}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, indirect);
+    let same = str::from_utf8(indirect)
+        .expect("fixture")
+        .replace("Control: Base<u16>", "Control: Base<u8>");
+    execute_trait_move(&same, "a.rs#trait Engine/fn reset", "a.rs#trait Control")?;
+
+    let distinct = b"trait Engine: Base<Key> {fn reset(&self)->u8 {crate::read(self)}}
+struct Key;
+mod other {pub struct Key; pub trait Control: crate::Base<Key> {}}
+trait Base<N> {fn value(&self)->u8;}
+fn read<N,T: Base<N> + ?Sized>(v:&T)->u8 {v.value()}
+struct Motor;
+impl Engine for Motor {}
+impl other::Control for Motor {}
+impl Base<Key> for Motor {fn value(&self)->u8{1}}
+impl Base<other::Key> for Motor {fn value(&self)->u8{2}}
+fn main(){let _ = Motor.reset();}";
+    let (dir, project) = crate_project(distinct)?;
+    let (_, rev) = project.agent_outline("a.rs", distinct, &|| true)?;
+    let dest = "a.rs#mod other/trait Control";
+    let err = project
+        .review_workspace_action(
+            "a.rs#trait Engine/fn reset",
+            &rev,
+            "rust.move",
+            &[dest.into()],
+            &|| true,
+        )
+        .expect_err("Key and other::Key select different implementations");
+    assert!(err.to_string().contains("arguments"), "{err}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, distinct);
+    let same = str::from_utf8(distinct)
+        .expect("fixture")
+        .replace("crate::Base<Key>", "crate::Base<crate::Key>");
+    execute_trait_move(&same, "a.rs#trait Engine/fn reset", dest)?;
+
+    let ambiguous = b"trait Source { fn keep(&self) {} fn start(&self) {} fn moved(&self) {} } trait Dest {fn start(&self) {}} struct Motor; impl Source for Motor {} impl Dest for Motor {} mod calls {use crate::Source; fn f(m:crate::Motor){m.keep();m.start();m.moved();}}";
+    let (dir, project) = crate_project(ambiguous)?;
+    let (_, rev) = project.agent_outline("a.rs", ambiguous, &|| true)?;
+    let path = "a.rs#trait Source/fn moved";
+    let err = project
+        .review_workspace_action(
+            path,
+            &rev,
+            "rust.move",
+            &["a.rs#trait Dest".into()],
+            &|| true,
+        )
+        .expect_err("ambiguous start");
+    assert!(err.to_string().contains("start"), "{err}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, ambiguous);
+
+    for (member, tail) in [
+        (
+            "fn moved(&self) {}",
+            "fn call<T:Source>(x:&T){ x.moved(); }",
+        ),
+        (
+            "fn moved(&self) {}",
+            "fn run<T:Source>() -> fn(&T){Source::moved}",
+        ),
+        (
+            "fn moved(&self, x:&Needs<Self>);",
+            "struct Needs<T:Source + ?Sized>(*const T);",
+        ),
+        ("fn moved(&self){ self.only(); }", ""),
+        (
+            "fn moved(&self){ helper(self); }",
+            "fn helper<T:Source + ?Sized>(_:&T) {} struct Motor; impl Source for Motor {} impl Dest for Motor {}",
+        ),
+        (
+            "fn moved<U>();",
+            "struct Wrap<T>(T); impl<T> Source for Wrap<T> {fn moved<U>(){}} impl<U> Dest for Wrap<U> {}",
+        ),
+        ("const moved:u8=0;", "fn object(_: &dyn Dest) {}"),
+        (
+            "fn moved(&self) {}",
+            "trait Other {fn moved(&self){}} struct Extra; impl Other for Extra {} impl Dest for Extra {} fn call(x:Extra){x.moved();}",
+        ),
+        (
+            "fn moved(&self) {}",
+            "struct Missing; impl Source for Missing {}",
+        ),
+        ("fn moved(&self);", "struct Extra; impl Dest for Extra {}"),
+    ] {
+        let src = format!("trait Source {{fn only(&self){{}} {member}}} trait Dest {{}} {tail}");
+        let (dir, project) = crate_project(src.as_bytes())?;
+        let (_, rev) = project.agent_outline("a.rs", src.as_bytes(), &|| true)?;
+        let kind = if member.starts_with("fn") {
+            "fn"
+        } else {
+            "const"
+        };
+        let path = format!("a.rs#trait Source/{kind} moved");
+        let (choices, _) = project.agent_action_choices(&path, &|| true)?;
+        assert!(
+            !choices
+                .workspace
+                .iter()
+                .any(|o| o.id.as_str() == "rust.move"
+                    && o.arguments
+                        .iter()
+                        .any(|a| a.allowed_values.as_ref().is_some_and(
+                            |v| v.contains(&FieldValue::Text("a.rs#trait Dest".into()))
+                        ))),
+            "{src}"
+        );
+        project
+            .review_workspace_action(
+                &path,
+                &rev,
+                "rust.move",
+                &["a.rs#trait Dest".into()],
+                &|| true,
+            )
+            .expect_err(&src);
+        assert_eq!(fs::read_to_string(dir.path().join("a.rs"))?, src);
+    }
+    Ok(())
+}
+
+#[test]
 fn live_rust_move_preserves_inherent_calls() -> io::Result<()> {
     run_live_rust_case(module_path!(), "move_inherent_method")
 }
@@ -227,12 +1045,12 @@ fn make<T:Clone + Bound>(v:T)->Engine<T>{ Engine::new(v) }
         &Default::default(),
         &|| true,
     )?;
-    let substitutions = mem::take(&mut review.request.edit.substitutions);
+    let substitutions = mem::take(&mut review.request.edit.transfer.substitutions);
     let rejected =
         selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true);
     assert!(rejected.is_err_and(|e| e.to_string().contains("without changing the outline")));
     assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
-    review.request.edit.substitutions = substitutions;
+    review.request.edit.transfer.substitutions = substitutions;
     let selected = project.select(target, Some(&revision), Some(&|| true))?;
     selected.commit_workspace(&project, &review.request, &mut Default::default(), &|| true)?;
     let text = fs::read_to_string(dir.path().join("a.rs"))?;

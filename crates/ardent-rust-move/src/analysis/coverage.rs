@@ -8,6 +8,7 @@ use syntax::{
     ast::{self, HasAttrs, HasName},
 };
 
+#[derive(Clone)]
 pub(super) struct Scope<'a> {
     pub names: BTreeSet<String>,
     pub owners: BTreeSet<&'a str>,
@@ -222,9 +223,30 @@ fn module_override(attr: &ast::Attr) -> bool {
     matches!(attr.simple_name().as_deref(), Some("path" | "cfg_attr"))
 }
 
+// Full-file scans visit each subtree once, even in modules with thousands of siblings.
+pub(super) fn active_nodes(root: &SyntaxNode, build: Build) -> impl Iterator<Item = SyntaxNode> {
+    let mut walk = root.preorder();
+    std::iter::from_fn(move || {
+        while let Some(event) = walk.next() {
+            if let syntax::WalkEvent::Enter(node) = event {
+                if excluded(&node, build) {
+                    walk.skip_subtree();
+                } else {
+                    return Some(node);
+                }
+            }
+        }
+        None
+    })
+}
+
 pub(super) fn inactive(node: &SyntaxNode, build: Build) -> bool {
-    node.ancestors()
-        .flat_map(|parent| parent.children().filter_map(ast::Attr::cast))
+    node.ancestors().any(|parent| excluded(&parent, build))
+}
+
+fn excluded(node: &SyntaxNode, build: Build) -> bool {
+    node.children()
+        .filter_map(ast::Attr::cast)
         .filter_map(|attr| test_build(&attr))
         .any(|only| only != build)
 }
@@ -248,16 +270,18 @@ fn test_build(attr: &ast::Attr) -> Option<Build> {
         if atom.eq_token().is_none() && atom.ident_token().is_some_and(|name| name.text() == "test")).then_some(build)
 }
 
+pub(super) fn external_crate(name: &str, target: &Target) -> bool {
+    (matches!(name, "std" | "core" | "alloc") || target.external.contains(name))
+        && !target
+            .dependencies
+            .keys()
+            .chain(target.dev_dependencies.keys())
+            .any(|local| local.replace('-', "_") == name)
+}
+
 // Only exempt a missing external crate or a direct import from one in the same scope.
 pub(super) fn external_glob(path: &ast::Path, target: &Target) -> bool {
-    let external = |name: &str| {
-        (matches!(name, "std" | "core" | "alloc") || target.external.contains(name))
-            && !target
-                .dependencies
-                .keys()
-                .chain(target.dev_dependencies.keys())
-                .any(|local| local.replace('-', "_") == name)
-    };
+    let external = |name: &str| external_crate(name, target);
     let first = path.first_qualifier_or_self().to_string();
     if external(&first) {
         return true;

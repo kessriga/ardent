@@ -19,6 +19,7 @@ mod placement_discovery;
 mod properties;
 mod property_actions;
 mod property_unsets;
+mod related_moves;
 mod relocation;
 mod rename_bindings;
 mod rename_shorthands;

@@ -3,15 +3,17 @@ use super::lsp::movement::Semantic;
 use super::{
     Project, Selection, SourcePreview, placement,
     workspace::{
-        self, PreparedWorkspaceEdit, ProviderEdit, SourceReplacement, WorkspaceProvider,
-        WorkspaceRegistration, WorkspaceResolver, WorkspaceScope, WorkspaceSnapshot,
+        self, PreparedWorkspaceEdit, ProviderEdit, SourceReplacement, TransferEvidence,
+        WorkspaceProvider, WorkspaceRegistration, WorkspaceResolver, WorkspaceScope,
+        WorkspaceSnapshot,
     },
 };
 use ardent_core::actions::{ActionParameter, MoveTarget, WorkspaceActionOffer};
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::view::FieldValue;
-use ardent_format::FormatPlugin;
-use std::collections::BTreeMap;
+use ardent_format::{FormatPlugin, ReceivingBoundary};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::fs::File;
 use std::io;
 use std::ops::Range;
@@ -23,6 +25,40 @@ pub(super) struct Relocation {
     lock: File,
     plugin: FormatPlugin,
     semantic: Option<Semantic>,
+}
+
+pub(super) struct Destination<'a> {
+    pub path: String,
+    pub range: Range<usize>,
+    pub boundary: ReceivingBoundary,
+    payload: &'a str,
+}
+
+impl Destination<'_> {
+    pub(super) fn scope(&self, node: &Node) -> WorkspaceScope {
+        let at = self.boundary.offset as usize;
+        let new = format!(
+            "{}{}{}",
+            self.boundary.prefix, self.payload, self.boundary.suffix
+        );
+        WorkspaceScope {
+            replacements: vec![
+                SourceReplacement {
+                    file: outline::source_file(&node.path),
+                    range: node.range.clone(),
+                    old: self.payload.to_owned(),
+                    new: String::new(),
+                },
+                SourceReplacement {
+                    file: outline::source_file(&self.path),
+                    range: at..at,
+                    old: String::new(),
+                    new,
+                },
+            ],
+            ..Default::default()
+        }
+    }
 }
 
 fn invalid() -> io::Error {
@@ -79,7 +115,7 @@ impl Relocation {
             .map_or("move-node", |s| s.command.id.as_str())
     }
 
-    fn destination(
+    pub(super) fn destination(
         &self,
         snapshot: &WorkspaceSnapshot,
         file: &str,
@@ -124,7 +160,7 @@ impl Relocation {
         let mut snapshot = WorkspaceSnapshot::capture(&self.project, "", active)?;
         snapshot.project(&selected.file, selected.bytes.clone())?;
         let mut parents = Vec::new();
-        let mut requests = Vec::new();
+        let mut candidates = Vec::new();
         for file in snapshot.files().keys() {
             workspace::check_active(active)?;
             let Ok(dest) = self.destination(&snapshot, file, active) else {
@@ -132,14 +168,20 @@ impl Relocation {
             };
             for (index, parent) in dest.outline.nodes.iter().enumerate() {
                 workspace::check_active(active)?;
-                let Ok(scope) = self.transfer(&snapshot, node, &dest, index) else {
+                let Ok(candidate) = self.transfer(&selected.bytes, node, &dest, index) else {
                     continue;
                 };
                 if self.semantic.is_some() {
-                    requests.push(Semantic::request(node, parent, &scope)?);
-                    parents.push(parent.path.clone());
+                    candidates.push(candidate);
                 } else if self
-                    .projected(&snapshot, node, &parent.path, &scope, active)
+                    .projected(
+                        &snapshot,
+                        node,
+                        &parent.path,
+                        &candidate.scope(node),
+                        &mut BTreeMap::new(),
+                        active,
+                    )
                     .is_ok()
                 {
                     parents.push(parent.path.clone());
@@ -148,18 +190,23 @@ impl Relocation {
         }
         workspace::check_active(active)?;
         if let Some(semantic) = &self.semantic
-            && !requests.is_empty()
+            && !candidates.is_empty()
         {
-            match semantic.eligible(&snapshot, &requests, active) {
-                Ok(allowed) => {
-                    parents = parents
-                        .into_iter()
-                        .zip(allowed)
-                        .filter_map(|(path, ok)| ok.then_some(path))
-                        .collect();
-                }
-                Err(_) => parents.clear(),
-            }
+            let results = semantic
+                .eligible(&snapshot, self, node, &candidates, active)
+                .unwrap_or_default();
+            parents = candidates
+                .into_iter()
+                .zip(results)
+                .filter_map(|(candidate, result)| {
+                    let notes = result?;
+                    let path = candidate.path;
+                    if !notes.is_empty() {
+                        offer.destination_effects.insert(path.clone(), notes);
+                    }
+                    Some(path)
+                })
+                .collect();
             workspace::check_active(active)?;
         }
         if parents.is_empty() {
@@ -170,13 +217,13 @@ impl Relocation {
         Ok(())
     }
 
-    fn transfer(
+    pub(super) fn transfer<'a>(
         &self,
-        snapshot: &WorkspaceSnapshot,
+        source: &'a [u8],
         node: &Node,
         dest: &Selection,
         index: usize,
-    ) -> io::Result<WorkspaceScope> {
+    ) -> io::Result<Destination<'a>> {
         let parent = &dest.outline.nodes[index];
         if outline::parent_path(&node.path) == Some(&parent.path)
             || parent.path == node.path
@@ -208,7 +255,6 @@ impl Relocation {
             return Err(denied());
         }
         let file = outline::source_file(&node.path);
-        let source = snapshot.source(&file)?;
         let payload = source.get(node.range.clone()).ok_or_else(invalid)?;
         let boundary = self
             .plugin
@@ -219,38 +265,21 @@ impl Relocation {
         if file == dest.file && (node.range.start..=node.range.end).contains(&at) {
             return Err(invalid());
         }
-        let old = str::from_utf8(payload)
-            .map_err(io::Error::other)?
-            .to_owned();
-        let new = format!("{}{old}{}", boundary.prefix, boundary.suffix);
-        Ok(WorkspaceScope {
-            substitutions: vec![],
-            semantic_digest: None,
-            notes: vec![],
-            moves: Vec::new(),
-            replacements: vec![
-                SourceReplacement {
-                    file,
-                    range: node.range.clone(),
-                    old,
-                    new: String::new(),
-                },
-                SourceReplacement {
-                    file: dest.file.clone(),
-                    range: at..at,
-                    old: String::new(),
-                    new,
-                },
-            ],
+        Ok(Destination {
+            path: parent.path.clone(),
+            range: parent.range.clone(),
+            boundary,
+            payload: str::from_utf8(payload).map_err(io::Error::other)?,
         })
     }
 
-    fn projected(
+    pub(super) fn projected(
         &self,
         snapshot: &WorkspaceSnapshot,
         node: &Node,
         parent: &str,
         scope: &WorkspaceScope,
+        originals: &mut BTreeMap<String, Outline>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit> {
         let mut answer = ProviderEdit {
@@ -259,7 +288,7 @@ impl Relocation {
             replacements: scope.replacements.clone(),
         };
         let checked = snapshot.validate(answer.clone(), scope, active)?;
-        let paths = self.correspondence(&checked, node, parent, &scope.substitutions)?;
+        let paths = self.correspondence(&checked, node, parent, &scope.transfer, originals)?;
         answer.result_path = paths.get(&node.path).ok_or_else(invalid)?.clone();
         Ok(answer)
     }
@@ -269,10 +298,10 @@ impl Relocation {
         edit: &PreparedWorkspaceEdit,
         node: &Node,
         arguments: &[String],
-        substitutions: &[SourceReplacement],
+        evidence: &TransferEvidence,
     ) -> io::Result<BTreeMap<String, String>> {
         let parent = arguments.last().ok_or_else(invalid)?;
-        let paths = self.correspondence(edit, node, parent, substitutions)?;
+        let paths = self.correspondence(edit, node, parent, evidence, &mut BTreeMap::new())?;
         if paths.get(&node.path) != Some(&edit.result_path) {
             return Err(invalid());
         }
@@ -284,66 +313,75 @@ impl Relocation {
         edit: &PreparedWorkspaceEdit,
         node: &Node,
         parent: &str,
-        substitutions: &[SourceReplacement],
+        evidence: &TransferEvidence,
+        originals: &mut BTreeMap<String, Outline>,
     ) -> io::Result<BTreeMap<String, String>> {
         let mut plugin = self.plugin.clone();
-        let file = outline::source_file(&node.path);
-        let destination = outline::source_file(parent);
-        let source = edit.files.get(&file).ok_or_else(invalid)?;
-        let original = plugin
-            .outline(&file, &source.before)
-            .map_err(io::Error::other)?;
-        let start = original
-            .nodes
-            .iter()
-            .position(|old| old == node)
-            .ok_or_else(invalid)?;
-        let moved = &original.nodes[start..placement::subtree_end(&original, start)];
-        let receiving = &edit.files.get(&destination).ok_or_else(invalid)?.before;
-        let outline = plugin
-            .outline(&destination, receiving)
-            .map_err(io::Error::other)?;
-        let index = outline
-            .nodes
-            .iter()
-            .position(|n| n.path == parent)
-            .ok_or_else(invalid)?;
-        let boundary = plugin
-            .receiving_boundary(
-                receiving,
-                &outline,
-                index,
-                &source.before[node.range.clone()],
-            )
-            .map_err(io::Error::other)?
-            .ok_or_else(invalid)?;
-        let inserted = self.insertion_range(edit, node, &destination, boundary.offset as usize)?;
-        let subtree = MovedSubtree {
-            start,
-            moved,
-            substitutions,
-            source: &file,
-            destination: &destination,
-            inserted,
-        };
+        for (path, file) in &edit.files {
+            if let Entry::Vacant(slot) = originals.entry(path.clone()) {
+                slot.insert(
+                    plugin
+                        .outline(path, &file.before)
+                        .map_err(io::Error::other)?,
+                );
+            }
+        }
+        let mut transfers = Vec::new();
+        for (old, parent) in std::iter::once((node.path.as_str(), parent)).chain(
+            evidence
+                .related
+                .iter()
+                .map(|(s, d)| (s.as_str(), d.as_str())),
+        ) {
+            let file = outline::source_file(old);
+            let destination = outline::source_file(parent);
+            let (source, from) = edit.files.get_key_value(&file).ok_or_else(invalid)?;
+            let (destination, to) = edit.files.get_key_value(&destination).ok_or_else(invalid)?;
+            let original = &originals[source];
+            let outline = &originals[destination];
+            let start = original
+                .nodes
+                .iter()
+                .position(|n| n.path == old)
+                .ok_or_else(invalid)?;
+            let moved = &original.nodes[start..placement::subtree_end(original, start)];
+            if old == node.path && moved.first() != Some(node) {
+                return Err(invalid());
+            }
+            let index = outline
+                .nodes
+                .iter()
+                .position(|n| n.path == parent)
+                .ok_or_else(invalid)?;
+            let boundary = plugin
+                .receiving_boundary(
+                    &to.before,
+                    outline,
+                    index,
+                    &from.before[moved[0].range.clone()],
+                )
+                .map_err(io::Error::other)?
+                .ok_or_else(invalid)?;
+            let inserted =
+                self.insertion_range(edit, &moved[0], destination, boundary.offset as usize)?;
+            transfers.push(MovedSubtree {
+                start,
+                moved,
+                substitutions: &evidence.substitutions,
+                source,
+                destination,
+                inserted,
+                parent,
+            });
+        }
         let mut mapping = BTreeMap::new();
-        for (path, change) in &edit.files {
-            let other;
-            let before = if path == &file {
-                &original
-            } else if path == &destination {
-                &outline
-            } else {
-                other = plugin
-                    .outline(path, &change.before)
-                    .map_err(io::Error::other)?;
-                &other
-            };
+        for (path, file) in &edit.files {
+            let before = &originals[path];
             let after = plugin
-                .outline(path, &change.after)
+                .outline(path, &file.after)
                 .map_err(io::Error::other)?;
-            let order = subtree.expected_order(path, before, &after)?;
-            self.map_nodes(edit, path, (&subtree, parent), order, &after, &mut mapping)?;
+            let order = expected_order(&transfers, path, before, &after)?;
+            self.map_nodes(edit, path, &transfers, order, &after, &mut mapping)?;
         }
         mapping.retain(|old, new| old != new);
         Ok(mapping)
@@ -388,25 +426,26 @@ impl Relocation {
         &self,
         edit: &PreparedWorkspaceEdit,
         path: &str,
-        (subtree, parent): (&MovedSubtree, &str),
+        transfers: &[MovedSubtree<'_>],
         order: Vec<&Node>,
         after: &Outline,
         mapping: &mut BTreeMap<String, String>,
     ) -> io::Result<()> {
-        let node = subtree.moved.first().ok_or_else(invalid)?;
         for (old, new) in order.into_iter().zip(&after.nodes) {
-            let expected = if old.path == node.path {
-                Some(parent)
-            } else {
-                outline::parent_path(&old.path)
-            };
+            let expected = transfers
+                .iter()
+                .find(|t| t.moved[0].path == old.path)
+                .map(|t| t.parent)
+                .or_else(|| outline::parent_path(&old.path));
             let expected = expected
                 .map(|p| mapping.get(p).map(String::as_str).ok_or_else(invalid))
                 .transpose()?;
             if !(old.name() == new.name()
                 || self.semantic.is_some()
                     && (repaired_label(edit, path, old, new)
-                        || subtree.repaired_descendant(edit, path, old, new)))
+                        || transfers
+                            .iter()
+                            .any(|t| t.repaired_descendant(edit, path, old, new))))
                 || old.kind != new.kind
                 || old.type_tag != new.type_tag
                 || outline::parent_path(&new.path) != expected
@@ -420,6 +459,7 @@ impl Relocation {
 }
 
 struct MovedSubtree<'a> {
+    parent: &'a str,
     start: usize,
     moved: &'a [Node],
     substitutions: &'a [SourceReplacement],
@@ -459,36 +499,52 @@ impl<'a> MovedSubtree<'a> {
             && workspace::repaired_text(self.source, old.range.clone(), before, self.substitutions)
                 .is_ok_and(|expected| expected != before && expected == after)
     }
-
-    fn expected_order(
-        &self,
-        path: &str,
-        before: &'a Outline,
-        after: &Outline,
-    ) -> io::Result<Vec<&'a Node>> {
-        let mut order = before.nodes.iter().collect::<Vec<_>>();
-        if path == self.source {
-            order.drain(self.start..self.start + self.moved.len());
-        }
-        if path == self.destination {
-            let slot = after
-                .nodes
-                .iter()
-                .enumerate()
-                .skip(1)
-                .find(|(_, n)| self.inserted.contains(&n.range.start))
-                .map(|(i, _)| i)
-                .ok_or_else(invalid)?;
-            if slot > order.len() || after.nodes[slot].range.end > self.inserted.end {
-                return Err(invalid());
-            }
-            order.splice(slot..slot, self.moved);
-        }
-        if order.len() != after.nodes.len() {
+}
+fn expected_order<'a>(
+    moves: &[MovedSubtree<'a>],
+    path: &str,
+    before: &'a Outline,
+    after: &Outline,
+) -> io::Result<Vec<&'a Node>> {
+    let mut order = before.nodes.iter().collect::<Vec<_>>();
+    let mut removals = moves
+        .iter()
+        .filter(|m| m.source == path)
+        .collect::<Vec<_>>();
+    removals.sort_by_key(|m| Reverse(m.start));
+    let mut limit = order.len();
+    for m in removals {
+        if m.start + m.moved.len() > limit {
             return Err(invalid());
         }
-        Ok(order)
+        order.drain(m.start..m.start + m.moved.len());
+        limit = m.start;
     }
+    let mut insertions = moves
+        .iter()
+        .filter(|m| m.destination == path)
+        .collect::<Vec<_>>();
+    insertions.sort_by_key(|m| m.inserted.start);
+    let mut index = 1;
+    for m in insertions {
+        let slot = after
+            .nodes
+            .iter()
+            .enumerate()
+            .skip(index)
+            .find(|(_, n)| m.inserted.contains(&n.range.start))
+            .map(|(i, _)| i)
+            .ok_or_else(invalid)?;
+        if slot > order.len() || after.nodes[slot].range.end > m.inserted.end {
+            return Err(invalid());
+        }
+        order.splice(slot..slot, m.moved);
+        index = slot + m.moved.len();
+    }
+    if order.len() != after.nodes.len() {
+        return Err(invalid());
+    }
+    Ok(order)
 }
 
 // Qualified references can be part of a declaration label, as in an implementation header.
@@ -555,18 +611,12 @@ impl WorkspaceResolver for Relocation {
             .iter()
             .position(|n| n.path == path)
             .ok_or_else(invalid)?;
-        let scope = self.transfer(snapshot, node, &dest, index)?;
+        let source = snapshot.source(&outline::source_file(&node.path))?;
+        let candidate = self.transfer(&source, node, &dest, index)?;
         if let Some(semantic) = &self.semantic {
-            return semantic.resolve(
-                snapshot,
-                node,
-                &dest.outline.nodes[index],
-                scope,
-                active,
-                |file| self.destination(snapshot, file, active),
-            );
+            return semantic.resolve(snapshot, node, &candidate, active, self);
         }
-        Ok(scope)
+        Ok(candidate.scope(node))
     }
     fn fresh_reference_scope(
         &self,
@@ -606,6 +656,13 @@ impl WorkspaceProvider for Relocation {
         scope: &WorkspaceScope,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ProviderEdit> {
-        self.projected(snapshot, node, parent(args)?, scope, active)
+        self.projected(
+            snapshot,
+            node,
+            parent(args)?,
+            scope,
+            &mut BTreeMap::new(),
+            active,
+        )
     }
 }

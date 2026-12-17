@@ -14,11 +14,16 @@ mod gaps;
 
 impl Selection {
     pub(super) fn movable_node(&self) -> io::Result<Option<usize>> {
-        let Some(index) = self.index.filter(|&index| index != 0) else {
+        let Some(index) = self.index else {
             return Ok(None);
         };
+        Ok(self.movable_at(index)?.then_some(index))
+    }
+
+    pub(super) fn movable_at(&self, index: usize) -> io::Result<bool> {
         let node = &self.outline.nodes[index];
-        if node.range.is_empty()
+        if index == 0
+            || node.range.is_empty()
             || self
                 .disabled_actions
                 .get(&node.path)
@@ -30,9 +35,9 @@ impl Selection {
                 .iter()
                 .any(|grant| grant.verb == ActionVerb::MoveNode)
         {
-            return Ok(None);
+            return Ok(false);
         }
-        Ok(Some(index))
+        Ok(true)
     }
 
     fn movable_siblings(&self) -> io::Result<Option<(usize, Vec<usize>)>> {

@@ -25,7 +25,7 @@ struct Binding {
     length: usize,
 }
 
-fn location(s: &Site) -> Span {
+pub(super) fn location(s: &Site) -> Span {
     Span {
         file: s.file.clone(),
         start: s.start,
@@ -130,13 +130,13 @@ impl Parameters {
             .destinations
             .pop()
             .flatten()
-            .ok_or_else(|| error("Incompatible inherent implementation"))?;
+            .ok_or_else(|| error("Incompatible Rust declaration"))?;
         let source = candidates.source;
         let owner = location(&target.self_type);
         if !repairs::contains(&request.destination, &owner)
             || source.parameters.len() != target.parameters.len()
         {
-            return Err(error("Invalid enclosing Rust implementation"));
+            return Err(error("Invalid enclosing Rust declaration"));
         }
         let documents = Documents {
             request,
@@ -302,6 +302,7 @@ mod tests {
                 previous: None,
                 visibility: vec![],
                 changed: vec![],
+                related_uses: Default::default(),
             };
             let candidates = engine
                 .candidates(snapshot, &locations)

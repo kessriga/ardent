@@ -19,6 +19,7 @@ impl ActionChoice {
             _ => return None,
         };
         Some(WorkspaceActionOffer {
+            destination_effects: Default::default(),
             id,
             result: result.into(),
             node_path: self.node_path.clone(),

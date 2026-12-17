@@ -74,7 +74,10 @@ pub(crate) struct Selection {
 enum SourcePreview<'a> {
     Hosted(Option<StagedSource>, &'a BTreeMap<String, StagedSource>),
     Workspace(&'a workspace::WorkspaceSnapshot),
-    Approved(&'a workspace::PreparedWorkspaceEdit),
+    Approved(
+        &'a workspace::PreparedWorkspaceEdit,
+        &'a views::transfer::ProjectedTags,
+    ),
 }
 
 impl SourcePreview<'_> {
@@ -113,9 +116,9 @@ impl SourcePreview<'_> {
                     tags: snapshot.projected_tags.get(file).cloned(),
                 }
             }
-            Self::Approved(edit) => {
+            Self::Approved(edit, original_tags) => {
                 for (other, change) in &edit.files {
-                    bind(other, &change.before, None)?;
+                    bind(other, &change.before, original_tags.get(other))?;
                 }
                 let change = edit
                     .files
@@ -123,7 +126,7 @@ impl SourcePreview<'_> {
                     .ok_or_else(|| io::Error::other("Missing approved source"))?;
                 StagedSource {
                     bytes: change.before.clone(),
-                    tags: None,
+                    tags: original_tags.get(file).cloned(),
                 }
             }
         })

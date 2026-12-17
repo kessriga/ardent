@@ -17,11 +17,92 @@ fn semantic_move_older_components_cannot_substitute_parameters() -> Result<(), B
     use ardent_format::move_parameters::Extent;
     let plugin = common::plugin("markdown")?;
     assert!(!plugin.supports_move_parameters()?);
+    use ardent_format::related_moves::{CallerRequest, Extent as CallerExtent, Kind};
+    assert!(
+        plugin
+            .related_callers(
+                b"x",
+                &[CallerRequest {
+                    usage: CallerExtent { start: 0, end: 1 },
+                    target: "crate::Control".into(),
+                    change: Kind::Qualifier,
+                }]
+            )?
+            .is_none()
+    );
     let range = Extent { start: 0, end: 1 };
     assert!(
         plugin
             .move_parameters(b"T", range, &[], &[range])?
             .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn semantic_move_related_moves_require_trait_implementations_on_both_sides()
+-> Result<(), Box<dyn Error>> {
+    use ardent_format::related_moves::{Extent, Pair};
+    let rust = common::plugin("rust")?;
+    let source = b"impl Engine for Motor { fn reset(){} }";
+    let name = Extent { start: 27, end: 32 };
+    let block = Extent { start: 0, end: 4 };
+    let dest = b"impl Control for Motor {}";
+    let pair = Pair { name, block };
+    let transfers = rust
+        .related_moves(source, dest, &[pair])?
+        .ok_or("missing override")?;
+    let [transfer] = transfers.as_slice() else {
+        return Err("wrong number of overrides".into());
+    };
+    assert_eq!(transfer.insertion as usize, dest.len() - 1);
+    assert_eq!(
+        &source[transfer.item.start as usize..transfer.item.end as usize],
+        b"fn reset(){}"
+    );
+    assert!(
+        rust.related_moves(source, b"impl Motor {}", &[pair])?
+            .is_none()
+    );
+    assert!(
+        rust.related_moves(source, dest, &[pair, Pair { name: block, block }])?
+            .is_none()
+    );
+    use ardent_format::related_moves::{CallerRequest, Kind};
+    let caller = "fn call(m:&Motor) { <Motor as app::Engine>::reset(m); m.reset(); }";
+    let at = |i: usize| Extent {
+        start: i as u32,
+        end: i as u32 + 5,
+    };
+    let request = |usage, change| CallerRequest {
+        usage,
+        target: "app::Control".into(),
+        change,
+    };
+    let mut requests = [
+        request(at(caller.find("reset").ok_or("usage")?), Kind::Qualifier),
+        request(
+            at(caller.rfind("reset").ok_or("method")?),
+            Kind::CallerImport,
+        ),
+    ];
+    let edits = rust
+        .related_callers(caller.as_bytes(), &requests)?
+        .ok_or("missing repairs")?;
+    let [fix, import] = edits.as_slice() else {
+        return Err("wrong number of caller repairs".into());
+    };
+    assert_eq!(
+        &caller[fix.site.start as usize..fix.site.end as usize],
+        "app::Engine"
+    );
+    assert_eq!(fix.text, "app::Control");
+    assert_eq!((import.site.start, import.site.end), (0, 0));
+    assert_eq!(import.text, "use app::Control as _;\n");
+    requests[1].change = Kind::Qualifier;
+    assert!(
+        rust.related_callers(caller.as_bytes(), &requests)?
+            .is_none()
     );
     Ok(())
 }
@@ -59,7 +140,7 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
     assert_eq!(movement.target, "declaration");
     assert_eq!(
         movement.parent_types,
-        ["rust.file", "rust.inherent-impl", "rust.mod"]
+        ["rust.file", "rust.inherent-impl", "rust.mod", "rust.trait"]
     );
     let [destination] = movement.parameters.as_slice() else {
         return Err("Move requires one destination".into());
@@ -81,7 +162,11 @@ fn semantic_rename_inherits_its_offline_contract_and_uses_the_identifier_span()
     let mut catalog = TagDefinitions::default();
     catalog.resolve_formats(rust.tag_definitions()?, Default::default())?;
     assert!(catalog.accepts_subtree("rust.inherent-impl", &[], "rust.fn"));
-    assert!(!catalog.accepts_subtree("rust.trait-impl", &[], "rust.fn"));
+    for owner in ["rust.trait", "rust.trait-impl"] {
+        for child in ["rust.fn", "rust.type", "rust.const"] {
+            assert!(catalog.accepts_subtree(owner, &[], child));
+        }
+    }
     assert!(!catalog.accepts_subtree("rust.inherent-impl", &[], "rust.const"));
     let tag = catalog
         .inspect_tag("rust.rename")

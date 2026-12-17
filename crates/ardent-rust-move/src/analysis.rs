@@ -16,6 +16,7 @@ mod coverage;
 mod diagnostics;
 mod impact;
 pub(crate) mod owners;
+pub(crate) mod traits;
 mod types;
 use types::TypeCheck;
 
@@ -45,6 +46,17 @@ fn at(path: &str, node: &SyntaxNode, why: String) -> String {
     )
 }
 
+fn empty_evidence() -> Evidence {
+    Evidence {
+        owner: None,
+        coverage: Coverage::Complete,
+        root: String::new(),
+        access: Access::default(),
+        production: Default::default(),
+        tests: Default::default(),
+    }
+}
+
 pub(super) fn collect(
     project: &Project,
     identifier: Site,
@@ -56,14 +68,7 @@ pub(super) fn collect(
         project,
         sema: Semantics::new(&project.db),
     };
-    let mut evidence = Evidence {
-        owner: None,
-        coverage: Coverage::Complete,
-        root: String::new(),
-        access: Access::default(),
-        production: Default::default(),
-        tests: Default::default(),
-    };
+    let mut evidence = empty_evidence();
     let changed = if changed.is_empty() {
         std::slice::from_ref(&identifier.file)
     } else {
@@ -92,7 +97,7 @@ pub(super) fn collect(
         let bindings = evidence.bindings(build);
         bindings.diagnostics = model.diagnostics(changed, build)?;
         bindings.dependencies = dependencies;
-        model.impact(def, &identifier, &visibility, build, &mut evidence)?;
+        model.impact(Some((def, &identifier)), &visibility, build, &mut evidence)?;
     }
     Ok(evidence)
 }
@@ -371,6 +376,21 @@ impl<'db> Model<'db> {
                 Some(NameRefClass::Definition(def, _)) => Ok(Some(def)),
                 Some(NameRefClass::FieldShorthand { field_ref, .. }) => {
                     Ok(Some(Definition::Field(field_ref)))
+                }
+                // A bare prelude bound on Self travels with the method. The worker has no sysroot.
+                None if owners::prelude_bound(name.text())
+                    && node
+                        .ancestors()
+                        .find_map(ast::TypeBound::cast)
+                        .is_some_and(|b| b.syntax().text() == name.text())
+                    && node
+                        .ancestors()
+                        .find_map(ast::WherePred::cast)
+                        .and_then(|p| p.ty())
+                        .is_some_and(|t| t.syntax().text() == "Self")
+                    && node.ancestors().any(|a| ast::Trait::can_cast(a.kind())) =>
+                {
+                    Ok(None)
                 }
                 _ => Err(format!("Unresolved Rust dependency {name}")),
             };

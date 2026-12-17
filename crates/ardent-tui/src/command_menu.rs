@@ -340,6 +340,7 @@ mod tests {
             workspace: ids
                 .into_iter()
                 .map(|id| WorkspaceActionOffer {
+                    destination_effects: Default::default(),
                     id: ActionId::Workspace(id.into()),
                     node_path: node.path.clone(),
                     granted_by: vec![node.type_tag.clone()],

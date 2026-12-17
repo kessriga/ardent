@@ -242,6 +242,31 @@ impl<'a> Target<'a> {
         })
     }
 
+    pub(super) fn same_access(&self, other: &Target<'_>) -> io::Result<bool> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let access = |target: &Target<'_>| -> io::Result<_> {
+                let file = target.revision.identity.as_file();
+                let metadata = file.metadata()?;
+                Ok((
+                    metadata.mode(),
+                    metadata.uid(),
+                    metadata.gid(),
+                    #[cfg(target_os = "macos")]
+                    exacl::getfacl(unix_metadata::inode_path(&metadata), None)?,
+                    #[cfg(any(target_os = "linux", target_os = "android"))]
+                    unix_metadata::access_acl(file)?,
+                ))
+            };
+            Ok(access(self)? == access(other)?)
+        }
+        #[cfg(windows)]
+        {
+            Ok(self.revision.metadata.same_access(&other.revision.metadata))
+        }
+    }
+
     pub(super) fn verify(&self, original: &[u8]) -> io::Result<()> {
         self.verify_against(original, None)
     }

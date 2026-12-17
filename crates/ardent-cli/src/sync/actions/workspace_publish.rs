@@ -856,7 +856,7 @@ mod tests {
         Ok((
             dir,
             PreparedWorkspaceEdit {
-                substitutions: vec![],
+                transfer: Default::default(),
                 semantic_digest: None,
                 notes: Vec::new(),
                 result_path: "a.rs#new".into(),

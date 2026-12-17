@@ -2,13 +2,13 @@
 use super::{Build, MAX_SITES, Model, Project, Site, inherent, inherent_owner};
 use crate::Conflict;
 use ardent_rust_project::identifiers;
-use hir::{GenericParam, Semantics};
+use hir::{GenericDef, GenericParam, Semantics, Trait};
 use ide_db::{FileId, defs::Definition};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, mem};
 use syntax::{
     AstNode, SyntaxKind, SyntaxNode, TextRange, TextSize, algo,
-    ast::{self, HasGenericParams, HasName, HasTypeBounds},
+    ast::{self, HasGenericArgs, HasGenericParams, HasName, HasTypeBounds},
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -16,6 +16,7 @@ pub struct Parameter {
     pub declaration: Site,
     pub name: String,
     pub uses: Vec<Site>,
+    is_const: bool,
 }
 
 impl Parameter {
@@ -34,34 +35,43 @@ pub struct Owner {
     contract: Contract,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 struct Contract {
     receiver: Vec<Part>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trait_arguments: Vec<Part>,
     bounds: BTreeSet<(Vec<Part>, Vec<Part>)>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-enum Part {
+pub(crate) enum Part {
     Declaration(Site),
     Parameter(usize),
     Token(String),
     Prelude(Site, String),
 }
 
+impl Part {
+    pub(crate) fn translate<E>(
+        parts: &mut [Self],
+        map: &impl Fn(Site) -> Result<Site, E>,
+    ) -> Result<(), E> {
+        for part in parts {
+            if let Self::Declaration(site) | Self::Prelude(site, _) = part {
+                *site = map(site.clone())?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Contract {
     fn translate<E>(&mut self, map: &impl Fn(Site) -> Result<Site, E>) -> Result<(), E> {
-        let apply = |parts: &mut Vec<Part>| -> Result<(), E> {
-            for part in parts {
-                if let Part::Declaration(site) | Part::Prelude(site, _) = part {
-                    *site = map(site.clone())?;
-                }
-            }
-            Ok(())
-        };
-        apply(&mut self.receiver)?;
+        Part::translate(&mut self.receiver, map)?;
+        Part::translate(&mut self.trait_arguments, map)?;
         for (mut lhs, mut rhs) in mem::take(&mut self.bounds) {
-            apply(&mut lhs)?;
-            apply(&mut rhs)?;
+            Part::translate(&mut lhs, map)?;
+            Part::translate(&mut rhs, map)?;
             self.bounds.insert((lhs, rhs));
         }
         Ok(())
@@ -69,6 +79,20 @@ impl Contract {
 }
 
 impl Owner {
+    pub(super) fn check_member(&self, item: &SyntaxNode) -> Result<(), String> {
+        if FunctionNames::collect(item)?.conflicts(self) {
+            return Err(format!(
+                "Rust member would shadow an enclosing parameter in {}",
+                self.self_type.file
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.contract == other.contract
+    }
+
     pub(crate) fn verify(
         mut self,
         after: Self,
@@ -143,15 +167,11 @@ impl FunctionNames {
         Ok(names)
     }
 
-    fn conflicts(&self, order: &[GenericParam], owner: &Owner) -> bool {
-        order
-            .iter()
-            .zip(&owner.parameters)
-            .any(|(param, declaration)| {
-                let name = identifiers::normalized(&declaration.name).collect::<String>();
-                self.generics.contains(&name)
-                    || matches!(param, GenericParam::ConstParam(_)) && self.patterns.contains(&name)
-            })
+    fn conflicts(&self, owner: &Owner) -> bool {
+        owner.parameters.iter().any(|declaration| {
+            let name = identifiers::normalized(&declaration.name).collect::<String>();
+            self.generics.contains(&name) || declaration.is_const && self.patterns.contains(&name)
+        })
     }
 }
 
@@ -174,10 +194,10 @@ pub(crate) fn candidates(
         let destinations = locations
             .iter()
             .map(|location| {
-                let (order, target) = model.destination(build, root, location)?;
+                let target = model.destination(build, root, location)?;
                 (source.self_type != target.self_type
                     && source.contract == target.contract
-                    && !names.conflicts(&order, &target))
+                    && !names.conflicts(&target))
                 .then_some(target)
             })
             .collect();
@@ -209,12 +229,7 @@ fn parameter_name(p: &ast::GenericParam) -> Result<SyntaxNode, String> {
 }
 
 impl Model<'_> {
-    fn destination(
-        &self,
-        build: Build,
-        root: FileId,
-        location: &Site,
-    ) -> Option<(Vec<GenericParam>, Owner)> {
+    fn destination(&self, build: Build, root: FileId, location: &Site) -> Option<Owner> {
         let file = self.project.id(&location.file, build).ok()?;
         if self.project.root(&self.sema, file).ok()? != root {
             return None;
@@ -238,7 +253,9 @@ impl Model<'_> {
         {
             return None;
         }
-        self.header(file, &block).ok()
+        inherent(&block)
+            .then(|| self.header(file, &block).ok().map(|(_, owner)| owner))
+            .flatten()
     }
 
     pub(super) fn owner(&self, file: FileId, item: &SyntaxNode) -> Result<Option<Owner>, String> {
@@ -246,21 +263,55 @@ impl Model<'_> {
             return Ok(None);
         };
         let (order, mut owner) = self.header(file, &block)?;
-        let function = ast::Fn::cast(item.clone()).ok_or("Expected an inherent function")?;
-        owner.repeated_bounds = self.repeated_bounds(file, &function, &order, &owner.contract)?;
+        self.member_uses(file, &block, item, &order, &mut owner)?;
+        Ok(Some(owner))
+    }
+
+    pub(super) fn member_uses(
+        &self,
+        file: FileId,
+        block: &ast::Impl,
+        item: &SyntaxNode,
+        order: &[GenericParam],
+        owner: &mut Owner,
+    ) -> Result<(), String> {
+        if let Some(function) = ast::Fn::cast(item.clone()) {
+            owner.repeated_bounds =
+                self.repeated_bounds(file, &function, order, &owner.contract)?;
+        }
+        let origin = self
+            .sema
+            .to_def(block)
+            .ok_or("Missing Rust implementation")?;
+        self.record_uses(file, item, order, owner, GenericDef::Impl(origin))
+    }
+
+    fn record_uses(
+        &self,
+        file: FileId,
+        item: &SyntaxNode,
+        order: &[GenericParam],
+        owner: &mut Owner,
+        origin: GenericDef,
+    ) -> Result<(), String> {
         for node in item.descendants() {
-            if let Some(param) = self.parameter(&node)
+            if let Some(name) = ast::NameRef::cast(node.clone())
+                && name.text() == "Self"
+            {
+                let parent = match self.reference(&node)? {
+                    Some(Definition::SelfType(def)) => GenericDef::Impl(def),
+                    Some(Definition::GenericParam(p)) => p.parent(),
+                    _ => return Err("Cannot verify Rust Self binding".into()),
+                };
+                if parent == origin {
+                    owner.self_uses.push(self.site(file, node.text_range())?);
+                }
+            } else if let Some(param) = self.parameter(&node)
                 && let Some(i) = order.iter().position(|p| *p == param)
             {
                 owner.parameters[i]
                     .uses
                     .push(self.site(file, node.text_range())?);
-            } else if let Some(name) = ast::NameRef::cast(node.clone())
-                && name.text() == "Self"
-                && let Some(Definition::SelfType(def)) = self.reference(&node)?
-                && Some(def) == self.sema.to_def(&block)
-            {
-                owner.self_uses.push(self.site(file, node.text_range())?);
             }
         }
         if owner.parameters.iter().map(|p| p.uses.len()).sum::<usize>()
@@ -270,7 +321,7 @@ impl Model<'_> {
         {
             return Err("Excessive Rust parameter uses".into());
         }
-        Ok(Some(owner))
+        Ok(())
     }
 
     // A repeated bare prelude bound has the same lookup scope as the verified impl predicate.
@@ -365,27 +416,77 @@ impl Model<'_> {
         })
     }
 
-    fn header(
+    pub(super) fn header(
         &self,
         file: FileId,
         block: &ast::Impl,
     ) -> Result<(Vec<GenericParam>, Owner), String> {
-        let missing = "Cannot resolve inherent implementation";
-        if !inherent(block) {
-            return Err(missing.into());
-        }
+        let missing = "Cannot resolve implementation";
         let ty = self
             .sema
             .to_def(block)
             .ok_or(missing)?
             .self_ty(self.sema.db);
-        if ty.as_adt().is_none() || ty.contains_unknown() {
+        if (inherent(block) && ty.as_adt().is_none()) || ty.contains_unknown() {
             return Err(missing.into());
         }
         let mut order = Vec::new();
         let applied = block.self_ty().ok_or(missing)?;
-        let receiver = self.parts(applied.syntax(), &mut order)?;
-        let mut bounds = BTreeSet::new();
+        let mut contract = Contract {
+            receiver: self.parts(applied.syntax(), &mut order)?,
+            ..Default::default()
+        };
+        if let Some(trait_ty) = block.trait_() {
+            let path = ast::PathType::cast(trait_ty.syntax().clone())
+                .and_then(|p| p.path())
+                .ok_or(missing)?;
+            if let Some(args) = path.segment().and_then(|s| s.generic_arg_list()) {
+                contract.trait_arguments = self.parts(args.syntax(), &mut order)?;
+            }
+        }
+        self.enclosing(file, block, applied.syntax().text_range(), contract, order)
+    }
+
+    pub(super) fn trait_header(
+        &self,
+        file: FileId,
+        block: &ast::Trait,
+        item: Option<&SyntaxNode>,
+    ) -> Result<Owner, String> {
+        let params = block
+            .generic_param_list()
+            .into_iter()
+            .flat_map(|l| l.generic_params());
+        let mut order = Vec::new();
+        for p in params {
+            let (def, _, _) = self.declaration_parts(p, &mut Vec::new())?;
+            order.push(def);
+        }
+        let name = block.name().ok_or("Missing Rust trait name")?;
+        let (order, mut owner) = self.enclosing(
+            file,
+            block,
+            name.syntax().text_range(),
+            Contract::default(),
+            order,
+        )?;
+        if let Some(item) = item {
+            let origin = self.sema.to_def(block).ok_or("Missing Rust trait")?;
+            self.record_uses(file, item, &order, &mut owner, GenericDef::Trait(origin))?;
+        }
+        Ok(owner)
+    }
+
+    fn enclosing(
+        &self,
+        file: FileId,
+        block: &impl HasGenericParams,
+        site: TextRange,
+        mut contract: Contract,
+        mut order: Vec<GenericParam>,
+    ) -> Result<(Vec<GenericParam>, Owner), String> {
+        let missing = "Cannot resolve enclosing Rust parameters";
+        let bounds = &mut contract.bounds;
         let mut parameters = vec![None; order.len()];
         for p in block
             .generic_param_list()
@@ -393,7 +494,16 @@ impl Model<'_> {
             .flat_map(|l| l.generic_params())
         {
             let name = parameter_name(&p)?;
-            let (def, list, kind) = self.declaration_parts(p, &mut order)?;
+            let default = match &p {
+                ast::GenericParam::TypeParam(p) => p.default_type().map(|v| v.syntax().clone()),
+                ast::GenericParam::ConstParam(p) => p.default_val().map(|v| v.syntax().clone()),
+                _ => None,
+            };
+            let (def, list, mut kind) = self.declaration_parts(p, &mut order)?;
+            if let Some(default) = default {
+                kind.push(Part::Token("=".into()));
+                kind.extend(self.parts(&default, &mut order)?);
+            }
             let index = order
                 .iter()
                 .position(|d| *d == def)
@@ -403,6 +513,7 @@ impl Model<'_> {
                 declaration: self.site(file, name.text_range())?,
                 name: name.text().to_string(),
                 uses: vec![],
+                is_const: matches!(def, GenericParam::ConstParam(_)),
             });
             let key = vec![Part::Parameter(index)];
             bounds.insert((key.clone(), kind));
@@ -434,14 +545,14 @@ impl Model<'_> {
         Ok((
             order,
             Owner {
-                self_type: self.site(file, applied.syntax().text_range())?,
+                self_type: self.site(file, site)?,
                 parameters: parameters
                     .into_iter()
                     .collect::<Option<_>>()
                     .ok_or(missing)?,
                 self_uses: vec![],
                 repeated_bounds: vec![],
-                contract: Contract { receiver, bounds },
+                contract,
             },
         ))
     }
@@ -458,19 +569,7 @@ impl Model<'_> {
         }
         // The worker has no sysroot. A bare prelude trait has the same lookup scope only in the same module.
         let name = bound.syntax().text().to_string();
-        if !matches!(
-            name.as_str(),
-            "Clone"
-                | "Copy"
-                | "Default"
-                | "Sized"
-                | "Send"
-                | "Sync"
-                | "Eq"
-                | "Ord"
-                | "PartialEq"
-                | "PartialOrd"
-        ) {
+        if !prelude_bound(&name) {
             return parts;
         }
         let scope = bound
@@ -480,6 +579,51 @@ impl Model<'_> {
             .and_then(|m| m.name())
             .map_or_else(|| TextRange::empty(0.into()), |m| m.syntax().text_range());
         Ok(vec![Part::Prelude(self.site(file, scope)?, name)])
+    }
+
+    // A method can keep the same declaration while selecting a different impl of Base<T>.
+    // Compare the resolved paths, including const arguments that inference omits.
+    pub(super) fn same_supertrait_arguments(
+        &self,
+        source: Trait,
+        target: Trait,
+        dependency: Trait,
+        member: &SyntaxNode,
+    ) -> Result<bool, String> {
+        let db = self.sema.db;
+        let applied = |owner: Trait| -> Result<_, String> {
+            let mut paths = BTreeSet::new();
+            // The member's own where clause travels with it.
+            let mut declarations = vec![(source, member.clone())];
+            for parent in owner.all_supertraits(db) {
+                let item = self
+                    .sema
+                    .source(parent)
+                    .ok_or("Missing Rust supertrait")?
+                    .value;
+                declarations.push((parent, item.syntax().clone()));
+            }
+            for (parent, node) in declarations {
+                let mut params = GenericDef::Trait(parent).params(db);
+                for bound in self_bounds(&node) {
+                    let Some(ast::Type::PathType(ty)) = bound.ty() else {
+                        continue;
+                    };
+                    let Some(tr) = ty.path().and_then(|p| self.sema.resolve_trait(&p)) else {
+                        continue;
+                    };
+                    if tr == dependency
+                        || (tr.type_or_const_param_count(db, false) > 0
+                            && tr.all_supertraits(db).contains(&dependency))
+                    {
+                        paths.insert(self.parts(bound.syntax(), &mut params)?);
+                    }
+                }
+            }
+            Ok(paths)
+        };
+        let before = applied(source)?;
+        Ok(!before.is_empty() && before == applied(target)?)
     }
 
     // Number parameters by first occurrence in the applied type, independently of declaration order.
@@ -524,4 +668,34 @@ impl Model<'_> {
         }
         Ok(result)
     }
+}
+
+fn self_bounds(node: &SyntaxNode) -> impl Iterator<Item = ast::TypeBound> {
+    let predicates = node
+        .children()
+        .filter_map(ast::WhereClause::cast)
+        .flat_map(|clause| clause.predicates())
+        .filter(|p| p.ty().is_some_and(|ty| ty.syntax().text() == "Self"))
+        .filter_map(|p| p.type_bound_list());
+    ast::Trait::cast(node.clone())
+        .and_then(|t| t.type_bound_list())
+        .into_iter()
+        .chain(predicates)
+        .flat_map(|list| list.bounds())
+}
+
+pub(super) fn prelude_bound(name: &str) -> bool {
+    matches!(
+        name,
+        "Clone"
+            | "Copy"
+            | "Default"
+            | "Sized"
+            | "Send"
+            | "Sync"
+            | "Eq"
+            | "Ord"
+            | "PartialEq"
+            | "PartialOrd"
+    )
 }

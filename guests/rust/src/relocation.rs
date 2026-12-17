@@ -7,7 +7,7 @@ const ITEMS: [&str; 6] = ["fn", "struct", "enum", "const", "static", "type"];
 #[cfg(target_arch = "wasm32")]
 ardent_format_guest::relocation::export!(Component with_types_in ardent_format_guest::relocation);
 
-fn module_level(node: Node<'_>) -> bool {
+pub(super) fn module_level(node: Node<'_>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -31,6 +31,26 @@ pub(super) fn function_owner(item: Node<'_>) -> Option<Node<'_>> {
     item.parent()?.parent().filter(|n| inherent(*n))
 }
 
+pub(super) fn trait_block(n: Node<'_>) -> bool {
+    module_level(n)
+        && (n.kind() == "trait_item"
+            || n.kind() == "impl_item" && n.child_by_field_name("trait").is_some())
+}
+
+pub(super) fn trait_owner(item: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(
+        item.kind(),
+        "function_item"
+            | "function_signature_item"
+            | "const_item"
+            | "associated_type"
+            | "type_item"
+    ) {
+        return None;
+    }
+    item.parent()?.parent().filter(|n| trait_block(*n))
+}
+
 impl Guest for Component {
     fn receipts() -> Vec<Receipt> {
         ["file", "mod"]
@@ -43,6 +63,10 @@ impl Guest for Component {
                 parent: "inherent-impl".into(),
                 children: vec!["fn".into()],
             }])
+            .chain(["trait", "trait-impl"].map(|parent| Receipt {
+                parent: parent.into(),
+                children: vec!["fn".into(), "const".into(), "type".into()],
+            }))
             .collect()
     }
     fn select(source: Vec<u8>, node: u32) -> Result<Option<Selection>, String> {
@@ -53,7 +77,9 @@ impl Guest for Component {
                 .with_siblings(&source, &[node], |items| {
                     let item = items.first()?;
                     (ITEMS.contains(&item.kind.as_str())
-                        && (module_level(item.syntax) || function_owner(item.syntax).is_some()))
+                        && (module_level(item.syntax)
+                            || function_owner(item.syntax).is_some()
+                            || trait_owner(item.syntax).is_some_and(|p| p.kind() == "trait_item")))
                     .then(|| Selection {
                         start: item.span.start as u32,
                         end: item.span.end as u32,
@@ -77,6 +103,7 @@ impl Guest for Component {
                     .with_siblings(&source, &[index], |items| {
                         let module = items.first()?.syntax;
                         if !(inherent(module)
+                            || trait_block(module)
                             || module.kind() == "mod_item" && module_level(module))
                         {
                             return None;
@@ -119,6 +146,24 @@ impl Guest for Component {
 mod tests {
     use super::*;
     #[test]
+    fn selects_trait_declarations_but_not_implementations() -> Result<(), String> {
+        let source = b"trait Engine { fn run(&self); type Output; const MAX: u8; fn stop(){} }";
+        let nodes = ardent_format_guest::scan(crate::plugin().as_ref(), source)
+            .map_err(|e| format!("{e:?}"))?;
+        let mut count = 0;
+        for (i, n) in nodes.iter().enumerate() {
+            if matches!(n.kind.as_str(), "fn" | "const" | "type") {
+                let selection = Component::select(source.to_vec(), i as u32)?
+                    .ok_or("missing trait selection")?;
+                assert!(!selection.structural);
+                count += 1;
+            }
+        }
+        assert_eq!(count, 4);
+        Ok(())
+    }
+
+    #[test]
     fn selects_module_items_and_only_inherent_functions() -> Result<(), String> {
         for body in [
             "fn f() {}",
@@ -155,7 +200,7 @@ mod tests {
         assert_eq!(boundary.offset as usize, source.len() - 1);
         for source in [
             "mod a {}",
-            "trait T { fn f(); }",
+            "impl Trait for T { const N: u8 = 0; type Item = T; }",
             "impl Trait for T { fn f(){} }",
             "impl T { const N: usize = 0; }",
             "fn outer(){fn inner(){}}",
@@ -164,7 +209,7 @@ mod tests {
                 .map_err(|e| format!("{e:?}"))?;
             for (index, n) in nodes.iter().enumerate() {
                 if n.kind == "mod"
-                    || (matches!(n.kind.as_str(), "fn" | "const") && n.parent.is_some())
+                    || (matches!(n.kind.as_str(), "fn" | "const" | "type") && n.parent.is_some())
                 {
                     assert!(Component::select(source.as_bytes().to_vec(), index as u32)?.is_none());
                 }

@@ -4,8 +4,10 @@
 mod analysis;
 mod project;
 pub use analysis::owners::{Candidates, Owner, Parameter};
+pub use analysis::traits::{Caller, CallerAction, Implementation, TraitEvidence, TraitMove};
 mod verification;
 
+use analysis::owners::Part;
 use ardent_rust_project::DiscoveryError;
 use project::{Build, Project};
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,9 @@ pub struct Snapshot {
     /// Files changed by the verified edits, in both snapshots.
     #[serde(default)]
     pub changed: Vec<String>,
+    /// Other calls and paths in modules whose trait imports change.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub related_uses: BTreeSet<Site>,
 }
 
 /// Visibility roots in the original crate, keyed by field name for structs.
@@ -42,7 +47,7 @@ pub struct Access {
     fields: BTreeMap<String, Vec<String>>,
 }
 
-#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct Dependency {
     pub usage: Site,
     pub target: Site,
@@ -69,19 +74,23 @@ impl Evidence {
     }
 }
 
-#[derive(Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Bindings {
     callers: BTreeSet<Site>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    trait_arguments: BTreeSet<(Site, Build, Vec<Vec<Part>>)>,
     dependencies: BTreeSet<Dependency>,
     affected: BTreeSet<Dependency>,
     globs: BTreeSet<Dependency>,
     diagnostics: Diagnostics,
 }
 
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Diagnostics {
     used_imports: BTreeSet<Site>,
     shadowed: BTreeSet<Site>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    errors: BTreeSet<(Site, Build, String)>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,7 +99,7 @@ enum Coverage {
     Incomplete(String),
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Conflict {
     Incomplete(String),
     Discovery(DiscoveryError),
@@ -135,6 +144,25 @@ impl Engine {
         let project = self.load(snapshot.files)?;
         hir::attach_db(&project.db, || {
             analysis::owners::candidates(project, &snapshot.identifier, locations)
+        })
+        .map_err(Conflict::Resolution)
+    }
+
+    /// Resolve a trait member and its implementation set in the supplied project.
+    pub fn trait_moves(
+        &mut self,
+        snapshot: Snapshot,
+        locations: &[Site],
+    ) -> Result<TraitEvidence, Conflict> {
+        let project = self.load(snapshot.files)?;
+        hir::attach_db(&project.db, || {
+            analysis::traits::inspect(
+                project,
+                &snapshot.identifier,
+                locations,
+                &snapshot.visibility,
+                &snapshot.related_uses,
+            )
         })
         .map_err(Conflict::Resolution)
     }

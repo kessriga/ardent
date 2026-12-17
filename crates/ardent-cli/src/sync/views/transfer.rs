@@ -4,7 +4,7 @@ use crate::sync::{actions, config_references, source_insertion::Target};
 use ardent_core::{
     config,
     layout::ARDENT_DIR,
-    structure,
+    outline, structure,
     tags::TagDefinitions,
     view::{AnchorIndex, ViewFile},
 };
@@ -13,6 +13,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+
+type Donors = BTreeMap<PathBuf, BTreeSet<PathBuf>>;
+
+pub(in crate::sync) type ProjectedTags = BTreeMap<String, (Option<String>, ViewFile)>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,7 +221,7 @@ impl Transfer {
         if text != updated {
             writes.insert(config, Some(updated));
         }
-        Ok(Self {
+        let transfer = Self {
             notes: vec![],
             semantic_digest: None,
             completed: BTreeSet::new(),
@@ -226,7 +230,9 @@ impl Transfer {
             positions,
             original,
             writes,
-        })
+        };
+        transfer.write_order(&transfer.view_donors()?)?;
+        Ok(transfer)
     }
 
     pub fn advance_positions(&self, revisions: &mut BTreeMap<String, String>) {
@@ -268,10 +274,94 @@ impl Transfer {
         Ok(())
     }
 
+    fn inverse_paths(&self) -> BTreeMap<String, String> {
+        self.paths
+            .iter()
+            .map(|(old, new)| (new.clone(), old.clone()))
+            .collect()
+    }
+
+    // The approved entries survive partial publication, even if a donor has already been removed.
+    fn view_donors(&self) -> io::Result<Donors> {
+        let inverse = self.inverse_paths();
+        let mut donors = Donors::new();
+        for (receiver, template) in &self.donors {
+            let name = receiver.file_name().ok_or_else(|| conflict(receiver))?;
+            let text = self
+                .writes
+                .get(receiver)
+                .and_then(Option::as_deref)
+                .ok_or_else(|| conflict(receiver))?;
+            let sources = donors.entry(receiver.clone()).or_default();
+            sources.insert(template.clone());
+            for entry in parse_view(receiver, text.as_bytes())?.entries {
+                let Some(old) = outline::remap_path(&inverse, &entry.anchor.link.path) else {
+                    continue;
+                };
+                let source = Path::new("views")
+                    .join(actions::source_file(&old))
+                    .join(name);
+                if source != *receiver && self.original.contains_key(&source) {
+                    sources.insert(source);
+                }
+            }
+        }
+        Ok(donors)
+    }
+
+    fn write_order(&self, donors: &Donors) -> io::Result<Vec<&PathBuf>> {
+        let (mut pending, rest): (BTreeSet<&PathBuf>, BTreeSet<&PathBuf>) = self
+            .writes
+            .keys()
+            .partition(|p| self.donors.contains_key(*p));
+        let mut order = Vec::new();
+        while !pending.is_empty() {
+            let Some(&next) = pending.iter().find(|path| {
+                !pending
+                    .iter()
+                    .any(|receiver| donors[*receiver].contains(path.as_path()))
+            }) else {
+                return Err(io::Error::other(
+                    "Cannot safely publish a cycle of view transfers",
+                ));
+            };
+            pending.remove(next);
+            order.push(next);
+        }
+        order.extend(rest);
+        Ok(order)
+    }
+
+    fn check_donors(&self, dir: &Path, receiver: &Path, donors: &Donors) -> io::Result<()> {
+        let Some(donor) = self.donors.get(receiver) else {
+            return Ok(());
+        };
+        // Replacing a view keeps its access rules. A new view inherits its donor's rules.
+        let template = if self.original.contains_key(receiver) {
+            receiver
+        } else {
+            donor
+        };
+        let open = |path| Target::open(dir, path, &read_regular(dir, path)?);
+        for path in &donors[receiver] {
+            if path != template && !open(path)?.same_access(&open(template)?)? {
+                return Err(io::Error::other(format!(
+                    "Incompatible view permissions for {} and {}",
+                    template.display(),
+                    path.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub fn preflight(&self, root: &Path) -> io::Result<()> {
         self.verify(root, &Projection::default())?;
         let dir = root.join(ARDENT_DIR);
-        for (path, text) in &self.writes {
+        let donors = self.view_donors()?;
+        for path in self.write_order(&donors)? {
+            self.check_donors(&dir, path, &donors)?;
+            let text = &self.writes[path];
             let original = self
                 .original
                 .get(path)
@@ -292,6 +382,59 @@ impl Transfer {
         Ok(())
     }
 
+    /// Rebuild the original grants from one complete approved projection. A partial
+    /// transfer can still have a copy of the same assignment in both tag files.
+    pub fn recovery_tags<'a>(
+        &self,
+        root: &Path,
+        definitions: &TagDefinitions,
+        index: &AnchorIndex<'_>,
+        files: impl Iterator<Item = &'a String>,
+    ) -> io::Result<ProjectedTags> {
+        let current = Self::current(&root.join(ARDENT_DIR), &Projection::default())?;
+        let mut projected = files::Files::new();
+        for (path, text) in &self.writes {
+            if !tags::is_tag_file(path) {
+                continue;
+            }
+            let after = text.as_ref().map(|t| structure::content_hash(t.as_bytes()));
+            if current.get(path) != after.as_ref()
+                && (self.completed.contains(path) || current.get(path) != self.original.get(path))
+            {
+                return Err(conflict(path));
+            }
+            if let Some(text) = text {
+                projected.insert(
+                    path.clone(),
+                    files::Stored {
+                        view: parse_view(path, text.as_bytes())?,
+                        digest: after,
+                    },
+                );
+            }
+        }
+        let inverse = self.inverse_paths();
+        remap_views(
+            &mut projected,
+            &inverse,
+            definitions,
+            index,
+            &mut BTreeMap::new(),
+        )?;
+        let mut tags = ProjectedTags::new();
+        for file in files {
+            let path = Path::new("views").join(file).join("@tags.yaml");
+            if self.writes.contains_key(&path) && current.get(&path) != self.original.get(&path) {
+                let view = projected
+                    .remove(&path)
+                    .map(|stored| stored.view)
+                    .unwrap_or_default();
+                tags.insert(file.clone(), (current.get(&path).cloned(), view));
+            }
+        }
+        Ok(tags)
+    }
+
     pub fn staged_tags(&self, file: &str) -> io::Result<Option<(Option<String>, ViewFile)>> {
         let path = Path::new("views").join(file).join("@tags.yaml");
         self.writes
@@ -307,9 +450,9 @@ impl Transfer {
             .transpose()
     }
 
-    fn verify_receivers(&self, dir: &Path, source: &Path) -> io::Result<()> {
-        for (receiver, donor) in &self.donors {
-            if donor != source {
+    fn verify_receivers(&self, dir: &Path, source: &Path, donors: &Donors) -> io::Result<()> {
+        for (receiver, sources) in donors {
+            if !sources.contains(source) {
                 continue;
             }
             let expected = self
@@ -333,7 +476,7 @@ impl Transfer {
     ) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
         let current = Self::current(&dir, &Projection::default())?;
-        let mut pending = Vec::new();
+        let mut pending = BTreeMap::new();
         for path in current
             .keys()
             .chain(self.original.keys())
@@ -359,11 +502,14 @@ impl Transfer {
             if self.completed.contains(path) || current.get(path) != self.original.get(path) {
                 return Err(conflict(path));
             }
-            pending.push((path, text));
+            pending.insert(path, text);
         }
-        // Write receiving views before removing the last copy of any entry.
-        pending.sort_by_key(|(path, _)| !self.donors.contains_key(*path));
-        for (path, text) in pending {
+        let donors = self.view_donors()?;
+        for path in self.write_order(&donors)? {
+            let Some(text) = pending.remove(path) else {
+                continue;
+            };
+            self.check_donors(&dir, path, &donors)?;
             if !active() {
                 return Err(io::Error::new(
                     io::ErrorKind::Interrupted,
@@ -395,7 +541,7 @@ impl Transfer {
                     view,
                     self.donors.get(path).unwrap_or(path),
                     text.as_deref().unwrap_or_default(),
-                    || self.verify_receivers(&dir, path),
+                    || self.verify_receivers(&dir, path, &donors),
                 )?;
             }
             checkpoint(path)?;

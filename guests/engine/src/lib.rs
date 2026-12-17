@@ -43,6 +43,15 @@ pub mod creation_drafts;
 pub mod placement_discovery;
 pub mod relocation;
 pub mod semantic_move;
+pub mod related_moves {
+    wit_bindgen::generate!({
+        path: "../../wit", world: "source-related-moves", pub_export_macro: true,
+        with: {"ardent:format/semantic-move@0.1.0": crate::semantic_move},
+    });
+    pub use exports::ardent::format::related_moves::{
+        CallerRequest, Extent, Guest, Kind, Pair, QueryGroup, Repair, RepairRequest, Transfer,
+    };
+}
 
 pub mod move_parameters {
     wit_bindgen::generate!({ path: "../../wit", world: "source-move-parameters", pub_export_macro: true });

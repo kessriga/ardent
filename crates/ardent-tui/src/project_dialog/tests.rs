@@ -65,6 +65,7 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
                 node_path: node.into(),
                 revision: revision.into(),
                 workspace: vec![WorkspaceActionOffer {
+                    destination_effects: Default::default(),
                     id: ActionId::Workspace("demo.rename".into()),
                     node_path: node.into(),
                     granted_by: vec!["demo.symbol".into()],
@@ -1005,6 +1006,11 @@ fn destination_picker_filters_parent_paths_and_cancels_without_preview() -> io::
             arguments.remove(0);
         }
         let offer = WorkspaceActionOffer {
+            destination_effects: [(
+                "second.md#Manual".into(),
+                vec!["Move definition in receiver.rs".into()],
+            )]
+            .into(),
             id: id.clone(),
             node_path: request.node_path.clone(),
             granted_by: vec![],
@@ -1019,7 +1025,10 @@ fn destination_picker_filters_parent_paths_and_cancels_without_preview() -> io::
             press(&mut browser, Char(c));
         }
         let text = snapshot(&browser, 110, 30).0.join("\n");
-        assert!(text.contains("second.md#Manual"), "{text}");
+        assert!(
+            text.contains("second.md#Manual") && text.contains("Move definition in receiver.rs"),
+            "{text}"
+        );
         let input = &mut browser.dialog.as_mut().expect("picker").input;
         assert!(input.choose());
         assert_eq!(

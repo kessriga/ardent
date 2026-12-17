@@ -181,7 +181,7 @@ impl WorkspaceResolver for RenameResolver {
             }
         }
         Ok(WorkspaceScope {
-            substitutions: vec![],
+            transfer: Default::default(),
             semantic_digest: None,
             notes: vec![],
             replacements,
@@ -408,7 +408,7 @@ fn rejects_an_entire_edit_for_ineligible_paths_and_invalid_ranges() -> io::Resul
             replacements: vec![replace("caller.txt", 0..6, "Engine"), extra],
         };
         let scope = WorkspaceScope {
-            substitutions: vec![],
+            transfer: Default::default(),
             semantic_digest: None,
             notes: vec![],
             replacements: edit.replacements.clone(),

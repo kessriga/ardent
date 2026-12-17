@@ -34,7 +34,17 @@ impl<'db> Model<'db> {
         mode: TypeCheck,
     ) -> Result<(), String> {
         let node = expr.syntax();
-        // A const parameter in an array length may lack expression inference in a signature.
+        // Array lengths in signatures can lack expression inference. A literal length is always usize.
+        if let ast::Expr::Literal(value) = expr
+            && matches!(value.kind(), ast::LiteralKind::IntNumber(_))
+            && node
+                .parent()
+                .and_then(ast::ConstArg::cast)
+                .and_then(|arg| arg.syntax().parent())
+                .is_some_and(|parent| ast::ArrayType::can_cast(parent.kind()))
+        {
+            return Ok(());
+        }
         if let ast::Expr::PathExpr(path) = expr
             && let Some(name) = path
                 .path()

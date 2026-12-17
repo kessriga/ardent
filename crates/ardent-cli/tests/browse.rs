@@ -871,7 +871,7 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
         session.keys(b"\rreview\x1b\rnotes\r")?;
         session.wait_for("Apply reviewed edit?")?;
         session.keys(b"ljjjljjv")?;
-        session.wait_screen(&["review", "notes"], &[])?;
+        session.wait_screen(&["View review.note", "review", "notes"], &[])?;
         session.keys(b"\x1b")?;
         session.wait_screen(
             &["v view", "Y/N", "review.note (2 lines)"],

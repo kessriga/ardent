@@ -171,6 +171,15 @@ fn inode_flags(file: &File) -> io::Result<Option<fs::IFlags>> {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(super) fn access_acl(file: &File) -> io::Result<Option<Vec<u8>>> {
+    let name = OsStr::new("system.posix_acl_access");
+    names(file)?
+        .contains(name)
+        .then(|| attribute(file, name))
+        .transpose()
+}
+
 fn names(file: &File) -> io::Result<BTreeSet<OsString>> {
     let size = match fs::flistxattr_query(file) {
         Ok(size) => size,
