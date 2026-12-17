@@ -1,18 +1,18 @@
 ---
 id: TASK-65
 title: Show indentation guides in every foldable tree
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-17 15:05'
-updated_date: '2026-12-17 18:37'
+updated_date: '2026-12-17 19:21'
 labels: []
 dependencies: []
 references:
   - openspec/specs/outline-browser/spec.md
   - openspec/specs/source-actions/spec.md
   - openspec/specs/hosted-agent/spec.md
-  - openspec/changes/task-65-indent-guides
+  - openspec/changes/archive/2026-12-17-task-65-indent-guides
 type: enhancement
 ordinal: 65000
 ---
@@ -37,12 +37,12 @@ the Inspector, the action list and foldable previews of edits and agent plans.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
-- [ ] #2 Changed Markdown is formatted with rumdl
-- [ ] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #2 Changed Markdown is formatted with rumdl
+- [x] #3 README and specs match the new behavior
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -84,6 +84,19 @@ Inspector. Explorer now checks the sorted directory listings only for rows on sc
 
 The browser test for creating a Rust function now waits for the review dialog to close before sending the next key.
 After the fixes, `RUST_TEST_THREADS=1 just check-fast` passed, including 365 terminal UI tests and 48 browser tests.
-Strict OpenSpec validation passed all 20 items. The maintainer’s full `just check` run and the OpenSpec archive remain
-pending.
+Strict OpenSpec validation passed all 20 items.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The browser connects children to their parents in every foldable tree. Guides follow folds, hidden rows and offscreen
+siblings. Narrow panes keep the nearest connectors that fit and leave room to page through Inspector values.
+
+At the maintainer’s request, I ran the full `just check` after the last fix with `RUST_TEST_THREADS=1`. Formatting,
+Clippy, the workspace build and all 11 recipe tests passed. The Rust suite passed 1,581 tests, including 365 terminal UI
+tests and 76 browser tests. It reported 29 ignored and no failures.
+
+The browser spec includes all three connector requirements and ten scenarios. After archiving the change,
+`openspec validate --all --strict` passed all 19 remaining items.
+<!-- SECTION:FINAL_SUMMARY:END -->
