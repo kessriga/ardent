@@ -1,4 +1,5 @@
 //! Initialize newly required inputs in ordinary anchored entries before publishing a tag edit.
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
@@ -513,6 +514,8 @@ impl Change<'_> {
             .flat_map(|f| f.view.entries.iter().filter_map(|e| e.id.clone()))
             .collect();
         let mut changed = BTreeSet::new();
+        let anchors = LazyCell::new(|| self.context.index());
+        let literals = LazyCell::new(|| self.definitions.fixed_string_fields());
         let mut inputs = plan.inputs.iter().collect::<Vec<_>>();
         inputs.sort_by_key(|(key, _)| plan.depths.get(*key).copied().unwrap_or_default());
         for (key, receivers) in inputs {
@@ -571,9 +574,7 @@ impl Change<'_> {
                 }
                 entry.owned_empty.remove(key);
                 entry.fields.insert(key.clone(), value.clone());
-                self.context
-                    .index()
-                    .update_refs_after_edit(entry, Some(&self.definitions.fixed_string_fields()));
+                anchors.update_refs_after_edit(entry, Some(&literals));
                 changed.insert(file.clone());
             }
         }
