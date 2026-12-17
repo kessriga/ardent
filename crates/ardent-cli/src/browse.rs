@@ -226,18 +226,21 @@ pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Re
         .iter()
         .position(|node| node.path == path)
         .ok_or_else(|| io::Error::other(format!("Missing receiver {path}")))?;
-    if let Some(error) = doc
-        .diagnostics
-        .iter()
-        .find(|d| d.starts_with(&format!("{path}: {key}:")))
-    {
-        return Err(io::Error::other(error.clone()));
-    }
     for (&(i, row), id) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
-        if doc.view_declarations.get(id).unwrap_or(id) == key
+        let declaration = doc.view_declarations.get(id).unwrap_or(id);
+        let local = key.strip_prefix("@self.").is_some_and(|name| {
+            declaration
+                .strip_prefix("@self:")
+                .and_then(|id| id.split_once('.'))
+                .is_some_and(|(_, member)| member == name)
+        });
+        if (declaration == key || local)
             && let Some(value) = doc.properties.get(&i).and_then(|rows| rows.get(row))
             && let Some((_, mut def)) = doc.property_definition(i, row)
         {
+            if let Some(error) = doc.requirement_errors.get(&(i, row)) {
+                return Err(io::Error::other(format!("{path}: {key}: {error}")));
+            }
             def.required = true;
             if def.parse(&value.value).is_some() {
                 return Ok(());
@@ -249,6 +252,20 @@ pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Re
     )))
 }
 
+fn candidate_plugins(
+    report: &sync::Report,
+    definitions: &TagDefinitions,
+    formats: Vec<FormatPlugin>,
+    views: &[ViewPlugin],
+) -> DocumentPlugins {
+    let mut plugins = DocumentPlugins::new(formats);
+    plugins.views = views.to_vec();
+    plugins.tag_definitions = definitions.clone();
+    plugins.compilation_dir.clone_from(&report.compilation_dir);
+    plugins.computed.set_values(report.values.clone());
+    plugins
+}
+
 pub(crate) fn creation_candidate(
     root: &Path,
     file: &str,
@@ -257,10 +274,12 @@ pub(crate) fn creation_candidate(
     report: &sync::Report,
     view: ViewFile,
 ) -> io::Result<Document> {
-    let mut plugins = DocumentPlugins::new(report.browse_formats.clone());
-    plugins.views.clone_from(&report.views);
-    plugins.tag_definitions.clone_from(&report.tag_definitions);
-    plugins.computed.set_values(report.values.clone());
+    let mut plugins = candidate_plugins(
+        report,
+        &report.tag_definitions,
+        report.browse_formats.clone(),
+        &report.views,
+    );
     let revision = structure.action_revision();
     assemble(
         Some(root),
@@ -280,11 +299,7 @@ pub(crate) fn requirement_candidate(
     path: &str,
     view: ViewFile,
 ) -> io::Result<Document> {
-    let mut plugins = DocumentPlugins::new(report.browse_formats.clone());
-    plugins.views.clone_from(&report.views);
-    plugins.tag_definitions = defs.clone();
-    plugins.compilation_dir.clone_from(&report.compilation_dir);
-    plugins.computed.set_values(report.values.clone());
+    let mut plugins = candidate_plugins(report, defs, report.browse_formats.clone(), &report.views);
     let root = dir
         .parent()
         .ok_or_else(|| io::Error::other("missing project root"))?;
@@ -299,11 +314,8 @@ pub(crate) fn validate_restore(
     target: &EditTarget,
     candidate: ViewFile,
 ) -> io::Result<()> {
-    let mut plugins = DocumentPlugins::new(vec![format.clone()]);
-    plugins.views = views.to_vec();
-    plugins.tag_definitions = report.tag_definitions.clone();
-    plugins.compilation_dir.clone_from(&report.compilation_dir);
-    plugins.computed.set_values(report.values.clone());
+    let mut plugins =
+        candidate_plugins(report, &report.tag_definitions, vec![format.clone()], views);
     let root = dir
         .parent()
         .ok_or_else(|| io::Error::other("missing project root"))?;
@@ -494,6 +506,7 @@ fn assemble(
         tag_definitions,
         property_definitions: projection.definitions,
         value_types: Default::default(),
+        requirement_errors: Default::default(),
         tag_results: Default::default(),
         local_values: projection.local_values,
         empty_strings: projection.empty_strings,
@@ -676,9 +689,13 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
         let key = key.to_owned();
         let Some(ty) = document.value_types.get_mut(kind.as_str()) else {
             document.edits.remove(&(node, row));
-            document
-                .diagnostics
-                .push(format!("{key}: unknown value type {kind}"));
+            let reason = format!("unknown value type {kind}");
+            if definition.required {
+                document
+                    .requirement_errors
+                    .insert((node, row), reason.clone());
+            }
+            document.diagnostics.push(format!("{key}: {reason}"));
             continue;
         };
         let text = &document.properties[&node][row].value;
@@ -692,9 +709,16 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
             Ok(fields) => {
                 ty.values.insert(text.clone(), fields);
             }
-            Err(_) => document
-                .diagnostics
-                .push(format!("{key}: invalid stored {kind} value")),
+            Err(error) => {
+                if definition.required {
+                    document
+                        .requirement_errors
+                        .insert((node, row), error.to_string());
+                }
+                document
+                    .diagnostics
+                    .push(format!("{key}: invalid stored {kind} value"));
+            }
         }
     }
 }

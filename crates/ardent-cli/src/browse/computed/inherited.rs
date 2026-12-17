@@ -465,6 +465,14 @@ impl Rules {
                     && def.parse(&document.properties[&node][row].value).is_some()
             };
             if !present {
+                let reason = outputs
+                    .get(&node)
+                    .and_then(|rows| rows.get(&row))
+                    .and_then(|result| result.as_ref().err())
+                    .cloned()
+                    .unwrap_or_else(|| "required value is missing".into());
+                let key = key.to_owned();
+                document.requirement_errors.insert((node, row), reason);
                 document.diagnostics.push(format!(
                     "{}: {key}: required value is missing",
                     document.outline.nodes[node].path
