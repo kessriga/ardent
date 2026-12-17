@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-17 15:05'
-updated_date: '2026-12-17 17:25'
+updated_date: '2026-12-17 18:37'
 labels: []
 dependencies: []
 references:
@@ -78,7 +78,12 @@ alignment and wrapped reviews. The connectors stay out of values, Source and tra
 I checked examples/rust/gauge.rs in 38- and 84-column terminals. Folding enum Reading changed the arm beside visibility
 from ├─ to └─. Unfolding restored the arm at the same column.
 
-All 16 OpenSpec implementation items passed. The final `just check-fast` run used `RUST_TEST_THREADS=1` after parallel
-runs timed out in browser tests. All 362 terminal UI tests and 47 browser tests selected by the gate passed. Strict
-OpenSpec validation passed all 20 items. The maintainer’s full `just check` run and the OpenSpec archive remain pending.
+Review fixes cover narrow Inspector pages, required fields and literal cursor text. In a terminal, Page Down and Page Up
+worked at 13, 14 and 15 columns. At 54 columns the dropdown lined up with the value of `checked*` in both Outline and
+Inspector. Explorer now checks the sorted directory listings only for rows on screen.
+
+The browser test for creating a Rust function now waits for the review dialog to close before sending the next key.
+After the fixes, `RUST_TEST_THREADS=1 just check-fast` passed, including 365 terminal UI tests and 48 browser tests.
+Strict OpenSpec validation passed all 20 items. The maintainer’s full `just check` run and the OpenSpec archive remain
+pending.
 <!-- SECTION:NOTES:END -->

@@ -19,14 +19,15 @@ A row has a later sibling if the first row after its displayed subtree has the s
 subtree. A shallower row ends the sibling group. Apply this rule before scrolling or wrapping. Looking only at the next
 line would give an expanded branch the wrong connector.
 
+- For Explorer, compare each visible entry and its ancestors with the last child in each parent’s sorted directory
+  listing. This includes siblings below the screen without scanning every unfolded entry on each redraw.
 - For Outline, reuse the visible sibling lookup in `tree.rs` that skips hidden nodes. Respect the displayed root in
   Settings. This avoids collecting the entire outline just to draw a page.
 - In `render.rs`, count inline properties and indented drafts at their displayed positions. The last inline property
   gets an arm if a visible child follows and an elbow when the reader folds those children. Treat nested property fields
   as children of their property. A top-level separator adds no depth.
-- For rows already in display order, such as Explorer entries, Inspector rows and visible actions, track the most recent
-  row at each depth. A new sibling marks the preceding one as having a successor. Discard deeper entries on ascent. This
-  takes one pass without scanning forward from every row.
+- For Inspector rows and visible actions, track the most recent row at each depth. A new sibling marks the preceding one
+  as having a successor. Discard deeper entries on ascent.
 - In `project_dialog/review.rs`, determine siblings among the unfolded steps, details, arguments, files, targets and
   fields. Use one position per logical row even when several lines carry its text.
 
@@ -49,8 +50,9 @@ subtracts the byte length of a string of spaces, which would count `├─` as s
 lines their own prefix even if the page begins mid-row. Keep byte offsets for slicing styled text.
 
 Keep guides out of editable strings, cached property values and review transcripts. A sibling appearing or disappearing
-must not reset a reader’s position in a long value. Leave horizontal editing and paging in control of how much of the
-prefix remains visible.
+must not reset a reader’s position in a long value. In the Inspector, reserve space for the cursor, a wide character and
+the paging ellipsis before drawing guides. Align dropdowns with the displayed value, counting the `*` on required
+fields.
 
 ## Risks / Trade-offs
 
