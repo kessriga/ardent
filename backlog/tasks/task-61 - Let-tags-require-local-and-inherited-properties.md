@@ -1,11 +1,11 @@
 ---
 id: TASK-61
 title: Let tags require local and inherited properties
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-16 10:44'
-updated_date: '2026-12-17 09:31'
+updated_date: '2026-12-17 10:42'
 labels: []
 dependencies:
   - TASK-62
@@ -17,9 +17,9 @@ references:
   - openspec/specs/ardent-schemas/spec.md
   - openspec/specs/outline-browser/spec.md
   - wit/format.wit
-  - openspec/changes/task-61-tag-requirements
   - openspec/specs/computed-node-properties/spec.md
   - openspec/specs/source-actions/spec.md
+  - openspec/changes/archive/2026-12-17-task-61-tag-requirements
 type: feature
 ordinal: 61000
 ---
@@ -60,12 +60,12 @@ action arguments, tag applications and fields of composite values. TASK-60 owns 
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -131,3 +131,19 @@ Three Rust rename tests timed out on a busy machine. RUST_TEST_THREADS=1 just ch
 Rust tests and the install recipe test. The harness marked 25 tests ignored. Strict OpenSpec validation passed all 20
 items. The maintainer will run just check before the archive and final summary.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Tags now list required properties in `requires`. The Inspector shows each contributor and marks required properties with
+`*`. Ardent rejects required formulas that read optional properties before saving a declaration. When a tag gains a
+requirement, Ardent keeps valid values and saves each missing value on its node. The two-file test confirmed that 100
+initialized priorities stayed at 5 after the default changed to 7 and a provider supplied 9.
+
+The maintainer delegated the full run. After the last fix, `RUST_TEST_THREADS=2 just check` passed on `cf0acfc9`.
+Formatting, Clippy, the workspace build, 1,520 Rust tests and all 11 recipe tests passed. The Rust harness marked 25
+subprocess cases ignored. All 75 browser tests and 138 sync tests passed.
+
+Synced five specs and archived the change in PR #89. All 19 checks in `openspec validate --all --strict` passed after
+archival.
+<!-- SECTION:FINAL_SUMMARY:END -->

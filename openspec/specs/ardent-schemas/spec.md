@@ -758,7 +758,7 @@ and preserve invalid data for correction.
 - **WHEN** a project declares a member
 - **THEN** it accepts the type alone or a mapping with `type`, optional `description` and optional `allowed-values`
   containing literals of that type
-- **AND** the optional Boolean fields `inline` and `required` default to false and `show-when-empty` defaults to true
+- **AND** the optional Boolean `inline` defaults to false and `show-when-empty` defaults to true
 
 #### Scenario: Store a reference to a tag
 
@@ -789,7 +789,8 @@ and preserve invalid data for correction.
 
 #### Scenario: Read a required member with fixed options
 
-- **WHEN** a tag declares `state: {type: string, required: true, allowed-values: [todo, done]}`
+- **WHEN** a tag declares `state: {type: string, allowed-values: [todo, done]}` on `issue` with
+  `requires: [issue.state]`
 - **THEN** a new node carrying that tag requires one of those two strings, and the declaration can be inspected on older
   nodes without rewriting their stored fields
 
@@ -1149,10 +1150,10 @@ Ardent SHALL write config and view schema 1. A record with owned empty values SH
 
 ### Requirement: Commit declaration edits with their affected uses
 
-The host SHALL commit a rename, replacement or inheritance change and its affected records as one recoverable edit. It
-SHALL preserve unrelated fields, reference identities and other declarations with the same label. The durable
-`.pending-reorder.yaml` record SHALL use schema 1 and record under `writes` each affected config or tag view path, its
-prior revision or absence, and its intended contents.
+The host SHALL commit a rename, replacement, requirement or inheritance change and its affected records as one
+recoverable edit. It SHALL preserve unrelated fields, reference identities and other declarations with the same label.
+The durable `.pending-reorder.yaml` record SHALL use schema 1 and record under `writes` each affected config or tag view
+path, its prior revision or absence, and its intended contents.
 
 #### Scenario: Recover a replacement
 
@@ -1188,6 +1189,12 @@ prior revision or absence, and its intended contents.
 - **THEN** the host preserves the saved declaration and values
 - **WHEN** recovery encounters a competing edit to an affected record
 - **THEN** it preserves that edit and reports the conflict
+
+#### Scenario: Recover an interrupted requirement edit
+
+- **WHEN** publication stops after saving a requirement but before all affected tag views are written
+- **THEN** sync completes the approved edit exactly once when recorded revisions match
+- **AND** a conflicting revision preserves the conflicting data and recovery record and identifies the file
 
 ### Requirement: Encode typed list declarations and values
 
@@ -1383,3 +1390,60 @@ rebuild and reopen.
 
 - **WHEN** a formula returns `null` for a stored zero and the reader syncs and reopens
 - **THEN** the field still contains zero, no absence marker was added and the effective property is unset
+
+### Requirement: Store local property requirements by identity
+
+In schema 1, tag definitions and extensions SHALL accept `requires` as a list of qualified property names. Saving SHALL
+preserve local contributions only and omit the former per-property Boolean. Ardent SHALL carry references through
+renames and reject unresolved names without rewriting the files. A local list SHALL NOT mask a requirement supplied by a
+provider.
+
+#### Scenario: Save an inherited requirement
+
+- **WHEN** `review` has base `issue` and locally requires `issue.priority`
+- **THEN** `review` saves `requires: [issue.priority]` and `issue` remains unchanged
+- **WHEN** the owner renames the property to `rank`
+- **THEN** the saved requirement follows `issue.rank` and still applies after reopening
+
+### Requirement: Read declarations with legacy required flags
+
+Ardent SHALL read a legacy property’s `required: true` as a requirement on its declaring owner. False or omission SHALL
+add none. A legacy node-local requirement SHALL stay on that node alone. Opening SHALL preserve authored records. Saving
+the affected declaration SHALL migrate its flag to the owner's local list. Ardent SHALL report ambiguous mappings and
+preserve the original files.
+
+#### Scenario: Migrate a project and a node-local declaration
+
+- **WHEN** a project member and a node-local member with the same short name both carry the old flag
+- **THEN** each owner retains its independent requirement and value
+- **WHEN** the reader saves both declarations
+- **THEN** the tag definition and the node's tag view entry each hold their own `requires` list
+- **AND** neither property writes the old flag and an action argument's `required` flag remains intact
+
+### Requirement: Store each initialized value as a local field
+
+When a new requirement initializes missing values, Ardent SHALL save the typed default or the reader's replacement under
+its qualified key in each affected node's tag view `fields`. It SHALL create missing view entries, remove any matching
+`owned-empty` marker and preserve unrelated fields and existing valid values.
+
+#### Scenario: Preserve the original value across provider changes
+
+- **WHEN** a new requirement initializes 100 issues with priority 5 across two files
+- **THEN** each of the 100 tag view entries contains `issue.priority: 5` in `fields`
+- **WHEN** the default changes to 7, a prototype supplies 9 and the project reopens after a cache rebuild
+- **THEN** the original 100 still own 5 and a new inheritor sees 9
+
+#### Scenario: Edit and restore independently
+
+- **WHEN** one initialized issue saves 3 and another restores a valid inherited 9
+- **THEN** the first owns 3, the second follows its provider and the remaining 98 keep 5
+- **AND** removing the requirement leaves their values intact
+- **WHEN** a later node receives the same node path as a removed issue without inheriting its anchor
+- **THEN** the later node does not acquire the removed issue's local priority
+
+#### Scenario: Initialize a previously cleared property
+
+- **GIVEN** one issue has explicitly cleared its priority and another inherits a valid priority
+- **WHEN** a new requirement initializes the first issue with a replacement of 4
+- **THEN** the first entry stores `issue.priority: 4` in `fields` and drops the key from `owned-empty`
+- **AND** the second issue keeps following its provider without a local priority

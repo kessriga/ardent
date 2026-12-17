@@ -50,7 +50,7 @@
       inputs change. Record the result in TASK-61.
 - [x] 5.2 Format changed documentation with `just fmt-md` excluding snapshot inputs. Review the diff, read TASK-61
       through Backlog and pass `openspec validate --all --strict`.
-- [ ] 5.3 At finalization record the maintainer's passing `just check` after the last fix, or run it if delegated. Leave
+- [x] 5.3 At finalization record the maintainer's passing `just check` after the last fix, or run it if delegated. Leave
       the verification item open until that result exists.
 
 ## Workflow follow-up

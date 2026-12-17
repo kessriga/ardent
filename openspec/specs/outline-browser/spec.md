@@ -1489,10 +1489,10 @@ first declaration.
 
 ### Requirement: Edit a project property declaration
 
-The property viewer SHALL let readers edit the name, description, inline visibility, empty visibility, required flag,
-fixed choices and formula of properties declared in project configuration or directly on a node. Reference properties
-SHALL also offer a target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner SHALL
-still permit changes to these settings.
+The property viewer SHALL let readers edit the name, description, inline visibility, empty visibility, fixed choices and
+formula of properties declared in project configuration or directly on a node. Reference properties SHALL also offer a
+target-tag setting. Editing an inherited declaration SHALL update its owner. A final owner SHALL still permit changes to
+these settings. The property editor SHALL omit the former required flag.
 
 #### Scenario: Rename a property
 
@@ -1718,7 +1718,7 @@ SHALL remain available for another edit.
 
 - **WHEN** a reader unsets the color of a project tag and reopens the viewer
 - **THEN** its labels use the existing uncolored style and its color row accepts another edit
-- **WHEN** the selected setting is `required`, `inline` or `enabled`
+- **WHEN** the selected setting is an argument’s `required`, a property’s `inline` or an action’s `enabled`
 - **THEN** its Boolean value is required and the unset action is unavailable
 
 ### Requirement: Preview the effects of a property edit
@@ -1823,12 +1823,13 @@ inspection SHALL work on the corresponding rows. The reader SHALL be able to ret
 ### Requirement: Assign or create a tag inline
 
 With a node selected in the source outline, `t` SHALL open a tag name field on that node. The field SHALL accept a
-qualified name with or without a leading `#`. Enter on an existing choice SHALL append the tag to the node's direct
-assignments and refresh the outline immediately. A valid unused name SHALL offer creation even when longer names match.
+qualified name with or without a leading `#`. Enter on an existing choice SHALL resolve missing required values before
+appending the tag and refreshing the outline. A valid unused name SHALL offer creation even when longer names match.
 
 #### Scenario: Assign an existing tag
 
-- **WHEN** the reader presses `t`, types `#review` and confirms the existing `#review` on a node carrying `#urgent`
+- **WHEN** the reader presses `t`, types `#review` and completes any required inputs for the existing `#review` on a
+  node carrying `#urgent`
 - **THEN** the outline immediately shows both tags in assignment order, the node retains its base, and reopening
   restores both tags
 - **AND** pressing `t` on a tag reference in the property viewer still opens its definition
@@ -2632,3 +2633,59 @@ SHALL leave all data unchanged.
 
 - **WHEN** another session changes the local contribution, formula or write permission before restoration
 - **THEN** the browser reports a stale edit and preserves the newer state
+
+### Requirement: Inspect and edit tag requirements
+
+The property list and inline rows SHALL mark each required property name with `*` under the existing visibility rules.
+The Inspector SHALL distinguish local requirements from inherited ones and name every contributing tag. On an editable
+tag the reader SHALL be able to add and remove qualified references in its local `requires` list. The effective list and
+its formula SHALL be read-only.
+
+#### Scenario: Inspect overlapping requirements
+
+- **WHEN** a property is required by a base and a directly assigned tag through several paths
+- **THEN** the reader sees one mark per displayed row and both contributors in the Inspector
+- **WHEN** the reader removes one requirement
+- **THEN** the mark remains and the Inspector shows the remaining contributor
+- **WHEN** the reader removes the last requirement
+- **THEN** both displays lose the mark and the value remains
+
+### Requirement: Complete requirements before assigning a tag
+
+Every assignment path SHALL ask once for each missing required input, prefilled with a valid property default or, if
+none is declared, a valid type default. Ardent SHALL leave optional properties alone and skip valid effective values.
+Confirming SHALL save the assignment and answers together. Canceling SHALL preserve the node, its views and any draft
+tag definition's prior state.
+
+#### Scenario: Assign recurrence to an existing task
+
+- **WHEN** the reader assigns `#task.recurring` to a task with no date or explicit default
+- **THEN** the date field starts blank and the reader must supply a valid date
+- **WHEN** the reader cancels
+- **THEN** neither the tag nor a date appears after reopening
+- **WHEN** the reader assigns the tag to another task with an inherited date
+- **THEN** the assignment needs no date prompt and the date stays inherited
+
+### Requirement: Initialize missing values when a tag gains a requirement
+
+When a declaration adds a requirement, Ardent SHALL preserve valid effective values and initialize missing writable
+inputs with valid defaults without prompting. For each property lacking a valid default it SHALL request one replacement
+valid for every affected receiver needing it. It SHALL show the affected count and reject invalid, canceled,
+unauthorized or stale edits without changing any declaration or value.
+
+#### Scenario: Initialize a hundred issues
+
+- **GIVEN** 100 issues lack priority and another two have valid local and inherited priorities
+- **WHEN** the reader requires priority with a valid default of 5
+- **THEN** all 100 receive 5 without a prompt and the other two keep their values and ownership
+- **WHEN** the reader changes the default to 7 and reopens the project
+- **THEN** the 100 still show 5 and a new issue draft offers 7
+
+#### Scenario: Resolve one missing value across several files
+
+- **GIVEN** a required priority would exclude its intrinsic zero and no explicit default exists
+- **WHEN** the reader adds the requirement across several files
+- **THEN** one prompt shows how many nodes need a priority and accepts one value valid for all of them
+- **AND** a missing date default follows the same rule
+- **WHEN** the reader cancels, supplies an invalid value or the affected set changes before confirmation
+- **THEN** no part of the edit is saved
