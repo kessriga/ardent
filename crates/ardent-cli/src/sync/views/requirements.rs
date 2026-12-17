@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::DraftProperty;
-use ardent_core::outline::Outline;
+use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, RequiredInput};
 use ardent_core::tags::{PropertyDefinition, TAG_VIEW, TagDefinitions};
 use ardent_core::view::{self, Anchor, FieldValue, Status, ViewEntry, ViewFile};
@@ -169,7 +169,6 @@ pub(super) fn missing_values(
 impl Change<'_> {
     fn affected_provider(&self, base: &str, tags: &[String], key: &str) -> bool {
         match self.target.kind.writer() {
-            EditKind::AssignedTags { .. } => self.definitions.has_requirement(key),
             EditKind::AppendDeclaredTag { owner, .. } => {
                 self.definitions.matches_tag(base, tags, owner)
                     && self.definitions.has_requirement(key)
@@ -180,8 +179,7 @@ impl Change<'_> {
                 }
                 key == self.target.field && self.definitions.matches_tag(base, tags, owner)
             }
-            EditKind::ChildDefault { .. }
-            | EditKind::Declaration {
+            EditKind::Declaration {
                 field: DeclarationField::PropertyFormula,
                 ..
             } => key == self.target.field,
@@ -196,19 +194,39 @@ impl Change<'_> {
             let depth = plan.depths.entry(key).or_default();
             *depth = (*depth).max(level);
         }
-        let labels = outline
+        let mut labels = outline
             .nodes
             .iter()
             .enumerate()
             .filter_map(|(i, node)| Some((i, assigned(entries.get(node.path.as_str())?).to_vec())))
             .collect();
         let defaults = Defaults::resolve(self.definitions, outline, &labels);
+        let previous = &self.report.tag_definitions;
+        let old_defaults = if previous.has_child_defaults() || self.definitions.has_child_defaults()
+        {
+            if let EditKind::AssignedTags { original, .. } = self.target.kind.writer() {
+                let owner = outline
+                    .nodes
+                    .iter()
+                    .position(|node| node.path == self.target.node)
+                    .ok_or_else(stale)?;
+                labels.insert(owner, original.clone());
+            }
+            Some(Defaults::resolve(previous, outline, &labels))
+        } else {
+            None
+        };
         for (index, node) in outline.nodes.iter().enumerate() {
             let assignment = match self.target.kind.writer() {
                 EditKind::AssignedTags { original, .. } if node.path == self.target.node => {
                     Some(original.as_slice())
                 }
-                EditKind::AssignedTags { .. } => continue,
+                EditKind::AssignedTags { .. }
+                    if old_defaults.is_none()
+                        || outline::parent_path(&node.path) != Some(self.target.node.as_str()) =>
+                {
+                    continue;
+                }
                 _ => None,
             };
             let entry = entries.get(node.path.as_str()).copied();
@@ -225,7 +243,12 @@ impl Change<'_> {
                 .map_err(io::Error::other)?;
             for key in after.keys() {
                 if before.contains_key(key) {
-                    if self.affected_provider(base, tags, key) {
+                    if (assignment.is_some() && self.definitions.has_requirement(key))
+                        || self.affected_provider(base, tags, key)
+                        || old_defaults
+                            .as_ref()
+                            .is_some_and(|old| old.value(index, key) != defaults.value(index, key))
+                    {
                         plan.verify
                             .entry(file.into())
                             .or_default()

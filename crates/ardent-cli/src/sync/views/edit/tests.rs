@@ -1183,12 +1183,7 @@ tag-definitions:
     Ok(())
 }
 
-#[test]
-fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<(), Box<dyn Error>>
-{
-    let project = tempfile::tempdir()?;
-    let root = project.path();
-    let dir = root.join(layout::ARDENT_DIR);
+fn install_rust(dir: &Path) -> io::Result<()> {
     let plugin = dir.join("plugins/rust");
     fs::create_dir_all(&plugin)?;
     for file in ["plugin.yaml", "format.wasm"] {
@@ -1199,6 +1194,16 @@ fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<
             plugin.join(file),
         )?;
     }
+    Ok(())
+}
+
+#[test]
+fn first_instance_value_creates_one_anchored_entry_after_validation() -> Result<(), Box<dyn Error>>
+{
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    install_rust(&dir)?;
     let config = "schema: 1\nformats: {rust: {}}\n";
     fs::write(dir.join("config.yaml"), config)?;
     let source = "fn observe() {}\n";
@@ -2569,5 +2574,70 @@ tag-definitions:
     assert!(failure.to_string().contains("issue.score"), "{failure}");
     assert_eq!(fs::read_to_string(&path)?, config);
     assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_protects_a_child_when_its_parent_loses_a_tag()
+-> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    install_rust(&dir)?;
+    fs::write(temp.path().join("lib.rs"), "fn observe() {}\n")?;
+    let config = r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {properties: {priority: integer}, requires: [review.priority]}
+  planned:
+    children: [body]
+    child-defaults: {body: {review.priority: 5}}
+tag-extensions:
+  rust.body: {tags: [review]}
+"#;
+    fs::write(dir.join("config.yaml"), config)?;
+    let session = Project::new(temp.path());
+    sync::run_at(&session, Run::Browse { verify: None })
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    let structure = Structure::from_yaml(&fs::read_to_string(
+        dir.join(layout::structure_path("lib.rs")),
+    )?)?;
+    let parent = structure
+        .outline
+        .nodes
+        .iter()
+        .find(|node| node.type_tag == "rust.fn")
+        .ok_or("missing fn")?;
+    let path = "views/lib.rs/@tags.yaml";
+    let view = format!(
+        "schema: 1\nentries:\n- id: 4k2m9qx7tb\n  anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  fields: {{tags: [planned]}}\n",
+        parent.path, parent.fingerprint
+    );
+    layout::write_atomic(&dir, path, view.as_bytes())?;
+    let target = EditTarget {
+        kind: EditKind::AssignedTags {
+            type_tag: parent.type_tag.clone(),
+            fingerprint: parent.fingerprint.clone(),
+            original: vec!["planned".into()],
+            tags: vec![],
+        },
+        file: "lib.rs".into(),
+        node: parent.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: "4k2m9qx7tb".into(),
+        field: "system.root.tags".into(),
+        row_name: "system.root.tags".into(),
+        original: "#planned".into(),
+    };
+    let error = save_edit(&session, &target, "", &|| true).expect_err("lost child default");
+    assert!(
+        error.to_string().contains("observe/body: review.priority"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(dir.join(path))?, view);
+    fs::write(
+        dir.join("config.yaml"),
+        config.replace("requires:", "fields: {review.priority: 0}, requires:"),
+    )?;
+    save_edit(&session, &target, "", &|| true)?;
     Ok(())
 }
