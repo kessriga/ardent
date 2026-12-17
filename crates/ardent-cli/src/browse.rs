@@ -4,6 +4,7 @@ use ardent_core::project_tags::TagHost;
 use ardent_core::properties::EditTarget;
 use ardent_core::view::ViewFile;
 pub(crate) use computed::inherited::{tag_results, validate_receivers, validate_requirements};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -316,6 +317,55 @@ pub(crate) fn requirement_candidate(
         .parent()
         .ok_or_else(|| io::Error::other("missing project root"))?;
     load_candidate(root, path, &mut plugins, |_| {}, Some((None, view)))
+}
+
+/// Only load the previous values if a changed default could have broken a calculation.
+pub(crate) fn check_child_calculations(
+    dir: &Path,
+    report: &sync::Report,
+    file: &str,
+    candidate: &Document,
+    changed: &BTreeSet<String>,
+) -> io::Result<()> {
+    fn failures<'a>(
+        doc: &'a Document,
+        changed: &BTreeSet<String>,
+    ) -> BTreeMap<(&'a str, &'a str), &'a RequiredValueError> {
+        doc.requirement_errors
+            .iter()
+            .filter_map(|(&position, error)| {
+                let path = &doc.outline.nodes[position.0].path;
+                if !changed.contains(path) || !doc.expressions.contains_key(&position) {
+                    return None;
+                }
+                Some((
+                    (path.as_str(), doc.declarations.get(&position)?.as_str()),
+                    error,
+                ))
+            })
+            .collect()
+    }
+    let errors = failures(candidate, changed);
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let root = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project root"))?;
+    let mut plugins = candidate_plugins(
+        report,
+        &report.tag_definitions,
+        report.browse_formats.clone(),
+        &report.views,
+    );
+    let previous = load(root, file, &mut plugins, |_| {})?;
+    let before = failures(&previous, changed);
+    for ((path, key), error) in errors {
+        if before.get(&(path, key)) != Some(&error) {
+            return Err(io::Error::other(format!("{path}: {key}: {error}")));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_restore(

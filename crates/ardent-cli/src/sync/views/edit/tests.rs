@@ -2634,9 +2634,28 @@ tag-extensions:
         "{error}"
     );
     assert_eq!(fs::read_to_string(dir.join(path))?, view);
+    let fallback = config.replace("requires:", "fields: {review.priority: 0}, requires:");
+    let calculated = fallback
+        .replace(
+            "priority: integer",
+            "priority: integer, score: {type: integer, formula: '10 / node.properties.priority'}",
+        )
+        .replace(
+            "requires: [review.priority]",
+            "requires: [review.priority, review.score]",
+        );
+    fs::write(dir.join("config.yaml"), &calculated)?;
+    let error = save_edit(&session, &target, "", &|| true).expect_err("division by zero");
+    assert!(
+        error.to_string().contains("observe/body: review.score"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(dir.join(path))?, view);
+
+    // An unrelated calculation that was already broken must not block a valid zero.
     fs::write(
         dir.join("config.yaml"),
-        config.replace("requires:", "fields: {review.priority: 0}, requires:"),
+        calculated.replace("10 / node.properties.priority", "10 / 0"),
     )?;
     save_edit(&session, &target, "", &|| true)?;
     Ok(())

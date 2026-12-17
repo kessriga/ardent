@@ -34,6 +34,7 @@ struct Plan {
     inputs: BTreeMap<String, Vec<(String, usize)>>,
     depths: BTreeMap<String, usize>,
     verify: BTreeMap<String, Vec<(usize, String)>>,
+    changed_defaults: BTreeSet<String>,
 }
 
 struct Change<'a> {
@@ -243,11 +244,15 @@ impl Change<'_> {
                 .map_err(io::Error::other)?;
             for key in after.keys() {
                 if before.contains_key(key) {
-                    if (assignment.is_some() && self.definitions.has_requirement(key))
+                    let changed_default = old_defaults
+                        .as_ref()
+                        .is_some_and(|old| old.value(index, key) != defaults.value(index, key));
+                    if changed_default {
+                        plan.changed_defaults.insert(node.path.clone());
+                    }
+                    if changed_default
+                        || (assignment.is_some() && self.definitions.has_requirement(key))
                         || self.affected_provider(base, tags, key)
-                        || old_defaults
-                            .as_ref()
-                            .is_some_and(|old| old.value(index, key) != defaults.value(index, key))
                     {
                         plan.verify
                             .entry(file.into())
@@ -519,6 +524,13 @@ impl Change<'_> {
                 let path = &self.context.outlines[file].nodes[*index].path;
                 browse::check_calculation(&doc, path, key)?;
             }
+            browse::check_child_calculations(
+                self.dir,
+                self.report,
+                file,
+                &doc,
+                &plan.changed_defaults,
+            )?;
         }
         Ok(changed)
     }
