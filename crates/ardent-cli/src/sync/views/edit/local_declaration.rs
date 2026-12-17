@@ -7,7 +7,7 @@ use ardent_core::tags::TAG_VIEW;
 use ardent_core::view::{AnchorIndex, Status, ViewEntry};
 
 use super::{Report, stale, tags};
-use crate::sync::views::reference_choices;
+use crate::sync::views::{reference_choices, requirements};
 
 pub(super) fn replace(
     root: &Path,
@@ -69,6 +69,11 @@ pub(super) fn replace(
     }
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
+
+    if !entry.requires.is_empty() {
+        let base = index.node_type(&target.node).ok_or_else(stale)?;
+        requirements::check_entries(definitions, report, [(base, Some(&*entry))])?;
+    }
 
     if field.is_reference_target() {
         let key = format!("@self.{}", target.field);

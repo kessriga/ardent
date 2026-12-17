@@ -279,31 +279,45 @@ impl Selection {
                 &report,
                 view,
             )?;
-            pending.retain(|field| {
-                resolved.paths.get(&field.owner).is_none_or(|path| {
-                    crate::browse::check_calculation(&document, path, &field.declaration).is_err()
-                })
-            });
-            if pending.len() > 1 {
+            let depths = if pending.len() > 1 {
                 let receivers = document
                     .outline
                     .nodes
                     .iter()
-                    .map(|node| (node.type_tag.as_str(), &[][..]))
+                    .map(|node| node.type_tag.as_str())
                     .collect::<BTreeSet<_>>();
-                let depths =
-                    crate::browse::validate_receivers(&self.definitions, &report, receivers)
-                        .map_err(io::Error::other)?;
-                let first = pending
-                    .iter()
-                    .filter_map(|field| depths.get(&field.declaration))
-                    .min();
-                pending.retain(|field| depths.get(&field.declaration) == first);
+                crate::browse::validate_receivers(
+                    &self.definitions,
+                    &report,
+                    receivers.into_iter().map(|base| (base, &[][..], None)),
+                )
+                .map_err(io::Error::other)?
+            } else {
+                BTreeMap::new()
+            };
+            let depth =
+                |field: &DraftProperty| depths.get(&field.declaration).copied().unwrap_or_default();
+            pending.sort_by_key(depth);
+            let mut missing = Vec::new();
+            for field in pending {
+                if missing
+                    .first()
+                    .is_some_and(|first| depth(first) < depth(&field))
+                {
+                    break;
+                }
+                let path = resolved
+                    .paths
+                    .get(&field.owner)
+                    .ok_or_else(initialization::stale)?;
+                if !crate::browse::calculation_present(&document, path, &field.declaration)? {
+                    missing.push(field);
+                }
             }
-            if !pending.is_empty() {
+            if !missing.is_empty() {
                 return Ok(Preview::Outstanding {
                     scope: candidate_scope,
-                    properties: pending,
+                    properties: missing,
                 });
             }
             for (path, key) in checks {

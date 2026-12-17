@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
-use ardent_core::tags::{DeclarationValue, TagDefinitions, ValueType};
+use ardent_core::tags::{DeclarationValue, RequiredValueError, TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins, ViewPlugin};
 use ardent_tui::{BrowserTheme, BrowserUpdate, Document};
 
@@ -220,6 +220,16 @@ fn open_document(
 }
 
 pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Result<()> {
+    if calculation_present(doc, path, key)? {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{path}: {key}: {}",
+        RequiredValueError::Missing
+    )))
+}
+
+pub(crate) fn calculation_present(doc: &Document, path: &str, key: &str) -> io::Result<bool> {
     let node = doc
         .outline
         .nodes
@@ -238,12 +248,14 @@ pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Re
             && let Some(value) = doc.properties.get(&i).and_then(|rows| rows.get(row))
             && let Some((_, mut def)) = doc.property_definition(i, row)
         {
-            if let Some(error) = doc.requirement_errors.get(&(i, row)) {
-                return Err(io::Error::other(format!("{path}: {key}: {error}")));
+            match doc.requirement_errors.get(&(i, row)) {
+                Some(RequiredValueError::Missing) => return Ok(false),
+                Some(error) => return Err(io::Error::other(format!("{path}: {key}: {error}"))),
+                None => {}
             }
             def.required = true;
             if def.parse(&value.value).is_some() {
-                return Ok(());
+                return Ok(true);
             }
         }
     }
@@ -693,7 +705,7 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
             if definition.required {
                 document
                     .requirement_errors
-                    .insert((node, row), reason.clone());
+                    .insert((node, row), RequiredValueError::Invalid(reason.clone()));
             }
             document.diagnostics.push(format!("{key}: {reason}"));
             continue;
@@ -713,7 +725,7 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
                 if definition.required {
                     document
                         .requirement_errors
-                        .insert((node, row), error.to_string());
+                        .insert((node, row), RequiredValueError::Invalid(error.to_string()));
                 }
                 document
                     .diagnostics

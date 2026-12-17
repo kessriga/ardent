@@ -42,7 +42,7 @@ mod range;
 pub use range::RangeValue;
 mod references;
 mod requirements;
-pub use requirements::{DependencyError, RequirementError};
+pub use requirements::{DependencyError, RequiredValueError, RequirementError};
 mod type_entities;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};

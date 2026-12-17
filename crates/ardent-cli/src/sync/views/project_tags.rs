@@ -10,7 +10,7 @@ use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::project_tags::{TagCatalog, TagDraft, TagHost};
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
-use ardent_core::tags::PropertyChoice;
+use ardent_core::tags::{PropertyChoice, RequiredValueError};
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::FieldValue;
 use ardent_format::MAX_SOURCE_BYTES;
@@ -88,8 +88,9 @@ fn proposed_tag(
         outstanding.retain(|field| !matches!(results.get(&field.declaration), Some(Ok(Some(_)))));
         for (key, result) in results {
             if required.contains_key(key)
-                && !outstanding.iter().any(|field| &field.declaration == key)
                 && let Err(reason) = result
+                && !(matches!(reason, RequiredValueError::Missing)
+                    && outstanding.iter().any(|field| &field.declaration == key))
             {
                 return Err(io::Error::other(format!("{key}: {reason}")));
             }

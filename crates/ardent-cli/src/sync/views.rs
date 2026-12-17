@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::TAG_VIEW;
 use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, Reference, ViewEntry, ViewFile};
 use ardent_format::{RuntimeError, ViewPlugin};
 
@@ -248,14 +247,35 @@ pub(super) fn sync(
             &mut report.errors,
         )?;
         if !verified {
-            if let Some(repair) = checked_repair(
+            let checked = checked_repair(
                 report,
                 &mut candidates,
                 &index,
                 &mut unreadable,
                 repair.take(),
                 &config_refs,
-            ) && let Some(original) = &report.config_reference_source
+            );
+            let definitions = checked.as_ref().map_or(&report.tag_definitions, |repair| {
+                &repair.config.tag_definitions
+            });
+            let receivers = candidates
+                .iter()
+                .filter(|(path, _)| tags::is_tag_file(path))
+                .flat_map(|(_, entries)| entries)
+                .filter(|candidate| candidate.valid)
+                .filter_map(|candidate| {
+                    let entry = &candidate.entry;
+                    let link = &entry.anchor.link;
+                    if link.status.is_orphan()
+                        || entry.requires.is_empty() && !entry.fields.contains_key("tags")
+                    {
+                        return None;
+                    }
+                    Some((index.node_type(&link.path)?, Some(entry)))
+                });
+            requirements::check_entries(definitions, report, receivers)?;
+            if let Some(repair) = checked
+                && let Some(original) = &report.config_reference_source
             {
                 let (text, config) = repair.publish(root, original)?;
                 report.tag_definitions = config.tag_definitions;
@@ -308,20 +328,6 @@ pub(super) fn sync(
         )?;
         let next = context::signature(report, plugins, complete, &files, validate_values);
         if next == signature {
-            if matches!(mode, super::Run::Browse { .. })
-                && report.tag_definitions.has_project_requirements()
-            {
-                for (file, outline) in context.outlines.iter() {
-                    if let Some(stored) = files.get(&view_path(file, TAG_VIEW)) {
-                        requirements::check_combinations(
-                            &report.tag_definitions,
-                            report,
-                            outline,
-                            &stored.view,
-                        )?;
-                    }
-                }
-            }
             if validate_values && report.errors.is_empty() {
                 report.views = plugins.to_vec();
                 let missing = requirements::missing_values(

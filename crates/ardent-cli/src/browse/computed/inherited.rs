@@ -7,9 +7,10 @@ use ardent_core::outline;
 use ardent_core::project_tags::TagResults;
 use ardent_core::properties::Property;
 use ardent_core::tags::{
-    AssignmentError, PropertyDefinition, PropertyExpression, RequirementError, SOURCE_RANGE,
-    TagDefinitions, ValueType,
+    AssignmentError, PropertyDefinition, PropertyExpression, ROOT, RequiredValueError,
+    RequirementError, SOURCE_RANGE, TagDefinitions, ValueType,
 };
+use ardent_core::view::ViewEntry;
 use ardent_format::{CelEngine, Formula, NodeFunctions};
 use ardent_tui::Document;
 
@@ -110,11 +111,18 @@ impl Plan {
                             )
                         })
                     })
+                    .map_err(RequiredValueError::Invalid)
                     .and_then(|value| {
-                        let definition = defs
-                            .property_for(receiver, &[], key)
-                            .ok_or_else(|| format!("missing property declaration {key}"))?;
-                        validate_result(&definition, value)
+                        let definition =
+                            defs.property_for(receiver, &[], key).ok_or_else(|| {
+                                RequiredValueError::Invalid(format!(
+                                    "missing property declaration {key}"
+                                ))
+                            })?;
+                        if value.is_none() && definition.required {
+                            return Err(RequiredValueError::Missing);
+                        }
+                        validate_result(&definition, value).map_err(RequiredValueError::Invalid)
                     });
                 results
                     .entry(receiver.clone())
@@ -262,7 +270,7 @@ impl Plan {
                 let owner = author.unwrap_or(&node.type_tag);
                 let scope = scopes
                     .entry(owner.to_owned())
-                    .or_insert_with(|| Arc::new(scope_keys(&document.tag_definitions, owner)));
+                    .or_insert_with(|| Arc::new(scope_keys(&document.tag_definitions, owner, &[])));
                 plan.fields.entry(index).or_default().push(Field {
                     scope: Arc::clone(scope),
                     legacy_computed: sources.contains(key),
@@ -281,21 +289,27 @@ pub(crate) fn validate_requirements(
     defs: &TagDefinitions,
     report: &crate::sync::Report,
 ) -> Result<(), String> {
-    validate_receivers(defs, report, defs.tag_names().map(|name| (name, &[][..]))).map(drop)
+    validate_receivers(
+        defs,
+        report,
+        defs.tag_names().map(|name| (name, &[][..], None)),
+    )
+    .map(drop)
 }
 
 pub(crate) fn validate_receivers<'a>(
     defs: &TagDefinitions,
     report: &crate::sync::Report,
-    receivers: impl IntoIterator<Item = (&'a str, &'a [String])>,
+    receivers: impl IntoIterator<Item = (&'a str, &'a [String], Option<&'a ViewEntry>)>,
 ) -> Result<BTreeMap<String, usize>, String> {
     let mut rules = Rules::default();
     rules.set_values(report.values.clone());
     rules.set_cache_dir(report.compilation_dir.as_deref());
     let mut plan = Plan::default();
     let mut loaded = BTreeSet::new();
-    let mut reads = |owner: &str, expression: &PropertyExpression| -> Result<Vec<String>, String> {
-        let scope = scope_keys(defs, owner);
+    let mut reads = |scope: BTreeMap<String, String>,
+                     expression: &PropertyExpression|
+     -> Result<Vec<String>, String> {
         let mut keys = BTreeSet::new();
         let program = match expression {
             PropertyExpression::Formula(text) => Some(text.clone()),
@@ -366,8 +380,23 @@ pub(crate) fn validate_receivers<'a>(
             .collect()
     };
     let mut depths = BTreeMap::new();
-    for (base, tags) in receivers {
-        match defs.check_required_formulas(base, tags, &mut reads) {
+    for (base, tags, entry) in receivers {
+        let dependencies = |owner: &str, expression: &PropertyExpression| {
+            let scope = if owner == "@self"
+                && let Some(entry) = entry
+            {
+                let owner = if defs.contains_tag(base) { base } else { ROOT };
+                let mut scope = scope_keys(defs, owner, tags);
+                for name in entry.properties.keys() {
+                    scope.insert(name.clone(), format!("@self.{name}"));
+                }
+                scope
+            } else {
+                scope_keys(defs, owner, &[])
+            };
+            reads(scope, expression)
+        };
+        match defs.check_required_formulas(base, tags, entry, dependencies) {
             Ok(order) => {
                 for (key, level) in order {
                     let depth = depths.entry(key).or_insert(0);
@@ -377,15 +406,24 @@ pub(crate) fn validate_receivers<'a>(
             Err(RequirementError::Resolution {
                 source: AssignmentError::UnavailableTag(_),
                 ..
-            }) if tags.is_empty() => {}
-            Err(error) => return Err(error.to_string()),
+            }) if tags.is_empty() && entry.is_none() => {}
+            Err(error) => {
+                return Err(match entry {
+                    Some(entry) => format!("{}: {error}", entry.anchor.link.path),
+                    None => error.to_string(),
+                });
+            }
         }
     }
     Ok(depths)
 }
 
-fn scope_keys(definitions: &TagDefinitions, owner: &str) -> BTreeMap<String, String> {
-    let keys = definitions.property_keys(owner, &[]).unwrap_or_default();
+fn scope_keys(
+    definitions: &TagDefinitions,
+    owner: &str,
+    tags: &[String],
+) -> BTreeMap<String, String> {
+    let keys = definitions.property_keys(owner, tags).unwrap_or_default();
     let mut members: BTreeMap<String, String> = BTreeMap::new();
     for key in keys {
         if let Some((_, short)) = key.rsplit_once('.') {
@@ -496,7 +534,7 @@ impl Rules {
                     .and_then(|rows| rows.get(&row))
                     .and_then(|result| result.as_ref().err())
                     .cloned()
-                    .unwrap_or_else(|| "required value is missing".into());
+                    .map_or(RequiredValueError::Missing, RequiredValueError::Invalid);
                 let key = key.to_owned();
                 document.requirement_errors.insert((node, row), reason);
                 document.diagnostics.push(format!(

@@ -6,11 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::actions::DraftProperty;
 use crate::properties::EditTarget;
-use crate::tags::{TAG, TagDefinitions, ValueType};
+use crate::tags::{RequiredValueError, TAG, TagDefinitions, ValueType};
 use crate::view::FieldValue;
 
 /// Successful absence stays distinct from a property with no calculation.
-pub type TagResults = BTreeMap<String, BTreeMap<String, Result<Option<String>, String>>>;
+pub type TagResults =
+    BTreeMap<String, BTreeMap<String, Result<Option<String>, RequiredValueError>>>;
 
 pub struct TagCatalog {
     pub results: TagResults,

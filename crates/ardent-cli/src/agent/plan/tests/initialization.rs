@@ -597,6 +597,17 @@ fn required_reference_targets_are_read_when_the_matching_creation_is_requested()
 
 #[test]
 fn rust_field_creation_offers_one_suggestion_and_checks_the_derived_result() -> io::Result<()> {
+    check_score_preview("formula: '10 / node.properties.priority'")
+}
+
+#[test]
+fn rust_field_creation_reports_failed_calculations_before_suggesting_defaults() -> io::Result<()> {
+    check_score_preview(
+        "default: 5, formula: 'this.value == null ? 10 / node.properties.priority : this.value'",
+    )
+}
+
+fn check_score_preview(score: &str) -> io::Result<()> {
     let source = b"struct S {}\n";
     let (dir, project) = format_project("rust", "a.rs", source)?;
     let config = dir.path().join(".ardent/config.yaml");
@@ -608,13 +619,14 @@ tag-definitions:
   review:
     properties:
       priority: {type: integer, default: 5}
-      score: {type: integer, formula: '10 / node.properties.priority'}
+      score: {type: integer, SCORE}
       fallback: {type: integer, formula: 'this.value == null ? 7 : this.value'}
     requires: [review.priority, review.score, review.fallback]
   extra: {base: review, requires: [review.priority]}
 tag-extensions:
   rust.field: {tags: [extra, review]}
-"#,
+"#
+        .replace("SCORE", score),
     )?;
     let parent = "a.rs#struct S";
     let mut selected = project.select(parent, None, None)?;

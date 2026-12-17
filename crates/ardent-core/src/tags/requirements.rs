@@ -1,9 +1,18 @@
 use super::{AssignmentError, MemberDefinition, PropertyDefinition, TagDefinitions, builtins};
+use crate::view::ViewEntry;
 use cel::common::ast::{Expr, LiteralValue, operators};
 use cel::common::types::CelBool;
 use indexmap::IndexMap;
 use std::collections::BTreeMap;
 use thiserror::Error;
+
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum RequiredValueError {
+    #[error("required value is missing")]
+    Missing,
+    #[error("{0}")]
+    Invalid(String),
+}
 
 #[derive(Debug, Error)]
 pub enum RequirementError {
@@ -54,7 +63,47 @@ fn always_absent(expr: &Expr) -> bool {
     }
 }
 
+// An arithmetic operand cannot be evaluated with a null local input. A conditional
+// may supply its own fallback, so evaluate it before requesting a value.
+fn needs_operand(expr: &Expr) -> bool {
+    match expr {
+        Expr::Select(select) => {
+            !select.test
+                && select.field == "value"
+                && matches!(&select.operand.expr, Expr::Ident(id) if id == "this")
+        }
+        Expr::Call(call)
+            if matches!(
+                call.func_name.as_str(),
+                operators::ADD
+                    | operators::SUBSTRACT
+                    | operators::MULTIPLY
+                    | operators::DIVIDE
+                    | operators::MODULO
+                    | operators::NEGATE
+                    | operators::LOGICAL_NOT
+                    | operators::LESS
+                    | operators::LESS_EQUALS
+                    | operators::GREATER
+                    | operators::GREATER_EQUALS
+                    | operators::INDEX
+            ) =>
+        {
+            call.args.iter().any(|arg| needs_operand(&arg.expr))
+        }
+        _ => false,
+    }
+}
+
 impl TagDefinitions {
+    /// A writable formula can supply a value without local input unless it needs that operand.
+    pub fn can_calculate_without_input(&self, def: &PropertyDefinition) -> bool {
+        self.custom_formula(def).is_some_and(|text| {
+            !super::Program::compile(text)
+                .is_ok_and(|program| needs_operand(&program.expression().expr))
+        })
+    }
+
     /// Only the project contribution is editable. Format providers keep their own requirements.
     pub fn local_requirements(&self, owner: &str) -> Vec<String> {
         let mut keys = self.requirements_in("tag-definitions", owner).to_vec();
@@ -141,12 +190,7 @@ impl TagDefinitions {
         Some(definition)
     }
 
-    pub fn required_on_entry(
-        &self,
-        base: Option<&str>,
-        entry: &crate::view::ViewEntry,
-        key: &str,
-    ) -> bool {
+    pub fn required_on_entry(&self, base: Option<&str>, entry: &ViewEntry, key: &str) -> bool {
         let tags = match entry.fields.get("tags") {
             Some(crate::view::FieldValue::Texts(tags)) => tags.as_slice(),
             _ => &[],
@@ -177,6 +221,7 @@ impl TagDefinitions {
         &self,
         base: &str,
         tags: &[String],
+        entry: Option<&ViewEntry>,
         mut reads: impl FnMut(&str, &super::PropertyExpression) -> Result<Vec<String>, String>,
     ) -> Result<BTreeMap<String, usize>, RequirementError> {
         let receiver = std::iter::once(base)
@@ -187,7 +232,12 @@ impl TagDefinitions {
             receiver: receiver.clone(),
             source,
         };
-        let required = self.requirements(base, tags).map_err(resolution)?;
+        let mut required = self.requirements(base, tags).map_err(resolution)?;
+        if let Some(entry) = entry {
+            for key in &entry.requires {
+                required.entry(key.clone()).or_default();
+            }
+        }
         let sources = self.presentation_sources(base, tags).map_err(resolution)?;
         let mut depths = BTreeMap::new();
         for key in required.keys() {
@@ -221,7 +271,10 @@ impl TagDefinitions {
                 if !required.contains_key(&key) {
                     return Err(diagnostic(DependencyError::Optional));
                 }
-                let definition = self.property_definition(&key);
+                let definition = match entry {
+                    Some(entry) => self.entry_property_definition(entry, &key),
+                    None => self.property_definition(&key),
+                };
                 let supplied = self.prototype_value(base, tags, &key);
                 let formula = sources.for_field(&key, supplied.as_deref()).or_else(|| {
                     let text = self.custom_formula(definition.as_ref()?)?;

@@ -20,7 +20,7 @@ impl TagDefinitions {
             field.stored
                 && self
                     .property_definition(&field.declaration)
-                    .is_some_and(|def| self.custom_formula(&def).is_some())
+                    .is_some_and(|def| self.can_calculate_without_input(&def))
         })
     }
 

@@ -985,6 +985,68 @@ tag-definitions:
 }
 
 #[test]
+fn sync_rejects_invalid_local_and_combined_formulas_before_rewriting_entries() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  task: {properties: {due: integer, start: integer}}
+  recurring: {base: task, requires: [task.due]}
+  scheduled: {base: task, requires: [task.start]}
+  calculated:
+    base: task
+    computed:
+      task.due: {formula: 'true ? 7 : node.properties.start'}
+"#,
+    )?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure("README.md")?)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    let anchor = format!(
+        "schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}\n",
+        structure.outline.nodes[0].fingerprint
+    );
+    let local = "  properties: {start: integer, due: {type: integer, formula: 'node.properties.start + 1'}}\n  requires: ['@self.due']\n  fields: {'@self.start': 4}\n";
+    for (fields, reason) in [
+        (local, "@self.due → @self.start"),
+        (
+            "  properties: {points: {type: integer, required: true}}\n  fields: {tags: [recurring, calculated], '@self.points': 4}\n",
+            "task.due → task.start",
+        ),
+    ] {
+        let original = format!("{anchor}{fields}");
+        project.write(path, &original)?;
+        let failed = project.sync()?;
+        assert_eq!(failed.code(), Some(1), "{}", failed.stderr());
+        assert!(failed.stderr().contains(reason), "{}", failed.stderr());
+        assert_eq!(fs::read_to_string(project.path(path))?, original);
+    }
+    project.write(
+        path,
+        &format!(
+            "{anchor}{}",
+            local.replace("['@self.due']", "['@self.due', '@self.start']")
+        ),
+    )?;
+    let valid = project.sync()?;
+    valid.assert_success();
+    assert!(!valid.stderr().contains("@self.due"), "{}", valid.stderr());
+    let inherited = local
+        .replace("start: integer, ", "")
+        .replace("'@self.start': 4", "tags: [scheduled], task.start: 4");
+    project.write(path, &format!("{anchor}{inherited}"))?;
+    let valid = project.sync()?;
+    valid.assert_success();
+    assert!(!valid.stderr().contains("@self.due"), "{}", valid.stderr());
+    Ok(())
+}
+
+#[test]
 fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
     let project = Project::new()?;
     project.write("notes.md", "# One\n")?;

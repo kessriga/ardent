@@ -13,7 +13,8 @@ use ardent_core::{config, structure};
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{
-    Context, Defaults, children, files, read_regular, reference_choices, rename, reorder, view_path,
+    Context, Defaults, children, files, read_regular, reference_choices, rename, reorder, tags,
+    view_path,
 };
 use crate::{browse, sync::Report, tracked};
 
@@ -63,29 +64,55 @@ pub(in crate::sync) fn affects_receivers(target: &EditTarget, defs: &TagDefiniti
     }
 }
 
-pub(super) fn check_combinations(
+pub(super) fn check_entries<'a>(
+    defs: &TagDefinitions,
+    report: &Report,
+    entries: impl IntoIterator<Item = (&'a str, Option<&'a ViewEntry>)>,
+) -> io::Result<BTreeMap<String, usize>> {
+    let mut shared = BTreeSet::new();
+    let mut local = Vec::new();
+    for (base, entry) in entries {
+        let tags = entry.map_or(&[][..], assigned);
+        if entry.is_some_and(|e| !e.requires.is_empty()) {
+            local.push((base, tags, entry));
+        } else {
+            shared.insert((base, tags));
+        }
+    }
+    let receivers = shared
+        .into_iter()
+        .map(|(base, tags)| (base, tags, None))
+        .chain(local);
+    browse::validate_receivers(defs, report, receivers).map_err(io::Error::other)
+}
+
+fn entries_by_path(view: &ViewFile) -> io::Result<BTreeMap<&str, &ViewEntry>> {
+    let mut entries = BTreeMap::new();
+    for entry in &view.entries {
+        let link = &entry.anchor.link;
+        if !link.status.is_orphan() && entries.insert(link.path.as_str(), entry).is_some() {
+            return Err(io::Error::other(tags::duplicate(&link.path)));
+        }
+    }
+    Ok(entries)
+}
+
+fn check_combinations(
     defs: &TagDefinitions,
     report: &Report,
     outline: &Outline,
-    view: &ViewFile,
+    entries: &BTreeMap<&str, &ViewEntry>,
 ) -> io::Result<BTreeMap<String, usize>> {
-    let labels: BTreeMap<_, _> = view
-        .entries
-        .iter()
-        .filter(|entry| !entry.anchor.link.status.is_orphan() && !assigned(entry).is_empty())
-        .map(|entry| (entry.anchor.link.path.as_str(), assigned(entry)))
-        .collect();
-    let combinations = outline
-        .nodes
-        .iter()
-        .map(|node| {
+    check_entries(
+        defs,
+        report,
+        outline.nodes.iter().map(|node| {
             (
                 node.type_tag.as_str(),
-                labels.get(node.path.as_str()).copied().unwrap_or_default(),
+                entries.get(node.path.as_str()).copied(),
             )
-        })
-        .collect::<BTreeSet<_>>();
-    browse::validate_receivers(defs, report, combinations).map_err(io::Error::other)
+        }),
+    )
 }
 
 type MissingValues = BTreeMap<(String, String), io::Error>;
@@ -103,13 +130,8 @@ pub(super) fn missing_values(
         let view = files
             .get(&view_path(file, TAG_VIEW))
             .map_or(&empty, |stored| &stored.view);
-        check_combinations(defs, report, outline, view)?;
-        let entries = view
-            .entries
-            .iter()
-            .filter(|e| !e.anchor.link.status.is_orphan())
-            .map(|entry| (entry.anchor.link.path.as_str(), entry))
-            .collect::<BTreeMap<_, _>>();
+        let entries = entries_by_path(view)?;
+        check_combinations(defs, report, outline, &entries)?;
         let mut candidate = None;
         for node in &outline.nodes {
             let entry = entries.get(node.path.as_str()).copied();
@@ -169,21 +191,10 @@ impl Change<'_> {
 
     fn collect(&self, file: &str, view: &ViewFile, plan: &mut Plan) -> io::Result<()> {
         let outline = self.context.outlines.get(file).ok_or_else(stale)?;
-        for (key, level) in check_combinations(self.definitions, self.report, outline, view)? {
+        let entries = entries_by_path(view)?;
+        for (key, level) in check_combinations(self.definitions, self.report, outline, &entries)? {
             let depth = plan.depths.entry(key).or_default();
             *depth = (*depth).max(level);
-        }
-        let mut entries = BTreeMap::new();
-        for entry in &view.entries {
-            if entry.anchor.link.status.is_orphan() {
-                continue;
-            }
-            if entries
-                .insert(entry.anchor.link.path.as_str(), entry)
-                .is_some()
-            {
-                return Err(stale());
-            }
         }
         let labels = outline
             .nodes
@@ -322,7 +333,7 @@ impl Change<'_> {
                 browse::requirement_candidate(self.dir, self.report, self.definitions, file, view)?;
             for (file, index) in group {
                 let path = &self.context.outlines[file].nodes[*index].path;
-                if browse::check_calculation(&document, path, key).is_err() {
+                if !browse::calculation_present(&document, path, key)? {
                     missing.push((file.clone(), *index));
                 }
             }
@@ -419,7 +430,7 @@ impl Change<'_> {
                 .ok_or_else(stale)?;
             def.required = true;
             let missing;
-            let nodes = if self.definitions.custom_formula(&def).is_some() {
+            let nodes = if self.definitions.can_calculate_without_input(&def) {
                 missing = self.missing_calculations(files, key, receivers)?;
                 if missing.is_empty() {
                     if answers.is_some_and(|values| values.contains_key(key)) {
@@ -609,4 +620,21 @@ pub(in crate::sync) fn publish(
         }
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_verification_hashes_skip_orphans_but_reject_duplicate_live_entries() -> io::Result<()> {
+        let mut view = ViewFile::from_yaml("schema: 1\nentries:\n- anchor: {path: notes.md, fingerprint: '0000000000000000', status: confirmed}\n  fields: {}\n").map_err(io::Error::other)?;
+        let mut duplicate = view.entries[0].clone();
+        duplicate.anchor.link.status = Status::Orphan;
+        view.entries.push(duplicate);
+        assert_eq!(entries_by_path(&view)?.len(), 1);
+        view.entries[1].anchor.link.status = Status::Confirmed;
+        assert!(entries_by_path(&view).is_err());
+        Ok(())
+    }
 }

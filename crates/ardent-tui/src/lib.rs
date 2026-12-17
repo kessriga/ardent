@@ -16,7 +16,9 @@ use ardent_core::highlight::Highlight;
 use ardent_core::outline::Outline;
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property, SaveResult};
-use ardent_core::tags::{Members, PropertyDefinition, PropertyExpression, TagDefinitions};
+use ardent_core::tags::{
+    Members, PropertyDefinition, PropertyExpression, RequiredValueError, TagDefinitions,
+};
 use ardent_core::theme::Theme;
 use ardent_execution::Job;
 use ardent_source::BodyText;
@@ -145,7 +147,7 @@ pub struct Document {
     /// Supplied String values whose text is empty, indexed by node and property row.
     pub empty_strings: BTreeSet<(usize, usize)>,
     /// Unsatisfied requirements by node and property row, independent of display diagnostics.
-    pub requirement_errors: BTreeMap<(usize, usize), String>,
+    pub requirement_errors: BTreeMap<(usize, usize), RequiredValueError>,
     pub tag_results: ardent_core::project_tags::TagResults,
     /// Local input by row. An explicit clear occupies a slot with no value.
     pub local_values: BTreeMap<(usize, usize), Option<ardent_core::view::FieldValue>>,

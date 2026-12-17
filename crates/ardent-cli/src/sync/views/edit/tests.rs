@@ -2487,3 +2487,87 @@ tag-definitions:
     assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, initialized);
     Ok(())
 }
+
+#[test]
+fn editing_rechecks_the_selected_row_before_saving_a_required_local_formula()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let owner = &mut view.entries[0];
+    owner.fields.clear();
+    let member: MemberDefinition = serde_json::from_str(r#"{"type":"integer","formula":"7"}"#)?;
+    owner.properties.insert("due".into(), member.clone());
+    owner
+        .properties
+        .insert("start".into(), serde_json::from_str(r#""integer""#)?);
+    owner.requires = vec!["@self.due".into()];
+    owner
+        .fields
+        .insert("@self.start".into(), FieldValue::Integer(4));
+    let id = owner.id.as_ref().ok_or("missing test entry ID")?;
+    let target = EditTarget {
+        kind: EditKind::LocalDeclaration {
+            field: DeclarationField::PropertyFormula,
+            member,
+        },
+        file: "notes.md".into(),
+        node: owner.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: id.clone(),
+        row_name: format!("@self:{id}.due"),
+        field: "due".into(),
+        original: "7".into(),
+    };
+    let text = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, text.as_bytes())?;
+    let session = Project::new(temp.path());
+    for (formula, reason) in [
+        ("node.properties.start + 1", "@self.due → @self.start"),
+        ("null", "always returns null"),
+        ("node.properties.due", "cyclic"),
+    ] {
+        let error =
+            save_edit(&session, &target, formula, &|| true).expect_err("invalid local formula");
+        assert!(error.to_string().contains(reason), "{error}");
+        assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, text);
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_does_not_initialize_away_an_evaluation_failure()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  issue:
+    properties:
+      divisor: integer
+      score: {type: integer, default: 5, formula: 'this.value == null ? 10 / node.properties.divisor : this.value'}
+    requires: [issue.divisor]
+"#;
+    fs::write(&path, config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let fields = &mut view.entries[0].fields;
+    fields.clear();
+    fields.insert("tags".into(), FieldValue::Texts(vec!["issue".into()]));
+    fields.insert("issue.divisor".into(), FieldValue::Integer(0));
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    let target = declaration_target(&path, "issue", DeclarationField::TagRequires)?;
+    let failure = save_edit(
+        &Project::new(temp.path()),
+        &target,
+        "issue.divisor, issue.score",
+        &|| true,
+    )
+    .expect_err("division by zero");
+    assert!(failure.to_string().contains("issue.score"), "{failure}");
+    assert_eq!(fs::read_to_string(&path)?, config);
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+    Ok(())
+}
