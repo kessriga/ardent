@@ -5,12 +5,14 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-17 15:05'
+updated_date: '2026-12-17 15:13'
 labels: []
 dependencies: []
 references:
   - openspec/specs/outline-browser/spec.md
   - openspec/specs/source-actions/spec.md
   - openspec/specs/hosted-agent/spec.md
+  - openspec/changes/task-65-indent-guides
 type: enhancement
 ordinal: 65000
 ---
