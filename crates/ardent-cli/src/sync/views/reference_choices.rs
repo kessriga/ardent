@@ -378,6 +378,13 @@ impl CreationChoices {
                 field.default_value = None;
             }
             field.allowed_values = Some(choices);
+            if field
+                .suggestion
+                .as_ref()
+                .is_some_and(|text| field.parse_value(text).is_none())
+            {
+                field.suggestion = None;
+            }
         }
         Ok(())
     }

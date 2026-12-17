@@ -69,12 +69,20 @@ pub(super) fn signature(
     plugins: &[ViewPlugin],
     complete: bool,
     files: &Files,
+    validate_values: bool,
 ) -> String {
     let mut hash = blake3::Hasher::new();
     hash.update(report.structure_inputs.finalize().as_bytes());
     let mut tag_hash = DefaultHasher::new();
     report.tag_definitions.hash(&mut tag_hash);
     hash.update(&tag_hash.finish().to_le_bytes());
+    // A format can change the functions available to required formulas without changing a source.
+    hash.update(b"required-formulas-v4");
+    hash.update(&[u8::from(validate_values)]);
+    for format in &report.browse_formats {
+        hash_part(&mut hash, format.name.as_bytes());
+        hash_part(&mut hash, format.revision_hash.as_bytes());
+    }
     if let Some(text) = &report.config_reference_source {
         hash_part(&mut hash, text.as_bytes());
     }
@@ -104,20 +112,25 @@ pub(super) fn signature(
 struct Record {
     schema: u32,
     signature: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    warnings: Vec<String>,
 }
 
-pub(super) fn cached(root: &Path, signature: &str) -> bool {
+pub(super) fn cached(root: &Path, signature: &str) -> Option<Vec<String>> {
     let read = || {
         let bytes = read_regular(root, Path::new(RECORD)).ok()?;
         yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, RECORD_SCHEMA).ok()
     };
-    read().is_some_and(|record| record.signature == signature)
+    read()
+        .filter(|record| record.signature == signature)
+        .map(|record| record.warnings)
 }
 
-pub(super) fn save(root: &Path, signature: &str) -> io::Result<()> {
+pub(super) fn save(root: &Path, signature: &str, warnings: &[String]) -> io::Result<()> {
     let record = Record {
         schema: RECORD_SCHEMA,
         signature: signature.into(),
+        warnings: warnings.to_vec(),
     };
     layout::write_atomic(root, RECORD, yaml::to_string(&record)?.as_bytes())
 }
@@ -373,17 +386,21 @@ entries:
     }
 
     #[test]
-    fn verification_record_contains_only_its_schema_and_signature() -> io::Result<()> {
+    fn view_verification_hashes_replay_only_matching_requirement_warnings() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         let plugin_record = Path::new("cache/verified/stored-views.yaml");
         layout::write_atomic(root.path(), plugin_record, b"package verification")?;
-        save(root.path(), "abc")?;
+        let warnings = vec!["notes.md#One: issue.due: required value is missing".to_owned()];
+        save(root.path(), "abc", &warnings)?;
+        assert_eq!(cached(root.path(), "abc"), Some(warnings));
+        assert_eq!(cached(root.path(), "def"), None);
+        save(root.path(), "abc", &[])?;
         assert_eq!(
             fs::read(root.path().join(plugin_record))?,
             b"package verification"
         );
-        assert!(cached(root.path(), "abc"));
-        assert!(!cached(root.path(), "def"));
+        assert_eq!(cached(root.path(), "abc"), Some(Vec::new()));
+        assert!(cached(root.path(), "def").is_none());
         let path = root.path().join(RECORD);
         let record = fs::read_to_string(&path)?;
         assert_eq!(record.lines().count(), 2);
@@ -394,7 +411,7 @@ entries:
 "
             ),
         )?;
-        assert!(!cached(root.path(), "abc"));
+        assert!(cached(root.path(), "abc").is_none());
         Ok(())
     }
 }

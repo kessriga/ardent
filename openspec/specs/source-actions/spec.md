@@ -315,6 +315,7 @@ validity before publishing a complete request.
 - **WHEN** preview needs a value for a prospective node
 - **THEN** the entry identifies its draft owner, qualified property, value type, display order, description and any
   constraints or allowed values
+- **AND** a valid suggested default appears separately from supplied initialization values
 
 #### Scenario: Fill in two names during union creation
 
@@ -762,3 +763,30 @@ SHALL leave all files intact.
 
 - **WHEN** the approved transfer from one file to another succeeds
 - **THEN** the action returns the destination node path and revision, even if a different node occupies the old path
+
+### Requirement: Resolve outstanding creation values by owner and property
+
+Terminal, CLI and hosted agent previews SHALL request each missing required input once per draft owner and qualified
+declaration, including required descendants. Valid existing or calculated values SHALL satisfy the requirement. Preview
+SHALL offer only valid defaults and require an explicit answer. Execution SHALL reject a stale scope or incomplete
+candidate. Creation SHALL keep its existing action arguments.
+
+#### Scenario: Confirm a suggested priority
+
+- **GIVEN** two tags require `review.priority` on a new field and the property defaults to 5
+- **WHEN** a caller supplies the field's name and type
+- **THEN** preview still requests one priority and offers 5
+- **WHEN** the caller accepts 5 and approves the completed draft
+- **THEN** the new node owns 5 through sync and reopen
+
+#### Scenario: The same declaration belongs to two children
+
+- **WHEN** two new children need the same qualified property and only the first has received an answer
+- **THEN** preview requests the property only on the second child
+- **AND** an absent date or an intrinsic zero outside the permitted range supplies no suggestion
+
+#### Scenario: Complete a calculation from its inputs
+
+- **WHEN** a required due date follows from a required start date that the caller supplies
+- **THEN** preview recalculates the date and requests no separate due date
+- **AND** if the calculation fails, preview identifies the calculation and cannot approve an incomplete candidate

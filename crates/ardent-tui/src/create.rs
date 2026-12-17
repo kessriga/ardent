@@ -113,12 +113,17 @@ impl Draft {
                     }
                 }
                 let mut fields = Arguments {
-                    values: vec![String::new(); properties.len()],
+                    values: properties
+                        .iter()
+                        .map(|p| p.suggestion.clone().unwrap_or_default())
+                        .collect(),
                     focus: properties.iter().position(|p| p.required).unwrap_or(0),
                     caret: 0,
                     selected: false,
                     choices: Vec::new(),
                 };
+                fields.caret = fields.values.get(fields.focus).map_or(0, String::len);
+                fields.selected = fields.caret > 0;
                 fields.resolve_choices(&properties, tags);
                 Step::Fields(properties, fields)
             }

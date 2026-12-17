@@ -14,6 +14,7 @@ use arrayvec::ArrayString;
 
 const PLAIN_TYPES: &[(&str, ValueType)] = &[
     ("command", ValueType::Command),
+    ("list<property>", ValueType::PropertyList),
     ("list<command>", ValueType::CommandList),
     ("formula", ValueType::Formula),
     ("operation", ValueType::Operation),

@@ -24,6 +24,10 @@ pub(crate) struct StoredInitialization {
 }
 
 impl StoredInitialization {
+    pub(crate) fn candidate(&self) -> &ViewFile {
+        &self.draft
+    }
+
     pub(crate) fn into_view(self) -> ViewFile {
         self.draft
     }
@@ -142,6 +146,7 @@ pub(in crate::sync) fn prepare(
             fields,
             properties: Default::default(),
             owned_empty: Default::default(),
+            requires: Vec::new(),
             disabled_action_candidates: Default::default(),
             refs: Vec::new(),
         });

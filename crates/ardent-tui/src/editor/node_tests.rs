@@ -258,7 +258,7 @@ fn outline_and_property_editor_rename_through_the_same_field_and_follow_its_resu
         if from_properties {
             let view = snapshot(&browser, 90, 24).0.join("\n");
             assert!(
-                view.contains("xq properties") && view.contains("> ⚬ name: xq"),
+                view.contains("xq properties") && view.contains("> ⚬ name*: xq"),
                 "{view}"
             );
         } else {

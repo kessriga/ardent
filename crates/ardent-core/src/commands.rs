@@ -533,6 +533,7 @@ mod tests {
                     value_type: ValueType::String,
                     allowed_values: None,
                     constraint: None,
+                    suggestion: None,
                     default_value: None,
                     required: true,
                 }],

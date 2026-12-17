@@ -813,6 +813,15 @@ fn outline_line(
                 .tag_definitions
                 .property_owner_color(key, &property.name)
         });
+        if open
+            .document
+            .property_definition(index, row)
+            .is_some_and(|(_, d)| d.required)
+            && !display.name.is_empty()
+        {
+            display.to_mut().name.push('*');
+        }
+        let property = &display;
         let style = PropertyStyle::new(read_only, &prefix, property, name_tag, colors);
         return property_line(&prefix, property, &style, draft, width);
     }
@@ -1172,6 +1181,7 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            requirement_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
             empty_strings: Default::default(),
@@ -1570,6 +1580,7 @@ mod tests {
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
                 expressions: Default::default(),
+                requirement_errors: Default::default(),
                 tag_results: Default::default(),
                 local_values: Default::default(),
                 empty_strings: Default::default(),
@@ -1627,6 +1638,7 @@ mod tests {
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
                 expressions: Default::default(),
+                requirement_errors: Default::default(),
                 tag_results: Default::default(),
                 local_values: Default::default(),
                 empty_strings: Default::default(),
@@ -1683,6 +1695,7 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            requirement_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
             empty_strings: Default::default(),

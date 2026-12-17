@@ -191,7 +191,7 @@ impl Edit<'_> {
         Ok(())
     }
 
-    pub fn empty(&self, items: &mut Value) {
+    pub fn declaration_list(&self, items: &mut Value) {
         if let Some(items) = items.as_array_mut() {
             items.retain_mut(|item| {
                 let Some(key) = item.as_str().filter(|key| self.maps_key(key)) else {

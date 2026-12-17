@@ -63,6 +63,7 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
         allowed_values: None,
         description: None,
         constraint: None,
+        suggestion: None,
         default_value: None,
     }
 }
@@ -187,11 +188,10 @@ fn recursively_resolves_a_fixed_child_and_its_required_application() -> Result<(
         defs.property_definition("system.root.name")
             .is_some_and(|p| p.required)
     );
-    assert!(defs.inspect_tag("system.property").is_some_and(|tag| {
-        tag.properties
-            .iter()
-            .any(|p| p == "system.property.required")
-    }));
+    assert!(
+        defs.inspect_tag("system.tag")
+            .is_some_and(|tag| { tag.properties.iter().any(|p| p == "system.tag.requires") })
+    );
     let mut part = signature("demo.part");
     defs.resolve_creation(&mut part)?;
     assert_eq!(part.properties.len(), 1);
@@ -290,6 +290,15 @@ tag-extensions:
     assert_eq!(draft.properties.len(), 1);
     assert_eq!(draft.properties[0].declaration, "review.priority");
     assert_eq!(draft.properties[0].default_value, None);
+    assert_eq!(draft.properties[0].suggestion.as_deref(), Some("5"));
+    let mut updated = Config::from_yaml(&yaml.replace("default: 5", "default: 7"))?.tag_definitions;
+    updated.resolve_with_metadata(&defs)?;
+    let mut next = signature("rust.field");
+    updated.resolve_creation(&mut next)?;
+    assert_eq!(next.properties[0].suggestion.as_deref(), Some("7"));
+    assert!(
+        matches!(draft.resolve_values(&[])?,crate::actions::Initialization::Outstanding(fields) if fields.len()==1)
+    );
     Ok(())
 }
 

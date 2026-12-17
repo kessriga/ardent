@@ -62,6 +62,19 @@ impl ViewFile {
         let mut view: Self = yaml::read_project_record(text)?;
         for entry in &mut view.entries {
             entry.properties.migrate_formulas(|_| false);
+            entry
+                .properties
+                .migrate_requirements("@self", &mut entry.requires);
+            for key in &entry.requires {
+                if !key
+                    .strip_prefix("@self.")
+                    .is_some_and(|name| entry.properties.contains_key(name))
+                {
+                    return Err(ReadError::Invalid(format!(
+                        "invalid node-local requirement {key}"
+                    )));
+                }
+            }
             entry.validate().map_err(|reason| {
                 ReadError::Invalid(format!(
                     "entry {}: {reason}",
@@ -98,6 +111,8 @@ pub struct ViewEntry {
     pub disabled_action_candidates: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Members::is_empty")]
     pub properties: Members,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
     pub fields: Fields,
     #[serde(
         default,
@@ -117,6 +132,7 @@ impl PartialEq for ViewEntry {
             && self.anchor == other.anchor
             && self.disabled_action_candidates == other.disabled_action_candidates
             && self.properties == other.properties
+            && self.requires == other.requires
             && self.fields.iter().eq(other.fields.iter())
             && self.owned_empty == other.owned_empty
             && self.refs == other.refs

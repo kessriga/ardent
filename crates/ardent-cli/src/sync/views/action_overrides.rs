@@ -238,6 +238,7 @@ pub(in crate::sync) fn save_action_enabled(
         fields: Fields::default(),
         properties: Default::default(),
         owned_empty: Default::default(),
+        requires: Vec::new(),
         disabled_action_candidates: Default::default(),
         refs: Vec::new(),
     };
@@ -365,6 +366,7 @@ mod tests {
             created: None,
             properties: Default::default(),
             owned_empty: Default::default(),
+            requires: Vec::new(),
             disabled_action_candidates: Default::default(),
             refs: vec![],
             fields: Fields::from([(
@@ -409,6 +411,7 @@ mod tests {
             )]),
             properties: Default::default(),
             owned_empty: Default::default(),
+            requires: Vec::new(),
             disabled_action_candidates: Default::default(),
             refs: vec![],
         };

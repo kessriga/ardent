@@ -31,10 +31,10 @@ pub enum DeclarationField {
     PropertyInline,
     PropertyFormula,
     PropertyDefault,
-    PropertyRequired,
     PropertyShowWhenEmpty,
     PropertyDescription,
     TagDescription,
+    TagRequires,
     TagColor,
     TagShowWhenEmpty,
 }
@@ -49,10 +49,7 @@ impl DeclarationField {
 
     /// Changes that can invalidate an explicit property default.
     pub fn affects_default(self) -> bool {
-        matches!(
-            self,
-            Self::PropertyDefault | Self::PropertyRequired | Self::ValueTypeSetting { .. }
-        )
+        matches!(self, Self::PropertyDefault | Self::ValueTypeSetting { .. })
     }
 
     pub fn is_reference_target(self) -> bool {
@@ -81,8 +78,8 @@ impl DeclarationField {
             Self::PropertyInline => "inline",
             Self::PropertyFormula => "formula",
             Self::PropertyDefault => "default",
-            Self::PropertyRequired => "required",
             Self::PropertyDescription | Self::TagDescription => "description",
+            Self::TagRequires => "requires",
             Self::TagColor => "color",
             Self::PropertyShowWhenEmpty | Self::TagShowWhenEmpty => "show-when-empty",
         }
@@ -101,7 +98,6 @@ impl DeclarationField {
                 | Self::PropertyInline
                 | Self::PropertyFormula
                 | Self::PropertyDefault
-                | Self::PropertyRequired
                 | Self::PropertyShowWhenEmpty
                 | Self::PropertyDescription
         )
@@ -133,9 +129,24 @@ pub struct ChoiceChanges {
     pub replacements: BTreeMap<usize, usize>,
 }
 
+/// A missing input discovered under the edit lock. Resume only against the same snapshot.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[error("Enter {key} for {count} affected node(s)", key=.field.declaration)]
+pub struct RequiredInput {
+    pub revision: String,
+    pub field: crate::actions::DraftProperty,
+    pub count: usize,
+    pub original: String,
+}
+
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
+    Initialize {
+        writer: Box<EditKind>,
+        question: Box<RequiredInput>,
+        answers: BTreeMap<String, String>,
+    },
     /// Verify a provider command against the live declaration inside the ordinary edit lock.
     Command {
         id: CommandId,
@@ -260,9 +271,22 @@ impl EditKind {
         )
     }
 
+    pub fn prompt(&mut self, input: RequiredInput) {
+        if let Self::Initialize { question, .. } = self {
+            **question = input;
+        } else {
+            *self = Self::Initialize {
+                writer: Box::new(self.clone()),
+                question: Box::new(input),
+                answers: BTreeMap::new(),
+            };
+        }
+    }
+
     pub fn writer(&self) -> &Self {
         match self {
-            Self::Command { writer, .. }
+            Self::Initialize { writer, .. }
+            | Self::Command { writer, .. }
             | Self::UnsetValue { writer, .. }
             | Self::RestoreValue { writer, .. } => writer,
             kind => kind,

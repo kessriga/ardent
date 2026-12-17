@@ -121,6 +121,18 @@ impl PropertyCursor {
         let Some(draft) = &mut self.draft else { return };
         self.error = Some(match error {
             SaveError::Rejected(error) => {
+                if let Some(input) = error
+                    .get_ref()
+                    .and_then(|e| e.downcast_ref::<ardent_core::properties::RequiredInput>())
+                {
+                    draft.target.kind.prompt(input.clone());
+                    draft.text = input.field.suggestion.clone().unwrap_or_default();
+                    draft.caret = draft.text.len();
+                    draft.list = None;
+                    draft.ordinary_list = None;
+                    draft.choices = None;
+                    draft.confirmation = None;
+                }
                 if matches!(
                     draft.target.kind,
                     EditKind::Command { .. } | EditKind::RestoreValue { .. }

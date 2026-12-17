@@ -264,7 +264,14 @@ pub(in crate::sync) fn commit(
             .tag_definitions
             .entry_property_definition(entry, &target.field)
             .ok_or_else(stale)?;
-        if definition.required || report.tag_definitions.custom_formula(&definition).is_some() {
+        if definition.required
+            || report.tag_definitions.custom_formula(&definition).is_some()
+            || report.tag_definitions.required_on_entry(
+                index.node_type(&target.node),
+                entry,
+                &target.field,
+            )
+        {
             entry.fields.shift_remove(&target.field);
             entry.owned_empty.remove(&target.field);
             crate::browse::validate_restore(root, report, format, plugins, target, candidate)?;
@@ -300,6 +307,20 @@ pub(in crate::sync) fn commit(
             return Err(stale());
         }
     }
+    let stored_definition = if let Some(key) = plugin
+        .as_ref()
+        .and_then(|p| p.property_declaration(&target.row_name))
+    {
+        let base = index.node_type(&target.node).ok_or_else(stale)?;
+        let assigned = if report.tag_definitions.has_requirement(key) {
+            stored::assignment(report, &context, &files, target, base)?
+        } else {
+            Vec::new()
+        };
+        report.tag_definitions.property_for(base, &assigned, key)
+    } else {
+        None
+    };
     let stored = files.entry(path.clone()).or_default();
     let mut view = std::mem::take(&mut stored.view);
     let entry = if let Some(new_entry) = new_entry {
@@ -323,6 +344,7 @@ pub(in crate::sync) fn commit(
         local_declaration::replace(root, report, entry, target, draft, &index)?;
     } else if target.plugin == TAG_VIEW {
         replace_tag_field(root, report, entry, target, draft, &index)?;
+        check_formula_input(root, report, target, &view, index.node_type(&target.node))?;
     } else {
         let plugin = plugin.take().ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
@@ -344,18 +366,20 @@ pub(in crate::sync) fn commit(
             .unwrap_or_default();
         if let Some(key) = target.kind.unset_declaration()
             && (plugin.property_declaration(&target.row_name) != Some(key)
-                || report
-                    .tag_definitions
-                    .property_definition(key)
-                    .is_none_or(|d| d.required))
+                || stored_definition.as_ref().is_none_or(|d| d.required))
         {
             return Err(stale());
         }
-        let value_type = plugin
-            .property_declaration(&target.row_name)
-            .and_then(|key| report.tag_definitions.property_definition(key))
+        let value_type = stored_definition
+            .as_ref()
             .and_then(|definition| definition.kind());
         let validate = |text: &str| -> io::Result<()> {
+            if stored_definition
+                .as_ref()
+                .is_some_and(|def| def.required && def.parse(text).is_none())
+            {
+                return Err(io::Error::other(format!("{} is required", target.row_name)));
+            }
             if let Some(ValueType::Plugin(name)) = value_type {
                 report.values.parse(&name, text).map_err(io::Error::other)?;
             }
@@ -468,6 +492,39 @@ pub(super) fn snapshot(
     Ok((context, files))
 }
 
+fn check_formula_input(
+    root: &Path,
+    report: &Report,
+    target: &EditTarget,
+    view: &ardent_core::view::ViewFile,
+    base: Option<&str>,
+) -> io::Result<()> {
+    if target.kind.restoring() || target.kind.unset_declaration().is_some() {
+        return Ok(());
+    }
+    let definitions = &report.tag_definitions;
+    let entry = view
+        .entries
+        .iter()
+        .find(|entry| entry.anchor.link.path == target.node)
+        .ok_or_else(stale)?;
+    if definitions.required_on_entry(base, entry, &target.field)
+        && definitions
+            .entry_property_definition(entry, &target.field)
+            .is_some_and(|def| definitions.custom_formula(&def).is_some())
+    {
+        let doc = crate::browse::requirement_candidate(
+            root,
+            report,
+            definitions,
+            &target.file,
+            view.clone(),
+        )?;
+        crate::browse::check_calculation(&doc, &target.node, &target.field)?;
+    }
+    Ok(())
+}
+
 fn replace_tag_field(
     root: &Path,
     report: &Report,
@@ -495,9 +552,11 @@ fn replace_tag_field(
     {
         return Err(stale());
     }
-    let definition = definitions
+    let mut definition = definitions
         .entry_property_definition(entry, &target.field)
         .ok_or_else(stale)?;
+    definition.required |=
+        definitions.required_on_entry(index.node_type(&target.node), entry, &target.field);
     if let EditKind::RestoreValue { formula, .. } = &target.kind {
         if definitions.formula(&definition) != formula.as_deref() {
             return Err(stale());
@@ -515,6 +574,7 @@ fn replace_tag_field(
         index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
         return Ok(());
     }
+    definition.required &= definitions.custom_formula(&definition).is_none();
     super::reference_choices::validate(root, report, &definition, draft)?;
     if draft == target.original {
         return Ok(());

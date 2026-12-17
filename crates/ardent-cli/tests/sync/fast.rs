@@ -957,6 +957,193 @@ fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
     assert!(result.stdout().contains("0 scanned"));
     let files = snapshot(empty_cache.path())?;
     assert!(files.values().all(Option::is_none), "{files:?}");
+
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    tags: [markdown.checkbox]
+    properties:
+      score: {type: integer, formula: '1'}
+      rank: integer
+    requires: [review.score]
+"#;
+    project.write(".ardent/config.yaml", config)?;
+    project.sync()?.assert_success();
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("'1'", "'node.properties.rank'"),
+    )?;
+    let invalid = project.sync()?;
+    assert_eq!(invalid.code(), Some(1));
+    assert!(
+        invalid.stderr().contains("review.score → review.rank"),
+        "{}",
+        invalid.stderr()
+    );
+    Ok(())
+}
+
+#[test]
+fn sync_rejects_invalid_local_and_combined_formulas_before_rewriting_entries() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  task: {properties: {due: integer, start: integer}}
+  recurring: {base: task, requires: [task.due]}
+  scheduled: {base: task, requires: [task.start]}
+  calculated:
+    base: task
+    computed:
+      task.due: {formula: 'true ? 7 : node.properties.start'}
+"#,
+    )?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure("README.md")?)?;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    let anchor = format!(
+        "schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}\n",
+        structure.outline.nodes[0].fingerprint
+    );
+    let local = "  properties: {start: integer, due: {type: integer, formula: 'node.properties.start + 1'}}\n  requires: ['@self.due']\n  fields: {'@self.start': 4}\n";
+    for (fields, reason) in [
+        (local, "@self.due → @self.start"),
+        (
+            "  properties: {points: {type: integer, required: true}}\n  fields: {tags: [recurring, calculated], '@self.points': 4}\n",
+            "task.due → task.start",
+        ),
+    ] {
+        let original = format!("{anchor}{fields}");
+        project.write(path, &original)?;
+        let failed = project.sync()?;
+        assert_eq!(failed.code(), Some(1), "{}", failed.stderr());
+        assert!(failed.stderr().contains(reason), "{}", failed.stderr());
+        assert_eq!(fs::read_to_string(project.path(path))?, original);
+    }
+    project.write(
+        path,
+        &format!(
+            "{anchor}{}",
+            local.replace("['@self.due']", "['@self.due', '@self.start']")
+        ),
+    )?;
+    let valid = project.sync()?;
+    valid.assert_success();
+    assert!(!valid.stderr().contains("@self.due"), "{}", valid.stderr());
+    for (tags, input) in [
+        ("", r#"node.properties["@self.start"]"#),
+        ("tags: [task], task.start: 12, ", "node.properties.start"),
+    ] {
+        let local = format!(
+            r#"{anchor}  properties:
+    due: {{type: integer, formula: '{input} == 8 ? 9 : null'}}
+    start: {{type: integer, formula: 'this.value * 2'}}
+  requires: ['@self.due', '@self.start']
+  fields: {{{tags}'@self.start': 4}}
+"#
+        );
+        project.write(path, &local)?;
+        let valid = project.sync()?;
+        valid.assert_success();
+        assert!(!valid.stderr().contains("@self."), "{}", valid.stderr());
+    }
+    let inherited = local
+        .replace("start: integer, ", "")
+        .replace("'@self.start': 4", "tags: [scheduled], task.start: 4");
+    project.write(path, &format!("{anchor}{inherited}"))?;
+    let valid = project.sync()?;
+    valid.assert_success();
+    assert!(!valid.stderr().contains("@self.due"), "{}", valid.stderr());
+    Ok(())
+}
+
+#[test]
+fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# One\n")?;
+    let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  issue: {properties: {due: string}, requires: [issue.due]}\ntag-extensions:\n  markdown.heading: {tags: [issue]}\n";
+    project.write(".ardent/config.yaml", config)?;
+    use super::{Run, common};
+
+    let first = project.sync()?;
+    let empty_cache = common::temp_dir()?;
+    let repeated = Run(common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .env("XDG_CACHE_HOME", empty_cache.path())
+        .arg("sync")
+        .current_dir(project.root())
+        .output()?);
+    let files = snapshot(empty_cache.path())?;
+    assert!(files.values().all(Option::is_none), "{files:?}");
+    for missing in [first, repeated] {
+        missing.assert_success();
+        assert!(
+            missing
+                .stderr()
+                .contains("warning: notes.md#One: issue.due: required value is missing"),
+            "{}",
+            missing.stderr()
+        );
+        assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    }
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("requires:", "fields: {issue.due: Friday}, requires:"),
+    )?;
+    let fixed = project.sync()?;
+    fixed.assert_success();
+    assert!(!fixed.stderr().contains("issue.due"), "{}", fixed.stderr());
+    Ok(())
+}
+
+#[test]
+fn sync_distinguishes_absent_empty_and_cleared_values_after_an_external_requirement_edit()
+-> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  issue: {properties: {note: string}}\n";
+    project.write(".ardent/config.yaml", config)?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure("README.md")?)?;
+    let fingerprint = &structure.outline.nodes[0].fingerprint;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    for (fields, code, message) in [
+        (
+            "fields: {tags: [issue]}",
+            0,
+            "warning: README.md: issue.note: required value is missing",
+        ),
+        (
+            "fields: {tags: [issue], issue.note: ''}",
+            1,
+            "issue.note: invalid required value",
+        ),
+        (
+            "fields: {tags: [issue]}\n  owned-empty: [issue.note]",
+            1,
+            "issue.note cannot be unset",
+        ),
+    ] {
+        project.write(".ardent/config.yaml", config)?;
+        project.write(path, &format!("schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{fingerprint}', status: confirmed}}\n  {fields}\n"))?;
+        project.sync()?.assert_success();
+        let before = fs::read(project.path(path))?;
+        project.write(
+            ".ardent/config.yaml",
+            &config.replace("properties:", "requires: [issue.note], properties:"),
+        )?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(code), "{}", result.stderr());
+        assert!(result.stderr().contains(message), "{}", result.stderr());
+        assert_eq!(fs::read(project.path(path))?, before);
+    }
     Ok(())
 }
 

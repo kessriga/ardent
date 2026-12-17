@@ -247,6 +247,14 @@ pub(super) fn draw(
                 } else {
                     compact_references(&mut display, &open.document.orphaned_references)
                 };
+                if row
+                    .node_property
+                    .and_then(|(node, index)| open.document.property_definition(node, index))
+                    .is_some_and(|(_, d)| d.required)
+                    && !display.name.is_empty()
+                {
+                    display.to_mut().name.push('*');
+                }
                 let property = &display;
                 let prefix = row.prefix(folds);
                 let value_tags = if !reference_colors.is_empty() {

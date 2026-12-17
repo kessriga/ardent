@@ -527,6 +527,19 @@ impl Project {
 }
 
 impl EditSource<'_> {
+    fn source_definition(&self, index: usize, key: &str) -> io::Result<Option<PropertyDefinition>> {
+        let node = &self.outline.nodes[index];
+        let assigned = match self.project_tags {
+            Some((tags, outline)) if self.definitions.has_requirement(key) => tags
+                .lookup(self.file, outline)
+                .assigned(node, self.bytes, self.definitions)?,
+            _ => Vec::new(),
+        };
+        Ok(self
+            .definitions
+            .property_for(&node.type_tag, &assigned, key))
+    }
+
     pub(super) fn prepare_unset(
         &mut self,
         target: &EditTarget,
@@ -540,8 +553,7 @@ impl EditSource<'_> {
             || target.file != self.file
             || target.plugin != self.plugin.name
             || self
-                .definitions
-                .property_definition(key)
+                .source_definition(index, key)?
                 .is_none_or(|d| d.required)
         {
             return Err(stale());
@@ -625,7 +637,7 @@ impl EditSource<'_> {
             )));
         }
         let key = grant.edit.key();
-        if let Some(definition) = self.definitions.property_definition(&key) {
+        if let Some(definition) = self.source_definition(grant.target, &key)? {
             validate_source_property(&definition, &key, value)?;
         }
         let (range, replacement) = self

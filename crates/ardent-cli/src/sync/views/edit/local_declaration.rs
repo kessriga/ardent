@@ -3,11 +3,11 @@
 use std::{io, path::Path};
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::{TAG_VIEW, ValueType};
-use ardent_core::view::{AnchorIndex, FieldValue, Status, ViewEntry};
+use ardent_core::tags::TAG_VIEW;
+use ardent_core::view::{AnchorIndex, Status, ViewEntry};
 
 use super::{Report, stale, tags};
-use crate::sync::views::reference_choices;
+use crate::sync::views::{reference_choices, requirements};
 
 pub(super) fn replace(
     root: &Path,
@@ -62,17 +62,6 @@ pub(super) fn replace(
     if field.affects_default() {
         let property = updated.property_definition();
         reference_choices::validate_default(root, report, &target.row_name, &property)?;
-        if *field == DeclarationField::PropertyRequired
-            && property.required
-            && let Some(ValueType::Plugin(id)) = property.kind()
-            && let Some(FieldValue::Text(text)) =
-                entry.fields.get(&format!("@self.{}", target.field))
-        {
-            report
-                .values
-                .parse(id.as_str(), text)
-                .map_err(|error| io::Error::other(format!("{}: {error}", target.row_name)))?;
-        }
     }
     entry.properties.insert(target.field.clone(), updated);
     if *field == DeclarationField::PropertyDefault {
@@ -80,6 +69,11 @@ pub(super) fn replace(
     }
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
+
+    if !entry.requires.is_empty() {
+        let base = index.node_type(&target.node).ok_or_else(stale)?;
+        requirements::check_entries(definitions, report, [(base, Some(&*entry))])?;
+    }
 
     if field.is_reference_target() {
         let key = format!("@self.{}", target.field);

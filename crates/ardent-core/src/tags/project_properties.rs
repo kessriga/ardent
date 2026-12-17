@@ -48,7 +48,7 @@ fn stored_definition(definition: PropertyDefinition) -> Result<MemberDefinition,
         kind: kind.clone(),
         default: definition.default,
         allowed_values,
-        required: definition.required,
+        required: false,
         inline: definition.inline,
         formula: definition.formula,
         description: definition.description,
@@ -100,6 +100,9 @@ impl TagDefinitions {
         source: &MemberDefinition,
     ) -> Result<MemberDefinition, String> {
         let mut member = source.clone();
+        if let MemberDefinition::Detailed { required, .. } = &mut member {
+            *required = false;
+        }
         if let Some(setting) = self
             .extensions
             .get(owner)
@@ -140,7 +143,7 @@ impl TagDefinitions {
         Ok(MemberDefinition::Detailed {
             kind: kind.into(),
             default: None,
-            required: value("system.property.required").as_deref() == Some("true"),
+            required: false,
             inline: value("system.property.inline").as_deref() == Some("true"),
             formula: self.prototype_formula(id),
             description: self.tag_description(id).map(str::to_owned),
@@ -228,9 +231,13 @@ tag-extensions:
             let member = item.member.as_ref().map_err(String::as_str)?;
             let wire = serde_json::to_string(member)?;
             let reopened: MemberDefinition = serde_json::from_str(&wire)?;
+            let mut metadata = defs
+                .declared_property_definition(key)
+                .ok_or("missing property")?;
+            metadata.required = false;
             assert_eq!(
                 Some(reopened.property_definition()),
-                defs.declared_property_definition(key),
+                Some(metadata),
                 "{key}"
             );
         }
@@ -255,7 +262,7 @@ tag-extensions:
             Some(FieldValue::Integer(4))
         );
         assert!(
-            score.required
+            !score.required
                 && score.inline
                 && score.formula == super::super::FormulaSetting::Cleared
         );
@@ -278,9 +285,13 @@ tag-extensions:
                     .map_err(String::as_str)?;
                 let reopened: MemberDefinition =
                     serde_json::from_str(&serde_json::to_string(member)?)?;
+                let mut metadata = defs
+                    .declared_property_definition(key)
+                    .ok_or("missing property")?;
+                metadata.required = false;
                 assert_eq!(
                     Some(reopened.property_definition()),
-                    defs.declared_property_definition(key),
+                    Some(metadata),
                     "{key}"
                 );
             }
@@ -395,7 +406,6 @@ tag-definitions:
     fields:
       system.property.type: 'List<Tag>'
       system.property.inline: true
-      system.property.required: true
       system.property.inherit-value: false
   team.routes:
     base: template
@@ -427,11 +437,11 @@ tag-definitions:
             Some(ValueType::Color)
         );
         let member = defs.project_property_member("team.routes")?;
-        assert!(member.initial_list_value().is_none());
+        assert!(member.initial_list_value().is_some());
         let metadata = member.property_definition();
         assert_eq!(metadata.kind(), Some(ValueType::TagList));
         assert!(
-            metadata.required
+            !metadata.required
                 && metadata.inline
                 && metadata.formula == super::super::FormulaSetting::Cleared
         );
@@ -459,7 +469,7 @@ tag-definitions:
             .ok_or("missing local copy")?;
         assert_eq!(local.kind(), metadata.kind());
         assert!(
-            local.required
+            !local.required
                 && local.inline
                 && local.formula == super::super::FormulaSetting::Cleared
         );

@@ -565,6 +565,21 @@ impl TagDefinitions {
 pub struct Members(IndexMap<String, MemberDefinition>);
 
 impl Members {
+    pub(crate) fn migrate_requirements(&mut self, owner: &str, requires: &mut Vec<String>) {
+        for (name, member) in &mut self.0 {
+            if let MemberDefinition::Detailed { required, .. } = member
+                && std::mem::take(required)
+            {
+                let key = format!("{owner}.{name}");
+                if !requires.contains(&key) {
+                    requires.push(key);
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        requires.retain(|key| seen.insert(key.clone()));
+    }
+
     pub(crate) fn migrate_formulas(&mut self, computed: impl Fn(&str) -> bool) {
         for (name, member) in &mut self.0 {
             if let MemberDefinition::Detailed { formula, .. } = member

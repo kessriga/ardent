@@ -30,6 +30,7 @@ impl Page {
             return Ok(None);
         };
         let mut definition = doc.resolve_edit_definition(definition)?;
+        definition.required |= self.required_for_edit(target, &key);
         if item_kind == ValueType::Reference {
             definition
                 .choices

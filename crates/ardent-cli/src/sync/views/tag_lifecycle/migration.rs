@@ -192,7 +192,7 @@ fn render_view(original: &str, before: &ViewFile, after: &ViewFile) -> io::Resul
             old_json["owned-empty"] = keys.into();
             new_json["owned-empty"] = old_json["owned-empty"].clone();
             for_each_name(|edit| {
-                edit.empty(&mut new_json["owned-empty"]);
+                edit.declaration_list(&mut new_json["owned-empty"]);
                 Ok(())
             })?;
         }

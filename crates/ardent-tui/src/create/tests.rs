@@ -153,6 +153,7 @@ fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
                 declaration: format!("system.root.{name}"),
                 value_type: ValueType::String,
                 description: None,
+                suggestion: None,
                 default_value: None,
                 constraint: None,
                 allowed_values: None,

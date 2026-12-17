@@ -1247,7 +1247,7 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     session.select_lower_property_row("> ▾ @set-property", "▸ name")?;
     session.keys(b"\r")?;
     session.wait_screen(
-        &["count properties", "name: count", "Editing"],
+        &["count properties", "name*: count", "Editing"],
         &["Actions:"],
     )?;
     session.keys(b"\x1b")?;
@@ -1262,12 +1262,12 @@ fn edits_a_parameter_and_body_contents_in_the_outline() -> io::Result<()> {
     })?;
     session.wait_screen(&["total"], &["Saving…", "Editing"])?;
     session.keys(b"p")?;
-    session.select_lower_property_row("> ▸ base:", "⚬ name: total")?;
+    session.select_lower_property_row("> ▸ base:", "⚬ name*: total")?;
     session.keys(b"e")?;
     session.keys(&[0x7f; 5])?;
     session.keys(b"sum\r")?;
     session.wait_screen(
-        &["sum properties", "> ⚬ name: sum"],
+        &["sum properties", "> ⚬ name*: sum"],
         &["Saving…", "Editing"],
     )?;
     assert_eq!(fs::read_to_string(&path)?, "fn reset(mut sum: u32) {}\n");
@@ -1361,7 +1361,7 @@ fn edit_a_receivers_form_in_the_outline_and_a_bindings_mutability_in_properties(
     })?;
     session.wait_screen(&["self"], &["Editing", "Saving…"])?;
     session.keys(b"p")?;
-    session.wait_screen(&["self properties", "receiver-form: &mut self"], &[])?;
+    session.wait_screen(&["self properties", "receiver-form*: &mut self"], &[])?;
     session.keys(b"qjp")?;
     session.wait_for("buffer properties")?;
     session.select_lower_property_row("> ▸ base:", "⚬ binding-mutable: false")?;
@@ -1418,7 +1418,7 @@ fn fills_empty_instance_properties_on_the_tagged_observe_method() -> io::Result<
         session.wait_screen(
             &[
                 "fn observe properties",
-                "⚬ name: observe",
+                "⚬ name*: observe",
                 "┄ #rust.fn",
                 "┄ #review",
                 "reviewer: Ada",
@@ -2618,7 +2618,7 @@ fn markdown_checklist_progress_refreshes_in_the_shift_log_outline() -> io::Resul
     session.wait_for("shift-log.md")?;
     session.open_selected_file()?;
     session.keys(b"jp")?;
-    session.select_lower_property_row("▸ base:", "⚬ level: 1")?;
+    session.select_lower_property_row("▸ base:", "⚬ level*: 1")?;
     session.keys(b"p")?;
     session.wait_for("formula: markdown.headingLevel(node)")?;
     session.keys(b"qk")?;
@@ -3124,7 +3124,7 @@ fn edit_the_review_priority_on_the_tagged_example_checkbox() -> io::Result<()> {
         session.keys(b"\t")?;
         session.wait_screen(
             &[
-                "checked: false",
+                "checked*: false",
                 "task.deadline: 2026-12-01",
                 "review.deadline: Friday",
                 "issue.priority: 3",
@@ -3386,7 +3386,7 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
         session.wait_for("notes.md")?;
         session.open_selected_file()?;
         session.keys(b"\x1b[C\x1b[C\x1b[C\t")?;
-        session.wait_screen(&["checked: false", "Inventory supplies"], &[])?;
+        session.wait_screen(&["checked*: false", "Inventory supplies"], &[])?;
         session.keys(b"q\x1b[B\t")?;
         Ok(session)
     };
@@ -3399,7 +3399,7 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
 
     let mut session = open()?;
     let screen = session.wait_for("deadline: 2026-12-01")?;
-    assert_eq!(screen.matches("checked: false").count(), 2);
+    assert_eq!(screen.matches("checked*: false").count(), 2);
     assert_eq!(screen.matches("deadline:").count(), 2);
     session.keys(b"q\x1b[B\t")?;
     let screen = session.wait_for("Keep the receipt")?;
@@ -3430,7 +3430,7 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
 
     fs::write(&config, disabled)?;
     let mut session = open()?;
-    session.wait_screen(&["Send the report", "checked: false"], &["deadline:"])?;
+    session.wait_screen(&["Send the report", "checked*: false"], &["deadline:"])?;
     close(session)?;
     fs::write(&config, enabled)?;
     assert!(
@@ -3439,7 +3439,7 @@ fn stored_deadline_follows_its_checkbox_across_refresh_and_reopen() -> io::Resul
             .success()
     );
     let mut session = open()?;
-    session.wait_screen(&["Send the report", "checked: false"], &["deadline:"])?;
+    session.wait_screen(&["Send the report", "checked*: false"], &["deadline:"])?;
     close(session)?;
     assert_eq!(fs::read(&stored)?, edited.as_bytes());
     Ok(())
@@ -3548,17 +3548,17 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
     session.open_selected_file()?;
     session.keys(b"\x1b[C\x1b[C\x1b[C\tq\x1b[B\t")?;
     session.wait_screen(
-        &["⚬ checked: true", "⚬ checked: false", "- [ ] Pending"],
+        &["⚬ checked*: true", "⚬ checked*: false", "- [ ] Pending"],
         &[],
     )?;
     fs::write(root.join("a.md"), "- [ ] Done\n- [ ] Pending\n")?;
-    session.wait_screen(&["⚬ checked: false"], &["⚬ checked: true"])?;
+    session.wait_screen(&["⚬ checked*: false"], &["⚬ checked*: true"])?;
     session.keys(b"q\x1b[Zj\r\x1b[C\t")?;
     session.wait_screen(
         &[
             "static EAST_FIELD",
             "⚬ visibility: pub",
-            "⚬ declared-type: Gauge",
+            "⚬ declared-type*: Gauge",
         ],
         &["⚬ checked"],
     )?;

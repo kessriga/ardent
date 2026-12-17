@@ -10,7 +10,7 @@ use ardent_core::tags::{DISABLED_ACTIONS, MemberDefinition, TAG_VIEW};
 use ardent_core::view::{FieldValue, Status, ViewEntry};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Context, children, files, read_regular, reorder, tags, view_path};
+use super::{Context, children, files, read_regular, reorder, requirements, tags, view_path};
 use crate::sync::{Report, config_references, definition_edit, settings};
 
 fn stale() -> io::Error {
@@ -143,7 +143,11 @@ fn project_config(
             .collect();
         updated = config_references::yaml::rewrite(&updated, &BTreeMap::new(), &kept)?;
     }
-    let candidate = parse(&updated)?.tag_definitions;
+    let mut candidate = parse(&updated)?.tag_definitions;
+    candidate
+        .resolve_with_metadata(&report.tag_definitions)
+        .map_err(io::Error::other)?;
+    crate::browse::validate_requirements(&candidate, report).map_err(io::Error::other)?;
     if new.as_deref().is_some_and(|new| {
         candidate.project_property_source(new) != Some((target.entry.as_str(), member))
     }) || candidate.project_property_source(&target.field).is_some()
@@ -158,7 +162,7 @@ fn local_anchor(
     report: &Report,
     files: &files::Files,
     target: &EditTarget,
-) -> io::Result<(String, String)> {
+) -> io::Result<(String, String, String)> {
     if target.field != target.original
         || target.row_name != format!("@self:{}.{}", target.entry, target.field)
         || target.entry.is_empty()
@@ -200,9 +204,10 @@ fn local_anchor(
     if !matched {
         return Err(stale());
     }
+    let base = index.node_type(&target.node).ok_or_else(stale)?;
     index
         .reference(&target.node)
-        .map(|r| (r.fingerprint, hash))
+        .map(|r| (r.fingerprint, hash, base.to_owned()))
         .ok_or_else(stale)
 }
 
@@ -254,7 +259,7 @@ pub(in crate::sync) fn commit(
     for (path, mut stored) in files {
         let mut changed = false;
         for entry in &mut stored.view.entries {
-            if let Some((fingerprint, _)) = &fingerprint {
+            if let Some((fingerprint, _, base)) = &fingerprint {
                 if entry.id.as_deref() != Some(&target.entry) {
                     continue;
                 }
@@ -271,12 +276,26 @@ pub(in crate::sync) fn commit(
                 if unchanged {
                     continue;
                 }
+                if let Some(position) = entry.requires.iter().position(|key| key == &old) {
+                    if let Some(key) = &new {
+                        entry.requires[position] = key.clone();
+                    } else {
+                        entry.requires.remove(position);
+                    }
+                }
                 if let Some(name) = name {
                     if !entry.properties.rename(&target.field, name) {
                         return Err(collision(name));
                     }
                 } else {
                     entry.properties.remove(&target.field);
+                }
+                if !entry.requires.is_empty() {
+                    requirements::check_entries(
+                        &report.tag_definitions,
+                        report,
+                        [(base.as_str(), Some(&*entry))],
+                    )?;
                 }
                 changed = true;
             }
@@ -317,7 +336,7 @@ pub(in crate::sync) fn commit(
         return Err(stale());
     }
     reorder::property::publish(root, writes, active, || {
-        if let Some((_, hash)) = fingerprint {
+        if let Some((_, hash, _)) = fingerprint {
             let project = root.parent().ok_or_else(stale)?;
             if structure::content_hash(&read_regular(project, Path::new(&target.file))?) != hash {
                 return Err(stale());

@@ -1,5 +1,6 @@
 //! Resolve an action on a locked source snapshot without publishing its candidate.
-use std::{collections::BTreeMap, io};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 
 use ardent_core::actions::ActionId;
 use ardent_core::actions::{
@@ -83,7 +84,7 @@ impl Selection {
             .iter()
             .take_while(|p| !p.stored)
             .count();
-        let (native, authored) = values.split_at(values.len().min(source_count));
+        let (native, mut authored) = values.split_at(values.len().min(source_count));
         let mut request = PreviewRequest {
             verb: ActionId::CreateNode,
             arguments: vec![child.to_owned()],
@@ -92,7 +93,7 @@ impl Selection {
                 .bind_positional(native)
                 .map_err(io::Error::other)?,
         };
-        if !authored.is_empty() {
+        while !authored.is_empty() {
             let Preview::Outstanding { scope, properties } =
                 self.preview_action(path, &request, active)?
             else {
@@ -100,18 +101,20 @@ impl Selection {
                     "too many initialization values for {child}"
                 )));
             };
-            if authored.len() > properties.len() {
+            if properties.is_empty() {
                 return Err(io::Error::other(format!(
                     "too many initialization values for {child}"
                 )));
             }
+            let (batch, remaining) = authored.split_at(authored.len().min(properties.len()));
+            authored = remaining;
             request.scope = Some(scope);
             request
                 .initialization
                 .extend(
                     properties
                         .into_iter()
-                        .zip(authored)
+                        .zip(batch)
                         .map(|(p, value)| PropertyBinding {
                             owner: p.owner,
                             declaration: p.declaration,
@@ -225,14 +228,19 @@ impl Selection {
         native
             .properties
             .extend(resolved.properties.iter().cloned());
+        let mut pending = Vec::new();
         if let Initialization::Outstanding(properties) = native
             .resolve_values(&request.initialization)
             .map_err(io::Error::other)?
         {
-            return Ok(Preview::Outstanding {
-                scope: candidate_scope,
-                properties,
-            });
+            let (deferred, properties) = self.definitions.split_formula_inputs(properties);
+            if !properties.is_empty() {
+                return Ok(Preview::Outstanding {
+                    scope: candidate_scope,
+                    properties,
+                });
+            }
+            pending = deferred;
         }
         let stored = resolved.stored(&self.root, &request.initialization)?;
         if !stored.is_empty() {
@@ -244,6 +252,77 @@ impl Selection {
                 &moved,
                 &self.definitions,
             )?);
+        }
+        let checks = resolved.calculations(&self.definitions, &outline)?;
+        if !checks.is_empty() {
+            let report = super::discovery::full_catalog(&Project::new(&self.root), active)?;
+            let stamp = structure::Stamp {
+                size: edit.bytes.len() as u64,
+                mtime: std::time::SystemTime::UNIX_EPOCH,
+                hash: structure::content_hash(&edit.bytes),
+                format: self.plugin.name.clone(),
+                format_version: self.plugin.version.clone(),
+                format_hash: self.plugin.format_hash.clone(),
+            };
+            let view = edit
+                .stored
+                .as_ref()
+                .map(|stored| stored.candidate())
+                .or_else(|| self.tags.local_view())
+                .cloned()
+                .unwrap_or_default();
+            let document = crate::browse::creation_candidate(
+                &self.root,
+                &self.file,
+                &edit.bytes,
+                structure::Structure::new(stamp, outline),
+                &report,
+                view,
+            )?;
+            let depths = if pending.len() > 1 {
+                let receivers = document
+                    .outline
+                    .nodes
+                    .iter()
+                    .map(|node| node.type_tag.as_str())
+                    .collect::<BTreeSet<_>>();
+                crate::browse::validate_receivers(
+                    &self.definitions,
+                    &report,
+                    receivers.into_iter().map(|base| (base, &[][..], None)),
+                )
+                .map_err(io::Error::other)?
+            } else {
+                BTreeMap::new()
+            };
+            let depth =
+                |field: &DraftProperty| depths.get(&field.declaration).copied().unwrap_or_default();
+            pending.sort_by_key(depth);
+            let mut missing = Vec::new();
+            for field in pending {
+                if missing
+                    .first()
+                    .is_some_and(|first| depth(first) < depth(&field))
+                {
+                    break;
+                }
+                let path = resolved
+                    .paths
+                    .get(&field.owner)
+                    .ok_or_else(initialization::stale)?;
+                if !crate::browse::calculation_present(&document, path, &field.declaration)? {
+                    missing.push(field);
+                }
+            }
+            if !missing.is_empty() {
+                return Ok(Preview::Outstanding {
+                    scope: candidate_scope,
+                    properties: missing,
+                });
+            }
+            for (path, key) in checks {
+                crate::browse::check_calculation(&document, &path, &key)?;
+            }
         }
         Ok(Preview::Complete(edit))
     }

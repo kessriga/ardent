@@ -3,7 +3,8 @@
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::EditTarget;
 use ardent_core::view::ViewFile;
-pub(crate) use computed::inherited::tag_results;
+pub(crate) use computed::inherited::{tag_results, validate_receivers, validate_requirements};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure::{self, Structure};
-use ardent_core::tags::{DeclarationValue, TagDefinitions, ValueType};
+use ardent_core::tags::{DeclarationValue, RequiredValueError, TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins, ViewPlugin};
 use ardent_tui::{BrowserTheme, BrowserUpdate, Document};
 
@@ -219,6 +220,154 @@ fn open_document(
     load(root, path, plugins, observed)
 }
 
+pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Result<()> {
+    if calculation_present(doc, path, key)? {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "{path}: {key}: {}",
+        RequiredValueError::Missing
+    )))
+}
+
+pub(crate) fn calculation_present(doc: &Document, path: &str, key: &str) -> io::Result<bool> {
+    let node = doc
+        .outline
+        .nodes
+        .iter()
+        .position(|node| node.path == path)
+        .ok_or_else(|| io::Error::other(format!("Missing receiver {path}")))?;
+    for (&(i, row), id) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
+        let declaration = doc.view_declarations.get(id).unwrap_or(id);
+        let local = key.strip_prefix("@self.").is_some_and(|name| {
+            declaration
+                .strip_prefix("@self:")
+                .and_then(|id| id.split_once('.'))
+                .is_some_and(|(_, member)| member == name)
+        });
+        if (declaration == key || local)
+            && let Some(value) = doc.properties.get(&i).and_then(|rows| rows.get(row))
+            && let Some((_, mut def)) = doc.property_definition(i, row)
+        {
+            match doc.requirement_errors.get(&(i, row)) {
+                Some(RequiredValueError::Missing) => return Ok(false),
+                Some(error) => return Err(io::Error::other(format!("{path}: {key}: {error}"))),
+                None => {}
+            }
+            def.required = true;
+            if def.parse(&value.value).is_some() {
+                return Ok(true);
+            }
+        }
+    }
+    Err(io::Error::other(format!(
+        "{path}: required calculation or provider for {key} has no valid result"
+    )))
+}
+
+fn candidate_plugins(
+    report: &sync::Report,
+    definitions: &TagDefinitions,
+    formats: Vec<FormatPlugin>,
+    views: &[ViewPlugin],
+) -> DocumentPlugins {
+    let mut plugins = DocumentPlugins::new(formats);
+    plugins.views = views.to_vec();
+    plugins.tag_definitions = definitions.clone();
+    plugins.compilation_dir.clone_from(&report.compilation_dir);
+    plugins.computed.set_values(report.values.clone());
+    plugins
+}
+
+pub(crate) fn creation_candidate(
+    root: &Path,
+    file: &str,
+    bytes: &[u8],
+    structure: Structure,
+    report: &sync::Report,
+    view: ViewFile,
+) -> io::Result<Document> {
+    let mut plugins = candidate_plugins(
+        report,
+        &report.tag_definitions,
+        report.browse_formats.clone(),
+        &report.views,
+    );
+    let revision = structure.action_revision();
+    assemble(
+        Some(root),
+        file,
+        bytes.to_owned(),
+        structure,
+        &mut plugins,
+        revision,
+        Some((None, view)),
+    )
+}
+
+pub(crate) fn requirement_candidate(
+    dir: &Path,
+    report: &sync::Report,
+    defs: &TagDefinitions,
+    path: &str,
+    view: ViewFile,
+) -> io::Result<Document> {
+    let mut plugins = candidate_plugins(report, defs, report.browse_formats.clone(), &report.views);
+    let root = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project root"))?;
+    load_candidate(root, path, &mut plugins, |_| {}, Some((None, view)))
+}
+
+/// Only load the previous values if a changed default could have broken a calculation.
+pub(crate) fn check_child_calculations(
+    dir: &Path,
+    report: &sync::Report,
+    file: &str,
+    candidate: &Document,
+    changed: &BTreeSet<String>,
+) -> io::Result<()> {
+    fn failures<'a>(
+        doc: &'a Document,
+        changed: &BTreeSet<String>,
+    ) -> BTreeMap<(&'a str, &'a str), &'a RequiredValueError> {
+        doc.requirement_errors
+            .iter()
+            .filter_map(|(&position, error)| {
+                let path = &doc.outline.nodes[position.0].path;
+                if !changed.contains(path) || !doc.expressions.contains_key(&position) {
+                    return None;
+                }
+                Some((
+                    (path.as_str(), doc.declarations.get(&position)?.as_str()),
+                    error,
+                ))
+            })
+            .collect()
+    }
+    let errors = failures(candidate, changed);
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let root = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project root"))?;
+    let mut plugins = candidate_plugins(
+        report,
+        &report.tag_definitions,
+        report.browse_formats.clone(),
+        &report.views,
+    );
+    let previous = load(root, file, &mut plugins, |_| {})?;
+    let before = failures(&previous, changed);
+    for ((path, key), error) in errors {
+        if before.get(&(path, key)) != Some(&error) {
+            return Err(io::Error::other(format!("{path}: {key}: {error}")));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_restore(
     dir: &Path,
     report: &sync::Report,
@@ -227,11 +376,8 @@ pub(crate) fn validate_restore(
     target: &EditTarget,
     candidate: ViewFile,
 ) -> io::Result<()> {
-    let mut plugins = DocumentPlugins::new(vec![format.clone()]);
-    plugins.views = views.to_vec();
-    plugins.tag_definitions = report.tag_definitions.clone();
-    plugins.compilation_dir.clone_from(&report.compilation_dir);
-    plugins.computed.set_values(report.values.clone());
+    let mut plugins =
+        candidate_plugins(report, &report.tag_definitions, vec![format.clone()], views);
     let root = dir
         .parent()
         .ok_or_else(|| io::Error::other("missing project root"))?;
@@ -240,7 +386,7 @@ pub(crate) fn validate_restore(
         &target.file,
         &mut plugins,
         |_| {},
-        Some((target, candidate)),
+        Some((Some(target), candidate)),
     )?;
     Ok(())
 }
@@ -261,7 +407,7 @@ fn load_candidate(
     path: &str,
     plugins: &mut DocumentPlugins,
     observed: impl FnOnce(Preview),
-    restore: Option<(&EditTarget, ViewFile)>,
+    restore: Option<(Option<&EditTarget>, ViewFile)>,
 ) -> io::Result<Document> {
     let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
     let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
@@ -320,9 +466,10 @@ fn assemble(
     mut structure: Structure,
     plugins: &mut DocumentPlugins,
     action_revision: String,
-    restore: Option<(&EditTarget, ViewFile)>,
+    restore: Option<(Option<&EditTarget>, ViewFile)>,
 ) -> io::Result<Document> {
     let (target, candidate) = restore.unzip();
+    let target = target.flatten();
     let ardent_dir = project.map(|root| root.join(ARDENT_DIR));
     let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
     let (tag_definitions, metadata_error) =
@@ -421,6 +568,7 @@ fn assemble(
         tag_definitions,
         property_definitions: projection.definitions,
         value_types: Default::default(),
+        requirement_errors: Default::default(),
         tag_results: Default::default(),
         local_values: projection.local_values,
         empty_strings: projection.empty_strings,
@@ -603,9 +751,13 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
         let key = key.to_owned();
         let Some(ty) = document.value_types.get_mut(kind.as_str()) else {
             document.edits.remove(&(node, row));
-            document
-                .diagnostics
-                .push(format!("{key}: unknown value type {kind}"));
+            let reason = format!("unknown value type {kind}");
+            if definition.required {
+                document
+                    .requirement_errors
+                    .insert((node, row), RequiredValueError::Invalid(reason.clone()));
+            }
+            document.diagnostics.push(format!("{key}: {reason}"));
             continue;
         };
         let text = &document.properties[&node][row].value;
@@ -619,9 +771,16 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
             Ok(fields) => {
                 ty.values.insert(text.clone(), fields);
             }
-            Err(_) => document
-                .diagnostics
-                .push(format!("{key}: invalid stored {kind} value")),
+            Err(error) => {
+                if definition.required {
+                    document
+                        .requirement_errors
+                        .insert((node, row), RequiredValueError::Invalid(error.to_string()));
+                }
+                document
+                    .diagnostics
+                    .push(format!("{key}: invalid stored {kind} value"));
+            }
         }
     }
 }

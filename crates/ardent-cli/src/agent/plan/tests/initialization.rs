@@ -1,5 +1,5 @@
 use super::{Project, format_project};
-use ardent_core::actions::{ActionPreview, DraftProperty};
+use ardent_core::actions::{ActionPreview, DraftProperty, PropertyBinding};
 use std::{fs, io};
 
 fn sample(field: &DraftProperty) -> &'static str {
@@ -501,7 +501,6 @@ tag-definitions:
 
 #[test]
 fn a_generated_attribute_requires_its_own_typed_value_after_the_first_preview() -> io::Result<()> {
-    use ardent_core::actions::PropertyBinding;
     use ardent_core::view::{FieldValue, ViewFile};
     let source = b"fn run<T>() {}\n";
     let (dir, project) = format_project("rust", "a.rs", source)?;
@@ -593,5 +592,75 @@ fn required_reference_targets_are_read_when_the_matching_creation_is_requested()
         .ok_or_else(|| io::Error::other("missing reference choices"))?;
     assert!(allowed.contains(&FieldValue::Text("@[other.rs#struct After]".into())));
     assert!(!allowed.contains(&FieldValue::Text("@[other.rs#struct Before]".into())));
+    Ok(())
+}
+
+#[test]
+fn rust_field_creation_offers_one_suggestion_and_checks_the_derived_result() -> io::Result<()> {
+    check_score_preview("formula: '10 / node.properties.priority'")
+}
+
+#[test]
+fn rust_field_creation_reports_failed_calculations_before_suggesting_defaults() -> io::Result<()> {
+    check_score_preview(
+        "default: 5, formula: 'this.value == null ? 10 / node.properties.priority : this.value'",
+    )
+}
+
+fn check_score_preview(score: &str) -> io::Result<()> {
+    let source = b"struct S {}\n";
+    let (dir, project) = format_project("rust", "a.rs", source)?;
+    let config = dir.path().join(".ardent/config.yaml");
+    fs::write(
+        &config,
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, default: 5}
+      score: {type: integer, SCORE}
+      fallback: {type: integer, formula: 'this.value == null ? 7 : this.value'}
+    requires: [review.priority, review.score, review.fallback]
+  extra: {base: review, requires: [review.priority]}
+tag-extensions:
+  rust.field: {tags: [extra, review]}
+"#
+        .replace("SCORE", score),
+    )?;
+    let parent = "a.rs#struct S";
+    let mut selected = project.select(parent, None, None)?;
+    let mut request = selected.positional_create(
+        parent,
+        "rust.field",
+        &["count".into(), "u32".into()],
+        &|| true,
+    )?;
+    let ActionPreview::Outstanding { properties, scope } =
+        selected.public_preview(parent, &request, &|| true)?
+    else {
+        return Err(io::Error::other("expected an explicit priority"));
+    };
+    assert_eq!(properties.len(), 1);
+    let field = &properties[0];
+    assert_eq!(field.declaration, "review.priority");
+    assert_eq!(field.suggestion.as_deref(), Some("5"));
+    request.scope = Some(scope);
+    request.initialization.push(PropertyBinding {
+        owner: field.owner.clone(),
+        declaration: field.declaration.clone(),
+        value: "0".into(),
+    });
+    let failure = selected
+        .public_preview(parent, &request, &|| true)
+        .expect_err("division by zero");
+    assert!(failure.to_string().contains("review.score"), "{failure}");
+    request.initialization.last_mut().expect("priority").value = "5".into();
+    assert!(matches!(
+        selected.public_preview(parent, &request, &|| true)?,
+        ActionPreview::Complete { .. }
+    ));
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    assert!(!dir.path().join(".ardent/views/a.rs/@tags.yaml").exists());
     Ok(())
 }

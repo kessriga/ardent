@@ -223,6 +223,14 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<FieldValue> {
+        if key == "system.tag.requires" {
+            return Some(FieldValue::Texts(
+                self.requirements(type_tag, tags)
+                    .ok()?
+                    .into_keys()
+                    .collect(),
+            ));
+        }
         if key == "system.root.commands" {
             return self.command_union(type_tag, tags).0;
         }
@@ -670,7 +678,15 @@ impl TagDefinitions {
             .declared_tag_refs(id)
             .map(|r| r.id().to_owned())
             .collect();
-        let properties = self.property_keys(id, &[]).ok()?;
+        let mut properties = self.property_keys(id, &[]).ok()?;
+        // A project tag can declare requirements even when its explicit base is a node type.
+        if (self.custom.contains_key(id)
+            || self.formats.contains_key(id)
+            || self.extensions.contains_key(id))
+            && !properties.iter().any(|key| key == "system.tag.requires")
+        {
+            properties.push("system.tag.requires".into());
+        }
         let mut children = IndexSet::new();
         self.visit_prototypes(std::iter::once(id), |owner| {
             children.extend(self.declared_children(owner).cloned());

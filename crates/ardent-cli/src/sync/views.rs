@@ -24,6 +24,7 @@ pub(crate) mod identity;
 mod project_tags;
 pub(in crate::sync) mod rename;
 pub(super) mod reorder;
+pub(super) mod requirements;
 pub(crate) mod tag_lifecycle;
 pub(crate) use action_overrides::disabled_actions;
 pub(super) use action_overrides::save_action_enabled;
@@ -181,11 +182,35 @@ pub(super) fn sync(
             )));
         }
     }
-    if files.is_empty() && report.config_reference_source.is_none() {
+    let validate_values = matches!(mode, super::Run::Once)
+        && (report.tag_definitions.has_project_requirements()
+            || files.values().any(|stored| {
+                stored
+                    .view
+                    .entries
+                    .iter()
+                    .any(|entry| !entry.requires.is_empty())
+            }));
+    let mut signature = context::signature(report, plugins, complete, &files, validate_values);
+    let cached = report
+        .errors
+        .is_empty()
+        .then(|| context::cached(root, &signature))
+        .flatten();
+    let verified = cached.is_some();
+    if let Some(warnings) = cached {
+        report.warnings.extend(warnings);
+    }
+    if !verified && matches!(mode, super::Run::Once) {
+        crate::browse::validate_requirements(&report.tag_definitions, report)
+            .map_err(io::Error::other)?;
+    }
+    if files.is_empty() && report.config_reference_source.is_none() && !validate_values {
+        if !verified && report.errors.is_empty() {
+            context::save(root, &signature, &[])?;
+        }
         return Ok(());
     }
-    let mut signature = context::signature(report, plugins, complete, &files);
-    let verified = report.errors.is_empty() && context::cached(root, &signature);
     if verified {
         identity::remember(root, &files);
     }
@@ -230,14 +255,35 @@ pub(super) fn sync(
             &mut report.errors,
         )?;
         if !verified {
-            if let Some(repair) = checked_repair(
+            let checked = checked_repair(
                 report,
                 &mut candidates,
                 &index,
                 &mut unreadable,
                 repair.take(),
                 &config_refs,
-            ) && let Some(original) = &report.config_reference_source
+            );
+            let definitions = checked.as_ref().map_or(&report.tag_definitions, |repair| {
+                &repair.config.tag_definitions
+            });
+            let receivers = candidates
+                .iter()
+                .filter(|(path, _)| tags::is_tag_file(path))
+                .flat_map(|(_, entries)| entries)
+                .filter(|candidate| candidate.valid)
+                .filter_map(|candidate| {
+                    let entry = &candidate.entry;
+                    let link = &entry.anchor.link;
+                    if link.status.is_orphan()
+                        || entry.requires.is_empty() && !entry.fields.contains_key("tags")
+                    {
+                        return None;
+                    }
+                    Some((index.node_type(&link.path)?, Some(entry)))
+                });
+            requirements::check_entries(definitions, report, receivers)?;
+            if let Some(repair) = checked
+                && let Some(original) = &report.config_reference_source
             {
                 let (text, config) = repair.publish(root, original)?;
                 report.tag_definitions = config.tag_definitions;
@@ -288,14 +334,28 @@ pub(super) fn sync(
             preserve,
             report,
         )?;
-        let next = context::signature(report, plugins, complete, &files);
+        let next = context::signature(report, plugins, complete, &files, validate_values);
         if next == signature {
+            let prior_warnings = report.warnings.len();
+            if validate_values && report.errors.is_empty() {
+                report.views = plugins.to_vec();
+                let missing = requirements::missing_values(
+                    root,
+                    report,
+                    &report.tag_definitions,
+                    &context,
+                    &files,
+                )?;
+                report
+                    .warnings
+                    .extend(missing.into_values().map(|error| error.to_string()));
+            }
             identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
                 report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             if report.errors.is_empty() {
-                context::save(root, &next)?;
+                context::save(root, &next, &report.warnings[prior_warnings..])?;
                 for (path, after) in &mut report.reviewed_tags {
                     *after = files.get(path).and_then(|f| f.digest.clone());
                 }

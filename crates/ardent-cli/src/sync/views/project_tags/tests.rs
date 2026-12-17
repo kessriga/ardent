@@ -5,6 +5,7 @@ use ardent_core::layout;
 use ardent_core::outline;
 use ardent_core::structure::Structure;
 use ardent_core::view::ViewFile;
+use ardent_core::yaml;
 
 use super::*;
 use crate::sync::Run;
@@ -76,7 +77,7 @@ fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
     let estimate = &choices["⁘other.md#Item.estimate"];
     assert_eq!(estimate.name, "estimate");
     assert!(
-        estimate
+        !estimate
             .member
             .as_ref()
             .expect("copy of a local integer")
@@ -138,17 +139,31 @@ fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Bo
 }
 
 fn project() -> Result<(tempfile::TempDir, Project, EditTarget), Box<dyn Error>> {
+    project_at(
+        SOURCE,
+        CONFIG,
+        "notes.md",
+        &[("markdown", "format.wasm"), ("rust", "format.wasm")],
+    )
+}
+
+fn project_at(
+    source: &str,
+    config: &str,
+    path: &str,
+    plugins: &[(&str, &str)],
+) -> Result<(tempfile::TempDir, Project, EditTarget), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let dir = root.join(ARDENT_DIR);
     fs::create_dir(&dir)?;
-    fs::write(root.join("notes.md"), SOURCE)?;
-    fs::write(dir.join(config::FILE_NAME), CONFIG)?;
+    fs::write(root.join("notes.md"), source)?;
+    fs::write(dir.join(config::FILE_NAME), config)?;
     let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    for package in ["markdown", "rust"] {
+    for &(package, wasm) in plugins {
         let installed = dir.join("plugins").join(package);
         fs::create_dir_all(&installed)?;
-        for file in ["plugin.yaml", "format.wasm"] {
+        for file in ["plugin.yaml", wasm] {
             fs::copy(release.join(package).join(file), installed.join(file))?;
         }
     }
@@ -159,7 +174,12 @@ fn project() -> Result<(tempfile::TempDir, Project, EditTarget), Box<dyn Error>>
     let structure = Structure::from_yaml(&fs::read_to_string(
         dir.join(layout::structure_path("notes.md")),
     )?)?;
-    let node = &structure.outline.nodes[0];
+    let node = structure
+        .outline
+        .nodes
+        .iter()
+        .find(|node| node.path == path)
+        .ok_or("missing assignment target")?;
     let target = EditTarget {
         kind: EditKind::AssignedTags {
             type_tag: node.type_tag.clone(),
@@ -255,6 +275,7 @@ fn busy_reader_tag_edits_return_without_writing_and_can_be_retried() -> Result<(
 
     for attempt in [
         project.tag_choices().map(|_| ()),
+        project.preview_tag(&draft, &|| true).map(|_| ()),
         project.tag_uses("review").map(|_| ()),
         project.change_tag("review", None, &catalog.revision),
         project.assign_tag("rust.fn", &target),
@@ -416,7 +437,6 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
     flag.fields = [
         ("system.property.type".into(), "Boolean".into()),
         ("system.property.inline".into(), "true".into()),
-        ("system.property.required".into(), "false".into()),
     ]
     .into();
     project.create_tag(&flag, &current.revision, None, &|| true)?;
@@ -513,5 +533,229 @@ fn append_from_definition_inspector_preserves_optional_applications() -> io::Res
     assert!(!saved.tag_applications("issue")[0].required);
     assert!(definition_edit::edit(&edited, &target, "triage", &saved).is_err());
     assert!(definition_edit::edit(source, &target, "issue", &resolved).is_err());
+    Ok(())
+}
+
+#[test]
+fn deleting_an_unrelated_tag_leaves_a_missing_value_for_repair() -> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let config = dir.join(config::FILE_NAME);
+    fs::write(
+        &config,
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  unused: {}
+  issue: {properties: {due: string}, requires: [issue.due]}
+tag-extensions:
+  markdown.heading: {tags: [issue]}
+"#,
+    )?;
+    let (_, revision) = project.tag_uses("unused")?;
+    project.change_tag("unused", None, &revision)?;
+    let saved = fs::read_to_string(config)?;
+    assert!(!saved.contains("unused"));
+    assert!(saved.contains("issue.due"));
+    assert!(!dir.join(view_path("notes.md", TAG_VIEW)).exists());
+    Ok(())
+}
+
+#[test]
+fn deleting_the_last_provider_preserves_the_tag_and_assignment() -> Result<(), Box<dyn Error>> {
+    let (temp, project, target) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let config = format!(
+        "{CONFIG}tag-definitions:\n  task: {{properties: {{due: string}}}}\n  planned: {{base: task, fields: {{task.due: Friday}}}}\n  recurring: {{base: task, requires: [task.due]}}\n"
+    );
+    fs::write(dir.join(config::FILE_NAME), &config)?;
+    project.assign_tag("planned", &target)?;
+    let path = dir.join(view_path(&target.file, TAG_VIEW));
+    let mut view = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+    view.entries[0].fields.insert(
+        "tags".into(),
+        FieldValue::Texts(vec!["planned".into(), "recurring".into()]),
+    );
+    let original = yaml::to_string(&view)?;
+    fs::write(&path, &original)?;
+    let (_, revision) = project.tag_uses("planned")?;
+    let error = project
+        .change_tag("planned", None, &revision)
+        .expect_err("missing provider");
+    assert!(error.to_string().contains("task.due"), "{error}");
+    assert_eq!(fs::read_to_string(path)?, original);
+    assert_eq!(fs::read_to_string(dir.join(config::FILE_NAME))?, config);
+    Ok(())
+}
+
+#[test]
+fn assigned_tag_can_compute_a_required_property_declared_by_its_base() -> Result<(), Box<dyn Error>>
+{
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  issue: {properties: {rank: integer}}
+  urgent:
+    base: issue
+    computed: {issue.rank: {formula: '7'}}
+    requires: [issue.rank]
+"#;
+    let (temp, project, target) =
+        project_at(SOURCE, config, "notes.md", &[("markdown", "format.wasm")])?;
+    project.assign_tag("urgent", &target)?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let tags = dir.join(view_path(&target.file, TAG_VIEW));
+    let saved = ViewFile::from_yaml(&fs::read_to_string(tags)?)?;
+    assert_eq!(
+        saved.entries[0].fields["tags"],
+        FieldValue::Texts(vec!["urgent".into()])
+    );
+    assert!(!saved.entries[0].fields.contains_key("issue.rank"));
+    Ok(())
+}
+
+#[test]
+fn assignment_checks_existing_deadlines_with_the_value_plugin() -> Result<(), Box<dyn Error>> {
+    let source = include_str!("../../../../../../examples/notes.md");
+    let stored =
+        include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+    let config = r#"schema: 1
+formats: {markdown: {}}
+views: {markdown-task: {}}
+tag-definitions:
+  scheduled: {tags: [markdown.task], requires: [markdown.task.deadline]}
+"#;
+    let (temp, project, target) = project_at(
+        source,
+        config,
+        "notes.md#list.1/item.2",
+        &[
+            ("markdown", "format.wasm"),
+            ("markdown-task", "view.wasm"),
+            ("datetime", "value.wasm"),
+        ],
+    )?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let view = view_path(&target.file, "markdown-task");
+    let tags = dir.join(view_path(&target.file, TAG_VIEW));
+    let invalid = stored.replace("2026-12-01", "next Friday");
+    layout::write_atomic(&dir, &view, invalid.as_bytes())?;
+    let error = project
+        .assign_tag("scheduled", &target)
+        .expect_err("invalid saved date");
+    assert!(
+        error.to_string().contains("markdown.task.deadline"),
+        "{error}"
+    );
+    assert!(!tags.exists());
+    assert_eq!(fs::read_to_string(dir.join(&view))?, invalid);
+
+    layout::write_atomic(&dir, &view, stored.as_bytes())?;
+    project.assign_tag("scheduled", &target)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(tags)?)?;
+    assert_eq!(
+        saved.entries[0].fields["tags"],
+        FieldValue::Texts(vec!["scheduled".into()])
+    );
+    assert!(
+        !saved.entries[0]
+            .fields
+            .contains_key("markdown.task.deadline")
+    );
+    assert_eq!(fs::read_to_string(dir.join(view))?, stored);
+    Ok(())
+}
+
+#[test]
+fn assigning_a_tag_requires_confirmation_before_publishing_the_default()
+-> Result<(), Box<dyn Error>> {
+    use ardent_core::properties::RequiredInput;
+    let (temp, project, mut target) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    fs::write(
+        dir.join(config::FILE_NAME),
+        format!(
+            "{CONFIG}tag-definitions:\n  issue: {{properties: {{rank: {{type: integer, default: 5}}}}, requires: [issue.rank]}}\n"
+        ),
+    )?;
+    let path = dir.join(view_path("notes.md", TAG_VIEW));
+    let input = project
+        .assign_tag("issue", &target)
+        .expect_err("missing answer")
+        .downcast::<RequiredInput>()?;
+    assert_eq!(input.field.suggestion.as_deref(), Some("5"));
+    assert!(!path.exists());
+    target.kind.prompt(input);
+    if let EditKind::Initialize { answers, .. } = &mut target.kind {
+        answers.insert("issue.rank".into(), "0".into());
+    }
+    project.assign_tag("issue", &target)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(path)?)?;
+    assert_eq!(
+        saved.entries[0].fields["issue.rank"],
+        FieldValue::Integer(0)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tag_formula_can_supply_its_own_missing_input() -> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
+    fs::write(
+        &path,
+        format!(
+            "{CONFIG}tag-definitions:\n  scale:\n    properties: {{factor: {{type: integer, formula: 'this.value == null ? 7 : this.value'}}, title: string}}\n    requires: [scale.factor, scale.title]\n"
+        ),
+    )?;
+    let mut draft = TagDraft::new("third".into());
+    draft.type_tag = "scale".into();
+    let (revision, pending) = project.preview_tag(&draft, &|| true)?;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].declaration, "scale.title");
+    draft.fields.insert("scale.title".into(), "Third".into());
+    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
+    project.create_tag(&draft, &revision, None, &|| true)?;
+    let catalog = project.catalog(&|| true)?;
+    assert_eq!(
+        catalog.results["third"]["scale.factor"],
+        Ok(Some("7".into()))
+    );
+    assert!(
+        catalog
+            .definitions
+            .local_tag_field_value("third", "scale.factor")
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn required_tag_result_is_checked_before_preview_and_save() -> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
+    let config = format!(
+        "{CONFIG}tag-definitions:\n  scale:\n    properties: {{factor: {{type: integer, formula: '10 / this.value'}}}}\n    requires: [scale.factor]\n"
+    );
+    fs::write(&path, &config)?;
+    let mut draft = TagDraft::new("third".into());
+    draft.type_tag = "scale".into();
+    let (revision, outstanding) = project.preview_tag(&draft, &|| true)?;
+    assert_eq!(outstanding.len(), 1);
+    draft.fields.insert("scale.factor".into(), "0".into());
+    assert!(project.preview_tag(&draft, &|| true).is_err());
+    assert!(
+        project
+            .create_tag(&draft, &revision, None, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&path)?, config);
+    draft.fields.insert("scale.factor".into(), "3".into());
+    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
+    project.create_tag(&draft, &revision, None, &|| true)?;
+    assert_eq!(
+        project.catalog(&|| true)?.results["third"]["scale.factor"],
+        Ok(Some("3".into()))
+    );
     Ok(())
 }

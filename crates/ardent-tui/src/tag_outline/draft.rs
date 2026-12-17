@@ -4,7 +4,7 @@ use std::io;
 
 use ardent_core::actions::DraftProperty;
 use ardent_core::project_tags::{TagCatalog, TagDraft, TagHost};
-use ardent_core::properties::EditTarget;
+use ardent_core::properties::{EditKind, EditTarget, RequiredInput};
 use ardent_core::tags::{TagSource, ValueType};
 use crossterm::event::KeyCode;
 use ratatui::{Frame, layout::Rect, text::Line};
@@ -255,8 +255,9 @@ impl TagInput {
                     .target
                     .as_ref()
                     .ok_or_else(|| io::Error::other("Missing assignment target"))?;
-                host.assign_tag(name, target)?;
-                return Ok(true);
+                let result = host.assign_tag(name, target);
+                self.draft.name = name.to_owned();
+                return self.finish(result);
             }
             Field::Name(name) => {
                 return self.choose_type(name.strip_prefix('#').unwrap_or(name).into());
@@ -316,17 +317,28 @@ impl TagInput {
                         field.declaration
                     )));
                 }
-                self.draft
-                    .fields
-                    .insert(field.declaration.clone(), value.into());
+                if let Some(target) = self.target.as_mut()
+                    && let EditKind::Initialize { answers, .. } = &mut target.kind
+                {
+                    answers.insert(field.declaration.clone(), value.to_owned());
+                    if self.catalog.definitions.contains_tag(&self.draft.name) {
+                        let result = host.assign_tag(&self.draft.name, target);
+                        return self.finish(result);
+                    }
+                } else {
+                    self.draft
+                        .fields
+                        .insert(field.declaration.clone(), value.into());
+                }
             }
         }
-        if let Some(mut field) = self
-            .draft
-            .required_fields(&self.catalog.definitions)?
-            .into_iter()
-            .find(|f| !self.draft.fields.contains_key(&f.declaration))
-        {
+        let (revision, outstanding) = host.preview_tag(&self.draft, &|| true)?;
+        if revision != self.catalog.revision {
+            return Err(io::Error::other(
+                "The tag catalog changed. Review the draft again.",
+            ));
+        }
+        if let Some(mut field) = outstanding.into_iter().next() {
             if field.value_type == ValueType::Reference {
                 let def = self
                     .catalog
@@ -335,21 +347,46 @@ impl TagInput {
                     .ok_or_else(|| io::Error::other("Missing declaration"))?;
                 field.allowed_values = Some(references.load(&def)?);
             }
-            let choices = ValueChoices::for_creation_field(&field, &self.catalog.definitions, "");
+            let text = field
+                .suggestion
+                .clone()
+                .filter(|s| field.parse_value(s).is_some())
+                .unwrap_or_default();
+            let choices =
+                ValueChoices::for_creation_field(&field, &self.catalog.definitions, &text);
             self.field = Field::Property {
                 field: Box::new(field),
-                text: String::new(),
+                text,
                 choices,
             };
             return Ok(false);
         }
-        host.create_tag(
+        let result = host.create_tag(
             &self.draft,
             &self.catalog.revision,
             self.target.as_ref(),
             &|| true,
-        )?;
-        Ok(true)
+        );
+        self.finish(result)
+    }
+
+    fn finish(&mut self, result: io::Result<()>) -> io::Result<bool> {
+        let Err(error) = result else { return Ok(true) };
+        let input = error.downcast::<RequiredInput>()?;
+        let target = self
+            .target
+            .as_mut()
+            .ok_or_else(|| io::Error::other("Missing assignment target"))?;
+        let field = Box::new(input.field.clone());
+        let text = field.suggestion.clone().unwrap_or_default();
+        let choices = ValueChoices::for_creation_field(&field, &self.catalog.definitions, &text);
+        target.kind.prompt(input);
+        self.field = Field::Property {
+            field,
+            text,
+            choices,
+        };
+        Ok(false)
     }
 }
 

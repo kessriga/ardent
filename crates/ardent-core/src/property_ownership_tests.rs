@@ -129,7 +129,7 @@ fn clearing_a_tag_color_keeps_the_tag_and_its_writable_color_setting() -> Result
     assert!(plain.contains_tag("plain"));
     assert_eq!(plain.tag_color("plain"), None);
     for key in [
-        "system.property.required",
+        "system.property.type",
         "system.property.inline",
         "system.action.enabled",
     ] {

@@ -229,6 +229,7 @@ pub(super) fn resolve(
             allowed_values: None,
             description: None,
             constraint: None,
+            suggestion: None,
             default_value: None,
             stored: false,
         });
