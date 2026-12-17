@@ -175,7 +175,8 @@ pub(super) fn draw(
     } else {
         let branches =
             super::Branches::new(rows.iter().map(|row| row.path.len().saturating_sub(1)));
-        let guides_for = |index| branches.guides(index, usize::from(list.width.saturating_sub(4)));
+        // Leave room for the cursor, a wide character and the paging ellipsis.
+        let guides_for = |index| branches.guides(index, usize::from(list.width.saturating_sub(7)));
         let items = rows
             .iter()
             .enumerate()
@@ -876,6 +877,45 @@ mod tests {
             assert!(
                 matches!(browser.screen(), Some(Screen::Outline(p)) if p.tree.properties_open(1) == inline_open)
             );
+        }
+    }
+
+    #[test]
+    fn nested_values_keep_paging_when_outer_guides_no_longer_fit() {
+        let load = |_: &str| {
+            let mut doc = editing_document("")?;
+            doc.tag_definitions.extend_format_metadata(
+                [("rust.fn".into(), ardent_core::tags::FormatTag::default())].into(),
+            );
+            let base = &mut Arc::make_mut(&mut doc.properties)
+                .get_mut(&1)
+                .expect("node")[0];
+            base.name = "base".into();
+            base.value = "rust.fn".into();
+            doc.declarations.insert((1, 0), "system.root.base".into());
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        for key in [Down, Char('p'), Char('l'), Down, Char('l')] {
+            browser.key(key, 5, false, &load);
+        }
+        browser.select_inspector_path(
+            &[
+                "system.root.base",
+                "system.root.base",
+                "system.root.description",
+            ],
+            &load,
+        );
+        for width in [13, 14, 15] {
+            let (initial, page) = snapshot(&browser, width, 24);
+            assert!(page.more && page.width >= 5, "{initial:?}");
+            browser.key(PageDown, page.page_height, page.more, &load);
+            let (next, page) = snapshot(&browser, width, 24);
+            assert_ne!(next, initial);
+            browser.key(PageUp, page.page_height, page.more, &load);
+            assert_eq!(snapshot(&browser, width, 24).0, initial);
         }
     }
 
