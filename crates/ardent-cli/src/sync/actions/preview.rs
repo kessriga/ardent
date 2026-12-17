@@ -211,11 +211,7 @@ impl Selection {
         };
         let (insertion, mut resolved) =
             self.scan_creation(&signature, &values, &source_bindings)?;
-        let source_insertion::Insertion {
-            mut edit,
-            outline,
-            moved,
-        } = insertion;
+        let source_insertion::Insertion { mut edit, outline } = insertion;
         let references =
             self.reference_sources
                 .for_fields(&resolved.properties, &self.definitions, active)?;
@@ -249,7 +245,7 @@ impl Selection {
                 &outline,
                 stored,
                 references,
-                &moved,
+                &edit.remapped,
                 &self.definitions,
             )?);
         }

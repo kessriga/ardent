@@ -26,7 +26,6 @@ pub(super) use replacement::Replacement;
 pub(super) struct Insertion {
     pub edit: PreparedEdit,
     pub outline: Outline,
-    pub moved: BTreeMap<String, String>,
 }
 
 pub(super) fn prepare(
@@ -48,13 +47,12 @@ pub(super) fn prepare(
         edit: PreparedEdit {
             stored: None,
             deleted: None,
-            remapped: Default::default(),
             bytes,
             path: child.path.clone(),
             displaced: moved.keys().cloned().collect(),
+            remapped: moved,
         },
         outline: after,
-        moved,
     })
 }
 

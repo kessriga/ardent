@@ -166,3 +166,50 @@ fn create_obeys_a_write_acl_when_unix_write_bits_are_clear() -> TestResult {
     assert_eq!(exacl::getfacl(&path, None)?, grant);
     Ok(())
 }
+
+#[test]
+fn inserting_before_an_annotated_node_preserves_the_anchor_and_reference() -> TestResult {
+    for (file, source, parent, kind, segment) in [
+        (
+            "a.rs",
+            "/// Old\nfn f() {}\n",
+            "a.rs#fn f",
+            "rust.doc-comment",
+            "a.rs#fn f/doc-comment",
+        ),
+        ("a.md", "```\nOld\n", "a.md", "markdown.code", "a.md#code"),
+    ] {
+        let project = Project::new()?;
+        project.write(file, source)?;
+        let view = format!(".ardent/views/{file}/comments.yaml");
+        project.write(&view, &format!(
+            "schema: 1\nentries:\n  - anchor: {{path: '{segment}.1', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{text: 'about Old @[{segment}.1]'}}\n"
+        ))?;
+        project.sync()?.assert_success();
+        let read = || fs::read_to_string(project.path(&view));
+        let before = ardent_core::view::ViewFile::from_yaml(&read()?)?;
+        let output = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .args(["action", "run", parent, "create-node", kind, "New"])
+            .current_dir(project.root())
+            .output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for _ in 0..2 {
+            let text = read()?;
+            let after = ardent_core::view::ViewFile::from_yaml(&text)?;
+            let entry = &after.entries[0];
+            assert_eq!(entry.anchor.link.path, format!("{segment}.2"));
+            assert_eq!(
+                entry.anchor.link.fingerprint,
+                before.entries[0].anchor.link.fingerprint
+            );
+            assert_eq!(entry.refs[0].path, entry.anchor.link.path);
+            assert!(text.contains(&format!("@[{segment}.2]")));
+            project.sync()?.assert_success();
+        }
+    }
+    Ok(())
+}

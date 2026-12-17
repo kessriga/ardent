@@ -213,8 +213,8 @@ pub(crate) fn initial_browse(
 /// Finish structural journals under the project lock before inspecting or writing tag views.
 fn recover_interrupted_edits(root: &Path) -> io::Result<()> {
     actions::require_workspace_settled(root)?;
-    creation_store::recover(root)?;
-    views::reorder::recover(root)
+    views::reorder::recover(root)?;
+    creation_store::recover(root)
 }
 
 fn run_with_lock(

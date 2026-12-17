@@ -280,6 +280,24 @@ impl Receipt {
             )
     }
 
+    pub(super) fn remapped_bytes(
+        &self,
+        dir: &Path,
+        path: &Path,
+        bytes: &[u8],
+    ) -> io::Result<Option<String>> {
+        let Some(revision) = self.views.get(path) else {
+            return Ok(None);
+        };
+        let text = self.remap_view(dir, path, bytes, &revision.after)?;
+        if structure::content_hash(bytes) != revision.before
+            || structure::content_hash(text.as_bytes()) != revision.after
+        {
+            return Err(conflict(path));
+        }
+        Ok(Some(text))
+    }
+
     fn check_original_files(&self, dir: &Path) -> io::Result<()> {
         for (path, rev) in self.files() {
             let bytes = read_regular(dir, path)
@@ -429,6 +447,17 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         return Err(conflict(Path::new(&receipt.file)));
     }
     receipt.check_original_files(&dir)?;
+    // A creation may have staged additions against the remapped tag view.
+    let path = super::view_path(&receipt.file, ardent_core::tags::TAG_VIEW);
+    if let Some(view) = receipt.views.get(&path) {
+        super::creation_store::cancel_unpublished(
+            root,
+            &receipt.file,
+            &receipt.source.before,
+            &receipt.source.after,
+            &view.after,
+        )?;
+    }
     receipt.discard(root)
 }
 

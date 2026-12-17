@@ -13,6 +13,7 @@ use ardent_format::MAX_SOURCE_BYTES;
 use super::{ActionTags, files, parse, read_regular, view_path};
 
 mod receipt;
+pub(super) use receipt::cancel_unpublished;
 pub(crate) use receipt::{recover, require_settled};
 
 #[derive(Debug)]
@@ -40,14 +41,15 @@ impl StoredInitialization {
         &self.digest
     }
 
-    pub(crate) fn stage(
+    pub(in crate::sync) fn stage(
         &self,
         root: &Path,
         file: &str,
         source: &[u8],
         candidate: &[u8],
+        reorder: Option<&super::reorder::Receipt>,
     ) -> io::Result<receipt::Receipt> {
-        receipt::Receipt::stage(root, file, source, candidate, self)
+        receipt::Receipt::stage(root, file, source, candidate, self, reorder)
     }
 }
 
@@ -155,6 +157,7 @@ pub(in crate::sync) fn prepare(
         references.capture(&mut additions, outline, moved, definitions)?;
     }
     let digest = structure::content_hash(&serde_json::to_vec(&additions)?);
+    draft.remap_after_deletion(moved, None, Some(&definitions.fixed_string_fields()));
     draft.entries.extend(additions.iter().cloned());
     files::serialize(&draft, MAX_SOURCE_BYTES)?;
     Ok(StoredInitialization {

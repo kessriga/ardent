@@ -42,7 +42,7 @@ fn stage_view(root: &Path, view: ViewFile) -> io::Result<()> {
         draft: view,
         digest: String::new(),
     }
-    .stage(root, FILE, OLD, NEW)
+    .stage(root, FILE, OLD, NEW, None)
     .map(|_| ())
 }
 
@@ -347,6 +347,66 @@ fn unwritable_tag_directory_refuses_staging_before_the_source_write() -> io::Res
         require_settled(root)?;
         assert!(!view(root).exists());
         assert_eq!(fs::read(root.join(FILE))?, OLD);
+    }
+    Ok(())
+}
+
+#[test]
+fn creation_and_reorder_recover_the_same_tag_file() -> io::Result<()> {
+    use crate::sync::{recover_interrupted_edits, source_insertion::Target, views::reorder};
+    use ardent_core::structure;
+    use std::collections::BTreeMap;
+
+    for published in [false, true] {
+        let project = tempfile::tempdir()?;
+        let root = project.path();
+        let dir = root.join(ARDENT_DIR);
+        let path = dir.join(view_path(FILE, TAG_VIEW));
+        fs::create_dir_all(path.parent().expect("view directory"))?;
+        fs::write(dir.join("config.yaml"), "schema: 1\n")?;
+        fs::write(root.join(FILE), OLD)?;
+        let previous = r"schema: 1
+entries:
+  - anchor: {path: 'C\#.rs#struct State/old.1', fingerprint: '0123456789abcdef', status: confirmed}
+    fields: {root.audit.rank: 1}
+";
+        fs::write(&path, previous)?;
+        let target = Target::open(root, Path::new(FILE), OLD)?;
+        let replacement = target.stage(NEW)?;
+        let paths = BTreeMap::from([(
+            r"C\#.rs#struct State/old.1".into(),
+            r"C\#.rs#struct State/old.2".into(),
+        )]);
+        let remap = reorder::stage(
+            root,
+            FILE,
+            OLD,
+            NEW,
+            (&paths, None),
+            (&BTreeMap::new(), &Default::default()),
+            (&target, Some(&replacement)),
+        )?;
+        let view = draft()?;
+        StoredInitialization {
+            before: Some(structure::content_hash(previous.as_bytes())),
+            additions: view.entries.clone(),
+            draft: view,
+            digest: String::new(),
+        }
+        .stage(root, FILE, OLD, NEW, remap.as_ref())?;
+        if published {
+            replacement.publish(&target, OLD)?;
+        }
+        recover_interrupted_edits(root)?;
+        recover_interrupted_edits(root)?;
+        let actual = fs::read_to_string(path)?;
+        if published {
+            assert!(actual.contains("old.2") && actual.contains("/count"));
+        } else {
+            assert_eq!(actual, previous);
+        }
+        assert!(!dir.join(RECEIPT).exists());
+        assert!(!dir.join(".pending-reorder.yaml").exists());
     }
     Ok(())
 }
