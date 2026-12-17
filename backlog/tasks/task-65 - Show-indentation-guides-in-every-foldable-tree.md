@@ -1,0 +1,72 @@
+---
+id: TASK-65
+title: Show indentation guides in every foldable tree
+status: In Progress
+assignee:
+  - '@codex'
+created_date: '2026-12-17 15:05'
+labels: []
+dependencies: []
+references:
+  - openspec/specs/outline-browser/spec.md
+  - openspec/specs/source-actions/spec.md
+  - openspec/specs/hosted-agent/spec.md
+type: enhancement
+ordinal: 65000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Blank indentation makes it hard to follow a long branch back to its parent. Readers need the same tree connectors in
+Explorer, file outlines, Tags, the Commands catalog and both settings outlines. This also applies to inline properties,
+the Inspector, the action list and foldable previews of edits and agent plans.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Show ├─ before each child and └─ before the last or only child. Leave top-level rows clear.
+- [ ] #2 Continue the vertical line (│) through a subtree only where a later sibling follows at that level.
+- [ ] #3 Use the whole unfolded tree to choose connectors, even when parents or later siblings are offscreen.
+- [ ] #4 Folding a branch updates the connectors and keeps any visible inline properties connected to their node.
+- [ ] #5 Continue guides on wrapped lines without extra arms. Preserve marker and label positions in narrow panes.
+- [ ] #6 Keep selection, navigation, editing, flat lists, source text and plain-text transcripts unchanged.
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+      when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
+      passed.
+- [ ] #2 Changed Markdown is formatted with rumdl
+- [ ] #3 README and specs match the new behavior
+- [ ] #4 OpenSpec change archived in the same PR when the task has one
+<!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Propose `task-65-indent-guides` in OpenSpec and link it here. Include examples with a single child, nested siblings
+   and a folded branch.
+2. Determine which displayed rows have later siblings before clipping to the screen. Use the existing two columns per
+   level for each connector. Keep the selection cursor and fold markers in place.
+3. Test hidden nodes, scrolling, narrow panes, wrapped previews and inline editing. Check both the terminal UI and the
+   command-line browser tests.
+4. Update the browser guide, run `just check-fast` during implementation and validate the specs. Complete the project’s
+   final checks and archive the change with the implementation.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Explorer and Outline draw rows in `crates/ardent-tui/src/render.rs`. Tags, Commands and Settings share Outline. The
+Inspector builds nested prefixes in `inspector/folds.rs`. The action list and plan previews draw their own rows in
+`project_dialog/action_list.rs` and `project_dialog/review.rs`.
+
+In `tree.rs`, the next-sibling command already skips hidden nodes. Use display order, including inline rows. In the
+installed browser at 84 and 38 columns, folding `enum Reading` in `examples/rust/gauge.rs` hid its children but kept
+`visibility: pub` visible. That property needs an arm when a child follows and an elbow when the children fold away.
+
+Review wrapping subtracts `prefix.len()` in bytes. Measure connectors in terminal cells. Some tests in
+`crates/ardent-cli/tests/browse.rs` split rows at every `│` and would mistake a guide for a pane border.
+<!-- SECTION:NOTES:END -->
