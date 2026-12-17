@@ -634,7 +634,7 @@ fn message_bar_creates_a_rust_function_only_after_approval() -> io::Result<()> {
     session.wait_screen(&["▸ file: engine.rs", "rust.fn", "reset"], &[])?;
     assert_eq!(fs::read_to_string(&path)?, source);
     session.keys(b"\x1b")?;
-    session.wait_screen(&["impl Engine"], &["Apply reviewed edit?"])?;
+    session.wait_screen(&["impl Engine"], &["Actions:", "Apply reviewed edit?"])?;
     session.keys(b"o")?;
     session.wait_for("child-type:")?;
     session.keys(b"rust.fn\r")?;
@@ -647,7 +647,7 @@ fn message_bar_creates_a_rust_function_only_after_approval() -> io::Result<()> {
     session.keys(b"\rljjjl")?;
     session.wait_screen(&["▸ file: engine.rs", "rust.fn", "reset"], &[])?;
     session.keys(b"n")?;
-    session.wait_screen(&["impl Engine"], &["Apply reviewed edit?"])?;
+    session.wait_screen(&["impl Engine"], &["Actions:", "Apply reviewed edit?"])?;
     assert_eq!(fs::read_to_string(&path)?, source);
     session.keys(b":>system.create rust.fn reset\r")?;
     session.wait_for("Apply reviewed edit?")?;
