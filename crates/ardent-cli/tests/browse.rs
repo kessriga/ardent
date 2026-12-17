@@ -217,14 +217,35 @@ fn property_row_label(row: &str) -> &str {
 
 fn selected_property_row(view: &str) -> Option<&str> {
     view.lines()
-        .flat_map(|line| line.split("> ").skip(1))
-        .map(|row| row.trim_start_matches([' ', '│', '├', '└', '─']))
+        .flat_map(|line| {
+            std::iter::once(line).chain(
+                line.match_indices('│')
+                    .map(|(index, border)| &line[index + border.len()..]),
+            )
+        })
+        .filter_map(|pane| pane.trim_start().strip_prefix("> "))
         .map(|row| {
+            // A vertical bar belongs to the guides only when an arm follows it.
+            let branch = row.trim_start_matches([' ', '│']);
+            let row = branch
+                .strip_prefix("├─")
+                .or_else(|| branch.strip_prefix("└─"))
+                .unwrap_or_else(|| row.trim_start());
             row.split_once('│')
                 .map_or(row, |(label, _)| label)
                 .trim_end()
         })
         .find(|row| row.starts_with(['▸', '▾', '⚬', '┄']))
+}
+
+#[test]
+fn single_file_property_selection_ignores_cursor_text_in_values() {
+    let view = "│  ⚬ note: see > ⚬ wrong: 1 │\n│>  │  ⚬ behind: 1 │\n│   │> │ └─⚬ right: a > b │";
+    assert_eq!(selected_property_row(view), Some("⚬ right: a > b"));
+    assert_eq!(
+        selected_property_row("│ file │ > ├─▸ action │"),
+        Some("▸ action")
+    );
 }
 
 fn set_terminal_size(terminal: &mut Parser, slave: &File) -> io::Result<()> {
