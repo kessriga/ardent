@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 
@@ -36,6 +36,7 @@ impl Granted {
         bytes: &[u8],
         inserted: Range<usize>,
         requested: &str,
+        remapped: &BTreeMap<String, String>,
     ) -> io::Result<(usize, BTreeSet<String>)> {
         let original = &before.outline.nodes[self.target];
         if self.content.is_some() {
@@ -92,7 +93,7 @@ impl Granted {
                 self.edit.range.clone(),
                 after,
                 inserted,
-                edit_structure::StructureChange::Name,
+                edit_structure::StructureChange::Name(remapped),
             )?;
             return Ok((
                 self.target,
@@ -587,8 +588,14 @@ impl EditSource<'_> {
             .map_err(io::Error::other)?;
         let expected_displaced = displaced_paths(self.outline, &target.node, value_range);
         grant.edit.range = range.clone();
-        let (node, displaced) =
-            grant.verify_candidate(self, &next, &bytes, range.start..range.start, "")?;
+        let (node, displaced) = grant.verify_candidate(
+            self,
+            &next,
+            &bytes,
+            range.start..range.start,
+            "",
+            &BTreeMap::new(),
+        )?;
         if displaced != expected_displaced {
             return Err(stale());
         }
@@ -721,8 +728,14 @@ impl EditSource<'_> {
             .plugin
             .outline(self.file, &candidate)
             .map_err(io::Error::other)?;
-        let (index, displaced) =
-            grant.verify_candidate(self, &outline, &candidate, inserted, value)?;
+        let remapped = if key == "system.root.name" {
+            edit_structure::rename_paths(self.outline, &outline, grant.target)
+        } else {
+            BTreeMap::new()
+        };
+        let (index, mut displaced) =
+            grant.verify_candidate(self, &outline, &candidate, inserted, value, &remapped)?;
+        displaced.extend(remapped.keys().cloned());
         let rows = self
             .plugin
             .source_properties(&candidate, &outline)
@@ -741,11 +754,6 @@ impl EditSource<'_> {
             return Err(io::Error::other("Source edit cancelled"));
         }
         let path = outline.nodes[index].path.clone();
-        let original_path = &self.outline.nodes[grant.target].path;
-        let remapped = (key == "system.root.name" && *original_path != path)
-            .then(|| (original_path.clone(), path.clone()))
-            .into_iter()
-            .collect();
         Ok(PreparedEdit {
             stored: None,
             deleted: None,
