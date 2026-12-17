@@ -23,7 +23,14 @@ struct Component;
 fn plugin() -> Result<QueryEngine, PluginError> {
     Ok(
         QueryEngine::new(tree_sitter_md::LANGUAGE.into(), include_str!("outline.scm"))?
-            .with_parser(parse::blocks),
+            .with_parser(parse::blocks)
+            .with_label_range(|node, capture, source| {
+                if node.kind() == "atx_heading" {
+                    properties::heading_title(node, source)
+                } else {
+                    Some(capture.byte_range())
+                }
+            }),
     )
 }
 
@@ -103,6 +110,16 @@ mod tests {
     use super::*;
 
     type TestResult = Result<(), Box<dyn Error>>;
+
+    #[test]
+    fn closing_markers_are_not_part_of_the_heading_name() -> TestResult {
+        let source = "# Hello ###\n\n## C#\n\nLiteral ###\n---\n";
+        let nodes = outline("a.md", source)?.nodes;
+        assert_eq!(nodes[1].path, "a.md#Hello");
+        assert_eq!(nodes[2].name(), "C#");
+        assert_eq!(nodes[3].name(), "Literal ###");
+        Ok(())
+    }
 
     fn outline(source_path: &str, text: &str) -> Result<Outline, Box<dyn Error>> {
         let top_level = plugin()?.scan(text.as_bytes())?;

@@ -42,7 +42,10 @@ pub struct LeadingSyntax<'tree> {
 
 type ReadLeadingSyntax = for<'tree> fn(&str, Node<'tree>) -> LeadingSyntax<'tree>;
 
+type LabelRange = fn(Node<'_>, Node<'_>, &[u8]) -> Option<Range<usize>>;
+
 struct CompiledQuery {
+    label_range: LabelRange,
     query: Query,
     node_capture: u32,
     label_capture: Option<u32>,
@@ -237,6 +240,13 @@ impl QueryEngine {
         self
     }
 
+    /// Select the source bytes of a label when a capture also contains formatting markers.
+    pub fn with_label_range(mut self, read: LabelRange) -> Self {
+        self.query.label_range = read;
+        *self.placement.get_mut() = None;
+        self
+    }
+
     /// Let the format attach leading syntax to a declaration before the outline is nested.
     pub fn with_leading_syntax(mut self, find: ReadLeadingSyntax) -> Self {
         self.query.leading_syntax = Some(find);
@@ -402,6 +412,7 @@ impl CompiledQuery {
             label_capture,
             annotation_capture,
             leading_syntax: None,
+            label_range: |_, capture, _| Some(capture.byte_range()),
             patterns,
         })
     }
@@ -455,7 +466,7 @@ impl CompiledQuery {
             .captures()
             .iter()
             .filter(|c| Some(c.index) == self.label_capture)
-            .map(|c| c.node.byte_range())
+            .filter_map(|c| (self.label_range)(node, c.node, source))
             .collect();
         label_ranges.sort_by_key(|range| range.start);
         let kind = properties
