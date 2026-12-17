@@ -225,10 +225,11 @@ pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Re
     if calculation_present(doc, path, key)? {
         return Ok(());
     }
-    Err(io::Error::other(format!(
-        "{path}: {key}: {}",
-        RequiredValueError::Missing
-    )))
+    Err(missing_value(path, key))
+}
+
+pub(crate) fn missing_value(path: &str, key: &str) -> io::Error {
+    io::Error::other(format!("{path}: {key}: {}", RequiredValueError::Missing))
 }
 
 pub(crate) fn calculation_present(doc: &Document, path: &str, key: &str) -> io::Result<bool> {
