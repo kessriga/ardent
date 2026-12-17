@@ -2277,6 +2277,19 @@ fn edit_local_value_without_recursing_and_restore_either_input() {
 }
 
 #[test]
+fn optional_application_does_not_require_its_owners_properties() -> io::Result<()> {
+    let mut doc = document(true)?;
+    doc.tag_definitions = Config::from_yaml(
+        "schema: 1\ntag-definitions:\n  review: {properties: {priority: integer}, requires: [review.priority]}\n  optional: {tags: [{tag: review, required: false}]}\n"
+    ).map_err(io::Error::other)?.tag_definitions;
+    doc.tags.insert(1, vec!["optional".into()]);
+    assert!(!doc.property_definition(1, 2).expect("priority").1.required);
+    doc.tags.insert(1, vec!["review".into()]);
+    assert!(doc.property_definition(1, 2).expect("priority").1.required);
+    Ok(())
+}
+
+#[test]
 fn required_marks_follow_the_receiver_and_only_local_requirements_are_editable() -> io::Result<()> {
     for active in [true, false] {
         let load = |_: &str| {

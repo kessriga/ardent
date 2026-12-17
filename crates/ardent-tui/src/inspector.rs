@@ -247,9 +247,15 @@ impl Document {
         let mut definition = self
             .definition(key)
             .unwrap_or_else(|| PropertyDefinition::new("String", property.inline));
-        if let Some(receiver) = self.outline.nodes.get(node) {
+        if !key.starts_with("@self.")
+            && let Some(receiver) = self.outline.nodes.get(node)
+            && self
+                .tag_definitions
+                .declared_property_definition(key)
+                .is_some()
+        {
             let tags = self.tags.get(&node).map_or(&[][..], Vec::as_slice);
-            definition.required |= self
+            definition.required = self
                 .tag_definitions
                 .requirements(&receiver.type_tag, tags)
                 .is_ok_and(|set| set.contains_key(key));

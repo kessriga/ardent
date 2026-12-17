@@ -678,7 +678,15 @@ impl TagDefinitions {
             .declared_tag_refs(id)
             .map(|r| r.id().to_owned())
             .collect();
-        let properties = self.property_keys(id, &[]).ok()?;
+        let mut properties = self.property_keys(id, &[]).ok()?;
+        // A project tag can declare requirements even when its explicit base is a node type.
+        if (self.custom.contains_key(id)
+            || self.formats.contains_key(id)
+            || self.extensions.contains_key(id))
+            && !properties.iter().any(|key| key == "system.tag.requires")
+        {
+            properties.push("system.tag.requires".into());
+        }
         let mut children = IndexSet::new();
         self.visit_prototypes(std::iter::once(id), |owner| {
             children.extend(self.declared_children(owner).cloned());

@@ -1769,9 +1769,6 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Contents::List(Items::Children(owner.into()), meta.children),
     );
     let mut keys = meta.properties;
-    if !keys.iter().any(|key| key == "system.tag.requires") {
-        keys.push("system.tag.requires".into());
-    }
     let sources = definitions.presentation_sources(owner, &[]).ok();
     // A mixin can supply a node's label without itself being a node.
     if !keys.iter().any(|key| key == "system.node.label")
