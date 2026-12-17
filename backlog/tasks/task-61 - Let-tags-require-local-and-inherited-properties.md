@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 10:44'
-updated_date: '2026-12-17 08:38'
+updated_date: '2026-12-17 09:31'
 labels: []
 dependencies:
   - TASK-62
@@ -118,4 +118,16 @@ in 18–20 ms in a local debug build.
 RUST_TEST_THREADS=3 just check-fast passed 1,151 Rust tests and the install recipe test. The Rust harness ignored 25
 tests. Strict OpenSpec validation passed all 20 items. The maintainer will run just check before the archive and final
 summary.
+
+Third review plan for PR #89. Check required calculations when child defaults change, bind local property names
+consistently in validation and evaluation, then document and test sync outcomes for absent, empty and explicitly cleared
+values. Run the fast checks and verify the docs.
+
+Third review fixes for PR #89. Parent tag edits reject new failures in required child calculations and allow unrelated
+existing errors. Local formulas use the same property names during validation and evaluation. The README and sync tests
+distinguish absent, empty and explicitly cleared values.
+
+Three Rust rename tests timed out on a busy machine. RUST_TEST_THREADS=1 just check-fast then passed all 1,152 selected
+Rust tests and the install recipe test. The harness marked 25 tests ignored. Strict OpenSpec validation passed all 20
+items. The maintainer will run just check before the archive and final summary.
 <!-- SECTION:NOTES:END -->

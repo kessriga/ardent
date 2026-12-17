@@ -1102,6 +1102,52 @@ fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
 }
 
 #[test]
+fn sync_distinguishes_absent_empty_and_cleared_values_after_an_external_requirement_edit()
+-> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+
+    let project = Project::new()?;
+    let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  issue: {properties: {note: string}}\n";
+    project.write(".ardent/config.yaml", config)?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure("README.md")?)?;
+    let fingerprint = &structure.outline.nodes[0].fingerprint;
+    let path = ".ardent/views/README.md/@tags.yaml";
+    for (fields, code, message) in [
+        (
+            "fields: {tags: [issue]}",
+            0,
+            "warning: README.md: issue.note: required value is missing",
+        ),
+        (
+            "fields: {tags: [issue], issue.note: ''}",
+            1,
+            "issue.note: invalid required value",
+        ),
+        (
+            "fields: {tags: [issue]}\n  owned-empty: [issue.note]",
+            1,
+            "issue.note cannot be unset",
+        ),
+    ] {
+        project.write(".ardent/config.yaml", config)?;
+        project.write(path, &format!("schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{fingerprint}', status: confirmed}}\n  {fields}\n"))?;
+        project.sync()?.assert_success();
+        let before = fs::read(project.path(path))?;
+        project.write(
+            ".ardent/config.yaml",
+            &config.replace("properties:", "requires: [issue.note], properties:"),
+        )?;
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(code), "{}", result.stderr());
+        assert!(result.stderr().contains(message), "{}", result.stderr());
+        assert_eq!(fs::read(project.path(path))?, before);
+    }
+    Ok(())
+}
+
+#[test]
 fn sync_checks_project_tag_reference_values_against_current_targets() -> TestResult {
     use ardent_core::structure::Structure;
     use std::fs;

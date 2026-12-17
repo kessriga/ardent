@@ -553,9 +553,15 @@ A required formula can read only required properties. Ardent checks every branch
 when all current nodes have values for the optional properties. A formula can turn an empty string into a valid result.
 If the calculation fails, Ardent reports the error and leaves the input unchanged.
 
-Removing a tag from a parent can also remove a default that a child needs. Ardent rejects the edit if the child would
-lose a required value. If you edit a source or configuration file outside Ardent, `ardent sync` warns about missing
-required values on each run and leaves them for you to supply.
+In a node-local formula, `node.properties.start` reads the node's own `start` when a tag declares the same name. You can
+also write `node.properties["@self.start"]`. Use `node.properties["task.start"]` to read the tag's property.
+
+Removing a tag from a parent can remove a default that a child needs. Ardent rejects the edit if the child would lose a
+required value or a required calculation would fail.
+
+If you add a requirement outside Ardent, `ardent sync` warns on each run when no value is available. It leaves the value
+for you to supply. An explicit clear in `owned-empty` or an invalid stored value makes sync fail. For example, a stored
+empty string fails for a required String with the default formula. Supply a valid value and run sync again.
 
 Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
 This example gives each node carrying `review` an `approval` child and declares a string property named
