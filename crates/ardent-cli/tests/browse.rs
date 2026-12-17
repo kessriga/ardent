@@ -1361,7 +1361,7 @@ fn edit_a_receivers_form_in_the_outline_and_a_bindings_mutability_in_properties(
     })?;
     session.wait_screen(&["self"], &["Editing", "Saving…"])?;
     session.keys(b"p")?;
-    session.wait_screen(&["self properties", "receiver-form: &mut self"], &[])?;
+    session.wait_screen(&["self properties", "receiver-form*: &mut self"], &[])?;
     session.keys(b"qjp")?;
     session.wait_for("buffer properties")?;
     session.select_lower_property_row("> ▸ base:", "⚬ binding-mutable: false")?;
@@ -3558,7 +3558,7 @@ fn compares_inline_properties_from_the_packaged_plugins() -> io::Result<()> {
         &[
             "static EAST_FIELD",
             "⚬ visibility: pub",
-            "⚬ declared-type: Gauge",
+            "⚬ declared-type*: Gauge",
         ],
         &["⚬ checked"],
     )?;
