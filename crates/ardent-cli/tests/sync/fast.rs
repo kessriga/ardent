@@ -2200,7 +2200,7 @@ fn sync_reports_full_chains_for_broken_components() -> TestResult {
 }
 
 #[test]
-fn sync_rebuilds_the_stored_backlink_index_on_a_verified_cache_hit() -> TestResult {
+fn sync_and_actions_rebuild_the_stored_backlink_index() -> TestResult {
     use ardent_core::{structure, yaml};
     use std::fs;
     let project = Project::new()?;
@@ -2223,8 +2223,26 @@ fn sync_rebuilds_the_stored_backlink_index_on_a_verified_cache_hit() -> TestResu
     assert_eq!(links[0]["link"], "anchor");
     assert_eq!(links[1]["link"], "ref");
     assert_eq!(links[1]["entry"], links[0]["entry"]);
-    fs::remove_file(&path)?;
-    project.sync()?.assert_success();
-    assert_eq!(fs::read_to_string(&path)?, original);
+    for args in [
+        &["sync"][..],
+        &["action", "list", "docs/spec.md#Example"],
+        &[
+            "action",
+            "preview",
+            "docs/spec.md#Example",
+            "set-property",
+            "name",
+            "Updated",
+        ],
+    ] {
+        fs::remove_file(&path)?;
+        let output = super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .args(args)
+            .current_dir(project.root())
+            .output()?;
+        super::Run(output).assert_success();
+        assert_eq!(fs::read_to_string(&path)?, original);
+        assert_eq!(fs::read(project.path(&view))?, bytes);
+    }
     Ok(())
 }

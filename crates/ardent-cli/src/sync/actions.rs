@@ -595,6 +595,7 @@ impl Project {
         super::creation_store::require_settled(&self.root)?;
         views::reorder::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
+        views::backlinks::rebuild_missing(&dir)?;
         let file = source_file(parent);
         let (mut plugin, mut definitions, reference_sources) =
             discovery::format(self, &file, hosted)?;

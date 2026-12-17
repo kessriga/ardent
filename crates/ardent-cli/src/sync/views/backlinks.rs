@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use ardent_core::{layout, yaml};
 use serde::Serialize;
 
-use super::{Files, read_regular};
+use super::{Files, files, read_regular};
 use crate::tracked;
 
 const INDEX: &str = "cache/backlinks.yaml";
@@ -32,6 +32,19 @@ struct Link<'a> {
     file: &'a str,
     view: &'a str,
     link: &'static str,
+}
+
+pub(in crate::sync) fn rebuild_missing(root: &Path) -> io::Result<()> {
+    if root.join(INDEX).try_exists()? || !files::pending_endpoints(root)?.is_empty() {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    let (files, unreadable) = files::discover(root, Default::default(), &mut errors)?;
+    // Let sync report invalid views. A partial index would hide their links.
+    if errors.is_empty() && unreadable.is_empty() {
+        save(root, &files)?;
+    }
+    Ok(())
 }
 
 pub(super) fn save(root: &Path, files: &Files) -> io::Result<()> {

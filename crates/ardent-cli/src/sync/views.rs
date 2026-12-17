@@ -31,7 +31,7 @@ pub(super) use action_overrides::save_action_enabled;
 mod action_tags;
 pub(crate) mod children;
 pub(super) use action_tags::ActionTags;
-mod backlinks;
+pub(super) mod backlinks;
 mod context;
 mod defaults;
 pub(crate) use defaults::Defaults;
