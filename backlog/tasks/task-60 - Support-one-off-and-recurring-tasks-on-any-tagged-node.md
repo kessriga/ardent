@@ -5,10 +5,11 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 09:27'
-updated_date: '2026-12-16 11:07'
+updated_date: '2026-12-17 14:53'
 labels: []
 dependencies:
   - TASK-61
+  - TASK-64
 references:
   - TASK-21
   - openspec/specs/markdown-task/spec.md
