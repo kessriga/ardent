@@ -431,3 +431,20 @@ fn a_verified_name_edit_moves_project_references_to_the_renamed_subtree() -> Tes
         &format!("{other}/params/input"),
     )
 }
+
+#[test]
+fn moving_a_top_level_bullet_carries_the_nested_list() -> TestResult {
+    let project = Project::new()?;
+    project.write("tasks.md", "- first\n  - child\n- second\n- third\n")?;
+    run(
+        &project,
+        "tasks.md#list.1/item.1",
+        "after",
+        "tasks.md#list.1/item.3",
+    )?;
+    assert_eq!(
+        fs::read_to_string(project.path("tasks.md"))?,
+        "- second\n- third\n- first\n  - child\n"
+    );
+    Ok(())
+}
