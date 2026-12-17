@@ -65,6 +65,63 @@ impl Move {
     }
 }
 
+/// A complete view can move in one rename when no destination entries need merging.
+pub(in crate::sync::views) fn move_whole_view(
+    root: &Path,
+    files: &mut Files,
+    source: &Path,
+    destination: &Path,
+    count: usize,
+) -> io::Result<bool> {
+    let Some(stored) = files.get(source) else {
+        return Ok(false);
+    };
+    if count < 2
+        || files.contains_key(destination)
+        || stored.view.entries.len() != count
+        || !stored.view.entries.is_sorted_by(|a, b| a.id <= b.id)
+    {
+        return Ok(false);
+    }
+    let missing = || io::Error::other("invalid view path");
+    let from = source.parent().ok_or_else(missing)?;
+    let to = destination.parent().ok_or_else(missing)?;
+    let name = source.file_name().ok_or_else(missing)?;
+    let new_name = destination.file_name().ok_or_else(missing)?;
+    let parents = super::view_parents(root, source)?;
+    let dir = layout::create_dir(root, to.to_str().ok_or_else(missing)?)?;
+    let published = layout::PublishedDirectory::capture(&dir)?;
+    let old = super::Directory::open(root, from)?;
+    let new = super::Directory::open(root, to)?;
+    if old.require_same_mount(&new).is_err() {
+        return Ok(false);
+    }
+    let file = old.open_entry(name)?;
+    stored.check_revision(root, source)?;
+    if let Err(error) = old.move_noreplace(name, &new, new_name, &file) {
+        if error.kind() == io::ErrorKind::Unsupported {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    if let Err(error) = stored.check_revision(root, destination) {
+        if let Err(restore) = new.move_noreplace(new_name, &old, name, &file) {
+            return Err(io::Error::other(layout::RecoveryRequired(format!(
+                "{error}. Could not restore {} from {}. {restore}",
+                source.display(),
+                destination.display()
+            ))));
+        }
+        return Err(error);
+    }
+    drop(old);
+    let moved = files.remove(source).ok_or_else(missing)?;
+    files.insert(destination.to_owned(), moved);
+    published.sync()?;
+    super::clean_parents(root, source, parents)?;
+    Ok(true)
+}
+
 pub(in crate::sync::views) fn move_entry(
     root: &Path,
     files: &mut Files,

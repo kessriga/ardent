@@ -354,3 +354,33 @@ fn sync_recovers_a_schema_one_property_edit_without_a_source_move() -> TestResul
     project.sync()?.assert_success();
     Ok(())
 }
+
+#[test]
+fn renaming_a_source_moves_the_complete_view_and_preserves_every_id() -> TestResult {
+    let project = Project::new()?;
+    let old = ".ardent/views/before.md/comments.yaml";
+    let new = ".ardent/views/after.md/comments.yaml";
+    project.write("before.md", "# Heading\n")?;
+    let mut text = String::from("schema: 1\nentries:\n");
+    for id in 0..64 {
+        text.push_str(&format!("  - anchor: {{path: 'before.md#Heading', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{text: 'comment {id}'}}\n"));
+    }
+    project.write(old, &text)?;
+    project.sync()?.assert_success();
+    let original = fs::read_to_string(project.path(old))?;
+    fs::rename(project.path("before.md"), project.path("after.md"))?;
+    project.sync()?.assert_success();
+    assert!(!project.path(old).exists());
+    let saved = fs::read_to_string(project.path(new))?;
+    let before = ViewFile::from_yaml(&original)?;
+    let after = ViewFile::from_yaml(&saved)?;
+    assert_eq!(after.entries.len(), 64);
+    for (old, new) in before.entries.iter().zip(&after.entries) {
+        assert_eq!(old.id, new.id);
+        assert_eq!(old.fields, new.fields);
+        assert_eq!(new.anchor.link.path, "after.md#Heading");
+    }
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(project.path(new))?, saved);
+    Ok(())
+}

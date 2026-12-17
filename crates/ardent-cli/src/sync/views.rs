@@ -485,17 +485,27 @@ fn reconcile(
         }
     }
     // Persist each destination before removing its source, including when files exchange entries.
-    for (path, destination, entry) in moves {
-        if blocked(root, &path, unreadable) || blocked(root, &destination, unreadable) {
+    for group in moves.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+        let (path, destination, _) = &group[0];
+        if blocked(root, path, unreadable) || blocked(root, destination, unreadable) {
             continue;
         }
-        if let Err(err) = files::move_entry(root, files, &path, &destination, &entry) {
+        let result =
+            files::move_whole_view(root, files, path, destination, group.len()).and_then(|moved| {
+                if !moved {
+                    for (_, _, entry) in group {
+                        files::move_entry(root, files, path, destination, entry)?;
+                    }
+                }
+                Ok(())
+            });
+        if let Err(err) = result {
             report.errors.push(format!(
                 "move from {} to {}: {err}",
                 path.display(),
                 destination.display()
             ));
-            unreadable.extend([path, destination]);
+            unreadable.extend([path.clone(), destination.clone()]);
         }
     }
     Ok(())
