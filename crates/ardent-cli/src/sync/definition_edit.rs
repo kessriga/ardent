@@ -8,7 +8,6 @@ use ardent_core::config::{self, Config};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::TagDefinitions;
 use ardent_core::{layout, yaml};
-use tempfile::NamedTempFile;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, YamlFile, YamlValue};
 
@@ -19,9 +18,8 @@ mod member_order;
 pub(in crate::sync) mod rename_yaml;
 pub(in crate::sync) mod tag_yaml;
 
+use super::source_insertion::Target;
 use super::{Report, config_references, source, views};
-use crate::staging::Stage;
-use crate::update;
 
 pub(super) fn commit(
     root: &Path,
@@ -157,31 +155,18 @@ fn capture_new_references(
     config_references::yaml::rewrite(&text, &BTreeMap::new(), &retained)
 }
 
-pub(super) fn publish(
+pub(crate) fn publish(
     root: &Path,
     original: &str,
     edited: &str,
     before_write: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let path = root.join(config::FILE_NAME);
-    let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
-    layout::write_atomic_checked(
-        root,
-        config::FILE_NAME,
-        edited.as_bytes(),
-        |_| {
-            let candidate = NamedTempFile::new_in(stage.path())?;
-            update::prepare_access(candidate.path(), &path).map_err(io::Error::other)?;
-            Ok(candidate)
-        },
-        || {
-            before_write()?;
-            if read_config(&path)? != original {
-                return Err(stale());
-            }
-            Ok(())
-        },
-    )
+    let target = Target::open(root, Path::new(config::FILE_NAME), original.as_bytes())?;
+    let staging = layout::create_dir(root, "cache/tmp")?;
+    target
+        .stage_in(edited.as_bytes(), &staging)?
+        .publish_checked(&target, original.as_bytes(), before_write)?;
+    target.sync_parent()
 }
 
 pub(super) fn read_config(path: &Path) -> io::Result<String> {

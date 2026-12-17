@@ -13,8 +13,7 @@ use ardent_core::layout::{self, ARDENT_DIR};
 
 use crate::picker::{self, Mode, Row};
 use crate::plugin::{self, Package};
-use crate::staging::Stage;
-use crate::{project_root, sync, update};
+use crate::{project_root, sync};
 use ardent_format::PackageKind;
 
 mod enablement;
@@ -184,16 +183,6 @@ fn update_config(
     original: &str,
     contents: &str,
 ) -> Result<(), String> {
-    let tmp = layout::create_dir(root, "cache/tmp").map_err(|err| err.to_string())?;
-    let stage = Stage::new(&tmp).map_err(|err| format!("{}: {err}", tmp.display()))?;
-    let staged = stage.path().join(config::FILE_NAME);
-    let mut candidate = fs::File::create_new(&staged).map_err(|err| err.to_string())?;
-    candidate
-        .write_all(contents.as_bytes())
-        .map_err(|err| err.to_string())?;
-    candidate.sync_all().map_err(|err| err.to_string())?;
-    drop(candidate);
-    update::prepare_access(&staged, path)?;
     let current = Handle::from_path(root).map_err(|err| format!("{}: {err}", root.display()))?;
     if &current != identity || read_config(path)? != original {
         return Err(format!(
@@ -201,12 +190,13 @@ fn update_config(
             path.display()
         ));
     }
-    fs::rename(&staged, path).map_err(|err| format!("{}: {err}", path.display()))?;
-    #[cfg(unix)]
-    fs::File::open(root)
-        .and_then(|dir| dir.sync_all())
-        .map_err(|err| err.to_string())?;
-    Ok(())
+    sync::publish_config(root, original, contents, || {
+        if &Handle::from_path(root)? != identity {
+            return Err(io::Error::other("Project changed during plugin selection"));
+        }
+        Ok(())
+    })
+    .map_err(|err| format!("{}: {err}", path.display()))
 }
 
 fn create_project(root: &Path, contents: &str) -> io::Result<()> {
