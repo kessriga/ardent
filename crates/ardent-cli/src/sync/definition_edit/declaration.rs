@@ -226,8 +226,10 @@ fn write_setting(
             .map_err(io::Error::other)?;
     }
     match field {
+        DeclarationField::TagRequires => {
+            write_requirements(&mapping, definitions.local_requirements(&target.field));
+        }
         DeclarationField::PropertyInline
-        | DeclarationField::PropertyRequired
         | DeclarationField::PropertyShowWhenEmpty
         | DeclarationField::TagShowWhenEmpty => {
             mapping.set(key, draft.parse::<bool>().map_err(io::Error::other)?);
@@ -318,6 +320,49 @@ fn detach_nested_aliases(
         if let Some((child, fields)) = mapping.get_mapping(name).zip(value.as_mapping()) {
             detach_nested_aliases(doc, &child, fields)?;
         }
+    }
+    Ok(())
+}
+
+fn write_requirements(mapping: &Mapping, requires: &[String]) {
+    mapping.set(
+        "requires",
+        YamlValue::Sequence(requires.iter().cloned().map(YamlValue::from).collect()),
+    );
+}
+
+pub(super) fn migrate_requirements(
+    doc: &Document,
+    section: &str,
+    owner: &str,
+    defs: &TagDefinitions,
+) -> io::Result<()> {
+    let Some(tag) = doc.get_resolved(section).map_err(io::Error::other)? else {
+        return Ok(());
+    };
+    let Some(properties) = tag
+        .as_mapping()
+        .and_then(|tags| tags.get(owner))
+        .and_then(YamlValue::as_mapping)
+        .and_then(|t| t.get("properties"))
+        .and_then(YamlValue::as_mapping)
+    else {
+        return Ok(());
+    };
+    let mut migrated = false;
+    for (name, value) in properties {
+        if value
+            .as_mapping()
+            .is_some_and(|fields| fields.contains_key("required"))
+        {
+            let (property, _) = property_mapping(doc, section, owner, name)?;
+            property.remove("required");
+            migrated = true;
+        }
+    }
+    if migrated {
+        let (tag, _) = mapping_at(doc, section, [owner])?;
+        write_requirements(&tag, defs.requirements_in(section, owner));
     }
     Ok(())
 }

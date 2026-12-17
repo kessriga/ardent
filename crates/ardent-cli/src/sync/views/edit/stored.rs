@@ -9,6 +9,43 @@ use super::{Context, Contribution, Report, files, replace_field, resolve, stale,
 use crate::sync::views::plugin_name;
 use ardent_core::tags::TAG_VIEW;
 
+pub(super) fn assignment(
+    report: &Report,
+    context: &Context,
+    files: &files::Files,
+    target: &EditTarget,
+    base: &str,
+) -> io::Result<Vec<String>> {
+    let definitions = &report.tag_definitions;
+    let tag_path = view_path(&target.file, TAG_VIEW);
+    let index = context.index();
+    let mut assigned = None;
+    for (stored_path, stored) in files.iter().filter(|(path, _)| tags::is_tag_file(path)) {
+        for entry in &stored.view.entries {
+            let mut link = entry.anchor.link.clone();
+            if resolve::anchor(&index, &mut link, report.outlines_complete)
+                != Some(target.file.as_str())
+                || link.path != target.node
+            {
+                continue;
+            }
+            if stored_path != &tag_path || assigned.is_some() {
+                return Err(io::Error::other(tags::duplicate(&target.node)));
+            }
+            let assignment =
+                tags::assignment(definitions, Some(base), entry).map_err(io::Error::other)?;
+            assigned = Some(
+                assignment
+                    .tags
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+    Ok(assigned.unwrap_or_default())
+}
+
 pub(super) fn candidate(
     report: &Report,
     context: &Context,
@@ -38,34 +75,10 @@ pub(super) fn candidate(
         return Err(stale());
     }
 
-    let tag_path = view_path(&target.file, TAG_VIEW);
     let index = context.index();
-    let mut assigned = None;
-    for (stored_path, stored) in files.iter().filter(|(path, _)| tags::is_tag_file(path)) {
-        for entry in &stored.view.entries {
-            let mut link = entry.anchor.link.clone();
-            if resolve::anchor(&index, &mut link, report.outlines_complete)
-                != Some(target.file.as_str())
-                || link.path != target.node
-            {
-                continue;
-            }
-            if stored_path != &tag_path || assigned.is_some() {
-                return Err(io::Error::other(tags::duplicate(&target.node)));
-            }
-            let assignment = tags::assignment(definitions, Some(&node.type_tag), entry)
-                .map_err(io::Error::other)?;
-            assigned = Some(
-                assignment
-                    .tags
-                    .into_iter()
-                    .map(|(id, _)| id)
-                    .collect::<Vec<_>>(),
-            );
-        }
-    }
+    let assigned = assignment(report, context, files, target, &node.type_tag)?;
     let members = definitions
-        .property_keys(&node.type_tag, assigned.as_deref().unwrap_or_default())
+        .property_keys(&node.type_tag, &assigned)
         .map_err(io::Error::other)?;
     if !members.contains(declaration) {
         return Err(stale());
@@ -122,6 +135,7 @@ pub(super) fn candidate(
         fields: Fields::default(),
         properties: Default::default(),
         owned_empty: Default::default(),
+        requires: Vec::new(),
         disabled_action_candidates: Default::default(),
         refs: Vec::new(),
     }))

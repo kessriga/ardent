@@ -3,7 +3,7 @@
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::EditTarget;
 use ardent_core::view::ViewFile;
-pub(crate) use computed::inherited::tag_results;
+pub(crate) use computed::inherited::{tag_results, validate_requirements};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -219,6 +219,78 @@ fn open_document(
     load(root, path, plugins, observed)
 }
 
+pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Result<()> {
+    let node = doc
+        .outline
+        .nodes
+        .iter()
+        .position(|node| node.path == path)
+        .ok_or_else(|| io::Error::other(format!("Missing receiver {path}")))?;
+    if let Some(error) = doc
+        .diagnostics
+        .iter()
+        .find(|d| d.starts_with(&format!("{path}: {key}:")))
+    {
+        return Err(io::Error::other(error.clone()));
+    }
+    for (&(i, row), id) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
+        if doc.view_declarations.get(id).unwrap_or(id) == key
+            && let Some(value) = doc.properties.get(&i).and_then(|rows| rows.get(row))
+            && let Some((_, mut def)) = doc.property_definition(i, row)
+        {
+            def.required = true;
+            if def.parse(&value.value).is_some() {
+                return Ok(());
+            }
+        }
+    }
+    Err(io::Error::other(format!(
+        "{path}: required calculation or provider for {key} has no valid result"
+    )))
+}
+
+pub(crate) fn creation_candidate(
+    root: &Path,
+    file: &str,
+    bytes: &[u8],
+    structure: Structure,
+    report: &sync::Report,
+    view: ViewFile,
+) -> io::Result<Document> {
+    let mut plugins = DocumentPlugins::new(report.browse_formats.clone());
+    plugins.views.clone_from(&report.views);
+    plugins.tag_definitions.clone_from(&report.tag_definitions);
+    plugins.computed.set_values(report.values.clone());
+    let revision = structure.action_revision();
+    assemble(
+        Some(root),
+        file,
+        bytes.to_owned(),
+        structure,
+        &mut plugins,
+        revision,
+        Some((None, view)),
+    )
+}
+
+pub(crate) fn requirement_candidate(
+    dir: &Path,
+    report: &sync::Report,
+    defs: &TagDefinitions,
+    path: &str,
+    view: ViewFile,
+) -> io::Result<Document> {
+    let mut plugins = DocumentPlugins::new(report.browse_formats.clone());
+    plugins.views.clone_from(&report.views);
+    plugins.tag_definitions = defs.clone();
+    plugins.compilation_dir.clone_from(&report.compilation_dir);
+    plugins.computed.set_values(report.values.clone());
+    let root = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project root"))?;
+    load_candidate(root, path, &mut plugins, |_| {}, Some((None, view)))
+}
+
 pub(crate) fn validate_restore(
     dir: &Path,
     report: &sync::Report,
@@ -240,7 +312,7 @@ pub(crate) fn validate_restore(
         &target.file,
         &mut plugins,
         |_| {},
-        Some((target, candidate)),
+        Some((Some(target), candidate)),
     )?;
     Ok(())
 }
@@ -261,7 +333,7 @@ fn load_candidate(
     path: &str,
     plugins: &mut DocumentPlugins,
     observed: impl FnOnce(Preview),
-    restore: Option<(&EditTarget, ViewFile)>,
+    restore: Option<(Option<&EditTarget>, ViewFile)>,
 ) -> io::Result<Document> {
     let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
     let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
@@ -320,9 +392,10 @@ fn assemble(
     mut structure: Structure,
     plugins: &mut DocumentPlugins,
     action_revision: String,
-    restore: Option<(&EditTarget, ViewFile)>,
+    restore: Option<(Option<&EditTarget>, ViewFile)>,
 ) -> io::Result<Document> {
     let (target, candidate) = restore.unzip();
+    let target = target.flatten();
     let ardent_dir = project.map(|root| root.join(ARDENT_DIR));
     let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
     let (tag_definitions, metadata_error) =

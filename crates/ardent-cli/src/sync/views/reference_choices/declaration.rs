@@ -51,6 +51,26 @@ pub(in crate::sync) fn validate(
     let EditKind::Declaration { field, .. } = *target.kind.writer() else {
         return Ok(None);
     };
+    if field == TagRequires {
+        for key in definitions.local_requirements(&target.field) {
+            let def = definitions
+                .property_for(&target.field, &[], key)
+                .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;
+            if let Some(ValueType::Plugin(id)) = def.kind() {
+                for (owner, value) in definitions.configured_property_values(key) {
+                    if definitions.matches_tag(owner, &[], &target.field)
+                        && let FieldValue::Text(text) = value
+                    {
+                        report
+                            .values
+                            .parse(id.as_str(), &text)
+                            .map_err(|e| io::Error::other(format!("{owner}: {key}: {e}")))?;
+                    }
+                }
+            }
+        }
+        return Ok(None);
+    }
     if !field.affects_default() {
         return Ok(None);
     }
@@ -63,9 +83,7 @@ pub(in crate::sync) fn validate(
     if field == PropertyDefault {
         return Ok(None);
     }
-    if field == PropertyRequired && !property.required
-        || field.is_reference_target() && property.value_type.target_tag().is_none()
-    {
+    if field.is_reference_target() && property.value_type.target_tag().is_none() {
         return Ok(None);
     }
     let mut errors = Vec::new();
@@ -86,7 +104,7 @@ pub(in crate::sync) fn validate(
     let kind = property
         .kind()
         .ok_or_else(|| io::Error::other(format!("{key}: unknown value type")))?;
-    let catalog = (kind.choice_kind() == ValueType::Reference && field != PropertyRequired)
+    let catalog = (kind.choice_kind() == ValueType::Reference)
         .then(|| Catalog::read(root, report, &files, &unreadable))
         .transpose()?;
     let targets = catalog.as_ref().map(|catalog| &catalog.targets);
@@ -94,17 +112,6 @@ pub(in crate::sync) fn validate(
         targets.validate_choices(key, &property, report)?;
     }
 
-    if field == PropertyRequired
-        && let Some(entry) = files
-            .values()
-            .flat_map(|file| &file.view.entries)
-            .find(|entry| entry.owned_empty.contains(key))
-    {
-        return Err(io::Error::other(format!(
-            "{} owns an empty {key}. Set a value before making it required.",
-            entry.anchor.link.path
-        )));
-    }
     let assignments = files
         .values()
         .flat_map(|file| &file.view.entries)

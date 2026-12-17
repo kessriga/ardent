@@ -35,10 +35,6 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
         )],
         PROPERTY => &[
             (
-                "system.property.required",
-                MemberDefinition::Type(ValueType::Boolean),
-            ),
-            (
                 "system.property.type",
                 MemberDefinition::Type(ValueType::TypeReference),
             ),
@@ -134,6 +130,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "The actions declared by this tag and its prototypes.",
             ),
             (
+                "system.tag.requires",
+                "List<Property>",
+                "Properties that must have values on receivers of this tag.",
+            ),
+            (
                 "system.tag.children",
                 "List<Node>",
                 "The fixed children declared by this tag and its prototypes.",
@@ -203,11 +204,6 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "system.property.formula",
                 "Formula",
                 "The CEL formula supplying this property's value.",
-            ),
-            (
-                "system.property.required",
-                "Boolean",
-                "Whether this property must have a value on a complete node.",
             ),
             (
                 "system.property.type",
@@ -283,27 +279,29 @@ pub(super) fn default_value(key: &str) -> Option<String> {
     definition.kind()?.display(&definition.default?.into())
 }
 
+pub(super) fn requirements(owner: &str) -> &'static [&'static str] {
+    match owner {
+        ROOT => &["system.root.name"],
+        PROPERTY => &["system.property.type", "system.property.inline"],
+        ACTION => &["system.action.enabled"],
+        _ => &[],
+    }
+}
+
 pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
     let (owner, _) = key.rsplit_once('.')?;
     let (_, kind, description) = properties(owner).iter().find(|(id, _, _)| *id == key)?;
     Some(PropertyDefinition {
         default: declared_default(key),
         description: Some((*description).into()),
-        required: matches!(
-            key,
-            "system.root.name"
-                | "system.property.type"
-                | "system.property.required"
-                | "system.property.inline"
-                | "system.action.enabled"
-        ),
+        required: requirements(owner).contains(&key),
         formula: match key {
             "system.tag.final"
             | "system.root.description"
             | "system.property.value"
             | "system.property.formula" => super::FormulaSetting::Cleared,
             SOURCE_RANGE => super::FormulaSetting::Expression("sourceRange(node)".into()),
-            "system.root.commands" => {
+            "system.root.commands" | "system.tag.requires" => {
                 super::FormulaSetting::Expression(super::formula::UNION.into())
             }
             _ => Default::default(),

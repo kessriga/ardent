@@ -73,6 +73,12 @@ pub(super) fn item_fields(
 
 impl Row<'_> {
     fn list_header(&self, doc: &Document) -> bool {
+        if matches!(
+            self.contents,
+            Contents::Definition(_, DeclarationField::TagRequires)
+        ) {
+            return false;
+        }
         self.structured_kind
             .and_then(ValueType::item_type)
             .is_some()

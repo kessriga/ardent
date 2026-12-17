@@ -41,6 +41,7 @@ pub use property_type::{DeclaredType, PropertyType, ReferenceType};
 mod range;
 pub use range::RangeValue;
 mod references;
+mod requirements;
 mod type_entities;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
@@ -398,6 +399,7 @@ pub enum ValueType {
     NumberList,
     TagList,
     ReferenceList,
+    PropertyList,
     CommandList,
     Command,
     Formula,
@@ -432,6 +434,7 @@ impl ValueType {
         "Property",
         "NodePath",
         "Command",
+        "List<Property>",
         "List<Command>",
         "Formula",
         "Operation",
@@ -620,6 +623,7 @@ impl ValueType {
             | Self::NumberList
             | Self::TagList
             | Self::ReferenceList
+            | Self::PropertyList
             | Self::CommandList
             | Self::ActionList
             | Self::ArgumentList
@@ -815,6 +819,7 @@ impl TagDefinitions {
         let previous_deferred = std::mem::replace(&mut self.deferred_tags, deferred_tags);
         let validate = || -> Result<(), DeclarationError> {
             self.validate_creation_declarations()?;
+            self.validate_requirements()?;
             self.validate_hierarchy(PrototypeEdges::All)?;
             self.validate_expressions()?;
             self.validate_tag_fields()?;
@@ -1058,6 +1063,7 @@ impl TagDefinitions {
         if let Some(setting) = extension.and_then(|e| e.property_overrides.get(name)) {
             definition.show_when_empty = Some(setting.show_when_empty);
         }
+        definition.required |= self.local_requirements(owner).iter().any(|k| k == key);
         Some(definition)
     }
 
@@ -1068,10 +1074,14 @@ impl TagDefinitions {
         for (owner, tag) in &mut self.custom {
             tag.values.migrate_formula()?;
             tag.properties
+                .migrate_requirements(owner, &mut tag.values.requires);
+            tag.properties
                 .migrate_formulas(|name| tag.computed.contains_key(&format!("{owner}.{name}")));
         }
-        for tag in self.extensions.values_mut() {
+        for (owner, tag) in &mut self.extensions {
             tag.values.migrate_formula()?;
+            tag.properties
+                .migrate_requirements(owner, &mut tag.values.requires);
             tag.properties.migrate_formulas(|_| false);
         }
         self.package_namespaces = namespaces.collect();
@@ -1153,6 +1163,7 @@ impl TagDefinitions {
         self.validate_expressions()?;
         self.validate_tag_fields()?;
         self.validate_creation_declarations()?;
+        self.validate_requirements()?;
         self.validate_child_defaults()?;
         Ok(())
     }
@@ -1471,12 +1482,35 @@ impl TagDefinitions {
                 "tags cannot be both populated and owned-empty".into(),
             ));
         }
+        let tags = match entry.fields.get("tags") {
+            Some(FieldValue::Texts(tags)) => tags.as_slice(),
+            _ => &[],
+        };
+        let required = self.requirements(type_tag.unwrap_or_default(), tags)?;
         for key in &entry.owned_empty {
-            if self
-                .entry_property_definition(entry, key)
-                .is_none_or(|definition| definition.required)
+            if required.contains_key(key)
+                || self
+                    .entry_property_definition(entry, key)
+                    .is_none_or(|definition| definition.required)
             {
                 return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
+            }
+        }
+        for key in required.keys().chain(&entry.requires) {
+            if let Some(value) = entry.fields.get(key)
+                && let Some(mut definition) = self.entry_property_definition(entry, key)
+            {
+                definition.required = true;
+                if definition
+                    .kind()
+                    .and_then(|kind| kind.display(value))
+                    .and_then(|s| definition.parse(&s))
+                    .is_none()
+                {
+                    return Err(AssignmentError::Invalid(format!(
+                        "{key}: invalid required value"
+                    )));
+                }
             }
         }
         self.assignment_with_members(

@@ -24,9 +24,6 @@ impl MemberDefinition {
                 },
             ) => show_when_empty.map(|v| v.to_string()),
             (PropertyFormula, Self::Detailed { formula, .. }) => formula.local().map(str::to_owned),
-            (PropertyRequired, _) => {
-                Some(matches!(self, Self::Detailed { required: true, .. }).to_string())
-            }
             (PropertyInline, _) => Some(self.settings().1.to_string()),
             _ => None,
         }
@@ -107,7 +104,6 @@ impl MemberDefinition {
             Self::Detailed {
                 kind,
                 default,
-                required,
                 inline,
                 formula,
                 show_when_empty,
@@ -128,7 +124,6 @@ impl MemberDefinition {
                         })?;
                     *default = Some(DeclarationValue::try_from(value)?);
                 }
-                PropertyRequired => *required = field.parse_boolean(draft)?,
                 PropertyFormula => {
                     if draft.trim().is_empty() {
                         return Err(format!("{key}: expected a formula").into());

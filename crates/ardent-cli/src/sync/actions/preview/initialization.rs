@@ -139,7 +139,7 @@ impl<'a> ScannedCreation<'a> {
         for key in &node.supplied {
             let valid = self
                 .definitions
-                .property_definition(key)
+                .property_for(&actual.type_tag, &[], key)
                 .is_some_and(|definition| {
                     self.read(actual, key).is_some_and(|text| {
                         (!definition.required || !text.is_empty())
@@ -271,6 +271,37 @@ pub(super) fn stale() -> io::Error {
 }
 
 impl ResolvedFields {
+    pub(super) fn calculations(
+        &self,
+        defs: &TagDefinitions,
+        outline: &Outline,
+    ) -> io::Result<Vec<(String, String)>> {
+        let mut results = Vec::new();
+        for path in self.paths.values() {
+            let node = outline
+                .nodes
+                .iter()
+                .find(|node| node.path == *path)
+                .ok_or_else(stale)?;
+            for key in defs
+                .requirements(&node.type_tag, &[])
+                .map_err(io::Error::other)?
+                .into_keys()
+            {
+                if defs.derived_property(&node.type_tag, &key)
+                    || defs
+                        .property_definition(&key)
+                        .as_ref()
+                        .and_then(|d| defs.custom_formula(d))
+                        .is_some()
+                {
+                    results.push((path.clone(), key));
+                }
+            }
+        }
+        Ok(results)
+    }
+
     /// A binding discovered by parsing a value belongs to that particular candidate subtree.
     pub(super) fn scope(
         &self,

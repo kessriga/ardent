@@ -238,10 +238,11 @@ impl TagDefinitions {
             self.resolve_input(&mut fields[*index], node, key, defaults)?;
         }
         for key in keys {
-            let Some(definition) = self.property_definition(key) else {
+            let Some(definition) = self.property_for(&node.node_type, &[], key) else {
                 continue;
             };
             if !definition.required
+                || self.derived_property(&node.node_type, key)
                 || supplied.contains(key.as_str())
                 || inputs.is_some_and(|m| m.contains_key(key))
             {
@@ -281,9 +282,15 @@ impl TagDefinitions {
             .map_err(|e| e.to_string())?;
         let mut fields = Vec::new();
         for key in keys {
-            let Some(definition) = self.property_definition(&key).filter(|d| d.required) else {
+            let Some(definition) = self
+                .property_for(node_type, &[], &key)
+                .filter(|d| d.required)
+            else {
                 continue;
             };
+            if self.derived_property(node_type, &key) {
+                continue;
+            }
             if self.is_format_member(node_type, &key)
                 && source_value(&key)
                     .is_some_and(|v| !v.is_empty() && definition.parse(v).is_some())
@@ -322,6 +329,11 @@ impl TagDefinitions {
             .filter(|value| !value.is_empty() && definition.parse(value).is_some());
         let field = DraftProperty {
             owner: owner.into(),
+            suggestion: if default_value.is_none() {
+                self.suggestion(key, &definition)
+            } else {
+                None
+            },
             declaration: key.into(),
             description: definition.description,
             value_type: kind,
@@ -343,7 +355,7 @@ impl TagDefinitions {
         defaults: &Fields,
     ) -> Result<(), String> {
         let definition = self
-            .property_definition(key)
+            .property_for(&node.node_type, &[], key)
             .ok_or_else(|| format!("missing declaration {key}"))?;
         let kind = definition
             .kind()
@@ -365,6 +377,7 @@ impl TagDefinitions {
         {
             choices.retain(|choice| kind.choice_kind().display(choice).is_some());
         }
+        let suggestion = self.suggestion(key, &definition);
         if let Some(restriction) = definition.choices.into_allowed() {
             if let Some(choices) = &mut field.allowed_values {
                 choices.retain(|choice| {
@@ -394,6 +407,9 @@ impl TagDefinitions {
                 "default for {key} on {} is outside its declaration",
                 node.owner
             ));
+        }
+        if field.required && field.default_value.is_none() {
+            field.suggestion = suggestion.filter(|value| field.parse_value(value).is_some());
         }
         validate_required_choices(field)
     }

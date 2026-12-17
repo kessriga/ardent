@@ -122,6 +122,17 @@ the preview. An independent write per source would risk publishing a requirement
 
 ## Migration Plan
 
+For example, migrate `issue.properties.priority: {type: integer, required: true}` to the following form on save.
+Instance values stay in their existing view entries.
+
+```yaml
+tag-definitions:
+  issue:
+    properties:
+      priority: {type: integer}
+    requires: [issue.priority]
+```
+
 1. Read legacy property flags into their declaring owner's local requirements. Keep node-local rules on their original
    entry. Merge equivalent contributions and diagnose ambiguous mappings. Leave argument, application and composite
    field flags alone.

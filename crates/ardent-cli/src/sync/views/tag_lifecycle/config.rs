@@ -55,8 +55,10 @@ pub(super) fn change_tag(
     if let Some(fields) = tag.get_mut("fields") {
         edit.fields(mapping(fields)?, definition)?;
     }
-    if let Some(empty) = tag.get_mut("owned-empty") {
-        edit.empty(empty);
+    for field in ["owned-empty", "requires"] {
+        if let Some(keys) = tag.get_mut(field) {
+            edit.declaration_list(keys);
+        }
     }
     if let Some(defaults) = tag.get_mut("child-defaults") {
         for fields in mapping(defaults)?.values_mut() {

@@ -75,6 +75,12 @@ pub(super) fn signature(
     let mut tag_hash = DefaultHasher::new();
     report.tag_definitions.hash(&mut tag_hash);
     hash.update(&tag_hash.finish().to_le_bytes());
+    // A format can change the functions available to required formulas without changing a source.
+    hash.update(b"required-formulas-v1");
+    for format in &report.browse_formats {
+        hash_part(&mut hash, format.name.as_bytes());
+        hash_part(&mut hash, format.revision_hash.as_bytes());
+    }
     if let Some(text) = &report.config_reference_source {
         hash_part(&mut hash, text.as_bytes());
     }

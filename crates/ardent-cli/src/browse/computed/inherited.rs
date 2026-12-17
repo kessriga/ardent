@@ -109,7 +109,12 @@ impl Plan {
                             )
                         })
                     })
-                    .and_then(|value| validate_result(definition, value));
+                    .and_then(|value| {
+                        let definition = defs
+                            .property_for(receiver, &[], key)
+                            .ok_or_else(|| format!("missing property declaration {key}"))?;
+                        validate_result(&definition, value)
+                    });
                 results
                     .entry(receiver.clone())
                     .or_default()
@@ -271,6 +276,88 @@ impl Plan {
     }
 }
 
+pub(crate) fn validate_requirements(
+    defs: &TagDefinitions,
+    report: &crate::sync::Report,
+) -> Result<(), String> {
+    let mut rules = Rules::default();
+    rules.set_values(report.values.clone());
+    rules.set_cache_dir(report.compilation_dir.as_deref());
+    let mut plan = Plan::default();
+    let mut loaded = BTreeSet::new();
+    defs.check_required_formulas(|owner, expression| {
+        let scope = scope_keys(defs, owner);
+        let mut keys = BTreeSet::new();
+        let program = match expression {
+            PropertyExpression::Formula(text) => Some(text.clone()),
+            PropertyExpression::Template(template)
+            | PropertyExpression::ConditionalTemplate { template, .. } => {
+                let parsed = NameTemplate::parse(template).map_err(|e| e.to_string())?;
+                keys.extend(parsed.references().map(str::to_owned));
+                match expression {
+                    PropertyExpression::ConditionalTemplate { when, .. } => {
+                        Some(predicate_program(when))
+                    }
+                    _ => None,
+                }
+            }
+        };
+        if let Some(text) = program {
+            if !rules.programs.contains_key(&text) {
+                for plugin in &report.browse_formats {
+                    if text.contains(&plugin.name.replace('-', "_")) && loaded.insert(&plugin.name)
+                    {
+                        rules.signatures.extend(
+                            NodeFunctions::declared_signatures(plugin)
+                                .map_err(|error| error.to_string())?,
+                        );
+                    }
+                }
+                plan.expressions.insert(text.clone(), 1);
+                rules.prepare_tag_formulas(&plan);
+            }
+            let inputs = rules
+                .programs
+                .get(&text)
+                .ok_or("missing formula")?
+                .as_ref()
+                .map_err(Clone::clone)?
+                .inputs();
+            if let Some(node) = &inputs.node {
+                keys.extend(
+                    node.properties
+                        .as_ref()
+                        .ok_or("cannot guarantee a dynamic property read")?
+                        .iter()
+                        .cloned(),
+                );
+            }
+            for other in [&inputs.children, &inputs.descendants]
+                .into_iter()
+                .flatten()
+            {
+                if other
+                    .properties
+                    .as_ref()
+                    .is_none_or(|names| !names.is_empty())
+                {
+                    return Err("cannot guarantee a property on every child or descendant".into());
+                }
+            }
+        }
+        keys.iter()
+            .map(|name| {
+                let key = bound(&scope, name);
+                if key.is_empty() {
+                    Err(format!("ambiguous property {name}"))
+                } else {
+                    Ok(key.to_owned())
+                }
+            })
+            .collect()
+    })
+}
+
 fn scope_keys(definitions: &TagDefinitions, owner: &str) -> BTreeMap<String, String> {
     let keys = definitions.property_keys(owner, &[]).unwrap_or_default();
     let mut members: BTreeMap<String, String> = BTreeMap::new();
@@ -335,15 +422,21 @@ impl Rules {
                 .get(&(node, row))
                 .ok_or("missing property declaration")?;
             if let Some(result) = outputs.get(&node).and_then(|results| results.get(&row)) {
-                result.as_ref().map_err(|error| format!("{key}: {error}"))?;
+                let value = result.as_ref().map_err(|error| format!("{key}: {error}"))?;
+                if value.is_none()
+                    && document
+                        .property_definition(node, row)
+                        .is_some_and(|(_, def)| def.required)
+                {
+                    return Err(format!("{key} is required"));
+                }
             } else {
-                let definition = document
-                    .property_definitions
-                    .get(key)
+                let (_, definition) = document
+                    .property_definition(node, row)
                     .ok_or_else(|| format!("missing declaration {key}"))?;
                 if document
                     .tag_definitions
-                    .custom_formula(definition)
+                    .custom_formula(&definition)
                     .is_some()
                 {
                     return Err(format!("{key}: could not evaluate formula"));
@@ -356,6 +449,26 @@ impl Rules {
                 {
                     return Err(format!("{key} is required"));
                 }
+            }
+        }
+        for &(node, row) in document.declarations.keys() {
+            let Some((key, def)) = document
+                .property_definition(node, row)
+                .filter(|(_, d)| d.required)
+            else {
+                continue;
+            };
+            let present = if let Some(result) = outputs.get(&node).and_then(|rows| rows.get(&row)) {
+                matches!(result, Ok(Some(_)))
+            } else {
+                plan.supplied_scalar(document, node, row)
+                    && def.parse(&document.properties[&node][row].value).is_some()
+            };
+            if !present {
+                document.diagnostics.push(format!(
+                    "{}: {key}: required value is missing",
+                    document.outline.nodes[node].path
+                ));
             }
         }
         for (index, fields) in plan.fields {
@@ -734,11 +847,22 @@ fn evaluate_node(
             _ => Err("expected a Boolean template predicate".to_owned()),
         };
         let result = result.and_then(|value| {
+            // Absence is a successful evaluation. The receiver reports its missing requirement.
+            if value.is_none() {
+                return Ok(None);
+            }
             let definition = doc
                 .property_definitions
                 .get(&field.declaration)
                 .ok_or_else(|| format!("missing property declaration {}", field.declaration))?;
-            validate_result(definition, value)
+            let mut definition = definition.clone();
+            let node = &doc.outline.nodes[index];
+            let tags = doc.tags.get(&index).map_or(&[][..], Vec::as_slice);
+            definition.required |= doc
+                .tag_definitions
+                .requirements(&node.type_tag, tags)
+                .is_ok_and(|set| set.contains_key(&field.declaration));
+            validate_result(&definition, value)
         });
         if let Ok(Some(value)) = &result {
             values
@@ -923,6 +1047,81 @@ mod tests {
                 .ok_or("absent")?,
             outline.nodes[1].label
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod requirements_tests {
+    use super::*;
+    use crate::sync::Report;
+    use ardent_core::config::Config;
+
+    #[test]
+    fn required_template_checks_lexical_inputs() -> Result<(), Box<dyn std::error::Error>> {
+        let config = r#"schema: 1
+tag-definitions:
+  badge:
+    properties: {caption: string, count: integer}
+    computed:
+      badge.caption: {template: 'Count ${count}'}
+  marked:
+    base: badge
+    properties: {count: integer}
+    requires: [badge.caption, marked.count]
+"#;
+        let defs = Config::from_yaml(config)?.tag_definitions;
+        let error = validate_requirements(&defs, &Report::default()).expect_err("optional count");
+        assert!(error.contains("badge.caption → badge.count"), "{error}");
+        let guaranteed = Config::from_yaml(&config.replace("marked.count]", "badge.count]"))?;
+        validate_requirements(&guaranteed.tag_definitions, &Report::default())?;
+        Ok(())
+    }
+
+    fn validate(expression: &str, required: &str) -> Result<(), String> {
+        let config = format!(
+            r#"schema: 1
+tag-definitions:
+  task:
+    properties:
+      start: integer
+      due: {{type: integer, formula: '{expression}'}}
+      alarm: {{type: integer, formula: 'node.properties.due'}}
+  task.recurring:
+    base: task
+    requires: [{required}]
+"#
+        );
+        let defs = Config::from_yaml(&config)
+            .map_err(|error| error.to_string())?
+            .tag_definitions;
+        validate_requirements(&defs, &Report::default())
+    }
+
+    #[test]
+    fn required_outputs_follow_compiled_reads_in_the_declaring_scope() -> Result<(), String> {
+        let formula = "true ? 1 : node.properties.start";
+        validate(formula, "")?;
+        validate(formula, "task.alarm,task.due,task.start")?;
+        let error = validate(formula, "task.alarm,task.due").expect_err("missing start");
+        assert!(
+            error.contains("task.recurring")
+                && error.contains("task.alarm → task.due → task.start"),
+            "{error}"
+        );
+        for invalid in [
+            "node.properties[node.name]",
+            "children[0].properties.start",
+            "node.properties.alarm",
+            "null",
+            "node.properties.start > 0 ? (null) : null",
+        ] {
+            assert!(
+                validate(invalid, "task.alarm,task.due,task.start").is_err(),
+                "{invalid}"
+            );
+        }
+        validate("this.value", "task.due")?;
         Ok(())
     }
 }

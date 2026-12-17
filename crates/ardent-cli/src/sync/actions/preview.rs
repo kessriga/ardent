@@ -245,6 +245,36 @@ impl Selection {
                 &self.definitions,
             )?);
         }
+        let checks = resolved.calculations(&self.definitions, &outline)?;
+        if !checks.is_empty() {
+            let report = super::discovery::full_catalog(&Project::new(&self.root), active)?;
+            let stamp = structure::Stamp {
+                size: edit.bytes.len() as u64,
+                mtime: std::time::SystemTime::UNIX_EPOCH,
+                hash: structure::content_hash(&edit.bytes),
+                format: self.plugin.name.clone(),
+                format_version: self.plugin.version.clone(),
+                format_hash: self.plugin.format_hash.clone(),
+            };
+            let view = edit
+                .stored
+                .as_ref()
+                .map(|stored| stored.candidate())
+                .or_else(|| self.tags.local_view())
+                .cloned()
+                .unwrap_or_default();
+            let document = crate::browse::creation_candidate(
+                &self.root,
+                &self.file,
+                &edit.bytes,
+                structure::Structure::new(stamp, outline),
+                &report,
+                view,
+            )?;
+            for (path, key) in checks {
+                crate::browse::check_calculation(&document, &path, &key)?;
+            }
+        }
         Ok(Preview::Complete(edit))
     }
 

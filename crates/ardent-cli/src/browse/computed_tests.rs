@@ -980,13 +980,15 @@ tag-definitions:
       second: {type: integer, formula: "node.properties.first"}
       wrong: {type: integer, formula: "'4'"}
       missing: {type: string, formula: "node.properties.unknown"}
-      needed: {type: integer, required: true, formula: "null"}
+      needed: {type: integer, formula: "node.name == 'absent' ? 1 : null"}
+      broken: {type: integer, formula: "10 / 0"}
       working: {type: integer, formula: "replace(this) * 2"}
       empty: {type: string, formula: "''"}
       zero: {type: integer, formula: "0"}
       flag: {type: boolean, formula: "false"}
       items: {type: list<integer>, formula: "[]"}
     fields: {review.working: 3}
+    requires: [review.needed, review.broken]
 tag-extensions:
   markdown.heading: {tags: [review]}
 "#;
@@ -999,6 +1001,24 @@ tag-extensions:
         &mut DocumentPlugins::new(vec![markdown]),
         |_| {},
     )?;
+    for key in ["review.needed", "review.broken"] {
+        assert_eq!(
+            doc.diagnostics
+                .iter()
+                .filter(|d| d.contains(&format!("{key}: required value is missing")))
+                .count(),
+            2,
+            "{:?}",
+            doc.diagnostics
+        );
+    }
+    assert_eq!(
+        doc.diagnostics
+            .iter()
+            .filter(|d| d.contains("review.broken:"))
+            .count(),
+        4
+    );
     for name in ["direct", "first", "second", "wrong", "missing", "needed"] {
         let key = format!("review.{name}");
         assert_eq!(

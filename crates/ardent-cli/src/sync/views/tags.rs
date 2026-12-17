@@ -288,6 +288,7 @@ pub(crate) struct TagRows {
     pub diagnostics: Vec<String>,
     pub members: MemberKeys,
     pub local: BTreeMap<usize, Members>,
+    pub requires: BTreeMap<usize, Vec<String>>,
     pub writable_entries: BTreeMap<usize, String>,
 }
 
@@ -438,6 +439,7 @@ pub(crate) fn tag_properties(
         );
         if !entry.properties.is_empty() {
             result.local.insert(node, entry.properties.clone());
+            result.requires.insert(node, entry.requires.clone());
         }
         if !entry.owned_empty.is_empty() {
             result.owned_empty.insert(node, entry.owned_empty.clone());

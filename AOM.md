@@ -139,6 +139,12 @@ For example, `#task.task` declares an optional due date. Its descendant `#task.r
 node that inherits `#task.recurring` is a recurring task. The reader can change the date but cannot clear it while any
 tag requires it. Removing the last requirement leaves the date in place and lets the reader clear it.
 
+A required formula can read only properties that the receiver also requires. For example, if the formula for
+`⁘task.task.due` uses `node.properties.start`, then `#task.recurring` must also require `⁘task.task.start`. Ardent
+checks every branch and follows dependencies through other formulas when you edit a declaration. It rejects a change
+that removes the last guarantee for `start`, even if every existing task has a start date. A one-off task can keep both
+properties optional. A formula can still use its own local input through `this.value`.
+
 When a reader creates a node or assigns a tag, Ardent asks once for each missing required value. It prefills the draft
 with a valid [default](#default-value). A valid local, inherited or derived value already satisfies the requirement.
 Absence never satisfies a requirement. For example, a recurring task with no due date needs a date from the reader

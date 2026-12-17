@@ -30,6 +30,14 @@ pub struct NodeFunctions {
 }
 
 impl NodeFunctions {
+    /// Bind source functions for declaration checks before a document exists.
+    pub fn declared_signatures(plugin: &FormatPlugin) -> Result<Vec<Signature>, RuntimeError> {
+        Ok(Self::bind(&plugin.name, Self::declarations(plugin)?)?
+            .into_values()
+            .map(|function| function.signature)
+            .collect())
+    }
+
     pub fn for_document(
         plugin: &FormatPlugin,
         source: &[u8],
@@ -39,7 +47,7 @@ impl NodeFunctions {
         if declarations.is_empty() {
             return Ok(None);
         }
-        if declarations.len() > 64 || source.len() > MAX_SOURCE_BYTES {
+        if source.len() > MAX_SOURCE_BYTES {
             return Err(RuntimeError::Invalid(
                 "node function input exceeds format limits",
             ));
@@ -89,6 +97,11 @@ impl NodeFunctions {
         package: &str,
         declarations: Vec<guest::Declaration>,
     ) -> Result<BTreeMap<String, Function>, RuntimeError> {
+        if declarations.len() > 64 {
+            return Err(RuntimeError::Invalid(
+                "node function input exceeds format limits",
+            ));
+        }
         let namespace = package.replace('-', "_");
         let mut entries = BTreeMap::new();
         for declaration in declarations {

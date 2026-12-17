@@ -143,7 +143,11 @@ fn project_config(
             .collect();
         updated = config_references::yaml::rewrite(&updated, &BTreeMap::new(), &kept)?;
     }
-    let candidate = parse(&updated)?.tag_definitions;
+    let mut candidate = parse(&updated)?.tag_definitions;
+    candidate
+        .resolve_with_metadata(&report.tag_definitions)
+        .map_err(io::Error::other)?;
+    crate::browse::validate_requirements(&candidate, report).map_err(io::Error::other)?;
     if new.as_deref().is_some_and(|new| {
         candidate.project_property_source(new) != Some((target.entry.as_str(), member))
     }) || candidate.project_property_source(&target.field).is_some()
@@ -270,6 +274,13 @@ pub(in crate::sync) fn commit(
                 found = true;
                 if unchanged {
                     continue;
+                }
+                if let Some(position) = entry.requires.iter().position(|key| key == &old) {
+                    if let Some(key) = &new {
+                        entry.requires[position] = key.clone();
+                    } else {
+                        entry.requires.remove(position);
+                    }
                 }
                 if let Some(name) = name {
                     if !entry.properties.rename(&target.field, name) {

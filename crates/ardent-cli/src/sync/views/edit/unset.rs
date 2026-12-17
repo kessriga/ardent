@@ -98,6 +98,7 @@ pub(in crate::sync::views) fn candidate(
             fields: Fields::default(),
             properties: Default::default(),
             owned_empty: Default::default(),
+            requires: Vec::new(),
             disabled_action_candidates: Default::default(),
             refs: Vec::new(),
         });
@@ -108,6 +109,18 @@ pub(in crate::sync::views) fn candidate(
         .find(|e| e.id.as_deref() == Some(&id))
         .ok_or_else(stale)?;
     apply_to_entry(root, report, context, target, draft, entry)?;
+    if matches!(target.kind.writer(), EditKind::AssignedTags { .. }) {
+        let candidate =
+            super::super::requirements::assign(root, report, context, files, target, view)?;
+        let updated = candidate
+            .entries
+            .iter()
+            .find(|e| e.id.as_deref() == Some(&id))
+            .ok_or_else(stale)?;
+        tags::assignment(&report.tag_definitions, Some(&item.type_tag), updated)
+            .map_err(io::Error::other)?;
+        return Ok(candidate);
+    }
     tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
         .map_err(io::Error::other)?;
     Ok(view)
@@ -162,9 +175,14 @@ fn apply_to_entry(
             }
         }
         EditKind::UnsetTag { .. } => {
-            let definition = definitions
+            let mut definition = definitions
                 .entry_property_definition(entry, &target.field)
                 .ok_or_else(stale)?;
+            definition.required |= definitions.required_on_entry(
+                context.index().node_type(&target.node),
+                entry,
+                &target.field,
+            );
             if let EditKind::RestoreValue { formula, .. } = &target.kind {
                 if definitions.formula(&definition) != formula.as_deref() {
                     return Err(stale());

@@ -519,17 +519,35 @@ your behalf.
 A newly declared constrained String starts unset. Its value stays blank until you press `e` and pick a choice. If you
 choose the empty String, the row shows `(empty)`.
 
-A property declaration can set `required: true`. For example, `system.root.name` is required on every node, and both
-named and tuple fields require `rust.field.declared-type`. Preview asks for the values the format and defaults cannot
-supply. A declaration such as `state: {type: string, allowed-values: [todo, done]}` accepts only the listed strings. Use
-the `tags` property on a declaration to apply another tag. For example, this project requires `review` on each Rust
-field:
+A tag lists the properties it requires by qualified name. Open its definition, select `requires`, and press `e`. Enter
+the local names separated by commas, such as `issue.priority, review.state`. Each property must be available through
+that tag. The read-only effective list names every contributor. The fixed formula `union(this)` keeps inherited
+requirements. A `*` marks required properties in the property list and inline.
+
+For example, the following configuration adds `review` to each Rust field. A new field needs a name, its Rust type and a
+priority. Confirm the suggested priority of 5 or enter another integer. Esc cancels the draft.
 
 ```yaml
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, default: 5}
+    requires: [review.priority]
 tag-extensions:
   rust.field:
     tags: [review]
 ```
+
+To migrate `priority: {type: integer, default: 5, required: true}`, remove `required: true` and add
+`requires: [review.priority]` on `review` as shown above. Ardent reads the old spelling and converts it when you save
+the declaration. Node-local requirements stay on their view entry with keys such as `@self.priority`. Back up the
+configuration and authored views together before using an older version of Ardent.
+
+When you add a requirement in the Inspector, Ardent keeps valid values and fills gaps on existing nodes. For 100 missing
+priorities, it writes `review.priority: 5` in the `fields` of each affected node's `@tags.yaml` entry. Changing the
+default to 7 leaves all 100 values at 5. Press `r` on one priority to restore inheritance when it supplies a valid
+value. If no valid default exists, Ardent shows the affected count and asks once for a replacement. Canceling leaves the
+declaration and all values unchanged.
 
 Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
 This example gives each node carrying `review` an `approval` child and declares a string property named
@@ -668,18 +686,18 @@ including nodes that inherit it through another tag. In a property value or pick
 the row or picker choice to see the full stored address.
 
 To change a declaration, select the property and press `p`, then select a setting and press `e`. On properties declared
-by the project, including a node's own properties, you can edit `name`, `formula`, `required`, `inline`,
-`show-when-empty` and `description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or
-Right to see each choice. Press `a` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on
-an item to remove it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to
-Normal mode and keeps the text you typed. When declaring a property, its name and each new blank choice start in Insert
-mode. Renaming a choice updates its uses. If a removed choice is still in use, the editor shows the count and asks you
-to choose its replacement. Removing the last choice allows any value of the declared type. Number choices treat `1` and
-`1.0` as the same value. If an older declaration contains both, you can remove one occurrence and keep the saved uses.
-For a Reference or List of Reference, unfold `type` and edit `target-tag`. Enter a tag ID to restrict each reference or
-clear it to allow any target. If a new restriction would exclude a saved value, Ardent reports the conflict and
-preserves the declaration. When you save fixed Reference choices, each target must exist and satisfy the target-tag
-setting, including choices you kept. If a target file fails to scan, fix it and retry the restriction change.
+by the project, including a node's own properties, you can edit `name`, `formula`, `inline`, `show-when-empty` and
+`description`. Renaming a declaration keeps its saved values. Unfold `allowed-values` with `l` or Right to see each
+choice. Press `a` on the list or anywhere inside it to append, `e` on an item to change it, or `d` on an item to remove
+it. Enter saves the item. In the standard editor, Esc cancels. In Vim Insert mode, Esc returns to Normal mode and keeps
+the text you typed. When declaring a property, its name and each new blank choice start in Insert mode. Renaming a
+choice updates its uses. If a removed choice is still in use, the editor shows the count and asks you to choose its
+replacement. Removing the last choice allows any value of the declared type. Number choices treat `1` and `1.0` as the
+same value. If an older declaration contains both, you can remove one occurrence and keep the saved uses. For a
+Reference or List of Reference, unfold `type` and edit `target-tag`. Enter a tag ID to restrict each reference or clear
+it to allow any target. If a new restriction would exclude a saved value, Ardent reports the conflict and preserves the
+declaration. When you save fixed Reference choices, each target must exist and satisfy the target-tag setting, including
+choices you kept. If a target file fails to scan, fix it and retry the restriction change.
 
 To set an Integer range, press `p` on the property, unfold `type` with `l`, and press `e` on `min` or `max`. Both
 endpoints are optional and inclusive. On a List of Integer, the same range applies to every item. Press `x` on a bound
@@ -786,8 +804,7 @@ project field, `r` removes the receiver's override, including a previous clear. 
 and records explicit absence in `owned-empty`. During text entry the editor keeps its usual key bindings.
 
 A project tag can omit its color. Press `x` on its color row to use the normal styling for uncolored tags, or `e` to
-choose a new RGB color. The Boolean declaration settings `required` and `inline` and the action setting `enabled` always
-have values.
+choose a new RGB color. The Boolean property setting `inline` and the action setting `enabled` always have values.
 
 When a referenced node moves or changes its name, sync updates its path in saved values, named child defaults and fixed
 choices. This includes choices nobody has selected. Ardent keeps the target fingerprints in the owning view entry or in

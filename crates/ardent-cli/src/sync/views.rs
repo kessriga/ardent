@@ -24,6 +24,7 @@ pub(crate) mod identity;
 mod project_tags;
 pub(in crate::sync) mod rename;
 pub(super) mod reorder;
+pub(super) mod requirements;
 pub(crate) mod tag_lifecycle;
 pub(crate) use action_overrides::disabled_actions;
 pub(super) use action_overrides::save_action_enabled;
@@ -181,11 +182,18 @@ pub(super) fn sync(
             )));
         }
     }
-    if files.is_empty() && report.config_reference_source.is_none() {
-        return Ok(());
-    }
     let mut signature = context::signature(report, plugins, complete, &files);
     let verified = report.errors.is_empty() && context::cached(root, &signature);
+    if !verified && matches!(mode, super::Run::Once) {
+        crate::browse::validate_requirements(&report.tag_definitions, report)
+            .map_err(io::Error::other)?;
+    }
+    if files.is_empty() && report.config_reference_source.is_none() {
+        if !verified && report.errors.is_empty() {
+            context::save(root, &signature)?;
+        }
+        return Ok(());
+    }
     if verified {
         identity::remember(root, &files);
     }

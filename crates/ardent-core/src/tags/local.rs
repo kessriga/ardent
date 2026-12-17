@@ -127,7 +127,9 @@ impl TagDefinitions {
         entry: &ViewEntry,
         key: &str,
     ) -> Option<PropertyDefinition> {
-        self.member_definition(&entry.properties, key)
+        let mut definition = self.member_definition(&entry.properties, key)?;
+        definition.required |= entry.requires.iter().any(|k| k == key);
+        Some(definition)
     }
 
     pub(super) fn member_definition(

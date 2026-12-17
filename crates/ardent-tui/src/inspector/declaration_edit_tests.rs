@@ -2275,3 +2275,52 @@ fn edit_local_value_without_recursing_and_restore_either_input() {
         );
     }
 }
+
+#[test]
+fn required_marks_follow_the_receiver_and_only_local_requirements_are_editable() -> io::Result<()> {
+    for active in [true, false] {
+        let load = |_: &str| {
+            let mut doc = document(true)?;
+            if active {
+                doc.tag_definitions
+                    .set_declaration_field(
+                        "tag-definitions",
+                        "review",
+                        DeclarationField::TagRequires,
+                        "review.priority",
+                    )
+                    .map_err(io::Error::other)?;
+            }
+            Ok(doc)
+        };
+        let mut browser = Browser::new(files(None));
+        browser.enter(&load);
+        let press = |b: &mut Browser, key: KeyCode| b.key(key, 5, false, &load);
+        press(&mut browser, Down);
+        let check = |browser: &Browser| {
+            let view = snapshot(browser, 120, 42).0.join("\n");
+            let label = if active {
+                "priority*: 7"
+            } else {
+                "priority: 7"
+            };
+            assert!(view.contains(label), "{view}");
+        };
+        press(&mut browser, KeyCode::Tab);
+        check(&browser);
+        press(&mut browser, KeyCode::Tab);
+        press(&mut browser, Char('p'));
+        check(&browser);
+        for key in [Down, Right, Down, Char('t')] {
+            press(&mut browser, key);
+        }
+        browser.select_inspector_path(&["system.tag.requires"], &load);
+        let view = snapshot(&browser, 120, 42).0.join("\n");
+        if active {
+            assert!(view.contains("review.priority (#review)"), "{view}");
+        }
+        press(&mut browser, Char('e'));
+        assert!(browser.typing(), "{view}");
+    }
+    Ok(())
+}

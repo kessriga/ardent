@@ -369,6 +369,15 @@ pub(crate) fn commit(
             new: replacement,
         },
     )?;
+    if let Some((_, text)) = writes.get(Path::new(FILE_NAME)) {
+        let mut candidate = sync::settings::project(dir, text, sync::settings::Read::Browse)
+            .map_err(io::Error::other)?
+            .tag_definitions;
+        candidate
+            .resolve_with_metadata(&report.tag_definitions)
+            .map_err(io::Error::other)?;
+        crate::browse::validate_requirements(&candidate, report).map_err(io::Error::other)?;
+    }
     reorder::property::publish(dir, writes, active, || {
         if Snapshot::read(dir, report, name)?.revision != revision {
             return Err(stale());

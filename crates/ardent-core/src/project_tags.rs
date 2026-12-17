@@ -62,10 +62,11 @@ impl TagDraft {
             if key == "system.root.name" || key == "system.root.base" {
                 continue;
             }
-            let Some(def) = defs.property_definition(&key) else {
+            let Some(def) = defs.property_for(&self.type_tag, &[], &key) else {
                 continue;
             };
             if !def.required
+                || defs.derived_property(&self.type_tag, &key)
                 || defs
                     .prototype_value(&self.type_tag, &[], &key)
                     .is_some_and(|v| def.parse(&v).is_some())
@@ -77,6 +78,7 @@ impl TagDraft {
                 .ok_or_else(|| io::Error::other(format!("Unknown value type for {key}")))?;
             fields.push(DraftProperty {
                 owner: ".".into(),
+                suggestion: defs.suggestion(&key, &def),
                 declaration: key,
                 value_type: kind,
                 description: def.description,

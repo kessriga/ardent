@@ -77,7 +77,6 @@ impl TagDefinitions {
             PropertyDescription
             | PropertyInline
             | PropertyDefault
-            | PropertyRequired
             | PropertyFormula
             | ValueTypeSetting { .. } => {
                 let (section, member) = self.project_property_source(key)?;
@@ -131,6 +130,11 @@ impl TagDefinitions {
                         .to_string(),
                     local,
                 });
+            }
+            TagRequires => {
+                let section = self.tag_field_section(key)?;
+                let text = self.local_requirements(key).join(", ");
+                (section, Some(text))
             }
             TagDescription => ("tag-definitions", self.custom.get(key)?.description.clone()),
             TagColor => (
@@ -264,7 +268,6 @@ impl TagDefinitions {
             | PropertyShowWhenEmpty
             | PropertyDescription
             | PropertyDefault
-            | PropertyRequired
             | PropertyFormula
             | ValueTypeSetting { .. } => {
                 let (_, member) = self
@@ -287,6 +290,25 @@ impl TagDefinitions {
                 *self
                     .project_member_mut(key)
                     .ok_or("missing property declaration")? = updated;
+            }
+            TagRequires => {
+                let mut keys = Vec::new();
+                let available = self
+                    .creation_property_keys(key)
+                    .map_err(|e| e.to_string())?;
+                if !value.trim().is_empty() {
+                    for name in value.split(',').map(str::trim) {
+                        if !available.iter().any(|k| k == name) {
+                            return Err(
+                                format!("#{key} requires unavailable property {name}").into()
+                            );
+                        }
+                        if !keys.iter().any(|k| k == name) {
+                            keys.push(name.to_owned());
+                        }
+                    }
+                }
+                self.tag_fields_mut(key).ok_or("Missing tag")?.requires = keys;
             }
             TagDescription => {
                 self.custom

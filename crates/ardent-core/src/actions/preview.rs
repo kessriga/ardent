@@ -30,6 +30,9 @@ pub struct DraftProperty {
     pub constraint: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_value: Option<String>,
+    /// Prefill only. An explicit binding is still required for approval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
     pub required: bool,
 }
 

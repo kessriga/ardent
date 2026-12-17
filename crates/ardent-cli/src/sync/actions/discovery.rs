@@ -183,6 +183,7 @@ fn inputs_with_config(
             })
         },
     );
+    report.compilation_dir = cache;
     let mut view_declarations = tag_definitions::ViewDeclarations::default();
     for name in config.views.keys() {
         if let Some(catalog) = sync::read_package(root, user.as_deref(), name, &mut invalid, || {
@@ -273,6 +274,8 @@ fn resolve_catalog(
         &mut report.errors,
     )
     .map_err(io::Error::other)?;
+    report.browse_formats = formats;
+    crate::browse::validate_requirements(&schema, &report).map_err(io::Error::other)?;
     if !report.errors.is_empty() {
         return Err(io::Error::other(report.errors.join("\n")));
     }
@@ -282,7 +285,6 @@ fn resolve_catalog(
         .map(|file| (file.path.clone(), None))
         .collect();
     report.tracked_files = walk.files;
-    report.browse_formats = formats;
     report.outlines_complete = walk.errors.is_empty();
     report.tag_definitions = schema;
     Ok(report)
@@ -298,7 +300,7 @@ pub(in crate::sync) fn tag_creation_references(
         staged: None,
         root: project.root.clone(),
         files: ReferenceFiles::Listed(std::mem::take(&mut report.tracked_files)),
-        formats: std::mem::take(&mut report.browse_formats),
+        formats: report.browse_formats.clone(),
     };
     sources.for_fields(fields, &report.tag_definitions, active)?;
     Ok(match sources {
@@ -325,7 +327,7 @@ pub(super) fn format(
     } = catalog_inputs(project, hosted.unwrap_or(&|| true))?;
     let required_references = schema
         .reference_properties()
-        .any(|(_, property)| property.required);
+        .any(|(key, _)| schema.has_requirement(&key));
     let schema = &schema;
     let scoped = hosted.is_some()
         && tag_definitions::shared_scanner_namespaces(&formats).is_empty()
@@ -362,6 +364,8 @@ pub(super) fn format(
         &mut report.errors,
     )
     .map_err(io::Error::other)?;
+    report.browse_formats.clone_from(&formats);
+    crate::browse::validate_requirements(&definitions, &report).map_err(io::Error::other)?;
     if !required_references {
         return Ok((
             formats.swap_remove(selected.format),

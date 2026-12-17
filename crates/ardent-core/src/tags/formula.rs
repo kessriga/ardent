@@ -119,6 +119,11 @@ impl TagDefinitions {
         kind: ValueType,
         local: Option<&FieldValue>,
     ) -> Option<FieldValue> {
+        if key == "system.tag.requires" {
+            return Some(FieldValue::Texts(
+                self.requirements(base, tags).ok()?.into_keys().collect(),
+            ));
+        }
         if key == "system.root.commands" {
             return self.command_union(base, tags).0;
         }

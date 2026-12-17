@@ -17,6 +17,7 @@ use yaml_edit::{ScalarValue, YamlFile};
 
 use super::reference_choices::CreationChoices;
 use super::{edit, files, read_regular, reorder, tag_lifecycle, view_path};
+use crate::browse;
 use crate::sync::{
     self, Project, Report, TagEditLock,
     actions::{self, discovery},
@@ -64,6 +65,35 @@ fn insert_tag(
     Ok(file.to_string())
 }
 
+fn proposed_tag(
+    dir: &Path,
+    report: &Report,
+    original: &str,
+    draft: &TagDraft,
+) -> io::Result<(String, TagDefinitions)> {
+    let values = draft.values(&report.tag_definitions)?;
+    let text = insert_tag(original, draft, values)?;
+    let config = settings::project(dir, &text, settings::Read::Browse).map_err(io::Error::other)?;
+    let mut schema = config.tag_definitions;
+    schema
+        .resolve_with_metadata(&report.tag_definitions)
+        .map_err(io::Error::other)?;
+    browse::validate_requirements(&schema, report).map_err(io::Error::other)?;
+    if let Some(results) = browse::tag_results(&schema, report).get(&draft.name) {
+        let required = schema
+            .requirements(&draft.name, &[])
+            .map_err(io::Error::other)?;
+        for (key, result) in results {
+            if required.contains_key(key)
+                && let Err(reason) = result
+            {
+                return Err(io::Error::other(format!("{key}: {reason}")));
+            }
+        }
+    }
+    Ok((text, schema))
+}
+
 type Writes = BTreeMap<PathBuf, (Option<String>, String)>;
 
 fn add_assignment(
@@ -74,7 +104,11 @@ fn add_assignment(
     writes: &mut Writes,
 ) -> io::Result<String> {
     let mut target = target.clone();
-    let EditKind::AssignedTags { original, tags, .. } = &mut target.kind else {
+    let kind = match &mut target.kind {
+        EditKind::Initialize { writer, .. } => writer.as_mut(),
+        kind => kind,
+    };
+    let EditKind::AssignedTags { original, tags, .. } = kind else {
         return Err(stale());
     };
     tags.clone_from(original);
@@ -166,6 +200,9 @@ impl Project {
         let revision = revision(&report.tag_definitions, &config);
         let (mut required, _) = self.tag_fields(draft, &mut report, active)?;
         required.retain(|field| !draft.fields.contains_key(&field.declaration));
+        if required.is_empty() {
+            proposed_tag(&dir, &report, &config, draft)?;
+        }
         Ok((revision, required))
     }
 
@@ -215,15 +252,8 @@ impl Project {
             if revision(&report.tag_definitions, &original) != reviewed {
                 return Err(stale());
             }
-            let values = draft.values(&report.tag_definitions)?;
             let (_, references) = self.tag_fields(draft, &mut report, active)?;
-            let text = insert_tag(&original, draft, values)?;
-            let config =
-                settings::project(&dir, &text, settings::Read::Browse).map_err(io::Error::other)?;
-            let mut schema = config.tag_definitions;
-            schema
-                .resolve_with_metadata(&report.tag_definitions)
-                .map_err(io::Error::other)?;
+            let (text, schema) = proposed_tag(&dir, &report, &original, draft)?;
             report.tag_definitions = schema;
             let text = if let Some(references) = references {
                 references.capture_project_config(&text)?

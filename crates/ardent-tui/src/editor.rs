@@ -832,7 +832,9 @@ impl Page {
                     return Ok(None);
                 };
                 let key = self.document.declaration_for_row(&id);
-                if self.document.definition(key).is_none_or(|d| d.required) {
+                if self.required_for_edit(target, key)
+                    || self.document.definition(key).is_none_or(|d| d.required)
+                {
                     return Ok(None);
                 }
                 match target.kind {
@@ -880,7 +882,6 @@ impl Page {
                         };
                         return Some((id.as_str().into(), None));
                     }
-                    DeclarationField::PropertyRequired => "system.property.required",
                     DeclarationField::PropertyInline => "system.property.inline",
                     DeclarationField::PropertyShowWhenEmpty
                     | DeclarationField::TagShowWhenEmpty => "system.root.show-when-empty",
@@ -920,6 +921,31 @@ impl Page {
         })
     }
 
+    fn required_for_edit(&self, target: &EditTarget, key: &str) -> bool {
+        let doc = &self.document;
+        if let EditKind::TagField { owner, .. } = &target.kind {
+            return doc
+                .tag_definitions
+                .property_for(owner, &[], key)
+                .is_some_and(|d| d.required);
+        }
+        let Some(node) = doc
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path == target.node)
+        else {
+            return false;
+        };
+        let key = doc.declaration_for_row(key);
+        doc.tag_definitions
+            .requirements(
+                &doc.outline.nodes[node].type_tag,
+                doc.tags.get(&node).map_or(&[][..], Vec::as_slice),
+            )
+            .is_ok_and(|set| set.contains_key(key))
+    }
+
     fn edit_choices(&self, target: &EditTarget) -> io::Result<Option<ValueChoices>> {
         let doc = &self.document;
         if let EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } =
@@ -953,7 +979,8 @@ impl Page {
         } else {
             definition.as_ref().and_then(|d| d.choices.allowed())
         };
-        let required = definition.as_ref().is_some_and(|d| d.required);
+        let required =
+            self.required_for_edit(target, &key) || definition.as_ref().is_some_and(|d| d.required);
         let Some(mut choices) =
             doc.edit_value_choices(kind, allowed, required, &target.original)?
         else {
@@ -1681,11 +1708,24 @@ impl Browser {
                         }
                         _ => {}
                     }
+                    let value = if let EditKind::Initialize {
+                        question, answers, ..
+                    } = &mut target.kind
+                    {
+                        answers.insert(question.field.declaration.clone(), value.into_owned());
+                        Cow::Owned(question.original.clone())
+                    } else {
+                        value
+                    };
                     let result = submit(&target, &value, Arc::downgrade(&draft.lifetime));
+                    if matches!(target.kind, EditKind::Initialize { .. }) {
+                        draft.target.kind.clone_from(&target.kind);
+                    }
                     cursor.submitted(result);
                 }
                 KeyCode::Esc
                     if draft.confirmation.is_some()
+                        || matches!(draft.target.kind, EditKind::Initialize { .. })
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {

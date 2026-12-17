@@ -76,7 +76,7 @@ fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
     let estimate = &choices["⁘other.md#Item.estimate"];
     assert_eq!(estimate.name, "estimate");
     assert!(
-        estimate
+        !estimate
             .member
             .as_ref()
             .expect("copy of a local integer")
@@ -416,7 +416,6 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
     flag.fields = [
         ("system.property.type".into(), "Boolean".into()),
         ("system.property.inline".into(), "true".into()),
-        ("system.property.required".into(), "false".into()),
     ]
     .into();
     project.create_tag(&flag, &current.revision, None, &|| true)?;
@@ -513,5 +512,67 @@ fn append_from_definition_inspector_preserves_optional_applications() -> io::Res
     assert!(!saved.tag_applications("issue")[0].required);
     assert!(definition_edit::edit(&edited, &target, "triage", &saved).is_err());
     assert!(definition_edit::edit(source, &target, "issue", &resolved).is_err());
+    Ok(())
+}
+
+#[test]
+fn assigning_a_tag_requires_confirmation_before_publishing_the_default()
+-> Result<(), Box<dyn Error>> {
+    use ardent_core::properties::RequiredInput;
+    let (temp, project, mut target) = project()?;
+    let dir = temp.path().join(ARDENT_DIR);
+    fs::write(
+        dir.join(config::FILE_NAME),
+        format!(
+            "{CONFIG}tag-definitions:\n  issue: {{properties: {{rank: {{type: integer, default: 5}}}}, requires: [issue.rank]}}\n"
+        ),
+    )?;
+    let path = dir.join(view_path("notes.md", TAG_VIEW));
+    let input = project
+        .assign_tag("issue", &target)
+        .expect_err("missing answer")
+        .downcast::<RequiredInput>()?;
+    assert_eq!(input.field.suggestion.as_deref(), Some("5"));
+    assert!(!path.exists());
+    target.kind.prompt(input);
+    if let EditKind::Initialize { answers, .. } = &mut target.kind {
+        answers.insert("issue.rank".into(), "0".into());
+    }
+    project.assign_tag("issue", &target)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(path)?)?;
+    assert_eq!(
+        saved.entries[0].fields["issue.rank"],
+        FieldValue::Integer(0)
+    );
+    Ok(())
+}
+
+#[test]
+fn required_tag_result_is_checked_before_preview_and_save() -> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
+    let config = format!(
+        "{CONFIG}tag-definitions:\n  scale:\n    properties: {{factor: {{type: integer, formula: '10 / this.value'}}}}\n    requires: [scale.factor]\n"
+    );
+    fs::write(&path, &config)?;
+    let mut draft = TagDraft::new("third".into());
+    draft.type_tag = "scale".into();
+    let (revision, outstanding) = project.preview_tag(&draft, &|| true)?;
+    assert_eq!(outstanding.len(), 1);
+    draft.fields.insert("scale.factor".into(), "0".into());
+    assert!(project.preview_tag(&draft, &|| true).is_err());
+    assert!(
+        project
+            .create_tag(&draft, &revision, None, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&path)?, config);
+    draft.fields.insert("scale.factor".into(), "3".into());
+    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
+    project.create_tag(&draft, &revision, None, &|| true)?;
+    assert_eq!(
+        project.catalog(&|| true)?.results["third"]["scale.factor"],
+        Ok(Some("3".into()))
+    );
     Ok(())
 }

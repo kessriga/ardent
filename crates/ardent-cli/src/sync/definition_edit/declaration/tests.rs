@@ -599,12 +599,12 @@ fn format_property_overrides_only_change_the_selected_declaration() -> io::Resul
 
 #[test]
 fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::Result<()> {
-    use DeclarationField::{PropertyFormula, PropertyRequired};
+    use DeclarationField::{PropertyFormula, PropertyInline};
     let formats = TagDefinitions::default();
     for key in ["review.score", "rust.struct.note"] {
         for (field, initial, changed) in [
             (PropertyFormula, "replace(this)", "this.value"),
-            (PropertyRequired, "false", "true"),
+            (PropertyInline, "false", "true"),
         ] {
             let target = open_target(CONFIG, &formats, key, field)?;
             assert_eq!(target.original, initial);
@@ -854,36 +854,45 @@ fn project_bounds_preserve_excluded_choices_defaults_and_tag_values() -> io::Res
 }
 
 #[test]
-fn making_a_string_required_checks_assignments_in_other_files_before_publishing() -> io::Result<()>
-{
-    use ardent_core::{layout, outline::Outline};
-    let project = tempfile::tempdir()?;
-    let root = project.path();
-    let config_file = root.join(ardent_core::config::FILE_NAME);
-    fs::write(&config_file, CONFIG)?;
-    let owner = Outline::build("demo", "other.md", b"", &[]);
-    let entry = format!(
-        "schema: 1\nentries:\n  - anchor: {{path: other.md, fingerprint: '{}', status: confirmed}}\n    fields: {{tags: [review], review.message: ''}}\n",
-        owner.nodes[0].fingerprint
-    );
-    layout::write_atomic(root, "views/other.md/@tags.yaml", entry.as_bytes())?;
-    let report = Report {
-        tag_definitions: Config::browse_settings(CONFIG)
-            .map_err(io::Error::other)?
-            .tag_definitions,
-        ..Report::default()
-    };
+fn edits_typed_defaults_migrate_flags_and_preserve_local_lists() -> io::Result<()> {
+    let source = "schema: 1\ntag-definitions:\n  review:\n    properties: {score: {type: integer, required: true}, title: string}\n";
+    let defs = TagDefinitions::default();
     let target = open_target(
-        CONFIG,
-        &report.tag_definitions,
-        "review.message",
-        DeclarationField::PropertyRequired,
+        source,
+        &defs,
+        "review.score",
+        DeclarationField::PropertyDefault,
     )?;
-    let reason = definition_edit::commit(root, &target, "true", &|| true, &report)
-        .expect_err("stored selection would become invalid");
-    assert!(reason.to_string().contains("other.md"), "{reason}");
-    assert_eq!(fs::read_to_string(&config_file)?, CONFIG);
-    definition_edit::commit(root, &target, "false", &|| true, &report)?;
+    let saved = definition_edit::edit(source, &target, "4", &defs)?;
+    assert!(!saved.contains("required:"));
+    let target = open_target(&saved, &defs, "review", DeclarationField::TagRequires)?;
+    assert_eq!(target.original, "review.score");
+    let updated = definition_edit::edit(&saved, &target, "review.title", &defs)?;
+    assert!(definition_edit::edit(&updated, &target, "", &defs).is_err());
+    let defs = Config::from_yaml(&updated)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert_eq!(defs.local_requirements("review"), ["review.title"]);
+    let extended = source.replace(
+        "tag-definitions:\n  review:",
+        "tag-definitions: {review: {}}\ntag-extensions:\n  review:",
+    );
+    let target = open_target(
+        &extended,
+        &TagDefinitions::default(),
+        "review.score",
+        DeclarationField::PropertyDefault,
+    )?;
+    let result = definition_edit::edit(&extended, &target, "4", &TagDefinitions::default())?;
+    assert!(!result.contains("required:"));
+    let defs = Config::from_yaml(&result)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert_eq!(
+        defs.requirements_in("tag-extensions", "review"),
+        ["review.score"]
+    );
+    assert!(defs.requirements_in("tag-definitions", "review").is_empty());
     Ok(())
 }
 

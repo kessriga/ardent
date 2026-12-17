@@ -10,6 +10,8 @@ use super::{DeclarationValue, MemberDefinition, TagDefinitions, ValueType};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 pub(super) struct TagFields {
     #[serde(default)]
+    pub(super) requires: Vec<String>,
+    #[serde(default)]
     pub(super) fields: BTreeMap<String, DeclarationValue>,
     #[serde(
         default,
@@ -56,7 +58,7 @@ impl TagDefinitions {
             .or_else(|| self.extensions.get(owner).map(|tag| &tag.values))
     }
 
-    fn tag_fields_mut(&mut self, owner: &str) -> Option<&mut TagFields> {
+    pub(super) fn tag_fields_mut(&mut self, owner: &str) -> Option<&mut TagFields> {
         self.tag_field_section(owner)?;
         if let Some(tag) = self.custom.get_mut(owner) {
             Some(&mut tag.values)
@@ -149,7 +151,7 @@ impl TagDefinitions {
             return Err(format!("{owner}: no local {key}"));
         }
         if self
-            .declared_property_definition(key)
+            .property_for(owner, &[], key)
             .is_some_and(|d| d.required && self.custom_formula(&d).is_none())
             && self.tag_property_value(owner, key).is_none()
         {
@@ -167,7 +169,7 @@ impl TagDefinitions {
     pub fn unset_tag_field(&mut self, owner: &str, key: &str) -> Result<(), String> {
         if self.tag_field_kind(owner, key).is_none()
             || self
-                .declared_property_definition(key)
+                .property_for(owner, &[], key)
                 .is_none_or(|definition| definition.required)
         {
             return Err(format!("{owner}: cannot unset {key}"));
@@ -191,7 +193,7 @@ impl TagDefinitions {
             return Err(format!("{owner} has no writable property {key:?}"));
         }
         let value = self
-            .property_definition(key)
+            .property_for(owner, &[], key)
             .and_then(|definition| definition.parse(draft))
             .ok_or_else(|| format!("{owner}: invalid value for {key}"))?;
         self.set_typed_tag_field(owner, key, value.clone())?;
@@ -208,7 +210,7 @@ impl TagDefinitions {
             .tag_field_kind(owner, key)
             .ok_or_else(|| format!("{owner} has no writable property {key:?}"))?;
         let definition = self
-            .property_definition(key)
+            .property_for(owner, &[], key)
             .ok_or_else(|| format!("unknown property {key}"))?;
         if kind
             .display(&value)
@@ -264,7 +266,7 @@ impl TagDefinitions {
                     || (!deferred(key)
                         && (self.tag_value_member(id, key).is_none()
                             || self
-                                .declared_property_definition(key)
+                                .property_for(id, &[], key)
                                 .is_none_or(|definition| definition.required)))
                 {
                     return Err(format!("{id}: cannot mark {key:?} owned-empty"));
@@ -287,9 +289,13 @@ impl TagDefinitions {
                     ));
                 }
                 let kind = member.settings().0;
+                let mut definition = member.property_definition();
+                definition.required |= self
+                    .requirements(id, &[])
+                    .is_ok_and(|set| set.contains_key(key));
                 if kind
                     .display(&value.value())
-                    .and_then(|text| member.property_definition().parse(&text))
+                    .and_then(|text| definition.parse(&text))
                     .is_none()
                 {
                     return Err(format!(

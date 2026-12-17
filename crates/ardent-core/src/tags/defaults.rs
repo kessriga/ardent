@@ -85,6 +85,13 @@ impl TagDefinitions {
         })
     }
 
+    pub fn suggestion(&self, key: &str, definition: &PropertyDefinition) -> Option<String> {
+        let value = self.property_default(key, definition, |_| Ok(())).ok()??;
+        let text = definition.kind()?.display(&value)?;
+        definition.parse(&text)?;
+        Some(text)
+    }
+
     /// Request a starting value after ordinary lookup has found no value. The caller
     /// checks plugin text and node references against the current project.
     pub fn property_default(

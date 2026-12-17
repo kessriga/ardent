@@ -1464,10 +1464,6 @@ pub(super) fn property_fields(
                 .or_else(|| editable.then(String::new)),
         ),
         (
-            "system.property.required",
-            Some(definition.required.to_string()),
-        ),
-        (
             "system.property.allowed-values",
             Some(match allowed.as_deref() {
                 None | Some([]) => "[]".into(),
@@ -1528,9 +1524,6 @@ fn metadata_contents(field: &Property, key: Option<&str>, owner: &str) -> Conten
         }
         Some("system.property.default") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDefault)
-        }
-        Some("system.property.required") => {
-            Contents::Definition(owner.into(), DeclarationField::PropertyRequired)
         }
         Some("system.root.description") => {
             Contents::Definition(owner.into(), DeclarationField::PropertyDescription)
@@ -1741,6 +1734,22 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             Contents::Definition(owner.into(), DeclarationField::TagColor),
         );
     }
+    if let Some(edit) = definitions.declaration_edit(owner, DeclarationField::TagRequires) {
+        add(
+            "requires",
+            edit.value,
+            Some("system.tag.requires"),
+            Contents::Definition(owner.into(), DeclarationField::TagRequires),
+        );
+    }
+    if let Ok(required) = definitions.requirements(owner, &[]) {
+        let contributors = required
+            .iter()
+            .map(|(key, tags)| format!("{key} (#{})", tags.join(", #")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        add("effective requires", contributors, None, Contents::Scalar);
+    }
     add(
         "final",
         meta.is_final.to_string(),
@@ -1760,6 +1769,9 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Contents::List(Items::Children(owner.into()), meta.children),
     );
     let mut keys = meta.properties;
+    if !keys.iter().any(|key| key == "system.tag.requires") {
+        keys.push("system.tag.requires".into());
+    }
     let sources = definitions.presentation_sources(owner, &[]).ok();
     // A mixin can supply a node's label without itself being a node.
     if !keys.iter().any(|key| key == "system.node.label")

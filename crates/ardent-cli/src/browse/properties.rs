@@ -100,7 +100,12 @@ pub(super) fn finish(
         let local = tag_rows.local.get(&node);
         let definition_for = |key: &str| {
             if let Some(name) = key.strip_prefix("@self.") {
-                return Some(local?.get(name)?.property_definition());
+                let mut definition = local?.get(name)?.property_definition();
+                definition.required |= tag_rows
+                    .requires
+                    .get(&node)
+                    .is_some_and(|keys| keys.iter().any(|k| k == key));
+                return Some(definition);
             }
             schema
                 .declared_property_definition(key)

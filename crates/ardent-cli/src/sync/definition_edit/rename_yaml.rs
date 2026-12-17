@@ -276,6 +276,7 @@ pub(in crate::sync) fn edit(
                     new_name,
                 )?;
             }
+            edit_list(&doc, group, id, "requires", tag, old, new)?;
             edit_list(&doc, group, id, "owned-empty", tag, old, new)?;
             edit_list(&doc, group, id, "actions", tag, old, new)?;
         }
@@ -308,6 +309,7 @@ tag-definitions:
   review:
     color: '#334455'
     tags: [demo.item]
+    requires: [demo.item.reviewer]
     fields: {demo.item.reviewer: 'demo.item.reviewer'}
     computed: {demo.item.reviewer: {template: 'demo.item.reviewer'}}
     actions: [[set, demo.item.reviewer], [set-property, demo.item.title], [create, demo.item.reviewer]]
@@ -320,6 +322,7 @@ tag-definitions:
         )?;
         let data = read(&result)?;
         let tag = &data["tag-definitions"]["review"];
+        assert_eq!(tag["requires"], json!(["demo.item.author"]));
         assert_eq!(
             tag["fields"],
             json!({"demo.item.author":"demo.item.reviewer"})

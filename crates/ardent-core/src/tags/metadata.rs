@@ -223,6 +223,14 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<FieldValue> {
+        if key == "system.tag.requires" {
+            return Some(FieldValue::Texts(
+                self.requirements(type_tag, tags)
+                    .ok()?
+                    .into_keys()
+                    .collect(),
+            ));
+        }
         if key == "system.root.commands" {
             return self.command_union(type_tag, tags).0;
         }

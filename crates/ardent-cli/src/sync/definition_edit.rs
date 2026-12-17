@@ -51,6 +51,8 @@ pub(super) fn commit(
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
+    crate::browse::validate_requirements(&candidate.tag_definitions, report)
+        .map_err(io::Error::other)?;
     if target.kind.restoring()
         && let EditKind::TagField { owner, .. } = target.kind.writer()
         && let Some(definition) = candidate.tag_definitions.property_definition(&target.field)
@@ -96,6 +98,23 @@ pub(super) fn commit(
         None
     };
     let edited = capture_new_references(root, report, edited, &mut candidate, catalog)?;
+    if matches!(
+        target.kind.writer(),
+        EditKind::Declaration {
+            field: DeclarationField::TagRequires,
+            ..
+        } | EditKind::AppendDeclaredTag { .. }
+    ) && edited != original
+    {
+        return views::requirements::publish(
+            root,
+            report,
+            &candidate.tag_definitions,
+            target,
+            (&original, &edited, value),
+            active,
+        );
+    }
     publish(root, &original, &edited, || {
         if !active() {
             return Err(io::Error::new(
@@ -343,6 +362,21 @@ fn edit_with(
     ) && (original.contains(['&', '*']) || original.contains("<<"))
     {
         member_order::restore(&doc, &member_order::read(original)?)?;
+    }
+    if let EditKind::Declaration { field, .. } = target.kind.writer() {
+        let owner = if field.is_property() {
+            target.field.rsplit_once('.').ok_or_else(stale)?.0
+        } else {
+            &target.field
+        };
+        if matches!(target.entry.as_str(), "tag-definitions" | "tag-extensions") {
+            declaration::migrate_requirements(
+                &doc,
+                &target.entry,
+                owner,
+                &expected.tag_definitions,
+            )?;
+        }
     }
     let rendered = file.to_string();
     let mut candidate = parse(&rendered).map_err(io::Error::other)?;

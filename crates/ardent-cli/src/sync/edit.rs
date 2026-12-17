@@ -36,7 +36,8 @@ impl Edit<'_> {
             | EditKind::AddProperty { .. }
             | EditKind::Declaration {
                 field:
-                    DeclarationField::PropertyDefault
+                    DeclarationField::TagRequires
+                    | DeclarationField::PropertyDefault
                     | DeclarationField::ValueTypeSetting {
                         setting: ReferenceType::TARGET_TAG,
                         ..
@@ -137,7 +138,8 @@ impl Edit<'_> {
             EditKind::FixedChoices { .. } => {
                 views::choice_edit::commit(dir, report, target, active)
             }
-            EditKind::Command { .. }
+            EditKind::Initialize { .. }
+            | EditKind::Command { .. }
             | EditKind::UnsetValue { .. }
             | EditKind::RestoreValue { .. }
             | EditKind::Source { .. }

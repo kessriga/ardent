@@ -118,6 +118,7 @@ pub struct Report {
     reviewed_tags: actions::TagRevisions,
     positions: BTreeMap<String, String>,
     outlines_complete: bool,
+    edit_patterns: Option<Patterns>,
     structure_inputs: blake3::Hasher,
     config_reference_source: Option<String>,
     invalid_config_value: bool,
@@ -437,8 +438,31 @@ fn run_with_lock(
         path: ardent_dir.join(config::FILE_NAME),
         source: ConfigError::InvalidTags(reason.into()),
     })?;
+    report.compilation_dir = cache_dir;
+    report.browse_formats.clone_from(&plugins);
+    // A one-shot sync can reuse the verified project signature in views::sync.
+    if !matches!(mode, Run::Once) {
+        crate::browse::validate_requirements(&report.tag_definitions, &report).map_err(
+            |reason| SyncError::Config {
+                path: ardent_dir.join(config::FILE_NAME),
+                source: ConfigError::InvalidTags(reason.into()),
+            },
+        )?;
+    }
     validate_config_values(&mut report);
     if let Run::Edit(edit) = mode {
+        if matches!(
+            edit.target.kind.writer(),
+            ardent_core::properties::EditKind::AssignedTags { .. }
+                | ardent_core::properties::EditKind::Declaration {
+                    field: ardent_core::properties::DeclarationField::TagRequires,
+                    ..
+                }
+                | ardent_core::properties::EditKind::AppendDeclaredTag { .. }
+        ) {
+            report.views.clone_from(&views);
+            report.edit_patterns = Some(patterns);
+        }
         edit.commit(&ardent_dir, &report, &walk.files, &mut plugins, &mut views)
             .map_err(|error| SyncError::Edit(error.into()))?;
         return Ok(report);
@@ -459,7 +483,6 @@ fn run_with_lock(
         report.tracked_files = walk.files;
         report.browse_formats = plugins;
         report.views = views;
-        report.compilation_dir = cache_dir;
     }
     Ok(report)
 }

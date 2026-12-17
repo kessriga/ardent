@@ -957,6 +957,30 @@ fn unchanged_format_base_uses_the_verified_declarations() -> TestResult {
     assert!(result.stdout().contains("0 scanned"));
     let files = snapshot(empty_cache.path())?;
     assert!(files.values().all(Option::is_none), "{files:?}");
+
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    tags: [markdown.checkbox]
+    properties:
+      score: {type: integer, formula: '1'}
+      rank: integer
+    requires: [review.score]
+"#;
+    project.write(".ardent/config.yaml", config)?;
+    project.sync()?.assert_success();
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("'1'", "'node.properties.rank'"),
+    )?;
+    let invalid = project.sync()?;
+    assert_eq!(invalid.code(), Some(1));
+    assert!(
+        invalid.stderr().contains("review.score → review.rank"),
+        "{}",
+        invalid.stderr()
+    );
     Ok(())
 }
 
