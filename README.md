@@ -549,9 +549,13 @@ default to 7 leaves all 100 values at 5. Press `r` on one priority to restore in
 value. If no valid default exists, Ardent shows the affected count and asks once for a replacement. Canceling leaves the
 declaration and all values unchanged.
 
-If you edit a source or configuration file outside Ardent, `ardent sync` warns about missing required values and leaves
-them for you to supply. It rejects a required formula that reads an optional property, even if every current node has a
-value for that property.
+A required formula can read only required properties. Ardent checks every branch, including in node-local formulas, even
+when all current nodes have values for the optional properties. A formula can turn an empty string into a valid result.
+If the calculation fails, Ardent reports the error and leaves the input unchanged.
+
+Removing a tag from a parent can also remove a default that a child needs. Ardent rejects the edit if the child would
+lose a required value. If you edit a source or configuration file outside Ardent, `ardent sync` warns about missing
+required values on each run and leaves them for you to supply.
 
 Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
 This example gives each node carrying `review` an `approval` child and declares a string property named

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 10:44'
-updated_date: '2026-12-17 02:29'
+updated_date: '2026-12-17 08:38'
 labels: []
 dependencies:
   - TASK-62
@@ -104,4 +104,18 @@ without creating a local field or blocking unrelated tag deletion.
 The final review run of just check-fast with RUST_TEST_THREADS=4 passed 1,143 Rust tests and the install recipe test.
 The Rust harness marked 25 tests ignored. Strict OpenSpec validation passed all 20 items. The maintainer will run just
 check before the archive and final summary.
+
+Second review plan for PR #89, in order. Validate node-local formulas, check tag combinations before writing files,
+distinguish calculation errors from missing inputs, check child defaults on assignment, validate calculated strings by
+their result, cache repeat warnings, then share the view entry lookup. Cover each case with regression tests and rerun
+the fast checks.
+
+Addressed all seven findings from the second review. Sync checks node-local formulas and tag combinations before writing
+views. Preview and bulk initialization report calculation errors. Parent tag edits protect child defaults, and required
+strings use the formula result. Validation shares one lookup for live entries. An unchanged sync replayed 100 warnings
+in 18–20 ms in a local debug build.
+
+RUST_TEST_THREADS=3 just check-fast passed 1,151 Rust tests and the install recipe test. The Rust harness ignored 25
+tests. Strict OpenSpec validation passed all 20 items. The maintainer will run just check before the archive and final
+summary.
 <!-- SECTION:NOTES:END -->
