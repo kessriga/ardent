@@ -1072,6 +1072,10 @@ fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
     use super::{Run, common};
 
     let first = project.sync()?;
+    first.assert_success();
+    let index = project.path(".ardent/cache/backlinks.yaml");
+    let original = std::fs::read(&index)?;
+    std::fs::remove_file(&index)?;
     let empty_cache = common::temp_dir()?;
     let repeated = Run(common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
         .env("XDG_CACHE_HOME", empty_cache.path())
@@ -1080,6 +1084,7 @@ fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
         .output()?);
     let files = snapshot(empty_cache.path())?;
     assert!(files.values().all(Option::is_none), "{files:?}");
+    assert_eq!(std::fs::read(index)?, original);
     for missing in [first, repeated] {
         missing.assert_success();
         assert!(
@@ -2190,6 +2195,54 @@ fn sync_reports_full_chains_for_broken_components() -> TestResult {
             "{}",
             result.stderr()
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_and_actions_rebuild_the_stored_backlink_index() -> TestResult {
+    use ardent_core::{structure, yaml};
+    use std::fs;
+    let project = Project::new()?;
+    let name = "views/docs/spec.md/comments.yaml";
+    let view = format!(".ardent/{name}");
+    project.write(&view, "schema: 1\nentries:\n  - anchor: {path: 'docs/spec.md#Example', fingerprint: '0000000000000000', status: confirmed}\n    fields: {text: 'See @[docs/spec.md#Example]'}\n")?;
+    project.sync()?.assert_success();
+    let path = project.path(".ardent/cache/backlinks.yaml");
+    let original = fs::read_to_string(&path)?;
+    let index: serde_json::Value = yaml::read(&original, 1)?;
+    let bytes = fs::read(project.path(&view))?;
+    assert_eq!(index["view_files"][name]["size"], bytes.len());
+    assert_eq!(
+        index["view_files"][name]["hash"],
+        structure::content_hash(&bytes)
+    );
+    let links = &index["targets"]["docs/spec.md#Example"];
+    assert_eq!(links[0]["file"], "docs/spec.md");
+    assert_eq!(links[0]["view"], "comments");
+    assert_eq!(links[0]["link"], "anchor");
+    assert_eq!(links[1]["link"], "ref");
+    assert_eq!(links[1]["entry"], links[0]["entry"]);
+    for args in [
+        &["sync"][..],
+        &["action", "list", "docs/spec.md#Example"],
+        &[
+            "action",
+            "preview",
+            "docs/spec.md#Example",
+            "set-property",
+            "name",
+            "Updated",
+        ],
+    ] {
+        fs::remove_file(&path)?;
+        let output = super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .args(args)
+            .current_dir(project.root())
+            .output()?;
+        super::Run(output).assert_success();
+        assert_eq!(fs::read_to_string(&path)?, original);
+        assert_eq!(fs::read(project.path(&view))?, bytes);
     }
     Ok(())
 }

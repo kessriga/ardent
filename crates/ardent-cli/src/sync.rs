@@ -27,6 +27,7 @@ pub(crate) mod actions;
 mod cache_names;
 mod config_references;
 mod definition_edit;
+pub(crate) use definition_edit::publish as publish_config;
 mod edit;
 use edit::Edit;
 mod project_reads;
@@ -213,8 +214,8 @@ pub(crate) fn initial_browse(
 /// Finish structural journals under the project lock before inspecting or writing tag views.
 fn recover_interrupted_edits(root: &Path) -> io::Result<()> {
     actions::require_workspace_settled(root)?;
-    creation_store::recover(root)?;
-    views::reorder::recover(root)
+    views::reorder::recover(root)?;
+    creation_store::recover(root)
 }
 
 fn run_with_lock(

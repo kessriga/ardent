@@ -142,6 +142,7 @@ impl SourceActions for Fixture {
 
 fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
     CreateSignature {
+        requirements_revision: String::new(),
         child_type: kind.into(),
         nodes: vec![],
         properties: fields

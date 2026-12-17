@@ -1,4 +1,5 @@
 //! Initialize newly required inputs in ordinary anchored entries before publishing a tag edit.
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
@@ -7,7 +8,7 @@ use std::path::Path;
 use ardent_core::actions::DraftProperty;
 use ardent_core::outline::{self, Outline};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, RequiredInput};
-use ardent_core::tags::{PropertyDefinition, TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{PropertyDefinition, TAG_VIEW, TagDefinitions, ValueType};
 use ardent_core::view::{self, Anchor, FieldValue, Status, ViewEntry, ViewFile};
 use ardent_core::{config, structure};
 use ardent_format::MAX_SOURCE_BYTES;
@@ -20,13 +21,6 @@ use crate::{browse, sync::Report, tracked};
 
 fn stale() -> io::Error {
     io::Error::other("The affected nodes changed. Review the requirement again.")
-}
-
-fn assigned(entry: &ViewEntry) -> &[String] {
-    match entry.fields.get("tags") {
-        Some(FieldValue::Texts(tags)) => tags,
-        _ => &[],
-    }
 }
 
 #[derive(Default)]
@@ -73,7 +67,7 @@ pub(super) fn check_entries<'a>(
     let mut shared = BTreeSet::new();
     let mut local = Vec::new();
     for (base, entry) in entries {
-        let tags = entry.map_or(&[][..], assigned);
+        let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
         if entry.is_some_and(|e| !e.requires.is_empty()) {
             local.push((base, tags, entry));
         } else {
@@ -98,22 +92,70 @@ fn entries_by_path(view: &ViewFile) -> io::Result<BTreeMap<&str, &ViewEntry>> {
     Ok(entries)
 }
 
-fn check_combinations(
-    defs: &TagDefinitions,
-    report: &Report,
-    outline: &Outline,
-    entries: &BTreeMap<&str, &ViewEntry>,
-) -> io::Result<BTreeMap<String, usize>> {
-    check_entries(
-        defs,
-        report,
-        outline.nodes.iter().map(|node| {
-            (
-                node.type_tag.as_str(),
-                entries.get(node.path.as_str()).copied(),
-            )
-        }),
-    )
+fn receivers<'a>(
+    outline: &'a Outline,
+    entries: &'a BTreeMap<&str, &'a ViewEntry>,
+) -> impl Iterator<Item = (&'a str, Option<&'a ViewEntry>)> {
+    outline.nodes.iter().map(|node| {
+        (
+            node.type_tag.as_str(),
+            entries.get(node.path.as_str()).copied(),
+        )
+    })
+}
+
+fn labels(outline: &Outline, entries: &BTreeMap<&str, &ViewEntry>) -> BTreeMap<usize, Vec<String>> {
+    outline
+        .nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            Some((i, entries.get(node.path.as_str())?.assigned_tags().to_vec()))
+        })
+        .collect()
+}
+
+// Ordinary stored scalars need no scanner, view plugin or formula evaluation.
+fn scalar_present(
+    defaults: &Defaults<'_>,
+    index: usize,
+    base: &str,
+    entry: Option<&ViewEntry>,
+    key: &str,
+) -> Option<bool> {
+    let defs = defaults.schema;
+    let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
+    let mut def = defs.property_definition(key)?;
+    let kind = def.kind()?;
+    if !matches!(
+        kind,
+        ValueType::String
+            | ValueType::Boolean
+            | ValueType::Integer
+            | ValueType::BoundedInteger(_)
+            | ValueType::Number
+    ) || key.starts_with("system.")
+        || defs.formula(&def) != Some("replace(this)")
+        || defs.is_format_member(base, key)
+        || defs.property_view(key).is_some()
+        || defs.derived_property(base, tags, key)
+        || entry.is_some_and(|e| e.owned_empty.contains(key))
+    {
+        return None;
+    }
+    let value = match entry.and_then(|e| e.fields.get(key)) {
+        Some(local) => kind.display(local)?,
+        None => match defaults
+            .value(index, key)
+            .map(str::to_owned)
+            .or_else(|| defs.prototype_value(base, tags, key))
+        {
+            Some(inherited) => inherited,
+            None => return Some(false),
+        },
+    };
+    def.required = true;
+    def.parse(&value).map(|_| true)
 }
 
 type MissingValues = BTreeMap<(String, String), io::Error>;
@@ -125,18 +167,29 @@ pub(super) fn missing_values(
     context: &Context,
     files: &files::Files,
 ) -> io::Result<MissingValues> {
-    let mut missing = MissingValues::new();
+    let empty = ViewFile::default();
+    let mut views = Vec::new();
     for (file, outline) in context.outlines.iter() {
-        let empty = ViewFile::default();
         let view = files
             .get(&view_path(file, TAG_VIEW))
             .map_or(&empty, |stored| &stored.view);
-        let entries = entries_by_path(view)?;
-        check_combinations(defs, report, outline, &entries)?;
+        views.push((file, outline, view, entries_by_path(view)?));
+    }
+    // Share compiled formulas between files with the same requirements.
+    check_entries(
+        defs,
+        report,
+        views
+            .iter()
+            .flat_map(|(_, outline, _, entries)| receivers(outline, entries)),
+    )?;
+    let mut missing = MissingValues::new();
+    for (file, outline, view, entries) in views {
         let mut candidate = None;
-        for node in &outline.nodes {
+        let defaults = Defaults::resolve(defs, outline, &labels(outline, &entries));
+        for (index, node) in outline.nodes.iter().enumerate() {
             let entry = entries.get(node.path.as_str()).copied();
-            let tags = entry.map_or(&[][..], assigned);
+            let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
             let required = defs
                 .requirements(&node.type_tag, tags)
                 .map_err(io::Error::other)?;
@@ -145,6 +198,16 @@ pub(super) fn missing_values(
                 .filter(|key| defs.has_requirement(key))
                 .chain(entry.into_iter().flat_map(|e| &e.requires))
             {
+                if let Some(present) = scalar_present(&defaults, index, &node.type_tag, entry, key)
+                {
+                    if !present {
+                        missing.insert(
+                            (node.path.clone(), key.clone()),
+                            browse::missing_value(&node.path, key),
+                        );
+                    }
+                    continue;
+                }
                 if candidate.is_none() {
                     candidate = Some(browse::requirement_candidate(
                         dir,
@@ -191,16 +254,13 @@ impl Change<'_> {
     fn collect(&self, file: &str, view: &ViewFile, plan: &mut Plan) -> io::Result<()> {
         let outline = self.context.outlines.get(file).ok_or_else(stale)?;
         let entries = entries_by_path(view)?;
-        for (key, level) in check_combinations(self.definitions, self.report, outline, &entries)? {
+        for (key, level) in
+            check_entries(self.definitions, self.report, receivers(outline, &entries))?
+        {
             let depth = plan.depths.entry(key).or_default();
             *depth = (*depth).max(level);
         }
-        let mut labels = outline
-            .nodes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, node)| Some((i, assigned(entries.get(node.path.as_str())?).to_vec())))
-            .collect();
+        let mut labels = labels(outline, &entries);
         let defaults = Defaults::resolve(self.definitions, outline, &labels);
         let previous = &self.report.tag_definitions;
         let old_defaults = if previous.has_child_defaults() || self.definitions.has_child_defaults()
@@ -231,7 +291,7 @@ impl Change<'_> {
                 _ => None,
             };
             let entry = entries.get(node.path.as_str()).copied();
-            let tags = entry.map_or(&[][..], assigned);
+            let tags = entry.map_or(&[][..], ViewEntry::assigned_tags);
             let base = &node.type_tag;
             let before = self
                 .report
@@ -449,6 +509,8 @@ impl Change<'_> {
             .flat_map(|f| f.view.entries.iter().filter_map(|e| e.id.clone()))
             .collect();
         let mut changed = BTreeSet::new();
+        let anchors = LazyCell::new(|| self.context.index());
+        let literals = LazyCell::new(|| self.definitions.fixed_string_fields());
         let mut inputs = plan.inputs.iter().collect::<Vec<_>>();
         inputs.sort_by_key(|(key, _)| plan.depths.get(*key).copied().unwrap_or_default());
         for (key, receivers) in inputs {
@@ -507,9 +569,7 @@ impl Change<'_> {
                 }
                 entry.owned_empty.remove(key);
                 entry.fields.insert(key.clone(), value.clone());
-                self.context
-                    .index()
-                    .update_refs_after_edit(entry, Some(&self.definitions.fixed_string_fields()));
+                anchors.update_refs_after_edit(entry, Some(&literals));
                 changed.insert(file.clone());
             }
         }
@@ -660,6 +720,20 @@ pub(in crate::sync) fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn view_verification_hashes_check_plain_values_without_a_document() -> io::Result<()> {
+        let defs = config::Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  review:\n    properties:\n      score: integer\n      due: string\n      total: {type: integer, formula: 'this.value + 1'}\n    fields: {review.score: 0}\n    requires: [review.score, review.due, review.total]\n",
+        ).map_err(io::Error::other)?.tag_definitions;
+        let outline = Outline::build("markdown", "notes.md", b"", &[]);
+        let defaults = Defaults::resolve(&defs, &outline, &BTreeMap::new());
+        let present = |key| scalar_present(&defaults, 0, "review", None, key);
+        assert_eq!(present("review.score"), Some(true));
+        assert_eq!(present("review.due"), Some(false));
+        assert_eq!(present("review.total"), None);
+        Ok(())
+    }
 
     #[test]
     fn view_verification_hashes_skip_orphans_but_reject_duplicate_live_entries() -> io::Result<()> {

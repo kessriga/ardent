@@ -211,11 +211,7 @@ impl Selection {
         };
         let (insertion, mut resolved) =
             self.scan_creation(&signature, &values, &source_bindings)?;
-        let source_insertion::Insertion {
-            mut edit,
-            outline,
-            moved,
-        } = insertion;
+        let source_insertion::Insertion { mut edit, outline } = insertion;
         let references =
             self.reference_sources
                 .for_fields(&resolved.properties, &self.definitions, active)?;
@@ -249,21 +245,13 @@ impl Selection {
                 &outline,
                 stored,
                 references,
-                &moved,
+                &edit.remapped,
                 &self.definitions,
             )?);
         }
         let checks = resolved.calculations(&self.definitions, &outline)?;
         if !checks.is_empty() {
             let report = super::discovery::full_catalog(&Project::new(&self.root), active)?;
-            let stamp = structure::Stamp {
-                size: edit.bytes.len() as u64,
-                mtime: std::time::SystemTime::UNIX_EPOCH,
-                hash: structure::content_hash(&edit.bytes),
-                format: self.plugin.name.clone(),
-                format_version: self.plugin.version.clone(),
-                format_hash: self.plugin.format_hash.clone(),
-            };
             let view = edit
                 .stored
                 .as_ref()
@@ -271,11 +259,12 @@ impl Selection {
                 .or_else(|| self.tags.local_view())
                 .cloned()
                 .unwrap_or_default();
-            let document = crate::browse::creation_candidate(
+            let document = crate::browse::source_candidate(
                 &self.root,
                 &self.file,
                 &edit.bytes,
-                structure::Structure::new(stamp, outline),
+                outline,
+                &self.plugin,
                 &report,
                 view,
             )?;
@@ -324,6 +313,7 @@ impl Selection {
                 crate::browse::check_calculation(&document, &path, &key)?;
             }
         }
+        edit.creation_rules = Some(resolved.rules);
         Ok(Preview::Complete(edit))
     }
 

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::outline::{self, Outline};
 use ardent_core::structure::{self, Structure};
 use ardent_core::tags::{DeclarationValue, RequiredValueError, TagDefinitions, ValueType};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins, ViewPlugin};
@@ -224,10 +225,11 @@ pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Re
     if calculation_present(doc, path, key)? {
         return Ok(());
     }
-    Err(io::Error::other(format!(
-        "{path}: {key}: {}",
-        RequiredValueError::Missing
-    )))
+    Err(missing_value(path, key))
+}
+
+pub(crate) fn missing_value(path: &str, key: &str) -> io::Error {
+    io::Error::other(format!("{path}: {key}: {}", RequiredValueError::Missing))
 }
 
 pub(crate) fn calculation_present(doc: &Document, path: &str, key: &str) -> io::Result<bool> {
@@ -279,11 +281,12 @@ fn candidate_plugins(
     plugins
 }
 
-pub(crate) fn creation_candidate(
+pub(crate) fn source_candidate(
     root: &Path,
     file: &str,
     bytes: &[u8],
-    structure: Structure,
+    outline: Outline,
+    format: &FormatPlugin,
     report: &sync::Report,
     view: ViewFile,
 ) -> io::Result<Document> {
@@ -293,6 +296,15 @@ pub(crate) fn creation_candidate(
         report.browse_formats.clone(),
         &report.views,
     );
+    let stamp = structure::Stamp {
+        size: bytes.len() as u64,
+        mtime: std::time::SystemTime::UNIX_EPOCH,
+        hash: structure::content_hash(bytes),
+        format: format.name.clone(),
+        format_version: format.version.clone(),
+        format_hash: format.format_hash.clone(),
+    };
+    let structure = Structure::new(stamp, outline);
     let revision = structure.action_revision();
     assemble(
         Some(root),
@@ -327,41 +339,59 @@ pub(crate) fn check_child_calculations(
     candidate: &Document,
     changed: &BTreeSet<String>,
 ) -> io::Result<()> {
-    fn failures<'a>(
-        doc: &'a Document,
-        changed: &BTreeSet<String>,
-    ) -> BTreeMap<(&'a str, &'a str), &'a RequiredValueError> {
+    check_calculations(
+        candidate,
+        |path| changed.contains(path),
+        &BTreeMap::new(),
+        || {
+            let root = dir
+                .parent()
+                .ok_or_else(|| io::Error::other("missing project root"))?;
+            let mut plugins = candidate_plugins(
+                report,
+                &report.tag_definitions,
+                report.browse_formats.clone(),
+                &report.views,
+            );
+            load(root, file, &mut plugins, |_| {})
+        },
+    )
+}
+
+/// Compare only failed calculations so an unrelated pre-existing failure does not block repairs.
+pub(crate) fn check_calculations(
+    candidate: &Document,
+    affected: impl Fn(&str) -> bool,
+    remapped: &BTreeMap<String, String>,
+    previous: impl FnOnce() -> io::Result<Document>,
+) -> io::Result<()> {
+    fn failures(doc: &Document) -> impl Iterator<Item = (&str, &str, &RequiredValueError)> {
         doc.requirement_errors
             .iter()
             .filter_map(|(&position, error)| {
-                let path = &doc.outline.nodes[position.0].path;
-                if !changed.contains(path) || !doc.expressions.contains_key(&position) {
-                    return None;
-                }
+                doc.expressions.get(&position)?;
                 Some((
-                    (path.as_str(), doc.declarations.get(&position)?.as_str()),
+                    doc.outline.nodes[position.0].path.as_str(),
+                    doc.declarations.get(&position)?.as_str(),
                     error,
                 ))
             })
-            .collect()
     }
-    let errors = failures(candidate, changed);
-    if errors.is_empty() {
+    let mut errors = failures(candidate)
+        .filter(|(path, _, _)| affected(path))
+        .peekable();
+    if errors.peek().is_none() {
         return Ok(());
     }
-    let root = dir
-        .parent()
-        .ok_or_else(|| io::Error::other("missing project root"))?;
-    let mut plugins = candidate_plugins(
-        report,
-        &report.tag_definitions,
-        report.browse_formats.clone(),
-        &report.views,
-    );
-    let previous = load(root, file, &mut plugins, |_| {})?;
-    let before = failures(&previous, changed);
-    for ((path, key), error) in errors {
-        if before.get(&(path, key)) != Some(&error) {
+    let previous = previous()?;
+    let before: BTreeMap<_, _> = failures(&previous)
+        .map(|(path, key, error)| {
+            let path = outline::remap_path(remapped, path).unwrap_or_else(|| path.to_owned());
+            ((path, key), error)
+        })
+        .collect();
+    for (path, key, error) in errors {
+        if before.get(&(path.to_owned(), key)) != Some(&error) {
             return Err(io::Error::other(format!("{path}: {key}: {error}")));
         }
     }

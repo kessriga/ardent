@@ -36,12 +36,15 @@ pub(in crate::sync) fn needs_catalog(root: &Path, tags: &TagDefinitions) -> io::
         .values()
         .flat_map(|file| &file.view.entries)
         .any(|entry| {
-            matches!(entry.fields.get("tags"), Some(FieldValue::Texts(ids)) if ids.iter().any(|id| !tags.contains_tag(id))) ||
-            entry.properties.values().any(|member| {
-                let definition = member.property_definition();
-                definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
-                    || definition.value_type.target_tag().is_some()
-            })
+            entry
+                .assigned_tags()
+                .iter()
+                .any(|id| !tags.contains_tag(id))
+                || entry.properties.values().any(|member| {
+                    let definition = member.property_definition();
+                    definition.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
+                        || definition.value_type.target_tag().is_some()
+                })
         }))
 }
 

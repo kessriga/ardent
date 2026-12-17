@@ -1485,10 +1485,7 @@ impl TagDefinitions {
                 "tags cannot be both populated and owned-empty".into(),
             ));
         }
-        let tags = match entry.fields.get("tags") {
-            Some(FieldValue::Texts(tags)) => tags.as_slice(),
-            _ => &[],
-        };
+        let tags = entry.assigned_tags();
         let required = self.requirements(type_tag.unwrap_or_default(), tags)?;
         for key in &entry.owned_empty {
             if required.contains_key(key)

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::ops::Range;
 
@@ -16,7 +16,9 @@ use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::source_edit::EditSource;
-use super::{PreparedEdit, Project, Selection, edit_structure};
+use super::{PreparedEdit, Project, Selection, discovery, edit_structure, placement};
+use crate::browse;
+use ardent_core::layout::ARDENT_DIR;
 
 mod marker;
 
@@ -36,6 +38,7 @@ impl Granted {
         bytes: &[u8],
         inserted: Range<usize>,
         requested: &str,
+        remapped: &BTreeMap<String, String>,
     ) -> io::Result<(usize, BTreeSet<String>)> {
         let original = &before.outline.nodes[self.target];
         if self.content.is_some() {
@@ -45,7 +48,7 @@ impl Granted {
                 self.edit.range.clone(),
                 after,
                 inserted.clone(),
-                edit_structure::StructureChange::Contents,
+                edit_structure::StructureChange::Contents(bytes),
             )?;
             let after_edit = before
                 .plugin
@@ -92,12 +95,14 @@ impl Granted {
                 self.edit.range.clone(),
                 after,
                 inserted,
-                edit_structure::StructureChange::Name,
+                edit_structure::StructureChange::Name(remapped),
             )?;
-            return Ok((
-                self.target,
-                changed_paths(before.outline, &original.path, &self.edit),
-            ));
+            let end = placement::subtree_end(before.outline, self.target);
+            let displaced = before.outline.nodes[self.target..end]
+                .iter()
+                .map(|node| node.path.clone())
+                .collect();
+            return Ok((self.target, displaced));
         }
         let displaced = check_structure(
             before.outline,
@@ -223,7 +228,7 @@ impl EditSource<'_> {
         };
         let tags = self
             .project_tags
-            .map(|(tags, outline)| tags.lookup(self.file, outline));
+            .map(|(_, tags, outline)| tags.lookup(self.file, outline));
         let nodes = &self.outline.nodes;
         let parent = outline::parent_path(&nodes[selected].path)
             .and_then(|path| nodes.iter().position(|node| node.path == path));
@@ -527,10 +532,61 @@ impl Project {
 }
 
 impl EditSource<'_> {
+    fn check_source_calculations(
+        &self,
+        bytes: &[u8],
+        outline: &Outline,
+        remapped: &BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let Some((root, tags, _)) = self.project_tags else {
+            return Ok(());
+        };
+        let local = tags.local_view();
+        if !self.definitions.has_project_requirements()
+            && !local.is_some_and(|view| view.entries.iter().any(|e| !e.requires.is_empty()))
+        {
+            return Ok(());
+        }
+        let mut report = discovery::full_catalog(&Project::new(root), active)?;
+        discovery::load_required_views(&root.join(ARDENT_DIR), &mut report)?;
+        let mut view = local.cloned().unwrap_or_default();
+        view.remap_after_deletion(
+            remapped,
+            None,
+            Some(&self.definitions.fixed_string_fields()),
+        );
+        let candidate = browse::source_candidate(
+            root,
+            self.file,
+            bytes,
+            outline.clone(),
+            self.plugin,
+            &report,
+            view,
+        )?;
+        browse::check_calculations(
+            &candidate,
+            |_| true,
+            remapped,
+            || {
+                browse::source_candidate(
+                    root,
+                    self.file,
+                    self.bytes,
+                    self.outline.clone(),
+                    self.plugin,
+                    &report,
+                    local.cloned().unwrap_or_default(),
+                )
+            },
+        )
+    }
+
     fn source_definition(&self, index: usize, key: &str) -> io::Result<Option<PropertyDefinition>> {
         let node = &self.outline.nodes[index];
         let assigned = match self.project_tags {
-            Some((tags, outline)) if self.definitions.has_requirement(key) => tags
+            Some((_, tags, outline)) if self.definitions.has_requirement(key) => tags
                 .lookup(self.file, outline)
                 .assigned(node, self.bytes, self.definitions)?,
             _ => Vec::new(),
@@ -587,8 +643,14 @@ impl EditSource<'_> {
             .map_err(io::Error::other)?;
         let expected_displaced = displaced_paths(self.outline, &target.node, value_range);
         grant.edit.range = range.clone();
-        let (node, displaced) =
-            grant.verify_candidate(self, &next, &bytes, range.start..range.start, "")?;
+        let (node, displaced) = grant.verify_candidate(
+            self,
+            &next,
+            &bytes,
+            range.start..range.start,
+            "",
+            &BTreeMap::new(),
+        )?;
         if displaced != expected_displaced {
             return Err(stale());
         }
@@ -596,10 +658,12 @@ impl EditSource<'_> {
             .plugin
             .source_properties(&bytes, &next)
             .map_err(io::Error::other)?;
+        self.check_source_calculations(&bytes, &next, &BTreeMap::new(), active)?;
         if property_value(&rows, node, key).is_some() || !active() {
             return Err(stale());
         }
         Ok(PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: None,
             remapped: Default::default(),
@@ -721,8 +785,14 @@ impl EditSource<'_> {
             .plugin
             .outline(self.file, &candidate)
             .map_err(io::Error::other)?;
-        let (index, displaced) =
-            grant.verify_candidate(self, &outline, &candidate, inserted, value)?;
+        let remapped = if key == "system.root.name" {
+            edit_structure::rename_paths(self.outline, &outline, grant.target)
+        } else {
+            BTreeMap::new()
+        };
+        let (index, mut displaced) =
+            grant.verify_candidate(self, &outline, &candidate, inserted, value, &remapped)?;
+        displaced.extend(remapped.keys().cloned());
         let rows = self
             .plugin
             .source_properties(&candidate, &outline)
@@ -740,13 +810,15 @@ impl EditSource<'_> {
         if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
+        self.check_source_calculations(
+            &candidate,
+            &outline,
+            &remapped,
+            reviewed.map(|(_, active)| active).unwrap_or(&|| true),
+        )?;
         let path = outline.nodes[index].path.clone();
-        let original_path = &self.outline.nodes[grant.target].path;
-        let remapped = (key == "system.root.name" && *original_path != path)
-            .then(|| (original_path.clone(), path.clone()))
-            .into_iter()
-            .collect();
         Ok(PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: None,
             remapped,
@@ -811,23 +883,6 @@ pub(super) fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) 
                 .is_some_and(|s| s == key)
         })
         .map(|(_, property)| property.value.as_str())
-}
-
-fn changed_paths(outline: &Outline, path: &str, edit: &PropertyEdit) -> BTreeSet<String> {
-    if edit.property == "system.root.name" {
-        return outline
-            .nodes
-            .iter()
-            .filter(|n| {
-                n.path == path
-                    || n.path
-                        .strip_prefix(path)
-                        .is_some_and(|s| s.starts_with('/'))
-            })
-            .map(|n| n.path.clone())
-            .collect();
-    }
-    displaced_paths(outline, path, &edit.range)
 }
 
 // A type may contain outlined declarations, such as a function inside a const expression.

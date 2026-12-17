@@ -26,7 +26,6 @@ pub(super) use replacement::Replacement;
 pub(super) struct Insertion {
     pub edit: PreparedEdit,
     pub outline: Outline,
-    pub moved: BTreeMap<String, String>,
 }
 
 pub(super) fn prepare(
@@ -46,15 +45,15 @@ pub(super) fn prepare(
     let moved = survivors(before, &after, child, &span, &bytes)?;
     Ok(Insertion {
         edit: PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: None,
-            remapped: Default::default(),
             bytes,
             path: child.path.clone(),
             displaced: moved.keys().cloned().collect(),
+            remapped: moved,
         },
         outline: after,
-        moved,
     })
 }
 

@@ -31,6 +31,7 @@ pub(super) use action_overrides::save_action_enabled;
 mod action_tags;
 pub(crate) mod children;
 pub(super) use action_tags::ActionTags;
+pub(super) mod backlinks;
 mod context;
 mod defaults;
 pub(crate) use defaults::Defaults;
@@ -206,12 +207,16 @@ pub(super) fn sync(
             .map_err(io::Error::other)?;
     }
     if files.is_empty() && report.config_reference_source.is_none() && !validate_values {
-        if !verified && report.errors.is_empty() {
-            context::save(root, &signature, &[])?;
+        if report.errors.is_empty() {
+            backlinks::save(root, &files)?;
+            if !verified {
+                context::save(root, &signature, &[])?;
+            }
         }
         return Ok(());
     }
     if verified {
+        backlinks::save(root, &files)?;
         identity::remember(root, &files);
     }
     if verified && matches!(mode, super::Run::Once) {
@@ -355,6 +360,7 @@ pub(super) fn sync(
                 report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             if report.errors.is_empty() {
+                backlinks::save(root, &files)?;
                 context::save(root, &next, &report.warnings[prior_warnings..])?;
                 for (path, after) in &mut report.reviewed_tags {
                     *after = files.get(path).and_then(|f| f.digest.clone());
@@ -479,17 +485,27 @@ fn reconcile(
         }
     }
     // Persist each destination before removing its source, including when files exchange entries.
-    for (path, destination, entry) in moves {
-        if blocked(root, &path, unreadable) || blocked(root, &destination, unreadable) {
+    for group in moves.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+        let (path, destination, _) = &group[0];
+        if blocked(root, path, unreadable) || blocked(root, destination, unreadable) {
             continue;
         }
-        if let Err(err) = files::move_entry(root, files, &path, &destination, &entry) {
+        let result =
+            files::move_whole_view(root, files, path, destination, group.len()).and_then(|moved| {
+                if !moved {
+                    for (_, _, entry) in group {
+                        files::move_entry(root, files, path, destination, entry)?;
+                    }
+                }
+                Ok(())
+            });
+        if let Err(err) = result {
             report.errors.push(format!(
                 "move from {} to {}: {err}",
                 path.display(),
                 destination.display()
             ));
-            unreadable.extend([path, destination]);
+            unreadable.extend([path.clone(), destination.clone()]);
         }
     }
     Ok(())

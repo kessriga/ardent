@@ -524,6 +524,7 @@ mod tests {
             node_path: node.into(),
             revision: "same-file".into(),
             create: vec![CreateSignature {
+                requirements_revision: String::new(),
                 child_type: "rust.fn".into(),
                 nodes: vec![],
                 properties: vec![DraftProperty {

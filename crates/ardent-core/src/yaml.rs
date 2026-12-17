@@ -173,7 +173,7 @@ pub(crate) mod range {
 }
 
 /// A time as an RFC 3339 UTC timestamp with nine fraction digits, such as `2026-11-20T08:15:42.123456789Z`.
-pub(crate) mod timestamp {
+pub mod timestamp {
     use std::time::SystemTime;
 
     use jiff::Timestamp;

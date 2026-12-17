@@ -998,6 +998,13 @@ fn cancellation_and_external_edits_preserve_the_configuration() -> io::Result<()
     });
     assert!(result.is_err());
     assert_eq!(fs::read_to_string(&path)?, external);
+    let incoming = dir.path().join("editor.yaml");
+    fs::write(&incoming, source)?;
+    let result = definition_edit::publish(dir.path(), &external, "schema: 1\n", || {
+        fs::rename(&incoming, &path)
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read_to_string(&path)?, source);
     Ok(())
 }
 

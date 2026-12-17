@@ -231,7 +231,7 @@ fn deletion_recovers_interrupted_creation_before_counting_and_committing()
         &project.catalog(&|| true)?.definitions,
     )?;
     fs::write(root.join(file), "")?;
-    stored.stage(root, file, b"", SOURCE.as_bytes())?;
+    stored.stage(root, file, b"", SOURCE.as_bytes(), None)?;
     fs::write(root.join(file), SOURCE)?;
     let journal = dir.join(".pending-create.yaml");
     let receipt = fs::read(&journal)?;

@@ -752,6 +752,20 @@ fn edit_yaml_scalars_and_refuse_containers_and_aliases() -> TestResult {
     }
     assert_eq!(fs::read_to_string(&path)?, saved);
     for eol in ["\n", "\r\n", "\r"] {
+        for style in ["|", ">"] {
+            fs::write(&path, format!("k: {style}{eol}  old{eol}next: keep{eol}"))?;
+            for value in ["new", "new\n"] {
+                let result = action(&["run", "services.yaml#k", "set-property", "content", value])?;
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                assert!(
+                    fs::read_to_string(&path)?.ends_with(&format!("  new{eol}next: keep{eol}"))
+                );
+            }
+        }
         fs::write(&path, format!("k: | # retain{eol}  previous"))?;
         let result = action(&["run", "services.yaml#k", "set-property", "content", "a\n\n"])?;
         assert!(
@@ -762,6 +776,49 @@ fn edit_yaml_scalars_and_refuse_containers_and_aliases() -> TestResult {
         assert_eq!(
             fs::read_to_string(&path)?,
             format!("k: |+ # retain{eol}  a{eol}{eol}")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn renaming_one_repeated_heading_preserves_the_other_section_and_its_links() -> TestResult {
+    for (selected, other) in [(1, 2), (2, 1)] {
+        let project = Project::new()?;
+        let source = "# Plan\n\nOne\n\n# Plan\n\nTwo\n";
+        project.write("notes.md", source)?;
+        let view = ".ardent/views/notes.md/comments.yaml";
+        project.write(view,&format!(
+            "schema: 1\nentries:\n  - anchor: {{path: 'notes.md#Plan.{other}/paragraph.1', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{text: 'See @[notes.md#Plan.{selected}]'}}\n"
+        ))?;
+        project.sync()?.assert_success();
+        let result = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .current_dir(project.root())
+            .args([
+                "action",
+                "run",
+                &format!("notes.md#Plan.{selected}"),
+                "set-property",
+                "name",
+                "Design",
+            ])
+            .output()?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let expected = if selected == 1 {
+            source.replacen("Plan", "Design", 1)
+        } else {
+            source.replace("Plan\n\nTwo", "Design\n\nTwo")
+        };
+        assert_eq!(fs::read_to_string(project.path("notes.md"))?, expected);
+        project.sync()?.assert_success();
+        let saved = fs::read_to_string(project.path(view))?;
+        assert!(
+            saved.contains("notes.md#Plan/paragraph.1") && saved.contains("@[notes.md#Design]"),
+            "{saved}"
         );
     }
     Ok(())

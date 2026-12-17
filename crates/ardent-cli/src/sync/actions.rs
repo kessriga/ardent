@@ -149,6 +149,7 @@ impl StagedSource {
 }
 
 pub(crate) struct PreparedEdit {
+    pub(super) creation_rules: Option<String>,
     pub(crate) stored: Option<StoredInitialization>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
@@ -167,7 +168,11 @@ impl PreparedEdit {
     }
 
     pub(crate) fn candidate_digest(&self) -> String {
-        let source = structure::content_hash(&self.bytes);
+        let mut source = structure::content_hash(&self.bytes);
+        if let Some(rules) = &self.creation_rules {
+            source.push(':');
+            source.push_str(rules);
+        }
         if !self.remapped.is_empty() {
             let mut permutation = Vec::new();
             for (old, new) in &self.remapped {
@@ -176,7 +181,7 @@ impl PreparedEdit {
                     permutation.extend_from_slice(path.as_bytes());
                 }
             }
-            return format!("{source}:{}", structure::content_hash(&permutation));
+            source = format!("{source}:{}", structure::content_hash(&permutation));
         }
         match &self.stored {
             Some(tags) => format!("{source}:{}", tags.digest()),
@@ -201,15 +206,16 @@ impl Selection {
         StagedSource {
             bytes,
             tags: stored
-                .map(StoredInitialization::into_view)
-                .or_else(|| self.tags.local_view().cloned())
-                .map(|mut view| {
-                    view.remap_after_deletion(
-                        remapped,
-                        deleted,
-                        Some(&self.definitions.fixed_string_fields()),
-                    );
-                    (self.tags.disk_revision.clone(), view)
+                .map(|stored| (self.tags.disk_revision.clone(), stored.into_view()))
+                .or_else(|| {
+                    self.tags.local_view().cloned().map(|mut view| {
+                        view.remap_after_deletion(
+                            remapped,
+                            deleted,
+                            Some(&self.definitions.fixed_string_fields()),
+                        );
+                        (self.tags.disk_revision.clone(), view)
+                    })
                 }),
         }
     }
@@ -589,6 +595,7 @@ impl Project {
         super::creation_store::require_settled(&self.root)?;
         views::reorder::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
+        views::backlinks::rebuild_missing(&dir)?;
         let file = source_file(parent);
         let (mut plugin, mut definitions, reference_sources) =
             discovery::format(self, &file, hosted)?;
@@ -762,11 +769,6 @@ impl Selection {
         let replacement = (edit.stored.is_some() || self.bytes != edit.bytes)
             .then(|| target.stage(&edit.bytes))
             .transpose()?;
-        let pending = if let Some(stored) = &edit.stored {
-            Some(stored.stage(&project.root, &self.file, &self.bytes, &edit.bytes)?)
-        } else {
-            None
-        };
         let reordered = views::reorder::stage(
             &project.root,
             &self.file,
@@ -776,6 +778,17 @@ impl Selection {
             (approved, &self.definitions),
             (&target, replacement.as_ref()),
         )?;
+        let pending = if let Some(stored) = &edit.stored {
+            Some(stored.stage(
+                &project.root,
+                &self.file,
+                &self.bytes,
+                &edit.bytes,
+                reordered.as_ref(),
+            )?)
+        } else {
+            None
+        };
         let publish = match replacement {
             Some(staged) => staged.publish(&target, &self.bytes),
             None if reordered.is_none() => target.verify(&self.bytes),
@@ -799,8 +812,12 @@ impl Selection {
             return Err(error);
         }
         let base = action_revision(&self.plugin, &structure::content_hash(&edit.bytes));
-        let refreshed = pending
-            .map_or(Ok(()), |receipt| {
+        let refreshed = (|| {
+            if let Some(receipt) = reordered {
+                receipt.finish(&project.root)?;
+                receipt.track(approved);
+            }
+            if let Some(receipt) = pending {
                 receipt.finish(&project.root).map_err(|error| {
                     io::Error::other(format!(
                         "The source was saved. Run ardent sync to finish the tag entry for {}. {error}",
@@ -810,16 +827,9 @@ impl Selection {
                 if let Some(expected) = approved.get_mut(&self.tags.local) {
                     *expected = Some(receipt.view_after);
                 }
-                Ok(())
-            })
-            .and_then(|()| {
-                if let Some(receipt) = reordered {
-                    receipt.finish(&project.root)?;
-                    receipt.track(approved);
-                }
-                Ok(())
-            })
-            .and_then(|()| refresh_after_edit(project, &self.file, self.lock, approved));
+            }
+            refresh_after_edit(project, &self.file, self.lock, approved)
+        })();
         let (revision, refresh_error) = match refreshed {
             Ok(suffix) => (views::identity::with_suffix(base, suffix), None),
             Err(error) => (base, Some(error.to_string())),

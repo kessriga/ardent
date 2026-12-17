@@ -235,6 +235,7 @@ pub(super) fn resolve(
         });
     }
     Ok(CreateSignature {
+        requirements_revision: String::new(),
         child_type: child.into(),
         nodes,
         properties,

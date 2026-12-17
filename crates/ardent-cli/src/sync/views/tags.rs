@@ -254,13 +254,9 @@ pub(super) fn validate_references(
             }
             Some(type_tag) => {
                 let Some(required) = required else { continue };
-                let assigned = match entries.get(path) {
-                    Some(candidate) => match candidate.entry.fields.get("tags") {
-                        Some(FieldValue::Texts(tags)) => tags.as_slice(),
-                        _ => &[],
-                    },
-                    None => &[],
-                };
+                let assigned = entries
+                    .get(path)
+                    .map_or(&[][..], |candidate| candidate.entry.assigned_tags());
                 if definitions.matches_tag(type_tag, assigned, required) {
                     continue;
                 }

@@ -192,3 +192,40 @@ fn rewriting_a_private_view_preserves_its_access_mode() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn deletion_restores_a_view_saved_after_the_revision_check() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    layout::write_atomic(root, SOURCE, b"external edit")?;
+    let prior = structure::content_hash(b"original");
+    assert!(remove_view(root, Path::new(SOURCE), &prior).is_err());
+    assert_eq!(fs::read(root.join(SOURCE))?, b"external edit");
+    Ok(())
+}
+
+#[test]
+fn whole_view_rename_requires_an_empty_destination_and_all_entries() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let mut view = parse(ENTRY.as_bytes())?;
+    view.entries.truncate(1);
+    let mut second = view.entries[0].clone();
+    second.id = Some("8n2m9qx7tc".into());
+    view.entries.push(second);
+    let text = yaml::to_string(&view)?;
+    layout::write_atomic(root, SOURCE, text.as_bytes())?;
+    let mut files = scan(root)?;
+    let source = Path::new(SOURCE);
+    let destination = Path::new(DESTINATION);
+    assert!(!move_whole_view(root, &mut files, source, destination, 1)?);
+    layout::write_atomic(root, DESTINATION, b"editor save")?;
+    assert!(move_whole_view(root, &mut files, source, destination, 2).is_err());
+    assert_eq!(fs::read(root.join(destination))?, b"editor save");
+    assert_eq!(fs::read_to_string(root.join(source))?, text);
+    fs::remove_file(root.join(destination))?;
+    assert!(move_whole_view(root, &mut files, source, destination, 2)?);
+    assert_eq!(fs::read_to_string(root.join(destination))?, text);
+    assert!(!root.join(source).exists());
+    Ok(())
+}

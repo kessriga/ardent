@@ -80,6 +80,9 @@ impl DraftProperty {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CreateSignature {
+    /// Resolved requirements that may change without adding an input to the draft.
+    #[serde(skip)]
+    pub requirements_revision: String,
     pub child_type: String,
     pub nodes: Vec<DraftNode>,
     /// In the positional order accepted by the component's insertion interface.
@@ -151,7 +154,7 @@ pub enum ActionPreview {
 impl CreateSignature {
     /// Tie initial values to the parent, source revision and exact child declaration being previewed.
     pub fn scope(&self, parent: &str, revision: &str) -> io::Result<String> {
-        let encoded = serde_json::to_vec(&(parent, revision, self))?;
+        let encoded = serde_json::to_vec(&(parent, revision, self, &self.requirements_revision))?;
         Ok(structure::content_hash(&encoded))
     }
 

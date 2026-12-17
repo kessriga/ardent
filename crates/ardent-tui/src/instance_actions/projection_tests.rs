@@ -37,6 +37,7 @@ fn the_inspector_distinguishes_plugin_support_from_instance_overrides() -> io::R
         supported: AvailableActions {
             delete: Some(path.clone()),
             create: vec![CreateSignature {
+                requirements_revision: String::new(),
                 child_type: "rust.comment".into(),
                 properties: vec![],
                 nodes: vec![],

@@ -1,4 +1,5 @@
 use ardent_execution as execution;
+use std::collections::VecDeque;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -37,8 +38,18 @@ pub(super) struct Server {
     process: Option<Child>,
     input: ChildStdin,
     output: mpsc::Receiver<io::Result<String>>,
+    pending: VecDeque<String>,
+    pending_bytes: usize,
     scratch: TempDir,
     next_id: u64,
+}
+
+// Limit both the payload and queue overhead while waiting for the other pipe.
+fn check_pending(bytes: usize, lines: usize) -> io::Result<()> {
+    if bytes > 8 * 1024 * 1024 || lines > 8192 {
+        return Err(io::Error::other("Too much pending Codex output"));
+    }
+    Ok(())
 }
 
 // Keep draining notifications while a large tool result fills the other pipe.
@@ -119,6 +130,8 @@ impl Server {
             process: Some(process),
             input: stdin,
             output: read_output(stdout)?,
+            pending: VecDeque::new(),
+            pending_bytes: 0,
             scratch,
             next_id: 0,
         })
@@ -134,12 +147,20 @@ impl Server {
         execution::wait(async {
             let write = tokio::time::timeout(Duration::from_secs(30), self.input.write_all(&bytes));
             tokio::pin!(write);
+            let mut closed = false;
             loop {
                 check(tools)?;
                 tokio::select! {
                     result = &mut write => return result.map_err(|_| {
                         io::Error::new(io::ErrorKind::TimedOut, "Codex stopped reading its input")
                     })?,
+                    line = self.output.recv(), if !closed => {
+                        let Some(line) = line else {closed=true;continue};
+                        let line = line?;
+                        check_pending(self.pending_bytes + line.len(), self.pending.len() + 1)?;
+                        self.pending_bytes += line.len();
+                        self.pending.push_back(line);
+                    }
                     _ = tokio::time::sleep(Duration::from_millis(50)) => (),
                 }
             }
@@ -156,9 +177,14 @@ impl Server {
 
     pub(super) fn poll(&mut self, tools: &impl Tools) -> io::Result<Option<Value>> {
         check(tools)?;
-        let result = execution::wait(async {
-            tokio::time::timeout(Duration::from_millis(100), self.output.recv()).await
-        })?;
+        let result = if let Some(line) = self.pending.pop_front() {
+            self.pending_bytes -= line.len();
+            Ok(Some(Ok(line)))
+        } else {
+            execution::wait(async {
+                tokio::time::timeout(Duration::from_millis(100), self.output.recv()).await
+            })?
+        };
         check(tools)?;
         match result {
             Err(_) => Ok(None),
@@ -178,12 +204,34 @@ impl Server {
         self.next_id += 1;
         let id = self.next_id;
         self.send(json!({"id":id,"method":method,"params":params}), tools)?;
+        let mut early = VecDeque::new();
+        let mut bytes = 0;
         loop {
             let response = self.receive(tools)?;
             if response.get("method").is_some() && response.get("id").is_some() {
                 return Err(io::Error::other("Codex requested an unexpected capability"));
             }
+            // The server can finish before acknowledging the start request.
+            if matches!(
+                (method, response["method"].as_str()),
+                ("turn/start", Some("item/completed" | "turn/completed"))
+                    | ("account/login/start", Some("account/login/completed"))
+            ) {
+                let line = response.to_string();
+                bytes += line.len();
+                check_pending(
+                    self.pending_bytes + bytes,
+                    self.pending.len() + early.len() + 1,
+                )?;
+                early.push_back(line);
+                continue;
+            }
             if response["id"].as_u64() == Some(id) {
+                if !early.is_empty() {
+                    early.append(&mut self.pending);
+                    self.pending = early;
+                    self.pending_bytes += bytes;
+                }
                 if response.get("error").is_some() {
                     let diagnostic = response
                         .pointer("/error/message")
@@ -374,18 +422,53 @@ mod startup_tests {
         }
     }
 
-    #[test]
-    fn drains_a_notification_while_sending_a_large_tool_result() -> io::Result<()> {
-        struct Deadline(Instant);
-        impl Tools for Deadline {
-            fn call(&mut self, _: &str, _: Value) -> io::Result<Value> {
-                Err(io::Error::other("unexpected tool"))
-            }
-            fn status(&mut self, _: &str) {}
-            fn cancelled(&self) -> bool {
-                Instant::now() >= self.0
-            }
+    struct Deadline(Instant);
+    impl Tools for Deadline {
+        fn call(&mut self, _: &str, _: Value) -> io::Result<Value> {
+            Err(io::Error::other("unexpected tool"))
         }
+        fn status(&mut self, _: &str) {}
+        fn cancelled(&self) -> bool {
+            Instant::now() >= self.0
+        }
+    }
+
+    #[test]
+    fn keeps_early_completions_in_order_until_the_start_reply() -> io::Result<()> {
+        let child = execution::wait(async {
+            Command::new("python3")
+                .args([
+                    "-c",
+                    r#"
+import json, sys
+for methods in [["item/completed", "turn/completed"], ["account/login/completed"]]:
+    request = json.loads(sys.stdin.readline())
+    for method in methods:
+        print(json.dumps({"method": method}))
+    print(json.dumps({"id": request["id"], "result": {}}))
+    print(json.dumps({"method": "later"}), flush=True)
+"#,
+                ])
+                .kill_on_drop(true)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+        })??;
+        let mut server = Server::from_child(child, tempfile::tempdir()?)?;
+        let tools = Deadline(Instant::now() + Duration::from_secs(5));
+        server.request("turn/start", json!({}), &tools)?;
+        for method in ["item/completed", "turn/completed", "later"] {
+            assert_eq!(server.receive(&tools)?["method"], method);
+        }
+        server.request("account/login/start", json!({}), &tools)?;
+        assert_eq!(server.receive(&tools)?["method"], "account/login/completed");
+        assert_eq!(server.receive(&tools)?["method"], "later");
+        assert_eq!(server.pending_bytes, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn drains_a_burst_of_notifications_while_sending_a_large_tool_result() -> io::Result<()> {
         let child = execution::wait(async {
             Command::new("python3")
                 .args([
@@ -393,6 +476,8 @@ mod startup_tests {
                     r#"
 import json, sys
 print(json.dumps({"notice": "n" * 300000}), flush=True)
+for i in range(64):
+    print(json.dumps({"sequence":i,"notice":"x"*16384}),flush=True)
 print(json.dumps({"length": len(json.loads(sys.stdin.readline())["text"])}), flush=True)
 "#,
                 ])
@@ -408,6 +493,9 @@ print(json.dumps({"length": len(json.loads(sys.stdin.readline())["text"])}), flu
             server.receive(&tools)?["notice"].as_str().map(str::len),
             Some(300000)
         );
+        for i in 0..64 {
+            assert_eq!(server.receive(&tools)?["sequence"], i);
+        }
         assert_eq!(server.receive(&tools)?["length"], 300000);
         Ok(())
     }

@@ -149,7 +149,43 @@ pub fn write_atomic_checked(
     stage: impl FnOnce(&Path) -> io::Result<NamedTempFile>,
     check_revision: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let relative_path = checked_relative_path(relative_path.as_ref())?;
+    publish_checked(
+        ardent_dir,
+        relative_path.as_ref(),
+        contents,
+        stage,
+        check_revision,
+        |file, path| file.persist(path).map_err(|e| e.error),
+    )
+}
+
+/// Create a file without replacing a concurrent writer's revision, even after the final check.
+pub fn create_atomic_checked(
+    ardent_dir: &Path,
+    relative_path: &Path,
+    contents: &[u8],
+    stage: impl FnOnce(&Path) -> io::Result<NamedTempFile>,
+    check_revision: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    publish_checked(
+        ardent_dir,
+        relative_path,
+        contents,
+        stage,
+        check_revision,
+        |file, path| file.persist_noclobber(path).map_err(|e| e.error),
+    )
+}
+
+fn publish_checked(
+    ardent_dir: &Path,
+    relative_path: &Path,
+    contents: &[u8],
+    stage: impl FnOnce(&Path) -> io::Result<NamedTempFile>,
+    check_revision: impl FnOnce() -> io::Result<()>,
+    publish: impl FnOnce(NamedTempFile, &Path) -> io::Result<fs::File>,
+) -> io::Result<()> {
+    let relative_path = checked_relative_path(relative_path)?;
     let target = ardent_dir.join(relative_path);
     if !fs::metadata(ardent_dir)?.is_dir() {
         return Err(io::Error::new(
@@ -169,7 +205,7 @@ pub fn write_atomic_checked(
         .map(PublishedDirectory::capture)
         .transpose()?;
     check_revision()?;
-    file.persist(&target).map_err(|err| err.error)?;
+    publish(file, &target)?;
     if let Some(parent) = parent {
         parent.sync()?;
     }
@@ -292,6 +328,25 @@ mod tests {
             b"schema: 1\n"
         );
         assert!(tmp_dir_is_empty(ardent_dir.path())?);
+        Ok(())
+    }
+
+    #[test]
+    fn creation_preserves_a_file_saved_after_the_check() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("view.yaml");
+        let result = create_atomic_checked(
+            dir.path(),
+            Path::new("view.yaml"),
+            b"draft",
+            create_temp_file,
+            || fs::write(&path, b"external edit"),
+        );
+        assert_eq!(
+            result.expect_err("replaced concurrent save").kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(path)?, b"external edit");
         Ok(())
     }
 

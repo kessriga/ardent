@@ -41,14 +41,40 @@ pub(crate) fn require_settled(root: &Path) -> io::Result<()> {
     }
 }
 
-pub(crate) fn recover(root: &Path) -> io::Result<()> {
+fn pending(root: &Path) -> io::Result<Option<Receipt>> {
     let dir = root.join(ARDENT_DIR);
     let Some(bytes) = optional_bytes(&dir, Path::new(RECEIPT))? else {
-        return Ok(());
+        return Ok(None);
     };
     let receipt: Receipt = yaml::read(std::str::from_utf8(&bytes).map_err(io::Error::other)?, 1)
         .map_err(io::Error::other)?;
     receipt.validate()?;
+    Ok(Some(receipt))
+}
+
+pub(in crate::sync::views) fn cancel_unpublished(
+    root: &Path,
+    file: &str,
+    before: &str,
+    after: &str,
+    intermediate: &str,
+) -> io::Result<()> {
+    if let Some(receipt) = pending(root)?
+        && receipt.file == file
+        && receipt.source_before == before
+        && receipt.source_after == after
+        && receipt.view_before.as_deref() == Some(intermediate)
+    {
+        receipt.discard(root)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn recover(root: &Path) -> io::Result<()> {
+    let dir = root.join(ARDENT_DIR);
+    let Some(receipt) = pending(root)? else {
+        return Ok(());
+    };
     let file = source_insertion::open_project_file(root, Path::new(&receipt.file))?;
     let bytes = source::read(&file, file.metadata()?.len(), MAX_SOURCE_BYTES)?;
     let source_hash = structure::content_hash(&bytes);
@@ -104,6 +130,7 @@ impl Receipt {
         source: &[u8],
         candidate: &[u8],
         stored: &StoredInitialization,
+        reorder: Option<&crate::sync::views::reorder::Receipt>,
     ) -> io::Result<Self> {
         require_settled(root)?;
         let dir = root.join(ARDENT_DIR);
@@ -112,6 +139,14 @@ impl Receipt {
         if raw.as_deref().map(structure::content_hash) != stored.before {
             return Err(io::Error::other("The tag view changed before creation"));
         }
+        let intermediate = match (reorder, raw.as_deref()) {
+            (Some(receipt), Some(bytes)) => receipt.remapped_bytes(&dir, &path, bytes)?,
+            _ => None,
+        };
+        let prior = intermediate
+            .as_deref()
+            .map(str::as_bytes)
+            .or(raw.as_deref());
         let mut used = used_ids(&dir, &path)?;
         let timestamp = view::creation_time();
         let mut additions = stored.additions.clone();
@@ -124,12 +159,12 @@ impl Receipt {
             file: file.into(),
             source_before: structure::content_hash(source),
             source_after: structure::content_hash(candidate),
-            view_before: stored.before.clone(),
+            view_before: prior.map(structure::content_hash),
             view_after: String::new(),
             additions,
         };
         receipt.validate()?;
-        let view = receipt.updated_view(raw.as_deref())?;
+        let view = receipt.updated_view(prior)?;
         let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
         parse(encoded.as_bytes())?;
         receipt.view_after = structure::content_hash(encoded.as_bytes());

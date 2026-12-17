@@ -13,7 +13,10 @@ use ardent_format::MAX_SOURCE_BYTES;
 #[cfg(test)]
 use super::parse;
 use super::{parse_view, read_regular};
-use crate::sync::{CacheNames, source_insertion::Target};
+use crate::sync::{
+    CacheNames,
+    source_insertion::{Directory, Target},
+};
 
 #[derive(Default)]
 pub(super) struct Stored {
@@ -131,16 +134,62 @@ pub(super) fn visit(
     Ok(unreadable)
 }
 
-fn remove_view(root: &Path, path: &Path) -> io::Result<()> {
+fn take_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
+    let missing = || io::Error::other("missing view name");
+    let name = path.file_name().ok_or_else(missing)?;
+    let parent = Directory::open(root, path.parent().ok_or_else(missing)?)?;
+    let file = parent.open_entry(name)?;
+    let stage = Stage::new(root)?;
+    let private = Directory::open(stage.path(), Path::new(""))?;
+    parent.move_noreplace(name, &private, name, &file)?;
+    let captured = stage.path().join(name);
+    let checked = read_regular(stage.path(), Path::new(name)).and_then(|bytes| {
+        if structure::content_hash(&bytes) == expected {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "{} changed during sync",
+                path.display()
+            )))
+        }
+    });
+    if let Err(error) = checked {
+        if let Err(restore) = private.move_noreplace(name, &parent, name, &file) {
+            stage.keep();
+            return Err(io::Error::other(layout::RecoveryRequired(format!(
+                "{error}. Could not restore the saved view from {}. {restore}",
+                captured.display()
+            ))));
+        }
+        return Err(error);
+    }
+    drop(private);
+    drop(file);
+    stage.close()
+}
+
+fn remove_view(root: &Path, path: &Path, expected: &str) -> io::Result<()> {
+    let parents = view_parents(root, path)?;
+    take_view(root, path, expected)?;
+    clean_parents(root, path, parents)
+}
+
+fn view_parents(root: &Path, path: &Path) -> io::Result<Vec<layout::PublishedDirectory>> {
     let views = root.join("views");
-    let parents = root
-        .join(path)
+    root.join(path)
         .ancestors()
         .skip(1)
         .take_while(|dir| dir.starts_with(&views))
         .map(layout::PublishedDirectory::capture)
-        .collect::<io::Result<Vec<_>>>()?;
-    fs::remove_file(root.join(path))?;
+        .collect()
+}
+
+fn clean_parents(
+    root: &Path,
+    path: &Path,
+    parents: Vec<layout::PublishedDirectory>,
+) -> io::Result<()> {
+    let views = root.join("views");
     for parent in parents {
         let dir = parent.path();
         parent.sync()?;
@@ -274,8 +323,8 @@ impl Stored {
         if view.entries.is_empty() {
             before_write()?;
             self.check_revision(root, path)?;
-            if self.digest.is_some() {
-                remove_view(root, path)?;
+            if let Some(expected) = &self.digest {
+                remove_view(root, path, expected)?;
             }
             self.digest = None;
         } else if let Some(expected) = &self.digest {
@@ -294,7 +343,7 @@ impl Stored {
             self.digest = Some(structure::content_hash(text.as_bytes()));
         } else {
             let stage = Stage::new(&layout::create_dir(root, "cache/tmp")?)?;
-            layout::write_atomic_checked(
+            layout::create_atomic_checked(
                 root,
                 path,
                 text.as_bytes(),
@@ -324,7 +373,7 @@ pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
 mod moves;
 #[cfg(test)]
 use moves::{Move, finish};
-pub(super) use moves::{move_entry, pending_endpoints, recover};
+pub(super) use moves::{move_entry, move_whole_view, pending_endpoints, recover};
 
 #[cfg(test)]
 mod tests;

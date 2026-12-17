@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fs;
 
 use ardent_core::config::Config;
-use ardent_core::view::ViewFile;
+use ardent_core::view::{FieldValue, ViewFile};
 use ardent_core::yaml;
 use serde_json::{Value, json};
 use tempfile::tempdir;

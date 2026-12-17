@@ -214,6 +214,7 @@ impl<'a> ScannedCreation<'a> {
         let prefix = format!("{result}/");
         let mut properties = Vec::new();
         let mut paths = BTreeMap::new();
+        let mut types = BTreeSet::new();
         for (index, actual) in self.outline.nodes.iter().enumerate() {
             let (owner, ty) = if let Some(&(owner, ty)) = declared.get(actual.path.as_str()) {
                 (owner.to_owned(), ty)
@@ -240,6 +241,7 @@ impl<'a> ScannedCreation<'a> {
                     )
                     .map_err(io::Error::other)?,
             );
+            types.insert(ty);
             paths.insert(owner, actual.path.clone());
         }
         // Keep advertised slots in the order that discovery and positional callers already use.
@@ -255,11 +257,20 @@ impl<'a> ScannedCreation<'a> {
                 .copied()
                 .unwrap_or(usize::MAX)
         });
-        Ok(ResolvedFields { properties, paths })
+        let rules = self
+            .definitions
+            .creation_requirements(types.into_iter())
+            .map_err(io::Error::other)?;
+        Ok(ResolvedFields {
+            properties,
+            paths,
+            rules,
+        })
     }
 }
 
 pub(super) struct ResolvedFields {
+    pub(super) rules: String,
     pub properties: Vec<DraftProperty>,
     pub(super) paths: BTreeMap<String, String>,
 }
@@ -321,7 +332,11 @@ impl ResolvedFields {
             .iter()
             .any(|p| discovered(&p.owner, &p.declaration))
         {
-            let hash = structure::content_hash(&serde_json::to_vec(&(values, &self.properties))?);
+            let hash = structure::content_hash(&serde_json::to_vec(&(
+                values,
+                &self.properties,
+                &self.rules,
+            ))?);
             format!("{base}.{hash}")
         } else {
             base.into()
