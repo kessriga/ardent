@@ -6,10 +6,10 @@ use super::{
 use ardent_core::structure;
 use ardent_execution as execution;
 use ardent_format::{MAX_SOURCE_BYTES, MoveEngine, semantic_move::Span};
-use ardent_rust_move::{Candidates, Conflict, Engine, Evidence, Site, Snapshot};
+use ardent_rust_move::{Candidates, Conflict, Engine, Evidence, Site, Snapshot, TraitEvidence};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env,
     io::{self, Read, Write},
     process::Stdio,
@@ -26,6 +26,7 @@ const MAX_FRAME: usize = 2 * MAX_SOURCE_BYTES;
 enum Request {
     Analyze(Snapshot),
     Candidates(Snapshot, Vec<Site>),
+    Traits(Snapshot, Vec<Site>),
 }
 
 fn frame_size(size: usize) -> io::Result<u32> {
@@ -52,6 +53,9 @@ pub(crate) fn serve() -> io::Result<()> {
         drop(bytes);
         let reply = match request {
             Request::Analyze(snapshot) => serde_json::to_vec(&engine.analyze(snapshot))?,
+            Request::Traits(snapshot, sites) => {
+                serde_json::to_vec(&engine.trait_moves(snapshot, &sites))?
+            }
             Request::Candidates(snapshot, sites) => {
                 serde_json::to_vec(&engine.candidates(snapshot, &sites))?
             }
@@ -89,6 +93,7 @@ fn input(
         identifier: site(name),
         visibility: Vec::new(),
         changed: Vec::new(),
+        related_uses: Default::default(),
         previous: None,
     })
 }
@@ -200,6 +205,26 @@ impl Worker {
             .is_some_and(|c| c.destinations.len() != count)
         {
             return Err(io::Error::other("Incomplete Rust Move candidate set"));
+        }
+        Ok(reply)
+    }
+
+    pub(super) fn trait_moves(
+        &mut self,
+        snapshot: &WorkspaceSnapshot,
+        identifier: &Span,
+        locations: Vec<Site>,
+        visibility: &[Span],
+        related_uses: BTreeSet<Site>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<TraitEvidence> {
+        let count = locations.len();
+        let mut request = input(snapshot, identifier, active)?;
+        request.visibility = visibility.iter().map(site).collect();
+        request.related_uses = related_uses;
+        let reply: TraitEvidence = self.send(Request::Traits(request, locations), active)?;
+        if reply.candidates.len() != count {
+            return Err(io::Error::other("Incomplete trait destination evidence"));
         }
         Ok(reply)
     }
@@ -320,7 +345,7 @@ fn run_test_worker() -> io::Result<()> {
     serve()
 }
 
-fn site(span: &Span) -> Site {
+pub(super) fn site(span: &Span) -> Site {
     Site {
         file: span.file.clone(),
         start: span.start,
@@ -345,6 +370,7 @@ mod tests {
         Snapshot {
             visibility: Vec::new(),
             changed: Vec::new(),
+            related_uses: Default::default(),
             previous: Some(Default::default()),
             identifier: Site {
                 file: "lib.rs".into(),

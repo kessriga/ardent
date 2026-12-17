@@ -1,4 +1,4 @@
-use super::{Engine, Owner, Site, Snapshot};
+use super::{CallerAction, Engine, Owner, Site, Snapshot};
 use std::collections::BTreeMap;
 
 fn input(text: &str, name: &str) -> Snapshot {
@@ -6,6 +6,7 @@ fn input(text: &str, name: &str) -> Snapshot {
     Snapshot {
         visibility: Vec::new(),
         changed: Vec::new(),
+        related_uses: Default::default(),
         previous: Some(Default::default()),
         identifier: Site {
             file: "src/lib.rs".into(),
@@ -20,6 +21,804 @@ fn input(text: &str, name: &str) -> Snapshot {
             ("src/lib.rs".into(), text.into()),
         ]),
     }
+}
+
+fn trait_case(src: &str, member: &str) -> Result<super::TraitMove, String> {
+    let id = input(src, member);
+    use syntax::{
+        AstNode, Edition, SourceFile,
+        ast::{self, HasName},
+    };
+    let start = SourceFile::parse(src, Edition::Edition2024)
+        .syntax_node()
+        .descendants()
+        .filter_map(ast::Trait::cast)
+        .find(|t| t.name().is_some_and(|n| n.text() == "Dest"))
+        .and_then(|t| t.assoc_item_list()?.r_curly_token())
+        .expect("destination")
+        .text_range()
+        .start()
+        .into();
+    let loc = Site {
+        file: id.identifier.file.clone(),
+        start,
+        end: start + 1,
+    };
+    Engine::default()
+        .trait_moves(id, &[loc])
+        .map_err(|e| e.to_string())?
+        .candidates
+        .remove(0)
+        .map_err(|e| e.to_string())
+}
+
+#[test]
+fn ignores_only_the_moving_member_in_inherited_conflicts() {
+    let source = "trait Source { fn moved(&self) {} } trait Dest: Source {}
+        struct A; impl Source for A {} impl Dest for A {}";
+    trait_case(source, "moved").expect("inherited member leaves Source");
+    let conflict = source.replace("Dest: Source", "Dest: Source + Other")
+        + "trait Other {fn moved(&self) {}} impl Other for A {}";
+    assert!(
+        trait_case(&conflict, "moved")
+            .expect_err("other inherited member")
+            .contains("Conflicting Rust trait destination")
+    );
+}
+
+#[test]
+fn matches_trait_implementations_and_defaults() {
+    let src = "trait Source { fn moved(&self) {} } trait Dest {} struct A; struct B; struct C; impl Source for A { fn moved(&self){} } impl Source for B {} impl Dest for A {} impl Dest for B {} impl Dest for C {}";
+    let p = trait_case(src, "moved").expect("extra default");
+    let calls = format!("{src} fn run(a:&A){{Source::moved(a); <A as Source>::moved(a);}}");
+    let plan = trait_case(&calls, "moved").expect("both qualifiers");
+    assert_eq!(plan.callers.len(), 2);
+    for caller in plan.callers {
+        assert_eq!(caller.action, CallerAction::Qualifier);
+        let site = caller.site;
+        assert_eq!(&calls[site.start as usize..site.end as usize], "Source");
+    }
+    assert_eq!(p.pairs.len(), 3);
+    assert!(p.pairs[0].0.as_ref().is_some_and(|s| s.member.is_some()));
+    assert!(p.pairs[1].0.as_ref().is_some_and(|s| s.member.is_none()));
+    assert!(p.pairs[2].0.is_none());
+    assert!(trait_case(&src.replace("impl Dest for B {}", ""), "moved").is_err());
+    assert!(
+        trait_case(
+            &src.replace("trait Dest {}", "trait Dest {fn moved();}"),
+            "moved"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn caller_repairs_use_a_visible_reexport() {
+    let source = "trait Source { fn moved(&self) {} }
+        mod api { mod hidden { pub trait Dest {} } pub use hidden::Dest as Public; }
+        struct Motor; impl Source for Motor {} impl api::Public for Motor {}
+        mod calls { use crate::Source; fn run(m:crate::Motor) {
+            m.moved(); <crate::Motor as Source>::moved(&m);
+        }}";
+    let plan = trait_case(source, "moved").expect("public re-export");
+    assert_eq!(plan.callers.len(), 2);
+    assert!(
+        plan.callers
+            .iter()
+            .any(|c| c.action == CallerAction::Qualifier)
+    );
+    assert!(
+        plan.callers
+            .iter()
+            .any(|c| matches!(c.action, CallerAction::ReplaceImport(_)))
+    );
+    assert!(plan.callers.iter().all(|c| c.path == "crate::api::Public"));
+}
+
+#[test]
+fn resolves_a_qualified_constant_in_a_constant_initializer() {
+    let source = "trait Engine { const LIMIT:u8; } trait Dest {} struct Motor; impl Engine for Motor { const LIMIT:u8=10; } impl Dest for Motor {} const N:u8 = <Motor as Engine>::LIMIT;";
+    let plan = trait_case(source, "LIMIT").expect("qualified constant");
+    assert_eq!(plan.callers.len(), 1);
+    let at = &plan.callers.first().expect("trait name").site;
+    assert_eq!(&source[at.start as usize..at.end as usize], "Engine");
+}
+
+#[test]
+fn matches_required_members_by_resolved_type() {
+    for (decl, body) in [
+        ("type Item;", "type Item=u8;"),
+        ("const Item:u8;", "const Item:u8=1;"),
+        ("fn Item(&self);", "fn Item(&self){}"),
+    ] {
+        let src = format!(
+            "trait Bound {{}} trait Source {{ {decl} }} trait Dest {{}} struct A<T>(T); use A as Alias; impl<T: Bound> Source for A<T> {{ {body} }} impl<U> Dest for Alias<U> where U: Bound {{}}"
+        );
+        assert_eq!(trait_case(&src, "Item").expect("paired").pairs.len(), 1);
+        for bad in [
+            src.replace("where U: Bound", ""),
+            format!("{src} struct B; impl Dest for B {{}}"),
+            src.replace("impl<U>", "#[cfg(feature=\"other\")] impl<U>"),
+        ] {
+            assert!(trait_case(&bad, "Item").is_err(), "{bad}");
+        }
+    }
+}
+
+#[test]
+fn receiver_arguments_are_separate_from_trait_arguments() {
+    let source = "trait Source<T=u16> { fn moved(&self); }
+        trait Dest<T=u16> {}
+        struct Motor<T=u16>(T);
+        impl Source for Motor<u8> { fn moved(&self) {} }
+        impl Dest<u8> for Motor {}";
+    assert!(trait_case(source, "moved").is_err());
+    let matching = source.replace("Dest<u8> for Motor", "Dest for Motor<u8>");
+    assert_eq!(
+        trait_case(&matching, "moved")
+            .expect("same type")
+            .pairs
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn lifetimes_do_not_hide_distinct_trait_arguments() {
+    let source = "trait Source<'a, T> { fn moved(&self); }
+        trait Dest<'a, T> {} struct Motor;
+        impl Source<'static, u8> for Motor {fn moved(&self) {}}
+        impl Source<'static, u16> for Motor {fn moved(&self) {}}
+        impl Dest<'static, u8> for Motor {}
+        impl Dest<'static, u16> for Motor {}";
+    let plan = trait_case(source, "moved").expect("u8 and u16 are distinct");
+    assert_eq!(plan.pairs.len(), 2);
+    let same = source.replace("u16", "u8");
+    let error = trait_case(&same, "moved").expect_err("duplicate implementation");
+    assert!(error.contains("Overlapping"), "{error}");
+}
+
+#[test]
+fn conditional_modules_cannot_hide_trait_implementations_behind_aliases() {
+    for name in ["Source", "Dest", "Other"] {
+        let src = format!(
+            r#"trait Source {{ fn moved(&self) {{}} }} trait Other {{}}
+            use crate::{name} as Alias;
+            use Alias as r#type;
+            #[cfg(feature="more")] mod extra;
+            trait Dest {{}}"#
+        );
+        let mut snapshot = input(&src, "moved");
+        snapshot.files.insert(
+            "src/extra.rs".into(),
+            "struct Motor; impl crate::r#type for Motor {}".into(),
+        );
+        let start = src.len() as u32 - 1;
+        let loc = Site {
+            file: snapshot.identifier.file.clone(),
+            start,
+            end: start + 1,
+        };
+        let result = Engine::default()
+            .trait_moves(snapshot, &[loc])
+            .expect("ordinary and test builds");
+        assert_eq!(
+            result.candidates[0].is_ok(),
+            name == "Other",
+            "{name}: {:?}",
+            result.candidates
+        );
+    }
+}
+
+#[test]
+fn unrelated_external_implementations_do_not_hide_local_moves() {
+    let source = "trait Source { fn moved(&self) {} } trait Dest {} struct A;
+        impl Source for A {} impl Dest for A {}";
+    for path in [
+        "::core::convert::From",
+        "std::convert::From",
+        "::std::convert::From",
+    ] {
+        let src = format!(
+            "{source} mod other {{struct B; impl {path}<u8> for B {{fn from(_:u8)->Self {{Self}}}}}}"
+        );
+        trait_case(&src, "moved").expect("unrelated external trait");
+    }
+    for tail in [
+        "impl missing::Unknown for A {}",
+        "impl Unknown for A {}",
+        "mod std {} impl std::Unknown for A {}",
+        "mod core {pub use super::Source as Local;} struct B; impl core::Local for B {}",
+    ] {
+        assert!(
+            trait_case(&format!("{source} {tail}"), "moved").is_err(),
+            "{tail}"
+        );
+    }
+}
+
+#[test]
+fn trait_move_checks_local_consumers_and_overlapping_impls() {
+    let source = "pub trait Source {fn moved(&self){}} pub trait Dest {}";
+    let path = "other/src/lib.rs";
+    let site = Site {
+        file: "src/lib.rs".into(),
+        start: source.len() as u32 - 1,
+        end: source.len() as u32,
+    };
+    let mut engine = Engine::default();
+    for (tail, allowed) in [("", false), ("impl app::Dest for Local {}", true)] {
+        let mut snapshot = input(source, "moved");
+        snapshot.files.insert(
+            "other/Cargo.toml".into(),
+            "[package]\nname='other'\nedition='2024'\n[dependencies]\napp={path='..'}".into(),
+        );
+        snapshot.files.insert(
+            path.into(),
+            format!("struct Local; impl app::Source for Local {{}} {tail}"),
+        );
+        let evidence = engine
+            .trait_moves(snapshot, std::slice::from_ref(&site))
+            .expect("consumer");
+        assert_eq!(evidence.candidates[0].is_ok(), allowed);
+    }
+    let mut snapshot = input(source, "moved");
+    snapshot.files.insert("other/Cargo.toml".into(), "[package]\nname='other'\nedition='2024'\n[dependencies]\nrenamed={package='app', path='..'}".into());
+    snapshot.files.insert(path.into(), "struct Local; impl renamed::Source for Local {} impl renamed::Dest for Local {} fn f(x:&Local){ <Local as renamed::Source>::moved(x); }".into());
+    let plan = engine
+        .trait_moves(snapshot, &[site])
+        .expect("local crate")
+        .candidates
+        .remove(0)
+        .expect("paired");
+    assert_eq!(
+        plan.callers.first().expect("consumer path").path,
+        "renamed::Dest"
+    );
+    for tail in [
+        "struct A; impl Dest for A {} impl<T> Dest for T {}",
+        "struct A; impl Dest for A {} impl Dest for A {}",
+        "struct A; impl Source for A {} mod other {pub struct A;} impl Dest for other::A {}",
+        "make_impls!();",
+        "fn f<T:Source>(x:&T){ <T as Source>::moved(x); }",
+        "fn f<T:Source>(x:&T){ Source::moved(x); }",
+    ] {
+        assert!(
+            trait_case(&format!("{source} {tail}"), "moved").is_err(),
+            "{tail}"
+        );
+    }
+}
+
+// Project a default across adjacent traits, retaining offsets outside the two traits.
+fn verify_default(member: &str, dest: &str, tail: &str) -> Result<(), String> {
+    verify_default_on(
+        member,
+        "Bound<Value=u8> + Copy",
+        dest,
+        &format!("trait Bound {{type Value;}} {tail}"),
+    )
+}
+
+fn verify_default_on(member: &str, bound: &str, dest: &str, tail: &str) -> Result<(), String> {
+    let source = format!("trait Source:{bound} {{{member}}} trait Dest{dest} {{}} {tail}");
+    let target = format!("trait Source:{bound} {{}} trait Dest{dest} {{{member}}} {tail}");
+    let mut engine = Engine::default();
+    let before = input(&source, "moved");
+    let start = source.find(member).expect("member") as u32;
+    let end = start + member.len() as u32;
+    let dst = target.find(member).expect("moved member") as u32;
+    let loc = dst + member.len() as u32;
+    let location = Site {
+        file: before.identifier.file.clone(),
+        start: loc,
+        end: loc + 1,
+    };
+    let mut original = engine
+        .trait_moves(before, &[location])
+        .map_err(|e| e.to_string())?;
+    let plan = original.candidates.remove(0).map_err(|e| e.to_string())?;
+    let after = engine
+        .trait_moves(input(&target, "moved"), &[])
+        .map_err(|e| e.to_string())?;
+    original
+        .verify(after, &plan, [], |mut site| {
+            if (start..end).contains(&site.start) {
+                site.start += dst - start;
+                site.end += dst - start;
+            } else if (end..loc).contains(&site.start) {
+                site.start -= end - start;
+                site.end -= end - start;
+            }
+            Ok(site)
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[test]
+fn default_calls_must_keep_their_receiver() {
+    let member = "fn moved(&self)->u8 {self.value()}";
+    let tail = "trait Base {fn value(&self)->u8;}
+        struct Motor;
+        impl Source for Motor {}
+        impl Dest for Motor {}
+        impl Dest for &Motor {}
+        impl Base for Motor {fn value(&self)->u8 {1}}
+        impl Base for &Motor {fn value(&self)->u8 {2}}
+        fn call()->u8 {(&&Motor).moved()}";
+    let error = verify_default_on(member, "Base", ":Base", tail)
+        .expect_err("the same default would run on &Motor instead of Motor");
+    assert!(error.contains("trait arguments"), "{error}");
+    verify_default_on(member, "Base", ":Base", &tail.replace("&&Motor", "&Motor"))
+        .expect("the call still selects Motor");
+}
+
+#[test]
+fn rejects_new_rust_analyzer_errors_in_the_projected_build() {
+    let method = "fn moved(&self){helper(self);}";
+    let tail = "fn helper<T:Bound + ?Sized>(_:&T) {}";
+    let error = verify_default(method, "", tail).expect_err("missing Self: Bound");
+    assert!(error.contains("obligation"), "{error}");
+    verify_default(method, ": Bound", tail).expect("existing supertrait");
+    let unrelated = "fn existing()->u8 {false}";
+    verify_default("fn moved(&self) {}", "", unrelated).expect("unrelated existing error");
+    verify_default("fn moved(&self)->u8 {false}", "", "")
+        .expect("existing error moves with method");
+    let body = "fn moved(&self)->u8 { read(self) }";
+    let tail = "fn read<T:Bound+?Sized>(_:&T)->T::Value { loop {} }";
+    let err = verify_default(body, ": Bound<Value=u16>", tail).expect_err("changed inferred type");
+    assert!(err.contains("type mismatch"), "{err}");
+    verify_default(body, ": Bound<Value=u8>", tail).expect("same inferred type");
+
+    let tail = "#[cfg(test)] fn helper<T:Bound+?Sized>(_:&T) {} #[cfg(not(test))] fn helper<T:?Sized>(_:&T) {}";
+    let err = verify_default(method, "", tail).expect_err("test-only obligation");
+    assert!(
+        err.contains("obligation") && err.contains("Test build"),
+        "{err}"
+    );
+}
+
+#[test]
+fn generic_helper_arguments_follow_the_enclosing_trait() {
+    for (call, helper) in [
+        ("read(self)", "fn read<N,T:Base<N>+?Sized>(_:&T) {}"),
+        (
+            "Reader::read(self)",
+            "struct Reader<N>(N); impl<N> Reader<N> {fn read<T:Base<N>+?Sized>(_:&T) {}}",
+        ),
+    ] {
+        let method = format!("fn moved(&self) {{ {call}; }}");
+        let tail = format!("trait Base<N> {{}} {helper}");
+        let changed = verify_default_on(&method, "Base<u8>", ":Base<u16>", &tail)
+            .expect_err("changed helper argument");
+        assert!(changed.contains("arguments"), "{changed}");
+        verify_default_on(&method, "Base<u8>", ":Base<u8>", &tail).expect("same helper arguments");
+    }
+}
+
+#[test]
+fn helper_const_arguments_must_be_accounted_for() {
+    let source = "trait Source: Get + Base<1> {fn moved(&self)->u8 {self.read()}}
+        trait Dest: Get + Base<2> {}
+        trait Base<const N:u8> {}
+        trait Get {fn read<const N:u8>(&self)->u8 where Self:Base<N>{N}}
+        struct Motor;
+        impl Source for Motor {} impl Dest for Motor {} impl Get for Motor {}
+        impl Base<1> for Motor {} impl Base<2> for Motor {}
+        fn run()->u8 {Motor.moved()}";
+    let error = trait_case(source, "moved").expect_err("read would infer 2 instead of 1");
+    assert!(error.contains("const arguments"), "{error}");
+    let ordinary = source.replace(
+        "read<const N:u8>(&self)->u8 where Self:Base<N>{N}",
+        "read(&self)->u8 {1}",
+    );
+    trait_case(&ordinary, "moved").expect("no inferred constant");
+}
+
+#[test]
+fn trait_import_checks_only_names_in_affected_modules() {
+    let source = "trait Source { fn moved(&self) {} } trait Dest {fn start(&self) {}}
+        struct Motor; impl Source for Motor {} impl Dest for Motor {}
+        struct Log; impl Log {fn ping(&self){} fn start(&self){}}
+        fn outside(l:Log){l.start();}
+        mod other {use crate::Dest as start;}
+        mod calls {use crate::Source;
+            fn run(m:crate::Motor, l:crate::Log){m.moved(); l.ping(); l.start();}
+            mod nested {use super::*; fn run(l:crate::Log){l.start();}}
+        }";
+    let plan = trait_case(source, "moved").expect("import change");
+    let starts = plan
+        .related_uses
+        .iter()
+        .map(|s| s.start as usize)
+        .collect::<Vec<_>>();
+    let expected = source
+        .match_indices("start();")
+        .skip(1)
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>();
+    assert_eq!(starts, expected);
+}
+
+#[test]
+fn unrelated_method_calls_do_not_exhaust_the_trait_use_limit() {
+    let mut source = String::from(
+        "trait Source {fn moved(&self){}} trait Dest {}
+        struct Motor; impl Source for Motor {} impl Dest for Motor {}
+        struct Log; impl Log {fn ping(&self){}}",
+    );
+    for i in 0..=256 {
+        source.push_str(&format!("fn f{i}(l:&Log){{{}}}", "l.ping();".repeat(64)));
+    }
+    let plan = trait_case(&source, "moved").expect("no affected callers");
+    assert!(plan.related_uses.is_empty());
+}
+
+#[test]
+fn rejects_ambiguous_imports() {
+    let ambiguous = "trait Engine {fn keep(&self) {} fn start(&self) {}} trait Control {fn start(&self) {} fn reset(&self) {}} struct Motor; impl Engine for Motor {} impl Control for Motor {} mod calls {use crate::Engine; use crate::Control as _; fn f(m:crate::Motor){m.keep();m.start();m.reset();}}";
+    let mut projected = input(ambiguous, "reset");
+    let start = ambiguous.find("start();").expect("ambiguous call") as u32;
+    projected.related_uses.insert(Site {
+        file: "src/lib.rs".into(),
+        start,
+        end: start + 5,
+    });
+    let error = Engine::default()
+        .trait_moves(projected, &[])
+        .expect_err("start is ambiguous");
+    assert!(error.to_string().contains("start"), "{error}");
+}
+
+#[test]
+fn trait_move_checks_function_values_and_signatures() {
+    let source = "trait Source { fn moved(&self) {} } trait Dest {} struct A; impl Source for A {} impl Dest for A {}";
+    for body in [
+        "fn run<T:Source>() -> fn(&T){Source::moved}",
+        "fn run<T:Source>(x:&T){let r=Source::moved; r(x);}",
+    ] {
+        let src = format!("{source} {body}");
+        assert!(trait_case(&src, "moved").is_err(), "{body}");
+        trait_case(&src.replace("T:Source", "T:Source+Dest"), "moved").expect("existing bound");
+    }
+    let method = "fn moved(&self){ let f: fn(&Self) = require; f(self); }";
+    let tail = "fn require<T:Bound + ?Sized>(_:&T) {}";
+    assert!(verify_default(method, "", tail).is_err());
+    verify_default(method, ": Bound", tail).expect("existing receiver obligation");
+    let sig = "trait Bound {} struct Needs<T: Bound + ?Sized>(*const T); trait Source: Bound {fn moved(&self, x:&Needs<Self>);} trait Dest {}";
+    assert!(trait_case(sig, "moved").is_err());
+    trait_case(&sig.replace("Dest {}", "Dest: Bound {}"), "moved").expect("shared bound");
+    let evidence = Engine::default()
+        .trait_moves(
+            input("trait Source { fn moved(&self)->&Self { self } }", "moved"),
+            &[],
+        )
+        .expect("Self");
+    assert_eq!(evidence.declaration.self_uses.len(), 1);
+}
+
+#[test]
+fn trait_move_leaves_implicit_sizing_and_ownership_to_the_compiler() {
+    for sig in [
+        "fn moved(&self) -> (Self, u8)",
+        "fn moved(&self, x: &[Self])",
+        "fn moved(&self) -> [Self; 2]",
+        "fn moved(&self, x: &Needs<Self>)",
+    ] {
+        let src =
+            format!("struct Needs<T>(*const T); trait Source: Sized {{ {sig}; }} trait Dest {{}}");
+        trait_case(&src, "moved").expect("no synthetic size check");
+        trait_case(&src.replace("Dest {}", "Dest: Sized {}"), "moved").expect("sized destination");
+        trait_case(
+            &src.replace("Dest {}", "Base: Sized {} trait Dest: Base {}"),
+            "moved",
+        )
+        .expect("inherited Sized");
+        trait_case(
+            &src.replace(&format!("{sig};"), &format!("{sig} where Self: Sized;")),
+            "moved",
+        )
+        .expect("sized method");
+    }
+    let method = "fn moved(&self, x:&Outer<Wrapper<Self>>);";
+    verify_default(
+        method,
+        "",
+        "struct Wrapper<T:?Sized>(*const T); struct Outer<T>(*const T);",
+    )
+    .expect("a pointer wrapper is sized");
+    verify_default("fn moved(&self) -> Self { *self }", ": Sized", "")
+        .expect("rust-analyzer reports no ownership error");
+    let src = "trait Bound {} struct Needs<T: Bound + ?Sized>(*const T); trait Source {fn moved(&self, x:&Needs<Self>) where Self: Bound;} trait Dest {}";
+    trait_case(src, "moved").expect("local bound moves with the method");
+    verify_default("fn moved(&self) where Self:Send + Sync;", "", "")
+        .expect("prelude bounds travel with the method");
+    assert!(verify_default("fn moved(&self) where Self:Missing;", "", "").is_err());
+}
+
+#[test]
+fn trait_signature_preserves_resolved_associated_equalities() {
+    let equality = "trait Source: Bound<Item=u8> {fn moved(&self, x:&Needs<Self>);} trait Dest: Bound {} trait Bound {type Item;} struct Needs<T: Bound<Item=u8> + ?Sized>(*const T);";
+    assert!(trait_case(equality, "moved").is_err());
+    assert!(
+        trait_case(
+            &equality.replace("Dest: Bound", "Dest: Bound<Item=u16>"),
+            "moved"
+        )
+        .is_err()
+    );
+    trait_case(
+        &equality.replace("Dest: Bound", "Dest: Bound<Item=u8>"),
+        "moved",
+    )
+    .expect("same associated type");
+}
+
+#[test]
+fn trait_signature_checks_the_applied_type() {
+    let projected = "trait Source: Base {} trait Dest: Bound {fn moved(&self,x:&Needs<&Self>);} trait Base {} trait Bound {} impl<T: Base + ?Sized> Bound for &T {} struct Needs<T: Bound>(*const T);";
+    let mut engine = Engine::default();
+    engine
+        .trait_moves(input(projected, "moved"), &[])
+        .expect_err("Self: Bound cannot prove &Self: Bound");
+    let valid = projected
+        .replace("T: Base + ?Sized", "T: ?Sized")
+        .replace("Dest: Bound", "Dest");
+    engine
+        .trait_moves(input(&valid, "moved"), &[])
+        .expect("reference implements the bound");
+}
+
+#[test]
+fn trait_import_checks_hidden_method_uses() {
+    let source = "trait Source {fn keep(&self)->bool {true} fn start(&self)->bool {true} fn moved(&self) {}} trait Dest {fn start(&self)->bool {true}} struct A; impl Source for A {} impl Dest for A {}";
+    for extra in [
+        "fn g(m:crate::A){assert!(m.start());}",
+        "#[cfg(feature=\"abc\")] fn g(m:crate::A){m.start();}",
+    ] {
+        let src = format!(
+            "{source} mod calls {{use crate::Source; fn f(m:crate::A){{m.keep();m.moved();}} {extra}}}"
+        );
+        assert!(trait_case(&src, "moved").is_err(), "{extra}");
+        trait_case(&src.replace("m.start()", "m.keep()"), "moved").expect("unaffected method");
+    }
+}
+
+#[test]
+fn trait_import_checks_expanded_calls_only_in_the_changed_module() {
+    let source = "trait Source {fn keep(&self) {} fn start(&self) {} fn moved(&self) {}} trait Dest {fn start(&self) {}} struct A; impl Source for A {} impl Dest for A {}";
+    let src = format!(
+        "{source} mod calls {{ use crate::Source; macro_rules! invoke {{ ($obj:expr) => {{ $obj.start() }} }} fn f(m:crate::A){{m.keep();invoke!(m);m.moved();}} }} mod other {{fn g(start:bool){{assert!(start);}}}}"
+    );
+    assert!(trait_case(&src, "moved").is_err());
+    trait_case(&src.replace("$obj.start()", "$obj.keep()"), "moved")
+        .expect("unaffected expansion and sibling");
+}
+
+#[test]
+fn trait_import_reaches_macros_through_wildcard_imports() {
+    let source = "trait Source { fn keep(&self) {} fn start(&self)->bool {true} fn moved(&self) {} } trait Dest {fn start(&self)->bool {true}} struct A; impl Source for A {} impl Dest for A {}";
+    let parent = "use crate::Source; fn f(m:crate::A){m.keep();m.moved();}";
+    for child in [
+        "fn g(m:crate::A){assert!(m.start());}",
+        "macro_rules! invoke { ($obj:expr) => { $obj.start() } } fn g(m:crate::A){invoke!(m);}",
+        "mod nested {use super::*; fn g(m:crate::A){assert!(m.start());}}",
+    ] {
+        let src =
+            format!("{source} mod calls {{ {parent} mod child {{ use super::*; {child} }} }}");
+        assert!(trait_case(&src, "moved").is_err(), "{child}");
+        trait_case(
+            &src.replace(".start()", ".keep()")
+                .replace("keep(&self) {}", "keep(&self)->bool {true}"),
+            "moved",
+        )
+        .expect("unaffected through glob");
+    }
+    for expr in ["flag", "!flag", "flag != false"] {
+        let src = format!("{source} mod calls {{ {parent} fn g(flag:bool){{assert!({expr});}} }}");
+        trait_case(&src, "moved").expect("plain assertion");
+    }
+}
+
+#[test]
+fn default_recipients_cannot_capture_nested_macro_calls() {
+    let source = "trait Source {fn moved(&self)->bool {true}} trait Dest {} struct A; impl Source for A {} impl Dest for A {} struct B; impl Dest for B {} trait Other {fn moved(&self) -> bool {false}} impl Other for B {} macro_rules! invoke { ($obj:expr) => { $obj.moved() } } fn f(m:B){assert!(invoke!(m));}";
+    assert!(trait_case(source, "moved").is_err());
+    let generic = source.replace(
+        "fn f(m:B){assert!(invoke!(m));}",
+        "mod calls {fn f<T:crate::Dest + crate::Other>(m:T) {assert!(invoke!(m));}}",
+    );
+    assert!(trait_case(&generic, "moved").is_err());
+    trait_case(&generic.replace("invoke!(m)", "!false"), "moved").expect("visible assertion");
+    trait_case(&source.replace("invoke!(m)", "!false"), "moved")
+        .expect("plain assertion with no hidden call");
+}
+
+#[test]
+fn preserve_generic_dispatch_even_when_method_and_return_type_match() {
+    for (param, before, after) in [("T", "u8", "u16"), ("const N:usize", "1", "2")] {
+        let src = format!(
+            "trait Base<{param}> {{fn val(&self)->u16;}} trait Source: Base<{before}> {{fn moved(&self)->u16 {{self.val()}}}} trait Dest: Base<{after}> {{}} struct Motor; impl Base<{before}> for Motor {{fn val(&self)->u16{{1}}}} impl Base<{after}> for Motor {{fn val(&self)->u16{{2}}}} impl Source for Motor {{}} impl Dest for Motor {{}}"
+        );
+        let err = trait_case(&src, "moved").expect_err("changed trait argument");
+        assert!(err.contains("supertrait"), "{err}");
+        trait_case(
+            &src.replace(
+                &format!("Dest: Base<{after}>"),
+                &format!("Dest: Base<{before}>"),
+            ),
+            "moved",
+        )
+        .expect("same dispatch");
+    }
+    let src = "trait Base<T> {fn val(&self)->u16;} trait Source<T>:Base<T> {fn moved(&self)->u16 {self.val()}} trait Dest<U>:Base<U> {}";
+    trait_case(src, "moved").expect("corresponding trait parameters");
+    for method in [
+        "fn moved(&self,m:&Motor)->u8{ m.val() }",
+        "fn moved<A:Base<u8>>(&self, x:&A)->u8{x.val()}",
+    ] {
+        let src = format!(
+            "trait Source: Base<u8> {{ {method} }} trait Dest: Base<u16> {{}} struct Motor; trait Base<T>{{fn val(&self)->T;}} impl Base<u8> for Motor{{fn val(&self)->u8{{1}}}}"
+        );
+        trait_case(&src, "moved").expect("a different receiver keeps its binding");
+    }
+    let src = "trait Source: Base<u8> {fn moved(&self)->u8 where Self:Base<u8> {self.val()}} trait Dest {} trait Base<T> {fn val(&self)->T;}";
+    trait_case(src, "moved").expect("the method carries the bound");
+    let src = "trait Source: Left {fn moved(&self)->u16 {self.val()}} trait Dest: Right {} trait Left: Base<u16> {} trait Right:Base<u8> {} trait Base<T> {fn val(&self)->u16;}";
+    assert!(
+        trait_case(src, "moved").is_err(),
+        "different inherited arguments"
+    );
+}
+
+#[test]
+fn preserve_comments_in_qualified_trait_uses() {
+    let src = "trait Source {fn moved(&self) {}} trait Dest {} struct A; impl Source for A {} impl Dest for A {} fn run(a:&A){crate:: /*keep*/ Source::moved(a);}";
+    assert!(
+        trait_case(src, "moved")
+            .expect_err("comment")
+            .contains("comment")
+    );
+    trait_case(&src.replace("/*keep*/", ""), "moved").expect("uncommented path");
+}
+
+#[test]
+fn nested_modules_use_their_own_trait_imports() {
+    let source = "trait Source { fn moved(&self) {} fn keep(&self) {} } trait Dest {}
+        struct A; impl Source for A {} impl Dest for A {}
+        mod calls {
+            use crate::Source;
+            fn run(x:crate::A) {x.moved();}
+            mod inner {use crate::Source; fn run(x:crate::A) {x.keep();}}
+        }";
+    let import = trait_case(source, "moved")
+        .expect("independent imports")
+        .callers
+        .pop_first()
+        .expect("outer import");
+    assert_eq!(
+        import.original_import().expect("replace outer use").start as usize,
+        source.find("Source;").expect("source import")
+    );
+    let shared = source.replace("x.moved();", "x.moved(); {x.keep();}");
+    let import = trait_case(&shared, "moved")
+        .expect("shared parent import")
+        .callers
+        .pop_first()
+        .expect("new import");
+    assert!(import.original_import().is_none());
+}
+
+#[test]
+fn remove_only_an_import_that_loses_its_last_use() {
+    let source = "trait Source { fn moved(&self) {} fn keep(&self) {} }
+        trait Dest {fn stop(&self) {}} struct A; impl Source for A {} impl Dest for A {}";
+    for (usage, remove) in [
+        ("Source::moved(&x);", true),
+        ("use crate::Dest; x.moved(); x.stop();", true),
+        ("Source::moved(&x); x.keep();", false),
+        ("crate::Source::moved(&x);", false),
+    ] {
+        let src =
+            format!("{source} mod calls {{ use crate::Source; fn f(x:crate::A){{ {usage} }} }}");
+        let plan = trait_case(&src, "moved").expect("caller plan");
+        assert_eq!(
+            plan.callers
+                .iter()
+                .any(|c| matches!(c.action, CallerAction::RemoveImport(_))),
+            remove,
+            "{usage}"
+        );
+    }
+}
+
+#[test]
+fn replace_only_dedicated_trait_imports() {
+    let source = "trait Source { fn moved(&self) {} fn keep(&self)->bool {true} } trait Dest {} struct A; impl Source for A {} impl Dest for A {}";
+    for (usage, replace) in [
+        ("", true),
+        ("Source::moved(&x);", true),
+        ("crate::Source::keep(&x);", true),
+        ("<crate::A as crate::Source>::keep(&x);", true),
+        ("Source::keep(&x);", false),
+        ("<crate::A as Source>::keep(&x);", false),
+        ("crate::A::keep(&x);", false),
+        ("crate::Source::moved(&x);", true),
+        ("<crate::A as Source>::moved(&x);", true),
+        ("Source::moved(&x); fn bound<T:Source>() {}", false),
+        ("x.keep();", false),
+        ("fn bound<T:Source>() {}", false),
+    ] {
+        let src = format!(
+            "{source} mod calls {{ use crate::Source; fn f(x:crate::A){{ x.moved(); {usage} }} }}"
+        );
+        let plan = trait_case(&src, "moved").expect("method import");
+        let caller = plan
+            .callers
+            .iter()
+            .find(|c| c.action != CallerAction::Qualifier)
+            .expect("import");
+        assert_eq!(caller.original_import().is_some(), replace, "{usage}");
+        if replace {
+            assert_eq!(
+                &src[caller.site.start as usize..caller.site.end as usize],
+                "use crate::Source;"
+            );
+        }
+    }
+    for usage in [
+        "assert!(x.keep());",
+        "#[cfg(feature=\"abc\")] fn g(x:crate::A) {x.keep();}",
+    ] {
+        let src = format!(
+            "{source} mod calls {{ use crate::Source; fn f(x:crate::A){{ x.moved(); {usage} }} }}"
+        );
+        assert!(trait_case(&src, "moved").is_err());
+    }
+}
+
+#[test]
+fn additional_default_recipients_can_have_different_receiver_shapes() {
+    let source = "trait Source { fn moved(&self) {} } trait Dest {} struct Motor;
+        impl Source for Motor {} impl Dest for Motor {}";
+    for ty in ["&Motor", "(Motor,)", "*const Motor", "[Motor]", "()"] {
+        let input = format!("{source} impl Dest for {ty} {{}}");
+        let plan = trait_case(&input, "moved").expect(ty);
+        assert_eq!(plan.pairs.len(), 2);
+        assert_eq!(
+            plan.pairs.iter().filter(|(from, _)| from.is_none()).count(),
+            1
+        );
+    }
+    let blanket = format!("{source} impl<T> Dest for T {{}}");
+    assert!(
+        trait_case(&blanket, "moved")
+            .expect_err("blanket covers Motor")
+            .contains("Overlapping")
+    );
+}
+
+#[test]
+fn trait_parameters_and_disjoint_default_recipients() {
+    let generic = "trait Source<T> { fn moved(x:T); } trait Dest<U> {} struct Motor; impl Source<u8> for Motor {fn moved(x:u8){}} impl Dest<u8> for Motor {}";
+    trait_case(generic, "moved").expect("equivalent parameters");
+    assert!(trait_case(&generic.replace("Dest<u8>", "Dest<u16>"), "moved").is_err());
+    assert!(
+        trait_case(
+            &generic.replace("fn moved(x:T)", "fn moved<U>(x:T)"),
+            "moved"
+        )
+        .is_err()
+    );
+    let capture = "trait Source { fn moved<U>(); } trait Dest {} struct Wrap<T>(T); impl<T> Source for Wrap<T> { fn moved<U>(){} } impl<U> Dest for Wrap<U> {}";
+    assert!(trait_case(capture, "moved").is_err());
+    let disjoint = "trait Source {fn moved(&self){}} trait Dest {} struct Motor<T>(T); struct Boxed<T>(T); impl<T> Source for Motor<Boxed<T>> {} impl<T> Dest for Motor<Boxed<T>> {} impl Dest for Motor<u8> {}";
+    assert_eq!(
+        trait_case(disjoint, "moved").expect("disjoint").pairs.len(),
+        2
+    );
+    assert!(trait_case(&disjoint.replace("Motor<u8>", "Motor<Boxed<u8>>"), "moved").is_err());
 }
 
 #[test]
@@ -370,6 +1169,7 @@ fn inherits_the_edition_from_the_reviewed_workspace_only() {
         .analyze(Snapshot {
             visibility: Vec::new(),
             changed: Vec::new(),
+            related_uses: Default::default(),
             previous: None,
             files: snapshot.files.clone(),
             identifier: snapshot.identifier.clone(),
@@ -803,6 +1603,7 @@ fn checks_import_use_by_resolved_module_and_trait() {
         ("use crate::engine;", "engine::f();"),
         ("use crate::engine as old;", "old::f();"),
         ("pub(crate) use crate::engine as old;", "old::f();"),
+        ("use crate::engine::{Value, f};", "1u8.value();"),
         ("use crate::engine::Value as _;", "1u8.value();"),
         ("use crate::engine::Value as Alias;", "1u8.value();"),
     ] {

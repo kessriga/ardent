@@ -2,9 +2,12 @@
 use super::{Component, relocation};
 use ardent_format_guest::{
     self as guest,
+    related_moves::{QueryGroup, RepairRequest},
     semantic_move::{Document, Fact, Guest, Plan, Query, QueryKind, Request, Span},
 };
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use tree_sitter::{Node, Tree};
 mod modules;
 mod repairs;
@@ -15,10 +18,13 @@ mod tests;
 ardent_format_guest::semantic_move::export!(Component with_types_in ardent_format_guest::semantic_move);
 
 type Module = Vec<String>;
+type ModuleImports = BTreeMap<String, Range<usize>>;
 
 struct File {
     text: String,
     tree: Tree,
+    conditional: OnceCell<bool>,
+    imports: RefCell<BTreeMap<usize, ModuleImports>>,
 }
 impl File {
     fn text(&self, node: Node<'_>) -> &str {
@@ -83,7 +89,7 @@ impl File {
     }
 
     fn binding_queries(
-        &self,
+        imports: Option<&Self>,
         node: Node<'_>,
         parent: Node<'_>,
         path: &str,
@@ -112,7 +118,9 @@ impl File {
                 });
             }
             if node.kind() != "field_identifier"
-                && repairs::source_import(self, node, self.text(node)).is_some()
+                && imports.is_some_and(|file| {
+                    repairs::source_import(file, node, file.text(node)).is_some()
+                })
             {
                 questions.push(Query {
                     kind: QueryKind::DependencyReferences,
@@ -126,14 +134,38 @@ impl File {
         }
     }
 
+    // Keep the ancestors and attached attributes, but skip siblings outside the selection.
+    fn visit_range<'a>(&'a self, start: u32, end: u32, mut descend: impl FnMut(Node<'a>) -> bool) {
+        let mut cursor = self.tree.walk();
+        loop {
+            let node = cursor.node();
+            if node.start_byte() >= end as usize {
+                return;
+            }
+            if node.end_byte() > start as usize
+                && descend(node)
+                && cursor.goto_first_child_for_byte(start as usize).is_some()
+            {
+                continue;
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return;
+                }
+            }
+        }
+    }
+
     fn item(&self, start: u32, end: u32) -> Result<Node<'_>, String> {
         let mut found = None;
-        guest::highlighting::visit(&self.tree, |n| {
+        self.visit_range(start, end, |n| {
             if n.start_byte() >= start as usize
                 && n.end_byte() <= end as usize
                 && matches!(
                     n.kind(),
                     "function_item"
+                        | "function_signature_item"
+                        | "associated_type"
                         | "const_item"
                         | "struct_item"
                         | "enum_item"
@@ -142,19 +174,13 @@ impl File {
                 )
             {
                 if found.is_none() {
-                    found = Some(n.byte_range())
+                    found = Some(n)
                 }
                 return false;
             }
-            n.end_byte() > start as usize && n.start_byte() < end as usize
+            true
         });
-        found
-            .and_then(|r| {
-                self.tree
-                    .root_node()
-                    .named_descendant_for_byte_range(r.start, r.end)
-            })
-            .ok_or_else(|| "No Rust declaration at the selected range".into())
+        found.ok_or_else(|| "No Rust declaration at the selected range".into())
     }
 }
 
@@ -206,28 +232,40 @@ impl Project {
         Ok(project)
     }
     fn questions(&self) -> Result<Vec<Query>, String> {
+        Ok(self.query_group()?.questions)
+    }
+
+    fn query_group(&self) -> Result<QueryGroup, String> {
+        self.check_destination()?;
+        let imports = (!self.same_module()?).then(|| &self.files[&self.movement.selected.file]);
+        let questions = self.collect_questions(imports)?;
+        let needs_repairs =
+            imports.is_some() && questions.iter().any(|q| q.kind != QueryKind::References);
+        Ok(QueryGroup {
+            questions,
+            needs_repairs,
+        })
+    }
+
+    fn collect_questions(&self, imports: Option<&File>) -> Result<Vec<Query>, String> {
         let selected = &self.movement.selected;
         let file = &self.files[&selected.file];
         let item = file.item(selected.start, selected.end)?;
         let declaration = name(item)?;
-        let inherent = relocation::function_owner(item).is_some();
+        let associated_item =
+            relocation::function_owner(item).is_some() || relocation::trait_owner(item).is_some();
         let mut questions = vec![Query {
             kind: QueryKind::References,
             site: span(&selected.file, declaration),
         }];
         let mut conflict = None;
-        guest::highlighting::visit(&file.tree, |node| {
-            if node.end_byte() <= selected.start as usize
-                || node.start_byte() >= selected.end as usize
-            {
-                return false;
-            }
+        file.visit_range(selected.start, selected.end, |node| {
             if let Err(why) = file.check_syntax(node) {
                 conflict = Some(why);
                 return false;
             }
             if node == declaration
-                || inherent && node.parent().is_some_and(|p| p.kind() == "lifetime")
+                || associated_item && node.parent().is_some_and(|p| p.kind() == "lifetime")
                 || !matches!(
                     node.kind(),
                     "identifier" | "type_identifier" | "field_identifier"
@@ -238,7 +276,7 @@ impl Project {
             let Some(parent) = node.parent() else {
                 return true;
             };
-            file.binding_queries(node, parent, &selected.file, &mut questions);
+            File::binding_queries(imports, node, parent, &selected.file, &mut questions);
             true
         });
         if let Some(reason) = conflict {
@@ -248,6 +286,41 @@ impl Project {
     }
 }
 
+pub(super) fn query_batch(
+    files: Vec<Document>,
+    movements: Vec<Request>,
+) -> Result<Vec<QueryGroup>, String> {
+    let Some(first) = movements.first() else {
+        return Ok(Vec::new());
+    };
+    let mut project = Project::load(files, first.clone())?;
+    movements
+        .into_iter()
+        .map(|movement| {
+            project.movement = movement;
+            project.query_group()
+        })
+        .collect()
+}
+
+pub(super) fn prepare_batch(
+    files: Vec<Document>,
+    requests: Vec<RepairRequest>,
+) -> Result<Vec<Plan>, String> {
+    let Some(first) = requests.first() else {
+        return Ok(Vec::new());
+    };
+    let mut project = Project::load(files, first.movement.clone())?;
+    requests
+        .into_iter()
+        .map(|request| {
+            project.movement = request.movement;
+            project.check_destination()?;
+            project.repairs(&request.answers)
+        })
+        .collect()
+}
+
 impl Guest for Component {
     fn eligible(files: Vec<Document>, movements: Vec<Request>) -> Result<Vec<bool>, String> {
         let Some(first) = movements.first() else {
@@ -255,7 +328,7 @@ impl Guest for Component {
         };
         let mut project = Project::load(files, first.clone())?;
         project.owner(&first.selected.file)?;
-        project.questions()?;
+        project.collect_questions(None)?;
         Ok(movements
             .into_iter()
             .map(|movement| {
@@ -273,12 +346,7 @@ impl Guest for Component {
     }
 
     fn queries(files: Vec<Document>, movement: Request) -> Result<Vec<Query>, String> {
-        let project = Project::new(files, movement)?;
-        let mut queries = project.questions()?;
-        if project.same_module()? {
-            queries.retain(|q| q.kind != QueryKind::DependencyReferences);
-        }
-        Ok(queries)
+        Project::load(files, movement)?.questions()
     }
     fn prepare(
         files: Vec<Document>,

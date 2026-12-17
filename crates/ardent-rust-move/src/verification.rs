@@ -1,4 +1,4 @@
-use crate::{Bindings, Conflict, Coverage, Dependency, Diagnostics, Evidence, Site};
+use crate::{Bindings, Conflict, Coverage, Dependency, Diagnostics, Evidence, Part, Site};
 use std::collections::BTreeSet;
 
 impl Evidence {
@@ -39,7 +39,7 @@ impl Evidence {
 }
 
 impl Bindings {
-    fn verify(
+    pub(crate) fn verify(
         mut self,
         projected: Self,
         removed: &BTreeSet<Site>,
@@ -56,6 +56,19 @@ impl Bindings {
         )?;
         self.diagnostics
             .verify(projected.diagnostics, removed, translate)?;
+        let mut arguments = projected.trait_arguments;
+        for (site, build, mut types) in self.trait_arguments {
+            for ty in &mut types {
+                Part::translate(ty, translate)?;
+            }
+            let mapped = translate(site)?;
+            if !arguments.remove(&(mapped.clone(), build, types)) {
+                return Err(changed("call's trait arguments", mapped));
+            }
+        }
+        if let Some((site, ..)) = arguments.pop_first() {
+            return Err(changed("call's trait arguments", site));
+        }
         let mut callers = projected.callers;
         for caller in self.callers {
             let translated = translate(caller)?;
@@ -115,6 +128,33 @@ impl Diagnostics {
         removed: &BTreeSet<Site>,
         translate: &impl Fn(Site) -> Result<Site, Conflict>,
     ) -> Result<(), Conflict> {
+        for (site, build, kind) in self.errors {
+            // A diagnostic can span an entire expression with a length-changing repair inside it.
+            let start = translate(Site {
+                end: site.start,
+                ..site.clone()
+            })?;
+            let end = translate(Site {
+                start: site.end,
+                ..site
+            })?;
+            if start.file == end.file && start.start <= end.end {
+                projected.errors.remove(&(
+                    Site {
+                        end: end.end,
+                        ..start
+                    },
+                    build,
+                    kind,
+                ));
+            }
+        }
+        if let Some((site, build, kind)) = projected.errors.pop_first() {
+            return Err(Conflict::Resolution(format!(
+                "Move introduces {kind} in {} at byte {} ({build:?} build)",
+                site.file, site.start
+            )));
+        }
         for binding in self.shadowed {
             projected.shadowed.remove(&translate(binding)?);
         }

@@ -1,0 +1,31 @@
+package ardent:format@0.1.0;
+
+/// Verify a related definition by its name and the receiving block by its keyword.
+interface related-moves {
+    use semantic-move.{document, request, query, fact, plan};
+    record query-group { questions: list<query>, needs-repairs: bool }
+    /// One group per source subtree, in request order, over one project snapshot.
+    query-batch: func(files: list<document>, movements: list<request>) -> result<list<query-group>, string>;
+    record repair-request { movement: request, answers: list<fact> }
+    /// One plan per requested subtree, in order, for a single destination.
+    prepare-batch: func(files: list<document>, requests: list<repair-request>) -> result<list<plan>, string>;
+    record extent { start: u32, end: u32 }
+    record transfer { item: extent, insertion: u32 }
+    record pair { name: extent, block: extent }
+    /// One transfer per pair in request order. Reject the batch if any pair is invalid.
+    propose: func(source: list<u8>, destination: list<u8>, pairs: list<pair>) -> option<list<transfer>>;
+    enum kind { qualifier, caller-import, remove-import }
+    record repair { site: extent, text: string }
+    record caller-request { usage: extent, target: string, change: kind }
+    /// Return one repair per request in order, or reject the whole file.
+    callers: func(source: list<u8>, requests: list<caller-request>) -> option<list<repair>>;
+}
+
+world source-related-moves {
+    export related-moves;
+}
+
+world related-semantic-relocation {
+    include semantic-relocation;
+    export related-moves;
+}

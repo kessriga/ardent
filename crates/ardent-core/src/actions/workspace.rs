@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::ops::Range;
 use std::str;
@@ -15,6 +16,9 @@ pub struct WorkspaceActionOffer {
     pub node_path: String,
     pub granted_by: Vec<String>,
     pub arguments: Vec<ActionParameter>,
+    /// Preview notes keyed by destination node path. Only the path is an argument.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub destination_effects: BTreeMap<String, Vec<String>>,
     pub result: String,
     pub enabled: bool,
 }
@@ -202,6 +206,7 @@ mod tests {
     #[test]
     fn only_a_granted_matching_signature_binds_typed_values() -> io::Result<()> {
         let mut offer = WorkspaceActionOffer {
+            destination_effects: Default::default(),
             id: ActionId::Workspace("demo.set-priority".into()),
             node_path: "tasks.md#Today".into(),
             granted_by: vec!["demo.task".into()],

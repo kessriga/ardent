@@ -394,6 +394,7 @@ mod tests {
         use ardent_core::actions::{ActionId, WorkspaceActionOffer};
 
         let offer = |id: &str, enabled| WorkspaceActionOffer {
+            destination_effects: Default::default(),
             id: ActionId::Workspace(id.into()),
             node_path: "file.rs#method".into(),
             granted_by: vec!["shared.method".into()],

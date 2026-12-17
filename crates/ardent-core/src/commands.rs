@@ -465,6 +465,7 @@ mod tests {
         assert_eq!(members.len(), 2);
         let node = "lib.rs#fn read";
         let offer = WorkspaceActionOffer {
+            destination_effects: Default::default(),
             id: ActionId::Workspace(id.into()),
             node_path: node.into(),
             enabled: true,

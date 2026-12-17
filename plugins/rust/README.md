@@ -70,7 +70,19 @@ body. Both actions are available by default.
 
 Use `>rust.move` to move a method or associated function into another inherent `impl` block for the same type in the
 same crate. Ardent checks generic arguments and bounds and shows any changes to parameter names in the preview. It keeps
-the source block even when empty. Trait members and associated constants cannot move between blocks.
+the source block even when empty.
+
+For a trait method, associated type or associated constant, select the declaration on the trait and choose another trait
+in the same crate. Moving `Engine::reset` to `Control` transfers each override to the matching `Control` block. The
+picker and the agent list the affected implementations for each destination, including those that inherit a default
+without a source edit. For example, moving a default from `Circle: Shape` to `Shape` can give rectangles the method. A
+required member needs a definition for every destination implementation.
+
+Ardent refuses the move if any source implementation lacks a match, even for a default. It checks signatures, calls,
+methods used as function values, qualified paths and trait objects. It can substitute equivalent parameter names, but it
+keeps existing generic bounds and supertraits. Ardent can replace a private import used only for the moved method. It
+keeps shared imports. It refuses a move when it cannot rule out a change to another call, including calls inside macros
+or conditional code. Select a member inside a trait implementation only to reorder it among its siblings.
 
 Move a declaration before or after a sibling using `move-node`. At file scope, in a module, or in a function body, the
 sibling can have a different item kind. The same action reorders trait, impl and extern members, struct and union

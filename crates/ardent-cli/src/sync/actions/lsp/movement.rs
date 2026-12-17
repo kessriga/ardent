@@ -2,6 +2,7 @@
 use super::super::{
     Project, Selection,
     move_worker::Review,
+    relocation::{Destination, Relocation},
     workspace::{self, SourceReplacement, WorkspaceScope, WorkspaceSnapshot},
 };
 use super::{
@@ -27,9 +28,11 @@ mod parameters;
 use ardent_rust_move::{Candidates, Site};
 use parameters::Parameters;
 mod repairs;
+mod traits;
 
 pub(in crate::sync::actions) struct Semantic {
     pub(in crate::sync::actions) command: LanguageCommand,
+    trait_member: bool,
     identifier: Span,
     plugin: FormatPlugin,
     server: Server,
@@ -138,6 +141,8 @@ impl Semantic {
             .into_iter()
             .find(|edit| edit.key() == "system.root.name")?;
         Some(Self {
+            trait_member: command.move_engine.is_some()
+                && owner.type_tag.strip_prefix(&plugin.namespace) == Some(".trait"),
             identifier: span(&selection.file, name.range),
             command: command.clone(),
             plugin: plugin.clone(),
@@ -189,60 +194,76 @@ impl Semantic {
         Ok(files)
     }
 
-    pub(in crate::sync::actions) fn request(
-        node: &Node,
-        parent: &Node,
-        scope: &WorkspaceScope,
-    ) -> io::Result<Request> {
-        let [_, insertion] = scope.replacements.as_slice() else {
-            return Err(error("Expected one removal and one insertion"));
-        };
-        Ok(Request {
+    fn request(node: &Node, dest: &Destination<'_>) -> Request {
+        Request {
             selected: span(&outline::source_file(&node.path), node.range.clone()),
-            destination: span(&outline::source_file(&parent.path), parent.range.clone()),
-            insertion: insertion.range.start as u32,
-        })
+            destination: span(&outline::source_file(&dest.path), dest.range.clone()),
+            insertion: dest.boundary.offset,
+        }
     }
 
-    fn questions(&self, files: &[Document], movement: &Request) -> io::Result<Vec<Query>> {
+    fn questions(
+        &self,
+        files: &[Document],
+        movement: &Request,
+        identifier: &Span,
+    ) -> io::Result<Vec<Query>> {
         let queries = self
             .plugin
             .move_queries(files, movement)
             .map_err(io::Error::other)?;
-        if queries.is_empty()
-            || queries.len() > 4096
+        Self::validate_queries(&movement.selected, identifier, &queries)?;
+        Ok(queries)
+    }
+
+    fn validate_queries(selected: &Span, identifier: &Span, queries: &[Query]) -> io::Result<()> {
+        if queries.len() > 4096
             || !queries
                 .iter()
-                .any(|q| q.kind == QueryKind::References && same(&q.site, &self.identifier))
+                .any(|q| q.kind == QueryKind::References && same(&q.site, identifier))
         {
             return Err(error(
                 "Move needs a bounded query set including references to the selected declaration",
             ));
         }
-        for query in &queries {
-            let site = &query.site;
-            if site.file != movement.selected.file
-                || site.start < movement.selected.start
-                || site.end > movement.selected.end
-                || site.start >= site.end
-            {
-                return Err(error("Move query outside the selected subtree"));
-            }
+        if queries
+            .iter()
+            .any(|q| !repairs::contains(selected, &q.site) || q.site.start >= q.site.end)
+        {
+            return Err(error("Move query outside the selected subtree"));
         }
-        Ok(queries)
+        Ok(())
     }
 
     pub(in crate::sync::actions) fn eligible(
         &self,
         snapshot: &WorkspaceSnapshot,
-        requests: &[Request],
+        relocation: &Relocation,
+        node: &Node,
+        candidates: &[Destination<'_>],
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Vec<bool>> {
+    ) -> io::Result<Vec<Option<Vec<String>>>> {
         let files = self.documents(snapshot, active)?;
-        let mut allowed = self.check_destinations(&files, requests)?;
+        let requests = candidates
+            .iter()
+            .map(|dest| Self::request(node, dest))
+            .collect::<Vec<_>>();
+        let mut allowed = self.check_destinations(&files, &requests)?;
         if self.command.move_engine.is_some() && allowed.contains(&true) {
             let revision = Inputs::new(&self.server.root, &self.server.input_files)?
                 .revision(snapshot.files(), active)?;
+            if self.trait_member {
+                return self.with_documents(&revision, active, |docs, active| {
+                    let review = traits::TraitReview {
+                        node,
+                        snapshot,
+                        relocation,
+                        files: &files,
+                        active,
+                    };
+                    self.trait_offers(docs, review, candidates, requests, allowed)
+                });
+            }
             self.with_documents(&revision, active, |docs, active| {
                 let valid = requests
                     .iter()
@@ -254,7 +275,7 @@ impl Semantic {
                 Ok(())
             })?;
         }
-        Ok(allowed)
+        Ok(allowed.into_iter().map(|ok| ok.then(Vec::new)).collect())
     }
 
     fn candidates<'a>(
@@ -264,13 +285,7 @@ impl Semantic {
         requests: impl Iterator<Item = &'a Request>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Option<Candidates>> {
-        let sites = requests
-            .map(|r| Site {
-                file: r.destination.file.clone(),
-                start: r.insertion,
-                end: r.insertion.saturating_add(1),
-            })
-            .collect();
+        let sites = requests.map(traits::destination).collect();
         docs.worker
             .candidates(snapshot, &self.identifier, sites, active)
     }
@@ -296,20 +311,48 @@ impl Semantic {
         &self,
         snapshot: &WorkspaceSnapshot,
         node: &Node,
-        parent: &Node,
-        mut scope: WorkspaceScope,
+        dest: &Destination<'_>,
         active: &dyn Fn() -> bool,
-        select: impl Fn(&str) -> io::Result<Selection>,
+        relocation: &Relocation,
     ) -> io::Result<WorkspaceScope> {
         let files = self.documents(snapshot, active)?;
-        let movement = Self::request(node, parent, &scope)?;
-        let mut queries = self.questions(&files, &movement)?;
+        let movement = Self::request(node, dest);
+        let mut scope = dest.scope(node);
+        let select = |file: &str| relocation.destination(snapshot, file, active);
         if self.check_destinations(&files, std::slice::from_ref(&movement))? != [true] {
+            // The picker gets a yes/no answer. Direct requests need the provider's reason.
+            self.questions(&files, &movement, &self.identifier)?;
             return Err(error("Move provider marked this destination ineligible"));
         }
         let revision = Inputs::new(&self.server.root, &self.server.input_files)?
             .revision(snapshot.files(), active)?;
         self.with_documents(&revision, active, |docs, active| {
+            if self.trait_member {
+                let review = traits::TraitReview {
+                    node,
+                    snapshot,
+                    relocation,
+                    files: &files,
+                    active,
+                };
+                let mut before = docs.worker.trait_moves(
+                    snapshot,
+                    &self.identifier,
+                    vec![traits::destination(&movement)],
+                    &[],
+                    BTreeSet::new(),
+                    active,
+                )?;
+                let plan = before
+                    .candidates
+                    .pop()
+                    .ok_or_else(|| error("Missing Rust trait evidence"))?
+                    .map_err(io::Error::other)?;
+                let mut batch = traits::TraitBatch::new(review, before);
+                let transfers = self.trait_movements(&mut batch, movement, &plan, scope)?;
+                return self.resolve_trait(docs, &mut batch, transfers, &plan, None);
+            }
+            let mut queries = self.questions(&files, &movement, &self.identifier)?;
             let parameters = if self.command.move_engine.is_some()
                 && let Some(proof) =
                     self.candidates(docs, snapshot, iter::once(&movement), active)?
@@ -327,7 +370,7 @@ impl Semantic {
             imports::check_syntax(&plan, self.command.import_keyword.as_deref())?;
             let map = repairs::apply(
                 repairs::Evidence::new(&facts, &files),
-                &movement,
+                movement,
                 plan,
                 parameters,
                 &mut scope,
@@ -345,7 +388,7 @@ impl Semantic {
                             before: snapshot,
                             after: &projected,
                             identifier: &self.identifier,
-                            destination_owner: map.parameters.owner.as_ref(),
+                            destination_owner: map.owner(),
                             visibility: &map.visibility,
                             removed_imports: &map.removed_imports,
                         },
@@ -434,7 +477,7 @@ impl Semantic {
                 .filter(|loc| !removed.contains(&key(loc)))
                 .map(|loc| {
                     workspace::check_active(active)?;
-                    map.translate(map.parameters.definition(&fact.question.site, loc))
+                    map.translate(map.definition(&fact.question.site, loc))
                 })
                 .collect::<io::Result<Vec<_>>>()?;
             let actual: BTreeSet<_> = actual.iter().map(key).collect();
@@ -543,6 +586,30 @@ impl Semantic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn related_queries_stay_in_the_verified_definition() {
+        let selected = span("lib.rs", 10..40);
+        let id = span("lib.rs", 13..18);
+        let mut queries = vec![Query {
+            kind: QueryKind::References,
+            site: id.clone(),
+        }];
+        assert!(Semantic::validate_queries(&selected, &id, &queries).is_ok());
+        for site in [
+            span("other.rs", 13..18),
+            span("lib.rs", 9..11),
+            span("lib.rs", 39..41),
+            span("lib.rs", 20..20),
+        ] {
+            queries.push(Query {
+                kind: QueryKind::Definition,
+                site,
+            });
+            assert!(Semantic::validate_queries(&selected, &id, &queries).is_err());
+            queries.pop();
+        }
+    }
 
     #[test]
     fn approval_binds_semantic_answers_independently_of_reply_order() -> io::Result<()> {

@@ -556,6 +556,29 @@ fn transfer_saves_and_rechecks_an_existing_receiver_before_rewriting_a_donor() -
             &Default::default(),
             &|| true,
         )?;
+        #[cfg(unix)]
+        let selected = {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = fs::metadata(&donor)?.permissions();
+            fs::set_permissions(&donor, fs::Permissions::from_mode(0o600))?;
+            fs::set_permissions(&receiver, fs::Permissions::from_mode(0o644))?;
+            let denied = selected.commit_workspace(
+                &project,
+                &review.request,
+                &mut Default::default(),
+                &|| true,
+            );
+            let err = denied.expect_err("private note into a shared view");
+            assert!(
+                err.to_string().contains("Incompatible view permissions"),
+                "{err}"
+            );
+            assert_eq!(fs::read(&receiver)?, before);
+            assert_eq!(fs::read(root.join("a.md"))?, source);
+            fs::set_permissions(&donor, permissions.clone())?;
+            fs::set_permissions(&receiver, permissions)?;
+            project.select(target, None, Some(&|| true))?
+        };
         let saved = std::cell::RefCell::new(None);
         let active = || {
             if saved.borrow().is_none()

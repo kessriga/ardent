@@ -11,18 +11,20 @@ type Uses = BTreeSet<Dependency>;
 impl<'db> Model<'db> {
     pub(super) fn impact(
         &self,
-        selected: Definition<'db>,
-        identifier: &Site,
+        selected: Option<(Definition<'db>, &Site)>,
         visibility: &[Site],
         build: Build,
         evidence: &mut Evidence,
     ) -> Result<(), String> {
-        for (profile, site) in self.callers(selected)? {
-            if !evidence.bindings(profile).callers.insert(site) {
-                return Err("Ambiguous Rust Move reference".into());
+        let mut declarations = HashMap::new();
+        if let Some((def, identifier)) = selected {
+            for (profile, site) in self.callers(def)? {
+                if !evidence.bindings(profile).callers.insert(site) {
+                    return Err("Ambiguous Rust Move reference".into());
+                }
             }
+            declarations.insert(def, identifier);
         }
-        let mut declarations = HashMap::from([(selected, identifier)]);
         for target in visibility {
             let name = self.name(self.project.id(&target.file, build)?, target)?;
             let def = NameClass::classify(&self.sema, &name)
@@ -37,7 +39,20 @@ impl<'db> Model<'db> {
             declarations.insert(def, target);
         }
         if evidence.coverage == Coverage::Complete {
-            evidence.coverage = self.glob_imports(selected, &declarations, evidence)?;
+            let mut crates = Vec::new();
+            for def in declarations.keys() {
+                let krate = def
+                    .module(self.sema.db)
+                    .ok_or("Unknown Rust module")?
+                    .krate(self.sema.db);
+                if !crates.contains(&krate) {
+                    crates.push(krate);
+                    evidence.coverage = self.glob_imports(*def, &declarations, evidence)?;
+                    if evidence.coverage != Coverage::Complete {
+                        break;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -137,7 +152,7 @@ impl<'db> Model<'db> {
     }
 }
 
-fn glob_at(root: &SyntaxNode, range: TextRange) -> Option<(ast::UseTree, ast::Path)> {
+pub(super) fn glob_at(root: &SyntaxNode, range: TextRange) -> Option<(ast::UseTree, ast::Path)> {
     let branch = algo::find_node_at_range::<ast::UseTree>(root, range)?;
     if branch.star_token()?.text_range() != range {
         return None;

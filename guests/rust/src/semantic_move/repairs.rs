@@ -1,4 +1,5 @@
 use super::*;
+use ardent_rust_project::identifiers;
 use guest::semantic_move::{ImportTarget, PathSyntax, Repair, RepairKind};
 
 type Dependencies<'a> = BTreeMap<(String, usize), (&'a Span, &'a Span, Module)>;
@@ -100,12 +101,24 @@ pub(super) fn source_import<'tree>(
     label: &str,
 ) -> Option<Node<'tree>> {
     let body = module_body(token)?;
-    body.named_children(&mut body.walk()).find(|n| {
-        n.kind() == "use_declaration"
-            && visibility(*n).is_none()
-            && n.child_by_field_name("argument")
-                .is_some_and(|tree| modules::imports(file, tree, label))
-    })
+    let mut modules = file.imports.borrow_mut();
+    let imports = modules.entry(body.id()).or_insert_with(|| {
+        let mut imports = BTreeMap::new();
+        for item in body.named_children(&mut body.walk()) {
+            if item.kind() == "use_declaration"
+                && visibility(item).is_none()
+                && let Some(tree) = item.child_by_field_name("argument")
+            {
+                for id in modules::import_names(tree) {
+                    let name = identifiers::normalized(file.text(id)).collect::<String>();
+                    imports.entry(name).or_insert_with(|| item.byte_range());
+                }
+            }
+        }
+        imports
+    });
+    let range = imports.get(&identifiers::normalized(label).collect::<String>())?;
+    body.named_descendant_for_byte_range(range.start, range.end)
 }
 
 fn has_glob(node: Node<'_>) -> bool {
@@ -462,8 +475,9 @@ impl Project {
             .ok_or_else(|| format!("Cannot verify dependency in {}", binding.file))?;
         let selected_file = &self.files[&selected.file];
         let target = file.node(binding)?;
+        let item = selected_file.item(selected.start, selected.end)?;
         if let Some(block) =
-            relocation::function_owner(selected_file.item(selected.start, selected.end)?)
+            relocation::function_owner(item).or_else(|| relocation::trait_owner(item))
             && (selected_file.text(selected_file.node(site)?) == "Self"
                 || binding.file == selected.file
                     && block
@@ -503,6 +517,12 @@ impl Project {
                 plan,
             );
         }
+        if relocation::trait_owner(item).is_some()
+            && ancestors(target).any(|n| relocation::trait_owner(n).is_some())
+        {
+            // The worker checks associated paths and their receivers as a group.
+            return Ok(());
+        }
         let implementation = ancestors(decl).find(|p| p.kind() == "impl_item");
         // Trait implementations inherit access from the trait. Inherent members have their own grants.
         if implementation.is_some_and(|p| p.child_by_field_name("trait").is_some()) {
@@ -540,6 +560,8 @@ impl Project {
             warnings: Vec::new(),
         };
         // The enclosing module still supplies the same imports and visibility.
+        let selected = &self.movement.selected;
+        let item = self.files[&selected.file].item(selected.start, selected.end)?;
         if self.same_module()? {
             return Ok(plan);
         }
@@ -551,6 +573,7 @@ impl Project {
                 QueryKind::DependencyReferences => {
                     self.repair_import(answer, answers, &mut plan)?
                 }
+                QueryKind::References if relocation::trait_owner(item).is_some() => {}
                 QueryKind::References => self.repair_callers(answer, &destination, &mut plan)?,
                 QueryKind::Definition | QueryKind::Declaration => self.repair_dependency(
                     answer,

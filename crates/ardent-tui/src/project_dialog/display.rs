@@ -236,6 +236,12 @@ impl Dialog {
                             let marker = if i == selected { "›" } else { " " };
                             lines.push(format!("{marker} {path}"));
                         }
+                        if let Some(notes) = choices
+                            .value()
+                            .and_then(|path| offer.destination_effects.get(path))
+                        {
+                            lines.extend(notes.iter().cloned());
+                        }
                     }
                     for (parameter, value) in offer.arguments.iter().zip(&self.input.values) {
                         lines.push(format!(

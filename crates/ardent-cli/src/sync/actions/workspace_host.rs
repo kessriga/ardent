@@ -14,15 +14,15 @@ use ardent_core::view::AnchorIndex;
 use serde::{Deserialize, Serialize};
 
 use super::workspace::{
-    self, PreparedWorkspaceEdit, SourceReplacement, WorkspaceRegistration, WorkspaceRevisions,
+    self, PreparedWorkspaceEdit, TransferEvidence, WorkspaceRegistration, WorkspaceRevisions,
     WorkspaceSnapshot,
 };
 use super::{
     PreparedEdit, Project, Selection, SourcePreview, StagedSource, TagRevisions, action_revision,
-    refresh_after_edit, source_file, workspace_publish, workspace_receipt,
+    discovery, refresh_after_edit, source_file, workspace_publish, workspace_receipt,
 };
 use crate::sync::views;
-use crate::sync::views::transfer::{Projection, Transfer};
+use crate::sync::views::transfer::{ProjectedTags, Projection, Transfer};
 
 #[derive(Default)]
 pub(crate) struct StagedWorkspace {
@@ -200,6 +200,7 @@ impl Selection {
                 return Err(io::Error::other(format!("Reserved plugin action ID {id}")));
             }
             offers.push(WorkspaceActionOffer {
+                destination_effects: Default::default(),
                 id,
                 node_path: node.path.clone(),
                 granted_by: grant.granted_by.clone(),
@@ -260,7 +261,7 @@ impl Selection {
             .get(&self.file)
             .ok_or_else(|| io::Error::other("The action did not edit its declaration"))?;
         let transfer = if let Some(relocation) = self.relocation.iter().find(|r| r.handles(id)) {
-            let paths = relocation.verify(&edit, node, arguments, &edit.substitutions)?;
+            let paths = relocation.verify(&edit, node, arguments, &edit.transfer)?;
             let mut plugin = self.plugin.clone();
             let outlines = edit
                 .files
@@ -357,7 +358,7 @@ impl Selection {
         let result_file = source_file(&request.edit.result_path);
         let changed = request.edit.files.get(&result_file).ok_or_else(stale)?;
         if let Some(transfer) = &request.transfer {
-            request.verify_transfer(&self, transfer, &request.edit.substitutions)?;
+            request.verify_transfer(&self, transfer, &request.edit.transfer)?;
             transfer.preflight(&project.root)?
         }
         let base = action_revision(&self.plugin, &structure::content_hash(&changed.after));
@@ -460,7 +461,7 @@ impl WorkspaceRequest {
         &self,
         current: &Selection,
         transfer: &Transfer,
-        substitutions: &[SourceReplacement],
+        evidence: &TransferEvidence,
     ) -> io::Result<()> {
         let provider = current
             .relocation
@@ -471,7 +472,7 @@ impl WorkspaceRequest {
             .index
             .and_then(|index| current.outline.nodes.get(index))
             .ok_or_else(stale)?;
-        if provider.verify(&self.edit, node, &self.arguments, substitutions)? != transfer.paths {
+        if provider.verify(&self.edit, node, &self.arguments, evidence)? != transfer.paths {
             return Err(stale());
         }
         Ok(())
@@ -514,7 +515,7 @@ impl WorkspaceRequest {
         inputs: &workspace_publish::PublicationInputs,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
-        let current = self.authorized_selection(project, lock, active)?;
+        let current = self.authorized_selection(project, lock, &ProjectedTags::new(), active)?;
         let resolver = &current.registration(&self.id)?.resolver;
         let mut snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
         inputs.verify_snapshot(&snapshot)?;
@@ -536,7 +537,8 @@ impl WorkspaceRequest {
             }
             if self.verify_fresh_scope(&current, &snapshot, active)? {
                 // Resolution may have taken time. Recheck revisions and grants at exchange.
-                let current = self.authorized_selection(project, lock, active)?;
+                let current =
+                    self.authorized_selection(project, lock, &ProjectedTags::new(), active)?;
                 let resolver = &current.registration(&self.id)?.resolver;
                 inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
                     project,
@@ -549,6 +551,41 @@ impl WorkspaceRequest {
         if let Some(transfer) = &self.transfer {
             transfer.verify(&project.root, &Projection::default())?;
         }
+        Ok(())
+    }
+
+    fn verify_recovery(
+        &self,
+        project: &Project,
+        lock: &File,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let mut expected = self.edit.revisions.clone();
+        for (file, change) in &self.edit.files {
+            expected
+                .files
+                .insert(file.clone(), structure::content_hash(&change.after));
+        }
+        let tags = self.recovery_tags(project, active)?;
+        let capture = || {
+            let current = self.authorized_selection(project, lock, &tags, active)?;
+            let resolver = &current.registration(&self.id)?.resolver;
+            let snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
+            // Transfer::publish checks settings against both approved states during a partial remap.
+            let mut actual = snapshot.revisions();
+            actual
+                .project_settings
+                .clone_from(&expected.project_settings);
+            workspace_publish::verify_revisions(&expected, &actual)?;
+            Ok::<_, io::Error>((current, snapshot))
+        };
+        let (current, mut snapshot) = capture()?;
+        for (file, change) in &self.edit.files {
+            snapshot.project(file, change.before.clone())?;
+        }
+        snapshot.projected_tags = tags.clone();
+        self.verify_fresh_scope(&current, &snapshot, active)?;
+        capture()?;
         Ok(())
     }
 
@@ -576,7 +613,7 @@ impl WorkspaceRequest {
         workspace::verify_scope(&self.edit.replacements, &scope.replacements, active)?;
         workspace::verify_moves(&self.edit.moves, &scope.moves)?;
         if let Some(transfer) = &self.transfer {
-            self.verify_transfer(current, transfer, &scope.substitutions)?;
+            self.verify_transfer(current, transfer, &scope.transfer)?;
             if transfer.semantic_digest != scope.semantic_digest {
                 return Err(io::Error::other(
                     "Move callers or dependencies changed. Preview the action again.",
@@ -589,10 +626,34 @@ impl WorkspaceRequest {
         Ok(true)
     }
 
+    fn recovery_tags(
+        &self,
+        project: &Project,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<ProjectedTags> {
+        let transfer = self.transfer.as_ref().ok_or_else(stale)?;
+        let (mut plugin, definitions, _) =
+            discovery::format(project, &source_file(&self.target), Some(active))?;
+        let outlines = self
+            .edit
+            .files
+            .iter()
+            .map(|(file, change)| {
+                let outline = plugin
+                    .outline(file, &change.before)
+                    .map_err(io::Error::other)?;
+                Ok((file.as_str(), outline))
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let index = AnchorIndex::new(outlines.iter().map(|(file, outline)| (*file, outline)));
+        transfer.recovery_tags(&project.root, &definitions, &index, self.edit.files.keys())
+    }
+
     fn authorized_selection(
         &self,
         project: &Project,
         lock: &File,
+        tags: &ProjectedTags,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Selection> {
         // A previous write may already have renamed this declaration. Resolve its old identity
@@ -602,7 +663,7 @@ impl WorkspaceRequest {
             None,
             Some(active),
             lock.try_clone()?,
-            Some(SourcePreview::Approved(&self.edit)),
+            Some(SourcePreview::Approved(&self.edit, tags)),
             None,
         )?;
         if action_revision(&current.plugin, "") != self.format_revision
@@ -720,6 +781,16 @@ pub(crate) fn recover_workspace(
             |inputs| request.verify_publication(project, lock, inputs, active),
         )
         .map_err(guidance)?;
+    // A view-only recovery has no pending source exchange to trigger the scope check.
+    if request
+        .transfer
+        .as_ref()
+        .is_some_and(|t| t.semantic_digest.is_some())
+    {
+        request
+            .verify_recovery(project, lock, active)
+            .map_err(guidance)?;
+    }
     request
         .finish_authored(project, &mut TagRevisions::new(), &approval, active)
         .map_err(guidance)

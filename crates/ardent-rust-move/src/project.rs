@@ -9,11 +9,12 @@ use ide_db::{
         DependencyBuilder, FileSet, SourceRoot, VfsPath,
     },
 };
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, env};
 
 type Files = BTreeMap<String, String>;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) enum Build {
     Normal,
     Test,

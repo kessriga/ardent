@@ -49,6 +49,151 @@ fn project(source: &str, item: &str, dest: &str, body: &str) -> Result<Project, 
 }
 
 #[test]
+fn related_queries_validate_each_destination_and_keep_request_order() -> Result<(), String> {
+    let src =
+        "trait A {fn reset(&self);} trait B {} impl A for M {fn reset(&self){}} impl B for M {}";
+    let request = |item, owner| {
+        let destination = occurrence("a.rs", src, owner);
+        Request {
+            selected: occurrence("a.rs", src, item),
+            insertion: destination.end - 1,
+            destination,
+        }
+    };
+    let declaration = request("fn reset(&self);", "trait B {}");
+    let definition = request("fn reset(&self){}", "impl B for M {}");
+    let groups = query_batch(library(src), vec![declaration.clone(), definition.clone()])?;
+    assert_eq!(groups.len(), 2);
+    for (group, movement) in groups.iter().zip([&declaration, &definition]) {
+        assert!(!group.needs_repairs);
+        assert_eq!(group.questions[0].kind, QueryKind::References);
+        assert!(
+            group
+                .questions
+                .iter()
+                .all(|q| inside(&movement.selected, &q.site))
+        );
+    }
+    let mut wrong = definition;
+    wrong.insertion -= 1;
+    assert!(query_batch(library(src), vec![declaration, wrong]).is_err());
+    Ok(())
+}
+
+#[test]
+fn batch_queries_skip_other_items_and_check_attached_attributes() -> Result<(), String> {
+    let source = "trait A {#[inline] fn f(&self){self.g()} fn g(&self){}}
+        trait B {} fn other(){unrelated!()}";
+    let destination = occurrence("a.rs", source, "trait B {}");
+    let request = Request {
+        selected: occurrence("a.rs", source, "#[inline] fn f(&self){self.g()}"),
+        insertion: destination.end - 1,
+        destination,
+    };
+    let groups = query_batch(library(source), vec![request.clone()])?;
+    assert!(!groups[0].needs_repairs);
+    assert!(
+        groups[0]
+            .questions
+            .iter()
+            .any(|q| q.kind == QueryKind::Declaration
+                && &source[q.site.start as usize..q.site.end as usize] == "g")
+    );
+    assert!(query_batch(library(&source.replace("inline", "derive")), vec![request]).is_err());
+    Ok(())
+}
+
+#[test]
+fn batch_repairs_keep_cross_module_answers_in_request_order() -> Result<(), String> {
+    let source = "trait A { fn reset(&self){first()} } impl A for M { fn reset(&self){second()} }
+        trait Local {} mod other {pub trait B {} impl B for crate::M {}}
+        pub fn first(){} pub fn second(){} struct M;";
+    let movement = |item: &str, owner: &str| {
+        let destination = occurrence("a.rs", source, owner);
+        Request {
+            selected: occurrence("a.rs", source, item),
+            insertion: destination.end - 1,
+            destination,
+        }
+    };
+    let item = "fn reset(&self){first()}";
+    let moves = vec![
+        movement(item, "pub trait B {}"),
+        movement(item, "trait Local {}"),
+        movement("fn reset(&self){second()}", "impl B for crate::M {}"),
+    ];
+    let groups = query_batch(library(source), moves.clone())?;
+    assert_eq!(
+        groups.iter().map(|g| g.needs_repairs).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    let mut requests = Vec::new();
+    for (movement, group) in moves.into_iter().zip(groups) {
+        if !group.needs_repairs {
+            continue;
+        }
+        let answers = group
+            .questions
+            .into_iter()
+            .map(|question| {
+                let name = &source[question.site.start as usize..question.site.end as usize];
+                let start = source.rfind(name).expect("definition") as u32;
+                let locations = vec![Span {
+                    file: "a.rs".into(),
+                    start,
+                    end: start + name.len() as u32,
+                }];
+                Fact {
+                    question,
+                    locations,
+                }
+            })
+            .collect();
+        requests.push(RepairRequest { movement, answers });
+    }
+    let plans = prepare_batch(library(source), requests.clone())?;
+    assert_eq!(plans.len(), 2);
+    for (plan, expected) in plans.iter().zip(["crate::first", "crate::second"]) {
+        assert_eq!(plan.changes.len(), 1);
+        assert_eq!(plan.changes[0].text, expected);
+    }
+    requests[1].movement.insertion -= 1;
+    assert!(prepare_batch(library(source), requests).is_err());
+    Ok(())
+}
+
+#[test]
+fn trait_transfers_repair_dependencies_but_leave_callers_to_the_worker() -> Result<(), String> {
+    let item = "fn reset(&self)->u8 { helper() }";
+    for (from, to) in [
+        ("trait A", "trait B"),
+        ("impl A for M", "impl B for crate::M"),
+    ] {
+        let source =
+            format!("{from} {{ {item} }} mod other {{ {to} {{}} }} pub fn helper()->u8{{4}}");
+        let destination = occurrence("a.rs", &source, &format!("{to} {{}}"));
+        let request = Request {
+            selected: occurrence("a.rs", &source, item),
+            insertion: destination.end - 1,
+            destination,
+        };
+        let mut helper = occurrence("a.rs", &source, "helper()->u8");
+        helper.end = helper.start + 6;
+        let facts = Component::queries(library(&source), request.clone())?
+            .into_iter()
+            .map(|question| Fact {
+                question,
+                locations: vec![helper.clone()],
+            })
+            .collect();
+        let plan = Component::prepare(library(&source), request, facts)?;
+        assert_eq!(plan.changes.len(), 1);
+        assert_eq!(plan.changes[0].text, "crate::helper");
+    }
+    Ok(())
+}
+
+#[test]
 fn inherent_moves_keep_call_paths_and_both_blocks() -> Result<(), String> {
     let item = "pub fn reset(&mut self){}";
     for source in [
@@ -119,6 +264,35 @@ fn enclosing_parameters_do_not_require_access_to_the_source_module() -> Result<(
             .changes
             .is_empty()
     );
+    Ok(())
+}
+
+#[test]
+fn only_cross_module_moves_look_up_private_imports_in_the_selected_module() -> Result<(), String> {
+    let item = "fn moved() { call(); other(); public(); outer(); }";
+    let text = format!(
+        "use tools::outer; mod inner {{ use crate::tools::{{helper as r#call, other}};
+         pub use crate::tools::public; trait A {{ {item} }} trait B {{}} }} mod dest {{ trait C {{}} }}"
+    );
+    let request = |owner| {
+        let destination = occurrence("a.rs", &text, owner);
+        Request {
+            selected: occurrence("a.rs", &text, item),
+            insertion: destination.end - 1,
+            destination,
+        }
+    };
+    let mut project = Project::load(library(&text), request("trait B {}"))?;
+    project.questions()?;
+    assert!(project.files["a.rs"].imports.borrow().is_empty());
+    project.movement = request("trait C {}");
+    let questions = project.questions()?;
+    let dependencies = questions
+        .iter()
+        .filter(|q| q.kind == QueryKind::DependencyReferences)
+        .map(|q| &text[q.site.start as usize..q.site.end as usize])
+        .collect::<Vec<_>>();
+    assert_eq!(dependencies, ["call", "other"]);
     Ok(())
 }
 

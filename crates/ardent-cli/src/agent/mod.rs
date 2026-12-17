@@ -211,10 +211,12 @@ fn action_signatures(
     let mut actions = Vec::new();
     for offer in &available.workspace {
         let parameters: Vec<_> = offer.arguments.iter().map(parameter).collect();
-        actions.push(
-            json!({"verb":offer.id,"node_path":offer.node_path,"enabled":offer.enabled,
-            "granted-by":offer.granted_by,"parameters":parameters,"result":offer.result}),
-        );
+        let mut signature = json!({"verb":offer.id,"node_path":offer.node_path,"enabled":offer.enabled,
+            "granted-by":offer.granted_by,"parameters":parameters,"result":offer.result});
+        if !offer.destination_effects.is_empty() {
+            signature["destination-effects"] = json!(offer.destination_effects);
+        }
+        actions.push(signature);
     }
     if !available.moves.is_empty() {
         actions.push(json!({"verb":"move-node","node_path":node,

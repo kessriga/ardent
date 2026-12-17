@@ -112,6 +112,44 @@ projection.
 In `visibility`, supply the qualified key of the provider property that controls access. The host translates the key to
 the scanner namespace and checks the owning node's grant, edit range and replacement bytes.
 
+### Move a trait declaration with its definitions
+
+The optional `source-related-moves` world in `wit/related-moves.wit` lets the Rust component check the explicit
+definitions paired by the worker. The host calls `propose` once per source and destination file pair. Parse each
+document once. Each request pairs the definition’s name range with the receiving block’s `impl` keyword range. Return
+one transfer per request, in order, giving the item range and the insertion offset before the block’s closing brace. Use
+UTF-8 byte offsets in the original documents. Reject the entire batch if any pair is invalid. A component without this
+export keeps its single-declaration moves.
+
+The host checks each proposal against the scanned node, including its attached documentation and attributes, and the
+parent’s receiving boundary. Each definition needs both Move grants and its destination must accept the child type. Only
+then may the component request bindings inside the definition. An inherited default contributes to the review without a
+transfer.
+
+In `query-batch`, parse the workspace once. Reuse file-wide checks and visit each selected range with its attached
+attributes and ancestors. Return one group of binding queries per request, in order, starting with the trait
+declaration. Check each destination. The host checks that each group requests references to its own declaration or
+definition, stays inside that subtree and fits the combined query limit. Skip dependency reference queries for moves
+within a module. For moves across modules, look up private imports once per source module.
+
+Set `needs-repairs` only for transfers that cross modules and need dependency checks. The host still verifies every
+group’s bindings. For each destination, the host sends the marked transfers and their answers to `prepare-batch`. Parse
+the workspace once, check each destination and return one plan per transfer in request order. The host checks each
+repair against that transfer’s answers. Leave references to the moving member to `callers`. If a default and an override
+need the same visibility change, the host checks both requests and applies the edit once.
+
+In `callers`, parse the original file once. Return one repair per request in order. Reject the batch if any identifier
+or repair is invalid. For a qualified use, return the range of the old trait path and its replacement. For a method that
+needs an import, return the insertion point before the enclosing module item. If the worker proves that a private import
+serves only the moved member, the host supplies the imported name instead. Return the range of that private import. For
+`remove-import`, return empty text and reject any request that does not identify a standalone private import. For an
+insertion or replacement, supply a single anonymous import such as `use crate::control::Control as _;` with a trailing
+newline. Use the path visible from that caller, including a local dependency’s alias or a public re-export.
+
+The host compares each range with the worker’s evidence, checks the command’s import keyword and verifies that the new
+path resolves to the destination trait. Ardent rechecks the combined result and the affected implementations before
+publication and recovery.
+
 ### Move between generic implementations
 
 The optional `source-move-parameters` export receives the source bytes, the selected function range, pairs of enclosing

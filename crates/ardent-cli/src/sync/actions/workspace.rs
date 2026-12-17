@@ -76,11 +76,17 @@ pub(crate) trait WorkspaceProvider: Send + Sync {
 
 #[derive(Clone, Default)]
 pub(crate) struct WorkspaceScope {
-    pub substitutions: Vec<SourceReplacement>,
+    pub transfer: TransferEvidence,
     pub semantic_digest: Option<String>,
     pub notes: Vec<String>,
     pub replacements: Vec<SourceReplacement>,
     pub moves: Vec<ReviewedMove>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TransferEvidence {
+    pub related: Vec<(String, String)>,
+    pub substitutions: Vec<SourceReplacement>,
 }
 
 #[derive(Clone)]
@@ -403,7 +409,7 @@ impl WorkspaceSnapshot {
             super::workspace_publish::review_moves(&self.root, &edit.moves, self.files(), active)?;
         self.verify_move_policy(&edit.moves, &move_directories, active)?;
         Ok(PreparedWorkspaceEdit {
-            substitutions: scope.substitutions.clone(),
+            transfer: scope.transfer.clone(),
             semantic_digest: scope.semantic_digest.clone(),
             notes: scope.notes.clone(),
             result_path: edit.result_path,
@@ -547,7 +553,7 @@ mod file_bytes {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PreparedWorkspaceEdit {
     #[serde(skip)]
-    pub substitutions: Vec<SourceReplacement>,
+    pub transfer: TransferEvidence,
     #[serde(skip)]
     pub semantic_digest: Option<String>,
     #[serde(skip)]

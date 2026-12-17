@@ -24,6 +24,7 @@ mod placement;
 mod placement_discovery;
 mod properties;
 mod property_edits;
+pub mod related_moves;
 pub(crate) mod relocation;
 mod rename_bindings;
 mod rename_shorthands;

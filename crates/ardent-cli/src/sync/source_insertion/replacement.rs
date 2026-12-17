@@ -463,6 +463,27 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn donors_may_have_different_creation_times_but_must_share_access() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let a = Path::new("a");
+        let b = Path::new("b");
+        fs::write(root.path().join(a), "one")?;
+        fs::write(root.path().join(b), "two")?;
+        let first = Target::open(root.path(), a, b"one")?;
+        let second = Target::open(root.path(), b, b"two")?;
+        assert!(first.same_access(&second)?);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = root.path().join(b);
+            let mode = path.metadata()?.permissions().mode();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode ^ 0o040))?;
+            assert!(!first.same_access(&Target::open(root.path(), b, b"two")?)?);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn only_project_writers_fall_back_on_an_unsupported_exchange() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         let name = Path::new("source.rs");

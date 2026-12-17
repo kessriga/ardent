@@ -1000,6 +1000,9 @@ supplies an empty string. Commands still check the values and ask for missing in
 
 ### Review a proposed edit
 
+Ardent checks and applies source changes. A successful edit does not guarantee that the program compiles. After a
+refactoring, you or your agent should run the project’s build and tests.
+
 Create and Rename use the same Actions window. For Create, you can start with `o`, the Actions list, the command menu or
 the message bar. Enter submits the draft for review. The file stays unchanged until you approve.
 
@@ -1072,8 +1075,36 @@ the same move. For example, ask it to move `src/lib.rs#mod engine/fn reset` into
 Review the caller changes, imports and any changes to visibility before approving. Only the declaration and its
 descendants move. Dependencies and implementation blocks stay in place. A public path change can break callers outside
 the project. Move requires a language server that can verify bindings in both versions of the workspace. If Ardent
-cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. Trait
-members, modules and moves across crates are outside the current scope.
+cannot establish module ownership, resolve a use or obtain a required property grant, it stops before writing. You
+cannot move a module or move a declaration into another crate.
+
+To move a trait method, associated type or associated constant, select its declaration on the trait. For example, move
+`src/lib.rs#trait Engine/fn reset` to `src/lib.rs#trait Control`. Review the declaration, each explicit definition and
+any caller changes together. Ardent keeps the implementation blocks, even when empty. It can update
+`Engine::reset(&motor)` and replace a private import of `Engine` with `use crate::Control as _;` for `motor.reset()`. If
+the module also calls `motor.start()` on `Engine`, Ardent keeps the original import. If the last use disappears and the
+caller needs no new import, the preview can include removal of the old private import. Ardent checks imports in nested
+modules separately. A call to `crate::Engine::start(&motor)` already names the trait and needs no import. If the
+destination trait lives in a private module, Ardent can use a public re-export visible to the caller.
+
+When the default or an override crosses a module boundary, Ardent can qualify a call such as `helper()` as
+`crate::engine::helper()`. The helper stays in place. Review any change to its visibility before approving.
+
+Every type that implements the source trait needs a matching implementation of the destination trait, even if it
+inherits the default. Ardent compares the type’s generic arguments separately from the trait’s. Extra destination
+implementations can inherit that default. For example, if `Circle: Shape` declares
+`fn is_empty(&self) -> bool { self.area() == 0 }` and `Shape` supplies `area`, you can move `is_empty` to `Shape`. The
+destination picker and the agent show which circles keep an override, which inherit the default and which other shapes
+gain it. You choose only the destination trait.
+
+Move leaves bounds and supertraits unchanged. It stops if it finds that a caller needs a stronger bound, a default calls
+a method available only on the source trait, a trait object would become invalid or another call would become ambiguous.
+Move also stops if a call would switch implementations, even when both use the same default method. For a generic call,
+Ardent must be able to verify the trait arguments. For example, `Reader::read(self)` in a default method must not switch
+from `Reader<u8>` to `Reader<u16>`. Ardent can also refuse a move if rust-analyzer omits a helper’s const arguments.
+Ardent distinguishes two types named `Key` in different modules. Renaming a trait parameter from `T` to `Value` still
+allows a helper to receive `Wrapper<Value>` in place of `Wrapper<T>`. You cannot move an override on its own or create a
+missing implementation with Move. Check public trait changes for callers and implementations outside the project.
 
 You can also move one method or associated function to another inherent `impl` block for the same type in the same
 crate. For example, select `src/lib.rs#impl Engine.1/fn reset` and choose `src/lib.rs#impl Engine.2`. Ardent keeps the
@@ -1146,7 +1177,9 @@ unchanged. If a fresh check finds different callers or dependencies, review the 
 
 The worker uses the Rust files and Cargo manifests in the review. It does not run Cargo, build scripts or procedural
 macros, or load the standard library and external crates. A move that depends on information it cannot resolve may be
-unavailable. Preview does not compile the project. Run your build and tests after applying a move.
+unavailable. Preview does not compile the project. For example, a default method that returns `*self` from `&self` can
+stop compiling if the destination trait lacks the source trait’s `Copy` bound. Run the project’s build and tests after
+applying the move.
 
 A hosted plan can edit a caller before moving the declaration. If an earlier step renames a file, initializes saved
 properties, deletes a subtree or remaps node paths, review the move in a separate plan after that step.
@@ -1191,8 +1224,10 @@ conflict and keeps your text. Before it writes a pending file, sync checks that 
 action grant and resolver inputs still match the approved edit.
 
 For a subtree move, sync uses the approved path mapping to transfer saved entries to the receiving file and repair
-references in other views and project settings. Keep the private approval until sync finishes these writes. If a move
-committed and the outline failed to refresh, run `ardent sync`. Submitting the move again would request another edit.
+references in other views and project settings. A new view file inherits the source view’s permissions. Move stops if
+the permissions of the views that send and receive entries are incompatible. Keep the private approval until sync
+finishes these writes. If a move committed and the outline failed to refresh, run `ardent sync`. Submitting the move
+again would request another edit.
 
 For a Rust move or rename, sync asks the language server to resolve the original declaration and its references again
 before each remaining write. Rust moves also repeat the worker checks. For a module rename, sync also checks which file

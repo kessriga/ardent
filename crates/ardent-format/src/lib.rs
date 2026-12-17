@@ -19,7 +19,7 @@ pub use runtime::relocation::{Boundary as ReceivingBoundary, Selection as Reloca
 pub use runtime::value::{ValueCommand, ValuePlugin, ValuePlugins};
 pub use runtime::view::{Backlink, ViewHost};
 pub use runtime::{MAX_SOURCE_BYTES, RuntimeError};
-pub use runtime::{move_parameters, semantic_move};
+pub use runtime::{move_parameters, related_moves, semantic_move};
 
 /// The syntax change needed when a rename expands or contracts a record shorthand.
 #[derive(Clone, Debug, PartialEq, Eq)]

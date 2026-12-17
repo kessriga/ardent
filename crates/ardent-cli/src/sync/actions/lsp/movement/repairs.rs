@@ -77,7 +77,7 @@ fn verify_visibility(
 
 pub(super) fn apply(
     evidence: Evidence<'_>,
-    request: &Request,
+    request: Request,
     plan: Plan,
     mut parameters: Parameters,
     scope: &mut WorkspaceScope,
@@ -88,16 +88,8 @@ pub(super) fn apply(
         edits: mem::take(&mut parameters.edits),
         ..Default::default()
     };
-    scope.notes = plan.warnings;
-    for change in plan.changes {
-        workspace::check_active(active)?;
-        if let RepairKind::Visibility(_) = &change.kind {
-            scope.notes.push(change.reason.clone());
-        }
-        approved.authorize(request, &evidence, &plan.syntax, change, &select, active)?;
-    }
-    workspace::check_active(active)?;
-    approved.relocate(request, scope, parameters)
+    approved.add_plan(&request, &evidence, plan, scope, select, active)?;
+    approved.relocate(vec![(request, parameters)], scope)
 }
 
 type Location<'a> = (&'a str, u32, u32);
@@ -146,7 +138,7 @@ impl<'a> Evidence<'a> {
 }
 
 #[derive(Default)]
-struct Approved {
+pub(super) struct Approved {
     edits: Vec<SourceReplacement>,
     visibility: Vec<Span>,
     imports: Vec<Import>,
@@ -154,6 +146,34 @@ struct Approved {
 }
 
 impl Approved {
+    pub(super) fn related(edits: Vec<SourceReplacement>, imports: Vec<Import>) -> Self {
+        Self {
+            edits,
+            imports,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn add_plan(
+        &mut self,
+        request: &Request,
+        evidence: &Evidence<'_>,
+        plan: Plan,
+        scope: &mut WorkspaceScope,
+        select: impl Fn(&str) -> io::Result<Selection>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        scope.notes.extend(plan.warnings);
+        for change in plan.changes {
+            workspace::check_active(active)?;
+            if let RepairKind::Visibility(_) = &change.kind {
+                scope.notes.push(change.reason.clone());
+            }
+            self.authorize(request, evidence, &plan.syntax, change, &select, active)?;
+        }
+        workspace::check_active(active)
+    }
+
     fn authorize(
         &mut self,
         request: &Request,
@@ -180,6 +200,16 @@ impl Approved {
             RepairKind::Visibility(property) => {
                 let binding =
                     verify_visibility(&mut select(&site.file)?, &change, property, facts, active)?;
+                if self.visibility.iter().any(|other| same(other, &binding)) {
+                    if self.edits.iter().any(|edit| {
+                        edit.file == site.file
+                            && edit.range == range(site)
+                            && edit.new == change.text
+                    }) {
+                        return Ok(());
+                    }
+                    return Err(error("Conflicting Rust visibility repairs"));
+                }
                 self.visibility.push(binding);
             }
             RepairKind::RemoveImport(target) => {
@@ -212,11 +242,10 @@ impl Approved {
         Ok(())
     }
 
-    fn relocate(
+    pub(super) fn relocate(
         self,
-        request: &Request,
+        movements: Vec<(Request, Parameters)>,
         scope: &mut WorkspaceScope,
-        parameters: Parameters,
     ) -> io::Result<Translation> {
         let Self {
             mut edits,
@@ -224,53 +253,58 @@ impl Approved {
             imports,
             removed_imports,
         } = self;
-        let [removal, insertion] = scope.replacements.as_mut_slice() else {
-            return Err(error("Expected one removal and one insertion"));
-        };
-        let old = &removal.old;
-        let prefix = insertion
-            .new
-            .find(old)
-            .ok_or_else(|| error("Missing relocation payload"))?;
+        if movements.is_empty() || scope.replacements.len() != movements.len() * 2 {
+            return Err(error("Expected one removal and insertion per subtree"));
+        }
         edits.sort_by_key(|e| (e.file.clone(), e.range.start, e.range.end));
-        let payload = workspace::repaired_text(
-            &request.selected.file,
-            range(&request.selected),
-            old,
-            &edits,
-        )?;
-        insertion
-            .new
-            .replace_range(prefix..prefix + old.len(), &payload);
-        let selected = request.selected.clone();
-        let at = request.insertion as usize;
-        let mut result = at + prefix;
-        let mut outside = vec![removal.clone(), insertion.clone()];
-        scope.substitutions.clear();
-        for edit in edits {
-            if contains(&selected, &span(&edit.file, edit.range.clone())) {
-                scope.substitutions.push(edit);
-            } else {
-                outside.push(edit);
+        let mut outside = std::mem::take(&mut scope.replacements);
+        let mut payloads = Vec::new();
+        scope.transfer.substitutions.clear();
+        for ((request, parameters), pair) in movements.into_iter().zip(outside.chunks_exact_mut(2))
+        {
+            let [removal, insertion] = pair else {
+                return Err(error("Missing transfer"));
+            };
+            let old = &removal.old;
+            let prefix = insertion
+                .new
+                .find(old)
+                .ok_or_else(|| error("Missing relocation payload"))?;
+            let selected = &request.selected;
+            let (local, remaining) = edits
+                .into_iter()
+                .partition::<Vec<_>, _>(|e| contains(selected, &span(&e.file, e.range.clone())));
+            edits = remaining;
+            let payload = workspace::repaired_text(&selected.file, range(selected), old, &local)?;
+            insertion
+                .new
+                .replace_range(prefix..prefix + old.len(), &payload);
+            payloads.push(Payload {
+                selected: request.selected,
+                destination: request.destination.file,
+                result: request.insertion as usize + prefix,
+                inside: Offsets::new(&local)?,
+                parameters,
+            });
+            scope.transfer.substitutions.extend(local);
+        }
+        outside.extend(edits);
+        for (pair, payload) in outside.chunks_exact(2).zip(&mut payloads) {
+            let at = pair[1].range.start;
+            for edit in &outside {
+                if edit.file == payload.destination && edit.range.start < at {
+                    payload.result = payload
+                        .result
+                        .checked_sub(edit.range.len())
+                        .ok_or_else(|| error("Invalid projected insertion"))?
+                        + edit.new.len();
+                }
             }
         }
-        for edit in &outside {
-            if edit.file == request.destination.file && edit.range.start < at {
-                result = result
-                    .checked_sub(edit.range.len())
-                    .ok_or_else(|| error("Invalid projected insertion"))?
-                    + edit.new.len();
-            }
-        }
-        let inside = Offsets::new(&scope.substitutions)?;
         let external = Offsets::new(&outside)?;
         scope.replacements = outside;
         let mut map = Translation {
-            parameters,
-            selected,
-            destination: request.destination.file.clone(),
-            result,
-            inside,
+            payloads,
             outside: external,
             imports: Vec::new(),
             visibility,
@@ -366,12 +400,16 @@ impl Offsets {
     }
 }
 
-pub(super) struct Translation {
-    pub parameters: Parameters,
+struct Payload {
+    parameters: Parameters,
     selected: Span,
     destination: String,
     result: usize,
     inside: Offsets,
+}
+
+pub(super) struct Translation {
+    payloads: Vec<Payload>,
     outside: Offsets,
     pub(super) imports: Vec<(Span, Span)>,
     pub(super) visibility: Vec<Span>,
@@ -383,14 +421,15 @@ impl Translation {
         // Equal-offset insertions retain provider order. Translation points just past all of them.
         let mut lengths = BTreeMap::new();
         for import in imports.into_iter().rev() {
-            let end = self.translate(&import.site)?.end as usize;
-            let length = lengths.entry(import.site.start).or_insert(0);
+            let mapped = self.translate(&import.site)?;
+            let end = mapped.end as usize;
+            let length = lengths.entry((mapped.file.clone(), end)).or_insert(0);
             *length += import.length;
             let start = end
                 .checked_sub(*length)
                 .ok_or_else(|| error("Invalid import offset"))?;
             let site = span(
-                &self.destination,
+                &mapped.file,
                 start + import.name.start..start + import.name.end,
             );
             self.imports.push((site, self.translate(&import.owner)?));
@@ -398,25 +437,32 @@ impl Translation {
         Ok(())
     }
 
+    pub(super) fn owner(&self) -> Option<&Span> {
+        self.payloads.first()?.parameters.owner.as_ref()
+    }
+
+    pub(super) fn definition<'a>(&'a self, usage: &Span, original: &'a Span) -> &'a Span {
+        self.payloads
+            .iter()
+            .find(|p| contains(&p.selected, usage))
+            .map_or(original, |p| p.parameters.definition(usage, original))
+    }
+
     pub(super) fn translate(&self, site: &Span) -> io::Result<Span> {
-        let moved = contains(&self.selected, site);
-        let offsets = if moved { &self.inside } else { &self.outside };
-        let mut end = offsets.end(site)?;
-        let file = if moved {
-            end = end
-                .checked_sub(self.selected.start as usize)
-                .ok_or_else(|| error("Lost declaration binding"))?
-                + self.result;
-            &self.destination
-        } else {
-            &site.file
-        };
-        let start = end
-            .checked_sub(if moved {
-                self.parameters.length(site)
+        let (file, end, len) =
+            if let Some(p) = self.payloads.iter().find(|p| contains(&p.selected, site)) {
+                let end = p
+                    .inside
+                    .end(site)?
+                    .checked_sub(p.selected.start as usize)
+                    .ok_or_else(|| error("Lost declaration binding"))?
+                    + p.result;
+                (&p.destination, end, p.parameters.length(site))
             } else {
-                range(site).len()
-            })
+                (&site.file, self.outside.end(site)?, range(site).len())
+            };
+        let start = end
+            .checked_sub(len)
             .ok_or_else(|| error("Invalid projected location"))?;
         Ok(span(file, start..end))
     }
@@ -509,7 +555,7 @@ mod tests {
         };
         let result = apply(
             Evidence::new(&[], &[]),
-            &request,
+            request,
             plan,
             Parameters::default(),
             &mut WorkspaceScope::default(),

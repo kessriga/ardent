@@ -2,6 +2,14 @@ use super::*;
 use crate::actions::names;
 use ardent_rust_project::{self as cargo, TargetKind};
 
+impl File {
+    fn is_conditional(&self) -> bool {
+        *self
+            .conditional
+            .get_or_init(|| conditional(self, self.tree.root_node()))
+    }
+}
+
 fn conditional(file: &File, node: Node<'_>) -> bool {
     let attributes = std::iter::successors(node.prev_named_sibling(), |n| n.prev_named_sibling())
         .take_while(|n| {
@@ -21,30 +29,36 @@ fn conditional(file: &File, node: Node<'_>) -> bool {
 }
 
 pub(super) fn imports(file: &File, tree: Node<'_>, label: &str) -> bool {
+    import_names(tree).any(|id| names::same(file.text(id), label))
+}
+
+pub(super) fn import_names(tree: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     let mut pending = vec![tree];
-    while let Some(node) = pending.pop() {
-        let binding = match node.kind() {
-            "use_as_clause" => node.child_by_field_name("alias"),
-            "scoped_use_list" => {
-                pending.extend(node.child_by_field_name("list"));
-                continue;
+    std::iter::from_fn(move || {
+        while let Some(node) = pending.pop() {
+            let binding = match node.kind() {
+                "use_as_clause" => node.child_by_field_name("alias"),
+                "scoped_use_list" => {
+                    pending.extend(node.child_by_field_name("list"));
+                    continue;
+                }
+                "use_list" => {
+                    pending.extend(node.named_children(&mut node.walk()));
+                    continue;
+                }
+                "self" => node
+                    .parent()
+                    .and_then(|list| list.parent())
+                    .and_then(|scope| scope.child_by_field_name("path"))
+                    .map(|path| name(path).unwrap_or(path)),
+                _ => Some(name(node).unwrap_or(node)),
+            };
+            if binding.is_some() {
+                return binding;
             }
-            "use_list" => {
-                pending.extend(node.named_children(&mut node.walk()));
-                continue;
-            }
-            "self" => node
-                .parent()
-                .and_then(|list| list.parent())
-                .and_then(|scope| scope.child_by_field_name("path"))
-                .map(|path| name(path).unwrap_or(path)),
-            _ => Some(name(node).unwrap_or(node)),
-        };
-        if binding.is_some_and(|id| names::same(file.text(id), label)) {
-            return true;
         }
-    }
-    false
+        None
+    })
 }
 
 impl Project {
@@ -55,7 +69,15 @@ impl Project {
             if file.ends_with(".rs") {
                 let tree = guest::parse_tree(&tree_sitter_rust::LANGUAGE.into(), text.as_bytes())
                     .map_err(|e| e.to_string())?;
-                self.files.insert(file, File { text, tree });
+                self.files.insert(
+                    file,
+                    File {
+                        text,
+                        tree,
+                        conditional: OnceCell::new(),
+                        imports: RefCell::default(),
+                    },
+                );
             }
         }
         self.binaries = targets
@@ -160,7 +182,7 @@ impl Project {
                 .get(&(krate.clone(), path[..depth].to_vec()))
                 .ok_or("Unknown Rust module")?;
             let file = &self.files[&site.file];
-            if conditional(file, file.node(site)?) || conditional(file, file.tree.root_node()) {
+            if conditional(file, file.node(site)?) || file.is_conditional() {
                 return Err(format!(
                     "Cannot verify conditional Rust module {}",
                     path[..depth].join("::")
@@ -184,7 +206,7 @@ impl Project {
         ] {
             self.check_module_conditions(path)?;
             let file = &self.files[&site.file];
-            if conditional(file, file.tree.root_node()) {
+            if file.is_conditional() {
                 return Err(format!(
                     "Cannot verify conditional compilation in {}",
                     site.file
@@ -196,6 +218,7 @@ impl Project {
         let item = syntax.item(selected.start, selected.end)?;
         let label = syntax.text(name(item)?);
         if relocation::function_owner(item).is_none()
+            && relocation::trait_owner(item).is_none()
             && source.is_empty()
             && self.binaries.contains(&selected.file)
             && item.kind() == "function_item"
@@ -237,11 +260,15 @@ impl Project {
                 .find(|n| n.kind() == "declaration_list")
                 .ok_or("Expected inline Rust module")?
         };
-        let from = relocation::function_owner(item);
-        let to = body.parent().filter(|p| relocation::inherent(*p));
+        let from = relocation::function_owner(item).or_else(|| relocation::trait_owner(item));
+        let to = body
+            .parent()
+            .filter(|p| relocation::inherent(*p) || relocation::trait_block(*p));
         match (from, to) {
             (Some(a), Some(b)) => {
-                if (selected.file == self.movement.destination.file && a == b)
+                if a.kind() != b.kind()
+                    || relocation::inherent(a) != relocation::inherent(b)
+                    || (selected.file == self.movement.destination.file && a == b)
                     || conditional(syntax, a)
                     || conditional(destination, b)
                     || !inside(
@@ -250,10 +277,11 @@ impl Project {
                     )
                     || at + 1 != body.end_byte()
                 {
-                    return Err("Invalid or conditional inherent implementation".into());
+                    return Err("Invalid or conditional Rust member destination".into());
                 }
             }
-            (None, None) if target != source => {}
+            (None, None)
+                if target != source && body.parent().is_none_or(|p| p.kind() == "mod_item") => {}
             (None, None) => {
                 return Err("Use sibling placement in the current Rust module".into());
             }
