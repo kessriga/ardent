@@ -320,6 +320,7 @@ impl Selection {
                 crate::browse::check_calculation(&document, &path, &key)?;
             }
         }
+        edit.creation_rules = Some(resolved.rules);
         Ok(Preview::Complete(edit))
     }
 

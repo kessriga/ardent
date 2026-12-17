@@ -81,6 +81,7 @@ impl Selection {
             .map(|node| (node.path.clone(), node.fingerprint.clone()))
             .collect();
         Ok(PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: Some(Box::new(DeletedSubtree {
                 root: deletion.root,

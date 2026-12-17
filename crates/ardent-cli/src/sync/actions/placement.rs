@@ -172,6 +172,7 @@ impl Selection {
             return Ok(None);
         };
         Ok(Some(PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: None,
             displaced: remapped.keys().cloned().collect(),

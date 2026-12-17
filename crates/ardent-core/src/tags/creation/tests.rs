@@ -43,6 +43,7 @@ fn schema() -> Result<TagDefinitions, String> {
 
 fn signature(ty: &str) -> CreateSignature {
     CreateSignature {
+        requirements_revision: String::new(),
         child_type: ty.into(),
         nodes: vec![DraftNode {
             owner: ".".into(),

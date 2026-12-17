@@ -45,6 +45,7 @@ pub(super) fn prepare(
     let moved = survivors(before, &after, child, &span, &bytes)?;
     Ok(Insertion {
         edit: PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: None,
             bytes,

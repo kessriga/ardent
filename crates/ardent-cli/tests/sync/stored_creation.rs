@@ -547,3 +547,64 @@ tag-extensions:
     assert!(fs::read_to_string(project.path(SIDECAR))?.contains("2028-02-29"));
     Ok(())
 }
+
+fn scoring_project(formula: &str) -> Result<Project, Box<dyn std::error::Error>> {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    set_formula(&project, formula)?;
+    Ok(project)
+}
+
+fn set_formula(project: &Project, formula: &str) -> io::Result<()> {
+    project.write(".ardent/config.yaml", &format!(
+        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    properties:\n      score: {{type: integer, formula: '{formula}'}}\n    requires: [review.score]\ntag-extensions:\n  markdown.heading: {{tags: [review]}}\n"
+    ))
+}
+
+#[test]
+fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> TestResult {
+    let project = scoring_project("this.value + 1")?;
+    let preview = |values: &[&str]| {
+        let mut args = vec!["preview", "notes.md", "create-node", "markdown.heading"];
+        args.extend_from_slice(values);
+        json_preview(action(&project, &args)?)
+    };
+    let pending = preview(&["New"])?;
+    let scope = pending["scope"].as_str().ok_or("missing scope")?;
+    let ready = preview(&["New", "2"])?;
+    let digest = ready["digest"].as_str().ok_or("missing digest")?;
+    set_formula(&project, "this.value * 50")?;
+    assert_ne!(preview(&["New"])?["scope"], scope);
+    assert_ne!(preview(&["New", "2"])?["digest"], digest);
+    rejected(action(
+        &project,
+        &[
+            "preview",
+            "notes.md",
+            "--scope",
+            scope,
+            "--initialize",
+            &binding("system.root.name", "New"),
+            "--initialize",
+            &binding("review.score", "2"),
+            "create-node",
+            "markdown.heading",
+        ],
+    )?);
+    rejected(action(
+        &project,
+        &[
+            "run",
+            "notes.md",
+            "--digest",
+            digest,
+            "create-node",
+            "markdown.heading",
+            "New",
+            "2",
+        ],
+    )?);
+    assert_eq!(fs::read(project.path("notes.md"))?, b"");
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    Ok(())
+}

@@ -149,6 +149,7 @@ impl StagedSource {
 }
 
 pub(crate) struct PreparedEdit {
+    pub(super) creation_rules: Option<String>,
     pub(crate) stored: Option<StoredInitialization>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
@@ -168,6 +169,10 @@ impl PreparedEdit {
 
     pub(crate) fn candidate_digest(&self) -> String {
         let mut source = structure::content_hash(&self.bytes);
+        if let Some(rules) = &self.creation_rules {
+            source.push(':');
+            source.push_str(rules);
+        }
         if !self.remapped.is_empty() {
             let mut permutation = Vec::new();
             for (old, new) in &self.remapped {

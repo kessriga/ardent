@@ -609,6 +609,7 @@ impl EditSource<'_> {
             return Err(stale());
         }
         Ok(PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: None,
             remapped: Default::default(),
@@ -757,6 +758,7 @@ impl EditSource<'_> {
         }
         let path = outline.nodes[index].path.clone();
         Ok(PreparedEdit {
+            creation_rules: None,
             stored: None,
             deleted: None,
             remapped,

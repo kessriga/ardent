@@ -122,6 +122,28 @@ impl TagDefinitions {
         Ok(())
     }
 
+    /// Bind approval to the requirements and formulas of the actual draft types.
+    pub fn creation_requirements<'a>(
+        &self,
+        types: impl Iterator<Item = &'a str>,
+    ) -> Result<String, String> {
+        let mut hash = blake3::Hasher::new();
+        for ty in types.collect::<BTreeSet<_>>() {
+            let sources = self
+                .presentation_sources(ty, &[])
+                .map_err(|e| e.to_string())?;
+            for (key, owners) in self.requirements(ty, &[]).map_err(|e| e.to_string())? {
+                let def = self.property_definition(&key);
+                let formula = def.as_ref().and_then(|d| self.formula(d));
+                let inherited = self.prototype_value(ty, &[], &key);
+                let expression = sources.for_field(&key, inherited.as_deref());
+                let rule = (ty, key, owners, formula, inherited, expression);
+                hash.update(&serde_json::to_vec(&rule).map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(hash.finalize().to_hex().to_string())
+    }
+
     /// Validate the prospective structure and resolve contextual input types, restrictions and requirements.
     /// Source slots retain the component order. Missing, writable project values follow in declaration order.
     pub fn resolve_creation(&self, signature: &mut CreateSignature) -> Result<(), String> {
@@ -130,6 +152,8 @@ impl TagDefinitions {
         }
         let mut draft = signature.clone();
         self.resolve_nodes(&mut draft)?;
+        draft.requirements_revision =
+            self.creation_requirements(draft.nodes.iter().map(|node| node.node_type.as_str()))?;
         *signature = draft;
         Ok(())
     }

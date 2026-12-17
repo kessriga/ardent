@@ -304,6 +304,7 @@ mod tests {
                     return Err(RuntimeError::Invalid("unknown draft binding"));
                 }
                 Ok(CreateSignature {
+                    requirements_revision: String::new(),
                     child_type: child.to_owned(),
                     nodes: Vec::new(),
                     properties: Vec::new(),
