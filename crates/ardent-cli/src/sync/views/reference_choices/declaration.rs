@@ -52,7 +52,7 @@ pub(in crate::sync) fn validate(
         return Ok(None);
     };
     if field == TagRequires {
-        for key in definitions.local_requirements(&target.field) {
+        for key in &definitions.local_requirements(&target.field) {
             let def = definitions
                 .property_for(&target.field, &[], key)
                 .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;

@@ -308,7 +308,14 @@ impl TagDefinitions {
                         }
                     }
                 }
-                self.tag_fields_mut(key).ok_or("Missing tag")?.requires = keys;
+                if self.local_requirements(key) != keys {
+                    self.tag_fields_mut(key).ok_or("Missing tag")?.requires = keys;
+                    if self.custom.contains_key(key)
+                        && let Some(extension) = self.extensions.get_mut(key)
+                    {
+                        extension.values.requires.clear();
+                    }
+                }
             }
             TagDescription => {
                 self.custom

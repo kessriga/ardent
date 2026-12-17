@@ -1063,7 +1063,9 @@ impl TagDefinitions {
         if let Some(setting) = extension.and_then(|e| e.property_overrides.get(name)) {
             definition.show_when_empty = Some(setting.show_when_empty);
         }
-        definition.required |= self.local_requirements(owner).iter().any(|k| k == key);
+        definition.required |= ["tag-definitions", "tag-extensions"]
+            .iter()
+            .any(|s| self.requirements_in(s, owner).iter().any(|k| k == key));
         Some(definition)
     }
 

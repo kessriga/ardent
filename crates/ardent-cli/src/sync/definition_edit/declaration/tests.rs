@@ -854,6 +854,27 @@ fn project_bounds_preserve_excluded_choices_defaults_and_tag_values() -> io::Res
 }
 
 #[test]
+fn edits_typed_defaults_and_requirements_across_both_project_sections() -> io::Result<()> {
+    let source = "schema: 1\ntag-definitions:\n  issue: {properties: {rank: integer}, requires: [issue.rank]}\ntag-extensions:\n  issue: {properties: {points: {type: integer, required: true}}}\n";
+    let defs = TagDefinitions::default();
+    let target = open_target(source, &defs, "issue", DeclarationField::TagRequires)?;
+    assert_eq!(target.original, "issue.rank, issue.points");
+    let updated = definition_edit::edit(source, &target, "issue.rank", &defs)?;
+    assert!(!updated.contains("required:"));
+    let reopened = Config::from_yaml(&updated)
+        .map_err(io::Error::other)?
+        .tag_definitions;
+    assert_eq!(reopened.local_requirements("issue"), ["issue.rank"]);
+    assert!(
+        !reopened
+            .requirements("issue", &[])
+            .map_err(io::Error::other)?
+            .contains_key("issue.points")
+    );
+    Ok(())
+}
+
+#[test]
 fn edits_typed_defaults_migrate_flags_and_preserve_local_lists() -> io::Result<()> {
     let source = "schema: 1\ntag-definitions:\n  review:\n    properties: {score: {type: integer, required: true}, title: string}\n";
     let defs = TagDefinitions::default();

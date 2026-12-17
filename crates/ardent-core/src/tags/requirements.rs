@@ -14,13 +14,27 @@ fn always_absent(expr: &Expr) -> bool {
 
 impl TagDefinitions {
     /// Only the project contribution is editable. Format providers keep their own requirements.
-    pub fn local_requirements(&self, owner: &str) -> &[String] {
-        self.tag_fields(owner).map_or(&[], |tag| &tag.requires)
+    pub fn local_requirements(&self, owner: &str) -> Vec<String> {
+        let mut keys = self.requirements_in("tag-definitions", owner).to_vec();
+        for key in self.requirements_in("tag-extensions", owner) {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        keys
+    }
+
+    pub fn project_requirements(&self) -> impl Iterator<Item = &str> {
+        self.all_tag_fields()
+            .flat_map(|(_, fields)| fields.requires.iter().map(String::as_str))
+    }
+
+    pub fn has_project_requirements(&self) -> bool {
+        self.project_requirements().next().is_some()
     }
 
     pub fn has_requirement(&self, key: &str) -> bool {
-        self.all_tag_fields()
-            .any(|(_, fields)| fields.requires.iter().any(|k| k == key))
+        self.project_requirements().any(|k| k == key)
     }
 
     pub fn requirements_in(&self, section: &str, owner: &str) -> &[String] {
@@ -65,13 +79,8 @@ impl TagDefinitions {
                     }
                 }
             }
-            for key in self.local_requirements(owner) {
-                add(key);
-            }
-            if self.custom.contains_key(owner)
-                && let Some(ext) = self.extensions.get(owner)
-            {
-                for key in &ext.values.requires {
+            for section in ["tag-definitions", "tag-extensions"] {
+                for key in self.requirements_in(section, owner) {
                     add(key);
                 }
             }

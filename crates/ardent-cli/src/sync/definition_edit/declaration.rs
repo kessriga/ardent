@@ -227,7 +227,28 @@ fn write_setting(
     }
     match field {
         DeclarationField::TagRequires => {
-            write_requirements(&mapping, definitions.local_requirements(&target.field));
+            write_requirements(
+                &mapping,
+                definitions.requirements_in(&target.entry, &target.field),
+            );
+            if target.entry == "tag-definitions"
+                && doc
+                    .get_resolved("tag-extensions")
+                    .map_err(io::Error::other)?
+                    .and_then(|section| section.as_mapping()?.get(&target.field).cloned())
+                    .is_some()
+            {
+                let (extension, fields) =
+                    mapping_at(doc, "tag-extensions", [target.field.as_str()])?;
+                if let Some(previous) = fields.as_mapping().and_then(|m| m.get("requires")) {
+                    config_edit::detach_aliases(doc, &extension, "requires", || {
+                        Ok(previous.clone())
+                    })
+                    .map_err(io::Error::other)?;
+                    write_requirements(&extension, &[]);
+                }
+                migrate_requirements(doc, "tag-extensions", &target.field, definitions)?;
+            }
         }
         DeclarationField::PropertyInline
         | DeclarationField::PropertyShowWhenEmpty

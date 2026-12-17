@@ -1,11 +1,12 @@
 //! Edit a project declaration's name and qualified config uses before staging the transaction.
 use std::io;
 
+use ardent_core::config::Config;
 use ardent_core::yaml;
 use serde_json::Value;
 use yaml_edit::{Document, Sequence, YamlFile, YamlValue};
 
-use super::{mapping_at, member_order};
+use super::{declaration, mapping_at, member_order};
 use crate::config_edit;
 
 fn invalid() -> io::Error {
@@ -288,6 +289,19 @@ pub(in crate::sync) fn edit(
     if read(&rendered)? != expected {
         return Err(invalid());
     }
+    if new.is_some()
+        && expected[section][owner]["properties"]
+            .as_object()
+            .is_some_and(|members| {
+                members
+                    .values()
+                    .any(|member| member.get("required").is_some())
+            })
+    {
+        let config = Config::browse_settings(&rendered).map_err(io::Error::other)?;
+        declaration::migrate_requirements(&doc, section, owner, &config.tag_definitions)?;
+        return Ok(file.to_string());
+    }
     Ok(rendered)
 }
 
@@ -295,6 +309,21 @@ pub(in crate::sync) fn edit(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn renaming_a_legacy_property_migrates_the_owners_requirements() -> io::Result<()> {
+        let config = "schema: 1\ntag-definitions:\n  issue: {properties: {priority: {type: integer, required: true}}}\n";
+        let result = edit(
+            config,
+            "tag-definitions",
+            "issue.priority",
+            Some("issue.rank"),
+        )?;
+        let tag = &read(&result)?["tag-definitions"]["issue"];
+        assert_eq!(tag["requires"], json!(["issue.rank"]));
+        assert!(tag["properties"]["rank"].get("required").is_none());
+        Ok(())
+    }
 
     #[test]
     fn extension_property_rename_updates_qualified_actions_and_keeps_other_bindings()
