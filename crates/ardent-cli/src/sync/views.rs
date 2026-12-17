@@ -192,14 +192,22 @@ pub(super) fn sync(
                     .any(|entry| !entry.requires.is_empty())
             }));
     let mut signature = context::signature(report, plugins, complete, &files, validate_values);
-    let verified = report.errors.is_empty() && context::cached(root, &signature);
+    let cached = report
+        .errors
+        .is_empty()
+        .then(|| context::cached(root, &signature))
+        .flatten();
+    let verified = cached.is_some();
+    if let Some(warnings) = cached {
+        report.warnings.extend(warnings);
+    }
     if !verified && matches!(mode, super::Run::Once) {
         crate::browse::validate_requirements(&report.tag_definitions, report)
             .map_err(io::Error::other)?;
     }
     if files.is_empty() && report.config_reference_source.is_none() && !validate_values {
         if !verified && report.errors.is_empty() {
-            context::save(root, &signature)?;
+            context::save(root, &signature, &[])?;
         }
         return Ok(());
     }
@@ -328,6 +336,7 @@ pub(super) fn sync(
         )?;
         let next = context::signature(report, plugins, complete, &files, validate_values);
         if next == signature {
+            let prior_warnings = report.warnings.len();
             if validate_values && report.errors.is_empty() {
                 report.views = plugins.to_vec();
                 let missing = requirements::missing_values(
@@ -337,20 +346,16 @@ pub(super) fn sync(
                     &context,
                     &files,
                 )?;
-                if !missing.is_empty() {
-                    // A verification record would hide the warnings on the next sync.
-                    report
-                        .warnings
-                        .extend(missing.into_values().map(|error| error.to_string()));
-                    return Ok(());
-                }
+                report
+                    .warnings
+                    .extend(missing.into_values().map(|error| error.to_string()));
             }
             identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
                 report.positions = identity::positions(root, &files, &report.tag_definitions)?;
             }
             if report.errors.is_empty() {
-                context::save(root, &next)?;
+                context::save(root, &next, &report.warnings[prior_warnings..])?;
                 for (path, after) in &mut report.reviewed_tags {
                     *after = files.get(path).and_then(|f| f.digest.clone());
                 }

@@ -1052,8 +1052,18 @@ fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
     project.write("notes.md", "# One\n")?;
     let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  issue: {properties: {due: string}, requires: [issue.due]}\ntag-extensions:\n  markdown.heading: {tags: [issue]}\n";
     project.write(".ardent/config.yaml", config)?;
-    for _ in 0..2 {
-        let missing = project.sync()?;
+    use super::{Run, common};
+
+    let first = project.sync()?;
+    let empty_cache = common::temp_dir()?;
+    let repeated = Run(common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .env("XDG_CACHE_HOME", empty_cache.path())
+        .arg("sync")
+        .current_dir(project.root())
+        .output()?);
+    let files = snapshot(empty_cache.path())?;
+    assert!(files.values().all(Option::is_none), "{files:?}");
+    for missing in [first, repeated] {
         missing.assert_success();
         assert!(
             missing
