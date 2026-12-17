@@ -192,3 +192,14 @@ fn rewriting_a_private_view_preserves_its_access_mode() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn deletion_restores_a_view_saved_after_the_revision_check() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    layout::write_atomic(root, SOURCE, b"external edit")?;
+    let prior = structure::content_hash(b"original");
+    assert!(remove_view(root, Path::new(SOURCE), &prior).is_err());
+    assert_eq!(fs::read(root.join(SOURCE))?, b"external edit");
+    Ok(())
+}
