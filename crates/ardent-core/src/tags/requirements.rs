@@ -63,14 +63,52 @@ fn always_absent(expr: &Expr) -> bool {
     }
 }
 
-// An arithmetic operand cannot be evaluated with a null local input. A conditional
-// may supply its own fallback, so evaluate it before requesting a value.
+fn local_value(expr: &Expr) -> bool {
+    matches!(expr, Expr::Select(select) if !select.test
+        && select.field == "value"
+        && matches!(&select.operand.expr, Expr::Ident(id) if id == "this"))
+}
+
+// Evaluate only conditions whose outcome is known when the local input is null.
+fn missing_branch(condition: &Expr) -> Option<bool> {
+    match condition {
+        Expr::Literal(LiteralValue::Boolean(value)) => Some(*value == CelBool::TRUE),
+        Expr::Call(call)
+            if matches!(
+                call.func_name.as_str(),
+                operators::EQUALS | operators::NOT_EQUALS
+            ) =>
+        {
+            let [a, b] = call.args.as_slice() else {
+                return None;
+            };
+            let literal = match (&a.expr, &b.expr) {
+                (input, Expr::Literal(value)) | (Expr::Literal(value), input)
+                    if local_value(input) =>
+                {
+                    value
+                }
+                _ => return None,
+            };
+            Some(matches!(literal, LiteralValue::Null) == (call.func_name == operators::EQUALS))
+        }
+        _ => None,
+    }
+}
+
 fn needs_operand(expr: &Expr) -> bool {
     match expr {
-        Expr::Select(select) => {
-            !select.test
-                && select.field == "value"
-                && matches!(&select.operand.expr, Expr::Ident(id) if id == "this")
+        Expr::Select(_) => local_value(expr),
+        Expr::Call(call) if call.func_name == operators::CONDITIONAL => {
+            let [condition, yes, no] = call.args.as_slice() else {
+                return false;
+            };
+            needs_operand(&condition.expr)
+                || match missing_branch(&condition.expr) {
+                    Some(true) => needs_operand(&yes.expr),
+                    Some(false) => needs_operand(&no.expr),
+                    None => needs_operand(&yes.expr) && needs_operand(&no.expr),
+                }
         }
         Expr::Call(call)
             if matches!(
@@ -87,9 +125,16 @@ fn needs_operand(expr: &Expr) -> bool {
                     | operators::GREATER
                     | operators::GREATER_EQUALS
                     | operators::INDEX
+                    | "int"
+                    | "uint"
+                    | "double"
+                    | "string"
+                    | "bool"
+                    | "size"
             ) =>
         {
-            call.args.iter().any(|arg| needs_operand(&arg.expr))
+            call.target.iter().any(|arg| needs_operand(&arg.expr))
+                || call.args.iter().any(|arg| needs_operand(&arg.expr))
         }
         _ => false,
     }

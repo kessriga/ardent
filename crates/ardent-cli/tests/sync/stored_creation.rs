@@ -632,3 +632,51 @@ fn rename_rejects_a_new_required_calculation_error_before_publication() -> TestR
     );
     Ok(())
 }
+
+#[test]
+fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
+    let project = scoring_project("this.value > 0 ? this.value : -this.value")?;
+    let preview = |formula: &str| {
+        set_formula(&project, formula)?;
+        json_preview(action(
+            &project,
+            &[
+                "preview",
+                "notes.md",
+                "create-node",
+                "markdown.heading",
+                "New",
+            ],
+        )?)
+    };
+    for formula in [
+        "this.value > 0 ? this.value : -this.value",
+        "this.value == 1 ? 2 : this.value + 5",
+        "true ? this.value + 1 : 0",
+        "int(string(this.value))",
+    ] {
+        let pending = preview(formula)?;
+        assert_eq!(
+            pending["properties"][0]["declaration"], "review.score",
+            "{formula}"
+        );
+        successful(action(
+            &project,
+            &[
+                "preview",
+                "notes.md",
+                "create-node",
+                "markdown.heading",
+                "New",
+                "2",
+            ],
+        )?)?;
+    }
+    for formula in [
+        "this.value == null ? 7 : this.value + 1",
+        "this.value != null ? this.value + 1 : 7",
+    ] {
+        assert_eq!(preview(formula)?["status"], "complete", "{formula}");
+    }
+    Ok(())
+}
