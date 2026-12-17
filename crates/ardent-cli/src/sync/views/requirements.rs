@@ -5,8 +5,9 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::actions::DraftProperty;
-use ardent_core::properties::{EditKind, EditTarget, RequiredInput};
-use ardent_core::tags::{TAG_VIEW, TagDefinitions};
+use ardent_core::outline::Outline;
+use ardent_core::properties::{DeclarationField, EditKind, EditTarget, RequiredInput};
+use ardent_core::tags::{PropertyDefinition, TAG_VIEW, TagDefinitions};
 use ardent_core::view::{self, Anchor, FieldValue, Status, ViewEntry, ViewFile};
 use ardent_core::{config, structure};
 use ardent_format::MAX_SOURCE_BYTES;
@@ -30,6 +31,7 @@ fn assigned(entry: &ViewEntry) -> &[String] {
 #[derive(Default)]
 struct Plan {
     inputs: BTreeMap<String, Vec<(String, usize)>>,
+    depths: BTreeMap<String, usize>,
     verify: BTreeMap<String, Vec<(usize, String)>>,
 }
 
@@ -42,9 +44,135 @@ struct Change<'a> {
     draft: &'a str,
 }
 
+pub(in crate::sync) fn affects_receivers(target: &EditTarget, defs: &TagDefinitions) -> bool {
+    match target.kind.writer() {
+        EditKind::Declaration {
+            field: DeclarationField::TagRequires,
+            ..
+        }
+        | EditKind::AppendDeclaredTag { .. } => true,
+        EditKind::TagField { .. } | EditKind::ChildDefault { .. } => {
+            defs.has_requirement(&target.field)
+                || (target.field == "system.property.formula" && defs.has_project_requirements())
+        }
+        EditKind::Declaration {
+            field: DeclarationField::PropertyFormula,
+            ..
+        } => defs.has_project_requirements(),
+        _ => false,
+    }
+}
+
+pub(super) fn check_combinations(
+    defs: &TagDefinitions,
+    report: &Report,
+    outline: &Outline,
+    view: &ViewFile,
+) -> io::Result<BTreeMap<String, usize>> {
+    let labels: BTreeMap<_, _> = view
+        .entries
+        .iter()
+        .filter(|entry| !entry.anchor.link.status.is_orphan() && !assigned(entry).is_empty())
+        .map(|entry| (entry.anchor.link.path.as_str(), assigned(entry)))
+        .collect();
+    let combinations = outline
+        .nodes
+        .iter()
+        .map(|node| {
+            (
+                node.type_tag.as_str(),
+                labels.get(node.path.as_str()).copied().unwrap_or_default(),
+            )
+        })
+        .collect::<BTreeSet<_>>();
+    browse::validate_receivers(defs, report, combinations).map_err(io::Error::other)
+}
+
+type MissingValues = BTreeMap<(String, String), io::Error>;
+
+pub(super) fn missing_values(
+    dir: &Path,
+    report: &Report,
+    defs: &TagDefinitions,
+    context: &Context,
+    files: &files::Files,
+) -> io::Result<MissingValues> {
+    let mut missing = MissingValues::new();
+    for (file, outline) in context.outlines.iter() {
+        let empty = ViewFile::default();
+        let view = files
+            .get(&view_path(file, TAG_VIEW))
+            .map_or(&empty, |stored| &stored.view);
+        check_combinations(defs, report, outline, view)?;
+        let entries = view
+            .entries
+            .iter()
+            .filter(|e| !e.anchor.link.status.is_orphan())
+            .map(|entry| (entry.anchor.link.path.as_str(), entry))
+            .collect::<BTreeMap<_, _>>();
+        let mut candidate = None;
+        for node in &outline.nodes {
+            let entry = entries.get(node.path.as_str()).copied();
+            let tags = entry.map_or(&[][..], assigned);
+            let required = defs
+                .requirements(&node.type_tag, tags)
+                .map_err(io::Error::other)?;
+            for key in required
+                .keys()
+                .filter(|key| defs.has_requirement(key))
+                .chain(entry.into_iter().flat_map(|e| &e.requires))
+            {
+                if candidate.is_none() {
+                    candidate = Some(browse::requirement_candidate(
+                        dir,
+                        report,
+                        defs,
+                        file,
+                        view.clone(),
+                    )?);
+                }
+                if let Err(error) = browse::check_calculation(
+                    candidate.as_ref().ok_or_else(stale)?,
+                    &node.path,
+                    key,
+                ) {
+                    missing.insert((node.path.clone(), key.clone()), error);
+                }
+            }
+        }
+    }
+    Ok(missing)
+}
+
 impl Change<'_> {
+    fn affected_provider(&self, base: &str, tags: &[String], key: &str) -> bool {
+        match self.target.kind.writer() {
+            EditKind::AssignedTags { .. } => self.definitions.has_requirement(key),
+            EditKind::AppendDeclaredTag { owner, .. } => {
+                self.definitions.matches_tag(base, tags, owner)
+                    && self.definitions.has_requirement(key)
+            }
+            EditKind::TagField { owner, .. } => {
+                if self.target.field == "system.property.formula" {
+                    return self.definitions.has_requirement(key);
+                }
+                key == self.target.field && self.definitions.matches_tag(base, tags, owner)
+            }
+            EditKind::ChildDefault { .. }
+            | EditKind::Declaration {
+                field: DeclarationField::PropertyFormula,
+                ..
+            } => key == self.target.field,
+            _ => false,
+        }
+    }
+
     fn collect(&self, file: &str, view: &ViewFile, plan: &mut Plan) -> io::Result<()> {
         let outline = self.context.outlines.get(file).ok_or_else(stale)?;
+        for (key, level) in check_combinations(self.definitions, self.report, outline, view)? {
+            let depth = plan.depths.entry(key).or_default();
+            *depth = (*depth).max(level);
+        }
         let mut entries = BTreeMap::new();
         for entry in &view.entries {
             if entry.anchor.link.status.is_orphan() {
@@ -84,7 +212,16 @@ impl Change<'_> {
                 .definitions
                 .requirements(base, tags)
                 .map_err(io::Error::other)?;
-            for key in after.keys().filter(|key| !before.contains_key(*key)) {
+            for key in after.keys() {
+                if before.contains_key(key) {
+                    if self.affected_provider(base, tags, key) {
+                        plan.verify
+                            .entry(file.into())
+                            .or_default()
+                            .push((index, key.clone()));
+                    }
+                    continue;
+                }
                 if let Some(entry) = entry
                     && (entry.anchor.link.status != Status::Confirmed
                         || node.fingerprint != entry.anchor.link.fingerprint)
@@ -99,10 +236,11 @@ impl Change<'_> {
                     || io::Error::other(format!("{}: invalid saved value for {key}", node.path));
                 let cleared = entry.is_some_and(|e| e.owned_empty.contains(key));
                 let local = entry.and_then(|e| e.fields.get(key));
-                let provided = self.definitions.derived_property(base, key)
+                let provided = self.definitions.derived_property(base, tags, key)
                     || self.definitions.is_format_member(base, key)
                     || self.definitions.property_view(key).is_some();
-                if provided || self.definitions.custom_formula(&def).is_some() {
+                let calculated = self.definitions.custom_formula(&def).is_some();
+                if provided || calculated {
                     plan.verify
                         .entry(file.into())
                         .or_default()
@@ -117,13 +255,29 @@ impl Change<'_> {
                         .map(str::to_owned)
                         .or_else(|| self.definitions.prototype_value(base, tags, key))
                 };
-                let value = match local {
+                let combined = if !cleared && self.definitions.formula(&def) == Some("union(this)")
+                {
+                    def.kind()
+                        .and_then(|kind| self.definitions.union_value(base, tags, key, kind, local))
+                } else {
+                    None
+                };
+                let value = match combined.as_ref().or(local) {
+                    Some(v)
+                        if local.is_none()
+                            && def
+                                .kind()
+                                .and_then(|kind| kind.list_items(v))
+                                .is_some_and(|items| items.is_empty()) =>
+                    {
+                        None
+                    }
                     Some(v) => Some(
                         def.kind()
                             .and_then(|kind| kind.display(v))
                             .ok_or_else(error)?,
                     ),
-                    None if cleared => None,
+                    None if cleared || calculated => None,
                     None => inherited(),
                 };
                 if let Some(value) = value {
@@ -151,6 +305,87 @@ impl Change<'_> {
         Ok(())
     }
 
+    fn missing_calculations(
+        &self,
+        files: &files::Files,
+        key: &str,
+        receivers: &[(String, usize)],
+    ) -> io::Result<Vec<(String, usize)>> {
+        let mut missing = Vec::new();
+        for group in receivers.chunk_by(|a, b| a.0 == b.0) {
+            let file = &group[0].0;
+            let view = files
+                .get(&view_path(file, TAG_VIEW))
+                .map(|stored| stored.view.clone())
+                .unwrap_or_default();
+            let document =
+                browse::requirement_candidate(self.dir, self.report, self.definitions, file, view)?;
+            for (file, index) in group {
+                let path = &self.context.outlines[file].nodes[*index].path;
+                if browse::check_calculation(&document, path, key).is_err() {
+                    missing.push((file.clone(), *index));
+                }
+            }
+        }
+        Ok(missing)
+    }
+
+    fn initial_value(
+        &self,
+        key: &str,
+        def: PropertyDefinition,
+        answer: Option<&String>,
+        count: usize,
+        revision: &str,
+    ) -> io::Result<FieldValue> {
+        let kind = def.kind().ok_or_else(stale)?;
+        let default = self
+            .definitions
+            .property_default(key, &def, |text| {
+                reference_choices::validate(self.dir, self.report, &def, text)
+                    .map_err(|e| e.to_string())
+            })
+            .ok()
+            .flatten()
+            .and_then(|v| kind.display(&v))
+            .filter(|text| def.parse(text).is_some());
+        let response = answer.or_else(|| match self.target.kind.writer() {
+            EditKind::AssignedTags { .. } => None,
+            _ => default.as_ref(),
+        });
+        let Some(text) = response else {
+            if def.choices.allowed().is_some_and(|choices| {
+                !choices
+                    .iter()
+                    .any(|v| kind.choice_kind().display(v).is_some_and(|s| !s.is_empty()))
+            }) {
+                return Err(io::Error::other(format!("{key} has no permitted value")));
+            }
+            return Err(io::Error::other(RequiredInput {
+                revision: revision.into(),
+                original: self.draft.into(),
+                count,
+                field: DraftProperty {
+                    stored: true,
+                    owner: ".".into(),
+                    declaration: key.to_owned(),
+                    description: def.description,
+                    value_type: kind,
+                    allowed_values: def.choices.into_allowed(),
+                    constraint: None,
+                    default_value: None,
+                    suggestion: default,
+                    required: true,
+                },
+            }));
+        };
+        let value = def
+            .parse(text)
+            .ok_or_else(|| io::Error::other(format!("{key} requires a permitted {kind}")))?;
+        reference_choices::validate(self.dir, self.report, &def, text)?;
+        Ok(value)
+    }
+
     fn fill(
         &self,
         plan: &Plan,
@@ -175,60 +410,34 @@ impl Change<'_> {
             .flat_map(|f| f.view.entries.iter().filter_map(|e| e.id.clone()))
             .collect();
         let mut changed = BTreeSet::new();
-        for (key, nodes) in &plan.inputs {
+        let mut inputs = plan.inputs.iter().collect::<Vec<_>>();
+        inputs.sort_by_key(|(key, _)| plan.depths.get(*key).copied().unwrap_or_default());
+        for (key, receivers) in inputs {
             let mut def = self
                 .definitions
                 .property_definition(key)
                 .ok_or_else(stale)?;
             def.required = true;
-            let kind = def.kind().ok_or_else(stale)?;
-            let default = self
-                .definitions
-                .property_default(key, &def, |text| {
-                    reference_choices::validate(self.dir, self.report, &def, text)
-                        .map_err(|e| e.to_string())
-                })
-                .ok()
-                .flatten()
-                .and_then(|v| kind.display(&v))
-                .filter(|text| def.parse(text).is_some());
-            let response =
-                answers
-                    .and_then(|a| a.get(key))
-                    .or_else(|| match self.target.kind.writer() {
-                        EditKind::AssignedTags { .. } => None,
-                        _ => default.as_ref(),
-                    });
-            let Some(text) = response else {
-                if def.choices.allowed().is_some_and(|choices| {
-                    !choices
-                        .iter()
-                        .any(|v| kind.choice_kind().display(v).is_some_and(|s| !s.is_empty()))
-                }) {
-                    return Err(io::Error::other(format!("{key} has no permitted value")));
+            let missing;
+            let nodes = if self.definitions.custom_formula(&def).is_some() {
+                missing = self.missing_calculations(files, key, receivers)?;
+                if missing.is_empty() {
+                    if answers.is_some_and(|values| values.contains_key(key)) {
+                        return Err(stale());
+                    }
+                    continue;
                 }
-                return Err(io::Error::other(RequiredInput {
-                    revision: revision.into(),
-                    original: self.draft.into(),
-                    count: nodes.len(),
-                    field: DraftProperty {
-                        stored: true,
-                        owner: ".".into(),
-                        declaration: key.clone(),
-                        description: def.description,
-                        value_type: kind,
-                        allowed_values: def.choices.into_allowed(),
-                        constraint: None,
-                        default_value: None,
-                        suggestion: default,
-                        required: true,
-                    },
-                }));
+                &missing
+            } else {
+                receivers
             };
-            let value = def
-                .parse(text)
-                .ok_or_else(|| io::Error::other(format!("{key} requires a permitted {kind}")))?;
-            reference_choices::validate(self.dir, self.report, &def, text)?;
+            let value = self.initial_value(
+                key,
+                def,
+                answers.and_then(|values| values.get(key)),
+                nodes.len(),
+                revision,
+            )?;
             for (file, index) in nodes {
                 let node = &self.context.outlines[file].nodes[*index];
                 let view = &mut files.entry(view_path(file, TAG_VIEW)).or_default().view;

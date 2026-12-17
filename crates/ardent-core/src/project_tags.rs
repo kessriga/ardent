@@ -66,10 +66,11 @@ impl TagDraft {
                 continue;
             };
             if !def.required
-                || defs.derived_property(&self.type_tag, &key)
-                || defs
-                    .prototype_value(&self.type_tag, &[], &key)
-                    .is_some_and(|v| def.parse(&v).is_some())
+                || defs.derived_property(&self.type_tag, &[], &key)
+                || defs.custom_formula(&def).is_none()
+                    && defs
+                        .prototype_value(&self.type_tag, &[], &key)
+                        .is_some_and(|v| def.parse(&v).is_some())
             {
                 continue;
             }
@@ -96,10 +97,15 @@ impl TagDraft {
         let mut values = BTreeMap::new();
         for field in self.required_fields(defs)? {
             let key = field.declaration.as_str();
-            let input = self
-                .fields
-                .get(key)
-                .ok_or_else(|| io::Error::other(format!("{key} is required")))?;
+            let Some(input) = self.fields.get(key) else {
+                if defs
+                    .property_definition(key)
+                    .is_some_and(|def| defs.custom_formula(&def).is_some())
+                {
+                    continue;
+                }
+                return Err(io::Error::other(format!("{key} is required")));
+            };
             let value = field
                 .parse_value(input)
                 .ok_or_else(|| io::Error::other(format!("Invalid value for {key}")))?;
@@ -127,6 +133,11 @@ impl TagDraft {
 /// All mutations recheck the reviewed state while holding the project lock.
 pub trait TagHost {
     fn catalog(&self, active: &dyn Fn() -> bool) -> io::Result<TagCatalog>;
+    fn preview_tag(
+        &self,
+        draft: &TagDraft,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(String, Vec<DraftProperty>)>;
     fn create_tag(
         &self,
         draft: &TagDraft,

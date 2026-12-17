@@ -261,7 +261,7 @@ impl<'a> ScannedCreation<'a> {
 
 pub(super) struct ResolvedFields {
     pub properties: Vec<DraftProperty>,
-    paths: BTreeMap<String, String>,
+    pub(super) paths: BTreeMap<String, String>,
 }
 
 pub(super) fn stale() -> io::Error {
@@ -288,7 +288,7 @@ impl ResolvedFields {
                 .map_err(io::Error::other)?
                 .into_keys()
             {
-                if defs.derived_property(&node.type_tag, &key)
+                if defs.derived_property(&node.type_tag, &[], &key)
                     || defs
                         .property_definition(&key)
                         .as_ref()

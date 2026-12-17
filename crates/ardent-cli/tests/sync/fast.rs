@@ -985,6 +985,34 @@ tag-definitions:
 }
 
 #[test]
+fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# One\n")?;
+    let config = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  issue: {properties: {due: string}, requires: [issue.due]}\ntag-extensions:\n  markdown.heading: {tags: [issue]}\n";
+    project.write(".ardent/config.yaml", config)?;
+    for _ in 0..2 {
+        let missing = project.sync()?;
+        missing.assert_success();
+        assert!(
+            missing
+                .stderr()
+                .contains("warning: notes.md#One: issue.due: required value is missing"),
+            "{}",
+            missing.stderr()
+        );
+        assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    }
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace("requires:", "fields: {issue.due: Friday}, requires:"),
+    )?;
+    let fixed = project.sync()?;
+    fixed.assert_success();
+    assert!(!fixed.stderr().contains("issue.due"), "{}", fixed.stderr());
+    Ok(())
+}
+
+#[test]
 fn sync_checks_project_tag_reference_values_against_current_targets() -> TestResult {
     use ardent_core::structure::Structure;
     use std::fs;

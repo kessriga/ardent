@@ -69,6 +69,7 @@ pub(super) fn signature(
     plugins: &[ViewPlugin],
     complete: bool,
     files: &Files,
+    validate_values: bool,
 ) -> String {
     let mut hash = blake3::Hasher::new();
     hash.update(report.structure_inputs.finalize().as_bytes());
@@ -76,7 +77,8 @@ pub(super) fn signature(
     report.tag_definitions.hash(&mut tag_hash);
     hash.update(&tag_hash.finish().to_le_bytes());
     // A format can change the functions available to required formulas without changing a source.
-    hash.update(b"required-formulas-v1");
+    hash.update(b"required-formulas-v2");
+    hash.update(&[u8::from(validate_values)]);
     for format in &report.browse_formats {
         hash_part(&mut hash, format.name.as_bytes());
         hash_part(&mut hash, format.revision_hash.as_bytes());

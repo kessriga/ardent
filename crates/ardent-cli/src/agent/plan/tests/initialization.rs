@@ -609,7 +609,8 @@ tag-definitions:
     properties:
       priority: {type: integer, default: 5}
       score: {type: integer, formula: '10 / node.properties.priority'}
-    requires: [review.priority, review.score]
+      fallback: {type: integer, formula: 'this.value == null ? 7 : this.value'}
+    requires: [review.priority, review.score, review.fallback]
   extra: {base: review, requires: [review.priority]}
 tag-extensions:
   rust.field: {tags: [extra, review]}

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-16 10:44'
-updated_date: '2026-12-17 00:05'
+updated_date: '2026-12-17 02:29'
 labels: []
 dependencies:
   - TASK-62
@@ -90,4 +90,18 @@ renames.
 Passed just check-fast with RUST_TEST_THREADS=4 after the last code fix. The sync regression test verifies a cache hit
 on unchanged declarations and a rejection after an invalid formula edit. Markdown formatting and strict OpenSpec
 validation passed. The maintainer will run just check before the archive and final summary.
+
+Review fixes planned for PR #89. Resolve requirements and formulas for each actual receiver. Check effective values
+before initializing or removing providers. Share candidate loading and typed validation across assignment, creation and
+sync. Cover optional applications, both project sections and legacy renames in tests. Correct the editor instructions
+and rerun the fast and documentation checks.
+
+Addressed the PR #89 review. The inspector, tag and node drafts, edits and sync now check the requirements of each node
+with its actual tags. Drafts evaluate prerequisites before asking for local input. Edits preserve valid results and
+reject the loss of a required value. An external edit that leaves a value missing produces a warning on each sync
+without creating a local field or blocking unrelated tag deletion.
+
+The final review run of just check-fast with RUST_TEST_THREADS=4 passed 1,143 Rust tests and the install recipe test.
+The Rust harness marked 25 tests ignored. Strict OpenSpec validation passed all 20 items. The maintainer will run just
+check before the archive and final summary.
 <!-- SECTION:NOTES:END -->

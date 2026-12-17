@@ -1,6 +1,6 @@
 //! Inspect the current tracked source without publishing structures or reconciling stored views.
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -234,6 +234,29 @@ pub(in crate::sync) fn migration_catalog(
 ) -> io::Result<TagDefinitions> {
     let inputs = inputs_with_config(project, &|| true, config)?;
     Ok(resolve_catalog(project, &|| true, inputs)?.tag_definitions)
+}
+
+pub(in crate::sync) fn load_required_views(dir: &Path, report: &mut Report) -> io::Result<()> {
+    let defs = &report.tag_definitions;
+    let names = defs
+        .project_requirements()
+        .filter_map(|key| defs.property_view(key))
+        .collect::<BTreeSet<_>>();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let user = xdg::config_dir();
+    let packages =
+        InstalledPackages::for_sync(dir, user.as_deref(), report.compilation_dir.as_deref())
+            .map_err(io::Error::other)?;
+    for name in names {
+        let view = packages
+            .load_view(name)
+            .map_err(io::Error::other)?
+            .ok_or_else(|| io::Error::other(format!("Missing required view {name}")))?;
+        report.views.push(view);
+    }
+    Ok(())
 }
 
 pub(in crate::sync) fn full_property_catalog(

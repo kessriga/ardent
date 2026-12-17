@@ -7,7 +7,8 @@ use ardent_core::outline;
 use ardent_core::project_tags::TagResults;
 use ardent_core::properties::Property;
 use ardent_core::tags::{
-    PropertyDefinition, PropertyExpression, SOURCE_RANGE, TagDefinitions, ValueType,
+    AssignmentError, PropertyDefinition, PropertyExpression, RequirementError, SOURCE_RANGE,
+    TagDefinitions, ValueType,
 };
 use ardent_format::{CelEngine, Formula, NodeFunctions};
 use ardent_tui::Document;
@@ -280,12 +281,20 @@ pub(crate) fn validate_requirements(
     defs: &TagDefinitions,
     report: &crate::sync::Report,
 ) -> Result<(), String> {
+    validate_receivers(defs, report, defs.tag_names().map(|name| (name, &[][..]))).map(drop)
+}
+
+pub(crate) fn validate_receivers<'a>(
+    defs: &TagDefinitions,
+    report: &crate::sync::Report,
+    receivers: impl IntoIterator<Item = (&'a str, &'a [String])>,
+) -> Result<BTreeMap<String, usize>, String> {
     let mut rules = Rules::default();
     rules.set_values(report.values.clone());
     rules.set_cache_dir(report.compilation_dir.as_deref());
     let mut plan = Plan::default();
     let mut loaded = BTreeSet::new();
-    defs.check_required_formulas(|owner, expression| {
+    let mut reads = |owner: &str, expression: &PropertyExpression| -> Result<Vec<String>, String> {
         let scope = scope_keys(defs, owner);
         let mut keys = BTreeSet::new();
         let program = match expression {
@@ -355,7 +364,24 @@ pub(crate) fn validate_requirements(
                 }
             })
             .collect()
-    })
+    };
+    let mut depths = BTreeMap::new();
+    for (base, tags) in receivers {
+        match defs.check_required_formulas(base, tags, &mut reads) {
+            Ok(order) => {
+                for (key, level) in order {
+                    let depth = depths.entry(key).or_insert(0);
+                    *depth = (*depth).max(level);
+                }
+            }
+            Err(RequirementError::Resolution {
+                source: AssignmentError::UnavailableTag(_),
+                ..
+            }) if tags.is_empty() => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(depths)
 }
 
 fn scope_keys(definitions: &TagDefinitions, owner: &str) -> BTreeMap<String, String> {
@@ -1122,6 +1148,8 @@ tag-definitions:
             "children[0].properties.start",
             "node.properties.alarm",
             "null",
+            "true ? null : 1",
+            "false ? 1 : (true ? null : 2)",
             "node.properties.start > 0 ? (null) : null",
         ] {
             assert!(

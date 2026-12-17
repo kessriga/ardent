@@ -42,6 +42,7 @@ mod range;
 pub use range::RangeValue;
 mod references;
 mod requirements;
+pub use requirements::{DependencyError, RequirementError};
 mod type_entities;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
@@ -1491,9 +1492,8 @@ impl TagDefinitions {
         let required = self.requirements(type_tag.unwrap_or_default(), tags)?;
         for key in &entry.owned_empty {
             if required.contains_key(key)
-                || self
-                    .entry_property_definition(entry, key)
-                    .is_none_or(|definition| definition.required)
+                || entry.requires.contains(key)
+                || self.entry_property_definition(entry, key).is_none()
             {
                 return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
             }
@@ -1503,9 +1503,16 @@ impl TagDefinitions {
                 && let Some(mut definition) = self.entry_property_definition(entry, key)
             {
                 definition.required = true;
+                let union = if self.formula(&definition) == Some(formula::UNION) {
+                    definition.kind().and_then(|kind| {
+                        self.union_value(type_tag.unwrap_or_default(), tags, key, kind, Some(value))
+                    })
+                } else {
+                    None
+                };
                 if definition
                     .kind()
-                    .and_then(|kind| kind.display(value))
+                    .and_then(|kind| kind.display(union.as_ref().unwrap_or(value)))
                     .and_then(|s| definition.parse(&s))
                     .is_none()
                 {
@@ -1634,7 +1641,11 @@ impl TagDefinitions {
             AssignmentError::Invalid(format!("{key}: expected a permitted {}", kind.type_name()))
         })?;
         self.member_definition(local, key)
-            .and_then(|definition| definition.parse(&text))
+            .and_then(|mut definition| {
+                // Stored contributions are type checked even when the owner is unassigned.
+                definition.required = false;
+                definition.parse(&text)
+            })
             .ok_or_else(|| {
                 AssignmentError::Invalid(format!("{key}: value is outside its declaration"))
             })?;

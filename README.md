@@ -520,7 +520,7 @@ A newly declared constrained String starts unset. Its value stays blank until yo
 choose the empty String, the row shows `(empty)`.
 
 A tag lists the properties it requires by qualified name. Open its definition, select `requires`, and press `e`. Enter
-the local names separated by commas, such as `issue.priority, review.state`. Each property must be available through
+qualified names separated by commas, such as `issue.priority, review.state`. Each property must be available through
 that tag. The read-only effective list names every contributor. The fixed formula `union(this)` keeps inherited
 requirements. A `*` marks required properties in the property list and inline.
 
@@ -548,6 +548,10 @@ priorities, it writes `review.priority: 5` in the `fields` of each affected node
 default to 7 leaves all 100 values at 5. Press `r` on one priority to restore inheritance when it supplies a valid
 value. If no valid default exists, Ardent shows the affected count and asks once for a replacement. Canceling leaves the
 declaration and all values unchanged.
+
+If you edit a source or configuration file outside Ardent, `ardent sync` warns about missing required values and leaves
+them for you to supply. It rejects a required formula that reads an optional property, even if every current node has a
+value for that property.
 
 Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
 This example gives each node carrying `review` an `approval` child and declares a string property named

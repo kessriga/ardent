@@ -98,13 +98,8 @@ pub(super) fn commit(
         None
     };
     let edited = capture_new_references(root, report, edited, &mut candidate, catalog)?;
-    if matches!(
-        target.kind.writer(),
-        EditKind::Declaration {
-            field: DeclarationField::TagRequires,
-            ..
-        } | EditKind::AppendDeclaredTag { .. }
-    ) && edited != original
+    if views::requirements::affects_receivers(target, &candidate.tag_definitions)
+        && edited != original
     {
         return views::requirements::publish(
             root,

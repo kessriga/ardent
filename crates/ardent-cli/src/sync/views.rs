@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
+use ardent_core::tags::TAG_VIEW;
 use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, Reference, ViewEntry, ViewFile};
 use ardent_format::{RuntimeError, ViewPlugin};
 
@@ -182,13 +183,22 @@ pub(super) fn sync(
             )));
         }
     }
-    let mut signature = context::signature(report, plugins, complete, &files);
+    let validate_values = matches!(mode, super::Run::Once)
+        && (report.tag_definitions.has_project_requirements()
+            || files.values().any(|stored| {
+                stored
+                    .view
+                    .entries
+                    .iter()
+                    .any(|entry| !entry.requires.is_empty())
+            }));
+    let mut signature = context::signature(report, plugins, complete, &files, validate_values);
     let verified = report.errors.is_empty() && context::cached(root, &signature);
     if !verified && matches!(mode, super::Run::Once) {
         crate::browse::validate_requirements(&report.tag_definitions, report)
             .map_err(io::Error::other)?;
     }
-    if files.is_empty() && report.config_reference_source.is_none() {
+    if files.is_empty() && report.config_reference_source.is_none() && !validate_values {
         if !verified && report.errors.is_empty() {
             context::save(root, &signature)?;
         }
@@ -296,8 +306,39 @@ pub(super) fn sync(
             preserve,
             report,
         )?;
-        let next = context::signature(report, plugins, complete, &files);
+        let next = context::signature(report, plugins, complete, &files, validate_values);
         if next == signature {
+            if matches!(mode, super::Run::Browse { .. })
+                && report.tag_definitions.has_project_requirements()
+            {
+                for (file, outline) in context.outlines.iter() {
+                    if let Some(stored) = files.get(&view_path(file, TAG_VIEW)) {
+                        requirements::check_combinations(
+                            &report.tag_definitions,
+                            report,
+                            outline,
+                            &stored.view,
+                        )?;
+                    }
+                }
+            }
+            if validate_values && report.errors.is_empty() {
+                report.views = plugins.to_vec();
+                let missing = requirements::missing_values(
+                    root,
+                    report,
+                    &report.tag_definitions,
+                    &context,
+                    &files,
+                )?;
+                if !missing.is_empty() {
+                    // A verification record would hide the warnings on the next sync.
+                    report
+                        .warnings
+                        .extend(missing.into_values().map(|error| error.to_string()));
+                    return Ok(());
+                }
+            }
             identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
                 report.positions = identity::positions(root, &files, &report.tag_definitions)?;

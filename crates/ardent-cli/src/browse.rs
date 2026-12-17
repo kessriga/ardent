@@ -3,7 +3,7 @@
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::EditTarget;
 use ardent_core::view::ViewFile;
-pub(crate) use computed::inherited::{tag_results, validate_requirements};
+pub(crate) use computed::inherited::{tag_results, validate_receivers, validate_requirements};
 use std::fs;
 use std::io;
 use std::path::Path;

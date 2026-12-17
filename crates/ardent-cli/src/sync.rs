@@ -454,12 +454,8 @@ fn run_with_lock(
         if matches!(
             edit.target.kind.writer(),
             ardent_core::properties::EditKind::AssignedTags { .. }
-                | ardent_core::properties::EditKind::Declaration {
-                    field: ardent_core::properties::DeclarationField::TagRequires,
-                    ..
-                }
-                | ardent_core::properties::EditKind::AppendDeclaredTag { .. }
-        ) {
+        ) || views::requirements::affects_receivers(&edit.target, &report.tag_definitions)
+        {
             report.views.clone_from(&views);
             report.edit_patterns = Some(patterns);
         }

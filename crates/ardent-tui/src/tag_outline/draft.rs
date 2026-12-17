@@ -332,12 +332,13 @@ impl TagInput {
                 }
             }
         }
-        if let Some(mut field) = self
-            .draft
-            .required_fields(&self.catalog.definitions)?
-            .into_iter()
-            .find(|f| !self.draft.fields.contains_key(&f.declaration))
-        {
+        let (revision, outstanding) = host.preview_tag(&self.draft, &|| true)?;
+        if revision != self.catalog.revision {
+            return Err(io::Error::other(
+                "The tag catalog changed. Review the draft again.",
+            ));
+        }
+        if let Some(mut field) = outstanding.into_iter().next() {
             if field.value_type == ValueType::Reference {
                 let def = self
                     .catalog

@@ -11,6 +11,19 @@ use crate::view::Fields;
 pub const MAX_DRAFT_NODES: usize = 4096;
 
 impl TagDefinitions {
+    /// Evaluate writable calculations only after the draft has its ordinary inputs.
+    pub fn split_formula_inputs(
+        &self,
+        fields: Vec<DraftProperty>,
+    ) -> (Vec<DraftProperty>, Vec<DraftProperty>) {
+        fields.into_iter().partition(|field| {
+            field.stored
+                && self
+                    .property_definition(&field.declaration)
+                    .is_some_and(|def| self.custom_formula(&def).is_some())
+        })
+    }
+
     /// Property slots supplied by the chosen type and the prototypes required on each instance.
     pub(crate) fn creation_property_keys(
         &self,
@@ -242,7 +255,8 @@ impl TagDefinitions {
                 continue;
             };
             if !definition.required
-                || self.derived_property(&node.node_type, key)
+                || self.derived_property(&node.node_type, &[], key)
+                || self.custom_formula(&definition).is_some()
                 || supplied.contains(key.as_str())
                 || inputs.is_some_and(|m| m.contains_key(key))
             {
@@ -288,7 +302,7 @@ impl TagDefinitions {
             else {
                 continue;
             };
-            if self.derived_property(node_type, &key) {
+            if self.derived_property(node_type, &[], &key) {
                 continue;
             }
             if self.is_format_member(node_type, &key)
@@ -326,7 +340,11 @@ impl TagDefinitions {
         let default_value = child_default
             .map(str::to_owned)
             .or_else(|| self.prototype_value(node_type, &[], key))
-            .filter(|value| !value.is_empty() && definition.parse(value).is_some());
+            .filter(|value| {
+                self.custom_formula(&definition).is_none()
+                    && !value.is_empty()
+                    && definition.parse(value).is_some()
+            });
         let field = DraftProperty {
             owner: owner.into(),
             suggestion: if default_value.is_none() {

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, hash_map::DefaultHasher};
+use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -70,6 +71,7 @@ fn proposed_tag(
     report: &Report,
     original: &str,
     draft: &TagDraft,
+    outstanding: &mut Vec<DraftProperty>,
 ) -> io::Result<(String, TagDefinitions)> {
     let values = draft.values(&report.tag_definitions)?;
     let text = insert_tag(original, draft, values)?;
@@ -83,8 +85,10 @@ fn proposed_tag(
         let required = schema
             .requirements(&draft.name, &[])
             .map_err(io::Error::other)?;
+        outstanding.retain(|field| !matches!(results.get(&field.declaration), Some(Ok(Some(_)))));
         for (key, result) in results {
             if required.contains_key(key)
+                && !outstanding.iter().any(|field| &field.declaration == key)
                 && let Err(reason) = result
             {
                 return Err(io::Error::other(format!("{key}: {reason}")));
@@ -115,6 +119,7 @@ fn add_assignment(
     let already_assigned = tags.iter().any(|id| id == name);
     if !already_assigned {
         tags.push(name.to_owned());
+        discovery::load_required_views(dir, report)?;
     }
     // A newly discovered source can still be waiting for its first background scan.
     for (file, error) in &mut report.files {
@@ -188,24 +193,6 @@ impl Project {
         Ok(discovery::full_catalog(self, &|| true)?.tag_definitions)
     }
 
-    pub(crate) fn preview_tag(
-        &self,
-        draft: &TagDraft,
-        active: &dyn Fn() -> bool,
-    ) -> io::Result<(String, Vec<DraftProperty>)> {
-        let dir = self.root.join(ARDENT_DIR);
-        let _lock = sync::edit_lock(&dir, active)?;
-        let mut report = discovery::full_catalog(self, active)?;
-        let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
-        let revision = revision(&report.tag_definitions, &config);
-        let (mut required, _) = self.tag_fields(draft, &mut report, active)?;
-        required.retain(|field| !draft.fields.contains_key(&field.declaration));
-        if required.is_empty() {
-            proposed_tag(&dir, &report, &config, draft)?;
-        }
-        Ok((revision, required))
-    }
-
     fn tag_fields(
         &self,
         draft: &TagDraft,
@@ -229,7 +216,15 @@ impl Project {
                 return Err(io::Error::other(format!("Ineligible value for {key}")));
             }
         }
+        required.retain(|field| !draft.fields.contains_key(&field.declaration));
         Ok((required, references))
+    }
+
+    fn lock_tag_edit(&self, dir: &Path, active: &dyn Fn() -> bool) -> io::Result<File> {
+        match self.tag_edit_lock {
+            TagEditLock::Try => actions::try_project_lock(dir),
+            TagEditLock::Wait => Ok(sync::edit_lock(dir, active)?),
+        }
     }
 
     fn save_tag(
@@ -240,10 +235,7 @@ impl Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
         let dir = self.root.join(ARDENT_DIR);
-        let _lock = match self.tag_edit_lock {
-            TagEditLock::Try => actions::try_project_lock(&dir)?,
-            TagEditLock::Wait => sync::edit_lock(&dir, active)?,
-        };
+        let _lock = self.lock_tag_edit(&dir, active)?;
         sync::recover_interrupted_edits(&self.root)?;
         let mut report = discovery::full_catalog(self, active)?;
         let original = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
@@ -252,8 +244,14 @@ impl Project {
             if revision(&report.tag_definitions, &original) != reviewed {
                 return Err(stale());
             }
-            let (_, references) = self.tag_fields(draft, &mut report, active)?;
-            let (text, schema) = proposed_tag(&dir, &report, &original, draft)?;
+            let (mut outstanding, references) = self.tag_fields(draft, &mut report, active)?;
+            let (text, schema) = proposed_tag(&dir, &report, &original, draft, &mut outstanding)?;
+            if let Some(field) = outstanding.first() {
+                return Err(io::Error::other(format!(
+                    "{} is required",
+                    field.declaration
+                )));
+            }
             report.tag_definitions = schema;
             let text = if let Some(references) = references {
                 references.capture_project_config(&text)?
@@ -287,6 +285,25 @@ impl Project {
 }
 
 impl TagHost for Project {
+    fn preview_tag(
+        &self,
+        draft: &TagDraft,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(String, Vec<DraftProperty>)> {
+        let dir = self.root.join(ARDENT_DIR);
+        let _lock = self.lock_tag_edit(&dir, active)?;
+        let mut report = discovery::full_catalog(self, active)?;
+        let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
+        let revision = revision(&report.tag_definitions, &config);
+        let (fields, _) = self.tag_fields(draft, &mut report, active)?;
+        let (mut deferred, required) = report.tag_definitions.split_formula_inputs(fields);
+        if !required.is_empty() {
+            return Ok((revision, required));
+        }
+        proposed_tag(&dir, &report, &config, draft, &mut deferred)?;
+        Ok((revision, deferred))
+    }
+
     fn catalog(&self, active: &dyn Fn() -> bool) -> io::Result<TagCatalog> {
         let dir = self.root.join(ARDENT_DIR);
         let _lock = sync::edit_lock(&dir, active)?;

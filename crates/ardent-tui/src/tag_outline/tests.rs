@@ -1,4 +1,5 @@
 use super::*;
+use ardent_core::actions::DraftProperty;
 use ardent_core::config::Config;
 use ardent_core::project_tags::{TagDraft, TagHost};
 use crossterm::event::KeyCode::{Char, Down, Enter, Esc};
@@ -42,6 +43,16 @@ tag-definitions:
 impl TagHost for Host {
     fn catalog(&self, _: &dyn Fn() -> bool) -> io::Result<TagCatalog> {
         Ok(catalog())
+    }
+    fn preview_tag(
+        &self,
+        draft: &TagDraft,
+        _: &dyn Fn() -> bool,
+    ) -> io::Result<(String, Vec<DraftProperty>)> {
+        let catalog = catalog();
+        let mut fields = draft.required_fields(&catalog.definitions)?;
+        fields.retain(|f| !draft.fields.contains_key(&f.declaration));
+        Ok((catalog.revision, fields))
     }
     fn create_tag(
         &self,

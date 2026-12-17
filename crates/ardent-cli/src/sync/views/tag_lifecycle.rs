@@ -12,7 +12,8 @@ use ardent_core::tags::{DISABLED_ACTIONS, NODE, TagDefinitions, TagSource};
 use ardent_core::view::{FieldValue, Status, ViewEntry};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 
-use super::{Context, children, files, read_regular, rename, reorder, resolve};
+use super::{Context, children, files, read_regular, rename, reorder, requirements, resolve};
+use crate::sync::actions::discovery;
 use crate::sync::{self, Report, definition_edit, hash_part};
 use references::Edit;
 
@@ -85,7 +86,7 @@ impl Snapshot {
             }
         }
         // A missing anchor can move into a tracked source with no tag view of its own.
-        if moved {
+        if moved || report.tag_definitions.has_project_requirements() {
             for (file, format) in tracked {
                 if outlines.contains_key(file) {
                     continue;
@@ -117,10 +118,11 @@ impl Snapshot {
     }
 
     fn change(
-        self,
+        mut self,
         dir: &Path,
         defs: &TagDefinitions,
         edit: &Edit<'_>,
+        validate: impl FnOnce(&TagDefinitions, &Context, &files::Files) -> io::Result<()>,
     ) -> io::Result<(Writes, usize)> {
         let (updated, next, mut uses) = config::change(dir, &self.config, defs, edit)?;
         let mut writes = Writes::new();
@@ -145,7 +147,7 @@ impl Snapshot {
             )?;
         }
         let index = context.index();
-        for (path, mut stored) in self.files {
+        for (path, stored) in &mut self.files {
             let mut changed = false;
             for entry in &mut stored.view.entries {
                 let mut previous = entry.clone();
@@ -173,13 +175,13 @@ impl Snapshot {
                 }
             }
             if changed {
-                let bytes = read_regular(dir, &path)?;
+                let bytes = read_regular(dir, path)?;
                 if Some(structure::content_hash(&bytes)) != stored.digest {
                     return Err(stale());
                 }
                 let candidate = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
                 writes.insert(
-                    path,
+                    path.clone(),
                     (
                         Some(String::from_utf8(bytes).map_err(io::Error::other)?),
                         candidate,
@@ -187,6 +189,7 @@ impl Snapshot {
                 );
             }
         }
+        validate(&next, &context, &self.files)?;
         Ok((writes, uses))
     }
 }
@@ -345,6 +348,7 @@ pub(crate) fn preview(dir: &Path, report: &mut Report, name: &str) -> io::Result
             old: name,
             new: None,
         },
+        |_, _, _| Ok(()),
     )?;
     Ok((count, revision))
 }
@@ -361,6 +365,9 @@ pub(crate) fn commit(
     if snapshot.revision != revision {
         return Err(stale());
     }
+    if replacement.is_none() {
+        discovery::load_required_views(dir, report)?;
+    }
     let (writes, _) = snapshot.change(
         dir,
         &report.tag_definitions,
@@ -368,16 +375,31 @@ pub(crate) fn commit(
             old: name,
             new: replacement,
         },
+        |candidate, context, files| {
+            crate::browse::validate_requirements(candidate, report).map_err(io::Error::other)?;
+            if replacement.is_some() || !candidate.has_project_requirements() {
+                return Ok(());
+            }
+            let missing = requirements::missing_values(dir, report, candidate, context, files)?;
+            if missing.is_empty() {
+                return Ok(());
+            }
+            // An external edit can leave a node incomplete before this deletion.
+            let before = requirements::missing_values(
+                dir,
+                report,
+                &report.tag_definitions,
+                context,
+                &rename::inventory(dir)?,
+            )?;
+            for (field, error) in missing {
+                if !before.contains_key(&field) {
+                    return Err(error);
+                }
+            }
+            Ok(())
+        },
     )?;
-    if let Some((_, text)) = writes.get(Path::new(FILE_NAME)) {
-        let mut candidate = sync::settings::project(dir, text, sync::settings::Read::Browse)
-            .map_err(io::Error::other)?
-            .tag_definitions;
-        candidate
-            .resolve_with_metadata(&report.tag_definitions)
-            .map_err(io::Error::other)?;
-        crate::browse::validate_requirements(&candidate, report).map_err(io::Error::other)?;
-    }
     reorder::property::publish(dir, writes, active, || {
         if Snapshot::read(dir, report, name)?.revision != revision {
             return Err(stale());

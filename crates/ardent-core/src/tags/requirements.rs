@@ -1,12 +1,54 @@
 use super::{AssignmentError, MemberDefinition, PropertyDefinition, TagDefinitions, builtins};
 use cel::common::ast::{Expr, LiteralValue, operators};
+use cel::common::types::CelBool;
 use indexmap::IndexMap;
+use std::collections::BTreeMap;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum RequirementError {
+    #[error("#{receiver}: {source}")]
+    Resolution {
+        receiver: String,
+        source: AssignmentError,
+    },
+    #[error("#{receiver}: {}: {cause}", path.join(" → "))]
+    Dependency {
+        receiver: String,
+        path: Vec<String>,
+        cause: DependencyError,
+    },
+}
+
+#[derive(Debug, Error)]
+pub enum DependencyError {
+    #[error("cyclic required formula")]
+    Cycle,
+    #[error("property is not required")]
+    Optional,
+    #[error("required formula always returns null")]
+    Absent,
+    #[error("{0}")]
+    Expression(String),
+}
 
 fn always_absent(expr: &Expr) -> bool {
     match expr {
         Expr::Literal(LiteralValue::Null) => true,
         Expr::Call(call) if call.func_name == operators::CONDITIONAL => {
-            matches!(call.args.as_slice(), [_, yes, no] if always_absent(&yes.expr) && always_absent(&no.expr))
+            let [condition, yes, no] = call.args.as_slice() else {
+                return false;
+            };
+            match &condition.expr {
+                Expr::Literal(LiteralValue::Boolean(value)) => {
+                    always_absent(if *value == CelBool::TRUE {
+                        &yes.expr
+                    } else {
+                        &no.expr
+                    })
+                }
+                _ => always_absent(&yes.expr) && always_absent(&no.expr),
+            }
         }
         _ => false,
     }
@@ -116,9 +158,9 @@ impl TagDefinitions {
     }
 
     /// Calculated results have no independent creation slot unless their formula reads local input.
-    pub fn derived_property(&self, receiver: &str, key: &str) -> bool {
-        self.computed_member(key)
-            || self.tag_expression(receiver, key).is_some()
+    pub fn derived_property(&self, receiver: &str, tags: &[String], key: &str) -> bool {
+        self.presentation_sources(receiver, tags)
+            .is_ok_and(|sources| sources.contains(key))
             || self
                 .property_definition(key)
                 .as_ref()
@@ -129,67 +171,84 @@ impl TagDefinitions {
                 })
     }
 
-    /// Check all possible reads, even those skipped by the current input values.
+    /// Check all possible reads, including inactive branches. A calculated input must wait
+    /// until values at lower dependency depths have been supplied.
     pub fn check_required_formulas(
         &self,
+        base: &str,
+        tags: &[String],
         mut reads: impl FnMut(&str, &super::PropertyExpression) -> Result<Vec<String>, String>,
-    ) -> Result<(), String> {
-        for receiver in self.tag_names() {
-            let Ok(required) = self.requirements(receiver, &[]) else {
-                continue;
-            };
-            let sources = self
-                .presentation_sources(receiver, &[])
-                .map_err(|e| e.to_string())?;
-            let mut checked = std::collections::BTreeSet::new();
-            for key in required.keys() {
-                let mut pending = vec![(key.clone(), false)];
-                let mut path = Vec::new();
-                while let Some((key, done)) = pending.pop() {
-                    if done {
-                        checked.insert(key);
-                        path.pop();
-                        continue;
+    ) -> Result<BTreeMap<String, usize>, RequirementError> {
+        let receiver = std::iter::once(base)
+            .chain(tags.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" + #");
+        let resolution = |source| RequirementError::Resolution {
+            receiver: receiver.clone(),
+            source,
+        };
+        let required = self.requirements(base, tags).map_err(resolution)?;
+        let sources = self.presentation_sources(base, tags).map_err(resolution)?;
+        let mut depths = BTreeMap::new();
+        for key in required.keys() {
+            let mut pending = vec![(key.clone(), None::<Vec<String>>)];
+            let mut path = Vec::new();
+            while let Some((key, dependencies)) = pending.pop() {
+                if let Some(inputs) = dependencies {
+                    let depth = inputs
+                        .iter()
+                        .filter_map(|input| depths.get(input))
+                        .max()
+                        .copied()
+                        .unwrap_or(0);
+                    depths.insert(key, depth + 1);
+                    path.pop();
+                    continue;
+                }
+                if depths.contains_key(&key) {
+                    continue;
+                }
+                let cycle = path.contains(&key);
+                path.push(key.clone());
+                let diagnostic = |cause| RequirementError::Dependency {
+                    receiver: receiver.clone(),
+                    path: path.clone(),
+                    cause,
+                };
+                if cycle {
+                    return Err(diagnostic(DependencyError::Cycle));
+                }
+                if !required.contains_key(&key) {
+                    return Err(diagnostic(DependencyError::Optional));
+                }
+                let definition = self.property_definition(&key);
+                let supplied = self.prototype_value(base, tags, &key);
+                let formula = sources.for_field(&key, supplied.as_deref()).or_else(|| {
+                    let text = self.custom_formula(definition.as_ref()?)?;
+                    Some((super::PropertyExpression::Formula(text.into()), None))
+                });
+                if let Some((expression, scope)) = formula {
+                    if let super::PropertyExpression::Formula(text) = &expression
+                        && text.contains("null")
+                        && super::Program::compile(text)
+                            .is_ok_and(|program| always_absent(&program.expression().expr))
+                    {
+                        return Err(diagnostic(DependencyError::Absent));
                     }
-                    if checked.contains(&key) {
-                        continue;
-                    }
-                    let cycle = path.contains(&key);
-                    path.push(key.clone());
-                    let diagnostic =
-                        |reason: &str| format!("#{receiver}: {}: {reason}", path.join(" → "));
-                    if cycle {
-                        return Err(diagnostic("cyclic required formula"));
-                    }
-                    if !required.contains_key(&key) {
-                        return Err(diagnostic("property is not required"));
-                    }
-                    pending.push((key.clone(), true));
-                    let definition = self.property_definition(&key);
-                    let supplied = self.tag_property_value(receiver, &key);
-                    let formula = sources.for_field(&key, supplied.as_deref()).or_else(|| {
-                        let text = self.custom_formula(definition.as_ref()?)?;
-                        Some((super::PropertyExpression::Formula(text.into()), None))
-                    });
-                    if let Some((expression, scope)) = formula {
-                        if let super::PropertyExpression::Formula(text) = &expression
-                            && text.contains("null")
-                            && super::Program::compile(text)
-                                .is_ok_and(|program| always_absent(&program.expression().expr))
-                        {
-                            return Err(diagnostic("required formula always returns null"));
-                        }
-                        let owner = scope
-                            .or_else(|| key.rsplit_once('.').map(|(owner, _)| owner))
-                            .unwrap_or(receiver);
-                        let dependencies =
-                            reads(owner, &expression).map_err(|reason| diagnostic(&reason))?;
-                        pending.extend(dependencies.into_iter().rev().map(|name| (name, false)));
-                    }
+                    let owner = scope
+                        .or_else(|| key.rsplit_once('.').map(|(owner, _)| owner))
+                        .unwrap_or(base);
+                    let dependencies = reads(owner, &expression)
+                        .map_err(|reason| diagnostic(DependencyError::Expression(reason)))?;
+                    pending.push((key, Some(dependencies.clone())));
+                    pending.extend(dependencies.into_iter().rev().map(|name| (name, None)));
+                } else {
+                    depths.insert(key, 0);
+                    path.pop();
                 }
             }
         }
-        Ok(())
+        Ok(depths)
     }
 
     pub(super) fn validate_requirements(&self) -> Result<(), String> {
@@ -205,9 +264,11 @@ impl TagDefinitions {
                     "#{owner} requires a qualified property, found {key:?}"
                 ));
             }
-            let Ok(keys) = self.creation_property_keys(owner) else {
-                // A project can refer to a format before its package has loaded.
-                continue;
+            let keys = match self.creation_property_keys(owner) {
+                Ok(keys) => keys,
+                Err(AssignmentError::UnavailableTag(_)) => continue,
+                Err(_) if self.formats.is_empty() => continue,
+                Err(error) => return Err(format!("#{owner}: {error}")),
             };
             for key in &fields.requires {
                 if !keys.contains(key) {

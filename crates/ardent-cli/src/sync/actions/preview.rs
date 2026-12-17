@@ -1,5 +1,6 @@
 //! Resolve an action on a locked source snapshot without publishing its candidate.
-use std::{collections::BTreeMap, io};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 
 use ardent_core::actions::ActionId;
 use ardent_core::actions::{
@@ -83,7 +84,7 @@ impl Selection {
             .iter()
             .take_while(|p| !p.stored)
             .count();
-        let (native, authored) = values.split_at(values.len().min(source_count));
+        let (native, mut authored) = values.split_at(values.len().min(source_count));
         let mut request = PreviewRequest {
             verb: ActionId::CreateNode,
             arguments: vec![child.to_owned()],
@@ -92,7 +93,7 @@ impl Selection {
                 .bind_positional(native)
                 .map_err(io::Error::other)?,
         };
-        if !authored.is_empty() {
+        while !authored.is_empty() {
             let Preview::Outstanding { scope, properties } =
                 self.preview_action(path, &request, active)?
             else {
@@ -100,18 +101,20 @@ impl Selection {
                     "too many initialization values for {child}"
                 )));
             };
-            if authored.len() > properties.len() {
+            if properties.is_empty() {
                 return Err(io::Error::other(format!(
                     "too many initialization values for {child}"
                 )));
             }
+            let (batch, remaining) = authored.split_at(authored.len().min(properties.len()));
+            authored = remaining;
             request.scope = Some(scope);
             request
                 .initialization
                 .extend(
                     properties
                         .into_iter()
-                        .zip(authored)
+                        .zip(batch)
                         .map(|(p, value)| PropertyBinding {
                             owner: p.owner,
                             declaration: p.declaration,
@@ -225,14 +228,19 @@ impl Selection {
         native
             .properties
             .extend(resolved.properties.iter().cloned());
+        let mut pending = Vec::new();
         if let Initialization::Outstanding(properties) = native
             .resolve_values(&request.initialization)
             .map_err(io::Error::other)?
         {
-            return Ok(Preview::Outstanding {
-                scope: candidate_scope,
-                properties,
-            });
+            let (deferred, properties) = self.definitions.split_formula_inputs(properties);
+            if !properties.is_empty() {
+                return Ok(Preview::Outstanding {
+                    scope: candidate_scope,
+                    properties,
+                });
+            }
+            pending = deferred;
         }
         let stored = resolved.stored(&self.root, &request.initialization)?;
         if !stored.is_empty() {
@@ -271,6 +279,33 @@ impl Selection {
                 &report,
                 view,
             )?;
+            pending.retain(|field| {
+                resolved.paths.get(&field.owner).is_none_or(|path| {
+                    crate::browse::check_calculation(&document, path, &field.declaration).is_err()
+                })
+            });
+            if pending.len() > 1 {
+                let receivers = document
+                    .outline
+                    .nodes
+                    .iter()
+                    .map(|node| (node.type_tag.as_str(), &[][..]))
+                    .collect::<BTreeSet<_>>();
+                let depths =
+                    crate::browse::validate_receivers(&self.definitions, &report, receivers)
+                        .map_err(io::Error::other)?;
+                let first = pending
+                    .iter()
+                    .filter_map(|field| depths.get(&field.declaration))
+                    .min();
+                pending.retain(|field| depths.get(&field.declaration) == first);
+            }
+            if !pending.is_empty() {
+                return Ok(Preview::Outstanding {
+                    scope: candidate_scope,
+                    properties: pending,
+                });
+            }
             for (path, key) in checks {
                 crate::browse::check_calculation(&document, &path, &key)?;
             }

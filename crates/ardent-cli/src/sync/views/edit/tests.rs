@@ -608,11 +608,11 @@ tag-definitions:
         let fields = report.values.parse("datetime.DateTime", "2028-02-29")?;
         assert_eq!(fields.get("date").map(String::as_str), Some("2028-02-29"));
         assert!(!fields.contains_key("time"));
-        let before = context::signature(&report, &[], true, &Files::default());
+        let before = context::signature(&report, &[], true, &Files::default(), false);
         report.values = bundled.values.clone();
         assert_ne!(
             before,
-            context::signature(&report, &[], true, &Files::default())
+            context::signature(&report, &[], true, &Files::default(), false)
         );
     }
     fs::remove_file(root.join("notes.md"))?;
@@ -2092,6 +2092,144 @@ fn loosening_a_local_declaration_preserves_an_orphaned_reference() -> Result<(),
         Some(vec![FieldValue::Text(marker.into())])
     );
     assert!(declaration.value_type.target_tag().is_none());
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_preserves_a_formula_fallback_and_a_union()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    fs::write(
+        &path,
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  issue:
+    properties:
+      priority: {type: integer, default: 5, formula: 'this.value == null ? 7 : this.value'}
+      labels: {type: list<string>, formula: 'union(this)'}
+      start: {type: integer, default: 3}
+      due: {type: integer, formula: 'this.value == null ? node.properties.start + 1 : this.value'}
+    fields: {issue.labels: [a]}
+"#,
+    )?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let fields = &mut view.entries[0].fields;
+    fields.clear();
+    fields.insert("tags".into(), FieldValue::Texts(vec!["issue".into()]));
+    fields.insert("issue.labels".into(), FieldValue::Texts(Vec::new()));
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+
+    let project = Project::new(temp.path());
+    for required in ["issue.priority", "issue.priority, issue.labels"] {
+        let target = declaration_target(&path, "issue", DeclarationField::TagRequires)?;
+        save_edit(&project, &target, required, &|| true)?;
+        assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+    }
+    let report = sync::run_at(&project, Run::Browse { verify: None })
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(
+        report.tag_definitions.local_requirements("issue"),
+        ["issue.priority", "issue.labels"]
+    );
+    let target = declaration_target(&path, "issue", DeclarationField::TagRequires)?;
+    save_edit(
+        &project,
+        &target,
+        "issue.priority, issue.labels, issue.due, issue.start",
+        &|| true,
+    )?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        saved.entries[0].fields["issue.start"],
+        FieldValue::Integer(3)
+    );
+    assert!(!saved.entries[0].fields.contains_key("issue.due"));
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_when_a_required_value_loses_its_provider()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let project = Project::new(temp.path());
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  task: {properties: {due: string, start: string}}
+  planned: {base: task, fields: {task.due: Friday}}
+  recurring: {base: task, requires: [task.due]}
+  alternate:
+    base: task
+    computed:
+      task.due: {formula: 'true ? "Friday" : node.properties.start'}
+"#;
+    fs::write(&path, config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    let assigned = vec!["planned".into(), "recurring".into()];
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(assigned.clone()));
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    let entry = &view.entries[0];
+    let mut combined = assigned.clone();
+    combined.push("alternate".into());
+    for (tags, missing) in [
+        (vec!["recurring".into()], "task.due"),
+        (combined, "task.start"),
+    ] {
+        let target = EditTarget {
+            kind: EditKind::AssignedTags {
+                type_tag: "markdown.checkbox".into(),
+                fingerprint: entry.anchor.link.fingerprint.clone(),
+                original: assigned.clone(),
+                tags,
+            },
+            file: "notes.md".into(),
+            node: entry.anchor.link.path.clone(),
+            plugin: TAG_VIEW.into(),
+            entry: entry.id.clone().ok_or("missing id")?,
+            field: "system.root.tags".into(),
+            row_name: "system.root.tags".into(),
+            original: "#planned #recurring".into(),
+        };
+        let error = save_edit(&project, &target, "", &|| true).expect_err("invalid assignment");
+        assert!(error.to_string().contains(missing), "{error}");
+        assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+    }
+
+    let defs = Config::from_yaml(config)?.tag_definitions;
+    let key = "task.due";
+    let clear = EditTarget {
+        kind: EditKind::UnsetValue {
+            declaration: key.into(),
+            writer: Box::new(EditKind::TagField {
+                owner: "planned".into(),
+                declaration: ValueType::String,
+                local: defs.local_tag_field_value("planned", key).cloned(),
+            }),
+        },
+        file: "Tags".into(),
+        node: "Tags#project/planned".into(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: key.into(),
+        row_name: key.into(),
+        original: "Friday".into(),
+    };
+    let error = save_edit(&project, &clear, "", &|| true).expect_err("only provider");
+    assert!(error.to_string().contains(key), "{error}");
+    assert_eq!(fs::read_to_string(&path)?, config);
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
     Ok(())
 }
 
