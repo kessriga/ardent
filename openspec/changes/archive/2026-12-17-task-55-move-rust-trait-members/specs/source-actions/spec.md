@@ -9,9 +9,12 @@ destination, move and receipt grants for each subtree, write policy, affected re
 publishing. One approval SHALL cover only the selected subtree, its required related moves, boundary changes and
 authorized repairs. Cancellation or rejection before publication SHALL leave all files intact.
 
-Ardent SHALL report a successful relocation to the outline and agent without requiring a build. Success confirms that
-Ardent applied the reviewed source changes and completed sync. It does not guarantee that the program compiles. The user
-or agent checks the result with the project’s build and tests.
+#### Scenario: Confirm a move without requiring a build
+
+- **WHEN** Ardent has applied the reviewed source changes and completed sync
+- **THEN** Ardent SHALL report success to the outline and agent without requiring a build
+- **AND** success does not guarantee compilation. The user or agent checks the result with the project’s build and
+  tests.
 
 #### Scenario: Reparent within one file
 

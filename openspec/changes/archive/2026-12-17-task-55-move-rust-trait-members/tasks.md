@@ -43,7 +43,7 @@
   packaging per `guests/README.md` at finalization.
 - [x] 4.2 Run `just fmt-md` on changed Markdown except snapshot inputs, inspect the diff, read TASK-55 through Backlog
   and run `openspec validate --all --strict`.
-- [ ] 4.3 Record the maintainer’s passing `just check` after the last fix in TASK-55’s final summary before checking the
+- [x] 4.3 Record the maintainer’s passing `just check` after the last fix in TASK-55’s final summary before checking the
   verification item. Run the full gate only if delegated.
 
 ## Workflow follow-up

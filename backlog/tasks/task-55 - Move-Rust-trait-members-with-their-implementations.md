@@ -1,18 +1,18 @@
 ---
 id: TASK-55
 title: Move Rust trait members with their implementations
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-15 09:33'
-updated_date: '2026-12-17 10:35'
+updated_date: '2026-12-17 11:25'
 labels: []
 dependencies:
   - TASK-38
 references:
   - TASK-41
-  - openspec/changes/task-55-move-rust-trait-members
   - decision-12
+  - openspec/changes/archive/2026-12-17-task-55-move-rust-trait-members
 type: feature
 ordinal: 55000
 ---
@@ -36,12 +36,12 @@ compatible traits in the same crate.
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
+- [x] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
       when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
       passed.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
-- [ ] #4 OpenSpec change archived in the same PR when the task has one
+- [x] #4 OpenSpec change archived in the same PR when the task has one
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -237,3 +237,20 @@ the source intact and four moves compiled with unused imports denied and preserv
 passed, including 76 worker tests and 20 live Rust Move tests. All 224 guest tests and three packaging tests passed.
 Rebuilt the Rust plugin. The maintainer’s full check and archive remain pending.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Rust Move transfers a trait method, associated type or constant together with its explicit definitions and caller
+repairs. The outline and agent show which implementations change, including additional recipients of a default. One
+approval covers the move. Bounds and supertraits stay unchanged. Users and agents still need to build and test the
+result.
+
+The maintainer delegated the full `just check` run on 2026-12-17. It passed on macOS after the final test fixes at
+`41762d04`, including formatting, Clippy, 1,561 workspace tests (20 live Rust Move tests), the build and 11 recipe
+tests. The workspace reported 29 ignored tests. The guest suite passed 226 tests and the packager passed three. The
+bundled Rust plugin matched the fresh build.
+
+Synced the Rust format, format component and source action specs. All 14 OpenSpec tasks are complete. Strict validation
+passed before and after archiving.
+<!-- SECTION:FINAL_SUMMARY:END -->
