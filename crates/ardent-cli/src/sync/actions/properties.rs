@@ -16,7 +16,7 @@ use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::source_edit::EditSource;
-use super::{PreparedEdit, Project, Selection, edit_structure};
+use super::{PreparedEdit, Project, Selection, edit_structure, placement};
 
 mod marker;
 
@@ -95,10 +95,12 @@ impl Granted {
                 inserted,
                 edit_structure::StructureChange::Name(remapped),
             )?;
-            return Ok((
-                self.target,
-                changed_paths(before.outline, &original.path, &self.edit),
-            ));
+            let end = placement::subtree_end(before.outline, self.target);
+            let displaced = before.outline.nodes[self.target..end]
+                .iter()
+                .map(|node| node.path.clone())
+                .collect();
+            return Ok((self.target, displaced));
         }
         let displaced = check_structure(
             before.outline,
@@ -819,23 +821,6 @@ pub(super) fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) 
                 .is_some_and(|s| s == key)
         })
         .map(|(_, property)| property.value.as_str())
-}
-
-fn changed_paths(outline: &Outline, path: &str, edit: &PropertyEdit) -> BTreeSet<String> {
-    if edit.property == "system.root.name" {
-        return outline
-            .nodes
-            .iter()
-            .filter(|n| {
-                n.path == path
-                    || n.path
-                        .strip_prefix(path)
-                        .is_some_and(|s| s.starts_with('/'))
-            })
-            .map(|n| n.path.clone())
-            .collect();
-    }
-    displaced_paths(outline, path, &edit.range)
 }
 
 // A type may contain outlined declarations, such as a function inside a const expression.
