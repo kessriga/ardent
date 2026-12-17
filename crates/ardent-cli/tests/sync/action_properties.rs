@@ -752,6 +752,20 @@ fn edit_yaml_scalars_and_refuse_containers_and_aliases() -> TestResult {
     }
     assert_eq!(fs::read_to_string(&path)?, saved);
     for eol in ["\n", "\r\n", "\r"] {
+        for style in ["|", ">"] {
+            fs::write(&path, format!("k: {style}{eol}  old{eol}next: keep{eol}"))?;
+            for value in ["new", "new\n"] {
+                let result = action(&["run", "services.yaml#k", "set-property", "content", value])?;
+                assert!(
+                    result.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                assert!(
+                    fs::read_to_string(&path)?.ends_with(&format!("  new{eol}next: keep{eol}"))
+                );
+            }
+        }
         fs::write(&path, format!("k: | # retain{eol}  previous"))?;
         let result = action(&["run", "services.yaml#k", "set-property", "content", "a\n\n"])?;
         assert!(

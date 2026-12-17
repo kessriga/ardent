@@ -45,7 +45,7 @@ impl Granted {
                 self.edit.range.clone(),
                 after,
                 inserted.clone(),
-                edit_structure::StructureChange::Contents,
+                edit_structure::StructureChange::Contents(bytes),
             )?;
             let after_edit = before
                 .plugin
