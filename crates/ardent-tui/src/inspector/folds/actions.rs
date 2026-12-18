@@ -75,8 +75,8 @@ impl<'a> Grant<'a> {
                 None,
                 Contents::NodePath,
             ));
-            if action.rejection.is_some() {
-                fields.push(scalar("availability", "Unavailable", None));
+            if let Some(reason) = &action.rejection {
+                fields.push(scalar("availability", reason, None));
             } else if !action.supported && action.can_change_enabled {
                 fields.push(scalar(
                     "availability",
@@ -205,6 +205,7 @@ fn group(
     }
     let action = definitions.action_metadata(verb, name);
     let mut fields = action_values(name, &action);
+    fields.extend(preconditions(owner, name, definitions));
     fields.push(enabled(choices.iter().any(|g| g.enabled()), None));
     fields.push(grantors(tags));
     let keys: BTreeSet<_> = choices.iter().map(|g| g.target).collect();
@@ -260,6 +261,7 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
     };
     let action = definitions.action_metadata(grant.verb, name);
     let mut fields = action_values(name, &action);
+    fields.extend(preconditions(owner, name, definitions));
     if grant.verb == ActionVerb::AddProperty
         && let ActionOwner::Tag(tag) = owner
     {
@@ -309,6 +311,16 @@ fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitio
             action.summary.to_owned(),
         ),
     )
+}
+
+fn preconditions(owner: &ActionOwner, name: &str, definitions: &TagDefinitions) -> Option<Field> {
+    let (base, tags) = match owner {
+        ActionOwner::Tag(tag) => (tag, &[][..]),
+        ActionOwner::Instance {
+            tag, prototypes, ..
+        } => prototypes.split_first().unwrap_or((tag, &[])),
+    };
+    super::rule_field(definitions, base, tags, Some(name))
 }
 
 fn action_values(name: &str, action: &tags::ActionMetadata<'_>) -> Vec<Field> {

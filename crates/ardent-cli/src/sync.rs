@@ -454,10 +454,14 @@ fn run_with_lock(
     if let Run::Edit(edit) = mode {
         if matches!(
             edit.target.kind.writer(),
-            ardent_core::properties::EditKind::AssignedTags { .. }
+            ardent_core::properties::EditKind::Declaration {
+                field: ardent_core::properties::DeclarationField::TagRules,
+                ..
+            } | ardent_core::properties::EditKind::AssignedTags { .. }
                 | ardent_core::properties::EditKind::Tag { .. }
                 | ardent_core::properties::EditKind::UnsetTag { .. }
-        ) || views::requirements::affects_receivers(edit.target, &report.tag_definitions)
+        ) || report.tag_definitions.has_preconditions()
+            || views::requirements::affects_receivers(edit.target, &report.tag_definitions)
         {
             report.views.clone_from(&views);
             report.edit_patterns = Some(patterns);

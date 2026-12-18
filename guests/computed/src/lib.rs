@@ -125,8 +125,8 @@ impl Guest for Formula {
     ) -> Result<Inputs, String> {
         PROGRAM.with_borrow_mut(|slot| {
             *slot = None;
-            let inputs = inputs::analyze_with_functions(&expression, &functions)?;
             let (env, conflicts) = environment(&functions, operations)?;
+            let inputs = inputs::analyze_with_functions(&expression, &functions, &env)?;
             let env = Arc::new(env);
             let program = env.compile(&expression).map_err(|e| e.to_string())?;
             if !conflicts.is_empty() || !effects.is_empty() {
@@ -154,7 +154,7 @@ impl Guest for Formula {
                 .ok_or_else(|| EvaluationError::Failure("no compiled formula".into()))?;
             let mut context = Context::with_env(Arc::clone(&compiled.env));
             for (name, value) in variables {
-                let input = if name == "this" {
+                let input = if matches!(name.as_str(), "this" | "arguments") {
                     properties::property(value)
                 } else {
                     properties::variable(value)
@@ -362,6 +362,29 @@ mod tests {
             Formula::evaluate(raw.into(), ResultType::Scalar)?.ok_or("missing value")?,
             "raw"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn reports_unknown_calls_even_when_their_arguments_are_dynamic() -> Result<(), String> {
+        let inputs = Formula::compile(
+            "badFunction(arguments.value) == 1".into(),
+            vec![],
+            vec![],
+            vec![],
+        )?;
+        assert_eq!(
+            inputs.call_error.as_deref(),
+            Some("unknown function badFunction")
+        );
+        let inputs = Formula::compile(
+            "children.all(c, c.name.startsWith('A')) && nextDate(arguments.value).date > today"
+                .into(),
+            vec![],
+            vec![("nextDate".into(), "datetime.DateTime".into())],
+            vec![],
+        )?;
+        assert_eq!(inputs.call_error, None);
         Ok(())
     }
 

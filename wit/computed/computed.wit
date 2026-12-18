@@ -20,6 +20,8 @@ interface types {
     node-id: bool,
     /// Whether the expression reads the intrinsic name.
     name: bool,
+    /// Whether the expression reads the outline label, including any sibling number.
+    label: bool,
     /// Whether a list item's one-based position is needed.
     list-position: bool,
     /// Named source properties, or none for a dynamic lookup across all properties.
@@ -28,6 +30,13 @@ interface types {
     views: option<list<string>>,
   }
   record inputs {
+    /// A call that the evaluator cannot resolve, if any.
+    call-error: option<string>,
+    /// Static argument names remain available even when the whole map is read.
+    arguments: list<string>,
+    all-arguments: bool,
+    /// Top-level inputs, excluding comprehension bindings.
+    variables: list<string>,
     node: option<fact-inputs>,
     children: option<fact-inputs>,
     descendants: option<fact-inputs>,

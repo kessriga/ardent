@@ -282,6 +282,7 @@ pub(crate) struct TagRows {
     pub authored: TagLabels,
     pub owned_empty: BTreeMap<usize, BTreeSet<String>>,
     pub diagnostics: Vec<String>,
+    pub(crate) errors: super::ProviderErrors,
     pub members: MemberKeys,
     pub local: BTreeMap<usize, Members>,
     pub requires: BTreeMap<usize, Vec<String>>,
@@ -289,6 +290,19 @@ pub(crate) struct TagRows {
 }
 
 impl TagRows {
+    fn assignment_error(&mut self, node: usize, message: String) {
+        self.errors.entries.insert(node, message.clone());
+        self.diagnostics.push(message);
+    }
+
+    pub(crate) fn record_errors(&mut self, inputs: &mut super::StoredInputs) {
+        if self.errors.file.is_some() || !self.errors.entries.is_empty() {
+            inputs
+                .errors
+                .insert(TAG_VIEW.into(), std::mem::take(&mut self.errors));
+        }
+    }
+
     /// Add declaration-backed tags after authored fields have determined empty-node visibility.
     pub(crate) fn apply_required(
         &mut self,
@@ -372,8 +386,13 @@ pub(crate) fn tag_properties(
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => ViewFile::default(),
         Err(e) => {
+            let error = format!("{}: {e}", relative.display());
             return TagRows {
-                diagnostics: vec![format!("{}: {e}", relative.display())],
+                errors: super::ProviderErrors {
+                    file: Some(error.clone()),
+                    ..Default::default()
+                },
+                diagnostics: vec![error],
                 ..TagRows::default()
             };
         }
@@ -388,7 +407,7 @@ pub(crate) fn tag_properties(
     for (node, target) in structure.outline.nodes.iter().enumerate() {
         let node_path = &target.path;
         if conflicts.contains(node_path) {
-            result.diagnostics.push(duplicate(node_path));
+            result.assignment_error(node, duplicate(node_path));
             continue;
         }
         let Some(entries) = assignments.get(&node) else {
@@ -396,15 +415,16 @@ pub(crate) fn tag_properties(
             continue;
         };
         let [entry] = entries.as_slice() else {
-            result.diagnostics.push(duplicate(node_path));
+            result.assignment_error(node, duplicate(node_path));
             continue;
         };
         let assignment = match assignment(definitions, Some(&target.type_tag), entry) {
             Ok(assignment) => assignment,
             Err(error) => {
-                result
-                    .diagnostics
-                    .push(format!("{}: {node_path}: {error}", relative.display()));
+                result.assignment_error(
+                    node,
+                    format!("{}: {node_path}: {error}", relative.display()),
+                );
                 continue;
             }
         };

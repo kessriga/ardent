@@ -482,7 +482,7 @@ fn inherited_and_explicit_name_edits_are_inspectable_tag_properties() {
             browser.key(key, 6, false, &load);
         }
         let selected = "> ⚬ edit-action: @set-property name";
-        for _ in 0..15 {
+        for _ in 0..18 {
             if snapshot(&browser, 100, 40)
                 .0
                 .iter()

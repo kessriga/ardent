@@ -2,7 +2,7 @@
 
 use ardent_core::project_tags::TagHost;
 use ardent_core::properties::EditTarget;
-use ardent_core::view::ViewFile;
+use ardent_core::view::{DeletedSubtree, ViewFile};
 pub(crate) use computed::inherited::{tag_results, validate_receivers, validate_requirements};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -23,6 +23,7 @@ use crate::sync;
 
 mod commands;
 mod computed;
+pub(crate) use computed::predicates;
 #[cfg(test)]
 mod computed_tests;
 mod details;
@@ -36,7 +37,7 @@ mod tag_catalog;
 mod theme;
 mod watch;
 
-use crate::sync::source;
+use crate::sync::{source, views::SourceViews};
 use details::{DocumentPlugins, Documents};
 use refresh::{Preview, Refresh, Revision};
 use theme::ThemeWatcher;
@@ -275,6 +276,9 @@ fn candidate_plugins(
 ) -> DocumentPlugins {
     let mut plugins = DocumentPlugins::new(formats);
     plugins.views = views.to_vec();
+    plugins
+        .conflicting_tag_nodes
+        .clone_from(&report.conflicting_tag_nodes);
     plugins.tag_definitions = definitions.clone();
     plugins.compilation_dir.clone_from(&report.compilation_dir);
     plugins.computed.set_values(report.values.clone());
@@ -282,20 +286,42 @@ fn candidate_plugins(
 }
 
 pub(crate) fn source_candidate(
-    root: &Path,
+    root: Option<&Path>,
     file: &str,
     bytes: &[u8],
     outline: Outline,
     format: &FormatPlugin,
     report: &sync::Report,
-    view: ViewFile,
+    views: SourceViews,
 ) -> io::Result<Document> {
+    action_candidate(root, file, bytes, outline, format, report, views).map(|(doc, _)| doc)
+}
+
+impl DocumentPlugins {
+    fn take_context(&mut self) -> predicates::ActionContext {
+        predicates::ActionContext {
+            inputs: std::mem::take(&mut self.receiver),
+            programs: std::mem::take(&mut self.computed),
+        }
+    }
+}
+
+pub(crate) fn action_candidate(
+    root: Option<&Path>,
+    file: &str,
+    bytes: &[u8],
+    outline: Outline,
+    format: &FormatPlugin,
+    report: &sync::Report,
+    views: SourceViews,
+) -> io::Result<(Document, predicates::ActionContext)> {
     let mut plugins = candidate_plugins(
         report,
         &report.tag_definitions,
         report.browse_formats.clone(),
         &report.views,
     );
+    plugins.stored_candidate = views.stored;
     let stamp = structure::Stamp {
         size: bytes.len() as u64,
         mtime: std::time::SystemTime::UNIX_EPOCH,
@@ -306,14 +332,67 @@ pub(crate) fn source_candidate(
     };
     let structure = Structure::new(stamp, outline);
     let revision = structure.action_revision();
-    assemble(
-        Some(root),
+    let doc = assemble(
+        root,
         file,
         bytes.to_owned(),
         structure,
         &mut plugins,
         revision,
-        Some((None, view)),
+        Some((None, views.tags)),
+    )?;
+    Ok((doc, plugins.take_context()))
+}
+
+pub(crate) fn check_view_rules(
+    dir: &Path,
+    report: &sync::Report,
+    target: &EditTarget,
+    view: &ViewFile,
+    declaration: &str,
+    draft: &str,
+) -> io::Result<()> {
+    use ardent_core::tags::TAG_VIEW;
+    let defs = &report.tag_definitions;
+    if !defs.has_invariants() && !defs.has_preconditions() {
+        return Ok(());
+    }
+    let mut plugins = candidate_plugins(report, defs, report.browse_formats.clone(), &report.views);
+    let root = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project root"))?;
+    let before = load(root, &target.file, &mut plugins, |_| {})?;
+    let args = [declaration.to_owned(), draft.to_owned()];
+    let mut context = plugins.take_context();
+    for id in predicates::edit_actions(target, draft) {
+        predicates::check(
+            &before,
+            &mut context,
+            &target.node,
+            predicates::Invocation {
+                id,
+                arguments: &args,
+            },
+            predicates::Phase::Execution,
+        )?;
+    }
+    if !defs.has_invariants() {
+        return Ok(());
+    }
+    plugins.computed = context.programs;
+    let candidate = if target.plugin == TAG_VIEW {
+        Some((None, view.clone()))
+    } else {
+        plugins
+            .stored_candidate
+            .insert(target.plugin.clone(), view.clone());
+        None
+    };
+    let after = load_candidate(root, &target.file, &mut plugins, |_| {}, candidate)?;
+    predicates::validate_change(
+        &before.invariant_failures,
+        &after.invariant_failures,
+        Some(&target.node),
     )
 }
 
@@ -324,11 +403,23 @@ pub(crate) fn requirement_candidate(
     path: &str,
     view: ViewFile,
 ) -> io::Result<Document> {
+    requirement_candidates(dir, report, defs)?(path, view)
+}
+
+pub(crate) fn requirement_candidates<'a>(
+    dir: &'a Path,
+    report: &sync::Report,
+    defs: &TagDefinitions,
+) -> io::Result<impl FnMut(&str, ViewFile) -> io::Result<Document> + use<'a>> {
     let mut plugins = candidate_plugins(report, defs, report.browse_formats.clone(), &report.views);
     let root = dir
         .parent()
         .ok_or_else(|| io::Error::other("missing project root"))?;
-    load_candidate(root, path, &mut plugins, |_| {}, Some((None, view)))
+    Ok(
+        move |path: &str, view| {
+            load_candidate(root, path, &mut plugins, |_| {}, Some((None, view)))
+        },
+    )
 }
 
 /// Only load the previous values if a changed default could have broken a calculation.
@@ -342,7 +433,8 @@ pub(crate) fn check_child_calculations(
     check_calculations(
         candidate,
         |path| changed.contains(path),
-        &BTreeMap::new(),
+        None,
+        (&BTreeMap::new(), None),
         || {
             let root = dir
                 .parent()
@@ -362,7 +454,8 @@ pub(crate) fn check_child_calculations(
 pub(crate) fn check_calculations(
     candidate: &Document,
     affected: impl Fn(&str) -> bool,
-    remapped: &BTreeMap<String, String>,
+    edited: Option<&str>,
+    (remapped, deleted): (&BTreeMap<String, String>, Option<&DeletedSubtree>),
     previous: impl FnOnce() -> io::Result<Document>,
 ) -> io::Result<()> {
     fn failures(doc: &Document) -> impl Iterator<Item = (&str, &str, &RequiredValueError)> {
@@ -377,14 +470,43 @@ pub(crate) fn check_calculations(
                 ))
             })
     }
+    let survives = |path: &str| !deleted.is_some_and(|subtree| subtree.contains(path));
+    let previous = std::cell::LazyCell::new(|| {
+        let mut doc = previous()?;
+        if !remapped.is_empty() || deleted.is_some() {
+            doc.invariant_failures = doc
+                .invariant_failures
+                .into_iter()
+                .filter(|((path, _), _)| survives(path))
+                .map(|((path, rule), failure)| {
+                    let path = outline::remap_path(remapped, &path).unwrap_or(path);
+                    ((path, rule), failure)
+                })
+                .collect();
+        }
+        Ok::<_, io::Error>(doc)
+    });
+    let load_previous = || {
+        previous
+            .as_ref()
+            .map_err(|error| io::Error::other(error.to_string()))
+    };
+    if !candidate.invariant_failures.is_empty() {
+        predicates::validate_change(
+            &load_previous()?.invariant_failures,
+            &candidate.invariant_failures,
+            edited,
+        )?;
+    }
     let mut errors = failures(candidate)
         .filter(|(path, _, _)| affected(path))
         .peekable();
     if errors.peek().is_none() {
         return Ok(());
     }
-    let previous = previous()?;
-    let before: BTreeMap<_, _> = failures(&previous)
+    let previous = load_previous()?;
+    let before: BTreeMap<_, _> = failures(previous)
+        .filter(|(path, _, _)| survives(path))
         .map(|(path, key, error)| {
             let path = outline::remap_path(remapped, path).unwrap_or_else(|| path.to_owned());
             ((path, key), error)
@@ -502,16 +624,23 @@ fn assemble(
     let target = target.flatten();
     let ardent_dir = project.map(|root| root.join(ARDENT_DIR));
     let mut details = plugins.details(&structure.stamp, &bytes, &structure.outline);
-    let (tag_definitions, metadata_error) =
-        match plugins.document_tags(&structure.stamp, &structure.outline) {
-            Ok(definitions) => (definitions, None),
-            Err(error) => (plugins.tag_definitions.clone(), Some(error.to_string())),
-        };
+    let (tag_definitions, metadata_error) = match plugins
+        .document_tags(&structure.stamp, &structure.outline)
+    {
+        Ok(definitions) => (definitions, None),
+        Err(error)
+            if project.is_none() && plugins.formats.iter().any(FormatPlugin::declares_rules) =>
+        {
+            return Err(error);
+        }
+        Err(error) => (plugins.tag_definitions.clone(), Some(error.to_string())),
+    };
     if let Some(dir) = &ardent_dir {
         let source_count = structure.outline.nodes.len();
         sync::views::children::document(
             dir,
             path,
+            candidate.as_ref(),
             &mut structure.outline,
             &tag_definitions,
             &plugins.conflicting_tag_nodes,
@@ -541,6 +670,7 @@ fn assemble(
             &source_inputs,
             // Node-local formulas can read a view even when no tag declares a formula.
             Some(&mut stored),
+            &plugins.stored_candidate,
         ),
         None => sync::views::ViewProperties {
             rows: source_inputs.rows.clone(),
@@ -581,6 +711,7 @@ fn assemble(
             .is_none_or(|members| members.is_empty())
     });
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
+    tag_rows.record_errors(&mut stored);
     diagnostics.append(&mut tag_rows.diagnostics);
     let projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
     let (reference_choices, property_uses) = project
@@ -598,6 +729,7 @@ fn assemble(
         tag_definitions,
         property_definitions: projection.definitions,
         value_types: Default::default(),
+        invariant_failures: Default::default(),
         requirement_errors: Default::default(),
         tag_results: Default::default(),
         local_values: projection.local_values,
@@ -681,17 +813,20 @@ fn assemble(
                 .ok_or_else(|| io::Error::other("restored property is unavailable"))
         })
         .transpose()?;
+    let mut receiver = predicates::ReceiverInputs {
+        source: source_inputs,
+        stored,
+        source_error: details.property_error,
+        functions,
+        ..Default::default()
+    };
     plugins
         .computed
-        .present_tags(
-            &mut document,
-            &source_inputs,
-            &stored,
-            details.property_error.as_deref(),
-            functions,
-            restored,
-        )
+        .present_tags(&mut document, &mut receiver, restored)
         .map_err(io::Error::other)?;
+    if document.tag_definitions.has_preconditions() {
+        plugins.receiver = receiver;
+    }
     present_values(&mut document, &plugins.computed.values);
     Ok(document)
 }

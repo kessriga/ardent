@@ -70,6 +70,8 @@ impl Selection {
         let deletion = self
             .deletion()?
             .ok_or_else(|| io::Error::other("The selected subtree cannot be deleted."))?;
+        self.edit_source()
+            .check_call(&deletion.root, "delete-node", &[], &|| true)?;
         let mut salt = [0; 16];
         getrandom::fill(&mut salt).map_err(io::Error::other)?;
         let prefix = format!("{}/", deletion.root);
@@ -80,7 +82,8 @@ impl Selection {
             .filter(|node| node.path == deletion.root || node.path.starts_with(&prefix))
             .map(|node| (node.path.clone(), node.fingerprint.clone()))
             .collect();
-        Ok(PreparedEdit {
+        let mut edit = PreparedEdit {
+            rewritten: None,
             creation_rules: None,
             stored: None,
             deleted: Some(Box::new(DeletedSubtree {
@@ -92,7 +95,9 @@ impl Selection {
             path: deletion.survivors.parent,
             remapped: deletion.survivors.remapped,
             displaced: deletion.survivors.displaced,
-        })
+        };
+        self.check_prepared(&mut edit)?;
+        Ok(edit)
     }
 }
 

@@ -133,6 +133,8 @@ pub struct AvailableActions {
     pub revision: String,
     pub workspace: Vec<WorkspaceActionOffer>,
     pub create: Vec<CreateSignature>,
+    /// Failed preconditions by receiver and qualified action choice.
+    pub blocked: BTreeMap<String, BTreeMap<String, String>>,
     /// Granted child types whose required initialization could not be resolved.
     pub rejected_creations: BTreeMap<String, String>,
     /// Target whose entire source subtree can be removed.
@@ -195,6 +197,7 @@ pub trait SourceActions {
             delete: None,
             moves: Vec::new(),
             create: self.list(node, revision)?,
+            blocked: Default::default(),
             rejected_creations: BTreeMap::new(),
             set_property: self.properties(node, revision)?,
         })

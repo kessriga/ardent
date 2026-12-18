@@ -35,6 +35,7 @@ pub enum DeclarationField {
     PropertyDescription,
     TagDescription,
     TagRequires,
+    TagRules,
     TagColor,
     TagShowWhenEmpty,
 }
@@ -79,6 +80,7 @@ impl DeclarationField {
             Self::PropertyFormula => "formula",
             Self::PropertyDefault => "default",
             Self::PropertyDescription | Self::TagDescription => "description",
+            Self::TagRules => "rules",
             Self::TagRequires => "requires",
             Self::TagColor => "color",
             Self::PropertyShowWhenEmpty | Self::TagShowWhenEmpty => "show-when-empty",
@@ -261,7 +263,7 @@ impl EditKind {
                 | Self::UnsetTag { .. }
                 | Self::ChildDefault { .. }
                 | Self::Declaration {
-                    field: DeclarationField::PropertyDefault,
+                    field: DeclarationField::PropertyDefault | DeclarationField::TagRules,
                     ..
                 }
                 | Self::LocalDeclaration {

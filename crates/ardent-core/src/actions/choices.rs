@@ -96,9 +96,14 @@ impl InspectedActions {
                 granted_by: Vec::new(),
             },
             enabled: self
-                .disabled
+                .supported
+                .blocked
                 .get(path)
-                .is_none_or(|keys| !keys.contains(&key)),
+                .is_none_or(|keys| !keys.contains_key(&key))
+                && self
+                    .disabled
+                    .get(path)
+                    .is_none_or(|keys| !keys.contains(&key)),
             arguments,
         };
         let creates = self.supported.create.iter().filter_map(|offer| {
@@ -136,9 +141,14 @@ impl InspectedActions {
     pub fn into_available(self, node: &str) -> AvailableActions {
         let mut available = self.supported;
         let enabled = |path: &str, key: &str| {
-            self.disabled
+            available
+                .blocked
                 .get(path)
-                .is_none_or(|keys| !keys.contains(key))
+                .is_none_or(|keys| !keys.contains_key(key))
+                && self
+                    .disabled
+                    .get(path)
+                    .is_none_or(|keys| !keys.contains(key))
         };
         available
             .create

@@ -451,6 +451,26 @@ names with the package’s `namespace`, using its name as the default. A scanner
 namespace supplies the default base `markdown.item`. The host supplies `markdown.file` on the file root. Generic kinds
 need no explicit declaration.
 
+Format and view plugins can declare rules in the manifest's `tags` mapping. Use a local tag name and the same ordered
+lists as project tags. Ardent qualifies the owner with the namespace. Use a built-in verb or a fully qualified action ID
+for each key in `preconditions`. A precondition restricts an existing grant. It cannot grant an action.
+
+```yaml
+namespace: demo
+tags:
+  file:
+    invariants:
+      - {name: nonempty, formula: 'children.size() > 0', message: Keep a child}
+    preconditions:
+      delete-node:
+        - {name: ready, formula: 'false', message: Keep this file}
+```
+
+A view can put the same fields beside `applies-to` and `properties` on its tag. For example, an invariant on `demo.task`
+can guard an optional deadline with `!has(entity.properties.deadline)`. The host evaluates the pure Boolean formula with
+the effective values on each receiver. Only preconditions can read the action's typed `arguments` and the host's `today`
+and `now`. Project extensions may add checks. To change a rule from a package, update that package.
+
 Ardent reserves the `system` namespace for its built-in tags. To migrate an existing component, change its `#node` and
 `#tag` markers to `#system.node` and `#system.tag`. Update the owners and qualified keys of built-in fields in source
 values, edit declarations, and creation bindings, then rebuild the component.

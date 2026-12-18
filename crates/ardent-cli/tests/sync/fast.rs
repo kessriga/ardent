@@ -2246,3 +2246,110 @@ fn sync_and_actions_rebuild_the_stored_backlink_index() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn shared_scanner_namespace_keeps_each_file_roots_rules() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    project.install_probe()?;
+    let probe = ".ardent/plugins/probe/plugin.yaml";
+    project.write(
+        probe,
+        &(fs::read_to_string(project.path(probe))? + "\nnamespace: markdown\n"),
+    )?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}, probe: {}}\n",
+    )?;
+    project.write("a.probe", "first")?;
+    let manifest = ".ardent/plugins/markdown/plugin.yaml";
+    let original = fs::read_to_string(project.path(manifest))?;
+    project.write(manifest, &original.replacen("tags:\n", "tags:\n  file:\n    invariants:\n      - {name: must, formula: 'false', message: Markdown only}\n",1))?;
+    for _ in 0..2 {
+        let result = project.sync()?;
+        result.assert_success();
+        assert!(
+            result
+                .stderr()
+                .contains("README.md: #markdown.file.must: Markdown only"),
+            "{}",
+            result.stderr()
+        );
+        assert!(!result.stderr().contains("a.probe: #markdown.file.must"));
+    }
+    Ok(())
+}
+
+#[test]
+fn required_calculations_supply_invariants_on_first_sync_and_replay() -> TestResult {
+    let project = Project::new()?;
+    project.write("README.md", "# Low\n")?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      score: {type: integer, formula: '1'}
+    requires: [review.score]
+tag-extensions:
+  markdown.heading:
+    tags: [review]
+    invariants:
+      - {name: score, formula: 'node.properties.score >= 2', message: Too low}
+"#;
+    project.write(".ardent/config.yaml", config)?;
+    let warning = "README.md#Low: #markdown.heading.score: Too low";
+    for _ in 0..2 {
+        let result = project.sync()?;
+        result.assert_success();
+        assert_eq!(
+            result.stderr().matches(warning).count(),
+            1,
+            "{}",
+            result.stderr()
+        );
+    }
+    project.write(".ardent/config.yaml", &config.replace("'1'", "'2'"))?;
+    let repaired = project.sync()?;
+    repaired.assert_success();
+    assert!(!repaired.stderr().contains(warning));
+    Ok(())
+}
+
+#[test]
+fn broken_tag_view_preserves_other_files_invariant_warnings() -> TestResult {
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  markdown.heading:
+    invariants:
+      - {name: named, formula: 'node.name != "Bad"', message: Rename me}
+"#,
+    )?;
+    project.write("README.md", "# Bad\n")?;
+    let warning = "README.md#Bad: #markdown.heading.named: Rename me";
+    let view = ".ardent/views/docs/spec.md/@tags.yaml";
+    project.write(view, "schema: 1\nentries: [\n")?;
+    for _ in 0..2 {
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        assert!(
+            result.stderr().contains("@tags.yaml"),
+            "{}",
+            result.stderr()
+        );
+        assert!(result.stderr().contains(warning), "{}", result.stderr());
+    }
+    project.write(view, "schema: 1\nentries: []\n")?;
+    let repaired = project.sync()?;
+    repaired.assert_success();
+    assert!(repaired.stderr().contains(warning));
+    project.write("README.md", "# Fixed\n")?;
+    let clean = project.sync()?;
+    clean.assert_success();
+    assert!(!clean.stderr().contains(warning));
+    Ok(())
+}

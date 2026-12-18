@@ -145,7 +145,7 @@ mod tests {
         let metadata = dir.path().join(".ardent");
         fs::create_dir(&metadata)?;
         let config = metadata.join("config.yaml");
-        let before = "schema: 1\ntag-definitions: {issue: {properties: {severity: {type: integer, required: true}}}}\n";
+        let before = "schema: 1\ntag-definitions:\n  issue:\n    properties: {severity: {type: integer, required: true}}\n    invariants:\n      - {name: valid, formula: 'entity.properties.severity > 0', message: Positive severity required}\n";
         fs::write(&config, before)?;
         let source = dir.path().join("a.rs");
         fs::write(&source, "fn demo() {}\n")?;
@@ -175,6 +175,14 @@ mod tests {
         assert_eq!(preview["outstanding"][0]["declaration"], "issue.severity");
         assert!(check(missing)?.review().is_err());
         let complete = json!({"name":"bug","base":"issue","fields":[{"declaration":"issue.severity","value":"3"}]});
+        let mut invalid = complete.clone();
+        invalid["fields"][0]["value"] = json!("0");
+        let failure = check(invalid).err().expect("invalid completed tag");
+        assert!(
+            failure.to_string().contains("Positive severity required"),
+            "{failure}"
+        );
+        assert_eq!(fs::read_to_string(&config)?, before);
         let approve = || check(complete.clone())?.review();
         assert!(
             approve()?

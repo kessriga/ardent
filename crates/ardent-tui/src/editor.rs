@@ -874,6 +874,9 @@ impl Page {
             }
             EditKind::Declaration { field, .. } | EditKind::LocalDeclaration { field, .. } => {
                 let key = match field {
+                    DeclarationField::TagRules => {
+                        return Some(("system.tag.invariants".into(), Some(ValueType::RuleList)));
+                    }
                     DeclarationField::PropertyDefault => {
                         let id = if matches!(target.kind, EditKind::LocalDeclaration { .. }) {
                             &target.row_name

@@ -1360,3 +1360,341 @@ fn an_agent_can_chain_its_own_identical_moves_but_cannot_replay_an_older_approva
     assert_eq!(fs::read_to_string(view)?, after);
     Ok(())
 }
+
+#[test]
+fn rule_rejection_stops_a_projected_step_and_rechecks_after_each_commit() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    let path = dir.path().join(".ardent/config.yaml");
+    let config = fs::read_to_string(&path)?;
+    let restricted = config.clone()
+        + r#"tag-extensions:
+  rust.fn:
+    preconditions:
+      set-property:
+        - {name: locked, formula: 'node.name != "reset"', message: Finish review first}
+"#;
+    let propose = || {
+        serde_json::from_value::<Plan>(json!({"steps":[create(),
+            {"reason":"User request","verb":"set-property","target":{"step":1},"arguments":["return-type","u32"]}
+        ]}))
+    };
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    fs::write(&path, &restricted)?;
+    let err = propose()?
+        .review(&project, &mut revisions, &|| true)
+        .expect_err("projected function has a restriction");
+    assert!(err.to_string().contains("Finish review first"), "{err}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    fs::write(&path, &config)?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
+    let reviewed = propose()?.review(&project, &mut revisions, &|| true)?;
+    fs::write(&path, &restricted)?;
+    let early = reviewed
+        .execute(&project, revisions.clone(), &|| true, &|_, _| {})
+        .expect_err("restriction before publication");
+    assert!(early.to_string().contains("after 0 completed"), "{early}");
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
+    fs::write(&path, &config)?;
+    let approved = propose()?.review(&project, &mut revisions, &|| true)?;
+    let err = approved
+        .execute(&project, revisions, &|| true, &|_, _| {
+            fs::write(&path, &restricted).expect("change after creation")
+        })
+        .expect_err("second step is no longer available");
+    assert!(err.to_string().contains("after 1 completed"), "{err}");
+    let written = fs::read_to_string(dir.path().join("a.rs"))?;
+    assert!(
+        written.contains("fn reset() {}") && !written.contains("u32"),
+        "{written}"
+    );
+    Ok(())
+}
+
+#[test]
+fn deletion_keeps_existing_failures_with_their_surviving_siblings() -> io::Result<()> {
+    for first in ["[ ]", "[x]"] {
+        let source = format!("- {first} First\n- [ ] Second\n- [x] Third\n- [ ] Fourth\n");
+        let (dir, project) = format_project("markdown", "a.md", source.as_bytes())?;
+        fs::write(
+            dir.path().join(".ardent/config.yaml"),
+            r#"schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  markdown.checkbox:
+    invariants:
+      - {name: finished, formula: 'node.properties.checked', message: Must be checked}
+"#,
+        )?;
+        let mut selected = project.select("a.md#list.1/item.1", None, Some(&|| true))?;
+        let edit = selected.prepare_delete()?;
+        selected.finish_review()?;
+        assert_eq!(edit.bytes, b"- [ ] Second\n- [x] Third\n- [ ] Fourth\n");
+    }
+    Ok(())
+}
+
+#[test]
+fn forbidden_creation_skips_initialization_and_the_child_picker() -> io::Result<()> {
+    let source = b"# A\n";
+    let (dir, mut project) = format_project("markdown", "a.md", source)?;
+    let parent = "a.md#A";
+    let child = "markdown.heading";
+    assert!(
+        project
+            .discover(parent, None)?
+            .iter()
+            .any(|c| c.child_type == child)
+    );
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  markdown.heading:
+    preconditions:
+      create-node:
+        - name: locked
+          formula: arguments["child-type"] != "markdown.heading"
+          message: Cannot create headings
+"#,
+    )?;
+    let (_, revision) = project.agent_outline("a.md", source, &|| true)?;
+    assert!(
+        project
+            .list(parent, &revision)?
+            .iter()
+            .all(|c| c.child_type != child)
+    );
+    let request = PreviewRequest {
+        verb: ActionId::CreateNode,
+        arguments: vec![child.into()],
+        scope: None,
+        initialization: vec![],
+    };
+    let error = project
+        .preview(parent, &revision, &request, &|| true)
+        .expect_err("blocked before title prompt")
+        .to_string();
+    assert!(error.contains("Cannot create headings"), "{error}");
+    assert_eq!(fs::read(dir.path().join("a.md"))?, source);
+    Ok(())
+}
+
+#[test]
+fn discovery_checks_whole_argument_maps_when_complete() -> io::Result<()> {
+    let source = b"# A\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  markdown.heading:
+    preconditions:
+      create-node:
+        - {name: deny, formula: 'arguments.size() == 0', message: No children}
+      delete-node:
+        - {name: deny, formula: 'arguments.size() > 0', message: Keep heading}
+      set-property:
+        - {name: value, formula: 'arguments.size() == 2', message: Need a value}
+"#,
+    )?;
+    let path = "a.md#A";
+    assert!(project.discover(path, None)?.is_empty());
+    let mut selected = project.select(path, None, Some(&|| true))?;
+    let offers = selected.collect_offers(path, &|| true)?;
+    assert!(offers.delete.is_none());
+    assert!(offers.blocked[path]["delete-node"].contains("Keep heading"));
+    assert!(!offers.set_property.is_empty());
+    assert!(
+        selected
+            .prepare_delete()
+            .err()
+            .expect("blocked deletion")
+            .to_string()
+            .contains("Keep heading")
+    );
+    selected.finish_review()?;
+    assert_eq!(fs::read(dir.path().join("a.md"))?, source);
+    Ok(())
+}
+
+#[test]
+fn conflicting_tags_cannot_remove_a_delete_precondition() -> io::Result<()> {
+    let source = b"# Stop\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    let root = dir.path();
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    preconditions:
+      delete-node:
+        - {name: frozen, formula: 'false', message: Locked}
+"#,
+    )?;
+    let path = "a.md#Stop";
+    let (outline, _) = project.agent_outline("a.md", source, &|| true)?;
+    let fingerprint = &outline.nodes[1].fingerprint;
+    let entry = format!(
+        "- anchor: {{path: '{path}', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{tags: [review]}}\n"
+    );
+    let views = root.join(".ardent/views/a.md");
+    fs::create_dir_all(&views)?;
+    for (count, reason) in [(1, "Locked"), (2, "Multiple @tags.yaml entries")] {
+        fs::write(
+            views.join("@tags.yaml"),
+            format!("schema: 1\nentries:\n{}", entry.repeat(count)),
+        )?;
+        let mut selected = project.select(path, None, Some(&|| true))?;
+        let error = selected
+            .prepare_delete()
+            .err()
+            .expect("unverified deletion")
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+        selected.finish_review()?;
+    }
+    assert_eq!(fs::read(root.join("a.md"))?, source);
+    Ok(())
+}
+
+#[test]
+fn parent_delete_cannot_treat_conflicting_child_tags_as_missing() -> io::Result<()> {
+    let source = b"# Other\n# Parent\n## Child\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    let root = dir.path();
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties: {locked: boolean}
+    fields: {review.locked: true}
+tag-extensions:
+  markdown.heading:
+    preconditions:
+      delete-node:
+        - name: protected
+          formula: 'children.all(c, !("review.locked" in c.properties) || !c.properties["review.locked"])'
+          message: Locked child
+"#,
+    )?;
+    let (outline, _) = project.agent_outline("a.md", source, &|| true)?;
+    let fingerprint = &outline.nodes[3].fingerprint;
+    let views = root.join(".ardent/views/a.md");
+    fs::create_dir_all(&views)?;
+    let tags = views.join("@tags.yaml");
+    let entry = format!(
+        "- anchor: {{path: 'a.md#Parent/Child', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{tags: [review]}}\n"
+    );
+    for (count, reason) in [(1, "Locked child"), (2, "Multiple @tags.yaml entries")] {
+        let saved = format!("schema: 1\nentries:\n{}", entry.repeat(count));
+        fs::write(&tags, &saved)?;
+        let error = project
+            .delete_at("a.md#Parent", None, None)
+            .expect_err("protected child")
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(fs::read(root.join("a.md"))?, source);
+        assert_eq!(fs::read_to_string(&tags)?, saved);
+    }
+
+    fs::write(root.join("b.md"), "# Remote\n")?;
+    let remote = root.join(".ardent/views/b.md");
+    fs::create_dir_all(&remote)?;
+    let locked = format!("schema: 1\nentries:\n{entry}");
+    let empty = locked.replace("[review]", "[]");
+    fs::write(&tags, &empty)?;
+    fs::write(remote.join("@tags.yaml"), &locked)?;
+    for path in ["a.md#Parent", "a.md#Parent/Child"] {
+        let error = project
+            .delete_at(path, None, None)
+            .expect_err("conflicting assignment");
+        assert!(
+            error.to_string().contains("Multiple @tags.yaml entries"),
+            "{error}"
+        );
+        assert_eq!(fs::read(root.join("a.md"))?, source);
+        assert_eq!(fs::read_to_string(&tags)?, empty);
+        assert_eq!(fs::read_to_string(remote.join("@tags.yaml"))?, locked);
+    }
+
+    fs::remove_file(&tags)?;
+    let moved = locked.replace("a.md#Parent/Child", "b.md#Remote/Child");
+    fs::write(remote.join("@tags.yaml"), &moved)?;
+    for path in ["a.md#Parent", "a.md#Parent/Child"] {
+        let error = project
+            .delete_at(path, None, None)
+            .expect_err("unsynced move");
+        assert!(error.to_string().contains("Run sync"), "{error}");
+        assert_eq!(fs::read(root.join("a.md"))?, source);
+        assert_eq!(fs::read_to_string(remote.join("@tags.yaml"))?, moved);
+    }
+    Ok(())
+}
+
+#[test]
+fn delete_rules_read_tag_ids_as_a_list() -> io::Result<()> {
+    let source = b"# Other\n# Stop\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    let root = dir.path();
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review: {}
+  second: {}
+tag-extensions:
+  markdown.heading:
+    preconditions:
+      delete-node:
+        - {name: two, formula: 'node.properties["system.root.tags"].size() > 1', message: Need two tags}
+        - {name: ids, formula: 'node.properties.tags == ["review", "second"]', message: Expected tag IDs}
+"#,
+    )?;
+    let (outline, _) = project.agent_outline("a.md", source, &|| true)?;
+    let fingerprint = &outline.nodes[2].fingerprint;
+    let views = root.join(".ardent/views/a.md");
+    fs::create_dir_all(&views)?;
+    let tags = views.join("@tags.yaml");
+    let entry = format!(
+        "schema: 1\nentries:\n- anchor: {{path: 'a.md#Stop', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{tags: [review]}}\n"
+    );
+    fs::write(&tags, &entry)?;
+    let error = project
+        .delete_at("a.md#Stop", None, None)
+        .expect_err("only one tag");
+    assert!(error.to_string().contains("Need two tags"), "{error}");
+    assert_eq!(fs::read(root.join("a.md"))?, source);
+    fs::write(&tags, entry.replace("[review]", "[review, second]"))?;
+    project.delete_at("a.md#Stop", None, None)?;
+    assert_eq!(fs::read(root.join("a.md"))?, b"# Other\n");
+    Ok(())
+}
+
+#[test]
+fn inserting_and_deleting_before_an_invalid_heading_preserves_its_format_result() -> io::Result<()>
+{
+    let source = b"# First\n# Second\n## Bad\n";
+    let (dir, project) = format_project("markdown", "a.md", source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  markdown.heading:
+    invariants:
+      - {name: top, formula: 'markdown.headingLevel(node) == 1', message: Top level only}
+"#,
+    )?;
+    project.execute("a.md#First", None, "markdown.paragraph", &["body".into()])?;
+    project.delete_at("a.md#First", None, None)?;
+    assert_eq!(fs::read(dir.path().join("a.md"))?, b"# Second\n## Bad\n");
+    Ok(())
+}

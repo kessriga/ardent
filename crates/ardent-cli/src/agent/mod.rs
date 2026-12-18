@@ -213,10 +213,35 @@ fn action_signatures(
         let parameters: Vec<_> = offer.arguments.iter().map(parameter).collect();
         let mut signature = json!({"verb":offer.id,"node_path":offer.node_path,"enabled":offer.enabled,
             "granted-by":offer.granted_by,"parameters":parameters,"result":offer.result});
+        if let Some(reason) = available
+            .blocked
+            .get(&offer.node_path)
+            .and_then(|b| b.get(offer.id.as_str()))
+        {
+            signature["reason"] = json!(reason);
+        }
         if !offer.destination_effects.is_empty() {
             signature["destination-effects"] = json!(offer.destination_effects);
         }
         actions.push(signature);
+    }
+    if let Some(blocked) = available.blocked.get(node) {
+        for (key, reason) in blocked {
+            if let Some((direction, target)) = key
+                .strip_prefix("move-node ")
+                .and_then(|args| args.split_once(' '))
+            {
+                actions.push(
+                    json!({"verb":"move-node", "node_path":node, "enabled":false,
+                    "arguments":[direction, target], "reason":reason}),
+                );
+            }
+        }
+        for id in ["delete-node", "move-node"] {
+            if let Some(reason) = blocked.get(id) {
+                actions.push(json!({"verb":id,"node_path":node,"enabled":false,"reason":reason}));
+            }
+        }
     }
     if !available.moves.is_empty() {
         actions.push(json!({"verb":"move-node","node_path":node,
@@ -252,6 +277,14 @@ fn action_signatures(
             .into_iter()
             .map(|choice| {
                 let mut offer = choice_signature(choice);
+                let key = format!("{verb} {}", choice.declaration.target);
+                if let Some(reason) = available
+                    .blocked
+                    .get(&choice.node_path)
+                    .and_then(|b| b.get(&key))
+                {
+                    offer["reason"] = json!(reason);
+                }
                 if kind == ActionVerb::CreateNode
                     && let Some(reason) =
                         available.rejected_creations.get(&choice.declaration.target)

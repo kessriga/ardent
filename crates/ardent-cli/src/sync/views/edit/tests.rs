@@ -483,6 +483,7 @@ fn editing_rechecks_the_selected_row_and_preserves_concurrent_changes() -> Resul
         &views::ViewSource::new("notes.md", &structure),
         &views::SourceInputs::from(source),
         None,
+        &Default::default(),
     );
     let first = &declarations[&(node, source_rows)];
     let second = &declarations[&(node, source_rows + 1)];
@@ -2718,6 +2719,310 @@ tag-definitions:
     assert_eq!(
         saved.entries[0].fields["issue.note"],
         FieldValue::Text(String::new())
+    );
+    Ok(())
+}
+
+#[test]
+fn first_stored_edit_checks_the_normalized_date_before_writing() -> Result<(), Box<dyn Error>> {
+    let project = project()?;
+    let root = project.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let config = dir.join("config.yaml");
+    fs::write(
+        &config,
+        fs::read_to_string(&config)?
+            + r#"tag-extensions:
+  markdown.task:
+    invariants:
+      - name: date-range
+        formula: '!has(entity.properties.deadline) || entity.properties.deadline.date >= "2028-03-01"'
+        message: Deadline precedes start
+"#,
+    )?;
+    let target = deadline_target(root)?;
+    let session = Project::new(root);
+    let error = save_edit(&session, &target, "2028-02-29", &|| true)
+        .expect_err("too early")
+        .to_string();
+    assert!(error.contains("Deadline precedes start"), "{error}");
+    assert!(!dir.join(VIEW_PATH).exists());
+    save_edit(&session, &target, "2028-03-01", &|| true)?;
+    let saved = fs::read_to_string(dir.join(VIEW_PATH))?;
+    assert!(saved.contains("2028-03-01"));
+    let warnings = || -> Result<Vec<String>, Box<dyn Error>> {
+        let report = sync::run_at(&session, Run::Once).map_err(|e| e.to_string())?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        Ok(report
+            .warnings
+            .into_iter()
+            .filter(|w| w.contains("Deadline precedes start"))
+            .collect())
+    };
+    assert!(warnings()?.is_empty());
+    let mut invalid = ViewFile::from_yaml(&saved.replace("2028-03-01", "2028-02-29"))?;
+    let repair = EditTarget {
+        kind: EditKind::Stored,
+        entry: invalid.entries[0].id.clone().ok_or("missing id")?,
+        original: "2028-02-29".into(),
+        ..target
+    };
+    invalid.entries.extend(ViewFile::from_yaml(VIEW)?.entries);
+    fs::write(dir.join(VIEW_PATH), yaml::to_string(&invalid)?)?;
+    assert_eq!(warnings()?.len(), 2);
+    assert_eq!(warnings()?.len(), 2);
+    save_edit(&session, &repair, "2028-03-02", &|| true)?;
+    let remaining = warnings()?;
+    assert_eq!(remaining.len(), 1);
+    assert!(remaining[0].contains("item.2"));
+    assert!(fs::read_to_string(dir.join(VIEW_PATH))?.contains("2026-12-01"));
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_against_inheritors_without_entries()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let root = temp.path();
+    let dir = root.join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  task:
+    properties: {frequency: integer}
+    fields: {task.frequency: 3}
+  recurring: {base: task}
+tag-extensions:
+  markdown.file: {tags: [recurring]}
+"#;
+    fs::write(&path, config)?;
+    fs::write(root.join("notes.md"), "# First\n")?;
+    fs::write(root.join("other.md"), "# Second\n# Third\n")?;
+    let session = Project::new(root);
+    let rule = r#"{"name":"progress","formula":"children.size() < entity.properties.frequency","message":"Check frequency"}"#;
+    let target = declaration_target(&path, "task", DeclarationField::TagRules)?;
+    let bad = serde_json::to_string(&[rule.replace("< entity.properties.frequency", "< 2")])?;
+    let error = save_edit(&session, &target, &bad, &|| true)
+        .expect_err("second file")
+        .to_string();
+    assert!(
+        error.contains("other.md") && error.contains("Check frequency"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, config);
+    let precondition = r#"{"action":"add-property","name":"locked","description":"Inherited lock","formula":"false","message":"Read only"}"#;
+    let limit = r#"{"action":"set-property","name":"limit","formula":"arguments.value <= entity.properties.frequency","message":"Cannot increase frequency"}"#;
+    let draft = serde_json::to_string(&[rule, precondition, limit])?;
+    save_edit(&session, &target, &draft, &|| true)?;
+    let saved = fs::read_to_string(&path)?;
+    assert!(saved.contains("Read only"));
+    let defs = Config::browse_settings(&saved)?.tag_definitions;
+    let key = "task.frequency";
+    let target = EditTarget {
+        kind: EditKind::TagField {
+            owner: "task".into(),
+            declaration: defs
+                .tag_field_kind("task", key)
+                .ok_or("editable frequency")?,
+            local: defs.local_tag_field_value("task", key).cloned(),
+        },
+        file: "Tags".into(),
+        node: "Tags#project/task".into(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: key.into(),
+        row_name: key.into(),
+        original: "3".into(),
+    };
+    let error = save_edit(&session, &target, "4", &|| true)
+        .expect_err("tag precondition")
+        .to_string();
+    assert!(
+        error.contains("#task.@set-property.limit") && error.contains("Cannot increase frequency"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, saved);
+    let error = save_edit(&session, &target, "2", &|| true)
+        .expect_err("cannot lower frequency")
+        .to_string();
+    assert!(
+        error.contains("other.md") && error.contains("Check frequency"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, saved);
+    assert!(!dir.join(TAG_PATH).exists());
+    assert!(!dir.join("views/other.md/@tags.yaml").exists());
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_adding_a_restricted_tag() -> Result<(), Box<dyn Error>>
+{
+    let dir = project()?;
+    let root = dir.path();
+    let metadata = root.join(layout::ARDENT_DIR);
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    invariants:
+      - {name: heading, formula: 'node.kind == "heading"', message: Select a heading}
+"#;
+    fs::write(metadata.join("config.yaml"), config)?;
+    let target = deadline_target(root)?;
+    let EditKind::UnsetStored { fingerprint, .. } = target.kind else {
+        return Err("missing fingerprint".into());
+    };
+    let assign = EditTarget {
+        kind: EditKind::AssignedTags {
+            type_tag: "markdown.checkbox".into(),
+            fingerprint,
+            original: vec![],
+            tags: vec!["review".into()],
+        },
+        plugin: TAG_VIEW.into(),
+        field: "system.root.tags".into(),
+        row_name: "system.root.tags".into(),
+        ..target
+    };
+    let session = Project::new(root);
+    let error = save_edit(&session, &assign, "", &|| true)
+        .expect_err("wrong node type")
+        .to_string();
+    assert!(error.contains("Select a heading"), "{error}");
+    assert!(!metadata.join(TAG_PATH).exists());
+    assert_eq!(fs::read_to_string(metadata.join("config.yaml"))?, config);
+    assert_eq!(fs::read_to_string(root.join("notes.md"))?, NOTES);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_before_renaming_a_rule_input() -> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let root = temp.path();
+    let session = Project::new(root);
+    let file = root.join(layout::ARDENT_DIR).join("config.yaml");
+    let target = EditTarget {
+        kind: EditKind::RenameProperty {
+            member: MemberDefinition::Type(ValueType::Boolean),
+        },
+        file: String::new(),
+        node: String::new(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: "review.locked".into(),
+        row_name: "review.locked".into(),
+        original: "locked".into(),
+    };
+    for (owner, action, formula) in [
+        (
+            "review",
+            "delete-node",
+            "!has(entity.properties.locked) || !entity.properties.locked",
+        ),
+        (
+            "policy",
+            "delete-node",
+            "children.all(c, !has(c.properties.locked))",
+        ),
+        (
+            "review",
+            "delete-node",
+            r#"children.all(c, !c.properties["review.locked"])"#,
+        ),
+        (
+            "review",
+            "set-property",
+            r#"arguments.property != "review.locked""#,
+        ),
+    ] {
+        let config = format!(
+            r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties: {{locked: boolean}}
+    fields: {{review.locked: true}}
+  policy: {{}}
+tag-extensions:
+  {owner}:
+    preconditions:
+      {action}:
+        - {{name: protect, formula: '{formula}', message: Locked}}
+"#
+        );
+        fs::write(&file, &config)?;
+        let error =
+            save_edit(&session, &target, "protected", &|| true).expect_err("rule reads locked");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("#{owner}.@{action}.protect")),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&file)?, config);
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_with_a_typed_local_argument() -> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  markdown.checkbox:
+    preconditions:
+      set-property:
+        - name: minimum
+          formula: arguments.property != '@self.priority' || arguments.value >= 2
+          message: Minimum priority is two
+"#,
+    )?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry.properties.insert(
+        "priority".into(),
+        MemberDefinition::Type(ValueType::Integer),
+    );
+    entry
+        .fields
+        .insert("@self.priority".into(), FieldValue::Integer(3));
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::Integer,
+            original: FieldValue::Integer(3),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing id")?,
+        field: "@self.priority".into(),
+        row_name: "@self.priority".into(),
+        original: "3".into(),
+    };
+    layout::write_atomic(&dir, TAG_PATH, yaml::to_string(&view)?.as_bytes())?;
+    let session = Project::new(temp.path());
+    sync::run_at(&session, Run::Once).map_err(|e| io::Error::other(e.to_string()))?;
+    let before = fs::read(dir.join(TAG_PATH))?;
+    let error = save_edit(&session, &target, "1", &|| true)
+        .expect_err("below minimum")
+        .to_string();
+    assert!(
+        error.contains("Minimum priority") && error.contains("false"),
+        "{error}"
+    );
+    assert_eq!(fs::read(dir.join(TAG_PATH))?, before);
+    save_edit(&session, &target, "2", &|| true)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
+    assert_eq!(
+        saved.entries[0].fields["@self.priority"],
+        FieldValue::Integer(2)
     );
     Ok(())
 }

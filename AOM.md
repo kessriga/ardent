@@ -64,7 +64,7 @@ cannot change a type's default. The default may be *absence*, which means the ty
 | List of any item type | `[]` |
 | Range | `0..0` |
 | Reference, Tag, Type, Node, NodePath, Property | Absence |
-| Action, Argument, Command, Formula, Operation | Absence |
+| Action, Argument, Command, Formula, Operation, Rule | Absence |
 | Color, Value, Dyn, `datetime.DateTime` | Absence |
 
 When Ardent needs a default, it uses the property's explicit default first. Otherwise it uses the type's intrinsic
@@ -154,6 +154,16 @@ When a tag gains a requirement, Ardent fills missing values on existing nodes au
 invalid, Ardent asks once for a replacement that works for all affected nodes. Each node stores its own value. Changing
 the default later leaves those values intact. If the reader cancels or the replacement fails validation, the tag and
 nodes stay unchanged.
+
+## Rule
+
+A *rule* has base `#system.rule`. It inherits a name and description and requires a Boolean formula and a message. An
+invariant checks the result of an edit. A precondition checks the receiver before an action runs and may also read the
+action arguments and host time. A passing precondition grants no permission.
+
+The declaring owner and local name identify a rule. For a precondition the owner includes the action. Both
+`⁘system.tag.invariants` and `⁘system.action.preconditions` use the fixed formula `union(this)`. Each rule applies once,
+even when several prototypes contribute it. Every applicable rule must pass.
 
 ## Formula
 

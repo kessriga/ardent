@@ -579,6 +579,7 @@ mod tests {
             node_path: target.into(),
             workspace: Vec::new(),
             moves: Vec::new(),
+            blocked: Default::default(),
             rejected_creations: Default::default(),
             delete: None,
 
@@ -663,6 +664,7 @@ mod tests {
             node_path: target.into(),
             workspace: Vec::new(),
             moves: Vec::new(),
+            blocked: Default::default(),
             rejected_creations: Default::default(),
             delete: None,
 

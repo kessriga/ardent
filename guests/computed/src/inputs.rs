@@ -8,12 +8,13 @@ use cel::common::ast::{
 
 #[cfg(test)]
 fn analyze(expression: &str) -> Result<Inputs, String> {
-    analyze_with_functions(expression, &[])
+    analyze_with_functions(expression, &[], &Env::stdlib())
 }
 
 pub(super) fn analyze_with_functions(
     expression: &str,
     functions: &[Signature],
+    env: &Env,
 ) -> Result<Inputs, String> {
     // The unexpanded tree distinguishes filter's predicate from its implicit copy of each matching item.
     let expr = Env::default()
@@ -21,7 +22,12 @@ pub(super) fn analyze_with_functions(
         .parse(expression)
         .map_err(|e| e.to_string())?;
     let mut reads = Reads {
+        env,
         inputs: Inputs {
+            call_error: None,
+            arguments: Vec::new(),
+            all_arguments: false,
+            variables: Vec::new(),
             node: None,
             children: None,
             descendants: None,
@@ -42,6 +48,7 @@ enum Scope {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Shape {
+    Arguments,
     Node(Scope),
     Properties(Scope),
     Views(Scope),
@@ -49,6 +56,7 @@ enum Shape {
 }
 
 struct Reads<'a> {
+    env: &'a Env,
     functions: &'a [Signature],
     inputs: Inputs,
     variables: Vec<(String, Vec<Shape>)>,
@@ -63,6 +71,7 @@ impl Reads<'_> {
         };
         slot.get_or_insert_with(|| FactInputs {
             name: false,
+            label: false,
             list_position: false,
             source_range: false,
             node_id: false,
@@ -79,9 +88,11 @@ impl Reads<'_> {
 
     fn whole(&mut self, shape: Shape) {
         match shape {
+            Shape::Arguments => self.inputs.all_arguments = true,
             Shape::Node(scope) => {
                 let facts = self.facts(scope);
                 facts.name = true;
+                facts.label = true;
                 facts.list_position = true;
                 facts.source_range = true;
                 facts.node_id = true;
@@ -116,8 +127,13 @@ impl Reads<'_> {
         if let Some((_, shape)) = self.variables.iter().rev().find(|(key, _)| key == name) {
             return shape.clone();
         }
-        match name.trim_start_matches('.') {
-            "node" => {
+        let name = name.trim_start_matches('.');
+        if !self.inputs.variables.iter().any(|key| key == name) {
+            self.inputs.variables.push(name.to_owned());
+        }
+        match name {
+            "arguments" => vec![Shape::Arguments],
+            "node" | "entity" => {
                 self.facts(Scope::Node);
                 vec![Shape::Node(Scope::Node)]
             }
@@ -164,10 +180,15 @@ impl Reads<'_> {
 
     fn index_one(&mut self, base: Shape, key: Option<&str>) -> Option<Shape> {
         match base {
+            Shape::Arguments => match key {
+                Some(key) => insert_key(&mut self.inputs.arguments, key),
+                None => self.inputs.all_arguments = true,
+            },
             Shape::Node(scope) => match key {
                 Some("source_range") => self.facts(scope).source_range = true,
                 Some("list_position") => self.facts(scope).list_position = true,
                 Some("name") => self.facts(scope).name = true,
+                Some("label") => self.facts(scope).label = true,
                 Some("properties") => return Some(Shape::Properties(scope)),
                 Some("views") => return Some(Shape::Views(scope)),
                 None => self.whole(base),
@@ -187,6 +208,7 @@ impl Reads<'_> {
                 Shape::Node(scope) => {
                     let facts = self.facts(scope);
                     facts.name |= key.is_none_or(|k| k == "name");
+                    facts.label |= key.is_none_or(|k| k == "label");
                     facts.source_range |= key.is_none_or(|k| k == "source_range");
                     facts.list_position |= key.is_none_or(|k| k == "list_position");
                 }
@@ -268,7 +290,10 @@ impl Reads<'_> {
             }
             ("size", Some(base), []) | ("size", None, [base]) => {
                 for shape in self.visit(base) {
-                    if matches!(shape, Shape::Properties(_) | Shape::Views(_)) {
+                    if matches!(
+                        shape,
+                        Shape::Arguments | Shape::Properties(_) | Shape::Views(_)
+                    ) {
                         self.whole(shape);
                     }
                 }
@@ -285,7 +310,26 @@ impl Reads<'_> {
                     result,
                 ],
             ) => return self.comprehension(kind, base, var, predicates, result),
-            _ => {
+            (name, _, _) => {
+                // CEL operators contain punctuation and need no registered function.
+                let name = name.trim_start_matches('.');
+                if name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    && self.inputs.call_error.is_none()
+                {
+                    let member = target.is_some();
+                    let count = args.len() + usize::from(member);
+                    self.inputs.call_error = match self.env.function(name) {
+                        None => Some(format!("unknown function {name}")),
+                        Some(decl)
+                            if decl.overloads().any(|o| {
+                                o.is_member_function() == member && o.arg_types().len() == count
+                            }) =>
+                        {
+                            None
+                        }
+                        Some(_) => Some(format!("invalid argument count for {name}")),
+                    };
+                }
                 if let Some(target) = target {
                     self.consume(target);
                 }
@@ -307,7 +351,7 @@ impl Reads<'_> {
         for shape in self.visit(base) {
             match shape {
                 Shape::List(element) => elements.push(*element),
-                Shape::Properties(_) | Shape::Views(_) => self.whole(shape),
+                Shape::Arguments | Shape::Properties(_) | Shape::Views(_) => self.whole(shape),
                 Shape::Node(_) => {}
             }
         }
@@ -335,12 +379,14 @@ impl Reads<'_> {
 fn record_key(names: &mut Option<Vec<String>>, key: Option<&str>) {
     match (names.as_mut(), key) {
         (_, None) => *names = None,
-        (Some(names), Some(key)) => {
-            if let Err(index) = names.binary_search_by(|name| name.as_str().cmp(key)) {
-                names.insert(index, key.to_owned());
-            }
-        }
+        (Some(names), Some(key)) => insert_key(names, key),
         (None, Some(_)) => {}
+    }
+}
+
+fn insert_key(names: &mut Vec<String>, key: &str) {
+    if let Err(index) = names.binary_search_by(|name| name.as_str().cmp(key)) {
+        names.insert(index, key.to_owned());
     }
 }
 
@@ -353,7 +399,52 @@ fn literal_key(expr: &IdedExpr) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rule_scope_tracks_selectors_and_dynamic_arguments() -> Result<(), String> {
+        let named = super::analyze(
+            "children.all(c, c.name != arguments.property) && entity.properties.count > arguments.value",
+        )?;
+        assert_eq!(named.arguments, ["property", "value"]);
+        assert!(!named.variables.iter().any(|name| name == "c"));
+        assert_eq!(
+            named.node.and_then(|node| node.properties),
+            Some(vec!["count".into()])
+        );
+        assert!(!named.all_arguments);
+        for text in [
+            "size(arguments) == 2 && arguments.typo == 10",
+            "arguments.typo == arguments[node.name]",
+        ] {
+            let inputs = analyze(text)?;
+            assert!(inputs.all_arguments);
+            assert_eq!(inputs.arguments, ["typo"]);
+        }
+        Ok(())
+    }
+
     use super::{FactInputs, analyze};
+
+    #[test]
+    fn only_observed_labels_affect_rules_when_siblings_are_renumbered() -> Result<(), String> {
+        for expr in [
+            "node.label",
+            "has(node.label)",
+            "'label' in node",
+            "node[arguments.key]",
+            "entity",
+        ] {
+            assert!(
+                analyze(expr)?.node.is_some_and(|facts| facts.label),
+                "{expr}"
+            );
+        }
+        assert!(
+            !analyze("node.properties.checked")?
+                .node
+                .is_some_and(|facts| facts.label)
+        );
+        Ok(())
+    }
 
     #[test]
     fn separates_provider_reads_by_origin_and_handles_dynamic_keys() -> Result<(), String> {

@@ -1,7 +1,7 @@
 //! Resolve action grants against a single snapshot of project tag assignments.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,15 +13,16 @@ use ardent_core::view::{AnchorIndex, Status, ViewFile};
 
 use super::tags::{assignment, duplicate, is_tag_file};
 use super::{files, read_regular, view_path};
-use crate::sync::CacheNames;
+use crate::sync::{self, CacheNames};
 
 /// Authored tag sidecars read once under the action request's project lock.
 pub(in crate::sync) struct ActionTags {
     pub(super) dir: PathBuf,
     pub(in crate::sync) local: PathBuf,
     pub(in crate::sync) disk_revision: Option<String>,
-    pub(super) conflicts: BTreeSet<String>,
+    pub(in crate::sync) conflicts: BTreeSet<String>,
     pub(super) files: BTreeMap<PathBuf, TagFile>,
+    unreadable: HashSet<PathBuf>,
 }
 
 pub(super) struct TagFile {
@@ -60,7 +61,7 @@ impl ActionTags {
     pub(in crate::sync) fn load(
         dir: &Path,
         file: &str,
-        conflicts: BTreeSet<String>,
+        mut conflicts: BTreeSet<String>,
     ) -> io::Result<Self> {
         let local = view_path(file, TAG_VIEW);
         let (files, mut unreadable) =
@@ -71,8 +72,17 @@ impl ActionTags {
                 "The action settings for this file are unavailable.",
             ));
         }
+        // Direct actions can run without a browser sync, including after a failed sync.
+        let mut seen = HashSet::new();
+        for entry in files.values().flat_map(|file| &file.view.entries) {
+            let link = &entry.anchor.link;
+            if !link.status.is_orphan() && !seen.insert(&link.path) {
+                conflicts.insert(link.path.clone());
+            }
+        }
         Ok(Self {
             dir: dir.into(),
+            unreadable,
             disk_revision: files.get(&local).and_then(|stored| stored.digest.clone()),
             local,
             conflicts,
@@ -181,6 +191,35 @@ impl ActionTags {
         Ok(Some(outline))
     }
 
+    pub(in crate::sync) fn check_rule_inputs(
+        &self,
+        outline: &Outline,
+        target: &str,
+        definitions: &TagDefinitions,
+    ) -> io::Result<()> {
+        if self.files.keys().all(|path| *path == self.local) {
+            return Ok(());
+        }
+        // An external move can leave the only assignment in the old file until sync.
+        let entire_file = definitions.has_invariants()
+            || outline
+                .nodes
+                .first()
+                .is_some_and(|node| node.path == target);
+        let prefix = format!("{target}/");
+        let (paths, fingerprints): (HashSet<_>, HashSet<_>) = outline
+            .nodes
+            .iter()
+            .filter(|node| entire_file || node.path == target || node.path.starts_with(&prefix))
+            .map(|node| (node.path.as_str(), node.fingerprint.as_str()))
+            .unzip();
+        self.check_other_files(
+            |path| paths.contains(path),
+            |fp| fingerprints.contains(fp),
+            definitions,
+        )
+    }
+
     pub(super) fn check_other_files(
         &self,
         matches_path: impl Fn(&str) -> bool,
@@ -188,18 +227,15 @@ impl ActionTags {
         definitions: &TagDefinitions,
     ) -> io::Result<()> {
         for (other, stored) in self.files.iter().filter(|(path, _)| **path != self.local) {
-            if let Some(entry) = stored
+            let entries = stored
                 .view
                 .entries
                 .iter()
-                .find(|e| matches_path(&e.anchor.link.path))
-            {
+                .filter(|e| e.anchor.link.status != Status::Deleted);
+            if let Some(entry) = entries.clone().find(|e| matches_path(&e.anchor.link.path)) {
                 return Err(io::Error::other(duplicate(&entry.anchor.link.path)));
             }
-            let mut matches = stored
-                .view
-                .entries
-                .iter()
+            let mut matches = entries
                 .filter(|e| matches_fingerprint(&e.anchor.link.fingerprint))
                 .peekable();
             if matches.peek().is_none() {
@@ -218,6 +254,45 @@ impl ActionTags {
             }
         }
         Ok(())
+    }
+
+    pub(in crate::sync) fn rule_revision<'a>(
+        &self,
+        files: impl Iterator<Item = &'a String>,
+        views: &BTreeSet<&str>,
+    ) -> io::Result<blake3::Hash> {
+        let mut hash = blake3::Hasher::new();
+        for file in files {
+            sync::hash_part(&mut hash, file.as_bytes());
+            if let Some(revision) = self.tag_file(file)?.and_then(|f| f.revision.as_ref()) {
+                sync::hash_part(&mut hash, revision.as_bytes());
+            }
+            for name in views {
+                match read_regular(&self.dir, &view_path(file, name)) {
+                    Ok(bytes) => {
+                        sync::hash_part(&mut hash, name.as_bytes());
+                        sync::hash_part(&mut hash, &bytes);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(hash.finalize())
+    }
+
+    fn tag_file(&self, file: &str) -> io::Result<Option<&TagFile>> {
+        let path = view_path(file, TAG_VIEW);
+        if super::blocked(&self.dir, &path, &self.unreadable) {
+            return Err(io::Error::other(format!(
+                "Cannot verify action settings for {file}"
+            )));
+        }
+        Ok(self.files.get(&path))
+    }
+
+    pub(in crate::sync) fn view_for(&self, file: &str) -> io::Result<Option<&ViewFile>> {
+        Ok(self.tag_file(file)?.map(|stored| &stored.view))
     }
 
     pub(in crate::sync) fn local_view(&self) -> Option<&ViewFile> {
@@ -403,12 +478,20 @@ mod tests {
         fs::write(&remote, "unrelated invalid YAML")?;
         assert_eq!(discover()?, ["make"]);
         let snapshot = ActionTags::load(&dir, file, BTreeSet::new())?;
+        assert!(snapshot.view_for(other).is_err());
+        assert!(snapshot.view_for(file)?.is_some());
         fs::write(&remote, format!("schema: 1\nentries:\n{valid}"))?;
         assert_eq!(
             snapshot
                 .lookup(file, &outline)
                 .assigned(node, source, &definitions)?,
             ["make"]
+        );
+        assert!(snapshot.view_for(other).is_err());
+        assert!(
+            ActionTags::load(&dir, file, BTreeSet::new())?
+                .view_for(other)?
+                .is_some()
         );
         assert!(discover().is_err());
         fs::write(&remote, format!("schema: 1\nentries:\n{unrelated}"))?;

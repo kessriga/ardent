@@ -113,8 +113,21 @@ impl Selection {
             .position(|&i| self.outline.nodes[i].path == placement.sibling)
             .filter(|&i| i != from && !self.outline.nodes[siblings[i]].range.is_empty())
             .ok_or_else(unavailable)?;
-        self.placement(&siblings, from, anchor, placement.direction, &mut None)?
-            .ok_or_else(unavailable)
+        let path = self.outline.nodes[siblings[from]].path.clone();
+        self.edit_source().check_call(
+            &path,
+            "move-node",
+            &[
+                placement.direction.as_str().into(),
+                placement.sibling.clone(),
+            ],
+            &|| true,
+        )?;
+        let mut edit = self
+            .placement(&siblings, from, anchor, placement.direction, &mut None)?
+            .ok_or_else(unavailable)?;
+        self.check_prepared(&mut edit)?;
+        Ok(edit)
     }
 
     fn placement(
@@ -172,6 +185,7 @@ impl Selection {
             return Ok(None);
         };
         Ok(Some(PreparedEdit {
+            rewritten: None,
             creation_rules: None,
             stored: None,
             deleted: None,

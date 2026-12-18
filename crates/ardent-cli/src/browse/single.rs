@@ -7,10 +7,12 @@ use std::sync::{Arc, Mutex};
 use ardent_core::config::CompilationCache;
 use ardent_core::properties::{EditKind, EditTarget, SaveError, SaveResult};
 use ardent_core::structure::{self, Stamp, Structure};
+use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PackageKind, patterns};
 use ardent_tui::{Document, SingleFile};
 
-use super::DocumentPlugins;
+use super::{DocumentPlugins, predicates};
+use crate::sync::Report;
 use crate::sync::{actions, settings, source};
 use crate::{plugin, xdg};
 
@@ -103,6 +105,7 @@ pub(crate) fn open(
     let (session, document) = Session::start(path, plugin)?;
     let inspected_path = session.path.clone();
     let inspected_plugin = session.plugin.clone();
+    let definitions = Arc::clone(&session.definitions);
     let session = Arc::new(Mutex::new(session));
     let loader = Arc::clone(&session);
     Ok(SingleFile::new(
@@ -118,6 +121,7 @@ pub(crate) fn open(
             let bytes = read_revision(&inspected_path, &inspected_plugin, revision)?;
             actions::inspect_single(
                 inspected_plugin.clone(),
+                &definitions,
                 name(&inspected_path)?,
                 &bytes,
                 node,
@@ -134,6 +138,7 @@ struct Session {
     path: PathBuf,
     plugin: FormatPlugin,
     document_plugins: DocumentPlugins,
+    definitions: Arc<TagDefinitions>,
     handle: File,
     refreshed: Option<Document>,
 }
@@ -199,11 +204,21 @@ impl Session {
             .parent()
             .and_then(|directory| settings::compilation_dir(directory, CompilationCache::User));
         let (document, handle) = read_document(&path, &mut plugin, &mut document_plugins)?;
+        if plugin.declares_rules() {
+            let mut report = Report::default();
+            report.browse_formats.push(plugin.clone());
+            report
+                .compilation_dir
+                .clone_from(&document_plugins.compilation_dir);
+            predicates::validate_declarations(&document.tag_definitions, &report)
+                .map_err(io::Error::other)?;
+        }
         Ok((
             Self {
                 path,
                 plugin,
                 document_plugins,
+                definitions: Arc::new(document.tag_definitions.clone()),
                 handle,
                 refreshed: None,
             },
@@ -230,6 +245,7 @@ impl Session {
                 let bytes = read_revision(&self.path, &self.plugin, revision)?;
                 let edit = actions::prepare_single_edit(
                     self.plugin.clone(),
+                    &self.definitions,
                     name(&self.path)?,
                     &bytes,
                     target,

@@ -94,6 +94,7 @@ impl Document {
             }
         }
         Self {
+            invariant_failures: Default::default(),
             requirement_errors: Default::default(),
             tag_results: catalog.results,
             tag_definitions: catalog.definitions,

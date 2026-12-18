@@ -198,6 +198,7 @@ fn trait_method_inspection_keeps_the_formats_grants_and_argument_constraints() -
     let bytes = read_revision(&path, &session.plugin, &doc.action_revision)?;
     let actions = actions::inspect_single(
         session.plugin,
+        &session.definitions,
         "api.rs",
         &bytes,
         &node.path,
@@ -249,3 +250,60 @@ fn two_sessions_cannot_both_publish_an_edit_to_the_same_revision() -> io::Result
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod embedded;
+
+#[test]
+fn single_file_checks_plugin_rules_even_without_project_configuration() -> Result<(), SaveError> {
+    let directory = tempfile::tempdir()?;
+    let package = directory.path().join("plugins/markdown");
+    fs::create_dir_all(&package)?;
+    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/markdown");
+    fs::copy(release.join("format.wasm"), package.join("format.wasm"))?;
+    let manifest = fs::read_to_string(release.join("plugin.yaml"))?.replace(
+        "  \"heading\":",
+        r#"  "heading":
+    preconditions:
+      set-property:
+        - {name: permitted, formula: 'arguments.value != "early"', message: Wait for approval}
+    invariants:
+      - {name: valid, formula: 'node.name != "invalid"', message: Invalid heading}"#,
+    );
+    let file = directory.path().join("test.md");
+    let original = "# Good\n";
+    fs::write(&file, original)?;
+    fs::write(
+        package.join("plugin.yaml"),
+        manifest.replace("arguments.value != \"early\"", "!has(arguments.typo)"),
+    )?;
+    let invalid = InstalledPackages::for_sync(directory.path(), None, None)
+        .and_then(|p| p.load_standalone_format("markdown"))
+        .map_err(io::Error::other)?
+        .expect("test plugin");
+    let error = Session::start(&file, invalid)
+        .err()
+        .expect("invalid standalone rule");
+    assert!(
+        error.to_string().contains("unknown argument typo"),
+        "{error}"
+    );
+    fs::write(package.join("plugin.yaml"), manifest)?;
+    let format = InstalledPackages::for_sync(directory.path(), None, None)
+        .and_then(|p| p.load_standalone_format("markdown"))
+        .map_err(io::Error::other)?
+        .expect("test plugin");
+    let (mut session, doc) = Session::start(&file, format)?;
+    let target = name_edit(&doc, "Good");
+    for (name, reason) in [
+        ("early", "Wait for approval"),
+        ("invalid", "Invalid heading"),
+    ] {
+        let error = session
+            .save(&target, name, &|| true, &|_| Ok(()))
+            .expect_err("rule failed")
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(fs::read_to_string(&file)?, original);
+    }
+    session.save(&target, "Allowed", &|| true, &|_| Ok(()))?;
+    assert_eq!(fs::read_to_string(file)?, "# Allowed\n");
+    Ok(())
+}

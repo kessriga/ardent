@@ -146,6 +146,34 @@ fn write_setting(
         mapping_at(doc, target.entry.as_str(), [target.field.as_str()])?
     };
     let fields = resolved.as_mapping().ok_or_else(stale)?;
+    if field == DeclarationField::TagRules {
+        let rules = definitions.local_rules(&target.field);
+        let encoded =
+            YamlValue::parse_raw(&serde_json::to_string(&rules)?).map_err(io::Error::other)?;
+        let new = encoded.as_mapping().ok_or_else(stale)?;
+        for key in ["invariants", "preconditions"] {
+            edit_type_value(doc, &mapping, key, fields.get(key), new.get(key))?;
+        }
+        if target.entry == "tag-definitions"
+            && doc
+                .get_resolved("tag-extensions")
+                .map_err(io::Error::other)?
+                .and_then(|section| section.as_mapping()?.get(&target.field).cloned())
+                .is_some()
+        {
+            let (extension, previous) = mapping_at(doc, "tag-extensions", [target.field.as_str()])?;
+            for key in ["invariants", "preconditions"] {
+                edit_type_value(
+                    doc,
+                    &extension,
+                    key,
+                    previous.as_mapping().and_then(|m| m.get(key)),
+                    None,
+                )?;
+            }
+        }
+        return Ok(());
+    }
     if field.is_property() && target.entry != "property-overrides" {
         if let Some(old) = fields.get("inherit-value") {
             config_edit::detach_aliases(doc, &mapping, "inherit-value", || Ok(old.clone()))

@@ -19,6 +19,8 @@ const PLAIN_TYPES: &[(&str, ValueType)] = &[
     ("formula", ValueType::Formula),
     ("operation", ValueType::Operation),
     ("action", ValueType::Action),
+    ("rule", ValueType::Rule),
+    ("list<rule>", ValueType::RuleList),
     ("argument", ValueType::Argument),
     ("node", ValueType::Node),
     ("value", ValueType::Value),

@@ -400,6 +400,27 @@ tag-extensions:
     fs::write(&file, config.replace("02-28", "02-27"))?;
     assert!(save_edit(&project, &target, &leap, &|| true).is_err());
     assert_eq!(prepare()?.0.original, "2028-02-27");
+    for (rule, reason) in [
+        (
+            "invariants:\n      - {name: range, formula: 'entity.properties.due.date != \"2028-02-29\"', message: Outside range}",
+            "Outside range",
+        ),
+        (
+            "preconditions:\n      set-property:\n        - {name: wait, formula: 'arguments.value.date != \"2028-02-29\"', message: Not yet}",
+            "Not yet",
+        ),
+    ] {
+        fs::write(&file, config)?;
+        let (target, leap) = prepare()?;
+        let restricted = config.replace("  issue:", &format!("  issue:\n    {rule}"));
+        fs::write(&file, &restricted)?;
+        let error = save_edit(&project, &target, &leap, &|| true)
+            .expect_err("invalid command")
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(fs::read_to_string(&file)?, restricted);
+        assert!(!dir.join("views/lib.rs/@tags.yaml").exists());
+    }
     fs::write(&file, config)?;
     let (target, leap) = prepare()?;
     save_edit(&project, &target, &leap, &|| true)?;

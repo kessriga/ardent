@@ -30,7 +30,9 @@ impl Selection {
         active: &dyn Fn() -> bool,
     ) -> io::Result<InspectedActions> {
         let disabled = std::mem::take(&mut self.disabled_actions);
-        let supported = self.collect_offers(path, active)?;
+        let result = self.supported_offers(path, active);
+        self.disabled_actions.clone_from(&disabled);
+        let supported = result?;
         Ok(InspectedActions {
             supported,
             disabled,

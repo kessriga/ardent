@@ -117,7 +117,7 @@ fn probe_transfer() -> io::Result<()> {
     fs::write(root.join("a.probe"), text)?;
     let (outline, revision) = project.agent_outline("a.probe", text.as_bytes(), &|| true)?;
     let path = &outline.nodes[1].path;
-    let selected = project.select(path, Some(&revision), Some(&|| true))?;
+    let mut selected = project.select(path, Some(&revision), Some(&|| true))?;
     fs::write(root.join("blocked.probe"), "")?;
     let error = selected
         .prepare_workspace(

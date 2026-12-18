@@ -181,6 +181,8 @@ impl Selection {
         {
             return Err(initialization::stale());
         }
+        self.edit_source()
+            .check_call(path, "create-node", &request.arguments, active)?;
         let mut native = signature.clone();
         native.properties.retain(|field| !field.stored);
         let source_bindings: Vec<_> = request
@@ -250,24 +252,17 @@ impl Selection {
             )?);
         }
         let checks = resolved.calculations(&self.definitions, &outline)?;
-        if !checks.is_empty() {
-            let report = super::discovery::full_catalog(&Project::new(&self.root), active)?;
-            let view = edit
-                .stored
-                .as_ref()
-                .map(|stored| stored.candidate())
-                .or_else(|| self.tags.local_view())
-                .cloned()
-                .unwrap_or_default();
-            let document = crate::browse::source_candidate(
-                &self.root,
-                &self.file,
+        let source = self.edit_source();
+        if !checks.is_empty() || source.needs_result() {
+            let candidate = source.candidate(
                 &edit.bytes,
-                outline,
-                &self.plugin,
-                &report,
-                view,
+                &outline,
+                &edit.remapped,
+                None,
+                edit.stored.as_ref().map(|s| s.candidate()),
+                active,
             )?;
+            let document = &candidate.document;
             let depths = if pending.len() > 1 {
                 let receivers = document
                     .outline
@@ -276,8 +271,8 @@ impl Selection {
                     .map(|node| node.type_tag.as_str())
                     .collect::<BTreeSet<_>>();
                 crate::browse::validate_receivers(
-                    &self.definitions,
-                    &report,
+                    &document.tag_definitions,
+                    &candidate.report,
                     receivers.into_iter().map(|base| (base, &[][..], None)),
                 )
                 .map_err(io::Error::other)?
@@ -299,7 +294,7 @@ impl Selection {
                     .paths
                     .get(&field.owner)
                     .ok_or_else(initialization::stale)?;
-                if !crate::browse::calculation_present(&document, path, &field.declaration)? {
+                if !crate::browse::calculation_present(document, path, &field.declaration)? {
                     missing.push(field);
                 }
             }
@@ -310,8 +305,10 @@ impl Selection {
                 });
             }
             for (path, key) in checks {
-                crate::browse::check_calculation(&document, &path, &key)?;
+                crate::browse::check_calculation(document, &path, &key)?;
             }
+            source.validate_candidate(&candidate, &edit.remapped, None)?;
+            edit.rewritten = candidate.rewritten;
         }
         edit.creation_rules = Some(resolved.rules);
         Ok(Preview::Complete(edit))

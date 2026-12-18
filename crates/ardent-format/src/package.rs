@@ -26,7 +26,7 @@ use ardent_core::layout;
 use ardent_core::outline::{Outline, ScannedNode};
 use ardent_core::properties::{NodeProperties, Property};
 use ardent_core::structure;
-use ardent_core::tags::{FormatTag, TagDefinitions, TagExpressions, TagReference};
+use ardent_core::tags::{FormatTag, RuleLists, TagDefinitions, TagExpressions, TagReference};
 use ardent_core::view::{FieldValue, Fields};
 use ardent_core::yaml::{self, ReadError};
 use serde::Deserialize;
@@ -113,6 +113,8 @@ enum EditType {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FormatTagSettings {
+    #[serde(flatten)]
+    rules: RuleLists,
     #[serde(default)]
     tags: Vec<TagReference>,
     #[serde(default)]
@@ -684,6 +686,13 @@ pub struct FormatPlugin {
 }
 
 impl FormatPlugin {
+    /// The host must load these declarations even when the project names no format tags.
+    pub fn declares_rules(&self) -> bool {
+        self.tags
+            .values()
+            .any(|tag| !tag.rules.invariants.is_empty() || !tag.rules.preconditions.is_empty())
+    }
+
     pub fn uses_list_tags(&self) -> bool {
         !self.list_items.is_empty()
             || self
@@ -942,6 +951,7 @@ impl FormatPlugin {
             let tag = tags.get_mut(&format!("{}.{local}", self.namespace)).ok_or(
                 RuntimeError::Invalid("manifest tag settings must name a declared format type"),
             )?;
+            tag.rules.clone_from(&settings.rules);
             tag.tags.extend(settings.tags.iter().cloned());
             for (key, expression) in &settings.computed {
                 let key = if key.starts_with(&format!("{}.", self.name)) {
@@ -1409,7 +1419,7 @@ mod tests {
         let path = dir.join("plugin.yaml");
         let base =
             "schema: 1\nkind: view\nname: company-tasks\nversion: '1'\ncomponent: view.wasm\n";
-        let tags = "tags: {task: {applies-to: [demo.checkbox], properties: {deadline: {type: string, inline: true}}}}\n";
+        let tags = "tags: {task: {invariants: [{name: valid, formula: 'true', message: Check}], applies-to: [demo.checkbox], properties: {deadline: {type: string, inline: true}}}}\n";
         let packages = InstalledPackages::for_sync(project.path(), Some(user.path()), None)?;
         fs::write(&path, format!("{base}{tags}"))?;
         assert_eq!(
@@ -1423,6 +1433,7 @@ mod tests {
             .expect("manifest");
         let declared = &definitions.definitions["demo.task"];
         assert_eq!(definitions.applications["demo.checkbox"], ["demo.task"]);
+        assert_eq!(declared.rules.invariants[0].name, "valid");
         assert!(!declared.is_node);
         assert!(declared.properties["deadline"].property_definition().inline);
         assert!(declared.set_properties.is_empty());
@@ -1497,7 +1508,22 @@ mod tests {
         assert_eq!(outline.nodes[1].type_tag, "demo.text");
         assert!(current.source_properties(b"text", &outline).is_ok());
 
+        fs::write(
+            &path,
+            format!(
+                "{base}namespace: demo\ntags:\n  file:\n    invariants:\n      - {{name: nonempty, formula: 'children.size() > 0', message: Keep a child}}\n"
+            ),
+        )?;
+        let mut rules = packages.load_standalone_format("probe")?.expect("format");
+        assert_eq!(
+            rules.tag_definitions()?["demo.file"].rules.invariants[0].name,
+            "nonempty"
+        );
         for (setting, message) in [
+            (
+                "file: {preconditions: {delete-node: [{name: ready, formula: 'true'}]}}",
+                "missing rule message",
+            ),
             ("absent: {}", "must name a declared format type"),
             ("file: {tags: [utils.absent]}", "unresolved tag"),
             ("file: {tags: [demo.file]}", "cyclic tag hierarchy"),

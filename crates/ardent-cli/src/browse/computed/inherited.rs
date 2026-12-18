@@ -16,7 +16,7 @@ use ardent_tui::Document;
 
 use super::inputs::{self, DocumentInputs, Projected};
 use super::{DOCUMENT_FUEL, Inputs, Rules};
-use crate::sync::views::{SourceInputs, StoredInputs};
+use crate::sync::views::SourceInputs;
 
 const LABEL: &str = "system.node.label";
 const ITEM_LABEL: &str = "utils.li.item-label";
@@ -158,7 +158,9 @@ impl Plan {
         if fuel.formulas > 0 {
             inputs.projected = Some(Projected {
                 tags: &document.tag_definitions,
+                assigned_tags: &document.tags,
                 typed_scalars: true,
+                failed: None,
                 definitions: &document.property_definitions,
                 list_positions: &self.positions,
                 rows: &document.properties,
@@ -298,12 +300,32 @@ pub(crate) fn validate_requirements(
     defs: &TagDefinitions,
     report: &crate::sync::Report,
 ) -> Result<(), String> {
+    super::predicates::validate_declarations(defs, report)?;
     validate_receivers(
         defs,
         report,
         defs.tag_names().map(|name| (name, &[][..], None)),
     )
     .map(drop)
+}
+
+impl Rules {
+    pub(super) fn load_signatures<'a>(
+        &mut self,
+        report: &'a crate::sync::Report,
+        text: &str,
+        loaded: &mut BTreeSet<&'a str>,
+    ) -> Result<(), String> {
+        for plugin in &report.browse_formats {
+            if text.contains(&plugin.name.replace('-', "_")) && loaded.insert(&plugin.name) {
+                self.signatures.extend(
+                    NodeFunctions::declared_signatures(plugin)
+                        .map_err(|error| error.to_string())?,
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn validate_receivers<'a>(
@@ -336,15 +358,7 @@ pub(crate) fn validate_receivers<'a>(
         };
         if let Some(text) = program {
             if !rules.programs.contains_key(&text) {
-                for plugin in &report.browse_formats {
-                    if text.contains(&plugin.name.replace('-', "_")) && loaded.insert(&plugin.name)
-                    {
-                        rules.signatures.extend(
-                            NodeFunctions::declared_signatures(plugin)
-                                .map_err(|error| error.to_string())?,
-                        );
-                    }
-                }
+                rules.load_signatures(report, &text, &mut loaded)?;
                 plan.expressions.insert(text.clone(), 1);
                 rules.prepare_tag_formulas(&plan);
             }
@@ -439,7 +453,7 @@ fn local_scope(
     scope
 }
 
-fn scope_keys(
+pub(super) fn scope_keys(
     definitions: &TagDefinitions,
     owner: &str,
     tags: &[String],
@@ -474,32 +488,27 @@ impl Rules {
     pub(in crate::browse) fn present_tags(
         &mut self,
         document: &mut Document,
-        source: &SourceInputs,
-        stored: &StoredInputs,
-        source_error: Option<&str>,
-        functions: Option<Arc<NodeFunctions>>,
+        receiver: &mut super::predicates::ReceiverInputs,
         restore: Option<(usize, usize)>,
     ) -> Result<(), String> {
-        let mut plan = Plan::collect(document, source);
+        let mut plan = Plan::collect(document, &receiver.source);
         plan.include_tags(&document.tag_definitions);
-        let signatures = functions
+        let signatures = receiver
+            .functions
             .as_ref()
             .map(|f| f.signatures())
             .unwrap_or_default();
         if self.signatures != signatures {
             self.programs.clear();
             self.signatures = signatures;
+        } else if !self.programs.is_empty() {
+            self.retain_programs(&plan, &document.tag_definitions);
         }
         let mut fuel = self.prepare_tag_formulas(&plan);
         document.tag_results =
             plan.evaluate_tags(&document.tag_definitions, &mut self.programs, &mut fuel);
-        fuel.functions = functions;
-        let inputs = Inputs {
-            properties: source,
-            resolved: None,
-            stored,
-            source_error,
-        };
+        fuel.functions = receiver.functions.clone();
+        let inputs = receiver.inputs();
         let mut outputs = plan.evaluate(document, inputs, &mut self.programs, &mut fuel);
         if let Some((node, row)) = restore {
             let key = document
@@ -564,17 +573,39 @@ impl Rules {
                 ));
             }
         }
+        receiver.positions = plan.positions;
         for (index, fields) in plan.fields {
             if let Some(results) = outputs.remove(&index) {
+                for (&row, result) in &results {
+                    if let Err(message) = result {
+                        receiver.failed.insert((index, row), message.clone());
+                    }
+                }
                 publish(document, index, fields, results);
             }
+        }
+        if document.tag_definitions.has_invariants() {
+            let failures = super::predicates::invariants(document, self, receiver)?;
+            document
+                .diagnostics
+                .extend(failures.values().map(|(_, msg)| msg.clone()));
+            document.invariant_failures = failures;
         }
         Ok(())
     }
 
+    fn retain_programs(&mut self, plan: &Plan, defs: &TagDefinitions) {
+        let invariants: BTreeSet<_> = defs
+            .declared_rules()
+            .filter(|rule| rule.action.is_none())
+            .map(|rule| rule.rule.formula.as_str())
+            .collect();
+        self.programs.retain(|text, _| {
+            plan.expressions.contains_key(text) || invariants.contains(text.as_str())
+        });
+    }
+
     fn prepare_tag_formulas(&mut self, plan: &Plan) -> Fuel {
-        self.programs
-            .retain(|text, _| plan.expressions.contains_key(text));
         let mut fuel = Fuel {
             functions: None,
             remaining: DOCUMENT_FUEL,
@@ -1086,6 +1117,25 @@ mod tests {
     use ardent_core::outline::{Outline, ScannedNode};
 
     #[test]
+    fn keep_declared_invariants_between_documents_and_drop_removed_rules()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use ardent_core::config::Config;
+        let config = Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  task:\n    invariants: [{name: ready, formula: 'true', message: Wait}]\n",
+        )?;
+        let mut rules = Rules::default();
+        let plan = Plan::default();
+        rules
+            .programs
+            .insert("true".into(), Ok(CelEngine::new(None)?.compile("true")?));
+        rules.retain_programs(&plan, &config.tag_definitions);
+        assert!(rules.programs.contains_key("true"));
+        rules.retain_programs(&plan, &TagDefinitions::default());
+        assert!(rules.programs.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn a_costly_tag_formula_leaves_fuel_for_other_nodes_and_the_next_refresh()
     -> Result<(), Box<dyn std::error::Error>> {
         let heading = |label| ScannedNode {
@@ -1103,7 +1153,7 @@ mod tests {
             &[heading("x".repeat(40_000)), heading("small".into())],
         );
         let source = SourceInputs::default();
-        let stored = StoredInputs::default();
+        let stored = crate::sync::views::StoredInputs::default();
         let inputs = Inputs {
             properties: &source,
             resolved: None,

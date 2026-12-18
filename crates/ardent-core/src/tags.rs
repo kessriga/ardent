@@ -42,7 +42,9 @@ mod range;
 pub use range::RangeValue;
 mod references;
 mod requirements;
+mod rules;
 pub use requirements::{DependencyError, RequiredValueError, RequirementError};
+pub use rules::{ResolvedRule, Rule, RuleLists};
 mod type_entities;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
@@ -101,6 +103,7 @@ pub const NODE: &str = "system.node";
 /// Byte offsets of the node in its source file.
 pub const SOURCE_RANGE: &str = "system.node.source-range";
 const PROPERTY: &str = "system.property";
+pub const RULE: &str = "system.rule";
 const ARGUMENT: &str = "system.argument";
 pub const COMMAND: &str = "system.command";
 const ACTION: &str = "system.action";
@@ -133,6 +136,11 @@ pub struct TagApplication {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormatTag {
+    #[serde(flatten)]
+    pub rules: RuleLists,
+    /// File-root rules to validate in a shared namespace. Each document binds only its own scanner.
+    #[serde(skip)]
+    pub provider_rules: Vec<RuleLists>,
     /// Explicit declaration base. Structural types and mixins otherwise use their built-in defaults.
     #[serde(rename = "base", default, skip_serializing_if = "Option::is_none")]
     pub type_tag: Option<String>,
@@ -236,6 +244,8 @@ fn is_true(value: &bool) -> bool {
 impl Default for FormatTag {
     fn default() -> Self {
         Self {
+            rules: RuleLists::default(),
+            provider_rules: Vec::new(),
             type_tag: None,
             format_plugin: None,
             value_plugin: None,
@@ -341,6 +351,8 @@ struct CustomTag {
     computed: TagExpressions,
     #[serde(flatten)]
     values: fields::TagFields,
+    #[serde(flatten)]
+    rules: RuleLists,
 }
 
 fn default_tag_type() -> String {
@@ -406,6 +418,8 @@ pub enum ValueType {
     Formula,
     Operation,
     ActionList,
+    Rule,
+    RuleList,
     ArgumentList,
     NodeList,
     ValueList,
@@ -445,6 +459,8 @@ impl ValueType {
         "Value",
         "List<Node>",
         "List<Value>",
+        "Rule",
+        "List<Rule>",
         "List<Argument>",
         "List<Action>",
         "List<String>",
@@ -473,6 +489,7 @@ impl ValueType {
                 | Self::Command
                 | Self::Formula
                 | Self::Operation
+                | Self::Rule
                 | Self::Argument
                 | Self::Node,
                 FieldValue::Text(v),
@@ -577,17 +594,14 @@ impl ValueType {
             Self::Argument => {
                 valid_property_name(draft).then(|| FieldValue::Text(draft.to_owned()))
             }
-            Self::Node => (!draft.trim().is_empty()).then(|| FieldValue::Text(draft.to_owned())),
+            Self::Rule | Self::Node => {
+                (!draft.trim().is_empty()).then(|| FieldValue::Text(draft.to_owned()))
+            }
             Self::Command => ActionId::is_workspace_id(draft.strip_prefix('>')?)
                 .then(|| FieldValue::Text(draft.into())),
-            Self::Formula => {
-                let program = Program::compile(draft).ok()?;
-                let references = program.references();
-                (!Operation::function_names()
-                    .iter()
-                    .any(|name| references.has_function(name)))
-                .then(|| FieldValue::Text(draft.into()))
-            }
+            Self::Formula => formula::compile(draft)
+                .ok()
+                .map(|_| FieldValue::Text(draft.into())),
             Self::Operation => Operation::parse(draft).map(|_| FieldValue::Text(draft.into())),
             Self::Action => {
                 let action = draft.strip_prefix('@')?;
@@ -627,6 +641,7 @@ impl ValueType {
             | Self::PropertyList
             | Self::CommandList
             | Self::ActionList
+            | Self::RuleList
             | Self::ArgumentList
             | Self::NodeList
             | Self::ValueList => self.list_parse(draft),
@@ -821,6 +836,7 @@ impl TagDefinitions {
         let validate = || -> Result<(), DeclarationError> {
             self.validate_creation_declarations()?;
             self.validate_requirements()?;
+            self.validate_rules(PrototypeEdges::All)?;
             self.validate_hierarchy(PrototypeEdges::All)?;
             self.validate_expressions()?;
             self.validate_tag_fields()?;
@@ -972,17 +988,19 @@ impl TagDefinitions {
 
     /// The tag references available in the resolved project catalog.
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
-        [ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION, COMMAND, TYPE]
-            .into_iter()
-            .chain(type_entities::BUILTINS.keys().map(String::as_str))
-            .chain(
-                self.custom
-                    .keys()
-                    .chain(self.formats.keys())
-                    .map(String::as_str),
-            )
-            .collect::<BTreeSet<_>>()
-            .into_iter()
+        [
+            ROOT, TAG, NODE, PROPERTY, ARGUMENT, ACTION, COMMAND, TYPE, RULE,
+        ]
+        .into_iter()
+        .chain(type_entities::BUILTINS.keys().map(String::as_str))
+        .chain(
+            self.custom
+                .keys()
+                .chain(self.formats.keys())
+                .map(String::as_str),
+        )
+        .collect::<BTreeSet<_>>()
+        .into_iter()
     }
 
     pub fn contains_tag(&self, id: &str) -> bool {
@@ -1163,6 +1181,7 @@ impl TagDefinitions {
             }
         }
         self.validate_hierarchy(PrototypeEdges::BeforeFormatResolution)?;
+        self.validate_rules(PrototypeEdges::BeforeFormatResolution)?;
         self.validate_expressions()?;
         self.validate_tag_fields()?;
         self.validate_creation_declarations()?;

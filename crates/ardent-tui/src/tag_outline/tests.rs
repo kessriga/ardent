@@ -485,7 +485,13 @@ tag-extensions:
         (
             "system",
             "system.action",
-            &["call", "enabled", "granted-by", "arguments"][..],
+            &[
+                "preconditions",
+                "call",
+                "enabled",
+                "granted-by",
+                "arguments",
+            ][..],
         ),
     ] {
         let tag_path = format!("Tags#{group}/{id}");

@@ -105,6 +105,9 @@ impl ListDraft {
                 .get(i)
                 .and_then(|(_, v)| self.kind.display(v))
                 .ok_or("The selected item is no longer available.")?,
+            None if self.kind == ValueType::Rule => {
+                r#"{"name":"","formula":"","message":""}"#.into()
+            }
             None => String::new(),
         };
         self.editing = Some(index);

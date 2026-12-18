@@ -167,12 +167,16 @@ pub(super) fn project_with_resolution(
 pub(crate) fn document(
     root: &Path,
     path: &str,
+    candidate: Option<&ViewFile>,
     outline: &mut Outline,
     definitions: &TagDefinitions,
     conflicts: &BTreeSet<String>,
 ) -> io::Result<()> {
     if !definitions.has_required_children() {
         return Ok(());
+    }
+    if candidate.is_some() {
+        return compose_document(candidate, outline, definitions, conflicts);
     }
     let file = read_regular(root, &view_path(path, TAG_VIEW)).and_then(|bytes| parse(&bytes));
     compose_document(file.as_ref().ok(), outline, definitions, conflicts)

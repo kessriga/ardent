@@ -31,6 +31,7 @@ mod placement;
 mod preview;
 mod properties;
 mod relocation;
+mod rules;
 mod source_edit;
 pub(crate) mod workspace;
 mod workspace_host;
@@ -58,6 +59,9 @@ pub(crate) struct Selection {
     action_revision: String,
     positions: Option<String>,
     tags: views::ActionTags,
+    staged_views: BTreeMap<String, ViewFile>,
+    rewritten: Arc<views::transfer::Rewritten>,
+    staged_sources: Option<Arc<BTreeMap<String, StagedSource>>>,
     lock: File,
     file: String,
     bytes: Vec<u8>,
@@ -72,7 +76,7 @@ pub(crate) struct Selection {
 }
 
 enum SourcePreview<'a> {
-    Hosted(Option<StagedSource>, &'a BTreeMap<String, StagedSource>),
+    Hosted(Option<StagedSource>, &'a StagedWorkspace),
     Workspace(&'a workspace::WorkspaceSnapshot),
     Approved(
         &'a workspace::PreparedWorkspaceEdit,
@@ -99,13 +103,15 @@ impl SourcePreview<'_> {
             };
         Ok(match self {
             Self::Hosted(local, staged) => {
-                for (other, stage) in staged {
+                for (other, stage) in staged.sources.iter() {
                     bind(other, &stage.bytes, stage.tags.as_ref())?;
                 }
-                local.unwrap_or(StagedSource {
+                let mut local = local.unwrap_or(StagedSource {
                     bytes: disk,
-                    tags: None,
-                })
+                    ..Default::default()
+                });
+                local.apply_views(file, &staged.rewritten, tags.disk_revision.clone());
+                local
             }
             Self::Workspace(snapshot) => {
                 for (other, original) in snapshot.overlays() {
@@ -114,6 +120,7 @@ impl SourcePreview<'_> {
                 StagedSource {
                     bytes: snapshot.source(file)?.into_owned(),
                     tags: snapshot.projected_tags.get(file).cloned(),
+                    ..Default::default()
                 }
             }
             Self::Approved(edit, original_tags) => {
@@ -127,28 +134,46 @@ impl SourcePreview<'_> {
                 StagedSource {
                     bytes: change.before.clone(),
                     tags: original_tags.get(file).cloned(),
+                    ..Default::default()
                 }
             }
         })
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct StagedSource {
     pub(crate) bytes: Vec<u8>,
     tags: Option<(Option<String>, ViewFile)>,
+    stored: BTreeMap<String, ViewFile>,
 }
 
 impl StagedSource {
+    fn apply_views(
+        &mut self,
+        file: &str,
+        changes: &views::transfer::Rewritten,
+        revision: Option<String>,
+    ) {
+        if let Some(view) = changes.apply(file, &mut self.stored) {
+            let base = self.tags.take().map_or(revision, |(base, _)| base);
+            self.tags = Some((base, view.clone()));
+        }
+    }
+
     pub(crate) fn project(staged: &mut BTreeMap<String, Self>, file: &str, bytes: Vec<u8>) {
         staged
             .entry(file.to_owned())
             .and_modify(|stage| stage.bytes.clone_from(&bytes))
-            .or_insert(Self { bytes, tags: None });
+            .or_insert(Self {
+                bytes,
+                ..Default::default()
+            });
     }
 }
 
 pub(crate) struct PreparedEdit {
+    pub(super) rewritten: Option<Box<views::transfer::Rewritten>>,
     pub(super) creation_rules: Option<String>,
     pub(crate) stored: Option<StoredInitialization>,
     pub(crate) bytes: Vec<u8>,
@@ -205,6 +230,7 @@ impl Selection {
     ) -> StagedSource {
         StagedSource {
             bytes,
+            stored: self.staged_views.clone(),
             tags: stored
                 .map(|stored| (self.tags.disk_revision.clone(), stored.into_view()))
                 .or_else(|| {
@@ -453,6 +479,7 @@ impl Project {
         views::children::document(
             &self.root.join(ARDENT_DIR),
             file,
+            None,
             &mut outline,
             &definitions,
             &self
@@ -564,7 +591,7 @@ impl Project {
         revision: Option<&str>,
         active: &dyn Fn() -> bool,
         preview: Option<StagedSource>,
-        staged: &BTreeMap<String, StagedSource>,
+        staged: &StagedWorkspace,
     ) -> io::Result<(Selection, String)> {
         let dir = self.root.join(ARDENT_DIR);
         let lock = if revision.is_some() {
@@ -618,14 +645,25 @@ impl Project {
             .unwrap_or_else(|error| error.into_inner())
             .clone();
         let mut tags = views::ActionTags::load(&dir, &file, conflicts)?;
+        let (rewritten, staged_sources) = match &preview {
+            Some(SourcePreview::Hosted(_, staged)) => (
+                Arc::clone(&staged.rewritten),
+                Some(Arc::clone(&staged.sources)),
+            ),
+            _ => Default::default(),
+        };
         let StagedSource {
             bytes,
             tags: staged_tags,
+            stored: staged_views,
         } = match preview {
             Some(preview) => {
                 preview.resolve(self, &file, bytes, &mut tags, hosted.unwrap_or(&|| true))?
             }
-            None => StagedSource { bytes, tags: None },
+            None => StagedSource {
+                bytes,
+                ..Default::default()
+            },
         };
         let outline = plugin.outline(&file, &bytes).map_err(io::Error::other)?;
         let index = outline.nodes.iter().position(|node| node.path == parent);
@@ -651,6 +689,9 @@ impl Project {
             action_revision: disk_revision.clone(),
             positions,
             tags,
+            staged_views,
+            rewritten,
+            staged_sources,
             disabled_actions,
             lock,
             file,
@@ -716,10 +757,19 @@ impl Project {
         parent: &str,
         revision: Option<&str>,
     ) -> io::Result<Vec<CreateSignature>> {
-        Ok(self
-            .select(parent, revision, None)?
-            .create_offers(None, &|| true)?
-            .signatures)
+        let mut selection = self.select(parent, revision, None)?;
+        let mut offers = AvailableActions {
+            node_path: parent.to_owned(),
+            create: selection.create_offers(None, &|| true)?.signatures,
+            ..Default::default()
+        };
+        selection.edit_source().explain(&mut offers, &|| true)?;
+        Ok(InspectedActions {
+            supported: offers,
+            disabled: selection.disabled_actions,
+        }
+        .into_available(parent)
+        .create)
     }
 
     pub(crate) fn execute(

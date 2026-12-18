@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use ardent_core::properties::{EditTarget, EditTargets, NodeProperties, Property};
 use ardent_core::structure::Structure;
+use ardent_core::tags::TAG_VIEW;
 use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, Reference, ViewEntry, ViewFile};
 use ardent_format::{RuntimeError, ViewPlugin};
 
@@ -184,7 +185,8 @@ pub(super) fn sync(
         }
     }
     let validate_values = matches!(mode, super::Run::Once)
-        && (report.tag_definitions.has_project_requirements()
+        && (report.tag_definitions.has_invariants()
+            || report.tag_definitions.has_project_requirements()
             || files.values().any(|stored| {
                 stored
                     .view
@@ -342,18 +344,53 @@ pub(super) fn sync(
         let next = context::signature(report, plugins, complete, &files, validate_values);
         if next == signature {
             let prior_warnings = report.warnings.len();
-            if validate_values && report.errors.is_empty() {
+            if validate_values {
                 report.views = plugins.to_vec();
+            }
+            if validate_values && report.tag_definitions.has_invariants() {
+                let failures =
+                    crate::browse::predicates::tag_failures(&report.tag_definitions, report)?;
+                report
+                    .warnings
+                    .extend(failures.into_values().map(|(_, message)| message));
+            }
+            if validate_values && report.errors.is_empty() {
+                let mut warnings = Vec::new();
                 let missing = requirements::missing_values(
                     root,
                     report,
                     &report.tag_definitions,
                     &context,
                     &files,
+                    report
+                        .tag_definitions
+                        .has_invariants()
+                        .then_some(&mut warnings),
                 )?;
+                report.warnings.extend(warnings);
                 report
                     .warnings
                     .extend(missing.into_values().map(|error| error.to_string()));
+            } else if validate_values && report.tag_definitions.has_invariants() {
+                // Incomplete views prevent a full requirements check. Still report readable files.
+                let mut load =
+                    crate::browse::requirement_candidates(root, report, &report.tag_definitions)?;
+                for file in context.outlines.keys() {
+                    let path = view_path(file, TAG_VIEW);
+                    if blocked(root, &path, &unreadable) {
+                        continue;
+                    }
+                    let view = files
+                        .get(&path)
+                        .map(|stored| stored.view.clone())
+                        .unwrap_or_default();
+                    let doc = load(file, view)?;
+                    report.warnings.extend(
+                        doc.invariant_failures
+                            .into_values()
+                            .map(|(_, message)| message),
+                    );
+                }
             }
             identity::remember(root, &files);
             if matches!(mode, super::Run::Browse { .. }) {
@@ -563,7 +600,7 @@ pub(crate) struct StoredInputs {
 }
 
 #[derive(Default)]
-struct ProviderErrors {
+pub(crate) struct ProviderErrors {
     file: Option<String>,
     entries: BTreeMap<usize, String>,
 }
@@ -625,12 +662,45 @@ impl<'a> ViewSource<'a> {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct SourceViews {
+    pub tags: ViewFile,
+    pub stored: BTreeMap<String, ViewFile>,
+}
+
+pub(in crate::sync) fn remap_stored<'a>(
+    stored: &mut BTreeMap<String, ViewFile>,
+    dir: &Path,
+    file: &str,
+    views: impl IntoIterator<Item = &'a str>,
+    paths: &BTreeMap<String, String>,
+    deleted: Option<&view::DeletedSubtree>,
+) -> io::Result<()> {
+    if paths.is_empty() && deleted.is_none() {
+        return Ok(());
+    }
+    for name in views {
+        let path = view_path(file, name);
+        let view = match stored.entry(name.to_owned()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => match read_regular(dir, &path) {
+                Ok(bytes) => entry.insert(parse_view(&path, &bytes)?),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            },
+        };
+        view.remap_after_deletion(paths, deleted, None);
+    }
+    Ok(())
+}
+
 pub(crate) fn properties(
     views: &mut [ViewPlugin],
     root: &Path,
     document: &ViewSource<'_>,
     source: &SourceInputs,
     mut stored: Option<&mut StoredInputs>,
+    candidate: &BTreeMap<String, ViewFile>,
 ) -> ViewProperties {
     let (path, structure) = (document.path, document.structure);
     let mut declarations = BTreeMap::new();
@@ -644,18 +714,22 @@ pub(crate) fn properties(
     let mut edits = EditTargets::new();
     for plugin in views {
         let relative = view_path(path, &plugin.name);
-        let file =
-            match read_regular(root, &relative).and_then(|bytes| parse_view(&relative, &bytes)) {
-                Ok(file) => file,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => ViewFile::default(),
-                Err(error) => {
-                    if let Some(inputs) = stored.as_deref_mut() {
-                        inputs.errors.entry(plugin.name.clone()).or_default().file =
-                            Some(error.to_string());
-                    }
-                    continue;
+        let file = match candidate
+            .get(&plugin.name)
+            .map(|view| Ok(view.clone()))
+            .unwrap_or_else(|| {
+                read_regular(root, &relative).and_then(|bytes| parse_view(&relative, &bytes))
+            }) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => ViewFile::default(),
+            Err(error) => {
+                if let Some(inputs) = stored.as_deref_mut() {
+                    inputs.errors.entry(plugin.name.clone()).or_default().file =
+                        Some(error.to_string());
                 }
-            };
+                continue;
+            }
+        };
         unset.provider(plugin);
         for entry in file.entries {
             let Some(index) = document.target(&entry.anchor) else {

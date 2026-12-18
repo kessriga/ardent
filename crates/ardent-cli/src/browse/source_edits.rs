@@ -247,6 +247,7 @@ mod tests {
             declarations: [((1, 0), "demo.derived.value".into())].into(),
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
+            invariant_failures: Default::default(),
             requirement_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),

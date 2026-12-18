@@ -2113,3 +2113,34 @@ fn configured_members_round_trip_under_value_type_and_keep_scalar_values()
     );
     Ok(())
 }
+
+#[test]
+fn rule_prototype_inherits_identity_and_fixes_both_unions() -> Result<(), Box<dyn Error>> {
+    let mut defs = TagDefinitions::default();
+    assert_eq!(defs.prototype_type(RULE), Some(TAG));
+    let keys = defs.property_keys(RULE, &[])?;
+    for key in [
+        "system.root.name",
+        "system.root.description",
+        "system.rule.formula",
+        "system.rule.message",
+    ] {
+        assert!(keys.iter().any(|id| id == key), "{key}");
+    }
+    for (key, kind) in [
+        ("system.rule.formula", ValueType::Formula),
+        ("system.rule.message", ValueType::String),
+    ] {
+        let def = defs.property_definition(key).ok_or("missing rule field")?;
+        assert!(def.required);
+        assert_eq!(def.kind(), Some(kind));
+    }
+    for key in ["system.tag.invariants", "system.action.preconditions"] {
+        let def = defs.property_definition(key).ok_or("missing rule list")?;
+        assert_eq!(def.kind(), Some(ValueType::RuleList));
+        assert_eq!(defs.formula(&def), Some("union(this)"));
+        assert!(defs.clear_property_formula(key).is_err());
+        assert!(defs.restore_property_formula(key).is_err());
+    }
+    Ok(())
+}

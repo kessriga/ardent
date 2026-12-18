@@ -131,6 +131,10 @@ impl TagDefinitions {
                     local,
                 });
             }
+            TagRules => (
+                self.tag_field_section(key)?,
+                Some(self.local_rules(key).draft().ok()?),
+            ),
             TagRequires => {
                 let section = self.tag_field_section(key)?;
                 let text = self.local_requirements(key).join(", ");
@@ -291,6 +295,7 @@ impl TagDefinitions {
                     .project_member_mut(key)
                     .ok_or("missing property declaration")? = updated;
             }
+            TagRules => self.set_rules(key, value)?,
             TagRequires => {
                 let mut keys = Vec::new();
                 let available = self

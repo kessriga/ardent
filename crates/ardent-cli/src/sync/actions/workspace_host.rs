@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use ardent_core::actions::{
     ActionId, ActionPreview, Created, ReviewedReplacement, WorkspaceActionOffer,
 };
+use ardent_core::layout::ARDENT_DIR;
 use ardent_core::structure;
-use ardent_core::tags::ActionVerb;
 #[cfg(test)]
 use ardent_core::tags::FormatTag;
+use ardent_core::tags::{ActionVerb, TAG_VIEW};
 use ardent_core::view::AnchorIndex;
 use serde::{Deserialize, Serialize};
 
@@ -22,26 +23,64 @@ use super::{
     discovery, refresh_after_edit, source_file, workspace_publish, workspace_receipt,
 };
 use crate::sync::views;
-use crate::sync::views::transfer::{ProjectedTags, Projection, Transfer};
+use crate::sync::views::transfer::{ProjectedTags, Projection, Rewritten, Transfer};
 
 #[derive(Default)]
 pub(crate) struct StagedWorkspace {
     pub(crate) sources: Arc<BTreeMap<String, StagedSource>>,
     authored: Projection,
+    pub(super) rewritten: Arc<Rewritten>,
     unprojected_views: bool,
 }
 
 impl StagedWorkspace {
-    pub(crate) fn stage_source(&mut self, selected: &mut Selection, edit: PreparedEdit) {
+    pub(crate) fn stage_source(
+        &mut self,
+        selected: &mut Selection,
+        edit: PreparedEdit,
+    ) -> io::Result<()> {
+        selected.staged_sources = None;
         self.unprojected_views |=
             edit.stored.is_some() || edit.deleted.is_some() || !edit.remapped.is_empty();
-        let stage = selected.stage(
+        let mut stage = selected.stage(
             edit.bytes,
             edit.stored,
             &edit.remapped,
             edit.deleted.as_deref(),
         );
+        if edit.deleted.is_some() || !edit.remapped.is_empty() {
+            if let Some(updates) = edit.rewritten {
+                Arc::make_mut(&mut self.rewritten).extend(&updates);
+            } else if selected.definitions.has_preconditions() {
+                let updates = self.rewritten.reorder(
+                    &selected.root.join(ARDENT_DIR),
+                    &selected.definitions,
+                    &edit.remapped,
+                    edit.deleted.as_deref(),
+                )?;
+                Arc::make_mut(&mut self.rewritten).extend(&updates);
+            }
+            views::remap_stored(
+                &mut stage.stored,
+                &selected.root.join(ARDENT_DIR),
+                &selected.file,
+                discovery::required_views(&selected.definitions),
+                &edit.remapped,
+                edit.deleted.as_deref(),
+            )?;
+        }
+        if self.rewritten.views.contains_key(&selected.file) {
+            let views = Arc::make_mut(&mut self.rewritten)
+                .views
+                .entry(selected.file.clone())
+                .or_default();
+            views.extend(stage.stored.clone());
+            if let Some((_, tags)) = &stage.tags {
+                views.insert(TAG_VIEW.into(), tags.clone());
+            }
+        }
         Arc::make_mut(&mut self.sources).insert(selected.file.clone(), stage);
+        Ok(())
     }
 
     fn views_before_transfer(
@@ -126,6 +165,7 @@ pub(crate) struct WorkspaceRequest {
 #[derive(Debug)]
 pub(crate) struct WorkspaceReview {
     pub(crate) request: WorkspaceRequest,
+    rewritten: Rewritten,
     pub(crate) base: WorkspaceRevisions,
     tag_revision: Option<String>,
 }
@@ -225,7 +265,7 @@ impl Selection {
     }
 
     pub(crate) fn prepare_workspace(
-        &self,
+        &mut self,
         project: &Project,
         path: &str,
         id: &str,
@@ -239,6 +279,7 @@ impl Selection {
             .into_iter()
             .find(|o| o.id.as_str() == id && o.enabled)
             .ok_or_else(|| io::Error::other("Workspace action unavailable"))?;
+        self.edit_source().check_call(path, id, arguments, active)?;
         let action = self.registration(id)?;
         let mut snapshot =
             WorkspaceSnapshot::for_resolver(project, action.resolver.as_ref(), active)?;
@@ -307,17 +348,25 @@ impl Selection {
             }
             None
         };
-        edit.locate(project, active)?;
+        let rewritten = transfer
+            .as_ref()
+            .map(Rewritten::transfer)
+            .transpose()?
+            .unwrap_or_default();
+        let mut request = WorkspaceRequest {
+            transfer,
+            edit,
+            target: path.into(),
+            id: id.into(),
+            arguments: arguments.to_vec(),
+            offer,
+            format_revision: action_revision(&self.plugin, ""),
+        };
+        self.check_workspace_result(&request, &rewritten, &staged.sources, active)?;
+        request.edit.locate(project, active)?;
         Ok(WorkspaceReview {
-            request: WorkspaceRequest {
-                transfer,
-                edit,
-                target: path.into(),
-                id: id.into(),
-                arguments: arguments.to_vec(),
-                offer,
-                format_revision: action_revision(&self.plugin, ""),
-            },
+            rewritten,
+            request,
             base,
             tag_revision: self.tags.disk_revision.clone(),
         })
@@ -368,7 +417,7 @@ impl Selection {
             &request.edit,
             active,
             |progress| approval.checkpoint(progress),
-            |inputs| request.verify_publication(project, &self.lock, inputs, active),
+            request.publication_check(project, &self.lock, active),
         ) {
             if !workspace_publish::may_have_written(&error)
                 && let Err(cleanup) = workspace_receipt::clear(&project.root)
@@ -508,14 +557,26 @@ impl WorkspaceRequest {
         workspace_receipt::clear(&project.root)
     }
 
+    fn publication_check(
+        &self,
+        project: &Project,
+        lock: &File,
+        active: &dyn Fn() -> bool,
+    ) -> impl FnMut(&workspace_publish::PublicationInputs) -> io::Result<()> {
+        let mut checked_views = None;
+        move |inputs| self.verify_publication(project, lock, inputs, &mut checked_views, active)
+    }
+
     fn verify_publication(
         &self,
         project: &Project,
         lock: &File,
         inputs: &workspace_publish::PublicationInputs,
+        checked_views: &mut Option<blake3::Hash>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
-        let current = self.authorized_selection(project, lock, &ProjectedTags::new(), active)?;
+        let mut current =
+            self.authorized_selection(project, lock, &ProjectedTags::new(), active)?;
         let resolver = &current.registration(&self.id)?.resolver;
         let mut snapshot = WorkspaceSnapshot::for_resolver(project, resolver.as_ref(), active)?;
         inputs.verify_snapshot(&snapshot)?;
@@ -537,7 +598,7 @@ impl WorkspaceRequest {
             }
             if self.verify_fresh_scope(&current, &snapshot, active)? {
                 // Resolution may have taken time. Recheck revisions and grants at exchange.
-                let current =
+                current =
                     self.authorized_selection(project, lock, &ProjectedTags::new(), active)?;
                 let resolver = &current.registration(&self.id)?.resolver;
                 inputs.verify_snapshot(&WorkspaceSnapshot::for_resolver(
@@ -547,9 +608,37 @@ impl WorkspaceRequest {
                 )?)?;
             }
         }
-        // Destination and dependency grants live in views outside the source snapshot.
+        // The clock governs starting an action. A later exchange or recovery finishes that same action.
+        if !inputs.started {
+            current
+                .edit_source()
+                .check_call(&self.target, &self.id, &self.arguments, active)?;
+        }
         if let Some(transfer) = &self.transfer {
+            if !inputs.started && current.definitions.has_invariants() {
+                current.check_workspace_result(
+                    self,
+                    &Rewritten::transfer(transfer)?,
+                    &BTreeMap::new(),
+                    active,
+                )?;
+            }
+            // Transfer revisions cover all authored views, including destination grants.
             transfer.verify(&project.root, &Projection::default())?;
+        } else if current.definitions.has_invariants() {
+            let revision = current.tags.rule_revision(
+                self.edit.files.keys(),
+                &discovery::required_views(&current.definitions),
+            )?;
+            if *checked_views != Some(revision) {
+                current.check_workspace_result(
+                    self,
+                    &Rewritten::default(),
+                    &BTreeMap::new(),
+                    active,
+                )?;
+                *checked_views = Some(revision);
+            }
         }
         Ok(())
     }
@@ -685,14 +774,12 @@ impl WorkspaceReview {
         }
     }
 
-    pub(crate) fn stage(
-        &self,
-        selected: &mut Selection,
-        workspace: &mut StagedWorkspace,
-    ) -> io::Result<()> {
+    pub(crate) fn stage(&self, selected: &mut Selection, workspace: &mut StagedWorkspace) {
         if let Some(transfer) = &self.request.transfer {
             workspace.authored.stage(transfer);
+            Arc::make_mut(&mut workspace.rewritten).extend(&self.rewritten);
         }
+        selected.staged_sources = None;
         let staged = Arc::make_mut(&mut workspace.sources);
         for (file, change) in &self.request.edit.files {
             if file == &selected.file {
@@ -703,21 +790,20 @@ impl WorkspaceReview {
             } else {
                 StagedSource::project(staged, file, change.after.clone());
             }
-            if let Some(transfer) = &self.request.transfer
-                && let Some((base, view)) = transfer.staged_tags(file)?
-                && let Some(stage) = staged.get_mut(file)
-            {
-                let original = stage.tags.take().map_or(base, |(revision, _)| revision);
-                stage.tags = Some((original, view));
+        }
+        if let Some(transfer) = &self.request.transfer {
+            for file in self.rewritten.views.keys() {
+                if let Some(stage) = staged.get_mut(file) {
+                    stage.apply_views(file, &self.rewritten, transfer.original_tags(file));
+                }
             }
         }
-        Ok(())
     }
 
     pub(crate) fn verify_base(
         &self,
         project: &Project,
-        selection: &Selection,
+        selection: &mut Selection,
         staged: &StagedWorkspace,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
@@ -744,8 +830,14 @@ impl WorkspaceReview {
                 &staged.views_before_transfer(project, selection, &current, active)?,
             )?;
         }
+        selection.edit_source().check_call(
+            &request.target,
+            &request.id,
+            &request.arguments,
+            active,
+        )?;
         request.verify_fresh_scope(selection, &current, active)?;
-        Ok(())
+        selection.check_workspace_result(request, &self.rewritten, &staged.sources, active)
     }
 }
 
@@ -778,7 +870,7 @@ pub(crate) fn recover_workspace(
         .finish(
             active,
             |progress| approval.checkpoint(progress),
-            |inputs| request.verify_publication(project, lock, inputs, active),
+            request.publication_check(project, lock, active),
         )
         .map_err(guidance)?;
     // A view-only recovery has no pending source exchange to trigger the scope check.
@@ -805,7 +897,7 @@ impl Project {
         arguments: &[String],
         active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
-        let selected = self.select(path, Some(revision), Some(active))?;
+        let mut selected = self.select(path, Some(revision), Some(active))?;
         let request = selected
             .prepare_workspace(
                 self,
@@ -834,7 +926,7 @@ impl Project {
         arguments: &[String],
         active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
-        let selected = self.select(path, Some(revision), Some(active))?;
+        let mut selected = self.select(path, Some(revision), Some(active))?;
         let request = selected
             .prepare_workspace(
                 self,

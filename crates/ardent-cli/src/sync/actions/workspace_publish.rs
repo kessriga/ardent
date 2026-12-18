@@ -232,6 +232,7 @@ impl Progress {
 
 pub(crate) struct PublicationInputs {
     expected: WorkspaceRevisions,
+    pub(super) started: bool,
     pub(super) recheck_scope: bool,
     pub(super) moved: usize,
 }
@@ -268,6 +269,7 @@ impl PublicationInputs {
         }
         Self {
             expected,
+            started: !applied.is_empty(),
             recheck_scope: false,
             moved: 0,
         }
@@ -283,6 +285,7 @@ impl PublicationInputs {
                 )
             })
             .collect();
+        self.started = true;
         self.moved += 1;
     }
 
@@ -617,6 +620,7 @@ impl<'a> ApprovedPublication<'a> {
                         return Err(failed(error));
                     }
                 };
+            inputs.started = true;
             applied.files.insert(file);
             if edit.move_sources.contains_key(file) {
                 moves.exchanges.insert(file.to_owned(), candidate);

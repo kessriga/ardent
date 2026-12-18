@@ -5,8 +5,8 @@ use ardent_core::{
     config,
     layout::ARDENT_DIR,
     outline, structure,
-    tags::TagDefinitions,
-    view::{AnchorIndex, ViewFile},
+    tags::{TAG_VIEW, TagDefinitions},
+    view::{AnchorIndex, DeletedSubtree, ViewFile},
 };
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
@@ -235,6 +235,12 @@ impl Transfer {
         Ok(transfer)
     }
 
+    pub fn original_tags(&self, file: &str) -> Option<String> {
+        self.original
+            .get(&super::view_path(file, TAG_VIEW))
+            .cloned()
+    }
+
     pub fn advance_positions(&self, revisions: &mut BTreeMap<String, String>) {
         for (file, (before, after)) in &self.positions {
             let Some(revision) = revisions.get_mut(file).filter(|r| r.contains(':')) else {
@@ -435,21 +441,6 @@ impl Transfer {
         Ok(tags)
     }
 
-    pub fn staged_tags(&self, file: &str) -> io::Result<Option<(Option<String>, ViewFile)>> {
-        let path = Path::new("views").join(file).join("@tags.yaml");
-        self.writes
-            .get(&path)
-            .map(|text| {
-                let view = text
-                    .as_ref()
-                    .map(|t| parse_view(&path, t.as_bytes()))
-                    .transpose()?
-                    .unwrap_or_default();
-                Ok((self.original.get(&path).cloned(), view))
-            })
-            .transpose()
-    }
-
     fn verify_receivers(&self, dir: &Path, source: &Path, donors: &Donors) -> io::Result<()> {
         for (receiver, sources) in donors {
             if !sources.contains(source) {
@@ -547,5 +538,105 @@ impl Transfer {
             checkpoint(path)?;
         }
         Ok(())
+    }
+}
+
+/// Authored values that also change when a source path changes.
+#[derive(Clone, Debug, Default)]
+pub(in crate::sync) struct Rewritten {
+    pub config: Option<String>,
+    pub views: BTreeMap<String, BTreeMap<String, ViewFile>>,
+}
+
+impl Rewritten {
+    fn insert(&mut self, path: &Path, view: ViewFile) -> io::Result<()> {
+        let file = path
+            .parent()
+            .and_then(|dir| dir.strip_prefix("views").ok())
+            .and_then(Path::to_str)
+            .ok_or_else(|| conflict(path))?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        self.views
+            .entry(file)
+            .or_default()
+            .insert(super::plugin_name(path)?.into(), view);
+        Ok(())
+    }
+
+    pub fn extend(&mut self, next: &Self) {
+        if next.config.is_some() {
+            self.config.clone_from(&next.config);
+        }
+        for (file, views) in &next.views {
+            self.views
+                .entry(file.clone())
+                .or_default()
+                .extend(views.clone());
+        }
+    }
+
+    pub fn apply(&self, file: &str, stored: &mut BTreeMap<String, ViewFile>) -> Option<&ViewFile> {
+        let views = self.views.get(file)?;
+        for (name, view) in views {
+            if name != TAG_VIEW {
+                stored.insert(name.clone(), view.clone());
+            }
+        }
+        views.get(TAG_VIEW)
+    }
+
+    pub fn reorder(
+        &self,
+        dir: &Path,
+        definitions: &TagDefinitions,
+        paths: &BTreeMap<String, String>,
+        deleted: Option<&DeletedSubtree>,
+    ) -> io::Result<Self> {
+        let (mut all, bytes) = Projection::default().load(dir)?;
+        for (file, views) in &self.views {
+            for (name, view) in views {
+                all.entry(super::view_path(file, name))
+                    .or_default()
+                    .view
+                    .clone_from(view);
+            }
+        }
+        let text = self
+            .config
+            .as_deref()
+            .unwrap_or(std::str::from_utf8(&bytes).map_err(io::Error::other)?);
+        let updated = config_references::remap(text, paths, deleted)?;
+        let mut result = Self::default();
+        if updated != text {
+            result.config = Some(updated);
+        }
+        let fixed = definitions.fixed_string_fields();
+        for (path, mut stored) in all {
+            if stored.view.remap_after_deletion(
+                paths,
+                deleted,
+                tags::is_tag_file(&path).then_some(&fixed),
+            ) {
+                result.insert(&path, stored.view)?;
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn transfer(transfer: &Transfer) -> io::Result<Self> {
+        let mut result = Self::default();
+        for (path, text) in &transfer.writes {
+            if path == Path::new(config::FILE_NAME) {
+                result.config.clone_from(text);
+            } else {
+                let view = text
+                    .as_ref()
+                    .map(|text| parse_view(path, text.as_bytes()))
+                    .transpose()?
+                    .unwrap_or_default();
+                result.insert(path, view)?;
+            }
+        }
+        Ok(result)
     }
 }
