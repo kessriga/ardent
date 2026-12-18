@@ -1,4 +1,6 @@
-use ardent_core::actions::{CreateGrant, CreateSignature, PropertyAction};
+use ardent_core::actions::{
+    CreateGrant, CreateSignature, MoveDirection, PropertyAction, SiblingPlacement,
+};
 use ardent_core::config::Config;
 use ardent_core::tags::FormatTag;
 
@@ -226,5 +228,49 @@ fn descendant_offers_follow_the_target_nodes_grants() -> io::Result<()> {
             .granted_by,
         ["rust.fn"]
     );
+    Ok(())
+}
+
+#[test]
+fn move_rejections_explain_each_placement_and_keep_allowed_moves_enabled() -> io::Result<()> {
+    let mut doc = editing_document("")?;
+    doc.outline.nodes[1].type_tag = "system.node".into();
+    let path = doc.outline.nodes[1].path.clone();
+    for allowed in [false, true] {
+        let mut supported = AvailableActions::default();
+        supported.blocked.insert(
+            path.clone(),
+            [
+                ("move-node before B".into(), "Must follow B".into()),
+                ("move-node after C".into(), "Must precede C".into()),
+            ]
+            .into(),
+        );
+        if allowed {
+            supported.moves.push(SiblingPlacement {
+                direction: MoveDirection::After,
+                sibling: "B".into(),
+            });
+        }
+        let rows = describe_instance(
+            &doc,
+            1,
+            InspectedActions {
+                supported,
+                disabled: BTreeMap::new(),
+            },
+        );
+        let action = rows
+            .iter()
+            .find(|row| row.key == "move-node")
+            .expect("move action");
+        assert_eq!(action.enabled, allowed);
+        assert_eq!(action.can_change_enabled, allowed);
+        let reason = action.rejection.as_deref().expect("placement reasons");
+        assert!(
+            reason.contains("before B — Must follow B")
+                && reason.contains("after C — Must precede C")
+        );
+    }
     Ok(())
 }

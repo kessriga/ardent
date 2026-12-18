@@ -1,4 +1,5 @@
 //! Execute project formulas in a metered CEL interpreter. Each instance owns one compiled expression.
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -15,7 +16,7 @@ use super::{HostState, RuntimeError, compile_component, diagnostic, limited_stor
 wasmtime::component::bindgen!({
     path: "../../wit/computed",
     world: "computed",
-    additional_derives: [PartialEq, Eq, PartialOrd, Ord],
+    additional_derives: [PartialEq, Eq, PartialOrd, Ord, Hash],
 });
 pub use ardent::computed::types::{FactInputs, Inputs as FormulaInputs, Scalar, ScalarType};
 
@@ -56,6 +57,9 @@ fn link_functions(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
                 .checked_sub(size as u64 + 100)
                 .ok_or(Trap::OutOfFuel)?;
             store.set_fuel(remaining)?;
+            let digest = &mut store.data_mut().function_results;
+            name.hash(digest);
+            result.hash(digest);
             Ok((result.cloned(),))
         },
     )
@@ -219,6 +223,13 @@ impl Formula {
             .ok_or(CelError::UnsupportedResult)
     }
 
+    /// Compare the format results read by the last evaluation across two document revisions.
+    pub fn format_result_hash(&self) -> u64 {
+        self.active
+            .as_ref()
+            .map_or(0, |(store, _)| store.data().function_results.finish())
+    }
+
     /// Evaluate with the node functions for this source revision and charge the caller's budget.
     pub fn evaluate_with_functions(
         &mut self,
@@ -227,6 +238,9 @@ impl Formula {
         functions: Option<Arc<NodeFunctions>>,
         kind: ValueType,
     ) -> Result<Option<String>, CelError> {
+        if let Some((store, _)) = &mut self.active {
+            store.data_mut().function_results = DefaultHasher::new();
+        }
         if input.len() > INPUT_BYTES {
             return Err(CelError::InputTooLarge);
         }

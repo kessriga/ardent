@@ -6,6 +6,7 @@ use ardent_format::{CelEngine, Formula, FunctionSignature, ValuePlugins};
 
 pub(super) mod inherited;
 mod inputs;
+pub(crate) mod predicates;
 
 use inputs::Inputs;
 

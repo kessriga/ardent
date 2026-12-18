@@ -2338,3 +2338,78 @@ fn required_marks_follow_the_receiver_and_only_local_requirements_are_editable()
     }
     Ok(())
 }
+
+#[test]
+fn edit_local_rules_without_exposing_inherited_rules_to_the_writer() -> io::Result<()> {
+    let load = |_: &str| {
+        let mut doc = document(true)?;
+        doc.tag_definitions = Config::from_yaml(
+            r#"schema: 1
+tag-definitions:
+  reviewer:
+    invariants:
+      - {name: inherited, formula: 'true', message: From parent}
+  review:
+    base: reviewer
+    properties: {priority: integer}
+    invariants:
+      - {name: valid, formula: 'true', message: From review}
+"#,
+        )
+        .map_err(io::Error::other)?
+        .tag_definitions;
+        Ok(doc)
+    };
+    let mut browser = Browser::new(files(None));
+    browser.enter(&load);
+    let press = |b: &mut Browser, key| b.key(key, 5, false, &load);
+    for key in [Down, Char('p'), Down, Right, Down, Char('t')] {
+        press(&mut browser, key);
+    }
+    browser.select_inspector_path(&["local rules"], &load);
+    press(&mut browser, Char('a'));
+    assert!(
+        browser.typing(),
+        "{}",
+        snapshot(&browser, 120, 42).0.join("\n")
+    );
+    press(&mut browser, Esc);
+    assert!(!browser.typing());
+    browser.select_inspector_path(&["local rules"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["local rules", "@item/0"], &load);
+    press(&mut browser, Char('e'));
+    assert!(browser.typing());
+    let screen = snapshot(&browser, 150, 55).0.join("\n");
+    assert!(
+        screen.contains("From review") && !screen.contains("From parent"),
+        "{screen}"
+    );
+    press(&mut browser, Esc);
+    browser.select_inspector_path(&["system.tag.invariants"], &load);
+    press(&mut browser, Right);
+    browser.select_inspector_path(&["system.tag.invariants", "#reviewer.inherited"], &load);
+    press(&mut browser, Char('e'));
+    assert!(!browser.typing());
+    press(&mut browser, Right);
+    let screen = snapshot(&browser, 150, 55).0.join("\n");
+    assert!(
+        screen.contains("#system.rule") && screen.contains("From parent"),
+        "{screen}"
+    );
+    browser.select_inspector_path(
+        &["system.tag.invariants", "#reviewer.inherited", "owner"],
+        &load,
+    );
+    press(&mut browser, Char('t'));
+    let screen = snapshot(&browser, 150, 55).0.join("\n");
+    assert!(screen.contains("#reviewer properties"), "{screen}");
+    press(&mut browser, Esc);
+    assert!(
+        snapshot(&browser, 150, 55)
+            .0
+            .join("\n")
+            .contains("From parent")
+    );
+    Ok(())
+}

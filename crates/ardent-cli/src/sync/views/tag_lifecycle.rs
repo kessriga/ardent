@@ -358,7 +358,7 @@ pub(crate) fn commit(
     if snapshot.revision != revision {
         return Err(stale());
     }
-    if replacement.is_none() {
+    if replacement.is_none() || report.tag_definitions.has_invariants() {
         discovery::load_required_views(dir, report)?;
     }
     let (writes, _) = snapshot.change(
@@ -370,10 +370,12 @@ pub(crate) fn commit(
         },
         |candidate, context, files| {
             crate::browse::validate_requirements(candidate, report).map_err(io::Error::other)?;
+            requirements::check_invariants(dir, report, candidate, context, files)?;
             if replacement.is_some() || !candidate.has_project_requirements() {
                 return Ok(());
             }
-            let missing = requirements::missing_values(dir, report, candidate, context, files)?;
+            let missing =
+                requirements::missing_values(dir, report, candidate, context, files, None)?;
             if missing.is_empty() {
                 return Ok(());
             }
@@ -384,6 +386,7 @@ pub(crate) fn commit(
                 &report.tag_definitions,
                 context,
                 &rename::inventory(dir)?,
+                None,
             )?;
             for (field, error) in missing {
                 if !before.contains_key(&field) {

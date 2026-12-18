@@ -36,6 +36,8 @@ pub(crate) struct TagExtension {
     pub(super) properties: Members,
     #[serde(flatten)]
     pub(super) values: super::fields::TagFields,
+    #[serde(flatten)]
+    pub(super) rules: super::RuleLists,
     #[serde(default, rename = "property-overrides")]
     pub(super) property_overrides: BTreeMap<String, PropertyOverride>,
 }

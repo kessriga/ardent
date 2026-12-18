@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use ardent_core::config;
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
-use ardent_core::tags::{DISABLED_ACTIONS, MemberDefinition, TAG_VIEW};
+use ardent_core::tags::{DISABLED_ACTIONS, MemberDefinition, TAG_VIEW, TagDefinitions};
 use ardent_core::view::{FieldValue, Status, ViewEntry};
 use ardent_format::MAX_SOURCE_BYTES;
 
@@ -102,7 +102,7 @@ fn project_config(
     member: &MemberDefinition,
     name: Option<&str>,
     text: &str,
-) -> io::Result<(Option<String>, String)> {
+) -> io::Result<(Option<String>, String, TagDefinitions)> {
     let (owner, previous) = target.field.rsplit_once('.').ok_or_else(stale)?;
     if target.row_name != target.field || previous != target.original || !target.plugin.is_empty() {
         return Err(stale());
@@ -121,7 +121,11 @@ fn project_config(
         return Err(stale());
     }
     if name == Some(previous) {
-        return Ok((Some(target.field.clone()), text.to_owned()));
+        return Ok((
+            Some(target.field.clone()),
+            text.to_owned(),
+            config.tag_definitions,
+        ));
     }
     let new = name.map(|name| format!("{owner}.{name}"));
     if let Some(new) = &new
@@ -154,7 +158,7 @@ fn project_config(
     {
         return Err(stale());
     }
-    Ok((new, updated))
+    Ok((new, updated, candidate))
 }
 
 fn local_anchor(
@@ -232,7 +236,7 @@ pub(in crate::sync) fn commit(
     let literal_fields = report.tag_definitions.fixed_string_fields();
     let local = target.plugin == TAG_VIEW;
     let text = definition_edit::read_config(&root.join(config::FILE_NAME))?;
-    let files = inventory(root)?;
+    let mut files = inventory(root)?;
     let revisions = |files: &files::Files| {
         files
             .iter()
@@ -242,6 +246,8 @@ pub(in crate::sync) fn commit(
     let originals = revisions(&files);
     let mut writes = Writes::new();
     let unchanged = name == Some(target.original.as_str());
+    let candidate;
+    let mut defs = &report.tag_definitions;
     let (old, new, fingerprint) = if local {
         (
             format!("@self.{}", target.field),
@@ -249,14 +255,19 @@ pub(in crate::sync) fn commit(
             Some(local_anchor(root, report, &files, target)?),
         )
     } else {
-        let (new, updated) = project_config(root, report, target, member, name, &text)?;
+        let (new, updated, schema) = project_config(root, report, target, member, name, &text)?;
+        candidate = schema;
+        defs = &candidate;
         if !unchanged {
             writes.insert(config::FILE_NAME.into(), (Some(text.clone()), updated));
         }
         (target.field.clone(), new, None)
     };
+    if !unchanged && new.is_some() {
+        crate::browse::predicates::check_property_rename(report, &old)?;
+    }
     let mut found = false;
-    for (path, mut stored) in files {
+    for (path, stored) in &mut files {
         let mut changed = false;
         for entry in &mut stored.view.entries {
             if let Some((fingerprint, _, base)) = &fingerprint {
@@ -264,7 +275,7 @@ pub(in crate::sync) fn commit(
                     continue;
                 }
                 if found
-                    || path != view_path(&target.file, TAG_VIEW)
+                    || *path != view_path(&target.file, TAG_VIEW)
                     || entry.anchor.link.path != target.node
                     || entry.anchor.link.fingerprint != *fingerprint
                     || entry.anchor.link.status != Status::Confirmed
@@ -318,13 +329,13 @@ pub(in crate::sync) fn commit(
             }
         }
         if changed {
-            let bytes = read_regular(root, &path)?;
+            let bytes = read_regular(root, path)?;
             if stored.digest.as_ref() != Some(&structure::content_hash(&bytes)) {
                 return Err(stale());
             }
             let candidate = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
             writes.insert(
-                path,
+                path.clone(),
                 (
                     Some(String::from_utf8(bytes).map_err(io::Error::other)?),
                     candidate,
@@ -334,6 +345,17 @@ pub(in crate::sync) fn commit(
     }
     if local && !found {
         return Err(stale());
+    }
+    if local && name.is_none() && defs.has_preconditions() {
+        let view = &files
+            .get(&view_path(&target.file, TAG_VIEW))
+            .ok_or_else(stale)?
+            .view;
+        crate::browse::check_view_rules(root, report, target, view, &old, "")?;
+    }
+    if defs.has_invariants() {
+        let context = Context::read(root, &report.files)?;
+        requirements::check_invariants(root, report, defs, &context, &files)?;
     }
     reorder::property::publish(root, writes, active, || {
         if let Some((_, hash, _)) = fingerprint {

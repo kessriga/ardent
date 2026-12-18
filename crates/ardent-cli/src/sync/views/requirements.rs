@@ -41,6 +41,9 @@ struct Change<'a> {
 }
 
 pub(in crate::sync) fn affects_receivers(target: &EditTarget, defs: &TagDefinitions) -> bool {
+    if defs.has_invariants() {
+        return true;
+    }
     match target.kind.writer() {
         EditKind::Declaration {
             field: DeclarationField::TagRequires,
@@ -166,6 +169,7 @@ pub(super) fn missing_values(
     defs: &TagDefinitions,
     context: &Context,
     files: &files::Files,
+    mut invariant_warnings: Option<&mut Vec<String>>,
 ) -> io::Result<MissingValues> {
     let empty = ViewFile::default();
     let mut views = Vec::new();
@@ -184,8 +188,19 @@ pub(super) fn missing_values(
             .flat_map(|(_, outline, _, entries)| receivers(outline, entries)),
     )?;
     let mut missing = MissingValues::new();
+    let mut load = browse::requirement_candidates(dir, report, defs)?;
     for (file, outline, view, entries) in views {
-        let mut candidate = None;
+        let mut candidate = if let Some(warnings) = invariant_warnings.as_deref_mut() {
+            let mut doc = load(file, view.clone())?;
+            warnings.extend(
+                std::mem::take(&mut doc.invariant_failures)
+                    .into_values()
+                    .map(|(_, message)| message),
+            );
+            Some(doc)
+        } else {
+            None
+        };
         let defaults = Defaults::resolve(defs, outline, &labels(outline, &entries));
         for (index, node) in outline.nodes.iter().enumerate() {
             let entry = entries.get(node.path.as_str()).copied();
@@ -209,13 +224,7 @@ pub(super) fn missing_values(
                     continue;
                 }
                 if candidate.is_none() {
-                    candidate = Some(browse::requirement_candidate(
-                        dir,
-                        report,
-                        defs,
-                        file,
-                        view.clone(),
-                    )?);
+                    candidate = Some(load(file, view.clone())?);
                 }
                 if let Err(error) = browse::check_calculation(
                     candidate.as_ref().ok_or_else(stale)?,
@@ -635,6 +644,50 @@ pub(super) fn assign(
     ))
 }
 
+pub(super) fn check_invariants(
+    dir: &Path,
+    report: &Report,
+    definitions: &TagDefinitions,
+    context: &Context,
+    files: &files::Files,
+) -> io::Result<()> {
+    if definitions.has_invariants() {
+        if !report.outlines_complete || context.outlines.len() != report.files.len() {
+            return Err(stale());
+        }
+        browse::predicates::validate_change(
+            &browse::predicates::tag_failures(&report.tag_definitions, report)?,
+            &browse::predicates::tag_failures(definitions, report)?,
+            None,
+        )?;
+        let original = LazyCell::new(|| rename::inventory(dir));
+        let mut proposed = browse::requirement_candidates(dir, report, definitions)?;
+        let mut current = browse::requirement_candidates(dir, report, &report.tag_definitions)?;
+        for file in context.outlines.keys() {
+            let view = files
+                .get(&view_path(file, TAG_VIEW))
+                .map(|stored| stored.view.clone())
+                .unwrap_or_default();
+            let after = proposed(file, view)?;
+            if !after.invariant_failures.is_empty() {
+                let prior = LazyCell::force(&original)
+                    .as_ref()
+                    .map_err(|e| io::Error::other(e.to_string()))?
+                    .get(&view_path(file, TAG_VIEW))
+                    .map(|stored| stored.view.clone())
+                    .unwrap_or_default();
+                let before = current(file, prior)?;
+                browse::predicates::validate_change(
+                    &before.invariant_failures,
+                    &after.invariant_failures,
+                    None,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(in crate::sync) fn publish(
     dir: &Path,
     report: &Report,
@@ -672,6 +725,7 @@ pub(in crate::sync) fn publish(
         change.collect(file, view.unwrap_or(&ViewFile::default()), &mut plan)?;
     }
     let changed = change.fill(&plan, &mut files, &snapshot)?;
+    check_invariants(dir, report, definitions, &context, &files)?;
     let mut writes = BTreeMap::from([(
         config::FILE_NAME.into(),
         (Some(original.to_owned()), edited.to_owned()),

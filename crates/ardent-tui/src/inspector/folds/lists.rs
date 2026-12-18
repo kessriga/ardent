@@ -11,6 +11,7 @@ pub(super) fn structured_kind(
     contents: &Contents,
 ) -> Option<ValueType> {
     let kind = match contents {
+        Contents::Definition(_, DeclarationField::TagRules) => ValueType::RuleList,
         Contents::Definition(owner, DeclarationField::PropertyDefault) => {
             doc.definition(owner)?.kind()?
         }

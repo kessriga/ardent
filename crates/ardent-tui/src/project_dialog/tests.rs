@@ -1826,6 +1826,7 @@ fn action_dialog_pages_from_the_visible_row_after_a_resize() {
             node_path: target.into(),
             workspace: Vec::new(),
             moves: Vec::new(),
+            blocked: Default::default(),
             rejected_creations: Default::default(),
             delete: None,
 
@@ -1909,6 +1910,7 @@ fn action_window_keeps_its_target_in_the_title_and_q_closes_each_state() {
                 node_path: path.into(),
                 workspace: Vec::new(),
                 moves: Vec::new(),
+                blocked: Default::default(),
                 rejected_creations: Default::default(),
                 delete: None,
 

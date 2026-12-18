@@ -10,6 +10,7 @@ use ardent_core::outline::Outline;
 use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
 use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
+use ardent_core::view::ViewFile;
 use ardent_format::{ContentEdit, FormatPlugin, ViewPlugin};
 use ardent_tui::Document;
 
@@ -18,6 +19,8 @@ use crate::sync::tag_definitions::ViewDeclarations;
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
+    pub(super) receiver: super::predicates::ReceiverInputs,
+    pub(super) stored_candidate: BTreeMap<String, ViewFile>,
     pub(super) sources: Arc<[(String, Option<String>)]>,
     pub(super) formats: Vec<FormatPlugin>,
     pub(super) views: Vec<ViewPlugin>,

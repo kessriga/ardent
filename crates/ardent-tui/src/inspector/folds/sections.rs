@@ -143,6 +143,10 @@ impl<'a> Projection<'a, '_> {
             self.append(row, &mut Vec::new());
         }
         let mut index = properties.len();
+        if let Some(field) = super::rule_field(schema, &item.type_tag, assigned, None) {
+            self.field(outer_root.unwrap_or(index), path, field, &mut Vec::new());
+            index += 1;
+        }
         let offers = self.page.instance_actions(node);
         let mut claimed = BTreeSet::new();
         let mut named = None;
@@ -184,6 +188,7 @@ impl<'a> Projection<'a, '_> {
             });
             if let Some(field) = action_list(
                 &item.path,
+                &direct.tags,
                 tag,
                 is_type && !self.page.source_only,
                 declared,
@@ -241,6 +246,7 @@ fn children_field(doc: &Document, tag: &str, children: Vec<usize>) -> Field {
 
 pub(super) fn action_list(
     node: &str,
+    prototypes: &[String],
     tag: &str,
     include_declared_groups: bool,
     declared: bool,
@@ -261,6 +267,7 @@ pub(super) fn action_list(
             let fields = actions::instances(
                 super::ActionOwner::Instance {
                     node: node.into(),
+                    prototypes: prototypes.to_owned(),
                     tag: tag.into(),
                 },
                 actions
@@ -303,6 +310,7 @@ mod tests {
         for offers in [InstanceActions::Loading(None), InstanceActions::Failed] {
             let (_, _, declaration, contents) = action_list(
                 "system.node",
+                &[],
                 "system.root",
                 true,
                 true,
@@ -415,6 +423,7 @@ formats: {rust: {}}",
             let grant = action.declaration.as_ref().expect("grant");
             let (_, summary, _, contents) = action_list(
                 &action.node_path,
+                &[],
                 &action.contributors[0],
                 action.contributors[0] == "rust.fn",
                 true,
@@ -509,6 +518,7 @@ formats: {rust: {}}",
         }
         let (_, empty, _, contents) = action_list(
             "example.rs",
+            &[],
             "rust.fn",
             true,
             true,

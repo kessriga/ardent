@@ -96,6 +96,13 @@ fn proposed_tag(
             }
         }
     }
+    if outstanding.is_empty() && schema.has_invariants() {
+        browse::predicates::validate_change(
+            &browse::predicates::tag_failures(&report.tag_definitions, report)?,
+            &browse::predicates::tag_failures(&schema, report)?,
+            Some(&draft.name),
+        )?;
+    }
     Ok((text, schema))
 }
 

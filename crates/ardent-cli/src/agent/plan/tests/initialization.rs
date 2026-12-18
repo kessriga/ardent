@@ -624,7 +624,10 @@ tag-definitions:
     requires: [review.priority, review.score, review.fallback]
   extra: {base: review, requires: [review.priority]}
 tag-extensions:
-  rust.field: {tags: [extra, review]}
+  rust.field:
+    tags: [extra, review]
+    invariants:
+      - {name: score-limit, formula: 'node.properties["review.score"] <= 2', message: Score too high}
 "#
         .replace("SCORE", score),
     )?;
@@ -655,6 +658,11 @@ tag-extensions:
         .public_preview(parent, &request, &|| true)
         .expect_err("division by zero");
     assert!(failure.to_string().contains("review.score"), "{failure}");
+    request.initialization.last_mut().expect("priority").value = "2".into();
+    let failure = selected
+        .public_preview(parent, &request, &|| true)
+        .expect_err("score above limit");
+    assert!(failure.to_string().contains("Score too high"), "{failure}");
     request.initialization.last_mut().expect("priority").value = "5".into();
     assert!(matches!(
         selected.public_preview(parent, &request, &|| true)?,

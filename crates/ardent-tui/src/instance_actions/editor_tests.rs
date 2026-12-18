@@ -254,7 +254,7 @@ fn enabled_edits_use_the_selected_grant_and_follow_rediscovery() {
     browser.enter(&document);
     set_offers(&mut browser, true);
     open_instance_action(&mut browser);
-    let screen = crate::render::snapshot(&browser, 90, 24).0.join("\n");
+    let screen = crate::render::snapshot(&browser, 90, 30).0.join("\n");
     assert!(
         screen.contains("@set-property properties")
             && screen.contains("arguments: [property, value]"),
@@ -397,4 +397,43 @@ fn a_catalog_action_opens_inside_an_instance_action_with_the_same_label() {
     assert!(screen(&browser).contains("arguments: [property, value]"));
     press(&mut browser, &[KeyCode::Esc]);
     assert_eq!(screen(&browser), catalog);
+}
+
+#[test]
+fn preconditions_keep_the_failed_action_visible_and_prevent_toggling() -> io::Result<()> {
+    let mut doc = document("")?;
+    doc.tag_definitions = Config::from_yaml(
+        r#"schema: 1
+tag-definitions:
+  task.markDone: {base: system.action}
+  task: {actions: [[workspace, task.markDone]]}
+  recurring:
+    preconditions:
+      task.markDone: [{name: ready, formula: 'false', message: Wait}]
+"#,
+    )
+    .map_err(io::Error::other)?
+    .tag_definitions;
+    doc.outline.nodes[0].type_tag = "task".into();
+    doc.tags.insert(0, vec!["recurring".into()]);
+    let path = doc.outline.nodes[0].path.clone();
+    let reason = "#recurring.@task.markDone.ready: Wait";
+    let actions = describe_instance(
+        &doc,
+        0,
+        InspectedActions {
+            supported: AvailableActions {
+                blocked: [(path, [("task.markDone".into(), reason.into())].into())].into(),
+                ..Default::default()
+            },
+            disabled: Default::default(),
+        },
+    );
+    let row = actions
+        .iter()
+        .find(|row| row.key == "task.markDone")
+        .expect("visible grant");
+    assert_eq!(row.rejection.as_deref(), Some(reason));
+    assert!(!row.enabled && !row.can_change_enabled);
+    Ok(())
 }

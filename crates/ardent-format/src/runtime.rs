@@ -1,6 +1,7 @@
 //! A typed component instance belongs to one format and survives successful scans and guest-reported errors.
 
 use std::collections::BTreeMap;
+use std::hash::DefaultHasher;
 use std::sync::Arc;
 
 use ardent_core::commands::CommandError;
@@ -94,6 +95,7 @@ struct HostState {
     reviewed: Option<String>,
     values: value::ValuePlugins,
     node_functions: Option<Arc<node_functions::NodeFunctions>>,
+    function_results: DefaultHasher,
     limits: StoreLimits,
     view: Arc<view::ViewHost>,
 }
@@ -163,6 +165,7 @@ fn limited_store(engine: &Engine) -> wasmtime::Result<Store<HostState>> {
             view: Arc::default(),
             values: Default::default(),
             node_functions: None,
+            function_results: DefaultHasher::new(),
         },
     );
     store.limiter(|state| &mut state.limits);

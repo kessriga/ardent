@@ -119,6 +119,15 @@ pub(in crate::sync::views) fn candidate(
             .ok_or_else(stale)?;
         tags::assignment(&report.tag_definitions, Some(&item.type_tag), updated)
             .map_err(io::Error::other)?;
+        let tags = serde_json::to_string(&updated.assigned_tags())?;
+        crate::browse::check_view_rules(
+            root,
+            report,
+            target,
+            &candidate,
+            "system.root.tags",
+            &tags,
+        )?;
         return Ok(candidate);
     }
     tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
@@ -126,6 +135,7 @@ pub(in crate::sync::views) fn candidate(
     if matches!(target.kind.writer(), EditKind::UnsetTag { .. }) {
         super::check_formula_input(root, report, target, &view, Some(&item.type_tag))?;
     }
+    crate::browse::check_view_rules(root, report, target, &view, &target.field, draft)?;
     Ok(view)
 }
 

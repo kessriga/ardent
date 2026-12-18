@@ -8,7 +8,7 @@ use std::sync::Arc;
 use ardent_core::actions::DraftProperty;
 use ardent_core::config::Config;
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::tags::{PropertyChoice, TagDefinitions, ValueType};
+use ardent_core::tags::{PropertyChoice, TagDefinitions, TagSource, ValueType};
 use ardent_format::{FormatPlugin, InstalledPackages, ValuePlugins};
 
 use crate::sync::views::reference_choices::{self, CreationChoices};
@@ -236,12 +236,22 @@ pub(in crate::sync) fn migration_catalog(
     Ok(resolve_catalog(project, &|| true, inputs)?.tag_definitions)
 }
 
-pub(in crate::sync) fn load_required_views(dir: &Path, report: &mut Report) -> io::Result<()> {
-    let defs = &report.tag_definitions;
-    let names = defs
+pub(super) fn required_views(defs: &TagDefinitions) -> BTreeSet<&str> {
+    let mut names = defs
         .project_requirements()
         .filter_map(|key| defs.property_view(key))
         .collect::<BTreeSet<_>>();
+    if defs.has_invariants() || defs.has_preconditions() {
+        names.extend(defs.tag_names().filter_map(|id| match defs.tag_source(id) {
+            Some(TagSource::View(name)) => Some(name),
+            _ => None,
+        }));
+    }
+    names
+}
+
+pub(in crate::sync) fn load_required_views(dir: &Path, report: &mut Report) -> io::Result<()> {
+    let names = required_views(&report.tag_definitions);
     if names.is_empty() {
         return Ok(());
     }
@@ -353,6 +363,9 @@ pub(super) fn format(
         .any(|(key, _)| schema.has_requirement(&key));
     let schema = &schema;
     let scoped = hosted.is_some()
+        && !schema.has_invariants()
+        && !schema.has_preconditions()
+        && !formats.iter().any(FormatPlugin::declares_rules)
         && tag_definitions::shared_scanner_namespaces(&formats).is_empty()
         && view_declarations.is_empty()
         && !schema.needs_tag_catalog()

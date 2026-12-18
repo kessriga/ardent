@@ -235,6 +235,7 @@ fn describe_instance(
 ) -> Vec<InspectorAction> {
     let selected = &doc.outline.nodes[node];
     let path = &selected.path;
+    let blocked = std::mem::take(&mut snapshot.supported.blocked);
     let rejected = std::mem::take(&mut snapshot.supported.rejected_creations);
     let mut own = BTreeMap::new();
     let mut descendants = Vec::new();
@@ -285,6 +286,26 @@ fn describe_instance(
     rows.extend(own.into_values());
     rows.extend(descendants);
     for action in &mut rows {
+        if let Some(reasons) = blocked.get(&action.node_path) {
+            if let Some(reason) = reasons.get(&action.key) {
+                action.rejection = Some(reason.clone());
+                action.enabled = false;
+                action.can_change_enabled = false;
+            } else if action.key == "move-node" {
+                let placements: Vec<_> = reasons
+                    .iter()
+                    .filter(|(key, _)| key.starts_with("move-node "))
+                    .map(|(key, reason)| format!("{key} — {reason}"))
+                    .collect();
+                if !placements.is_empty() {
+                    action.rejection = Some(placements.join(
+                        "
+",
+                    ));
+                    action.can_change_enabled &= action.supported;
+                }
+            }
+        }
         if let Some(key) = action.key.strip_prefix("set-property ")
             && let Some(value) = action.arguments.get_mut(1)
         {

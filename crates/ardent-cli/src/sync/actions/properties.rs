@@ -16,8 +16,7 @@ use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::source_edit::EditSource;
-use super::{PreparedEdit, Project, Selection, discovery, edit_structure, placement};
-use crate::browse;
+use super::{PreparedEdit, Project, Selection, edit_structure, placement};
 use ardent_core::layout::ARDENT_DIR;
 
 mod marker;
@@ -299,7 +298,12 @@ impl Project {
             revision,
             None,
             |dir| super::project_lock(dir, revision),
-            Selection::available_properties,
+            |selection| {
+                if selection.definitions.has_preconditions() {
+                    return Ok(selection.collect_offers(path, &|| true)?.set_property);
+                }
+                selection.available_properties()
+            },
         )
     }
 
@@ -335,10 +339,18 @@ impl Selection {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<AvailableActions> {
+        Ok(self.inspected(path, active)?.into_available(path))
+    }
+
+    pub(super) fn supported_offers(
+        &mut self,
+        path: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<AvailableActions> {
         let revision = self.action_revision.clone();
         let set_property = self.available_properties()?;
         let creations = self.create_offers(None, active)?;
-        Ok(AvailableActions {
+        let mut offers = AvailableActions {
             node_path: path.to_owned(),
             revision,
             workspace: self.workspace_offers(active)?,
@@ -346,8 +358,11 @@ impl Selection {
             moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
             create: creations.signatures,
+            blocked: Default::default(),
             rejected_creations: creations.rejected,
-        })
+        };
+        self.edit_source().explain(&mut offers, active)?;
+        Ok(offers)
     }
 }
 
@@ -420,8 +435,7 @@ impl Project {
         revision: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
-        let lock =
-            crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)?;
+        let lock = crate::sync::edit_lock(&self.root.join(ARDENT_DIR), active)?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
         selection
             .commit(self, |selected| {
@@ -437,8 +451,7 @@ impl Project {
         value: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
-        let lock =
-            crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)?;
+        let lock = crate::sync::edit_lock(&self.root.join(ARDENT_DIR), active)?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
         self.apply_set(
             selection,
@@ -458,8 +471,7 @@ impl Project {
         digest: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
-        let lock =
-            crate::sync::edit_lock(&self.root.join(ardent_core::layout::ARDENT_DIR), active)?;
+        let lock = crate::sync::edit_lock(&self.root.join(ARDENT_DIR), active)?;
         let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
         selection
             .commit(self, |selected| {
@@ -532,57 +544,6 @@ impl Project {
 }
 
 impl EditSource<'_> {
-    fn check_source_calculations(
-        &self,
-        bytes: &[u8],
-        outline: &Outline,
-        remapped: &BTreeMap<String, String>,
-        active: &dyn Fn() -> bool,
-    ) -> io::Result<()> {
-        let Some((root, tags, _)) = self.project_tags else {
-            return Ok(());
-        };
-        let local = tags.local_view();
-        if !self.definitions.has_project_requirements()
-            && !local.is_some_and(|view| view.entries.iter().any(|e| !e.requires.is_empty()))
-        {
-            return Ok(());
-        }
-        let mut report = discovery::full_catalog(&Project::new(root), active)?;
-        discovery::load_required_views(&root.join(ARDENT_DIR), &mut report)?;
-        let mut view = local.cloned().unwrap_or_default();
-        view.remap_after_deletion(
-            remapped,
-            None,
-            Some(&self.definitions.fixed_string_fields()),
-        );
-        let candidate = browse::source_candidate(
-            root,
-            self.file,
-            bytes,
-            outline.clone(),
-            self.plugin,
-            &report,
-            view,
-        )?;
-        browse::check_calculations(
-            &candidate,
-            |_| true,
-            remapped,
-            || {
-                browse::source_candidate(
-                    root,
-                    self.file,
-                    self.bytes,
-                    self.outline.clone(),
-                    self.plugin,
-                    &report,
-                    local.cloned().unwrap_or_default(),
-                )
-            },
-        )
-    }
-
     fn source_definition(&self, index: usize, key: &str) -> io::Result<Option<PropertyDefinition>> {
         let node = &self.outline.nodes[index];
         let assigned = match self.project_tags {
@@ -622,6 +583,7 @@ impl EditSource<'_> {
         if grants.next().is_some() {
             return Err(stale());
         }
+        self.check_call(&target.node, "unset-value", &[key.into()], active)?;
         let unset = self
             .plugin
             .property_unsets(self.bytes, self.outline)
@@ -658,11 +620,12 @@ impl EditSource<'_> {
             .plugin
             .source_properties(&bytes, &next)
             .map_err(io::Error::other)?;
-        self.check_source_calculations(&bytes, &next, &BTreeMap::new(), active)?;
+        let rewritten = self.check_result(&bytes, &next, &BTreeMap::new(), None, None, active)?;
         if property_value(&rows, node, key).is_some() || !active() {
             return Err(stale());
         }
         Ok(PreparedEdit {
+            rewritten,
             creation_rules: None,
             stored: None,
             deleted: None,
@@ -704,6 +667,12 @@ impl EditSource<'_> {
         if let Some(definition) = self.source_definition(grant.target, &key)? {
             validate_source_property(&definition, &key, value)?;
         }
+        self.check_call(
+            path,
+            "set-property",
+            &[key.clone(), value.to_owned()],
+            reviewed.map(|(_, active)| active).unwrap_or(&|| true),
+        )?;
         let (range, replacement) = self
             .plugin
             .prepare_property(self.bytes, grant.owner, &grant.edit.property, value)
@@ -810,14 +779,17 @@ impl EditSource<'_> {
         if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
-        self.check_source_calculations(
+        let rewritten = self.check_result(
             &candidate,
             &outline,
             &remapped,
+            None,
+            None,
             reviewed.map(|(_, active)| active).unwrap_or(&|| true),
         )?;
         let path = outline.nodes[index].path.clone();
         Ok(PreparedEdit {
+            rewritten,
             creation_rules: None,
             stored: None,
             deleted: None,

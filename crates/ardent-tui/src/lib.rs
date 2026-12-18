@@ -146,6 +146,8 @@ pub struct Document {
     pub expressions: BTreeMap<(usize, usize), PropertyExpression>,
     /// Supplied String values whose text is empty, indexed by node and property row.
     pub empty_strings: BTreeSet<(usize, usize)>,
+    /// Failed checks keyed by node path and rule ID, with the input digest and diagnostic.
+    pub invariant_failures: BTreeMap<(String, String), (String, String)>,
     /// Unsatisfied requirements by node and property row, independent of display diagnostics.
     pub requirement_errors: BTreeMap<(usize, usize), RequiredValueError>,
     pub tag_results: ardent_core::project_tags::TagResults,
@@ -204,6 +206,7 @@ impl Document {
             highlights: Default::default(),
             properties: Default::default(),
             expressions: Default::default(),
+            invariant_failures: Default::default(),
             requirement_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
@@ -1031,6 +1034,7 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            invariant_failures: Default::default(),
             requirement_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),

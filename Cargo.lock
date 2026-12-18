@@ -141,6 +141,7 @@ dependencies = [
  "exacl",
  "getrandom 0.4.3",
  "ignore",
+ "jiff",
  "notify",
  "rustix",
  "same-file",
@@ -1452,6 +1453,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link",
 ]
 
 [[package]]

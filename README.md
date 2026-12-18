@@ -578,6 +578,65 @@ If you add a requirement outside Ardent, `ardent sync` warns on each run when no
 for you to supply. An explicit clear in `owned-empty` or an invalid stored value makes sync fail. For example, a stored
 empty string fails for a required String with the default formula. Supply a valid value and run sync again.
 
+#### Invariants and action preconditions
+
+An invariant checks the result of one edit. A precondition checks whether an action may start. For example, the
+following tag allows two completions out of three. Reducing the frequency to two while the task is active would break
+the invariant. An action can raise the count to three and set `active` to false together.
+
+```yaml
+tag-definitions:
+  task:
+    properties: {count: integer, frequency: integer, active: boolean}
+    fields: {task.count: 2, task.frequency: 3, task.active: true}
+    invariants:
+      - name: valid-progress
+        formula: >-
+          !has(entity.properties.frequency) || !entity.properties.active ||
+          entity.properties.count < entity.properties.frequency
+        message: Frequency must exceed the completed count while this task is active.
+    preconditions:
+      set-property:
+        - name: lock-count
+          formula: arguments.property != 'task.count' || arguments.value >= 0
+          message: Enter a nonnegative count.
+```
+
+You can also put these lists under `tag-extensions`. Each rule has a local name, an optional description, a pure Boolean
+Common Expression Language (CEL) formula and a message. Read effective values through `entity.properties`. Use a
+qualified key such as `entity.properties["task.count"]` to distinguish properties with the same name. On nodes, `node`,
+`children` and `descendants` refer to the current outline for a precondition and the proposed outline for an invariant.
+Guard optional values with `has`. Only Boolean true passes. A missing result or a failed provider blocks the edit.
+
+A precondition may also read typed `arguments`, the local date `today` (`YYYY-MM-DD`) and `now` (an RFC 3339 timestamp
+with its offset). Both times come from one clock reading. For example, a project with an existing `task.markDone` action
+and an ISO date string `start` can require `today >= entity.properties.start` on `task.markDone`. The Inspector shows
+why an action is unavailable. Ardent defers checks that need an unanswered argument and checks again on execution. A
+rule grants no permission by itself. When one action changes several files, Ardent checks the time before the first
+write. If the time window closes during the write, Ardent can still finish the action or resume it during sync.
+
+For `move-node`, use `arguments.direction` with `arguments.sibling` for `before` and `after`, or with
+`arguments.destination` for `into`. Ardent checks each placement separately. The proposed outline includes stored
+properties and required children that move with the node. For `create-node`, Ardent checks `arguments["child-type"]`
+before asking for initial values. For `set-property`, `arguments.value` has the property's declared type, including
+node-local properties. A range exposes `start` and `end`.
+
+Expand `invariants` on a tag or `preconditions` on an action to read the effective rules. Follow `owner` to the
+declaring tag. Ardent checks each inherited rule once, even when several tags grant the action. In the Inspector, select
+`local rules` on the tag and press `a`. Edit the JSON object in one draft. For an invariant, enter
+`{"name":"valid","formula":"entity.properties.count >= 0","message":"Check count"}`. Add `"action":"set-property"` for a
+precondition. Press Enter to save or Esc to cancel. Expand the list and use `e` to edit an item or `d` to remove it.
+Only project contributions on that tag are editable. A precondition can be false when you save it. A new invariant must
+hold on affected tags and nodes.
+
+If a rule reads a property you want to rename, Ardent names the rule and stops the rename before saving any changes.
+Update the rule first. A rule that reads the whole property map can block any property rename.
+
+If an external edit breaks an invariant, `ardent sync` reports its owner, name, target and message. It keeps the
+authored data. Correct the named value or its inherited source, then sync again. You can repair one node while another
+still fails. Back up the configuration and plugin packages together before opening the project with an older reader that
+does not recognize these fields.
+
 Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
 This example gives each node carrying `review` an `approval` child and declares a string property named
 `review.decision`.

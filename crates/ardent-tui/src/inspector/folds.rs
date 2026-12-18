@@ -1664,6 +1664,79 @@ fn declared_actions(
     (summary, contents)
 }
 
+fn rule_field(
+    defs: &TagDefinitions,
+    base: &str,
+    assigned: &[String],
+    action: Option<&str>,
+) -> Option<Field> {
+    let rules = defs.rules(base, assigned, action).ok()?;
+    if rules.is_empty() {
+        return None;
+    }
+    let (label, key) = if action.is_some() {
+        ("preconditions", "system.action.preconditions")
+    } else {
+        ("invariants", "system.tag.invariants")
+    };
+    let fields: Vec<_> = rules
+        .into_iter()
+        .map(|entry| {
+            let id = entry.id();
+            let rule = entry.rule;
+            let mut details = vec![
+                (
+                    "base".into(),
+                    property("base", format!("#{}", tags::RULE)),
+                    Some("system.root.base".into()),
+                    Contents::Tag(tags::RULE.into()),
+                ),
+                (
+                    "owner".into(),
+                    property("owner", defs.declaration_label(entry.owner)),
+                    None,
+                    Contents::Tag(entry.owner.into()),
+                ),
+            ];
+            for (name, decl, text) in [
+                ("name", "system.root.name", rule.name.as_str()),
+                (
+                    "description",
+                    "system.root.description",
+                    rule.description.as_deref().unwrap_or_default(),
+                ),
+                ("formula", "system.rule.formula", rule.formula.as_str()),
+                ("message", "system.rule.message", rule.message.as_str()),
+            ] {
+                details.push((
+                    name.into(),
+                    property(name, text.into()),
+                    Some(decl.into()),
+                    Contents::LiteralText,
+                ));
+            }
+            let source = if entry.source == tags::DeclarationSource::Project {
+                "project"
+            } else {
+                "plugin"
+            };
+            (
+                id.clone(),
+                property(source, id),
+                None,
+                Contents::Fields(details),
+            )
+        })
+        .collect();
+    let summary = crate::render::list_items(fields.iter().map(|(_, p, _, _)| &p.value));
+    Some((
+        key.into(),
+        property(label, summary),
+        Some(key.into()),
+        Contents::Fields(fields),
+    ))
+}
+
 fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> Vec<Field> {
     let edit_label = match meta.edit_action.as_ref().map(|edit| &edit.action) {
         Some(PrimaryAction::SetProperty(key)) => {
@@ -1739,6 +1812,14 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
             Contents::Definition(owner.into(), DeclarationField::TagRequires),
         );
     }
+    if let Some(edit) = definitions.declaration_edit(owner, DeclarationField::TagRules) {
+        add(
+            "local rules",
+            edit.value,
+            None,
+            Contents::Definition(owner.into(), DeclarationField::TagRules),
+        );
+    }
     if let Ok(required) = definitions.requirements(owner, &[]) {
         let contributors = required
             .iter()
@@ -1765,6 +1846,14 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
         Some("system.tag.children"),
         Contents::List(Items::Children(owner.into()), meta.children),
     );
+    if let Some((_, value, _, contents)) = rule_field(definitions, owner, &[], None) {
+        add(
+            "invariants",
+            value.value,
+            Some("system.tag.invariants"),
+            contents,
+        );
+    }
     let mut keys = meta.properties;
     let sources = definitions.presentation_sources(owner, &[]).ok();
     // A mixin can supply a node's label without itself being a node.
@@ -1777,6 +1866,16 @@ fn tag_fields(owner: &str, meta: TagMetadata, definitions: &TagDefinitions) -> V
                 .is_some())
     {
         keys.push("system.node.label".into());
+    }
+    if definitions.matches_tag(owner, &[], "system.action")
+        && let Some((_, value, _, contents)) = rule_field(definitions, owner, &[], Some(owner))
+    {
+        add(
+            "preconditions",
+            value.value,
+            Some("system.action.preconditions"),
+            contents,
+        );
     }
     let (summary, contents) = declared_actions(owner, &meta.actions, definitions);
     add("actions", summary, Some("system.tag.actions"), contents);

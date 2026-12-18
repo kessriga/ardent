@@ -134,6 +134,7 @@ fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
                 | ValueType::Operation
                 | ValueType::Formula
                 | ValueType::Action
+                | ValueType::Rule
                 | ValueType::Argument
                 | ValueType::Node
                 | ValueType::NodePath

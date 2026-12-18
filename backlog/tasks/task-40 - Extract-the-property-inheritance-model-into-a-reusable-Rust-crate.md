@@ -4,10 +4,13 @@ title: Extract the property inheritance model into a reusable Rust crate
 status: To Do
 assignee: []
 created_date: '2026-12-04 10:18'
-updated_date: '2026-12-04 10:45'
+updated_date: '2026-12-18 01:16'
 labels: []
 dependencies:
   - TASK-36
+documentation:
+  - backlog/docs/doc-3 - Ardent-architecture-migration-plan.md
+  - backlog/docs/doc-4 - Ardent-architecture-analysis.md
 type: task
 ordinal: 40000
 ---

@@ -7,9 +7,10 @@ use ardent_core::actions::AvailableActions;
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::tags::TagDefinitions;
+use ardent_core::view::ViewFile;
 use ardent_format::FormatPlugin;
 
-use super::{PreparedEdit, Selection};
+use super::{PreparedEdit, Selection, StagedSource};
 use crate::sync::{tag_definitions, views};
 
 pub(super) struct EditSource<'a> {
@@ -19,6 +20,9 @@ pub(super) struct EditSource<'a> {
     pub(super) index: Option<usize>,
     pub(super) plugin: &'a mut FormatPlugin,
     pub(super) definitions: &'a TagDefinitions,
+    pub(super) rewritten: &'a views::transfer::Rewritten,
+    pub(super) staged_sources: Option<&'a BTreeMap<String, StagedSource>>,
+    pub(super) staged_views: &'a BTreeMap<String, ViewFile>,
     pub(super) project_tags: Option<(&'a Path, &'a views::ActionTags, &'a Outline)>,
     pub(super) disabled_actions: &'a BTreeMap<String, BTreeSet<String>>,
 }
@@ -32,6 +36,9 @@ impl Selection {
             index: self.index,
             plugin: &mut self.plugin,
             definitions: &self.definitions,
+            staged_views: &self.staged_views,
+            rewritten: &self.rewritten,
+            staged_sources: self.staged_sources.as_deref(),
             project_tags: Some((
                 &self.root,
                 &self.tags,
@@ -44,25 +51,29 @@ impl Selection {
 
 pub(crate) fn inspect_single(
     plugin: FormatPlugin,
+    definitions: &TagDefinitions,
     file: &str,
     bytes: &[u8],
     node: &str,
     revision: &str,
 ) -> io::Result<AvailableActions> {
-    with_single_source(plugin, file, bytes, node, |source| {
+    with_single_source(plugin, definitions, file, bytes, node, |source| {
         let mut properties = source.available_properties()?;
         properties.retain(|property| property.node_path == node);
-        Ok(AvailableActions {
+        let mut offers = AvailableActions {
             node_path: node.to_owned(),
             revision: revision.to_owned(),
             set_property: properties,
             ..Default::default()
-        })
+        };
+        source.explain(&mut offers, &|| true)?;
+        Ok(offers)
     })
 }
 
 fn with_single_source<T>(
     mut plugin: FormatPlugin,
+    definitions: &TagDefinitions,
     file: &str,
     bytes: &[u8],
     node: &str,
@@ -74,17 +85,29 @@ fn with_single_source<T>(
         .iter()
         .position(|item| item.path == node)
         .ok_or_else(|| io::Error::other("The edited node no longer exists."))?;
-    let mut definitions = TagDefinitions::default();
-    let formats = plugin.tag_definitions().map_err(io::Error::other)?;
-    tag_definitions::extend_document(&mut definitions, &plugin.name, formats, &outline)
-        .map_err(io::Error::other)?;
+    let mut local;
+    let definitions = if outline
+        .nodes
+        .iter()
+        .any(|n| !definitions.contains_tag(&n.type_tag))
+    {
+        local = definitions.clone();
+        tag_definitions::extend_document(&mut local, &plugin.name, BTreeMap::new(), &outline)
+            .map_err(io::Error::other)?;
+        &local
+    } else {
+        definitions
+    };
     inspect(&mut EditSource {
         file,
         bytes,
         outline: &outline,
         index: Some(index),
         plugin: &mut plugin,
-        definitions: &definitions,
+        definitions,
+        staged_views: &BTreeMap::new(),
+        rewritten: &Default::default(),
+        staged_sources: None,
         project_tags: None,
         disabled_actions: &BTreeMap::new(),
     })
@@ -92,6 +115,7 @@ fn with_single_source<T>(
 
 pub(crate) fn prepare_single_edit(
     plugin: FormatPlugin,
+    definitions: &TagDefinitions,
     file: &str,
     bytes: &[u8],
     target: &EditTarget,
@@ -103,8 +127,13 @@ pub(crate) fn prepare_single_edit(
             "The source file or format changed. Reopen the edit.",
         ));
     }
-    with_single_source(plugin, file, bytes, &target.node, |source| {
-        match target.kind.writer() {
+    with_single_source(
+        plugin,
+        definitions,
+        file,
+        bytes,
+        &target.node,
+        |source| match target.kind.writer() {
             EditKind::Source { .. } if target.kind.unset_declaration().is_some() => {
                 if !value.is_empty() {
                     return Err(io::Error::other(
@@ -120,6 +149,6 @@ pub(crate) fn prepare_single_edit(
                 Some((&target.row_name, active)),
             ),
             _ => Err(io::Error::other("This edit requires a project.")),
-        }
-    })
+        },
+    )
 }

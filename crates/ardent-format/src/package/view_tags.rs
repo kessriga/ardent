@@ -2,12 +2,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ardent_core::config;
-use ardent_core::tags::{FormatTag, Members};
+use ardent_core::tags::{FormatTag, Members, RuleLists};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ViewTag {
+    #[serde(flatten)]
+    rules: RuleLists,
     description: Option<String>,
     #[serde(default, rename = "applies-to")]
     applies_to: Vec<String>,
@@ -29,6 +31,7 @@ pub(super) fn validate(tags: &BTreeMap<String, ViewTag>) -> Result<(), String> {
         if !crate::runtime::tag_segment(tag) {
             return Err(format!("invalid local tag name {tag:?}"));
         }
+        declaration.rules.validate(tag)?;
         let mut targets = BTreeSet::new();
         for target in &declaration.applies_to {
             if !target.split_once('.').is_some_and(|(namespace, local)| {
@@ -80,6 +83,7 @@ impl ViewTags {
                     is_node: false,
                     description: tag.description,
                     properties: tag.properties,
+                    rules: tag.rules,
                     ..FormatTag::default()
                 },
             );

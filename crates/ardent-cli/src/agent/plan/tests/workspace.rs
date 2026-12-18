@@ -1043,3 +1043,30 @@ fn simultaneous_approvals_publish_only_one_reviewed_revision() -> io::Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn reject_workspace_result_before_creating_a_receipt() -> io::Result<()> {
+    let (dir, project, _) = project()?;
+    let path = dir.path().join(".ardent/config.yaml");
+    let config = fs::read_to_string(&path)?.replace(
+        "rust.fn: {tags: [renamable]}",
+        r#"rust.fn:
+    tags: [renamable]
+    invariants:
+      - {name: stable, formula: 'node.name != "restart"', message: Keep the method name}"#,
+    );
+    fs::write(path, config)?;
+    let plan: Plan = serde_json::from_value(json!({"steps":[rename()]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(SOURCE))]);
+    let error = plan
+        .review(&project, &mut revisions, &|| true)
+        .expect_err("invalid workspace result");
+    assert!(
+        error.to_string().contains("Keep the method name"),
+        "{error}"
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
+    assert!(!dir.path().join(RECEIPT).exists());
+    Ok(())
+}

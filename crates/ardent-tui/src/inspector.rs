@@ -36,7 +36,11 @@ pub(crate) enum InspectionRows<'a> {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum ActionOwner {
     Tag(String),
-    Instance { node: String, tag: String },
+    Instance {
+        node: String,
+        tag: String,
+        prototypes: Vec<String>,
+    },
 }
 
 #[derive(PartialEq, Eq)]

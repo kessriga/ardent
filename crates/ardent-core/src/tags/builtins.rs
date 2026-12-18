@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use super::{
     ACTION, ARGUMENT, ActionVerb, COMMAND, DeclarationValue, MemberDefinition, NODE, PROPERTY,
-    PROPERTY_BASE, PropertyDefinition, PropertyExpression, ROOT, SOURCE_RANGE, TAG, TYPE,
+    PROPERTY_BASE, PropertyDefinition, PropertyExpression, ROOT, RULE, SOURCE_RANGE, TAG, TYPE,
     TagExpressions, ValueType, type_entities,
 };
 use crate::commands::{CREATE, Operation};
@@ -54,6 +54,7 @@ pub(super) fn node_members(tag: &str) -> &'static [(&'static str, MemberDefiniti
 pub(super) fn description(id: &str) -> Option<&'static str> {
     Some(match id {
         ROOT => "The common prototype for all nodes.",
+        RULE => "A named condition on an entity or action.",
         TAG => "Describes a tag definition.",
         NODE => "Describes an outline node.",
         ARGUMENT => "Describes one input to an action.",
@@ -68,6 +69,18 @@ pub(super) fn description(id: &str) -> Option<&'static str> {
 
 pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, &'static str)] {
     match owner {
+        RULE => &[
+            (
+                "system.rule.formula",
+                "Formula",
+                "The Boolean expression that must hold.",
+            ),
+            (
+                "system.rule.message",
+                "String",
+                "The explanation shown when the condition fails.",
+            ),
+        ],
         TYPE => &[
             (
                 PROPERTY_BASE,
@@ -130,6 +143,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
                 "The actions declared by this tag and its prototypes.",
             ),
             (
+                "system.tag.invariants",
+                "List<Rule>",
+                "Conditions that must hold after an edit.",
+            ),
+            (
                 "system.tag.requires",
                 "List<Property>",
                 "Properties that must have values on receivers of this tag.",
@@ -178,6 +196,11 @@ pub(super) fn properties(owner: &str) -> &'static [(&'static str, &'static str, 
             "The command's input parameters in invocation order.",
         )],
         ACTION => &[
+            (
+                "system.action.preconditions",
+                "List<Rule>",
+                "Conditions that must hold before invoking the action.",
+            ),
             (
                 "system.action.call",
                 "Operation",
@@ -281,6 +304,7 @@ pub(super) fn default_value(key: &str) -> Option<String> {
 
 pub(super) fn requirements(owner: &str) -> &'static [&'static str] {
     match owner {
+        RULE => &["system.rule.formula", "system.rule.message"],
         ROOT => &["system.root.name"],
         PROPERTY => &["system.property.type", "system.property.inline"],
         ACTION => &["system.action.enabled"],
@@ -301,7 +325,10 @@ pub(super) fn property(key: &str) -> Option<PropertyDefinition> {
             | "system.property.value"
             | "system.property.formula" => super::FormulaSetting::Cleared,
             SOURCE_RANGE => super::FormulaSetting::Expression("sourceRange(node)".into()),
-            "system.root.commands" | "system.tag.requires" => {
+            "system.root.commands"
+            | "system.tag.requires"
+            | "system.tag.invariants"
+            | "system.action.preconditions" => {
                 super::FormulaSetting::Expression(super::formula::UNION.into())
             }
             _ => Default::default(),

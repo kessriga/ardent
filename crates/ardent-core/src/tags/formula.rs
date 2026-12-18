@@ -1,4 +1,5 @@
 use super::{DeclarationValue, PROPERTY, Program, PropertyDefinition, TagDefinitions, ValueType};
+use crate::commands::Operation;
 use crate::view::FieldValue;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -6,6 +7,18 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub const REPLACE: &str = "replace(this)";
 pub const UNION: &str = "union(this)";
 const FORMULA: &str = "system.property.formula";
+
+pub(super) fn compile(text: &str) -> Result<Program, String> {
+    let program = Program::compile(text).map_err(|error| error.to_string())?;
+    let references = program.references();
+    if let Some(name) = Operation::function_names()
+        .iter()
+        .find(|name| references.has_function(name))
+    {
+        return Err(format!("Action call {name} is unavailable in formulas"));
+    }
+    Ok(program)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FormulaSetting {
@@ -119,6 +132,11 @@ impl TagDefinitions {
         kind: ValueType,
         local: Option<&FieldValue>,
     ) -> Option<FieldValue> {
+        if matches!(key, "system.tag.invariants" | "system.action.preconditions") {
+            let action = (key == "system.action.preconditions").then_some(base);
+            let rules = self.rules(base, tags, action).ok()?;
+            return Some(FieldValue::Texts(rules.iter().map(|r| r.id()).collect()));
+        }
         if key == "system.tag.requires" {
             return Some(FieldValue::Texts(
                 self.requirements(base, tags).ok()?.into_keys().collect(),

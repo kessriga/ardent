@@ -10,7 +10,10 @@ use ardent_core::tags::{ChoiceEdit, MemberDefinition, TAG_VIEW, ValueType};
 use ardent_core::view::{FieldValue, Status, ViewEntry};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Context, children, files, read_regular, reference_choices, reorder, tags, view_path};
+use super::{
+    Context, children, files, read_regular, reference_choices, reorder, requirements, tags,
+    view_path,
+};
 use crate::sync::{CacheNames, Report, definition_edit, settings};
 
 fn stale() -> io::Error {
@@ -293,7 +296,7 @@ pub(in crate::sync) fn commit(
         .use_format_metadata(&report.tag_definitions);
     let defs = &snapshot.config.tag_definitions;
     let literals = defs.fixed_string_fields();
-    for (path, mut stored) in snapshot.files {
+    for (path, stored) in &mut snapshot.files {
         let mut changed = false;
         for entry in stored
             .view
@@ -321,13 +324,13 @@ pub(in crate::sync) fn commit(
             changed |= edited;
         }
         if changed {
-            let original = read_regular(root, &path)?;
+            let original = read_regular(root, path)?;
             if stored.digest.as_ref() != Some(&structure::content_hash(&original)) {
                 return Err(stale());
             }
             let text = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
             writes.insert(
-                path,
+                path.clone(),
                 (
                     Some(String::from_utf8(original).map_err(io::Error::other)?),
                     text,
@@ -335,6 +338,7 @@ pub(in crate::sync) fn commit(
             );
         }
     }
+    requirements::check_invariants(root, report, defs, &context, &snapshot.files)?;
     reorder::property::publish(root, writes, active, || {
         if uses(root, target, &report.files)? != changes.uses {
             return Err(stale());

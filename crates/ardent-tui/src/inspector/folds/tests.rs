@@ -378,6 +378,7 @@ fn the_same_property_on_two_nodes_keeps_both_targets_and_their_states() {
     offered[1].enabled = false;
     let rows = actions::instances(
         ActionOwner::Instance {
+            prototypes: Vec::new(),
             node: paths[0].into(),
             tag: "demo.task".into(),
         },
@@ -448,6 +449,7 @@ fn unavailable_workspace_actions_keep_their_signature_and_prototype() -> Result<
     );
     let rows = actions::instances(
         ActionOwner::Instance {
+            prototypes: Vec::new(),
             node: "a.rs".into(),
             tag: "demo.file".into(),
         },
@@ -492,6 +494,7 @@ fn move_arguments_stay_fixed_when_only_one_placement_is_offered() {
     );
     let rows = actions::instances(
         ActionOwner::Instance {
+            prototypes: Vec::new(),
             node: target.into(),
             tag: "system.root".into(),
         },
@@ -554,6 +557,7 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
         },
     );
     let owner = ActionOwner::Instance {
+        prototypes: Vec::new(),
         node: path.into(),
         tag: "system.root".into(),
     };
@@ -635,6 +639,7 @@ fn delete_properties_explain_the_subtree_once() {
     );
     let rows = actions::instances(
         ActionOwner::Instance {
+            prototypes: Vec::new(),
             node: target.into(),
             tag: "system.root".into(),
         },
@@ -1944,6 +1949,7 @@ fn inspecting_enabled_opens_its_declaration() -> io::Result<()> {
     );
     let groups = actions::instances(
         ActionOwner::Instance {
+            prototypes: Vec::new(),
             node: path.into(),
             tag: "system.root".into(),
         },

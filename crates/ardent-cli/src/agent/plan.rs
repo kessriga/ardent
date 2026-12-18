@@ -152,19 +152,19 @@ impl Step {
         project: &Project,
         path: &str,
         revision: Option<&str>,
-        staged: &mut Arc<BTreeMap<String, actions::StagedSource>>,
+        staged: &mut actions::StagedWorkspace,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(actions::Selection, String)> {
         let file = actions::source_file(path);
         let preview = if self.verb == ActionId::CreateNode {
-            staged.get(&file).cloned()
+            staged.sources.get(&file).cloned()
         } else {
-            Arc::make_mut(staged).remove(&file)
+            Arc::make_mut(&mut staged.sources).remove(&file)
         };
         let (mut selection, disk_revision) =
             project.select_preview(path, revision, active, preview, staged)?;
-        if self.verb == ActionId::CreateNode && !staged.is_empty() {
-            selection.project_reference_choices(staged);
+        if self.verb == ActionId::CreateNode && !staged.sources.is_empty() {
+            selection.project_reference_choices(&staged.sources);
         }
         Ok((selection, disk_revision))
     }
@@ -250,7 +250,7 @@ impl Plan {
             let file = actions::source_file(&path);
             expected(revisions, &path)?;
             let (mut selected, disk_revision) =
-                action.select_projected(project, &path, None, &mut staged.sources, active)?;
+                action.select_projected(project, &path, None, &mut staged, active)?;
             super::observe(revisions, &file, &disk_revision)?;
             if let Some(id) = action.request().workspace_id()? {
                 let review = selected
@@ -269,7 +269,7 @@ impl Plan {
                 {
                     super::observe(revisions, &result_file, base)?;
                 }
-                review.stage(&mut selected, &mut staged)?;
+                review.stage(&mut selected, &mut staged);
                 selected.finish_review()?;
                 let result = request.edit.result_path.clone();
                 rewritten.record(index, request.displaced());
@@ -335,7 +335,7 @@ impl Plan {
                 hash,
                 deletion_id: edit.deleted.as_ref().map(|d| d.id.clone()),
             });
-            staged.stage_source(&mut selected, edit);
+            staged.stage_source(&mut selected, edit)?;
             selected.finish_review()?;
         }
         Ok(ReviewedPlan {
@@ -380,16 +380,12 @@ impl ReviewedStep {
     ) -> io::Result<()> {
         let path = &self.target_path;
         let revision = expected(revisions, path)?;
-        let (mut selected, _) = self.action.select_projected(
-            project,
-            path,
-            Some(revision),
-            &mut staged.sources,
-            active,
-        )?;
+        let (mut selected, _) =
+            self.action
+                .select_projected(project, path, Some(revision), staged, active)?;
         if let Some(review) = &self.workspace {
-            review.verify_base(project, &selected, staged, active)?;
-            review.stage(&mut selected, staged)?;
+            review.verify_base(project, &mut selected, staged, active)?;
+            review.stage(&mut selected, staged);
             selected.finish_review()?;
         } else {
             let (view, revision) = selected.tag_revision();
@@ -399,7 +395,7 @@ impl ReviewedStep {
                 ));
             }
             let edit = self.structural_edit(&mut selected, active)?;
-            staged.stage_source(&mut selected, edit);
+            staged.stage_source(&mut selected, edit)?;
             selected.finish_review()?;
         }
         Ok(())

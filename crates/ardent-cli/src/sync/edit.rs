@@ -36,7 +36,8 @@ impl Edit<'_> {
             | EditKind::AddProperty { .. }
             | EditKind::Declaration {
                 field:
-                    DeclarationField::TagRequires
+                    DeclarationField::TagRules
+                    | DeclarationField::TagRequires
                     | DeclarationField::PropertyDefault
                     | DeclarationField::ValueTypeSetting {
                         setting: ReferenceType::TARGET_TAG,
@@ -122,6 +123,7 @@ impl Edit<'_> {
         views: &mut [ViewPlugin],
     ) -> io::Result<()> {
         self.check_value_provider(report)?;
+        crate::browse::predicates::check_tag_edit(report, self.target, self.value)?;
         let Self {
             target,
             value,

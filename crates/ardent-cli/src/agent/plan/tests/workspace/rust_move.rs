@@ -223,7 +223,7 @@ mod spare { trait Other {fn reset(&self);} struct Spare; impl Other for Spare { 
             def.path, def.fingerprint
         ),
     )?;
-    let selected = project.select(target, None, Some(&|| true))?;
+    let mut selected = project.select(target, None, Some(&|| true))?;
     let review = selected.prepare_workspace(
         &project,
         target,
@@ -357,8 +357,8 @@ impl b::Control for Pump {}";
         )?;
     }
     run_sync(&project)?;
-    let selected = project.select(target, None, Some(&|| true))?;
-    let preview = || {
+    let mut selected = project.select(target, None, Some(&|| true))?;
+    let mut preview = || {
         selected.prepare_workspace(
             &project,
             target,
@@ -1036,7 +1036,7 @@ fn make<T:Clone + Bound>(v:T)->Engine<T>{ Engine::new(v) }
             )
             .is_err()
     );
-    let selected = project.select(target, Some(&revision), Some(&|| true))?;
+    let mut selected = project.select(target, Some(&revision), Some(&|| true))?;
     let mut review = selected.prepare_workspace(
         &project,
         target,
@@ -1141,7 +1141,7 @@ fn move_generic_method(source: &[u8], target: &str, parent: &str) -> io::Result<
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
     let (actions, _) = project.action_choices(target, &revision, &|| true)?;
     only_destination(&actions.workspace, parent);
-    let selected = project.select(target, Some(&revision), Some(&|| true))?;
+    let mut selected = project.select(target, Some(&revision), Some(&|| true))?;
     let review = selected.prepare_workspace(
         &project,
         target,
@@ -1446,7 +1446,7 @@ fn move_implemented_type() -> io::Result<()> {
     assert_eq!(fs::read(root.join("a.rs"))?, source);
     fs::remove_file(views.join("@tags.yaml"))?;
     let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
-    let selected = project.select(target, Some(&revision), Some(&|| true))?;
+    let mut selected = project.select(target, Some(&revision), Some(&|| true))?;
     let review = selected.prepare_workspace(
         &project,
         target,

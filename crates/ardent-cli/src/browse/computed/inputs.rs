@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use ardent_core::outline::{self, Node, Outline};
 use ardent_core::properties::NodeProperties;
-use ardent_core::tags::{PropertyDefinition, RangeValue, SOURCE_RANGE, TagDefinitions, ValueType};
+use ardent_core::tags::{
+    PropertyDefinition, RangeValue, SOURCE_RANGE, TAG_VIEW, TagDefinitions, ValueType,
+};
 use ardent_core::view::{FieldValue, Fields};
 use ardent_format::{CEL_INPUT_BYTES, FactInputs, FormulaInputs};
 use serde::Serialize;
@@ -16,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::sync::views::{SourceInputs, StoredInputs};
 
+#[derive(Clone, Copy)]
 pub(in crate::browse) struct Inputs<'a> {
     pub(in crate::browse) properties: &'a SourceInputs,
     pub(in crate::browse) resolved: Option<&'a NodeProperties>,
@@ -35,6 +38,19 @@ pub(super) struct Encoded {
     cost: u64,
 }
 
+pub(super) fn encode_value(kind: ValueType, key: &str, value: Option<&FieldValue>) -> Value {
+    match (kind, value) {
+        (ValueType::Range, Some(FieldValue::Text(text))) => text
+            .parse::<RangeValue>()
+            .map(|r| json!(r.start..r.end))
+            .unwrap_or_default(),
+        (ValueType::Plugin(id), Some(FieldValue::Text(text))) => {
+            json!({"\0ardent-value":[key,id.as_str(),text]})
+        }
+        _ => json!(value),
+    }
+}
+
 pub(super) fn property(
     defs: &TagDefinitions,
     base: &str,
@@ -50,16 +66,7 @@ pub(super) fn property(
     let union = kind
         .item_type()
         .and_then(|_| defs.union_value(base, tags, key, kind, own));
-    let encode = |value: Option<&FieldValue>| match (kind, value) {
-        (ValueType::Range, Some(FieldValue::Text(text))) => text
-            .parse::<RangeValue>()
-            .map(|r| json!(r.start..r.end))
-            .unwrap_or_default(),
-        (ValueType::Plugin(id), Some(FieldValue::Text(text))) => {
-            json!({"\0ardent-value":[key,id.as_str(),text]})
-        }
-        _ => json!(value),
-    };
+    let encode = |value| encode_value(kind, key, value);
     json!({"value":encode(own),"replace":encode(replace.as_ref()),"union":union})
 }
 
@@ -92,7 +99,9 @@ impl Encoded {
 #[derive(Clone, Copy)]
 pub(super) struct Projected<'a> {
     pub(super) tags: &'a TagDefinitions,
+    pub(super) assigned_tags: &'a BTreeMap<usize, Vec<String>>,
     pub(super) typed_scalars: bool,
+    pub(super) failed: Option<&'a BTreeMap<(usize, usize), String>>,
     pub(super) definitions: &'a BTreeMap<String, PropertyDefinition>,
     pub(super) list_positions: &'a BTreeMap<usize, usize>,
     pub(super) rows: &'a NodeProperties,
@@ -108,6 +117,8 @@ struct Facts<'a> {
     scope: Option<&'a BTreeMap<String, String>>,
 }
 
+pub(super) type ChildIndex = OnceCell<HashMap<String, Vec<usize>>>;
+
 pub(super) struct DocumentInputs<'a> {
     pub(super) source: Inputs<'a>,
     outline: &'a Outline,
@@ -115,7 +126,7 @@ pub(super) struct DocumentInputs<'a> {
     pub(super) scope: Option<Arc<BTreeMap<String, String>>>,
     pub(super) this: Option<serde_json::Value>,
     pub(super) resolved: Cow<'a, NodeProperties>,
-    children: OnceCell<HashMap<&'a str, Vec<usize>>>,
+    pub(super) children: Cow<'a, ChildIndex>,
 }
 
 impl<'a> Inputs<'a> {
@@ -129,7 +140,7 @@ impl<'a> Inputs<'a> {
             this: None,
             source: self,
             outline,
-            children: OnceCell::new(),
+            children: Cow::Owned(OnceCell::new()),
         }
     }
 }
@@ -139,7 +150,7 @@ impl DocumentInputs<'_> {
             let mut children = HashMap::<_, Vec<_>>::new();
             for (index, node) in self.outline.nodes.iter().enumerate() {
                 if let Some(parent) = outline::parent_path(&node.path) {
-                    children.entry(parent).or_default().push(index);
+                    children.entry(parent.to_owned()).or_default().push(index);
                 }
             }
             children
@@ -230,6 +241,14 @@ impl Facts<'_> {
         if let Some(projected) = self.projected
             && self.source.stored.has_errors()
         {
+            if facts.properties.as_deref() != Some(&[])
+                && let Some(error) = self
+                    .source
+                    .stored
+                    .error(Some(&[TAG_VIEW.into()]), nodes.clone())
+            {
+                return Err(error);
+            }
             let check_view = |key: &String| -> Result<(), String> {
                 let key = self.scope.and_then(|scope| scope.get(key)).unwrap_or(key);
                 if let Some(view) = projected.tags.property_view(key)
@@ -303,7 +322,9 @@ impl Serialize for Fact<'_> {
             map.serialize_entry("name", name)?;
         }
         map.serialize_entry("in_section", &self.in_section)?;
-        map.serialize_entry("label", &self.node.label)?;
+        if self.needs.label {
+            map.serialize_entry("label", &self.node.label)?;
+        }
         let properties = self.inputs.source.properties;
         map.serialize_entry(
             "properties",
@@ -354,6 +375,7 @@ struct SourceFields<'a> {
 struct FieldMap<'a, M> {
     definitions: Option<&'a BTreeMap<String, PropertyDefinition>>,
     typed_scalars: bool,
+    assigned_tags: Option<&'a [String]>,
     map: M,
     names: Option<&'a [String]>,
     scope: Option<&'a BTreeMap<String, String>>,
@@ -404,6 +426,17 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
         if names.iter().all(Option::is_none) {
             return Ok(());
         }
+        if id == "system.root.tags"
+            && let Some(tags) = self.assigned_tags
+        {
+            for name in names.into_iter().flatten() {
+                self.map.serialize_entry(name, tags)?;
+                if let Some(written) = &mut self.written {
+                    written.insert(name);
+                }
+            }
+            return Ok(());
+        }
         if let Some(value) = value() {
             let range = if id == SOURCE_RANGE
                 || self
@@ -445,11 +478,10 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
                                 )
                     })
                 {
-                    if let Some(typed) = kind.parse(value) {
-                        self.map.serialize_entry(name, &typed)?;
-                    } else {
-                        self.map.serialize_entry(name, value)?;
-                    }
+                    let typed = kind.parse(value).ok_or_else(|| {
+                        serde::ser::Error::custom(format!("{id}: expected {}", kind.type_name()))
+                    })?;
+                    self.map.serialize_entry(name, &typed)?;
                 } else if let Some(range) = &range {
                     self.map.serialize_entry(name, range)?;
                 } else {
@@ -470,6 +502,10 @@ impl Serialize for SourceFields<'_> {
         let mut output = FieldMap {
             definitions: self.projected.map(|p| p.definitions),
             typed_scalars: self.projected.is_some_and(|p| p.typed_scalars),
+            assigned_tags: self
+                .projected
+                .and_then(|p| p.assigned_tags.get(&self.node))
+                .map(Vec::as_slice),
             map: serializer.serialize_map(None)?,
             names: self.names,
             scope: self.scope,
@@ -515,6 +551,16 @@ impl Serialize for SourceFields<'_> {
             for (row, field, id) in fields {
                 if fallback_content && id == "system.node.content" {
                     continue;
+                }
+                if let Some(error) = projected
+                    .failed
+                    .and_then(|rows| rows.get(&(self.node, row)))
+                    && output
+                        .requested_keys(&field.name, id)
+                        .iter()
+                        .any(Option::is_some)
+                {
+                    return Err(serde::ser::Error::custom(format!("{id}: {error}")));
                 }
                 output.emit(&field.name, id, || {
                     resolved
@@ -762,9 +808,12 @@ mod tests {
         let positions = BTreeMap::new();
         let definitions = BTreeMap::new();
         let tags = Default::default();
+        let assigned_tags = BTreeMap::new();
         inputs.projected = Some(Projected {
             typed_scalars: false,
+            failed: None,
             tags: &tags,
+            assigned_tags: &assigned_tags,
             definitions: &definitions,
             list_positions: &positions,
             rows: &rows,
@@ -773,11 +822,16 @@ mod tests {
             view_declarations: &view_declarations,
         });
         let needs = FormulaInputs {
+            call_error: None,
+            variables: vec!["node".into()],
+            arguments: vec![],
+            all_arguments: false,
             children: None,
             descendants: None,
             node: Some(FactInputs {
                 views: Some(vec![]),
                 name: false,
+                label: false,
                 source_range: false,
                 list_position: false,
                 node_id: false,

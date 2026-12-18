@@ -406,6 +406,12 @@ pub(in crate::sync) fn commit(
             validate(accepted)?;
         }
     }
+    let key = plugins
+        .iter()
+        .find(|p| p.name == target.plugin)
+        .and_then(|p| p.property_declaration(&target.row_name))
+        .unwrap_or(&target.field);
+    crate::browse::check_view_rules(root, report, target, &view, key, draft)?;
     stored.save_checked(root, &path, view, MAX_SOURCE_BYTES, || {
         if !active() {
             return Err(io::Error::new(
@@ -413,7 +419,9 @@ pub(in crate::sync) fn commit(
                 "The edit closed.",
             ));
         }
-        if (first_save
+        if (report.tag_definitions.has_invariants()
+            || report.tag_definitions.has_preconditions()
+            || first_save
             || target.kind.restoring()
             || matches!(target.kind, EditKind::Command { .. })
             || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
@@ -460,8 +468,10 @@ pub(super) fn snapshot(
         &mut unreadable,
         &mut errors,
     )?;
+    let check_rules =
+        report.tag_definitions.has_invariants() || report.tag_definitions.has_preconditions();
     if super::blocked(root, &path, &unreadable)
-        || (matches!(target.kind.writer(), EditKind::UnsetStored { .. })
+        || ((check_rules || matches!(target.kind.writer(), EditKind::UnsetStored { .. }))
             && super::blocked(root, &view_path(&target.file, TAG_VIEW), &unreadable))
     {
         return Err(stale());
@@ -471,7 +481,7 @@ pub(super) fn snapshot(
         EditKind::UnsetTag { .. } | EditKind::AssignedTags { .. } | EditKind::AddProperty { .. }
     ) {
         unset::validate(report, &context, &files, target)?;
-    } else if target.plugin == TAG_VIEW {
+    } else if target.plugin == TAG_VIEW || check_rules {
         let mut assignments = files
             .iter()
             .filter(|(path, _)| tags::is_tag_file(path))
@@ -481,11 +491,20 @@ pub(super) fn snapshot(
                 resolve::anchor(&index, &mut link, report.outlines_complete).is_some()
                     && link.path == target.node
             });
-        if assignments.next().is_none() {
+        if let Some(entry) = assignments.next() {
+            if assignments.next().is_some() {
+                return Err(io::Error::other(tags::duplicate(&target.node)));
+            }
+            if check_rules {
+                tags::assignment(
+                    &report.tag_definitions,
+                    index.node_type(&target.node),
+                    entry,
+                )
+                .map_err(io::Error::other)?;
+            }
+        } else if target.plugin == TAG_VIEW {
             return Err(stale());
-        }
-        if assignments.next().is_some() {
-            return Err(io::Error::other(tags::duplicate(&target.node)));
         }
     }
     context::install(&context, &candidates, plugins, &mut errors)?;

@@ -854,6 +854,43 @@ fn project_bounds_preserve_excluded_choices_defaults_and_tag_values() -> io::Res
 }
 
 #[test]
+fn edits_typed_defaults_and_rule_lists_round_trip_and_reject_stale_changes() -> io::Result<()> {
+    let source = "schema: 1\ntag-definitions:\n  task.markDone: {base: system.action}\n  task.task: {properties: {count: integer}, actions: [[workspace, task.markDone]]}\n  task.recurring: {base: task.task}\n";
+    let defs = TagDefinitions::default();
+    let field = DeclarationField::TagRules;
+    let original = open_target(source, &defs, "task.recurring", field)?;
+    let rule = r#"{"action":"task.markDone","name":"period-started","formula":"today >= entity.properties.start","message":"Wait"}"#;
+    let draft = serde_json::to_string(&[rule])?;
+    let saved = definition_edit::edit(source, &original, &draft, &defs)?;
+    let current = open_target(&saved, &defs, "task.recurring", field)?;
+    assert_eq!(current.original, draft);
+    assert!(definition_edit::edit(&saved, &original, "[]", &defs).is_err());
+    let renamed = serde_json::to_string(&[
+        r#"{"action":"task.markDone","name":"ready","description":"Needs approval","formula":"false","message":"Not yet"}"#,
+    ])?;
+    let changed = definition_edit::edit(&saved, &current, &renamed, &defs)?;
+    let reopened = open_target(&changed, &defs, "task.recurring", field)?;
+    assert_eq!(reopened.original, renamed);
+    let removed = definition_edit::edit(&changed, &reopened, "[]", &defs)?;
+    assert!(!removed.contains("preconditions"));
+    assert_eq!(
+        Config::from_yaml(source).map_err(io::Error::other)?,
+        Config::from_yaml(&removed).map_err(io::Error::other)?
+    );
+    let formats = extensible_format();
+    let target = open_target(CONFIG, &formats, "rust.struct", field)?;
+    let item = r#"{"name":"nonempty","formula":"children.size() > 0","message":"Keep a child"}"#;
+    let value = serde_json::to_string(&[item])?;
+    let saved = definition_edit::edit(CONFIG, &target, &value, &formats)?;
+    assert_eq!(
+        open_target(&saved, &formats, "rust.struct", field)?.original,
+        value
+    );
+    assert!(saved.contains("# keep this"));
+    Ok(())
+}
+
+#[test]
 fn edits_typed_defaults_and_requirements_across_both_project_sections() -> io::Result<()> {
     let source = "schema: 1\ntag-definitions:\n  issue: {properties: {rank: integer}, requires: [issue.rank]}\ntag-extensions:\n  issue: {properties: {points: {type: integer, required: true}}}\n";
     let defs = TagDefinitions::default();

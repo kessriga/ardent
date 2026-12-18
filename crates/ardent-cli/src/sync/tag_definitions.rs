@@ -211,6 +211,9 @@ pub(super) fn resolve(
         required.extend(edited.as_deref());
     }
     let catalog = matches!(request, Catalog::All)
+        || packages.formats.iter().any(FormatPlugin::declares_rules)
+        || definitions.has_invariants()
+        || definitions.has_preconditions()
         || definitions.needs_tag_catalog()
         || super::views::reference_choices::needs_catalog(dir, definitions)
             .map_err(|error| error.to_string())?;
@@ -411,7 +414,14 @@ fn register_file_root(
     children.extend(tag.children);
     children.sort();
     children.dedup();
+    let mut provider_rules = std::mem::take(&mut existing.provider_rules);
+    for rules in [std::mem::take(&mut existing.rules), tag.rules] {
+        if !rules.invariants.is_empty() || !rules.preconditions.is_empty() {
+            provider_rules.push(rules);
+        }
+    }
     *existing = FormatTag {
+        provider_rules,
         properties: std::mem::take(&mut existing.properties),
         children,
         is_final: existing.is_final || tag.is_final,

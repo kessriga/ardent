@@ -141,6 +141,11 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
             if with_revision {
                 writeln!(output, "revision {}", actions.revision).map_err(|e| e.to_string())?;
             }
+            for blocked in actions.blocked.values() {
+                for (id, reason) in blocked {
+                    writeln!(output, "unavailable {id}: {reason}").map_err(|e| e.to_string())?;
+                }
+            }
             for signature in actions.create {
                 writeln!(output, "create-node {}", signature.child_type)
                     .map_err(|e| e.to_string())?;
