@@ -27,6 +27,8 @@ test-recipes:
 
 # Run the fast checks after each fix.
 check-fast: fmt-check
+    cargo test --locked -p ardent-model
+    cargo run --locked -p ardent-model --example ticket
     cargo test --locked -p ardent-rust-move -p ardent-rust-project --lib
     cargo test --locked -p ardent-execution --lib
     cargo test --locked -p ardent-core -p ardent-source -p ardent-tui --lib

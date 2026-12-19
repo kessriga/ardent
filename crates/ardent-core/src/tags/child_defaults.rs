@@ -1,9 +1,10 @@
 //! Project-owned property values supplied by the parent tag to a named child.
 use std::collections::BTreeMap;
 
+use ardent_model::Child;
 use serde::{Deserialize, Serialize};
 
-use super::{AssignmentError, DefaultError, NODE, TagDefinitions, ValueType};
+use super::{AssignmentError, DefaultError, NODE, PrototypeEdges, TagDefinitions, ValueType};
 use crate::view::{FieldValue, Fields};
 
 pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DeclarationValue>>;
@@ -228,19 +229,25 @@ impl TagDefinitions {
         &'a self,
         owners: impl DoubleEndedIterator<Item = &'a str>,
     ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
-        let mut defaults = BTreeMap::<String, Fields>::new();
-        self.visit_prototypes(owners, |owner| {
-            for section in self.declared_child_defaults(owner) {
+        let mut defaults = BTreeMap::<&str, Child<'_, String, DeclarationValue>>::new();
+        for route in self.prototype_routes(owners, PrototypeEdges::Required)? {
+            for section in self.declared_child_defaults(route.owner) {
                 for (child, fields) in section {
-                    defaults.entry(child.clone()).or_default().extend(
-                        fields
-                            .iter()
-                            .map(|(key, value)| (key.clone(), value.value())),
-                    );
+                    defaults.entry(child).or_default().contribute(route, fields);
                 }
             }
-        })?;
-        Ok(defaults)
+        }
+        Ok(defaults
+            .into_iter()
+            .map(|(name, child)| {
+                let fields = child
+                    .defaults
+                    .into_iter()
+                    .map(|(key, (_, value))| (key.clone(), value.value()))
+                    .collect();
+                (name.to_owned(), fields)
+            })
+            .collect())
     }
 
     /// The property defaults for a concrete parent's children, resolved from inherited to local and then in tag assignment order.

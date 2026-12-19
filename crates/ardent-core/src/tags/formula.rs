@@ -1,12 +1,21 @@
 use super::{DeclarationValue, PROPERTY, Program, PropertyDefinition, TagDefinitions, ValueType};
 use crate::commands::Operation;
 use crate::view::FieldValue;
+use ardent_model as model;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::HashSet;
 
 pub const REPLACE: &str = "replace(this)";
 pub const UNION: &str = "union(this)";
 const FORMULA: &str = "system.property.formula";
+
+/// Typed inputs for a caller evaluating a property formula on a tag or node.
+pub struct PropertyInputs<'a> {
+    pub local: Option<&'a FieldValue>,
+    pub replacement: Option<FieldValue>,
+    pub union: Option<FieldValue>,
+}
 
 pub(super) fn compile(text: &str) -> Result<Program, String> {
     let program = Program::compile(text).map_err(|error| error.to_string())?;
@@ -93,19 +102,42 @@ impl<'de> Deserialize<'de> for FormulaSetting {
 
 pub(super) fn union_lists(kind: ValueType, values: Vec<FieldValue>) -> Option<FieldValue> {
     let item = kind.item_type()?;
-    if values.is_empty() {
-        return None;
-    }
-    let mut items = indexmap::IndexMap::new();
-    for list in values {
-        for value in kind.list_items(&list)? {
-            items.entry(item.choice_key(&value)?).or_insert(value);
-        }
-    }
-    kind.collect_list(items.into_values())
+    let lists = values
+        .iter()
+        .map(|value| kind.list_items(value))
+        .collect::<Option<Vec<_>>>()?;
+    let mut keys = HashSet::new();
+    let items = model::union(lists, |_, value| {
+        item.choice_key(value).map(|key| keys.insert(key)).ok_or(())
+    })
+    .ok()??;
+    kind.collect_list(items)
 }
 
 impl TagDefinitions {
+    /// An explicit clear replaces inherited values but contributes no items to a union.
+    pub fn property_inputs<'a>(
+        &self,
+        base: &str,
+        tags: &[String],
+        key: &str,
+        kind: ValueType,
+        local: Option<&'a Option<FieldValue>>,
+    ) -> PropertyInputs<'a> {
+        let replacement = local
+            .cloned()
+            .unwrap_or_else(|| self.replacement_value(base, tags, key));
+        let local = local.and_then(Option::as_ref);
+        let union = kind
+            .item_type()
+            .and_then(|_| self.union_value(base, tags, key, kind, local));
+        PropertyInputs {
+            local,
+            replacement,
+            union,
+        }
+    }
+
     pub fn custom_formula<'a>(&'a self, definition: &'a PropertyDefinition) -> Option<&'a str> {
         self.formula(definition)
             .filter(|text| !matches!(*text, REPLACE | UNION))
@@ -355,7 +387,7 @@ tag-definitions:
       labels: {type: list<string>, formula: "union(this)"}
       numbers: {type: list<number>, formula: "union(this)"}
       links: {type: list<reference>, formula: "union(this)"}
-    fields: {review.labels: [a, b], review.numbers: [1, 2], review.links: ['@[a]']}
+    fields: {review.labels: [a, b], review.numbers: [2, 1], review.links: ['@[a]']}
   first:
     tags: [review]
     fields: {review.labels: [b, c], review.numbers: [1.0, 3], review.links: ['@[a]', '@[b]']}
@@ -369,6 +401,25 @@ tag-definitions:
         )?
         .tag_definitions;
         let key = "review.labels";
+        let inputs = defs.property_inputs("combined", &[], key, ValueType::StringList, None);
+        assert!(inputs.local.is_none());
+        assert_eq!(
+            inputs.replacement,
+            Some(FieldValue::Texts(vec!["d".into(), "e".into(), "e".into()]))
+        );
+        let tags = ["first".into(), "second".into()];
+        let cleared = defs.property_inputs("", &tags, key, ValueType::StringList, Some(&None));
+        assert!(cleared.replacement.is_none());
+        assert_eq!(
+            cleared.union,
+            Some(FieldValue::Texts(
+                ["a", "b", "c", "d"].map(String::from).into()
+            ))
+        );
+        let own = Some(FieldValue::Texts(vec!["d".into(), "e".into(), "e".into()]));
+        let assigned = defs.property_inputs("", &tags, key, ValueType::StringList, Some(&own));
+        assert_eq!(assigned.replacement, own);
+        assert_eq!(assigned.union, inputs.union);
         assert_eq!(
             defs.tag_property_value("combined", key).as_deref(),
             Some(r#"["a","b","c","d","e"]"#)
@@ -389,7 +440,7 @@ tag-definitions:
             .property_definition("review.numbers")
             .and_then(|d| d.kind())
             .ok_or("kind")?;
-        assert_eq!(kind.list_items(&numbers).ok_or("items")?.len(), 3);
+        assert_eq!(kind.list_display(&numbers).as_deref(), Some("[2,1,3]"));
         assert!(defs.union_value("", &[], key, kind, None).is_none());
         let empty = kind.list_parse("[]").ok_or("empty")?;
         assert_eq!(

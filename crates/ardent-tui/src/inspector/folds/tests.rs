@@ -1642,6 +1642,100 @@ fn a_recursive_create_choice_keeps_reference_details_without_an_expansion_arrow(
 }
 
 #[test]
+fn later_or_unresolved_branches_preserve_the_first_route() -> io::Result<()> {
+    use ardent_core::config::Config;
+    let schema = Config::browse_settings(
+        "schema: 1
+formats: {demo: {}}
+tag-definitions:
+  issue: {properties: {priority: integer}}
+  urgent: {tags: [issue]}
+  pending: {tags: [demo.missing]}
+  other: {tags: [{tag: pending, required: false}]}",
+    )
+    .expect("tag definitions")
+    .tag_definitions;
+    for tags in [
+        &["urgent", "issue"][..],
+        &["issue", "urgent"],
+        &["urgent", "other"],
+        &["urgent", "other", "issue"],
+    ] {
+        let mut doc = function_document(false);
+        doc.tag_definitions = schema.clone();
+        doc.tags
+            .insert(1, tags.iter().copied().map(String::from).collect());
+        let fields = Arc::make_mut(&mut doc.properties)
+            .get_mut(&1)
+            .expect("function");
+        doc.declarations
+            .insert((1, fields.len()), "issue.priority".into());
+        fields.push(property("priority", "3".into()));
+        let mut page = Page::new(doc)?;
+        page.tree.navigate(Action::Next);
+        page.show_properties();
+        let visible = rows(&page);
+        let priority = visible
+            .iter()
+            .position(|row| row.declaration.as_deref() == Some("issue.priority"))
+            .expect("priority");
+        let group = visible[..priority]
+            .iter()
+            .rev()
+            .find_map(|row| row.section.as_deref());
+        assert_eq!(group, Some(format!("#{}", tags[0]).as_str()));
+    }
+    Ok(())
+}
+
+#[test]
+fn repeated_view_fields_keep_their_own_edit_targets() -> io::Result<()> {
+    use ardent_core::properties::EditKind;
+    let mut doc = function_document(false);
+    let fields = Arc::make_mut(&mut doc.properties)
+        .get_mut(&1)
+        .expect("function");
+    for (entry, value) in [("first", "Friday"), ("second", "Monday")] {
+        let at = (1, fields.len());
+        fields.push(property("deadline", value.into()));
+        doc.declarations
+            .insert(at, "@view.rust.schedule.deadline".into());
+        doc.edits.insert(
+            at,
+            EditTarget {
+                kind: EditKind::Stored,
+                file: "sample.rs".into(),
+                node: doc.outline.nodes[1].path.clone(),
+                plugin: "schedule".into(),
+                entry: entry.into(),
+                field: "deadline".into(),
+                row_name: "deadline".into(),
+                original: value.into(),
+            },
+        );
+    }
+    let mut page = Page::new(doc)?;
+    page.tree.navigate(Action::Next);
+    page.show_properties();
+    let visible = rows(&page);
+    let entries: Vec<_> = visible
+        .iter()
+        .filter(|row| row.property.name == "deadline")
+        .map(|row| {
+            (
+                row.property.value.as_str(),
+                row.edit_target(&page.document)
+                    .expect("edit")
+                    .entry
+                    .as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(entries, [("Friday", "first"), ("Monday", "second")]);
+    Ok(())
+}
+
+#[test]
 fn shared_values_follow_the_first_direct_route_and_keep_their_edit_target_across_refresh()
 -> io::Result<()> {
     use ardent_core::config::Config;

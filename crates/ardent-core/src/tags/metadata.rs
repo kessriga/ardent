@@ -1,5 +1,6 @@
 //! Effective tag declarations used for outline presentation and property inspection.
 
+use ardent_model::{Choice, Contribution};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -8,7 +9,7 @@ use indexmap::{IndexMap, IndexSet};
 use super::ValueType;
 use super::{
     ActionVerb, AssignmentError, DeclarationError, DeclarationValue, FormatTag, MemberDefinition,
-    Members, NODE, PropertyExpression, ROOT, TAG, TagDefinitions, builtins,
+    Members, NODE, PropertyExpression, PrototypeEdges, ROOT, TAG, TagDefinitions, builtins,
 };
 use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::commands::{CommandId, Operation};
@@ -30,6 +31,8 @@ pub struct ShowWhenEmpty<'a> {
     pub owner: &'a str,
     pub source: DeclarationSource,
 }
+
+type ActionChoices<'catalog, 'instance> = IndexMap<(ActionVerb, &'catalog str), Choice<'instance>>;
 
 /// A source action granted by the inspected tag or its contributing tags.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,7 +188,7 @@ impl TagDefinitions {
             .filter(|id| self.contains_tag(id))
             .into_iter()
             .chain(tags.iter().map(String::as_str));
-        let _ = self.visit_prototypes(roots, |id| {
+        self.visit_known_prototypes(roots, |id| {
             if let Some(label) = self
                 .expressions_on(id)
                 .and_then(|rules| rules.get("system.node.label"))
@@ -261,53 +264,59 @@ impl TagDefinitions {
         {
             return None;
         }
-        let mut inherited = None;
-        self.visit_prototypes(
-            Some(type_tag)
-                .filter(|id| self.contains_tag(id))
-                .into_iter()
-                .chain(tags.iter().map(String::as_str)),
-            |owner| {
-                if key == "system.tag.color" {
-                    if let Some(tag) = self.custom.get(owner) {
-                        inherited = tag.color.map(|color| {
-                            PrototypeField::Value(FieldValue::Text(color.to_string()))
-                        });
-                    }
+        let roots = Some(type_tag)
+            .filter(|id| self.contains_tag(id))
+            .into_iter()
+            .chain(tags.iter().map(String::as_str));
+        let routes = self
+            .prototype_routes(roots, PrototypeEdges::Required)
+            .ok()?;
+        match routes
+            .iter()
+            .rev()
+            .find_map(|route| self.prototype_input(route.owner, key))?
+        {
+            Contribution::Set(value) => Some(value),
+            Contribution::Clear => None,
+        }
+    }
+
+    fn prototype_input(&self, owner: &str, key: &str) -> Option<Contribution<PrototypeField<'_>>> {
+        let field = |value| Contribution::Set(PrototypeField::Value(value));
+        if key == "system.tag.color" {
+            return self.custom.get(owner).map(|tag| match tag.color {
+                Some(color) => field(FieldValue::Text(color.to_string())),
+                None => Contribution::Clear,
+            });
+        }
+        if let Some(tag) = self.tag_fields(owner) {
+            if tag.owned_empty.contains(key) {
+                return Some(if key == "system.node.label" {
+                    field(FieldValue::Text(String::new()))
                 } else {
-                    if let Some(format) = self
-                        .formats
-                        .get(owner)
-                        .or_else(|| super::type_entities::BUILTINS.get(owner))
-                    {
-                        if matches!(key, "system.action.arguments" | "system.command.arguments")
-                            && let Some(signature) = &format.arguments
-                        {
-                            inherited = Some(PrototypeField::Arguments(signature));
-                        } else if let Some(value) = format.fields.get(key) {
-                            inherited = Some(PrototypeField::Value(value.value()));
-                        }
-                    }
-                    if self
-                        .expressions_on(owner)
-                        .is_some_and(|rules| rules.contains_key(key))
-                    {
-                        inherited = None;
-                    }
-                    let Some(tag) = self.tag_fields(owner) else {
-                        return;
-                    };
-                    if tag.owned_empty.contains(key) {
-                        inherited = (key == "system.node.label")
-                            .then(|| PrototypeField::Value(FieldValue::Text(String::new())));
-                    } else if let Some(value) = tag.fields.get(key) {
-                        inherited = Some(PrototypeField::Value(value.value()));
-                    }
-                }
-            },
-        )
-        .ok()?;
-        inherited
+                    Contribution::Clear
+                });
+            }
+            if let Some(value) = tag.fields.get(key) {
+                return Some(field(value.value()));
+            }
+        }
+        if self
+            .expressions_on(owner)
+            .is_some_and(|rules| rules.contains_key(key))
+        {
+            return Some(Contribution::Clear);
+        }
+        let format = self
+            .formats
+            .get(owner)
+            .or_else(|| super::type_entities::BUILTINS.get(owner))?;
+        if matches!(key, "system.action.arguments" | "system.command.arguments")
+            && let Some(signature) = &format.arguments
+        {
+            return Some(Contribution::Set(PrototypeField::Arguments(signature)));
+        }
+        format.fields.get(key).map(|value| field(value.value()))
     }
 
     pub fn tag_color(&self, id: &str) -> Option<Rgb> {
@@ -486,7 +495,7 @@ impl TagDefinitions {
             source: DeclarationSource::Core,
         });
         let kind = Some(type_tag).filter(|id| self.contains_tag(id));
-        let _ = self.visit_prototypes(
+        self.visit_known_prototypes(
             kind.into_iter().chain(tags.iter().map(String::as_str)),
             |id| {
                 if let Some(value) = local(id) {
@@ -593,22 +602,26 @@ impl TagDefinitions {
         type_tag: &str,
         assigned: &[String],
     ) -> Result<Vec<ActionDeclaration>, AssignmentError> {
-        let mut actions = IndexMap::new();
         let tags = std::iter::once(type_tag).chain(assigned.iter().map(String::as_str));
-        self.visit_prototypes(tags, |owner| {
-            self.declared_actions(owner, |verb, target| {
+        let mut actions = ActionChoices::new();
+        for route in self.prototype_routes(tags, PrototypeEdges::Required)? {
+            self.declared_actions(route.owner, |verb, target| {
                 actions
                     .entry((verb, target))
-                    .or_insert_with(IndexSet::new)
-                    .insert(owner.to_owned());
+                    .or_default()
+                    .grant(route, None);
             });
-        })?;
+        }
         Ok(actions
             .into_iter()
-            .map(|((verb, target), granted_by)| ActionDeclaration {
+            .map(|((verb, target), choice)| ActionDeclaration {
                 verb,
                 target: target.to_owned(),
-                granted_by: granted_by.into_iter().collect(),
+                granted_by: choice
+                    .grantors
+                    .into_iter()
+                    .map(|visit| visit.owner.to_owned())
+                    .collect(),
             })
             .collect())
     }
@@ -622,27 +635,42 @@ impl TagDefinitions {
             .unwrap_or(true)
     }
 
+    /// Map inspected properties to the first direct prototype that supplied each declaration.
+    /// While plugins load, an unresolved branch leaves the other routes intact.
+    pub fn property_routes(
+        &self,
+        roots: &[String],
+    ) -> Result<BTreeMap<String, String>, AssignmentError> {
+        let roots = roots.iter().map(String::as_str);
+        let mut routes = BTreeMap::new();
+        for route in self.prototype_routes(roots, PrototypeEdges::BeforeFormatResolution)? {
+            for key in self.declared_property_keys(route.owner) {
+                routes.entry(key).or_insert_with(|| route.via.to_owned());
+            }
+        }
+        Ok(routes)
+    }
+
     /// Qualified property declarations reached through the type and every listed tag.
     pub fn property_keys(
         &self,
         type_tag: &str,
         tags: &[String],
     ) -> Result<Vec<String>, AssignmentError> {
-        self.properties_through(type_tag, tags, super::PrototypeEdges::All)
+        self.properties_through(type_tag, tags, PrototypeEdges::All)
     }
 
     pub(super) fn properties_through(
         &self,
         type_tag: &str,
         tags: &[String],
-        edges: super::PrototypeEdges,
+        edges: PrototypeEdges,
     ) -> Result<Vec<String>, AssignmentError> {
+        let roots = std::iter::once(type_tag).chain(tags.iter().map(String::as_str));
         let mut keys = IndexSet::new();
-        self.visit_graph(
-            std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
-            edges,
-            |owner| keys.extend(self.declared_property_keys(owner)),
-        )?;
+        for route in self.prototype_routes(roots, edges)? {
+            keys.extend(self.declared_property_keys(route.owner));
+        }
         Ok(keys.into_iter().collect())
     }
 

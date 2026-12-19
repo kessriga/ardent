@@ -17,20 +17,13 @@ pub(super) struct DirectGroups {
 impl DirectGroups {
     pub(super) fn new(schema: &TagDefinitions, kind: Option<&str>, tags: &[String]) -> Self {
         let mut direct = Vec::new();
-        let mut properties = BTreeMap::new();
         for tag in kind.into_iter().chain(tags.iter().map(String::as_str)) {
             if direct.iter().any(|id| id == tag) {
                 continue;
             }
             direct.push(tag.to_owned());
-            for key in schema.property_keys(tag, &[]).unwrap_or_default() {
-                if key.rsplit_once('.').is_some_and(|(owner, _)| owner == tag) {
-                    properties.insert(key, tag.to_owned());
-                } else {
-                    properties.entry(key).or_insert_with(|| tag.to_owned());
-                }
-            }
         }
+        let properties = schema.property_routes(&direct).unwrap_or_default();
         Self {
             tags: direct,
             properties,

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ardent_model::{self as model, Visit, WalkError};
 use arrayvec::ArrayString;
 use cel::Program;
 use indexmap::{IndexMap, IndexSet};
@@ -28,7 +29,7 @@ mod edit;
 mod extensions;
 mod fields;
 mod formula;
-pub use formula::FormulaSetting;
+pub use formula::{FormulaSetting, PropertyInputs};
 mod lists;
 mod local;
 mod member_edit;
@@ -46,6 +47,7 @@ mod rules;
 pub use requirements::{DependencyError, RequiredValueError, RequirementError};
 pub use rules::{ResolvedRule, Rule, RuleLists};
 mod type_entities;
+mod values;
 use child_defaults::ChildDefaults;
 pub use child_defaults::{ChildDefaultField, DeclarationValue};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
@@ -938,15 +940,9 @@ impl TagDefinitions {
         self.tag_names()
     }
 
-    /// The reference marker for a declaration, including inherited action types.
+    /// Commands take precedence over actions, even while another prototype is unavailable.
     pub fn declaration_marker(&self, id: &str) -> char {
-        if id != COMMAND && self.matches_tag(id, &[], COMMAND) {
-            '>'
-        } else if self.catalog_kind(id) == CatalogKind::Action {
-            '@'
-        } else {
-            '#'
-        }
+        self.classify_declaration(id).1
     }
 
     pub fn declaration_label(&self, id: &str) -> String {
@@ -955,20 +951,33 @@ impl TagDefinitions {
 
     /// Action membership takes precedence when a declaration also inherits a property.
     pub fn catalog_kind(&self, id: &str) -> CatalogKind {
+        self.classify_declaration(id).0
+    }
+
+    fn classify_declaration(&self, id: &str) -> (CatalogKind, char) {
+        let mut kind = CatalogKind::Tag;
+        let mut command = false;
+        self.visit_known_prototypes(std::iter::once(id), |parent| match parent {
+            COMMAND if parent != id => command = true,
+            ACTION => kind = CatalogKind::Action,
+            PROPERTY if parent != id && kind == CatalogKind::Tag => kind = CatalogKind::Property,
+            _ => {}
+        });
         if self
             .formats
             .get(id)
             .is_some_and(|tag| tag.value_plugin.is_some())
         {
-            return CatalogKind::Tag;
+            kind = CatalogKind::Tag;
         }
-        let mut kind = CatalogKind::Tag;
-        let _ = self.visit_prototypes(std::iter::once(id), |parent| match parent {
-            ACTION => kind = CatalogKind::Action,
-            PROPERTY if parent != id && kind == CatalogKind::Tag => kind = CatalogKind::Property,
-            _ => {}
-        });
-        kind
+        let marker = if command {
+            '>'
+        } else if kind == CatalogKind::Action {
+            '@'
+        } else {
+            '#'
+        };
+        (kind, marker)
     }
 
     pub fn tag_source(&self, id: &str) -> Option<TagSource<'_>> {
@@ -1197,56 +1206,69 @@ impl TagDefinitions {
             .chain(self.formats.keys())
             .chain(self.extensions.keys())
             .map(String::as_str);
-        self.visit_graph(ids, edges, |_| {})
+        self.prototype_routes(ids, edges)
+            .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// Inspect available contributors even before all plugins load. Return whether the walk was complete.
+    /// Grants and effective values must use the strict walk instead.
+    fn visit_known_prototypes<'a>(
+        &'a self,
+        ids: impl DoubleEndedIterator<Item = &'a str>,
+        mut visit: impl FnMut(&'a str),
+    ) -> bool {
+        let mut complete = true;
+        let Ok(routes) = model::walk(ids, |id| {
+            let parents = self.prototype_edges(id, PrototypeEdges::Required);
+            complete &= parents.is_some();
+            Ok::<_, ()>(parents)
+        }) else {
+            return false;
+        };
+        for route in routes {
+            visit(route.owner);
+        }
+        complete
     }
 
     /// Visit each declaration after its contributing prototypes, once across all roots, preserving assignment order.
     fn visit_prototypes<'a>(
         &'a self,
         ids: impl DoubleEndedIterator<Item = &'a str>,
-        visit: impl FnMut(&'a str),
+        mut visit: impl FnMut(&'a str),
     ) -> Result<(), AssignmentError> {
-        self.visit_graph(ids, PrototypeEdges::Required, visit)
+        for route in self.prototype_routes(ids, PrototypeEdges::Required)? {
+            visit(route.owner);
+        }
+        Ok(())
     }
 
-    fn visit_graph<'a>(
+    fn prototype_routes<'a>(
         &'a self,
         ids: impl DoubleEndedIterator<Item = &'a str>,
         edges: PrototypeEdges,
-        mut visit: impl FnMut(&'a str),
-    ) -> Result<(), AssignmentError> {
-        let mut pending: Vec<_> = ids.rev().map(|id| (id, false)).collect();
-        let mut seen = BTreeSet::new();
-        let mut active = BTreeSet::new();
-        while let Some((id, parents_visited)) = pending.pop() {
-            if parents_visited {
-                active.remove(id);
-                visit(id);
-            } else if active.contains(id) {
-                return Err(AssignmentError::Invalid(format!(
-                    "cyclic tag hierarchy involving {id}"
-                )));
-            } else if seen.insert(id) {
-                if matches!(edges, PrototypeEdges::BeforeFormatResolution) && !self.contains_tag(id)
-                {
-                    continue;
-                }
-                if self.deferred_tags.contains(id) {
-                    if matches!(edges, PrototypeEdges::All) {
-                        continue;
-                    }
-                    return Err(AssignmentError::UnavailableTag(id.into()));
-                }
-                active.insert(id);
-                let parents = self
-                    .prototype_edges(id, edges)
-                    .ok_or_else(|| AssignmentError::Invalid(format!("unresolved tag {id:?}")))?;
-                pending.push((id, true));
-                pending.extend(parents.into_iter().rev().map(|parent| (parent, false)));
+    ) -> Result<Vec<Visit<'a>>, AssignmentError> {
+        model::walk(ids, |id| {
+            if matches!(edges, PrototypeEdges::BeforeFormatResolution) && !self.contains_tag(id) {
+                return Ok(None);
             }
-        }
-        Ok(())
+            if self.deferred_tags.contains(id) {
+                if matches!(edges, PrototypeEdges::All) {
+                    return Ok(None);
+                }
+                return Err(AssignmentError::UnavailableTag(id.into()));
+            }
+            self.prototype_edges(id, edges)
+                .map(Some)
+                .ok_or_else(|| AssignmentError::Invalid(format!("unresolved tag {id:?}")))
+        })
+        .map_err(|e| match e {
+            WalkError::Cycle(id) => {
+                AssignmentError::Invalid(format!("cyclic tag hierarchy involving {id}"))
+            }
+            WalkError::Lookup(e) => e,
+        })
     }
 
     fn declared_actions<'a>(&'a self, owner: &str, mut visit: impl FnMut(ActionVerb, &'a str)) {
@@ -1285,18 +1307,16 @@ impl TagDefinitions {
         type_tag: &str,
         tags: &[String],
     ) -> Result<BTreeSet<&str>, AssignmentError> {
+        let base = Some(type_tag).filter(|id| self.formats.contains_key(*id));
+        let roots = base.into_iter().chain(tags.iter().map(String::as_str));
         let mut allowed = BTreeSet::new();
-        let type_tag = Some(type_tag).filter(|id| self.formats.contains_key(*id));
-        self.visit_prototypes(
-            type_tag.into_iter().chain(tags.iter().map(String::as_str)),
-            |id| {
-                self.declared_actions(id, |verb, target| {
-                    if verb == ActionVerb::CreateNode {
-                        allowed.insert(target);
-                    }
-                });
-            },
-        )?;
+        self.visit_prototypes(roots, |owner| {
+            self.declared_actions(owner, |verb, target| {
+                if verb == ActionVerb::CreateNode {
+                    allowed.insert(target);
+                }
+            });
+        })?;
         Ok(allowed)
     }
 
@@ -1338,16 +1358,17 @@ impl TagDefinitions {
         tags: &[String],
         matches: impl Fn(ActionVerb, &str) -> bool,
     ) -> Result<bool, AssignmentError> {
-        let mut allowed = false;
-        self.visit_prototypes(
-            std::iter::once(type_tag).chain(tags.iter().map(String::as_str)),
-            |id| {
-                self.declared_actions(id, |verb, target| {
-                    allowed |= matches(verb, target);
-                });
-            },
-        )?;
-        Ok(allowed)
+        let roots = std::iter::once(type_tag).chain(tags.iter().map(String::as_str));
+        for route in self.prototype_routes(roots, PrototypeEdges::Required)? {
+            let mut granted = false;
+            self.declared_actions(route.owner, |verb, target| {
+                granted |= matches(verb, target);
+            });
+            if granted {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn declared_children(&self, id: &str) -> impl Iterator<Item = &String> {
