@@ -26,7 +26,7 @@ fn property(key: &str) -> Option<Kind> {
         "active" => Some(Kind::Boolean),
         "scores" => Some(Kind::List),
         "count" | "frequency" => Some(Kind::Int),
-        "name" | "key-name" | "content" => Some(Kind::String),
+        "name" | "system.root.name" | "key-name" | "content" => Some(Kind::String),
         _ => None,
     }
 }

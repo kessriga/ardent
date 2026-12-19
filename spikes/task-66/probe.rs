@@ -50,8 +50,8 @@ fn input(sample: Sample) -> String {
     let child = json!({"name":"name", "node_id":1, "kind":"item",
         "properties":{"content":"api", "count":2, "utils.checkbox.is-checked":"true"}});
     let children = if populated { vec![child] } else { vec![] };
-    let mut properties =
-        json!({"key-name":"name", "count":0, "task.count":0, "active":true, "scores":[]});
+    let mut properties = json!({"key-name":"name", "name":"count", "system.root.name":"count",
+        "count":0, "task.count":0, "active":true, "scores":[]});
     if populated {
         properties["scores"] = json!([1, 2]);
         properties["frequency"] = json!(3);
@@ -80,6 +80,7 @@ fn reads(inputs: &FormulaInputs) -> Value {
 }
 
 fn limits(engine: &CelEngine, signatures: &[FunctionSignature]) -> TestResult {
+    engine.compile(&format!("{:16384}", "true"))?;
     assert!(matches!(
         engine.compile(&"x".repeat(16 * 1024 + 1)),
         Err(CelError::ExpressionTooLarge)
@@ -110,7 +111,6 @@ fn limits(engine: &CelEngine, signatures: &[FunctionSignature]) -> TestResult {
 #[test]
 fn compare() -> TestResult {
     let mode = env::var("PROBE_MODE")?;
-    let original = matches!(mode.as_str(), "shipped" | "control");
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     install(root, "markdown", "format.wasm")?;
@@ -148,8 +148,7 @@ fn compare() -> TestResult {
         let start = Instant::now();
         let declaration_error = declaration(&mut report, &category, &text).err();
         let declaration_ns = start.elapsed().as_nanos();
-        let mut error = declaration_error.clone();
-        let rename = if id.starts_with("selector") && error.is_none() {
+        let rename = if id.starts_with("selector") && declaration_error.is_none() {
             Some(predicates::check_property_rename(&report, "task.count").is_err())
         } else {
             None
@@ -159,24 +158,16 @@ fn compare() -> TestResult {
             "text" => ValueType::String,
             _ => ValueType::Integer,
         };
-        let expression = if original {
-            text.clone()
-        } else {
-            format!("{category}\n{text}")
-        };
-        let compile = || engine.compile_with_functions(&expression, &signatures);
+        let compile = || engine.compile_for_probe(&category, &text, &signatures);
         let mut row = json!({"id":id, "expression":text, "valid":valid, "rename_blocked":rename,
-            "declaration_ns":declaration_ns, "declaration_error":declaration_error});
+            "declaration_ns":declaration_ns, "declaration_error":declaration_error,
+            "compile_error":null, "call_error":null});
         match compile() {
-            Err(e) => {
-                error.get_or_insert(e.to_string());
-            }
+            Err(CelError::Compile(reason)) => row["compile_error"] = json!(reason),
+            Err(e) => return Err(e.into()),
             Ok(mut program) => {
                 row["reads"] = reads(program.inputs());
                 row["call_error"] = json!(program.inputs().call_error);
-                if !original || matches!(category.as_str(), "pre" | "inv") {
-                    error = error.or_else(|| program.inputs().call_error.clone());
-                }
                 for (name, input) in ["empty", "full"].into_iter().zip(&inputs) {
                     let mut fuel = 240_000_000;
                     let value = program.evaluate_with_functions(
@@ -187,7 +178,10 @@ fn compare() -> TestResult {
                     );
                     row[name] = match value {
                         Ok(value) => json!({"value":value}),
-                        Err(e) => json!({"error":e.to_string()}),
+                        Err(e @ (CelError::Evaluation(_) | CelError::UnsupportedResult)) => {
+                            json!({"error":e.to_string()})
+                        }
+                        Err(e) => return Err(e.into()),
                     };
                     row[name]["fuel"] = json!(240_000_000 - fuel);
                 }
@@ -199,13 +193,15 @@ fn compare() -> TestResult {
                         let compile_ns = start.elapsed().as_nanos();
                         drop(compiled);
                         let start = Instant::now();
-                        let _result = program.evaluate_with_functions(
+                        let result = program.evaluate_with_functions(
                             &inputs[1],
                             &mut 240_000_000,
                             Some(Arc::clone(&functions)),
                             kind,
-                        );
-                        times.push((compile_ns, start.elapsed().as_nanos()));
+                        )?;
+                        let evaluate_ns = start.elapsed().as_nanos();
+                        assert_eq!(row["full"].get("value"), Some(&json!(result)), "{id}");
+                        times.push((compile_ns, evaluate_ns));
                     }
                     times.sort_unstable();
                     row["compile_ns"] = json!(times[5].0);
@@ -214,7 +210,6 @@ fn compare() -> TestResult {
                 }
             }
         }
-        row["error"] = json!(error);
         rows.push(row);
     }
     fs::write(

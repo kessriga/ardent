@@ -31,7 +31,7 @@ impl ProtoTypeResolver for Schema {
             ("Properties", "count" | "frequency") => Type::Int,
             ("Properties", "scores") => Type::list(Type::Int),
             ("Properties", "active") => Type::Bool,
-            ("Properties", "key-name" | "content") => Type::String,
+            ("Properties", "name" | "system.root.name" | "key-name" | "content") => Type::String,
             ("Properties", _) => Type::Dyn,
             ("Args", "value") => Type::Dyn,
             _ => return None,
@@ -174,7 +174,7 @@ pub(super) fn check(
         .with_variable("node", node.clone())
         .with_variable("entity", node.clone())
         .with_variable("children", nodes.clone())
-        .with_variable("descendants", nodes.clone())
+        .with_variable("descendants", nodes)
         .with_variable("this", Type::Dyn)
         .with_variable("arguments", message("Args"))
         .with_variable("today", Type::String)
@@ -197,19 +197,25 @@ pub(super) fn check(
             )),
         );
         env.add_function(
-            FunctionDecl::new("size").with_overload(OverloadDecl::function(
-                format!("size_{owner}"),
-                vec![record],
-                Type::Int,
-            )),
+            FunctionDecl::new("size")
+                .with_overload(OverloadDecl::function(
+                    format!("size_{owner}"),
+                    vec![record.clone()],
+                    Type::Int,
+                ))
+                .with_overload(OverloadDecl::method(
+                    format!("member_size_{owner}"),
+                    vec![record],
+                    Type::Int,
+                )),
         );
     }
+    let item = Type::type_param("T");
     env.add_function(
-        FunctionDecl::new("only").with_overload(OverloadDecl::method(
-            "only",
-            vec![nodes],
-            node.clone(),
-        )),
+        FunctionDecl::new("only").with_overload(
+            OverloadDecl::method("only", vec![Type::list(item.clone())], item)
+                .with_type_params(vec!["T".to_owned()]),
+        ),
     );
     declare(&mut env, "listPosition", node.clone(), Type::Int);
     declare(

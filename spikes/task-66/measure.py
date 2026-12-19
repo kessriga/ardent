@@ -55,11 +55,11 @@ mod consolidated;
 #[cfg(any(feature = "cel-core", feature = "nodeve"))]
 mod external;""",
     )
-    # Only the experimental variants receive a result category before the first newline.
+    # Every experimental compile receives a category, even when the source spans lines.
     replace(
         lib,
         "let inputs = inputs::analyze_with_functions(&expression, &functions, &env)?;",
-        """let (category, expression) = expression.split_once('\\n').unwrap_or(("pre", &expression));
+        """let (category, expression) = expression.split_once('\\n').ok_or("missing probe category")?;
             let inputs = inputs::analyze_with_functions(expression, &functions, &env, category)?;""",
     )
     replace(lib, "env.compile(&expression)", "env.compile(expression)")
@@ -102,6 +102,30 @@ def prepare_host():
         'include_bytes!("computed.wasm"),',
         '&std::fs::read(std::env::var("PROBE_WASM").expect("probe path")).expect("probe bytes"),',
     )
+    # Add the header after the host checks the original source length.
+    replace(
+        runtime,
+        "        if expression.len() > EXPRESSION_BYTES {",
+        """        self.compile_for_probe("pre", expression, signatures)
+    }
+
+    pub fn compile_for_probe(
+        &self, category: &str, expression: &str, signatures: &[Signature],
+    ) -> Result<Formula, CelError> {
+        if expression.len() > EXPRESSION_BYTES {""",
+    )
+    replace(
+        runtime,
+        "        let mut remaining = FUEL;",
+        """        let framed;
+        let expression = if matches!(std::env::var("PROBE_MODE").as_deref(), Ok("shipped" | "control")) {
+            expression
+        } else {
+            framed = format!("{category}\\n{expression}");
+            &framed
+        };
+        let mut remaining = FUEL;""",
+    )
     # For candidates the guest does inference. Keep all other CLI declaration checks.
     predicates = HOST / "crates/ardent-cli/src/browse/computed/predicates.rs"
     replace(
@@ -116,17 +140,15 @@ def prepare_host():
         "        let program = programs\n            .program(rule)",
         "        }\n        let program = programs\n            .program(rule)",
     )
-    inherited = predicates.with_name("inherited.rs")
     replace(
-        inherited,
+        predicates,
         ".compile_with_functions(text, &self.signatures)",
-        """
-                        .compile_with_functions(
-                            &if matches!(std::env::var("PROBE_MODE").as_deref(), Ok("shipped" | "control")) {
-                                text.clone()
-                            } else {
-                                format!("required\\n{text}")
-                            }, &self.signatures)""",
+        '.compile_for_probe(if rule.action.is_some() { "pre" } else { "inv" }, text, &self.signatures)',
+    )
+    replace(
+        predicates.with_name("inherited.rs"),
+        ".compile_with_functions(text, &self.signatures)",
+        '.compile_for_probe("required", text, &self.signatures)',
     )
     tests = HOST / "crates/ardent-cli/src/browse/computed_tests"
     shutil.copyfile(HERE / "probe.rs", tests / "probe.rs")
@@ -161,51 +183,76 @@ def build():
         yield name, path
 
 
+def verify_cases(mode, rows, baseline):
+    assert len(rows) == len(baseline) > 0
+    by_id = {row["id"]: row for row in rows}
+    assert len(by_id) == len(rows)
+    for case in ("effect", "syntax"):
+        row = by_id[case]
+        assert row["declaration_error"] and row["compile_error"] and "full" not in row
+    assert "setProperty" in by_id["effect"]["compile_error"]
+    for case in ("prop-name", "prop-full-name", "invalid-multi"):
+        assert by_id[case]["declaration_error"], (mode, case)
+    if mode in ("cel-core", "nodeve"):
+        for case in ("only-result", "prop-name", "prop-full-name", "invalid-multi"):
+            assert by_id[case]["call_error"] and by_id[case]["declaration_error"], (
+                mode,
+                case,
+            )
+    for case in ("bad-property", "bad-required"):
+        assert not by_id[case]["declaration_error"], (mode, case)
+        if mode not in ("shipped", "control"):
+            assert by_id[case]["call_error"], (mode, case)
+    assert by_id["valid-multi"]["full"]["value"] == "true"
+    assert by_id["multiline-required"]["full"]["value"] == "3"
+    assert by_id["child-size"]["full"]["value"] == "3"
+    assert by_id["provider"]["full"]["value"] == "true"
+    assert by_id["date"]["full"]["value"] == "2028-02-29"
+    assert by_id["plugin-checked"]["full"]["value"] == "1"
+    assert by_id["guard"]["empty"]["value"] == "true"
+    assert by_id["missing"]["empty"]["error"]
+    assert by_id["absent"]["full"]["value"] is None
+    assert by_id["required-dynamic"]["declaration_error"]
+    assert by_id["selector"]["rename_blocked"]
+    assert by_id["regex-type"]["empty"]["value"] == "true"
+    assert by_id["regex-type"]["full"]["error"]
+    assert by_id["list-valid"]["full"]["value"] == "true"
+    assert by_id["dynamic"]["reads"]["node"]["properties"] is None
+    assert by_id["guard"]["reads"]["node"]["properties"] == ["count", "frequency"]
+    assert by_id["selector"]["reads"]["arguments"] == ["property", "value"]
+    assert by_id["provider"]["reads"]["node"]["node_id"]
+    for ref, row in zip(baseline, rows):
+        assert ref["id"] == row["id"]
+        assert ref.get("reads") == row.get("reads"), (mode, row["id"], "reads")
+        for key in ("empty", "full"):
+            left, right = ref.get(key, {}), row.get(key, {})
+            assert left.keys() == right.keys() and left.get("value") == right.get(
+                "value"
+            ), (mode, row["id"], key)
+
+
 def summarize(results):
-    baseline = results["shipped"]
     for mode, rows in results.items():
-        assert len(rows) == len(baseline) > 0
-        by_id = {row["id"]: row for row in rows}
-        assert len(by_id) == len(rows)
-        assert all("declaration_ns" in row for row in rows)
-        assert by_id["effect"]["error"] and "full" not in by_id["effect"]
-        assert by_id["provider"]["full"]["value"] == "true"
-        assert by_id["date"]["full"]["value"] == "2028-02-29"
-        assert by_id["plugin-checked"]["full"]["value"] == "1"
-        assert by_id["guard"]["empty"]["value"] == "true"
-        assert by_id["missing"]["empty"]["error"]
-        assert by_id["absent"]["full"]["value"] is None
-        assert by_id["required-dynamic"]["error"]
-        assert by_id["selector"]["rename_blocked"]
-        assert by_id["regex-type"]["empty"]["value"] == "true"
-        assert by_id["regex-type"]["full"]["error"]
-        assert by_id["list-valid"]["full"]["value"] == "true"
-        assert by_id["dynamic"]["reads"]["node"]["properties"] is None
-        assert by_id["guard"]["reads"]["node"]["properties"] == ["count", "frequency"]
-        assert by_id["selector"]["reads"]["arguments"] == ["property", "value"]
-        assert by_id["provider"]["reads"]["node"]["node_id"]
-        for ref, row in zip(baseline, rows):
-            assert ref["id"] == row["id"]
-            assert ref.get("reads") == row.get("reads"), (mode, row["id"], "reads")
-            for key in ("empty", "full"):
-                left, right = ref.get(key, {}), row.get(key, {})
-                assert left.get("value") == right.get("value") and (
-                    "error" in left
-                ) == ("error" in right), (mode, row["id"], key)
-        missed = [r["id"] for r in rows if not r["valid"] and not r["error"]]
-        rejected = [r["id"] for r in rows if r["valid"] and r["error"]]
-        common = [
-            r
-            for i, r in enumerate(rows)
-            if r["valid"] and all(not other[i]["error"] for other in results.values())
-        ]
+        verify_cases(mode, rows, results["shipped"])
+        for stage, fields in (
+            ("declaration", ("declaration_error",)),
+            ("direct guest", ("compile_error", "call_error")),
+        ):
+            failures = {r["id"] for r in rows if any(r[field] for field in fields)}
+            rejected = [r["id"] for r in rows if r["valid"] and r["id"] in failures]
+            missed = [
+                r["id"] for r in rows if not r["valid"] and r["id"] not in failures
+            ]
+            print(
+                f"{mode} {stage}: rejected {len(failures)}, missed {missed}, false positives {rejected}"
+            )
+            assert not rejected, (mode, stage, rejected)
+        valid = [r for r in rows if r["valid"]]
         timings = [
-            statistics.median(r[key] for r in common) / 1000
+            statistics.median(r[key] for r in valid) / 1000
             for key in ("compile_ns", "evaluate_ns")
         ]
-        print(
-            f"{mode}: missed {missed}, rejected {rejected}, n={len(common)}, compile/eval us {timings}"
-        )
+        print(f"{mode}: n={len(valid)}, compile/eval us {timings}")
 
 
 def run(output):
