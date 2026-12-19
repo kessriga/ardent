@@ -3,37 +3,58 @@ id: doc-5
 title: CEL validation measurements for TASK-66
 type: other
 created_date: '2026-12-19 11:31'
-updated_date: '2026-12-19 12:00'
+updated_date: '2026-12-19 14:14'
 ---
 ## Recommendation
 
-Use upstream `cel-core` to check Common Expression Language (CEL) types inside the computed guest. Keep `cel` for
-execution and the guest's existing analysis of reads.
-[Decision 13](../decisions/decision-13%20-%20Check-CEL-types-and-dependencies-in-the-computed-guest.md) sets out the
-proposed split. TASK-68 must verify compatibility with real project declarations before switching.
+Use upstream `cel-core` for Common Expression Language (CEL) type checks in the computed guest. Keep `cel` for execution
+and retain the guest's analysis of reads.
+[Decision 13](../decisions/decision-13%20-%20Check-CEL-types-and-dependencies-in-the-computed-guest.md) requires the
+host to use the guest's diagnostics for every property and rule. The comparison exposed two property errors that the
+command-line interface (CLI) still lets through.
 
 ## Results on 19 December 2026
 
-All five variants accepted the 28 valid declarations. The shipped checks missed four of the 26 invalid declarations.
-Moving Core's inference into the guest caught the bad regular expression call. Only the two external checkers also
-caught all three nested collection errors. The [fork](https://github.com/nodeve-com/cel-core) gave the same verdicts as
+All five variants accepted the 50 valid cases at declaration time and in the direct guest check. The table shows how
+many of the 38 invalid cases each check flagged. The CLI column measures configuration loading plus CLI validation. The
+direct guest column counts compile failures and static diagnostics from a separate call to the component. A case can
+appear in both columns. Count each case only once when comparing coverage.
+
+| Variant | CLI rejections | Direct guest diagnostics | Component bytes | Compile (µs) | Evaluate (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shipped | 30 | 4 | 4,304,109 | 1,060.7 | 31.8 |
+| Rebuilt control | 30 | 4 | 4,260,706 | 1,055.2 | 32.5 |
+| Consolidated | 31 | 26 | 4,285,255 | 1,054.2 | 31.8 |
+| cel-core 0.5.1 | 36 | 32 | 4,629,498 | 1,169.5 | 33.8 |
+| cel-core-nodeve 0.5.2 | 36 | 32 | 4,629,532 | 1,119.5 | 34.4 |
+
+With either external checker, the CLI rejected 36 cases and the guest flagged 32. They flagged 30 of the same cases. The
+six that only the host rejected concern invariant inputs and required dependencies. The two that only the guest flagged
+both assign `node.name` to an Integer property. One property is optional and the other is required. The direct guest
+check reports a String in each case. Both formulas fail at runtime. TASK-68 must surface these diagnostics when loading
+and editing properties, including those outside the required dependency traversal.
+
+In addition to the two property errors, the shipped CLI missed three nested collection errors, an invalid regular
+expression call, an integer key into a property map and a String returned by `[node.name].only()` in a Boolean rule.
+Consolidating inference caught the regular expression error. With either external checker the CLI caught all six. The
+[fork](https://github.com/nodeve-com/cel-core) gave the same verdicts as
 [upstream](https://github.com/ponix-dev/cel-core), so this corpus gives no reason to depend on the fork.
 
-| Guest | Invalid rejected | Invalid missed | Component bytes | Compile (µs) | Evaluate (µs) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Shipped | 22 | 4 | 4,304,109 | 2,215 | 70.6 |
-| Rebuilt control | 22 | 4 | 4,260,706 | 2,288 | 75.3 |
-| Consolidated | 23 | 3 | 4,285,348 | 2,522 | 81.9 |
-| cel-core 0.5.1 | 26 | 0 | 4,628,665 | 2,774 | 79.6 |
-| cel-core-nodeve 0.5.2 | 26 | 0 | 4,628,633 | 3,138 | 103.3 |
+The upstream component grew by 368,792 bytes (8.7%) over the control. Its median compilation took about 0.11 ms longer.
+All variants agreed on inferred reads, returned values and which evaluations failed. Six valid cases failed on the empty
+sample. They needed a property, a nonzero divisor, a deadline or a child. All 50 evaluated without error on the
+populated sample. A Boolean false still denies an action.
 
-The upstream adapter added 367,959 bytes (8.6%) and about 0.49 ms per compilation over the control. Inferred reads,
-returned values and which evaluations failed agreed across all five variants. Four valid declarations failed on the
-empty sample. They needed a missing property, a nonzero divisor, a deadline or a matching child. All 28 evaluated
-without error on the populated sample. A Boolean false still denies the action.
+## Compatibility checks
 
-Each variant used the same host policy. The counts include errors caught by the host. They measure the combined
-validation path. The CLI declaration verdicts matched the verdicts after adding the direct guest probes in this corpus.
+The corpus includes 30 cases from review and four further checks for intrinsic names, list element types and multiline
+expressions. The [existing rule tests](../../crates/ardent-cli/src/browse/computed_tests/predicates.rs) require
+rejection of both `node.properties.name` and `node.properties['system.root.name']` as Boolean rules. Both spellings
+resolve to a String in the fixture. The external adapters support both `size(record)` and `record.size()`. The type of
+`list<T>.only()` is `T`. This keeps `[node.name].only() == 'count'` valid while rejecting the String alone as a rule.
+
+The CLI and direct guest probes preserve the first line of multiline formulas. The tests cover a logical operator at the
+beginning or end of a line, a provider call, a non-Boolean operand, an invariant and a required property.
 
 ## Cases that separate checking from execution
 
@@ -117,11 +138,18 @@ has no children, no deadline, no frequency and a zero count. The populated sampl
 of three and a count of two. Each sample supplies the same clock and a typed `set-property` invocation with different
 integer values.
 
-The driver writes one JSON file per variant in `target/task-66/results/`. Each records the expression, inferred reads,
-declaration diagnostic, guest call diagnostic, rename result where applicable, both evaluation outcomes, fuel and
-timings. A null list of property names in a present fact record means the whole map. An empty list means no property
-reads. For comparison the test also runs expressions that static checks rejected when the guest could compile them. A
-successful evaluation of such an expression grants no permission. Syntax and effect failures stop guest compilation.
+The driver writes one JSON file per variant in `target/task-66/results/`. Each row keeps three diagnostics separate.
+
+- `declaration_error` records a rejection while loading the configuration or validating it in the CLI.
+- `compile_error` records the guest's refusal to compile the original formula, even when the host already rejected it.
+- `call_error` records a static diagnostic on a compiled program. The CLI consumes this field for rules. Its property
+  validation path checks dependencies and can overlook a result type mismatch.
+
+The rows also record inferred reads, the rename result where applicable, both evaluation outcomes, fuel and timings. A
+null list of property names in a present fact record means the whole map. An empty list means no property reads. For
+comparison the test also runs expressions that static checks rejected when the guest could compile them. A successful
+evaluation of such an expression grants no permission. Syntax and effect failures stop guest compilation. Unexpected
+host errors and exhausted budgets outside the dedicated limit tests stop the run.
 
 ## Where validation happens today
 
@@ -160,9 +188,11 @@ literal string indexes as fields on the checker's tree. Otherwise the checker se
 computed keys and the generic `set-property` value stay dynamic.
 
 The experimental guests replace Core's second inference pass for rules. The initial configuration checks, required
-dependency traversal and CLI scope policy still apply. The prototype prefixes each direct probe with a line giving its
-result category. The shipping interface has no parameter for this information. All three adapters use a fixed
-environment for the experiment. They do not implement project schema transfer or cache invalidation.
+dependency traversal and CLI scope policy still apply. The shipping interface has no result category parameter. After
+checking the original source length, the scratch host adds the result category on a separate line for every experimental
+compilation. The guest removes exactly that line before parsing the expression. The control and shipped guest receive
+plain source. All three adapters use a fixed environment for the experiment. They do not implement project schema
+transfer or cache invalidation.
 
 [cel-emit](https://docs.rs/cel-emit/latest/cel_emit/) uses the cel-core checker and generates Rust.
 [ferricel-core 0.15.0](https://crates.io/crates/ferricel-core/0.15.0) generates an executable module for each expression
@@ -177,12 +207,14 @@ that they cannot work.
 Size is the uncompressed component in bytes. Compare changes against the control built with the same toolchain. The
 embedded binary differs from that rebuild. The numbers exclude the host binary and other plugins.
 
-Each timing is the median across the common valid declarations of the median of 11 samples per expression. Compilation
-includes instantiating the guest and calling `compile_with_functions` on an existing engine. Evaluation reuses a
-compiled formula with the populated sample and includes provider calls and result conversion. The host is a Cargo test
-build. Timings exclude native declaration checks, building the engine and collecting document inputs. The project's fast
-tests ran concurrently. The point estimates describe this run. They cannot predict end-to-end latency or rank close
-timings. The driver also reports Cargo build times, which depend on the cache.
+Each timing is the median across the 50 valid cases of the median of 11 samples per expression. Compilation includes the
+scratch host call, guest instantiation and formula compilation on an existing engine. Evaluation reuses a compiled
+formula with the populated sample and includes provider calls and result conversion. The probe checks every timed result
+against the first populated result after stopping the timer. An error or mismatch stops the run before it publishes a
+median. The host is a Cargo test build. Timings exclude native declaration checks, building the engine and collecting
+document inputs. The comparison ran separately from the project's fast tests. The point estimates describe this run.
+They cannot predict end-to-end latency or rank close timings. The driver also reports Cargo build times, which depend on
+the cache.
 
 The [host](../../crates/ardent-format/src/runtime/computed.rs) limits source to 16 KiB, input to 1 MiB and a call to 40
 million fuel units. Compilation has its own allowance. The [CLI](../../crates/ardent-cli/src/browse/computed.rs) shares
@@ -190,7 +222,8 @@ million fuel units. Compilation has its own allowance. The [CLI](../../crates/ar
 [store](../../crates/ardent-format/src/runtime.rs) caps each linear memory at 64 MiB. The guest sets a 100,000 iteration
 limit.
 
-For every variant the [probe](../../spikes/task-66/probe.rs) checks a source and input each one byte over the limit. It
-gives a constant one fuel unit and runs a nested `all` over 500 identical children. Both evaluations must report an
-execution limit. Reusing the formulas with enough fuel or an empty list must succeed. The probe does not separately
-exhaust memory or isolate the iteration cap from fuel. The fixed schema also leaves the cost of large environments open.
+For every variant the [probe](../../spikes/task-66/probe.rs) compiles a 16 KiB expression and checks rejection of source
+and input each one byte over the limit. It gives a constant one fuel unit and runs a nested `all` over 500 identical
+children. Both evaluations must report an execution limit. Reusing the formulas with enough fuel or an empty list must
+succeed. The probe does not separately exhaust memory or isolate the iteration cap from fuel. The fixed schema also
+leaves the cost of large environments open.

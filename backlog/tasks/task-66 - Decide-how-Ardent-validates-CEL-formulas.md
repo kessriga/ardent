@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:14'
-updated_date: '2026-12-19 12:09'
+updated_date: '2026-12-19 14:14'
 labels: []
 dependencies:
   - TASK-64
@@ -59,21 +59,25 @@ dependency analysis while preserving the limits on plugin execution.
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Freeze one corpus of project and plugin expressions. Exercise the current declaration checks and the shipped
-   WebAssembly evaluator with empty and populated inputs.
-2. Compare a consolidated analysis and viable maintained checkers on the same expressions, types, reads and provider
-   signatures. Record exclusions.
-3. Measure build targets, sizes, timing and limits. Keep all prototypes under spikes/task-66.
-4. Publish the evidence in a Backlog document and propose a decision for maintainer review before TASK-68.
+1. Compare project and plugin formulas with empty and populated inputs using the shipped guest and a rebuild.
+2. Run consolidated inference and maintained checkers against the same expressions, types and provider signatures.
+3. Measure WebAssembly limits, size and timing. Keep prototypes under spikes/task-66.
+4. Record findings in DOC-5 and propose a decision for review before TASK-68.
+5. Reproduce the review failures, repair the adapters and measurement code, expand the corpus and repeat the comparison.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The 54 cases in spikes/task-66 ran through five WebAssembly guests. The shipped checks missed four invalid declarations.
-Consolidated inference missed three. Both cel-core adapters caught all 26 and accepted all 28 valid declarations. DOC-5
-records the measurements, the rename gap and how to rerun the comparison. Decision 13 proposes upstream cel-core for
-type checking and retains the current interpreter. Awaiting maintainer acceptance before TASK-68.
+All five variants accepted the 50 valid cases in the 88-case corpus. The shipped CLI rejected 30 of 38 invalid
+declarations. With consolidated inference it rejected 31. With either cel-core checker it rejected 36. The direct guest
+check flagged 32, including two property result type errors the CLI missed. The host alone rejected six cases. DOC-5
+records the measurements and the rename gap.
+
+The review fixes cover both forms of size, generic only(), intrinsic name aliases and multiline formulas. The probe
+records declaration, guest compilation and call diagnostics separately. It verifies every timed result. Decision 13
+proposes upstream cel-core with the current interpreter. TASK-68 must surface the two property diagnostics during
+declaration checks.
 
 The spike changes no shipped behavior, command or file format. README and the specifications still describe the product.
 No OpenSpec change applies. The manual full suite and acceptance of Decision 13 remain open.

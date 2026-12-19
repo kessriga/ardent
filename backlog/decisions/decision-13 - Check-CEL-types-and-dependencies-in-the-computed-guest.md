@@ -19,21 +19,26 @@ and plugin formulas.
 ## Decision
 
 Use one bounded analysis in the computed WebAssembly guest. Keep `cel` 0.16.1 for execution. Use `cel-core` 0.5.1 for
-static checking with an adapter for Ardent's record fields, literal keys and provider signatures. The adapter caught all
-26 invalid declarations and accepted all 28 valid declarations in the spike. The extra check cost about 359 KiB and 0.49
-ms per compilation compared with the rebuilt guest. Keep the guest's analysis of reads before macro expansion. The host
-must consume a single result for the exact expression and environment. A formula must compile in the shipping evaluator
-as well as pass the checker.
+static checking with an adapter for Ardent's record fields, literal keys and provider signatures. Keep the guest's
+analysis of reads before macro expansion. The host must consume a single result for the exact expression and
+environment. A formula must compile in the shipping evaluator as well as pass the checker.
+
+In the 88-case comparison, the CLI with this checker rejected 36 of 38 invalid declarations. A separate call to the
+guest flagged 32, including two property type errors the CLI missed. The host alone caught six violations involving
+invariant inputs and required dependencies. Both checks accepted all 50 valid cases. The upstream component added about
+360 KiB and its median compilation took 0.11 ms longer than the rebuilt control in this run.
 
 The host resolves names in the declaring owner's scope. It supplies the receiver's declarations, typed action arguments,
 available inputs, provider signatures, forbidden effects and expected result. The guest returns diagnostics with source
 locations, types, references to selectors and reads on the receiver, children and descendants. Keep named reads distinct
 from a whole map. A dynamically selected property can have a dynamic value. Its selector still has a known type.
 
-Use this result when loading and editing declarations and before invocation. Keep schema checks in Core. Reject known
-errors even in an unused branch or a comprehension over no items. Keep host checks for permission and effects, and keep
-the guest's ban on effects. The host checks required inputs transitively, including inherited formulas and cycles. A
-read of `this.value` uses the local contribution. It adds no dependency on the effective property.
+Use this result when loading and editing declarations and before invocation. Check the expected result type of every
+property, including optional and required properties, even when the host has no dependencies to resolve. Keep schema
+checks in Core. Reject known errors even in an unused branch or a comprehension over no items. Keep host checks for
+permission and effects, and keep the guest's ban on effects. The host checks required inputs transitively, including
+inherited formulas and cycles. A read of `this.value` uses the local contribution. It adds no dependency on the
+effective property.
 
 A rename must preserve the resolved references or stop before writing and name the blocking rule. Treat a selector whose
 value cannot be proved independent of the old key as a possible reference. Never rely on finding the quoted key in the
@@ -57,6 +62,7 @@ passing large environments before changing the component interface.
 ## Alternatives
 
 If the maintained checker rejects valid formulas, loses known errors or exceeds the budget during integration, keep the
-current evaluator and consolidate Ardent's checks on its unexpanded syntax tree. Extend the fallback to preserve nested
-collection types before switching. This is an implementation choice for the whole release. Do not retry a rejected
-declaration with a weaker checker. Restricting the language would need a separate proposal and migration plan.
+current evaluator and consolidate Ardent's checks on its unexpanded syntax tree. Before switching, extend the fallback
+to preserve nested collection types, validate property keys and infer the element type returned by `only()`. This is an
+implementation choice for the whole release. Do not retry a rejected declaration with a weaker checker. Restricting the
+language would need a separate proposal and migration plan.
