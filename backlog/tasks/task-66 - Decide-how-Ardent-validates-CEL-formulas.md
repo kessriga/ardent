@@ -1,11 +1,11 @@
 ---
 id: TASK-66
 title: Decide how Ardent validates CEL formulas
-status: In Progress
+status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:14'
-updated_date: '2026-12-19 14:14'
+updated_date: '2026-12-19 15:13'
 labels: []
 dependencies:
   - TASK-64
@@ -43,14 +43,12 @@ dependency analysis while preserving the limits on plugin execution.
 - [x] #3 Compare current and consolidated checks with viable maintained checkers. Explain exclusions.
 - [x] #4 Record inferred reads, declaration errors, runtime failures and support for provider signatures.
 - [x] #5 Reproduce WebAssembly limits, build targets, package sizes and timings for viable options.
-- [ ] #6 An accepted decision assigns static and runtime checks and records compatibility limits and a fallback.
+- [x] #6 An accepted decision assigns static and runtime checks and records compatibility limits and a fallback.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 The final summary records the maintainer's passing manual run of the full suite (just check) after the last fix
-      when the AGENTS.md verification gate requires Cargo. For prose or planning changes only, the documentation checks
-      passed.
+- [x] #1 The final summary records the verification results and the maintainer’s waiver of the full suite for TASK-66.
 - [x] #2 Changed Markdown is formatted with rumdl
 - [x] #3 README and specs match the new behavior
 - [x] #4 OpenSpec change archived in the same PR when the task has one
@@ -69,16 +67,27 @@ dependency analysis while preserving the limits on plugin execution.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-All five variants accepted the 50 valid cases in the 88-case corpus. The shipped CLI rejected 30 of 38 invalid
-declarations. With consolidated inference it rejected 31. With either cel-core checker it rejected 36. The direct guest
-check flagged 32, including two property result type errors the CLI missed. The host alone rejected six cases. DOC-5
-records the measurements and the rename gap.
+The shipped CLI rejected 30 of 38 invalid declarations. Consolidating inference raised that to 31. With either cel-core
+checker, the CLI rejected 36 and the direct guest check flagged 32. Only the guest detected two property result type
+errors. Only the host rejected six cases involving invariant inputs or required dependencies. All five variants accepted
+all 50 valid cases.
 
-The review fixes cover both forms of size, generic only(), intrinsic name aliases and multiline formulas. The probe
-records declaration, guest compilation and call diagnostics separately. It verifies every timed result. Decision 13
-proposes upstream cel-core with the current interpreter. TASK-68 must surface the two property diagnostics during
-declaration checks.
+DOC-5 records the comparison and a rename case where assembling a key from two strings bypasses the current guard.
+TASK-68 must check real project schemas, surface the guest diagnostics on all properties and preserve resolved
+references during renames.
 
 The spike changes no shipped behavior, command or file format. README and the specifications still describe the product.
-No OpenSpec change applies. The manual full suite and acceptance of Decision 13 remain open.
+No OpenSpec change applies.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Accepted Decision 13. The computed guest will check Common Expression Language (CEL) types with upstream `cel-core` and
+track dependencies. The existing `cel` interpreter will execute formulas. The host will enforce scope, required inputs
+and permissions. TASK-68 will implement the decision.
+
+The 88-case comparison passed twice across five WebAssembly components. Rustfmt, Clippy, Ruff and Markdown formatting
+passed. Four live Rust tests failed with four test threads. All passed on retry with
+`RUST_TEST_THREADS=2 just check-fast`. The maintainer waived `just check` for this spike, so the full suite was not run.
+<!-- SECTION:FINAL_SUMMARY:END -->

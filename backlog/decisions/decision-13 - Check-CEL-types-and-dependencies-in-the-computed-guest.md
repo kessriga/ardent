@@ -2,7 +2,7 @@
 id: decision-13
 title: Check CEL types and dependencies in the computed guest
 date: '2026-12-19 11:43'
-status: proposed
+status: accepted
 ---
 ## Context
 
