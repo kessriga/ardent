@@ -1817,7 +1817,10 @@ cargo build
 cargo run -p ardent-cli   # the `ardent` binary
 ```
 
-The host workspace has four crates. `ardent-core` holds the document model, structure files and configuration.
+The [standalone object model](crates/ardent-model/README.md) resolves inherited values, declarations and their origins
+in memory. Run `cargo run -p ardent-model --example ticket` to try it without an Ardent project.
+
+`ardent-core` depends on `ardent-model` and adapts the document model, structure files and configuration.
 `ardent-format` verifies packages and runs components in Wasmtime. `ardent-cli` builds the `ardent` binary. `ardent-tui`
 handles keyboard navigation and draws the browser. A separate guest workspace builds the release packages. See the
 [guest build instructions](guests/README.md).
