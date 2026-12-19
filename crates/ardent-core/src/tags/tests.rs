@@ -404,6 +404,99 @@ fn local_declarations_round_trip_and_keep_independent_values() -> Result<(), Box
 }
 
 #[test]
+fn replacement_stops_at_the_last_set_or_clear() -> Result<(), Box<dyn Error>> {
+    let defs = Config::from_yaml(
+        "schema: 1
+tag-definitions:
+  issue: {properties: {priority: integer}, fields: {issue.priority: 3}}
+  reset: {tags: [issue], owned-empty: [issue.priority]}
+  urgent: {tags: [issue], fields: {issue.priority: 0}}
+  other: {tags: [issue]}",
+    )?
+    .tag_definitions;
+    let value = |tags: [&str; 3]| {
+        defs.replacement_value("issue", &tags.map(String::from), "issue.priority")
+    };
+    assert_eq!(value(["urgent", "reset", "other"]), None);
+    assert_eq!(
+        value(["reset", "urgent", "other"]),
+        Some(FieldValue::Integer(0))
+    );
+    Ok(())
+}
+
+#[test]
+fn command_markers_survive_an_unavailable_plugin() -> Result<(), Box<dyn Error>> {
+    let mut defs = Config::from_yaml(
+        "schema: 1
+formats: {demo: {}}
+tag-definitions:
+  build.compile: {base: system.command, tags: [demo.missing]}
+  build.release: {base: build.compile, tags: [system.action]}
+  optional: {tags: [{tag: build.compile, required: false}]}",
+    )?
+    .tag_definitions;
+    let check = |defs: &TagDefinitions| {
+        assert_eq!(defs.declaration_label("build.compile"), ">build.compile");
+        assert_eq!(defs.declaration_label("build.release"), ">build.release");
+        assert_eq!(defs.declaration_label("optional"), "#optional");
+        assert_eq!(defs.declaration_label(COMMAND), "#system.command");
+    };
+    check(&defs);
+    defs.resolve_formats(BTreeMap::new(), BTreeSet::from(["demo.missing".into()]))?;
+    check(&defs);
+    assert!(matches!(
+        defs.action_declarations("build.release", &[]),
+        Err(AssignmentError::UnavailableTag(_))
+    ));
+    defs.resolve_formats(
+        [("demo.missing".into(), FormatTag::default())].into(),
+        BTreeSet::new(),
+    )?;
+    check(&defs);
+    Ok(())
+}
+
+#[test]
+fn unavailable_plugins_cannot_hide_known_declarations() -> Result<(), Box<dyn Error>> {
+    let yaml = "schema: 1
+formats: {demo: {}}
+tag-definitions:
+  custom: {base: system.action, tags: [demo.missing]}
+  flag: {base: system.property, tags: [demo.missing], fields: {system.property.type: Boolean}}
+  base: {properties: {priority: integer}}
+  calculated: {tags: [base], computed: {base.priority: {formula: '3'}}}";
+    let mut defs = Config::from_yaml(yaml)?.tag_definitions;
+    defs.resolve_formats(BTreeMap::new(), BTreeSet::from(["demo.missing".into()]))?;
+    assert_eq!(defs.declaration_label("custom"), "@custom");
+    assert_eq!(defs.catalog_kind("flag"), CatalogKind::Property);
+    assert!(matches!(
+        defs.action_declarations("custom", &[]),
+        Err(AssignmentError::UnavailableTag(_))
+    ));
+    let unavailable = ["custom".into()];
+    assert!(matches!(
+        defs.grants_property("system.root", &unavailable, "system.root.name"),
+        Err(AssignmentError::UnavailableTag(_))
+    ));
+    assert!(matches!(
+        defs.create_grants("", &unavailable),
+        Err(AssignmentError::UnavailableTag(_))
+    ));
+    for tags in ["calculated, demo.missing", "demo.missing, calculated"] {
+        for field in ["fields: {base.priority: 5}", "owned-empty: [base.priority]"] {
+            let invalid = format!("{yaml}\n  derived: {{tags: [{tags}], {field}}}");
+            let error = Config::from_yaml(&invalid).expect_err("known computed property");
+            assert!(
+                error.to_string().contains("base.priority is computed"),
+                "{error}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn property_lookup_follows_every_type_and_tag_once() -> Result<(), Box<dyn Error>> {
     let yaml = "schema: 1
 formats: {demo: {}}
@@ -431,6 +524,13 @@ tag-extensions:
         );
     }
     assert!(defs.required_tags("system.action")?.is_empty());
+    assert!(matches!(
+        defs.action_declarations("left", &[]),
+        Err(AssignmentError::UnavailableTag(tag)) if tag == "demo.missing"
+    ));
+    let active = defs.action_declarations("system.action", &["right".into()])?;
+    let grant = active.iter().find(|action| action.target == "demo.item");
+    assert_eq!(grant.expect("required path").granted_by, ["shared"]);
     assert!(
         defs.action_declarations("system.action", &[])?
             .iter()

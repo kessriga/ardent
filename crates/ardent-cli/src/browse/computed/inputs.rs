@@ -59,15 +59,13 @@ pub(super) fn property(
     kind: ValueType,
     local: Option<&Option<FieldValue>>,
 ) -> Value {
-    let own = local.and_then(Option::as_ref);
-    let replace = local
-        .cloned()
-        .unwrap_or_else(|| defs.replacement_value(base, tags, key));
-    let union = kind
-        .item_type()
-        .and_then(|_| defs.union_value(base, tags, key, kind, own));
+    let inputs = defs.property_inputs(base, tags, key, kind, local);
     let encode = |value| encode_value(kind, key, value);
-    json!({"value":encode(own),"replace":encode(replace.as_ref()),"union":union})
+    json!({
+        "value": encode(inputs.local),
+        "replace": encode(inputs.replacement.as_ref()),
+        "union": inputs.union,
+    })
 }
 
 impl Encoded {

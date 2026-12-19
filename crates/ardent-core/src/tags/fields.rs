@@ -235,12 +235,10 @@ impl TagDefinitions {
         {
             let mut owners = BTreeSet::new();
             let mut computed = BTreeSet::new();
-            let complete = self
-                .visit_prototypes(std::iter::once(id.as_str()), |owner| {
-                    owners.insert(owner);
-                    computed.extend(self.read_only_computations(owner));
-                })
-                .is_ok();
+            let complete = self.visit_known_prototypes(std::iter::once(id.as_str()), |owner| {
+                owners.insert(owner);
+                computed.extend(self.read_only_computations(owner));
+            });
             if let Some(key) = tag
                 .fields
                 .keys()

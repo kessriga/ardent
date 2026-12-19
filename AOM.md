@@ -38,18 +38,31 @@ A *value type* defines what a property can hold. Ardent supplies built-in types,
 types. Each implementation, whether in Rust or another plugin language, must follow the same interface for managing the
 value's lifetime, accessing its data and representing it.
 
-Each value type is an entity with base `#type`. Its `property-base` names the prototype for properties that hold its
-values. The default is `#property`. For example, `⁘issue.due` and `⁘markdown.task.deadline` both have
-`type: #datetime.DateTime`. Their common base is `#datetime.date-property`, which inherits from `#property`. Changing
-the type changes the base without changing the qualified name.
+Each value type is an entity. Ardent's built-in and plugin types have base `#type`. A type's `property-base` names the
+prototype for properties that hold its values. The default is `#property`. For example, `⁘issue.due` and
+`⁘markdown.task.deadline` both have `type: #datetime.DateTime`. Their common base is `#datetime.date-property`, which
+inherits from `#property`. Changing the type changes the base without changing the qualified name.
 
-A *composite type* has fields defined in the implementation language. For example, the `datetime` plugin defines
-`datetime.DateTime` with a required `date` field and an optional `time` field.
+A *composite type* declares typed fields. For example, the `datetime` plugin defines `datetime.DateTime` with a required
+`date` field and an optional `time` field. The [Rust model](crates/ardent-model/README.md) also lets a caller declare
+fields at runtime. These declarations live in memory and add no project configuration syntax.
+
+Value types inherit fields and constraints through `base` and ordered `tags`. A property accepts its declared type or a
+type that inherits from it through any combination of those relationships. Only a value type can be a supertype.
+Matching field names alone do not establish this relationship.
+
+For example, `Employee` has base `Person` and tags `#Contactable` and `#Taxpayer`. All three are value types. Properties
+declared with any of them accept an employee. The employee must satisfy all inherited constraints and its own. A
+`Person` property keeps the prototype selected by `Person` and the value retains its `Employee` fields.
 
 ## Value
 
 A *value* is an instance of a value type. An instance of a composite type is a *composite value*. For example, a
 `datetime.DateTime` with `date` set to `2028-02-29` and `time` unset is a composite value.
+
+Editing one field of an inherited composite replaces the entire value locally. If a ticket inherits Ada with employee ID
+42 and changes the name to Eve, its value is Eve with ID 42. A later change of Ada's ID to 43 leaves the ticket
+unchanged. Restoring inheritance gives the ticket Ada with ID 43.
 
 ## Default value
 

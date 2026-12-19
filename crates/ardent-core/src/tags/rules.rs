@@ -1,6 +1,7 @@
 //! Local declarations retain their origin even when a project extends a plugin type.
 use std::collections::{BTreeMap, BTreeSet};
 
+use ardent_model::RuleScope;
 use cel::Env;
 use cel::common::ast::{Expr, LiteralValue, operators};
 use serde::{Deserialize, Serialize};
@@ -395,13 +396,18 @@ impl TagDefinitions {
             roots.push(base);
         }
         roots.extend(tags.iter().map(String::as_str));
+        let scope = match action {
+            Some(_) => RuleScope::Preconditions(actions),
+            None => RuleScope::Invariants,
+        };
         let mut result = Vec::new();
         self.visit_prototypes(roots.into_iter(), |owner| {
             for (source, lists) in self.contributions(owner) {
-                result.extend(lists.iter(owner, source).filter(|r| match r.action {
-                    None => action.is_none(),
-                    Some(id) => actions.contains(id),
-                }));
+                result.extend(
+                    lists
+                        .iter(owner, source)
+                        .filter(|r| scope.includes(r.action)),
+                );
             }
         })?;
         Ok(result)

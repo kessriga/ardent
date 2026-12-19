@@ -1,4 +1,6 @@
-use super::{AssignmentError, MemberDefinition, PropertyDefinition, TagDefinitions, builtins};
+use super::{
+    AssignmentError, MemberDefinition, PropertyDefinition, PrototypeEdges, TagDefinitions, builtins,
+};
 use crate::view::ViewEntry;
 use cel::common::ast::{Expr, LiteralValue, operators};
 use cel::common::types::CelBool;
@@ -193,17 +195,15 @@ impl TagDefinitions {
         base: &str,
         tags: &[String],
     ) -> Result<IndexMap<String, Vec<String>>, AssignmentError> {
-        let mut result = IndexMap::<String, Vec<String>>::new();
+        let mut result = IndexMap::new();
         let roots = Some(base)
             .filter(|id| self.contains_tag(id))
             .into_iter()
             .chain(tags.iter().map(String::as_str));
-        self.visit_prototypes(roots, |owner| {
+        for visit in self.prototype_routes(roots, PrototypeEdges::Required)? {
+            let owner = visit.owner;
             let mut add = |key: &str| {
-                let sources = result.entry(key.to_owned()).or_default();
-                if sources.last().is_none_or(|last| last != owner) {
-                    sources.push(owner.into());
-                }
+                visit.record(result.entry(key.to_owned()).or_default());
             };
             for key in builtins::requirements(owner) {
                 add(key);
@@ -220,8 +220,19 @@ impl TagDefinitions {
                     add(key);
                 }
             }
-        })?;
-        Ok(result)
+        }
+        Ok(result
+            .into_iter()
+            .map(|(key, sources)| {
+                (
+                    key,
+                    sources
+                        .into_iter()
+                        .map(|source| source.owner.to_owned())
+                        .collect(),
+                )
+            })
+            .collect())
     }
 
     pub fn property_for(

@@ -1288,6 +1288,28 @@ selectable separators. Configurable bindings SHALL toggle one group (Tab) or all
   value type and applicable constraint
 - **AND** expanding the method's own children reveals its fixed parameter list and body
 
+#### Scenario: Reach the declaring owner through an earlier tag
+
+- **GIVEN** `#urgent` inherits `#issue`, which declares `issue.priority`
+- **WHEN** a node lists `#urgent` before `#issue`
+- **THEN** the Inspector shows `issue.priority` once under `#urgent`
+- **WHEN** the reader lists `#issue` first
+- **THEN** the row moves to `#issue` and still edits the same qualified property
+
+#### Scenario: Inspect known declarations while a plugin loads
+
+- **GIVEN** `#urgent` inherits `#issue` and another tag references an unresolved plugin through an optional tag
+- **WHEN** a reader inspects a node that lists `#urgent` followed by that other tag
+- **THEN** the Inspector keeps `issue.priority` under `#urgent` even if the node also lists `#issue` last
+
+#### Scenario: Keep command references visible while a plugin loads
+
+- **GIVEN** `build.compile` inherits `system.command` and references a plugin that has yet to load
+- **AND** `build.release` inherits both `build.compile` and `system.action`
+- **WHEN** a reader inspects either reference before or after the plugin loads
+- **THEN** the Inspector shows `>build.compile` and `>build.release` respectively
+- **AND** an unavailable required plugin still prevents Ardent from granting the action
+
 ### Requirement: Confirm deletion from the outline
 
 The outline SHALL let the reader invoke deletion on an eligible selected node from the action picker or with the

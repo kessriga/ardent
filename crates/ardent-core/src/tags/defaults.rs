@@ -1,5 +1,8 @@
-use super::{DeclarationValue, FormatTag, PropertyDefinition, TagDefinitions, ValueType};
+#[cfg(test)]
+use super::FormatTag;
+use super::{DeclarationValue, PropertyDefinition, TagDefinitions, ValueType};
 use crate::view::FieldValue;
+use ardent_model as model;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -61,28 +64,10 @@ pub enum DefaultError {
 }
 
 impl TagDefinitions {
-    fn default_provider(&self, id: &str) -> Result<&FormatTag, DefaultError> {
-        self.formats
-            .get(id)
-            .filter(|tag| tag.is_provider_type())
-            .ok_or_else(|| DefaultError::UnknownType(id.into()))
-    }
-
     /// A type's starting value, before checking the property's constraints.
     pub fn intrinsic_default(&self, kind: ValueType) -> Result<Option<FieldValue>, DefaultError> {
-        Ok(match kind.unconfigured() {
-            ValueType::String => Some(FieldValue::Text(String::new())),
-            ValueType::Boolean => Some(FieldValue::Flag(false)),
-            ValueType::Integer | ValueType::Number => Some(FieldValue::Integer(0)),
-            ValueType::Range => Some(FieldValue::Text("0..0".into())),
-            ValueType::Plugin(id) => self
-                .default_provider(id.as_str())?
-                .intrinsic_default
-                .clone()
-                .map(FieldValue::Text),
-            list if list.item_type().is_some() => Some(FieldValue::Texts(Vec::new())),
-            _ => None,
-        })
+        let adapter = self.value_adapter(kind)?;
+        Ok(model::default_value(&adapter, None))
     }
 
     pub fn suggestion(&self, key: &str, definition: &PropertyDefinition) -> Option<String> {
@@ -101,22 +86,16 @@ impl TagDefinitions {
         validate: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<Option<FieldValue>, DefaultError> {
         let kind = definition.default_kind(key)?;
-        let candidate = match (&definition.default, kind) {
-            (explicit, ValueType::Plugin(id)) => {
-                let provider = self.default_provider(id.as_str()).map_err(|_| {
-                    DefaultError::MissingProvider {
-                        key: key.into(),
-                        provider: id.to_string(),
-                    }
-                })?;
-                explicit
-                    .as_ref()
-                    .map(DeclarationValue::value)
-                    .or_else(|| provider.intrinsic_default.clone().map(FieldValue::Text))
-            }
-            (Some(value), _) => Some(value.value()),
-            (None, _) => self.intrinsic_default(kind)?,
-        };
+        let adapter = self
+            .value_adapter(kind)
+            .map_err(|_| DefaultError::MissingProvider {
+                key: key.into(),
+                provider: kind.type_name().into(),
+            })?;
+        let candidate = model::default_value(
+            &adapter,
+            definition.default.as_ref().map(DeclarationValue::value),
+        );
         let Some(candidate) = candidate else {
             return if definition.required {
                 Err(DefaultError::Required(key.into()))
