@@ -42,12 +42,15 @@ stop and ask me. Do not settle a core design question inside implementation code
   [standalone example](crates/ardent-model/examples/ticket.rs).
 - `crates/ardent-core`: the document model and adapters. No terminal, file-watching, or plugin-runtime dependencies.
 - `crates/ardent-format`: the Wasmtime host. It verifies installed packages and validates scan results.
+- `crates/ardent-eval`: in-memory property resolution, formula evaluation and rule checks for supplied node and tag
+  inputs.
 - `guests/`: the shared tree-sitter query engine and the Markdown and Rust components. When changing guests, follow
   `guests/README.md` to run their tests and rebuild the release packages in `plugins/`.
 - `crates/ardent-tui`: keyboard navigation and terminal rendering. It receives outlines and source bytes from the CLI.
 - `crates/ardent-cli`: the `ardent` binary. It owns project discovery, sync, and file watching.
 - `ardent-core` depends on `ardent-model`, which has no Ardent dependencies. The CLI uses `ardent-core` directly and
-  through `ardent-format` and `ardent-tui`.
+  through `ardent-eval`, `ardent-format` and `ardent-tui`. Keep discovery and terminal dependencies out of
+  `ardent-eval`.
 - Workspace lints deny `unwrap`, `panic!`, and `unsafe`. Return typed errors from library crates.
 
 ## Property and action declarations
