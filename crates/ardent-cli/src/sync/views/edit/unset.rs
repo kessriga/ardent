@@ -110,7 +110,7 @@ pub(in crate::sync::views) fn candidate(
         .ok_or_else(stale)?;
     apply_to_entry(root, report, context, target, draft, entry)?;
     if matches!(target.kind.writer(), EditKind::AssignedTags { .. }) {
-        let candidate =
+        let (candidate, required) =
             super::super::requirements::assign(root, report, context, files, target, view)?;
         let updated = candidate
             .entries
@@ -120,22 +120,26 @@ pub(in crate::sync::views) fn candidate(
         tags::assignment(&report.tag_definitions, Some(&item.type_tag), updated)
             .map_err(io::Error::other)?;
         let tags = serde_json::to_string(&updated.assigned_tags())?;
-        crate::browse::check_view_rules(
+        crate::sync::validation::check_view(
             root,
             report,
             target,
             &candidate,
-            "system.root.tags",
-            &tags,
+            ("system.root.tags", &tags),
+            required,
         )?;
         return Ok(candidate);
     }
     tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
         .map_err(io::Error::other)?;
-    if matches!(target.kind.writer(), EditKind::UnsetTag { .. }) {
-        super::check_formula_input(root, report, target, &view, Some(&item.type_tag))?;
-    }
-    crate::browse::check_view_rules(root, report, target, &view, &target.field, draft)?;
+    crate::sync::validation::check_view(
+        root,
+        report,
+        target,
+        &view,
+        (&target.field, draft),
+        Default::default(),
+    )?;
     Ok(view)
 }
 
@@ -281,7 +285,7 @@ pub(super) fn validate(
     {
         return Err(stale());
     }
-    let defaults = Defaults::resolve(schema, outline, &labels);
+    let defaults = Defaults::resolve(schema, outline, &labels).map_err(io::Error::other)?;
     if matches!(target.kind, EditKind::AddProperty { .. }) {
         validate_declaration_owner(target, local, &defaults, node, type_tag)?;
     }

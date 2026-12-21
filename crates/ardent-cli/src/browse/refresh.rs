@@ -13,6 +13,7 @@ use tokio::sync::{
 };
 
 use ardent_core::tags::TagDefinitions;
+use ardent_eval::ReferenceTargets;
 use ardent_format::{FormatPlugin, ValuePlugins, ViewPlugin};
 use ardent_tui::{FileList, FormatWarmup};
 
@@ -121,6 +122,7 @@ pub(super) struct Update {
     pub formats: Vec<FormatPlugin>,
     pub views: Vec<ViewPlugin>,
     pub values: ValuePlugins,
+    pub reference_targets: Arc<ReferenceTargets>,
     pub compilation_dir: Option<PathBuf>,
     pub authored_view_nodes: BTreeSet<String>,
     pub orphaned_references: BTreeSet<String>,
@@ -359,6 +361,7 @@ fn watch(
                     formats: report.browse_formats,
                     views: report.views,
                     values: report.values,
+                    reference_targets: report.reference_targets.0,
                     compilation_dir: report.compilation_dir,
                     authored_view_nodes: report.authored_view_nodes,
                     orphaned_references: report.orphaned_references,

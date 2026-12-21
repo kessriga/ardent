@@ -1,5 +1,6 @@
 use super::*;
 use ardent_core::view::FieldValue;
+use ardent_eval::predicates::TEST_CLOCK;
 use jiff::ZonedDateTime;
 
 #[test]
@@ -1050,7 +1051,6 @@ tag-definitions:
 
 #[test]
 fn expired_move_blocks_the_plan_before_the_first_write() -> io::Result<()> {
-    use crate::browse::predicates::TEST_CLOCK;
     let source = b"# Guide\n## Usage\n";
     let (dir, project) = format_project("markdown", "a.md", source)?;
     let root = dir.path();
@@ -1109,7 +1109,6 @@ tag-extensions:
 
 #[test]
 fn a_started_move_finishes_even_when_its_window_closes() -> io::Result<()> {
-    use crate::browse::predicates::TEST_CLOCK;
     let before: ZonedDateTime = "2026-12-17T23:59:59+00:00[UTC]".parse().expect("before");
     let after: ZonedDateTime = "2026-12-18T00:00:00+00:00[UTC]".parse().expect("after");
     for interrupt in [false, true] {

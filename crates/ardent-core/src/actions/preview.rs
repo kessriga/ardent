@@ -6,7 +6,7 @@ use super::ActionId;
 use serde::{Deserialize, Serialize};
 
 use crate::structure;
-use crate::tags::ValueType;
+use crate::tags::{PropertyDefinition, ValueType};
 use crate::view::FieldValue;
 
 /// Relative owners live only within one creation preview. The proposed child uses ".".
@@ -48,6 +48,49 @@ fn draft_value_type<S: serde::Serializer>(
 }
 
 impl DraftProperty {
+    pub fn required_stored(key: &str, definition: PropertyDefinition) -> Result<Self, String> {
+        let mut field = Self {
+            owner: ".".into(),
+            declaration: key.into(),
+            value_type: definition
+                .kind()
+                .ok_or_else(|| format!("Unknown value type for {key}"))?,
+            description: definition.description,
+            allowed_values: definition.choices.into_allowed(),
+            required: true,
+            default_value: None,
+            suggestion: None,
+            constraint: None,
+            stored: true,
+        };
+        field.retain_required_choices();
+        Ok(field)
+    }
+
+    /// Choices for a list describe its items. Only scalar choices must work as complete answers.
+    pub(crate) fn retain_required_choices(&mut self) {
+        if self.required
+            && self.value_type.item_type().is_none()
+            && let Some(mut choices) = self.allowed_values.take()
+        {
+            choices.retain(|choice| {
+                self.value_type
+                    .display(choice)
+                    .and_then(|text| self.parse_value(&text))
+                    .is_some()
+            });
+            self.allowed_values = Some(choices);
+        }
+    }
+
+    /// Only check a pending question after inheritance and formulas have had a chance to answer it.
+    pub fn check_choices(&self) -> Result<(), String> {
+        if self.required && self.allowed_values.as_ref().is_some_and(Vec::is_empty) {
+            return Err(format!("{} has no permitted value", self.declaration));
+        }
+        Ok(())
+    }
+
     pub fn parse_value(&self, draft: &str) -> Option<FieldValue> {
         let value = self
             .value_type

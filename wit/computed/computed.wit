@@ -5,13 +5,28 @@ interface types {
     execution-limit,
     unsupported-result,
     failure(string),
+    missing-input,
+    missing-node-input(string),
+  }
+
+  record evaluation {
+    value: result<option<string>, evaluation-error>,
+    /// Receiver properties accessed before the result or error, when requested.
+    reads: list<string>,
+  }
+
+  /// A draft can supply an unknown contribution or one encoded scalar choice.
+  variant input-mode {
+    actual,
+    unknown,
+    answer(string),
   }
 
   enum scalar-type { integer, boolean, text }
   variant scalar { integer(s64), boolean(bool), text(string) }
   record signature { name: string, returns: scalar-type }
 
-  variant result-type { scalar, range, plugin(string), items, integer, number, boolean, text }
+  variant result-type { scalar, range, plugin(string), items, integer, number, boolean, text, json-scalar }
 
   record fact-inputs {
     /// Whether the node's half-open source byte range is needed.
@@ -37,6 +52,8 @@ interface types {
     all-arguments: bool,
     /// Top-level inputs, excluding comprehension bindings.
     variables: list<string>,
+    /// Fields read on the current property, or none for a dynamic lookup.
+    this-fields: option<list<string>>,
     node: option<fact-inputs>,
     children: option<fact-inputs>,
     descendants: option<fact-inputs>,
@@ -51,7 +68,7 @@ interface functions {
 
 world computed {
   import functions;
-  use types.{inputs, evaluation-error, signature, result-type};
+  use types.{inputs, evaluation, input-mode, signature, result-type};
   export compile: func(expression: string, functions: list<signature>, operations: list<tuple<string, string>>, effects: list<string>) -> result<inputs, string>;
-  export evaluate: func(input: string, expected: result-type) -> result<option<string>, evaluation-error>;
+  export evaluate: func(input: string, expected: result-type, track-reads: bool, mode: input-mode) -> evaluation;
 }

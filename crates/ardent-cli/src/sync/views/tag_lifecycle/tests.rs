@@ -12,6 +12,7 @@ use super::*;
 fn report(definitions: &TagDefinitions) -> Report {
     Report {
         tag_definitions: definitions.clone(),
+        outlines_complete: true,
         ..Report::default()
     }
 }
@@ -200,6 +201,23 @@ tag-definitions:
         tags["independent"]["computed"],
         json!({"base.priority": {"formula": "4"}})
     );
+    Ok(())
+}
+
+#[test]
+fn deletion_cannot_check_required_values_after_incomplete_discovery() -> Result<(), Box<dyn Error>>
+{
+    let dir = tempdir()?;
+    fs::write(dir.path().join(FILE_NAME), CONFIG)?;
+    layout::write_atomic(dir.path(), TAGS, VIEW.as_bytes())?;
+    let mut report = report(&Config::from_yaml(CONFIG)?.tag_definitions);
+    report.outlines_complete = false;
+    let revision = super::revision(dir.path(), &mut report, "issue")?;
+    let error = super::commit(dir.path(), &mut report, "issue", None, &revision, &|| true)
+        .expect_err("cannot check every receiver");
+    assert!(error.to_string().contains("affected nodes"), "{error}");
+    assert_eq!(fs::read_to_string(dir.path().join(FILE_NAME))?, CONFIG);
+    assert_eq!(fs::read_to_string(dir.path().join(TAGS))?, VIEW);
     Ok(())
 }
 

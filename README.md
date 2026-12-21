@@ -242,6 +242,14 @@ ignore rules, and it skips a subdirectory that holds its own `.ardent/` as a sep
 error, `ardent sync` reports the file with the line and column of the error, keeps the structure from its last scan, and
 exits with status 1.
 
+Sync keeps requirement and invariant warnings in `.ardent/cache/verified/views/project.yaml`. After an edit, it rechecks
+the files whose inputs changed and repeats warnings for unchanged files. A change to shared declarations or plugins can
+require a full check. View plugins that read other files also require a full check when the project changes.
+
+To recompute the warnings, delete that record and run `ardent sync`. On a project that has already finished syncing,
+this leaves source files, configuration and stored views intact. Actions always check their current inputs before
+writing.
+
 ### Browse one file
 
 Run `ardent browse notes.rs` to open a single file, including an ignored file inside a project. Ardent matches the file
@@ -450,7 +458,7 @@ project dates and Markdown deadlines. To hide empty inline dates by default, set
 `markdown-task`.
 
 The `markdown-task` view plugin adds `#markdown.task` to the `tags` of `#markdown.checkbox`. Every checkbox inherits its
-optional `deadline` through that tag. In `notes.md`, the first checkbox has an empty `tags` list and the second lists
+optional `deadline` through that tag. In `notes.md`, the first checkbox has no assigned tags and the second lists
 `#urgent` and `#review`. Inspect `#markdown.checkbox` and unfold `tags` to find the mixin. In the property list, select
 `deadline` and press `p` to inspect the `markdown.task.deadline` declaration. Editing the date saves it in
 `fields.deadline` in `.ardent/views/notes.md/markdown-task.yaml`. Disabling the view plugin removes its tag and deadline
@@ -568,6 +576,38 @@ A required formula can read only required properties. Ardent checks every branch
 when all current nodes have values for the optional properties. A formula can turn an empty string into a valid result.
 If the calculation fails, Ardent reports the error and leaves the input unchanged.
 
+When you create a node or tag, Ardent checks required formulas on the draft. For example, `this.value * 2` needs a local
+value. The formula `this.value == null ? 7 : this.value` supplies 7 without asking. If the node's name forces the result
+to be `null`, Ardent reports the missing result even if the formula also reads `this.value`. You can then change the
+draft or the formula. Ardent waits for an answer only when the calculation reads that property on the draft. If the
+selected branch fails without reading it, Ardent reports the failure before asking for other values. When you create a
+tag, Ardent checks the allowed values of each required field that still needs an answer. If the only allowed color is an
+empty string, Ardent reports the problem before asking for other fields. If you also need to select tags, Ardent asks
+for those first. It checks which fields still need answers after applying inherited values.
+
+If the result depends on the answer, Ardent can try both Boolean values or up to 16 eligible scalar choices. It excludes
+empty answers to required fields and unavailable reference targets before counting the choices. If none can satisfy the
+requirement, Ardent reports the problem. For larger sets, lists and unrestricted values, or when the check reaches its
+execution limit, Ardent may still ask. It checks the answer before saving.
+
+When creating a node, you can supply a Reference only to an existing node. A formula can refer to the new node itself,
+even when you create the first heading in a project. Each Reference the formula returns must match the property's target
+tag, if specified. This applies to every item in a list of references.
+
+Before saving a source action, workspace action or Inspector edit, Ardent checks the proposed values. For example, if a
+required formula divides by a property, Ardent rejects an edit that sets the divisor to zero on the node or on a tag the
+node inherits it from. If a formula in another file requires a Reference to a node tagged `#eligible`, Ardent rejects an
+edit that deletes that node or makes it lose the tag. Removing an explicit assignment still works when the node inherits
+`#eligible`. If you delete the target outside Ardent, sync reports the failed requirement.
+
+Ardent checks required calculations on a project tag even when no node uses it. For example, a tag with a required
+Reference can prevent deletion of the heading it points to. A tag can also declare a formula that reads `node`. Ardent
+checks that calculation on the nodes that inherit it.
+
+If you tighten an integer bound or restrict a Reference to a tag, Ardent checks saved values and required formula
+results before saving the declaration. For example, if a required formula returns 4, you can lower the maximum to 4.
+Ardent rejects a maximum of 3 and keeps the previous declaration.
+
 In a node-local formula, `node.properties.start` reads the node's own `start` when a tag declares the same name. You can
 also write `node.properties["@self.start"]`. Use `node.properties["task.start"]` to read the tag's property.
 
@@ -577,6 +617,9 @@ required value or a required calculation would fail.
 If you add a requirement outside Ardent, `ardent sync` warns on each run when no value is available. It leaves the value
 for you to supply. An explicit clear in `owned-empty` or an invalid stored value makes sync fail. For example, a stored
 empty string fails for a required String with the default formula. Supply a valid value and run sync again.
+
+When editing a view file by hand, quote strings such as `"yes"`, `"no"` and `"ON"`. The YAML reader treats those words
+as booleans without quotes. Ardent adds the quotes when it saves a string.
 
 #### Invariants and action preconditions
 
@@ -1534,6 +1577,10 @@ An inline `formula` reads integers and Booleans from `node.properties` with thei
 syntax reads them as text. For example, when a node displays priority 8, use `node.properties.priority + 1` in an inline
 formula or `int(node.properties.priority) + 1` under `computed`. Both yield 9.
 
+If a tag declares `name`, its formulas read that property with `node.properties.name`. Use `node.name` for the node's
+intrinsic name. A node with no assigned or required tags can omit `tags` or store `tags: []`. Only the explicit list
+makes `has(node.properties.tags)` true in that case.
+
 The Markdown counter uses `computed`. It counts a child when `'utils.checkbox.is-checked' in c.properties` and counts it
 as checked when `c.properties['utils.checkbox.is-checked'] == 'true'`. A formula can also read source properties such as
 `node.properties.content` and stored fields through the node's `views` map. Use `in_section` to skip descendants of
@@ -1546,7 +1593,8 @@ On a checkbox with one deadline, these CEL formulas read its typed value. For a 
 `previousDate(nextDate(node.properties["markdown.task.deadline"]))` returns the original `datetime.DateTime`. Each
 operation moves one calendar day, preserves the time field and leaves the stored entry unchanged. Check
 `"markdown.task.deadline" in node.properties` before reading an optional deadline. An invalid date or two entries
-supplying the same property cause a typed read to fail. The preceding presence count still uses the original entries.
+supplying the same property cause a typed read to fail. A template such as `Due $deadline` reports the same problem. The
+preceding presence count still uses the original entries.
 
 In a Markdown document, `markdown.headingLevel(node)` returns a heading's depth from 1 to 6. The Markdown plugin reads
 the heading marker, including the underline on a setext heading. Select a heading, press `p`, select `level`, and press
@@ -1798,7 +1846,8 @@ Use these terms with these meanings in code, specs, and tasks.
 ## Building
 
 After each code fix, run only `just check-fast`. The fast command checks formatting, runs the core and terminal unit
-tests, and exercises Markdown, Rust and YAML sync through the CLI.
+tests, and exercises Markdown, Rust and YAML sync through the CLI. The full gate runs the live Rust workspace tests that
+start `rust-analyzer` for moves, renames and recovery.
 
 After the last fix, the maintainer runs `just check` manually. It checks formatting, runs Clippy and all workspace
 tests, builds the binary, and tests the install and format recipes. Record the passing result in the task's final
@@ -1821,6 +1870,11 @@ The [standalone object model](crates/ardent-model/README.md) resolves inherited 
 in memory. Run `cargo run -p ardent-model --example ticket` to try it without an Ardent project.
 
 `ardent-core` depends on `ardent-model` and adapts the document model, structure files and configuration.
-`ardent-format` verifies packages and runs components in Wasmtime. `ardent-cli` builds the `ardent` binary. `ardent-tui`
-handles keyboard navigation and draws the browser. A separate guest workspace builds the release packages. See the
+`ardent-format` verifies packages and runs components in Wasmtime. [`ardent-eval`](crates/ardent-eval/README.md)
+resolves typed properties, requirements and rules for the Inspector, sync and action checks. Its callers supply the
+outline, declarations and provider inputs for each revision. Run `cargo run -p ardent-eval --example evaluate_ticket` to
+see how a formula changes the ticket's priority.
+
+`ardent-cli` builds the `ardent` binary. `ardent-tui` handles keyboard navigation and draws the browser. A separate
+guest workspace builds the release packages. See the
 [guest build instructions](guests/README.md).

@@ -1,0 +1,20 @@
+[package]
+name = "ardent-eval"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+test-clock = []
+
+[dependencies]
+blake3 = "1.8.7"
+ardent-core.workspace = true
+ardent-source.workspace = true
+ardent-format.workspace = true
+jiff = { version = "1.0.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+
+[lints]
+workspace = true

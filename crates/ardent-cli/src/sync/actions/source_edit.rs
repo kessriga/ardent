@@ -10,7 +10,7 @@ use ardent_core::tags::TagDefinitions;
 use ardent_core::view::ViewFile;
 use ardent_format::FormatPlugin;
 
-use super::{PreparedEdit, Selection, StagedSource};
+use super::{PreparedEdit, ReferenceSources, Selection, StagedSource};
 use crate::sync::{tag_definitions, views};
 
 pub(super) struct EditSource<'a> {
@@ -22,6 +22,7 @@ pub(super) struct EditSource<'a> {
     pub(super) definitions: &'a TagDefinitions,
     pub(super) rewritten: &'a views::transfer::Rewritten,
     pub(super) staged_sources: Option<&'a BTreeMap<String, StagedSource>>,
+    pub(super) references: Option<&'a ReferenceSources>,
     pub(super) staged_views: &'a BTreeMap<String, ViewFile>,
     pub(super) project_tags: Option<(&'a Path, &'a views::ActionTags, &'a Outline)>,
     pub(super) disabled_actions: &'a BTreeMap<String, BTreeSet<String>>,
@@ -39,6 +40,7 @@ impl Selection {
             staged_views: &self.staged_views,
             rewritten: &self.rewritten,
             staged_sources: self.staged_sources.as_deref(),
+            references: Some(&self.reference_sources),
             project_tags: Some((
                 &self.root,
                 &self.tags,
@@ -108,6 +110,7 @@ fn with_single_source<T>(
         staged_views: &BTreeMap::new(),
         rewritten: &Default::default(),
         staged_sources: None,
+        references: None,
         project_tags: None,
         disabled_actions: &BTreeMap::new(),
     })

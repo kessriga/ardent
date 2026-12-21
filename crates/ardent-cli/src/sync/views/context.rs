@@ -18,6 +18,7 @@ const RECORD_SCHEMA: u32 = 1;
 const RECORD: &str = "cache/verified/views/project.yaml";
 
 /// All inputs visible to the component, including other entries whose summaries it can query.
+#[derive(Default)]
 pub(super) struct Context {
     pub outlines: Arc<BTreeMap<String, Outline>>,
     pub source_hashes: BTreeMap<String, String>,
@@ -64,20 +65,18 @@ impl Context {
     }
 }
 
-pub(super) fn signature(
+fn common_inputs(
     report: &Report,
     plugins: &[ViewPlugin],
     complete: bool,
-    files: &Files,
     validate_values: bool,
-) -> String {
+) -> blake3::Hasher {
     let mut hash = blake3::Hasher::new();
-    hash.update(report.structure_inputs.finalize().as_bytes());
     let mut tag_hash = DefaultHasher::new();
     report.tag_definitions.hash(&mut tag_hash);
     hash.update(&tag_hash.finish().to_le_bytes());
     // A format can change the functions available to required formulas without changing a source.
-    hash.update(b"required-formulas-v8");
+    hash.update(b"entity-resolution-v17");
     hash.update(&[u8::from(validate_values)]);
     for format in &report.browse_formats {
         hash_part(&mut hash, format.name.as_bytes());
@@ -98,6 +97,22 @@ pub(super) fn signature(
         hash_part(&mut hash, plugin.name.as_bytes());
         hash_part(&mut hash, plugin.revision_hash.as_bytes());
     }
+    hash
+}
+
+pub(super) fn signature(
+    report: &Report,
+    plugins: &[ViewPlugin],
+    complete: bool,
+    files: &Files,
+    validate_values: bool,
+) -> String {
+    let mut hash = common_inputs(report, plugins, complete, validate_values);
+    hash.update(&(report.structure_inputs.len() as u64).to_le_bytes());
+    for (path, digest) in &report.structure_inputs {
+        hash_part(&mut hash, path.as_bytes());
+        hash.update(digest.as_bytes());
+    }
     for (path, file) in files {
         if let Some(digest) = &file.digest {
             hash_part(&mut hash, path.as_os_str().as_encoded_bytes());
@@ -107,32 +122,99 @@ pub(super) fn signature(
     hash.finalize().to_hex().to_string()
 }
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Diagnostics {
+    pub signature: String,
+    pub invariants: Vec<String>,
+    pub missing: Vec<(String, String, String)>,
+}
+
+pub(super) type FileRecords = BTreeMap<String, Diagnostics>;
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Record {
+pub(super) struct Record {
     schema: u32,
-    signature: String,
+    pub signature: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    warnings: Vec<String>,
+    pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: FileRecords,
+    checksum: String,
 }
 
-pub(super) fn cached(root: &Path, signature: &str) -> Option<Vec<String>> {
-    let read = || {
-        let bytes = read_regular(root, Path::new(RECORD)).ok()?;
-        yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, RECORD_SCHEMA).ok()
-    };
-    read()
-        .filter(|record| record.signature == signature)
-        .map(|record| record.warnings)
+fn checksum(signature: &str, warnings: &[String], files: &FileRecords) -> io::Result<String> {
+    let mut hash = blake3::Hasher::new();
+    serde_json::to_writer(&mut hash, &(signature, warnings, files)).map_err(io::Error::other)?;
+    Ok(hash.finalize().to_hex().to_string())
 }
 
-pub(super) fn save(root: &Path, signature: &str, warnings: &[String]) -> io::Result<()> {
+pub(super) fn read(root: &Path) -> Option<Record> {
+    let bytes = read_regular(root, Path::new(RECORD)).ok()?;
+    let record = yaml::read::<Record>(std::str::from_utf8(&bytes).ok()?, RECORD_SCHEMA).ok()?;
+    let expected = checksum(&record.signature, &record.warnings, &record.files).ok()?;
+    (expected == record.checksum).then_some(record)
+}
+
+pub(super) fn save(
+    root: &Path,
+    signature: &str,
+    warnings: &[String],
+    files: FileRecords,
+) -> io::Result<()> {
     let record = Record {
         schema: RECORD_SCHEMA,
+        checksum: checksum(signature, warnings, &files)?,
         signature: signature.into(),
         warnings: warnings.to_vec(),
+        files,
     };
     layout::write_atomic(root, RECORD, yaml::to_string(&record)?.as_bytes())
+}
+
+/// Unchanged files may be reused only after reconciliation has settled under the project lock.
+pub(super) struct Checks {
+    inputs: Option<blake3::Hasher>,
+    previous: FileRecords,
+    pub current: FileRecords,
+}
+
+impl Checks {
+    pub fn new(report: &Report, complete: bool, files: &Files, previous: Option<Record>) -> Self {
+        // View components can read arbitrary other outlines and backlinks.
+        let independent = complete
+            && report.views.is_empty()
+            && report.conflicting_tag_nodes.is_empty()
+            && files.iter().all(|(path, file)| {
+                super::tags::is_tag_file(path)
+                    && (file.digest.is_some() || file.view.entries.is_empty())
+            });
+        Self {
+            inputs: independent.then(|| common_inputs(report, &[], complete, true)),
+            previous: previous.map(|record| record.files).unwrap_or_default(),
+            current: FileRecords::new(),
+        }
+    }
+
+    pub fn signature(&self, report: &Report, files: &Files, file: &str) -> Option<String> {
+        let mut hash = self.inputs.clone()?;
+        hash_part(&mut hash, file.as_bytes());
+        hash.update(report.structure_inputs.get(file)?.as_bytes());
+        if let Some(digest) = files
+            .get(&super::view_path(file, ardent_core::tags::TAG_VIEW))
+            .and_then(|f| f.digest.as_ref())
+        {
+            hash_part(&mut hash, digest.as_bytes());
+        }
+        Some(hash.finalize().to_hex().to_string())
+    }
+
+    pub fn take(&mut self, file: &str, signature: &str) -> Option<Diagnostics> {
+        self.previous
+            .remove(file)
+            .filter(|record| record.signature == signature)
+    }
 }
 
 struct Incoming<'a> {
@@ -386,15 +468,130 @@ entries:
     }
 
     #[test]
+    fn view_verification_hashes_only_reuse_independent_complete_inputs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let mut report = Report::default();
+        let files = Files::new();
+        let name = "notes.md";
+        report
+            .structure_inputs
+            .insert(name.into(), blake3::hash(b"notes"));
+        let checks = Checks::new(&report, true, &files, None);
+        let signature = checks
+            .signature(&report, &files, name)
+            .ok_or("missing signature")?;
+        let saved = Diagnostics {
+            signature: signature.clone(),
+            ..Default::default()
+        };
+        save(
+            root.path(),
+            "project",
+            &[],
+            FileRecords::from([(name.into(), saved)]),
+        )?;
+        report
+            .structure_inputs
+            .insert("other.md".into(), blake3::hash(b"changed"));
+        let mut checks = Checks::new(&report, true, &files, read(root.path()));
+        assert_eq!(
+            checks.signature(&report, &files, name).as_ref(),
+            Some(&signature)
+        );
+        assert!(checks.take(name, &signature).is_some());
+        assert!(
+            Checks::new(&report, false, &files, None)
+                .signature(&report, &files, name)
+                .is_none()
+        );
+        report.config_reference_source = Some("changed".into());
+        assert_ne!(
+            Checks::new(&report, true, &files, None)
+                .signature(&report, &files, name)
+                .as_ref(),
+            Some(&signature)
+        );
+        let package = root.path().join("plugins/test-view");
+        fs::create_dir_all(&package)?;
+        fs::write(
+            package.join("plugin.yaml"),
+            "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+        )?;
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../ardent-format/tests/components/test-view.wasm"),
+            package.join("view.wasm"),
+        )?;
+        report.views.push(
+            InstalledPackages::discover(root.path())?
+                .load_view("test-view")?
+                .ok_or("missing view")?,
+        );
+        assert!(
+            Checks::new(&report, true, &files, None)
+                .signature(&report, &files, name)
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn view_verification_hashes_never_read_or_overwrite_a_symlink_target() -> io::Result<()> {
+        use std::os::unix::fs as unix;
+        let root = tempfile::tempdir()?;
+        let path = root.path().join(RECORD);
+        save(root.path(), "old", &[], FileRecords::new())?;
+        let outside = root.path().join("authored.yaml");
+        fs::rename(&path, &outside)?;
+        let original = fs::read(&outside)?;
+        unix::symlink(&outside, &path)?;
+        assert!(read(root.path()).is_none());
+        let _ = save(root.path(), "new", &[], FileRecords::new());
+        assert_eq!(fs::read(&outside)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn view_verification_hashes_reject_modified_file_diagnostics() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let files = FileRecords::from([(
+            "notes.md".into(),
+            Diagnostics {
+                signature: "unchanged".into(),
+                invariants: vec!["Has children".into()],
+                missing: vec![],
+            },
+        )]);
+        save(root.path(), "abc", &[], files)?;
+        let mut record = read(root.path()).expect("valid record");
+        record
+            .files
+            .get_mut("notes.md")
+            .expect("file")
+            .invariants
+            .clear();
+        layout::write_atomic(root.path(), RECORD, yaml::to_string(&record)?.as_bytes())?;
+        assert!(read(root.path()).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn view_verification_hashes_replay_only_matching_requirement_warnings() -> io::Result<()> {
         let root = tempfile::tempdir()?;
         let plugin_record = Path::new("cache/verified/stored-views.yaml");
         layout::write_atomic(root.path(), plugin_record, b"package verification")?;
         let warnings = vec!["notes.md#One: issue.due: required value is missing".to_owned()];
-        save(root.path(), "abc", &warnings)?;
+        fn cached(root: &Path, signature: &str) -> Option<Vec<String>> {
+            read(root)
+                .filter(|record| record.signature == signature)
+                .map(|record| record.warnings)
+        }
+        save(root.path(), "abc", &warnings, FileRecords::new())?;
         assert_eq!(cached(root.path(), "abc"), Some(warnings));
         assert_eq!(cached(root.path(), "def"), None);
-        save(root.path(), "abc", &[])?;
+        save(root.path(), "abc", &[], FileRecords::new())?;
         assert_eq!(
             fs::read(root.path().join(plugin_record))?,
             b"package verification"
@@ -403,7 +600,7 @@ entries:
         assert!(cached(root.path(), "def").is_none());
         let path = root.path().join(RECORD);
         let record = fs::read_to_string(&path)?;
-        assert_eq!(record.lines().count(), 2);
+        assert_eq!(record.lines().count(), 3);
         fs::write(
             path,
             format!(

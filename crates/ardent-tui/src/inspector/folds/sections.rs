@@ -133,6 +133,13 @@ impl<'a> Projection<'a, '_> {
         let start = self.rows.len();
         for (i, field) in properties.iter().enumerate() {
             let row = Row::from_node(doc, outer_root.unwrap_or(i), node, i, field, path);
+            // These lists have interactive rows per contributing tag below.
+            if matches!(
+                row.declaration.as_deref(),
+                Some("system.tag.actions" | "system.tag.children")
+            ) {
+                continue;
+            }
             self.append(row, &mut Vec::new());
         }
         let mut index = properties.len();

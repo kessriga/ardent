@@ -580,10 +580,23 @@ tag-extensions:
         "properties: {same: boolean}",
         "properties: {same: boolean, text: string}\n    fields: {echo.text: own}",
     );
+    let absent = config
+        .replace(
+            "properties: {same: boolean}",
+            "properties: {same: boolean, text: string}",
+        )
+        .replace(
+            "node.properties.text == node.properties.content",
+            "!has(node.properties.text) && !(\"echo.text\" in node.properties)",
+        )
+        .replace("$text | ", "");
+    let null = absent.replace("text: string", "text: {type: string, formula: 'null'}");
     let mut plugins = DocumentPlugins::new(vec![format]);
     for (settings, name, text_count) in [
         (config, "Hello | Hello | true", 0),
         (explicit.as_str(), "own | Hello | false", 1),
+        (absent.as_str(), "Hello | true", 1),
+        (null.as_str(), "Hello | true", 1),
     ] {
         fs::write(dir.join("config.yaml"), settings)?;
         let document = open_document(root, FILE, &mut plugins, |_| {})?;
@@ -756,7 +769,82 @@ tag-extensions:
 }
 
 #[test]
+fn formulas_include_named_child_defaults_between_prototypes_and_local_values() -> TestResult {
+    use ardent_core::view::FieldValue;
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "rust", "format.wasm")?;
+    let mut rust = FormatPlugin::load(&dir, "rust")?.ok_or("missing Rust format")?;
+    scan(root, "lib.rs", &mut rust, "fn first() {}\n")?;
+    let mut plugins = DocumentPlugins::new(vec![rust]);
+    plugins.tag_definitions = Config::from_yaml(
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, formula: "this.value == null ? replace(this) : this.value"}
+      numbers: {type: list<integer>, formula: "union(this)"}
+      positives: {type: list<integer>, formula: "union(this).filter(v, v > 0)"}
+      category: tag
+      route: {type: tag, formula: "replace(this) == null ? null : replace(this)"}
+    fields: {review.priority: 5, review.numbers: [5], review.positives: [5], review.category: review, review.route: review}
+tag-extensions:
+  rust.fn:
+    child-defaults:
+      params: {review.priority: 3, review.numbers: [3], review.positives: [3], review.category: "", review.route: ""}
+  rust.params:
+    tags: [review]
+"#,
+    )?
+    .tag_definitions;
+    let path = "lib.rs#fn first/params";
+    for (priority, items) in [(3, vec![5, 3]), (8, vec![5, 3, 8])] {
+        let doc = super::load_candidate(root, "lib.rs", &mut plugins, |_| {}, None)?.file;
+        let node = doc
+            .outline
+            .nodes
+            .iter()
+            .position(|node| node.path == path)
+            .ok_or("params")?;
+        assert_eq!(
+            doc.property(node, "review.priority")?
+                .ok_or("priority")?
+                .required()?,
+            &FieldValue::Integer(priority)
+        );
+        for key in ["review.category", "review.route"] {
+            assert_eq!(
+                doc.property(node, key)?.ok_or("selection")?.effective,
+                Ok(None),
+                "{key}"
+            );
+        }
+        for key in ["review.numbers", "review.positives"] {
+            let slot = doc.property_slot(node, key)?.ok_or("list")?;
+            assert_eq!(
+                doc.text(slot),
+                Some(serde_json::to_string(&items)?),
+                "{key}: {:?}",
+                doc.diagnostics
+            );
+        }
+        if priority == 3 {
+            let fingerprint = &doc.outline.nodes[node].fingerprint;
+            let yaml = format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{path}', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{review.priority: 8, review.numbers: [8], review.positives: [8]}}\n"
+            );
+            layout::write_atomic(&dir, "views/lib.rs/@tags.yaml", yaml.as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn parent_tag_defaults_fill_matching_child_properties_before_instance_overrides() -> TestResult {
+    use ardent_core::tags::Source;
+    use ardent_core::view::FieldValue;
     let project = tempfile::tempdir()?;
     let root = project.path();
     let dir = root.join(ARDENT_DIR);
@@ -779,7 +867,25 @@ tag-extensions:
 "##,
     )?
     .tag_definitions;
-    let original = load(root, path, &mut plugins, |_| {})?;
+    let prepared = super::load_candidate(root, path, &mut plugins, |_| {}, None)?;
+    let visibility = "system.root.show-when-empty";
+    let first = "lib.rs#fn first/params";
+    let index = prepared
+        .file
+        .outline
+        .nodes
+        .iter()
+        .position(|node| node.path == first)
+        .ok_or("params")?;
+    let inherited = prepared
+        .file
+        .property_slot(index, visibility)?
+        .ok_or("visibility")?;
+    assert_eq!(
+        prepared.file.origin(inherited).ok_or("origin")?.sources,
+        [Source::ChildDefault("rust.fn")]
+    );
+    let original = prepared.render(Some(root), path, &mut plugins);
     let check = |doc: &Document, name: &str, shown: bool, description: &str| {
         let index = doc
             .outline
@@ -796,10 +902,10 @@ tag-extensions:
         );
         index
     };
-    let first = "lib.rs#fn first/params";
     let second = "lib.rs#fn second/params";
     let one = check(&original, first, true, "inputs");
     let two = check(&original, second, true, "inputs");
+    assert!(!original.local_values.contains_key(&inherited));
     assert!(
         original.properties[&two]
             .iter()
@@ -823,6 +929,15 @@ tag-extensions:
     let updated = load(root, path, &mut plugins, |_| {})?;
     assert!(updated.diagnostics.is_empty(), "{:?}", updated.diagnostics);
     let one = check(&updated, first, false, "inputs");
+    let local = updated
+        .declarations
+        .iter()
+        .find_map(|(&pos, key)| (pos.0 == one && key == visibility).then_some(pos))
+        .ok_or("stored visibility")?;
+    assert_eq!(
+        updated.local_values.get(&local),
+        Some(&Some(FieldValue::Flag(false)))
+    );
     assert!(
         updated.properties[&one]
             .iter()
@@ -865,6 +980,8 @@ tag-definitions:
       inverted: {type: boolean, formula: "!node.properties.visible"}
       old: {type: integer, inherit-value: false}
     fields: {review.priority: 5, review.labels: [a, b], review.numbers: [-1, 2], review.fallback: 3, review.old: 5}
+    invariants:
+      - {name: doubled, formula: 'entity.properties.priority in [8, 10]', message: Expected doubled priority}
 "#;
     let original = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
     let (header, _) = original.split_once("    fields:").ok_or("missing entry")?;
@@ -892,10 +1009,8 @@ tag-definitions:
         let doc = open_document(root, FILE, &mut plugins, |_| {})?;
         assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
         assert_eq!(
-            doc.tag_results["review"]["review.priority"]
-                .as_ref()
-                .map(|value| value.as_deref()),
-            Ok(Some("10"))
+            doc.tag_results["review"]["review.priority"].required(),
+            Ok(&ardent_core::view::FieldValue::Integer(10))
         );
         for (name, expected) in [
             ("priority", "8"),
@@ -979,6 +1094,8 @@ tag-definitions:
       direct: {type: integer, formula: "node.properties.direct"}
       first: {type: integer, formula: "node.properties.second"}
       second: {type: integer, formula: "node.properties.first"}
+      guarded: {type: integer, formula: "node.name == 'One' ? 7 : node.properties.first"}
+      conditional: {type: integer, formula: "node.name == 'Two' ? 8 : node.properties.conditional"}
       wrong: {type: integer, formula: "'4'"}
       missing: {type: string, formula: "node.properties.unknown"}
       needed: {type: integer, formula: "node.name == 'absent' ? 1 : null"}
@@ -1021,16 +1138,33 @@ tag-extensions:
         4
     );
     for name in ["direct", "first", "second", "wrong", "missing", "needed"] {
-        let key = format!("review.{name}");
-        assert_eq!(
-            doc.diagnostics
-                .iter()
-                .filter(|d| d.contains(&format!("{key}:")))
-                .count(),
-            2,
-            "{key} {:?}",
-            doc.diagnostics
-        );
+        for heading in ["One", "Two"] {
+            let prefix = format!("{FILE}#{heading}: review.{name}:");
+            assert_eq!(
+                doc.diagnostics
+                    .iter()
+                    .filter(|d| d.starts_with(&prefix))
+                    .count(),
+                1,
+                "{prefix} {:?}",
+                doc.diagnostics
+            );
+        }
+    }
+    for (key, node, value) in [("review.guarded", 1, "7"), ("review.conditional", 2, "8")] {
+        let mut count = 0;
+        for (&(index, row), _) in doc.declarations.iter().filter(|(_, id)| id.as_str() == key) {
+            count += 1;
+            let actual = &doc.properties[&index][row].value;
+            if index == node {
+                assert_eq!(actual, value);
+            } else if key == "review.guarded" {
+                assert!(actual.contains("review.first: cyclic"), "{actual}");
+            } else {
+                assert!(actual.contains("cyclic"), "{actual}");
+            }
+        }
+        assert_eq!(count, 2, "{key}");
     }
     for (name, expected) in [
         ("working", "6"),

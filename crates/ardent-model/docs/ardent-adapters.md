@@ -109,9 +109,9 @@ declaration and authorizing an action.
 
 | Symptom | Follow these calls | What to check |
 | --- | --- | --- |
-| A formula reads the wrong input | [CLI input construction](../../ardent-cli/src/browse/computed/inputs.rs) → [`property_inputs`](../../ardent-core/src/tags/formula.rs) | Keep local, replacement and union inputs distinct. A clear masks replacement and contributes no union items. |
+| A formula reads the wrong input | [Evaluator inputs](../../ardent-eval/src/inputs.rs) → [`property_inputs`](../../ardent-core/src/tags/formula.rs) | Keep local, replacement and union inputs distinct. A clear masks replacement and contributes no union items. |
 | A default bypasses validation | [`property_default`](../../ardent-core/src/tags/defaults.rs) → [`default_value`](../src/inputs.rs) | The model selects a candidate. Ardent checks property settings, references and provider text. |
-| A child inherits another child's value | [Child defaults](../../ardent-core/src/tags/child_defaults.rs) → [`Child::contribute`](../src/membership.rs) | Merge by name and qualified key. [Sync](../../ardent-cli/src/sync/views/defaults.rs) matches actual children. |
+| A child inherits another child's value | [Child defaults](../../ardent-core/src/tags/child_defaults.rs) → [`Child::contribute`](../src/membership.rs) | Merge by name and qualified key. [The evaluator](../../ardent-eval/src/defaults.rs) matches actual children. |
 | An action appears twice or skips a check | [Grants](../../ardent-core/src/tags/metadata.rs), [requirements](../../ardent-core/src/tags/requirements.rs) and [rules](../../ardent-core/src/tags/rules.rs) | Retain all grantors and the receiver's restrictions. Resolve preconditions against the action's own prototypes. |
 
 Put a regression test beside the code that made the decision. For a change spanning both crates, test the model rule

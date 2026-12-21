@@ -11,6 +11,7 @@ publish = false
 ardent-execution = { path = "crates/ardent-execution" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 ardent-core = { path = "crates/ardent-core" }
+ardent-eval = { path = "crates/ardent-eval" }
 ardent-format = { path = "crates/ardent-format" }
 ardent-source = { path = "crates/ardent-source" }
 tempfile = "3.27.0"

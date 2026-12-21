@@ -198,14 +198,12 @@ impl Row<'_> {
             }
             Contents::TagField(owner, tags::ValueType::String) => {
                 self.declaration.as_deref().is_some_and(|key| {
-                    match doc
-                        .tag_results
-                        .get(owner)
-                        .and_then(|fields| fields.get(key))
-                    {
-                        Some(result) => matches!(result, Ok(Some(_))),
-                        None => doc.tag_definitions.tag_property_value(owner, key).is_some(),
-                    }
+                    matches!(
+                        doc.tag_definitions
+                            .resolve_tag_property(&doc.tag_results, owner, key)
+                            .effective,
+                        Ok(Some(_))
+                    )
                 })
             }
             Contents::LocalValue(tags::ValueType::String, LocalState::Present, _) => true,
@@ -1151,8 +1149,13 @@ impl<'a> Projection<'a, '_> {
             if let Some(results) = self.page.document.tag_results.get(id) {
                 for (key, property, _, _) in &mut fields {
                     if let Some(result) = results.get(key) {
-                        property.value = match result {
-                            Ok(value) => value.clone().unwrap_or_default(),
+                        property.value = match &result.effective {
+                            Ok(value) => value
+                                .as_ref()
+                                .and_then(|v| {
+                                    schema.declared_property_definition(key)?.kind()?.display(v)
+                                })
+                                .unwrap_or_default(),
                             Err(error) => format!("<error: {error}>"),
                         };
                     }

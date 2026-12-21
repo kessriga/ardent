@@ -1,4 +1,7 @@
-use super::{DeclarationValue, PROPERTY, Program, PropertyDefinition, TagDefinitions, ValueType};
+use super::{
+    Contribution, DeclarationValue, PROPERTY, Program, PropertyDefinition, PropertyReceiver,
+    ResolvedProperty, TagDefinitions, ValueType,
+};
 use crate::commands::Operation;
 use crate::view::FieldValue;
 use ardent_model as model;
@@ -13,8 +16,31 @@ const FORMULA: &str = "system.property.formula";
 /// Typed inputs for a caller evaluating a property formula on a tag or node.
 pub struct PropertyInputs<'a> {
     pub local: Option<&'a FieldValue>,
-    pub replacement: Option<FieldValue>,
-    pub union: Option<FieldValue>,
+    pub replacement: Option<&'a FieldValue>,
+    pub key: &'a str,
+    pub kind: ValueType,
+    defs: &'a TagDefinitions,
+    receiver: PropertyReceiver<'a>,
+    child_default: Option<&'a FieldValue>,
+}
+
+impl PropertyInputs<'_> {
+    /// Walk and deduplicate contributions only when the expression requests the union.
+    pub fn union(&self) -> Option<FieldValue> {
+        self.kind.item_type()?;
+        let (base, tags) = self.receiver.prototypes();
+        let own = match self.receiver {
+            PropertyReceiver::Tag(_) => None,
+            PropertyReceiver::Node { .. } => self.local,
+        };
+        self.defs.union_value(
+            base,
+            tags,
+            self.key,
+            self.kind,
+            self.child_default.into_iter().chain(own),
+        )
+    }
 }
 
 pub(super) fn compile(text: &str) -> Result<Program, String> {
@@ -115,26 +141,28 @@ pub(super) fn union_lists(kind: ValueType, values: Vec<FieldValue>) -> Option<Fi
 }
 
 impl TagDefinitions {
-    /// An explicit clear replaces inherited values but contributes no items to a union.
+    /// Read the validated binding before a custom formula replaces its effective value.
     pub fn property_inputs<'a>(
-        &self,
-        base: &str,
-        tags: &[String],
-        key: &str,
+        &'a self,
+        receiver: PropertyReceiver<'a>,
+        key: &'a str,
         kind: ValueType,
-        local: Option<&'a Option<FieldValue>>,
+        child_default: Option<&'a Option<FieldValue>>,
+        bound: &'a ResolvedProperty,
     ) -> PropertyInputs<'a> {
-        let replacement = local
-            .cloned()
-            .unwrap_or_else(|| self.replacement_value(base, tags, key));
-        let local = local.and_then(Option::as_ref);
-        let union = kind
-            .item_type()
-            .and_then(|_| self.union_value(base, tags, key, kind, local));
+        let replacement = bound.effective.as_ref().ok().and_then(Option::as_ref);
+        let local = match &bound.local {
+            Some(Contribution::Set(value)) => Some(value),
+            _ => None,
+        };
         PropertyInputs {
             local,
             replacement,
-            union,
+            defs: self,
+            receiver,
+            key,
+            kind,
+            child_default: child_default.and_then(Option::as_ref),
         }
     }
 
@@ -156,13 +184,13 @@ impl TagDefinitions {
         })
     }
 
-    pub fn union_value(
+    pub fn union_value<'a>(
         &self,
         base: &str,
         tags: &[String],
         key: &str,
         kind: ValueType,
-        local: Option<&FieldValue>,
+        contributions: impl IntoIterator<Item = &'a FieldValue>,
     ) -> Option<FieldValue> {
         if matches!(key, "system.tag.invariants" | "system.action.preconditions") {
             let action = (key == "system.action.preconditions").then_some(base);
@@ -191,7 +219,7 @@ impl TagDefinitions {
             }
         })
         .ok()?;
-        values.extend(local.cloned());
+        values.extend(contributions.into_iter().cloned());
         union_lists(kind, values)
     }
 
@@ -264,12 +292,12 @@ impl PropertyDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::Config, properties::DeclarationField, yaml};
+    use crate::{config::Config, properties::DeclarationField, tags::PropertyBinding, yaml};
     use std::error::Error;
 
     #[test]
     fn union_of_command_references_does_not_create_grants() -> Result<(), Box<dyn Error>> {
-        use crate::tags::FormatTag;
+        use crate::tags::{FormatTag, Source};
         let mut defs = TagDefinitions::default();
         for owner in ["demo.a", "demo.b"] {
             defs.formats.insert(
@@ -292,6 +320,26 @@ mod tests {
             Some(FieldValue::Texts(vec![">demo.sort".into()]))
         );
         assert_eq!(defs.commands("demo.a", &tags).len(), 1);
+        let property = ResolvedProperty {
+            local: None,
+            calculation: None,
+            input_dependent: false,
+            effective: Ok(defs.prototype_field_value("demo.a", &tags, key)),
+        };
+        assert_eq!(
+            defs.property_origin(
+                PropertyReceiver::Node {
+                    base: "demo.a",
+                    tags: &tags,
+                    path: "node"
+                },
+                key,
+                &property,
+                None
+            )
+            .sources,
+            [Source::Entity("demo.a"), Source::Entity("demo.b")]
+        );
         assert!(defs.formats["demo.a"].workspace_actions.is_empty());
         Ok(())
     }
@@ -401,25 +449,57 @@ tag-definitions:
         )?
         .tag_definitions;
         let key = "review.labels";
-        let inputs = defs.property_inputs("combined", &[], key, ValueType::StringList, None);
+        let mut def = defs.property_definition(key).ok_or("labels")?;
+        def.formula = FormulaSetting::Expression("union(this).filter(x, true)".into());
+        let bind = |base, tags: &[String], local| {
+            defs.resolve_property(
+                base,
+                tags,
+                key,
+                PropertyBinding {
+                    definition: Some(&def),
+                    local,
+                    ..Default::default()
+                },
+            )
+        };
+        let inherited = bind("combined", &[], None);
+        let inputs = defs.property_inputs(
+            PropertyReceiver::Node {
+                base: "combined",
+                tags: &[],
+                path: "node",
+            },
+            key,
+            ValueType::StringList,
+            None,
+            &inherited,
+        );
         assert!(inputs.local.is_none());
         assert_eq!(
             inputs.replacement,
-            Some(FieldValue::Texts(vec!["d".into(), "e".into(), "e".into()]))
+            Some(&FieldValue::Texts(vec!["d".into(), "e".into(), "e".into()]))
         );
         let tags = ["first".into(), "second".into()];
-        let cleared = defs.property_inputs("", &tags, key, ValueType::StringList, Some(&None));
+        let receiver = PropertyReceiver::Node {
+            base: "",
+            tags: &tags,
+            path: "node",
+        };
+        let clear = bind("", &tags, Some(None));
+        let cleared = defs.property_inputs(receiver, key, ValueType::StringList, None, &clear);
         assert!(cleared.replacement.is_none());
         assert_eq!(
-            cleared.union,
+            cleared.union(),
             Some(FieldValue::Texts(
                 ["a", "b", "c", "d"].map(String::from).into()
             ))
         );
         let own = Some(FieldValue::Texts(vec!["d".into(), "e".into(), "e".into()]));
-        let assigned = defs.property_inputs("", &tags, key, ValueType::StringList, Some(&own));
-        assert_eq!(assigned.replacement, own);
-        assert_eq!(assigned.union, inputs.union);
+        let bound = bind("", &tags, Some(own.clone()));
+        let assigned = defs.property_inputs(receiver, key, ValueType::StringList, None, &bound);
+        assert_eq!(assigned.replacement, own.as_ref());
+        assert_eq!(assigned.union(), inputs.union());
         assert_eq!(
             defs.tag_property_value("combined", key).as_deref(),
             Some(r#"["a","b","c","d","e"]"#)

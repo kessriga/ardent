@@ -38,7 +38,8 @@ The Ardent Inspector groups the first property under `#urgent`. An edit still ta
 
 - The child `note` inherits priority 5 until a local zero overrides it.
 - The ticket disables the `edit` action and keeps both grantors.
-- A supplied formula result is 10 while its replacement input stays 5.
+- A supplied formula result is 10 while its replacement input stays 5. The [evaluator example](../ardent-eval/README.md)
+  runs the formula on the same inputs.
 - The budget is a native `Money` worth 25 USD.
 - An assignee declared as `Person` retains the concrete type `Employee` and ID 42 after decoding.
 

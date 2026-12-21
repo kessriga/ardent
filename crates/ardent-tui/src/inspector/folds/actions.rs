@@ -191,11 +191,7 @@ fn group(
     grants: &[Grant<'_>],
     definitions: &TagDefinitions,
 ) -> Field {
-    let name = if verb == ActionVerb::SetProperty {
-        "set-property"
-    } else {
-        "create-node"
-    };
+    let name = verb.name("");
     let choices: Vec<_> = grants.iter().filter(|g| g.verb == verb).collect();
     let mut tags = Vec::new();
     for tag in choices.iter().flat_map(|g| g.granted_by) {
@@ -249,16 +245,7 @@ fn group(
 }
 
 fn standalone(owner: &ActionOwner, grant: &Grant<'_>, definitions: &TagDefinitions) -> Field {
-    let name = match grant.verb {
-        ActionVerb::UnsetValue => "unset-value",
-        ActionVerb::RestoreValue => "restore-value",
-        ActionVerb::DeleteProperty => "delete-property",
-        ActionVerb::AppendListItem => "append-list-item",
-        ActionVerb::AddProperty => "add-property",
-        ActionVerb::Workspace => grant.target,
-        ActionVerb::MoveNode => "move-node",
-        _ => "delete-node",
-    };
+    let name = grant.verb.name(grant.target);
     let action = definitions.action_metadata(grant.verb, name);
     let mut fields = action_values(name, &action);
     fields.extend(preconditions(owner, name, definitions));

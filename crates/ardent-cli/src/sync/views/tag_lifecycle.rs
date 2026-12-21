@@ -12,8 +12,9 @@ use ardent_core::tags::{DISABLED_ACTIONS, NODE, TagDefinitions, TagSource};
 use ardent_core::view::{Status, ViewEntry};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 
-use super::{Context, children, files, read_regular, rename, reorder, requirements, resolve};
+use super::{Context, files, read_regular, rename, reorder, requirements, resolve};
 use crate::sync::actions::discovery;
+use crate::sync::validation::{Proposal, RequiredValues};
 use crate::sync::{self, Report, definition_edit, hash_part};
 use references::Edit;
 
@@ -30,7 +31,7 @@ type Writes = BTreeMap<PathBuf, (Option<String>, String)>;
 struct Snapshot {
     config: String,
     files: files::Files,
-    outlines: BTreeMap<String, Outline>,
+    context: Context,
     complete: bool,
     revision: String,
 }
@@ -86,7 +87,7 @@ impl Snapshot {
             }
         }
         // A missing anchor can move into a tracked source with no tag view of its own.
-        if moved || report.tag_definitions.has_project_requirements() {
+        if moved || requirements::has_value_checks(&report.tag_definitions, &files) {
             for (file, format) in tracked {
                 if outlines.contains_key(file) {
                     continue;
@@ -111,7 +112,12 @@ impl Snapshot {
         Ok(Self {
             config,
             files,
-            outlines,
+            context: Context {
+                outlines: outlines.into(),
+                source_hashes: BTreeMap::new(),
+                incomplete_children: false,
+                moved_parents: Default::default(),
+            },
             complete,
             revision: hash.finalize().to_hex().to_string(),
         })
@@ -120,33 +126,29 @@ impl Snapshot {
     fn change(
         mut self,
         dir: &Path,
-        defs: &TagDefinitions,
+        report: &mut Report,
         edit: &Edit<'_>,
-        validate: impl FnOnce(&TagDefinitions, &Context, &files::Files) -> io::Result<()>,
+        validate: impl FnOnce(&Report, &TagDefinitions, Context, &files::Files) -> io::Result<()>,
     ) -> io::Result<(Writes, usize)> {
+        let defs = &report.tag_definitions;
         let (updated, next, mut uses) = config::change(dir, &self.config, defs, edit)?;
         let mut writes = Writes::new();
         if self.config != updated {
             writes.insert(FILE_NAME.into(), (Some(self.config), updated));
         }
         let literals = next.fixed_string_fields();
-        let mut context = Context {
-            outlines: self.outlines.into(),
-            source_hashes: BTreeMap::new(),
-            incomplete_children: false,
-            moved_parents: Default::default(),
-        };
-        if edit.new.is_none() {
-            children::project(
-                dir,
-                &mut context,
-                &self.files,
-                &Default::default(),
-                defs,
-                self.complete,
-            )?;
-        }
-        let index = context.index();
+        let current = requirements::Revision::prepare(
+            dir,
+            Context {
+                outlines: self.context.outlines.clone(),
+                ..Default::default()
+            },
+            &self.files,
+            defs,
+            self.complete,
+        )?;
+        report.reference_targets = current.targets.unwrap_or_default();
+        let index = current.context.index();
         for (path, stored) in &mut self.files {
             let mut changed = false;
             for entry in &mut stored.view.entries {
@@ -189,7 +191,7 @@ impl Snapshot {
                 );
             }
         }
-        validate(&next, &context, &self.files)?;
+        validate(report, &next, self.context, &self.files)?;
         Ok((writes, uses))
     }
 }
@@ -336,12 +338,12 @@ pub(crate) fn preview(dir: &Path, report: &mut Report, name: &str) -> io::Result
     let revision = snapshot.revision.clone();
     let (_, count) = snapshot.change(
         dir,
-        &report.tag_definitions,
+        report,
         &Edit {
             old: name,
             new: None,
         },
-        |_, _, _| Ok(()),
+        |_, _, _, _| Ok(()),
     )?;
     Ok((count, revision))
 }
@@ -358,42 +360,35 @@ pub(crate) fn commit(
     if snapshot.revision != revision {
         return Err(stale());
     }
-    if replacement.is_none() || report.tag_definitions.has_invariants() {
+    if replacement.is_none()
+        || report.tag_definitions.has_invariants()
+        || report.tag_definitions.has_project_requirements()
+    {
         discovery::load_required_views(dir, report)?;
     }
+    let complete = snapshot.complete;
     let (writes, _) = snapshot.change(
         dir,
-        &report.tag_definitions,
+        report,
         &Edit {
             old: name,
             new: replacement,
         },
-        |candidate, context, files| {
-            crate::browse::validate_requirements(candidate, report).map_err(io::Error::other)?;
-            requirements::check_invariants(dir, report, candidate, context, files)?;
-            if replacement.is_some() || !candidate.has_project_requirements() {
-                return Ok(());
-            }
-            let missing =
-                requirements::missing_values(dir, report, candidate, context, files, None)?;
-            if missing.is_empty() {
-                return Ok(());
-            }
-            // An external edit can leave a node incomplete before this deletion.
-            let before = requirements::missing_values(
-                dir,
+        |report, candidate, sources, files| {
+            let proposed =
+                requirements::Revision::prepare(dir, sources, files, candidate, complete)?;
+            proposed.check(
                 report,
-                &report.tag_definitions,
-                context,
-                &rename::inventory(dir)?,
-                None,
-            )?;
-            for (field, error) in missing {
-                if !before.contains_key(&field) {
-                    return Err(error);
-                }
-            }
-            Ok(())
+                files,
+                Proposal {
+                    values: if replacement.is_none() {
+                        RequiredValues::All
+                    } else {
+                        RequiredValues::Calculated
+                    },
+                    ..Default::default()
+                },
+            )
         },
     )?;
     reorder::property::publish(dir, writes, active, || {

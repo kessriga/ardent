@@ -9,6 +9,7 @@ use ardent_core::actions::DraftProperty;
 use ardent_core::config::Config;
 use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::tags::{PropertyChoice, TagDefinitions, TagSource, ValueType};
+use ardent_eval::inherited;
 use ardent_format::{FormatPlugin, InstalledPackages, ValuePlugins};
 
 use crate::sync::views::reference_choices::{self, CreationChoices};
@@ -60,29 +61,13 @@ impl ReferenceSources {
                     &walk.files
                 }
             };
-            let mut outlines = BTreeMap::new();
-            for entry in files {
-                if !active() {
-                    return Err(io::Error::other("Planning cancelled"));
-                }
-                let bytes = match staged.as_ref().and_then(|sources| sources.get(&entry.path)) {
-                    Some(stage) => Ok(Cow::Borrowed(stage.bytes.as_slice())),
-                    None => source::read_relative(root, entry.path.as_ref()).map(Cow::Owned),
-                };
-                if let Ok(bytes) = bytes
-                    && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
-                {
-                    outlines.insert(entry.path.clone(), outline);
-                }
-            }
-            *self = Self::Ready(CreationChoices::from_outlines(
-                &root.join(ARDENT_DIR),
-                outlines,
+            *self = Self::Ready(live_choices(
+                root,
+                files,
+                formats,
+                staged.as_deref(),
                 definitions,
-                staged
-                    .iter()
-                    .flat_map(|sources| sources.iter())
-                    .map(|(file, stage)| (file.as_str(), stage.tags.as_ref())),
+                active,
             )?);
         }
         match self {
@@ -92,6 +77,40 @@ impl ReferenceSources {
             )),
         }
     }
+}
+
+pub(in crate::sync) fn live_choices(
+    root: &Path,
+    files: &[TrackedFile],
+    formats: &mut [FormatPlugin],
+    staged: Option<&BTreeMap<String, super::StagedSource>>,
+    definitions: &TagDefinitions,
+    active: &dyn Fn() -> bool,
+) -> io::Result<CreationChoices> {
+    let mut outlines = BTreeMap::new();
+    for entry in files {
+        if !active() {
+            return Err(io::Error::other("Planning cancelled"));
+        }
+        let bytes = match staged.and_then(|sources| sources.get(&entry.path)) {
+            Some(stage) => Ok(Cow::Borrowed(stage.bytes.as_slice())),
+            None => source::read_relative(root, entry.path.as_ref()).map(Cow::Owned),
+        };
+        if let Ok(bytes) = bytes
+            && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
+        {
+            outlines.insert(entry.path.clone(), outline);
+        }
+    }
+    CreationChoices::from_outlines(
+        &root.join(ARDENT_DIR),
+        outlines,
+        definitions,
+        staged
+            .into_iter()
+            .flatten()
+            .map(|(file, stage)| (file.as_str(), stage.tags.as_ref())),
+    )
 }
 
 pub(in crate::sync) fn validate_value(
@@ -308,7 +327,7 @@ fn resolve_catalog(
     )
     .map_err(io::Error::other)?;
     report.browse_formats = formats;
-    crate::browse::validate_requirements(&schema, &report).map_err(io::Error::other)?;
+    inherited::validate_requirements(&schema, &report).map_err(io::Error::other)?;
     if !report.errors.is_empty() {
         return Err(io::Error::other(report.errors.join("\n")));
     }
@@ -329,17 +348,23 @@ pub(in crate::sync) fn tag_creation_references(
     fields: &[DraftProperty],
     active: &dyn Fn() -> bool,
 ) -> io::Result<Option<CreationChoices>> {
-    let mut sources = ReferenceSources::Pending {
-        staged: None,
-        root: project.root.clone(),
-        files: ReferenceFiles::Listed(std::mem::take(&mut report.tracked_files)),
-        formats: report.browse_formats.clone(),
-    };
-    sources.for_fields(fields, &report.tag_definitions, active)?;
-    Ok(match sources {
-        ReferenceSources::Ready(choices) => Some(choices),
-        _ => None,
-    })
+    if !fields
+        .iter()
+        .any(|field| field.required && field.value_type.choice_kind() == ValueType::Reference)
+        && !ardent_eval::needs_reference_targets(&report.tag_definitions, std::iter::empty())
+    {
+        return Ok(None);
+    }
+    let choices = live_choices(
+        &project.root,
+        &report.tracked_files,
+        &mut report.browse_formats,
+        None,
+        &report.tag_definitions,
+        active,
+    )?;
+    report.reference_targets = choices.targets.clone();
+    Ok(Some(choices))
 }
 
 pub(super) fn format(
@@ -401,7 +426,7 @@ pub(super) fn format(
     )
     .map_err(io::Error::other)?;
     report.browse_formats.clone_from(&formats);
-    crate::browse::validate_requirements(&definitions, &report).map_err(io::Error::other)?;
+    inherited::validate_requirements(&definitions, &report).map_err(io::Error::other)?;
     if !required_references {
         return Ok((
             formats.swap_remove(selected.format),

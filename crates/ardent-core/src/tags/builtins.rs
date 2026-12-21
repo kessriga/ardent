@@ -6,6 +6,7 @@ use super::{
     TagExpressions, ValueType, type_entities,
 };
 use crate::commands::{CREATE, Operation};
+use crate::view::FieldValue;
 
 pub const NODE_COMMANDS: &[(&str, &str)] = &[(CREATE, "Create")];
 
@@ -294,12 +295,11 @@ fn declared_default(key: &str) -> Option<DeclarationValue> {
     }
 }
 
-pub(super) fn default_value(key: &str) -> Option<String> {
+pub(super) fn default_value(key: &str) -> Option<FieldValue> {
     if key == "system.root.show-when-empty" {
         return None;
     }
-    let definition = property(key)?;
-    definition.kind()?.display(&definition.default?.into())
+    property(key)?.default.map(Into::into)
 }
 
 pub(super) fn requirements(owner: &str) -> &'static [&'static str] {

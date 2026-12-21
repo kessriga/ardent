@@ -28,6 +28,82 @@ fn successful(output: Output) -> Result<String, Box<dyn std::error::Error>> {
 }
 
 #[test]
+fn a_required_tag_reference_protects_its_target_without_nodes_or_invariants() -> TestResult {
+    let project = Project::new()?;
+    let file = "other.md";
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      link: {type: reference, formula: '"@[other.md#Target]"'}
+    requires: [review.link]
+"#;
+    project.write(".ardent/config.yaml", config)?;
+    project.write(file, "# Target\n")?;
+    for verb in ["preview", "run"] {
+        let output = action(&project, &[verb, "other.md#Target", "delete-node"])?;
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{message}");
+        assert!(
+            message.contains("#review: review.link") && message.contains("@[other.md#Target]"),
+            "{message}"
+        );
+        assert_eq!(fs::read_to_string(project.path(file))?, "# Target\n");
+        assert_eq!(
+            fs::read_to_string(project.path(".ardent/config.yaml"))?,
+            config
+        );
+    }
+    project.write(file, "")?;
+    for _ in 0..2 {
+        let sync = project.sync()?;
+        sync.assert_success();
+        assert_eq!(sync.stderr().matches("#review: review.link").count(), 1);
+    }
+    project.write(file, "# Target\n")?;
+    assert!(!project.sync()?.stderr().contains("review.link"));
+    Ok(())
+}
+
+#[test]
+fn deleting_a_calculated_target_checks_unchanged_files_before_writing() -> TestResult {
+    let project = Project::new()?;
+    project.write("other.md", "# Target\n")?;
+    project.write("notes.md", "# Referrer\n")?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      link: {type: reference, formula: '"@[other.md#Target]"'}
+    requires: [review.link]
+tag-extensions:
+  markdown.heading:
+    tags: [review]
+"#;
+    for rule in [
+        "",
+        r#"    invariants:
+      - {name: valid, formula: 'node.properties.link == "@[other.md#Target]"', message: Expected a valid link}
+"#,
+    ] {
+        project.write(".ardent/config.yaml", &format!("{config}{rule}"))?;
+        for verb in ["preview", "run"] {
+            let result = action(&project, &[verb, "other.md#Target", "delete-node"])?;
+            let message = String::from_utf8_lossy(&result.stderr);
+            assert!(!result.status.success(), "{message}");
+            assert!(message.contains("review.link"), "{message}");
+            if !rule.is_empty() {
+                assert!(message.contains("Expected a valid link"), "{message}");
+            }
+            assert_eq!(fs::read_to_string(project.path("other.md"))?, "# Target\n");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn deleting_a_rust_function_removes_its_annotations_and_intervening_comments() -> TestResult {
     let project = Project::new()?;
     let file = "lib.rs";

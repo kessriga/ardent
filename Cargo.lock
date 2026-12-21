@@ -129,6 +129,7 @@ name = "ardent-cli"
 version = "0.0.0"
 dependencies = [
  "ardent-core",
+ "ardent-eval",
  "ardent-execution",
  "ardent-format",
  "ardent-rust-move",
@@ -172,6 +173,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ardent-eval"
+version = "0.0.0"
+dependencies = [
+ "ardent-core",
+ "ardent-format",
+ "ardent-source",
+ "blake3",
+ "jiff",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ use ardent_core::view::ViewFile;
 use ardent_core::{layout, yaml};
 
 use super::*;
+use crate::browse::{CANDIDATE_SESSIONS, FILE_EVALUATIONS};
 use crate::sync::{Project, views};
 
 const NOTES: &str = include_str!("../../../../../../examples/notes.md");
@@ -1082,12 +1083,65 @@ tag-definitions:
 }
 
 #[test]
+fn editing_rechecks_the_selected_row_on_an_unassigned_project_tag() -> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let session = Project::new(temp.path());
+    let path = temp.path().join(layout::ARDENT_DIR).join("config.yaml");
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      divisor: {type: integer, formula: '10 / this.value'}
+      length: {type: integer, formula: 'size(node.name)'}
+    fields: {review.divisor: 2}
+    requires: [review.divisor, review.length]
+  broken: {base: review, fields: {review.divisor: 0}}
+"#;
+    fs::write(&path, config)?;
+    let defs = Config::from_yaml(config)?.tag_definitions;
+    let key = "review.divisor";
+    let target = EditTarget {
+        kind: EditKind::TagField {
+            owner: "review".into(),
+            declaration: ValueType::Integer,
+            local: defs.local_tag_field_value("review", key).cloned(),
+        },
+        file: "Tags".into(),
+        node: "Tags#project/review".into(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: key.into(),
+        row_name: key.into(),
+        original: "2".into(),
+    };
+    let error = save_edit(&session, &target, "0", &|| true).expect_err("division by zero");
+    let message = error.to_string();
+    assert!(
+        message.contains(key) && message.contains("Division by zero"),
+        "{message}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, config);
+    save_edit(&session, &target, "5", &|| true)?;
+    assert!(fs::read_to_string(&path)?.contains("review.divisor: 5"));
+    let report = sync::run_at(&session, Run::Once).map_err(|e| e.to_string())?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
+    assert!(report.warnings[0].contains("#broken: review.divisor"));
+    Ok(())
+}
+
+#[test]
 fn editing_rechecks_the_selected_row_before_restoring_a_required_tag_field()
 -> Result<(), Box<dyn Error>> {
     let project = project()?;
     let root = project.path();
     let path = root.join(layout::ARDENT_DIR).join("config.yaml");
-    for formula in ["this.value", "7"] {
+    for (formula, failure) in [
+        ("this.value", Some("required")),
+        ("this.value == null ? 1 : this.value", Some("Score too low")),
+        ("7", None),
+    ] {
         let config = format!(
             "schema: 1
 formats: {{markdown: {{}}}}
@@ -1096,6 +1150,8 @@ tag-definitions:
     properties:
       score: {{type: integer, required: true, formula: '{formula}'}}
     fields: {{review.score: 4}}
+    invariants:
+      - {{name: minimum, formula: 'entity.properties.score >= 4', message: Score too low}}
 "
         );
         fs::write(&path, &config)?;
@@ -1120,9 +1176,9 @@ tag-definitions:
         };
         let result = save_edit(&Project::new(root), &target, "", &|| true);
         let saved = fs::read_to_string(&path)?;
-        if formula == "this.value" {
-            let error = result.expect_err("the local value is the only input");
-            assert!(error.to_string().contains("required"), "{error}");
+        if let Some(expected) = failure {
+            let error = result.expect_err("invalid restored score");
+            assert!(error.to_string().contains(expected), "{error}");
             assert_eq!(saved, config);
         } else {
             result?;
@@ -2317,7 +2373,9 @@ tag-extensions:
     }
     let other = target_for(&saved.entries[1])?;
     save_edit(&project, &other, "3", &|| true)?;
+    FILE_EVALUATIONS.set(0);
     save_edit(&project, &restore, "", &|| true)?;
+    assert_eq!(FILE_EVALUATIONS.get(), 1, "restore uses the proposed file");
     let saved = ViewFile::from_yaml(&fs::read_to_string(dir.join(TAG_PATH))?)?;
     assert!(!saved.entries[0].fields.contains_key("issue.priority"));
     assert_eq!(
@@ -2329,6 +2387,48 @@ tag-extensions:
             .iter()
             .all(|e| e.fields.get("issue.priority") == Some(&FieldValue::Integer(5)))
     );
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_shares_draft_and_final_sessions_across_files()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    fs::write(
+        &path,
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  issue:
+    properties:
+      score: {type: integer, default: 5, formula: 'this.value * 2'}
+tag-extensions:
+  markdown.heading: {tags: [issue]}
+"#,
+    )?;
+    let files = ["notes.md", "other.md"];
+    for file in files {
+        fs::write(temp.path().join(file), "# Task\n")?;
+    }
+    let target = declaration_target(&path, "issue", DeclarationField::TagRequires)?;
+    CANDIDATE_SESSIONS.set(0);
+    FILE_EVALUATIONS.set(0);
+    save_edit(&Project::new(temp.path()), &target, "issue.score", &|| true)?;
+    assert_eq!(
+        CANDIDATE_SESSIONS.get(),
+        2,
+        "one draft and one final session"
+    );
+    assert_eq!(FILE_EVALUATIONS.get(), 2 * files.len());
+    for file in files {
+        let view = ViewFile::from_yaml(&fs::read_to_string(dir.join(view_path(file, TAG_VIEW)))?)?;
+        assert_eq!(
+            view.entries[0].fields["issue.score"],
+            FieldValue::Integer(5)
+        );
+    }
     Ok(())
 }
 
@@ -2575,6 +2675,281 @@ tag-definitions:
     assert!(failure.to_string().contains("issue.score"), "{failure}");
     assert_eq!(fs::read_to_string(&path)?, config);
     assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_and_references_from_unchanged_files()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    fs::write(temp.path().join("reviewer.md"), "# Referrer\n")?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  eligible: {}
+  review:
+    properties:
+      score: {type: reference, target-tag: eligible, formula: '"@[notes.md#list.1/item.2]"'}
+    requires: [review.score]
+tag-extensions:
+  markdown.heading:
+    tags: [review]
+"#;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["eligible".into()]));
+    let target = EditTarget {
+        kind: EditKind::AssignedTags {
+            type_tag: "markdown.checkbox".into(),
+            fingerprint: entry.anchor.link.fingerprint.clone(),
+            original: vec!["eligible".into()],
+            tags: vec![],
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing entry ID")?,
+        field: "system.root.tags".into(),
+        row_name: "system.root.tags".into(),
+        original: "#eligible".into(),
+    };
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    let session = Project::new(temp.path());
+    let reject_removal = |reason: &str| -> Result<(), Box<dyn Error>> {
+        let error = save_edit(&session, &target, "", &|| true).expect_err("lost reference target");
+        let message = error.to_string();
+        assert!(
+            message.contains("reviewer.md#Referrer") && message.contains(reason),
+            "{message}"
+        );
+        assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+        Ok(())
+    };
+    let path = dir.join("config.yaml");
+    fs::write(&path, config)?;
+    reject_removal("review.score")?;
+    fs::write(
+        &path,
+        format!(
+            r#"{config}    invariants:
+      - {{name: valid, formula: 'node.properties.score == "@[notes.md#list.1/item.2]"', message: Expected eligible target}}
+"#
+        ),
+    )?;
+    reject_removal("valid")?;
+    fs::write(path, format!("{config}views: {{markdown-task: {{}}}}\n"))?;
+    layout::write_atomic(&dir, VIEW_PATH, VIEW.as_bytes())?;
+    for _ in 0..2 {
+        let report = sync::run_at(&session, Run::Once).map_err(|e| e.to_string())?;
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+    reject_removal("review.score")?;
+    assert_eq!(fs::read_to_string(dir.join(VIEW_PATH))?, VIEW);
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_against_saved_and_calculated_values()
+-> Result<(), Box<dyn Error>> {
+    let max = ValueType::Integer
+        .setting_fields()
+        .iter()
+        .find(|s| s.name == "max")
+        .ok_or("missing maximum")?;
+    let bound = DeclarationField::type_setting(ValueType::Integer, *max);
+    let target_tag =
+        DeclarationField::type_setting(ValueType::Reference, ReferenceType::TARGET_TAG);
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let path = dir.join("config.yaml");
+    let session = Project::new(temp.path());
+    fs::write(temp.path().join("notes.md"), "# Note\n")?;
+    for (property, field, invalid, valid) in [
+        (
+            "{type: {integer: {max: 5}}, formula: 'size(node.name)'}",
+            bound,
+            "3",
+            "4",
+        ),
+        (
+            r#"{type: reference, formula: '"@[notes.md#" + node.name + "]"'}"#,
+            target_tag,
+            "markdown.checkbox",
+            "markdown.heading",
+        ),
+    ] {
+        let config = format!(
+            "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    properties:\n      score: {property}\n    requires: [review.score]\ntag-extensions:\n  markdown.heading: {{tags: [review]}}\n"
+        );
+        fs::write(&path, &config)?;
+        let target = declaration_target(&path, "review.score", field)?;
+        let error =
+            save_edit(&session, &target, invalid, &|| true).expect_err("invalid calculation");
+        assert!(
+            error.to_string().contains("notes.md#Note: review.score"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&path)?, config);
+        save_edit(&session, &target, valid, &|| true)?;
+        assert_eq!(
+            declaration_target(&path, "review.score", field)?.original,
+            valid
+        );
+    }
+
+    fs::write(temp.path().join("notes.md"), NOTES)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let fields = &mut view.entries[0].fields;
+    fields.clear();
+    fields.insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    fields.insert("review.score".into(), FieldValue::Integer(4));
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    for rules in [
+        "",
+        "    invariants: [{name: valid, formula: 'true', message: Valid}]\n",
+    ] {
+        let config = format!(
+            "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    properties:\n      score: {{type: {{integer: {{max: 5}}}}}}\n{rules}"
+        );
+        fs::write(&path, &config)?;
+        let target = declaration_target(&path, "review.score", bound)?;
+        let error = save_edit(&session, &target, "3", &|| true).expect_err("invalid saved value");
+        assert!(error.to_string().contains("review.score"), "{error}");
+        assert_eq!(fs::read_to_string(&path)?, config);
+        assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+        save_edit(&session, &target, "4", &|| true)?;
+        assert_eq!(
+            declaration_target(&path, "review.score", bound)?.original,
+            "4"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_and_dependent_calculations_without_invariants()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      divisor: integer
+      result: {type: integer, formula: '10 / node.properties.divisor'}
+    requires: [review.divisor, review.result]
+"#;
+    fs::write(dir.join("config.yaml"), config)?;
+    let mut view = ViewFile::from_yaml(TAGS)?;
+    let entry = &mut view.entries[0];
+    entry.fields.clear();
+    entry
+        .fields
+        .insert("tags".into(), FieldValue::Texts(vec!["review".into()]));
+    entry
+        .fields
+        .insert("review.divisor".into(), FieldValue::Integer(2));
+    let target = EditTarget {
+        kind: EditKind::Tag {
+            declaration: ValueType::Integer,
+            original: FieldValue::Integer(2),
+        },
+        file: "notes.md".into(),
+        node: entry.anchor.link.path.clone(),
+        plugin: TAG_VIEW.into(),
+        entry: entry.id.clone().ok_or("missing entry ID")?,
+        field: "review.divisor".into(),
+        row_name: "review.divisor".into(),
+        original: "2".into(),
+    };
+    let original = yaml::to_string(&view)?;
+    layout::write_atomic(&dir, TAG_PATH, original.as_bytes())?;
+    let session = Project::new(temp.path());
+    let error = save_edit(&session, &target, "0", &|| true).expect_err("division by zero");
+    assert!(error.to_string().contains("review.result"), "{error}");
+    assert_eq!(fs::read_to_string(dir.join(TAG_PATH))?, original);
+    fs::write(
+        dir.join("config.yaml"),
+        config.replace("node.properties.divisor", "0"),
+    )?;
+    save_edit(&session, &target, "3", &|| true)?;
+    assert!(fs::read_to_string(dir.join(TAG_PATH))?.contains("review.divisor: 3"));
+    Ok(())
+}
+
+#[test]
+fn editing_rechecks_the_selected_row_and_calculations_that_inherit_a_tag_field()
+-> Result<(), Box<dyn Error>> {
+    let temp = project()?;
+    let dir = temp.path().join(layout::ARDENT_DIR);
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      divisor: integer
+      result: {type: integer, formula: '10 / node.properties.divisor'}
+    fields: {review.divisor: 2}
+    requires: [review.divisor, review.result]
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#;
+    let path = dir.join("config.yaml");
+    fs::write(&path, config)?;
+    fs::write(temp.path().join("other.md"), "# Inheritor\n")?;
+    let defs = Config::browse_settings(config)?.tag_definitions;
+    let key = "review.divisor";
+    let target = EditTarget {
+        kind: EditKind::TagField {
+            owner: "review".into(),
+            declaration: ValueType::Integer,
+            local: defs.local_tag_field_value("review", key).cloned(),
+        },
+        file: "Tags".into(),
+        node: "Tags#project/review".into(),
+        plugin: String::new(),
+        entry: "tag-definitions".into(),
+        field: key.into(),
+        row_name: key.into(),
+        original: "2".into(),
+    };
+    let project = Project::new(temp.path());
+    let error = save_edit(&project, &target, "0", &|| true).expect_err("division by zero");
+    assert!(
+        error
+            .to_string()
+            .contains("other.md#Inheritor: review.result"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&path)?, config);
+    assert!(!dir.join(TAG_PATH).exists());
+    CANDIDATE_SESSIONS.set(0);
+    FILE_EVALUATIONS.set(0);
+    save_edit(&project, &target, "5", &|| true)?;
+    assert_eq!(CANDIDATE_SESSIONS.get(), 1);
+    assert_eq!(FILE_EVALUATIONS.get(), 2, "one evaluation per file");
+    assert!(fs::read_to_string(&path)?.contains("review.divisor: 5"));
+    let plain = config
+        .replace(
+            "      result: {type: integer, formula: '10 / node.properties.divisor'}\n",
+            "",
+        )
+        .replace(", review.result", "");
+    fs::write(&path, plain)?;
+    CANDIDATE_SESSIONS.set(0);
+    FILE_EVALUATIONS.set(0);
+    save_edit(&project, &target, "4", &|| true)?;
+    assert_eq!(CANDIDATE_SESSIONS.get(), 0);
+    assert_eq!(FILE_EVALUATIONS.get(), 0);
+    assert!(fs::read_to_string(&path)?.contains("review.divisor: 4"));
     Ok(())
 }
 

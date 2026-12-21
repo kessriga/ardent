@@ -1,21 +1,98 @@
-//! Evaluate the tag expressions that supply node properties and outline labels.
+//! Evaluate supplied node and tag facts without a terminal or project discovery.
+//!
+//! Bind one revision with [`ResolvedFile::bind`]. [`Rules::resolve`] uses the supplied source, stored entries,
+//! provider functions and failures. Read the typed result with [`ResolvedFile::property`] and its origins
+//! with [`ResolvedFile::origin`]. Use [`Rules::resolve_tags`] once per catalog revision.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use ardent_format::{CelEngine, Formula, FunctionSignature, ValuePlugins};
+use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_core::view::ViewEntry;
+use ardent_format::{CelEngine, FormatPlugin, Formula, FunctionSignature, ValuePlugins};
 
-pub(super) mod inherited;
+pub mod inherited;
 mod inputs;
-pub(crate) mod predicates;
+pub mod predicates;
+pub mod requirements;
 
 use inputs::Inputs;
+mod defaults;
+mod file;
+mod source_inputs;
+pub use defaults::{ChildDefault, Defaults};
+pub use file::{ProviderFields, ResolvedFile};
+pub use source_inputs::{ProviderErrors, SourceInputs, StoredInputs};
+
+/// Current node paths and their tag assignments, supplied once per project revision.
+pub type ReferenceTargets = BTreeMap<String, ReferenceTarget>;
+
+/// Whether evaluation can produce a reference that needs checking against the project revision.
+pub fn needs_reference_targets<'a>(
+    definitions: &TagDefinitions,
+    mut entries: impl Iterator<Item = &'a ViewEntry>,
+) -> bool {
+    definitions
+        .reference_properties()
+        .any(|(_, def)| definitions.custom_formula(&def).is_some())
+        || definitions.computed_expressions().any(|(key, _)| {
+            definitions
+                .declared_property_definition(key)
+                .and_then(|def| def.kind())
+                .is_some_and(|kind| kind.choice_kind() == ValueType::Reference)
+        })
+        || entries.any(|entry| {
+            entry
+                .properties
+                .values()
+                .any(|member| member.declared_type().kind().choice_kind() == ValueType::Reference)
+        })
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReferenceTarget {
+    pub type_tag: String,
+    pub assigned: Vec<String>,
+}
+
+impl ReferenceTarget {
+    pub fn accepts(&self, required: Option<&str>, definitions: &TagDefinitions) -> bool {
+        required.is_none_or(|tag| definitions.matches_tag(&self.type_tag, &self.assigned, tag))
+    }
+}
+
+/// Verified providers and declarations supplied by the host. Evaluation never discovers project files.
+pub trait Environment {
+    fn definitions(&self) -> &TagDefinitions;
+    fn reference_targets(&self) -> Arc<ReferenceTargets> {
+        Arc::default()
+    }
+    fn formats(&self) -> &[FormatPlugin] {
+        &[]
+    }
+    fn values(&self) -> ValuePlugins {
+        ValuePlugins::default()
+    }
+    fn compilation_dir(&self) -> Option<&Path> {
+        None
+    }
+}
+
+impl Environment for TagDefinitions {
+    fn definitions(&self) -> &Self {
+        self
+    }
+}
 
 // Divide each document load's fuel among its active formulas so a costly property cannot starve its peers.
 const DOCUMENT_FUEL: u64 = 240_000_000;
 
 #[derive(Default)]
-pub(super) struct Rules {
-    pub(super) values: ValuePlugins,
+pub struct Rules {
+    /// Consumed by the next file or tag resolution.
+    pub draft: requirements::DraftInputs,
+    pub reference_targets: Arc<ReferenceTargets>,
+    pub values: ValuePlugins,
     programs: BTreeMap<String, Result<Formula, String>>,
     signatures: Vec<FunctionSignature>,
     engine: Option<Result<CelEngine, String>>,
@@ -23,14 +100,29 @@ pub(super) struct Rules {
 }
 
 impl Rules {
-    pub(super) fn set_values(&mut self, values: ValuePlugins) {
+    fn compiled(&mut self, text: &str) -> Result<&mut Formula, String> {
+        let result = self.programs.entry(text.to_owned()).or_insert_with(|| {
+            let engine = self.engine.get_or_insert_with(|| {
+                CelEngine::new(self.cache_dir.as_deref()).map_err(|e| e.to_string())
+            });
+            engine
+                .as_ref()
+                .map_err(Clone::clone)?
+                .with_values(self.values.clone())
+                .compile_with_functions(text, &self.signatures)
+                .map_err(|e| e.to_string())
+        });
+        result.as_mut().map_err(|error| error.clone())
+    }
+
+    pub fn set_values(&mut self, values: ValuePlugins) {
         if self.values.types().next().is_some() || values.types().next().is_some() {
             self.programs.clear();
         }
         self.values = values;
     }
 
-    pub(super) fn set_cache_dir(&mut self, cache_dir: Option<&Path>) {
+    pub fn set_cache_dir(&mut self, cache_dir: Option<&Path>) {
         if self.cache_dir.as_deref() != cache_dir {
             self.engine = None;
             self.programs.clear();
@@ -42,7 +134,7 @@ impl Rules {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::views::{SourceInputs, StoredInputs};
+    use crate::{SourceInputs, StoredInputs};
     use ardent_core::outline::{Outline, ScannedNode};
     use ardent_core::properties::Property;
     use std::sync::Arc;
@@ -70,14 +162,18 @@ mod tests {
         let mut contents =
             engine.compile("children.filter(c, has(c.properties.content)).size()")?;
         let mut descendant_count = engine.compile("descendants.size()")?;
-        let rows = BTreeMap::from([(
-            0,
-            vec![Property {
-                name: "key-name".into(),
-                value: "name".into(),
-                inline: false,
-            }],
-        )]);
+        let source_with_key = || {
+            let mut source = SourceInputs::default();
+            Arc::make_mut(&mut source.rows).insert(
+                0,
+                vec![Property {
+                    name: "key-name".into(),
+                    value: "name".into(),
+                    inline: false,
+                }],
+            );
+            source
+        };
         let stored = StoredInputs::default();
 
         for removed in 0..=2 {
@@ -88,7 +184,7 @@ mod tests {
             ];
             let outline =
                 Outline::build("yaml", "services.yaml", b"x", &source_children[removed..]);
-            let mut source = SourceInputs::default();
+            let mut source = source_with_key();
             for (index, node) in outline.nodes.iter().enumerate() {
                 if node.name() == "name" {
                     let value = if node.path.contains('/') {
@@ -111,7 +207,6 @@ mod tests {
             }
             let inputs = Inputs {
                 properties: &source,
-                resolved: Some(&rows),
                 source_error: None,
                 stored: &stored,
             }
@@ -154,10 +249,9 @@ mod tests {
             ),
         ] {
             let outline = Outline::build("yaml", "services.yaml", b"x", &children);
-            let source = SourceInputs::default();
+            let source = source_with_key();
             let inputs = Inputs {
                 properties: &source,
-                resolved: Some(&rows),
                 source_error: None,
                 stored: &stored,
             }
@@ -181,7 +275,6 @@ mod tests {
         source.include_source(0, &outline.nodes[0], &bytes, &Default::default());
         let inputs = Inputs {
             properties: &source,
-            resolved: None,
             stored: &StoredInputs::default(),
             source_error: None,
         };

@@ -52,10 +52,15 @@ fn tag_and_local_strings_keep_absence_clear_and_empty_separate() -> io::Result<(
     };
     for result in [None, Some(String::new())] {
         let supplied = result.is_some();
-        doc.tag_results
-            .entry("review".into())
-            .or_default()
-            .insert(key.into(), Ok(result));
+        doc.tag_results.entry("review".into()).or_default().insert(
+            key.into(),
+            tags::ResolvedProperty {
+                calculation: None,
+                input_dependent: false,
+                local: None,
+                effective: Ok(result.map(ardent_core::view::FieldValue::Text)),
+            },
+        );
         assert_eq!(row.supplied_empty_string(&doc), supplied);
     }
     let position = (1, 2);

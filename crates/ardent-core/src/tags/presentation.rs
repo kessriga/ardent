@@ -186,23 +186,24 @@ impl TagDefinitions {
         Ok(())
     }
 
+    /// Expressions supplied through a tag's `computed` map, keyed by their destination declaration.
+    pub fn computed_expressions(&self) -> impl Iterator<Item = (&String, &PropertyExpression)> {
+        self.formats
+            .values()
+            .map(|tag| &tag.computed)
+            .chain(self.custom.values().map(|tag| &tag.computed))
+            .flatten()
+    }
+
     /// Whether any tag formula could read stored view inputs in the opened document.
     pub fn has_property_formulas(&self) -> bool {
         self.project_formulas().next().is_some()
-            || self
-                .formats
-                .values()
-                .map(|tag| &tag.computed)
-                .chain(self.custom.values().map(|tag| &tag.computed))
-                .any(|rules| {
-                    rules.values().any(|r| {
-                        matches!(
-                            r,
-                            PropertyExpression::Formula(_)
-                                | PropertyExpression::ConditionalTemplate { .. }
-                        )
-                    })
-                })
+            || self.computed_expressions().any(|(_, expression)| {
+                matches!(
+                    expression,
+                    PropertyExpression::Formula(_) | PropertyExpression::ConditionalTemplate { .. }
+                )
+            })
     }
 
     pub(super) fn expressions_on(&self, owner: &str) -> Option<&TagExpressions> {
