@@ -1,5 +1,5 @@
 //! Resolve an action on a locked source snapshot without publishing its candidate.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io;
 
 use ardent_core::actions::ActionId;
@@ -9,6 +9,7 @@ use ardent_core::actions::{
 };
 use ardent_core::tags::ActionVerb;
 use ardent_core::{outline::Outline, structure};
+use ardent_eval::requirements::{self, DraftInputs};
 
 use crate::sync::{
     creation_store,
@@ -226,20 +227,22 @@ impl Selection {
         native
             .properties
             .extend(resolved.properties.iter().cloned());
-        let mut pending = Vec::new();
-        if let Initialization::Outstanding(properties) = native
+        let checks =
+            requirements::required_calculations(&self.definitions, &outline, &resolved.paths)
+                .map_err(io::Error::other)?;
+        let pending = match native
             .resolve_values(&request.initialization)
             .map_err(io::Error::other)?
         {
-            let (deferred, properties) = self.definitions.split_formula_inputs(properties);
-            if !properties.is_empty() {
+            Initialization::Outstanding(properties) if checks.is_empty() => {
                 return Ok(Preview::Outstanding {
                     scope: candidate_scope,
                     properties,
                 });
             }
-            pending = deferred;
-        }
+            Initialization::Outstanding(properties) => properties,
+            Initialization::Complete(_) => Vec::new(),
+        };
         let stored = resolved.stored(&self.root, &request.initialization)?;
         if !stored.is_empty() {
             edit.stored = Some(creation_store::prepare(
@@ -251,7 +254,6 @@ impl Selection {
                 &self.definitions,
             )?);
         }
-        let checks = resolved.calculations(&self.definitions, &outline)?;
         let source = self.edit_source();
         if !checks.is_empty() || source.needs_result() {
             let candidate = source.candidate(
@@ -259,53 +261,21 @@ impl Selection {
                 &outline,
                 &edit.remapped,
                 None,
-                edit.stored.as_ref().map(|s| s.candidate()),
+                (
+                    edit.stored.as_ref().map(|s| s.candidate()),
+                    DraftInputs::creation(&resolved.paths, &pending).map_err(io::Error::other)?,
+                ),
                 active,
             )?;
             let document = &candidate.document;
-            let depths = if pending.len() > 1 {
-                let receivers = document
-                    .outline
-                    .nodes
-                    .iter()
-                    .map(|node| node.type_tag.as_str())
-                    .collect::<BTreeSet<_>>();
-                crate::browse::validate_receivers(
-                    &document.tag_definitions,
-                    &candidate.report,
-                    receivers.into_iter().map(|base| (base, &[][..], None)),
-                )
-                .map_err(io::Error::other)?
-            } else {
-                BTreeMap::new()
-            };
-            let depth =
-                |field: &DraftProperty| depths.get(&field.declaration).copied().unwrap_or_default();
-            pending.sort_by_key(depth);
-            let mut missing = Vec::new();
-            for field in pending {
-                if missing
-                    .first()
-                    .is_some_and(|first| depth(first) < depth(&field))
-                {
-                    break;
-                }
-                let path = resolved
-                    .paths
-                    .get(&field.owner)
-                    .ok_or_else(initialization::stale)?;
-                if !crate::browse::calculation_present(document, path, &field.declaration)? {
-                    missing.push(field);
-                }
-            }
+            let missing = document
+                .creation_inputs(&candidate.report, &resolved.paths, pending, &checks)
+                .map_err(io::Error::other)?;
             if !missing.is_empty() {
                 return Ok(Preview::Outstanding {
                     scope: candidate_scope,
                     properties: missing,
                 });
-            }
-            for (path, key) in checks {
-                crate::browse::check_calculation(document, &path, &key)?;
             }
             source.validate_candidate(&candidate, &edit.remapped, None)?;
             edit.rewritten = candidate.rewritten;
@@ -379,7 +349,7 @@ impl Selection {
                 parent_tags.insert(parent_index, assigned);
             }
         }
-        Ok(Defaults::resolve(&self.definitions, visible, &parent_tags))
+        Defaults::resolve(&self.definitions, visible, &parent_tags).map_err(io::Error::other)
     }
 
     fn digest(

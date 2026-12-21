@@ -50,6 +50,7 @@ pub(super) fn parse(input: &Json) -> Result<Value, ExecutionError> {
     let invalid = |error| ExecutionError::function_error("properties", error);
     match input.as_array().map(Vec::as_slice) {
         Some([Json::String(id)]) => Err(invalid(format!("{id}: ambiguous property"))),
+        Some([Json::String(id), Json::String(reason)]) => Err(invalid(format!("{id}: {reason}"))),
         Some([Json::String(id), Json::String(kind), Json::String(value)]) => {
             call(kind, None, value).map_err(|error| invalid(format!("{id}: {error}")))
         }

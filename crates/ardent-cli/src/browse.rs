@@ -1,9 +1,5 @@
 //! Connect the terminal browser to project discovery, sync, and the source files on disk.
 
-use ardent_core::project_tags::TagHost;
-use ardent_core::properties::EditTarget;
-use ardent_core::view::{DeletedSubtree, ViewFile};
-pub(crate) use computed::inherited::{tag_results, validate_receivers, validate_requirements};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -13,17 +9,20 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use ardent_core::config::{self, BrowserPreferences};
 use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::outline::{self, Outline};
+use ardent_core::outline::Outline;
+use ardent_core::project_tags::TagHost;
+use ardent_core::properties::EditTarget;
 use ardent_core::structure::{self, Structure};
-use ardent_core::tags::{DeclarationValue, RequiredValueError, TagDefinitions, ValueType};
-use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins, ViewPlugin};
+use ardent_core::tags::{DeclarationValue, TAG_VIEW, TagDefinitions, ValueType};
+use ardent_core::view::ViewFile;
+use ardent_eval::requirements::DraftInputs;
+use ardent_eval::{ProviderFields, ResolvedFile, predicates};
+use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, NodeFunctions, ValuePlugins};
 use ardent_tui::{BrowserTheme, BrowserUpdate, Document};
 
-use crate::sync;
+use crate::sync::{self, source, views::SourceViews};
 
 mod commands;
-mod computed;
-pub(crate) use computed::predicates;
 #[cfg(test)]
 mod computed_tests;
 mod details;
@@ -37,7 +36,6 @@ mod tag_catalog;
 mod theme;
 mod watch;
 
-use crate::sync::{source, views::SourceViews};
 use details::{DocumentPlugins, Documents};
 use refresh::{Preview, Refresh, Revision};
 use theme::ThemeWatcher;
@@ -222,325 +220,93 @@ fn open_document(
     load(root, path, plugins, observed)
 }
 
-pub(crate) fn check_calculation(doc: &Document, path: &str, key: &str) -> io::Result<()> {
-    if calculation_present(doc, path, key)? {
-        return Ok(());
+/// Reuse compiled programs across files of one revision. Each file supplies its own inputs.
+pub(crate) struct Candidates(DocumentPlugins);
+
+impl Candidates {
+    pub(crate) fn new(report: &sync::Report) -> Self {
+        Self(DocumentPlugins::for_candidates(
+            report,
+            &report.tag_definitions,
+        ))
     }
-    Err(missing_value(path, key))
-}
 
-pub(crate) fn missing_value(path: &str, key: &str) -> io::Error {
-    io::Error::other(format!("{path}: {key}: {}", RequiredValueError::Missing))
-}
-
-pub(crate) fn calculation_present(doc: &Document, path: &str, key: &str) -> io::Result<bool> {
-    let node = doc
-        .outline
-        .nodes
-        .iter()
-        .position(|node| node.path == path)
-        .ok_or_else(|| io::Error::other(format!("Missing receiver {path}")))?;
-    for (&(i, row), id) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
-        let declaration = doc.view_declarations.get(id).unwrap_or(id);
-        let local = key.strip_prefix("@self.").is_some_and(|name| {
-            declaration
-                .strip_prefix("@self:")
-                .and_then(|id| id.split_once('.'))
-                .is_some_and(|(_, member)| member == name)
-        });
-        if (declaration == key || local)
-            && let Some(value) = doc.properties.get(&i).and_then(|rows| rows.get(row))
-            && let Some((_, mut def)) = doc.property_definition(i, row)
-        {
-            match doc.requirement_errors.get(&(i, row)) {
-                Some(RequiredValueError::Missing) => return Ok(false),
-                Some(error) => return Err(io::Error::other(format!("{path}: {key}: {error}"))),
-                None => {}
-            }
-            def.required = true;
-            if def.parse(&value.value).is_some() {
-                return Ok(true);
-            }
-        }
-    }
-    Err(io::Error::other(format!(
-        "{path}: required calculation or provider for {key} has no valid result"
-    )))
-}
-
-fn candidate_plugins(
-    report: &sync::Report,
-    definitions: &TagDefinitions,
-    formats: Vec<FormatPlugin>,
-    views: &[ViewPlugin],
-) -> DocumentPlugins {
-    let mut plugins = DocumentPlugins::new(formats);
-    plugins.views = views.to_vec();
-    plugins
-        .conflicting_tag_nodes
-        .clone_from(&report.conflicting_tag_nodes);
-    plugins.tag_definitions = definitions.clone();
-    plugins.compilation_dir.clone_from(&report.compilation_dir);
-    plugins.computed.set_values(report.values.clone());
-    plugins
-}
-
-pub(crate) fn source_candidate(
-    root: Option<&Path>,
-    file: &str,
-    bytes: &[u8],
-    outline: Outline,
-    format: &FormatPlugin,
-    report: &sync::Report,
-    views: SourceViews,
-) -> io::Result<Document> {
-    action_candidate(root, file, bytes, outline, format, report, views).map(|(doc, _)| doc)
-}
-
-impl DocumentPlugins {
-    fn take_context(&mut self) -> predicates::ActionContext {
+    pub(crate) fn into_context(self) -> predicates::ActionContext {
         predicates::ActionContext {
-            inputs: std::mem::take(&mut self.receiver),
-            programs: std::mem::take(&mut self.computed),
+            inputs: self.0.receiver,
+            programs: self.0.computed,
         }
     }
-}
 
-pub(crate) fn action_candidate(
-    root: Option<&Path>,
-    file: &str,
-    bytes: &[u8],
-    outline: Outline,
-    format: &FormatPlugin,
-    report: &sync::Report,
-    views: SourceViews,
-) -> io::Result<(Document, predicates::ActionContext)> {
-    let mut plugins = candidate_plugins(
-        report,
-        &report.tag_definitions,
-        report.browse_formats.clone(),
-        &report.views,
-    );
-    plugins.stored_candidate = views.stored;
-    let stamp = structure::Stamp {
-        size: bytes.len() as u64,
-        mtime: std::time::SystemTime::UNIX_EPOCH,
-        hash: structure::content_hash(bytes),
-        format: format.name.clone(),
-        format_version: format.version.clone(),
-        format_hash: format.format_hash.clone(),
-    };
-    let structure = Structure::new(stamp, outline);
-    let revision = structure.action_revision();
-    let doc = assemble(
-        root,
-        file,
-        bytes.to_owned(),
-        structure,
-        &mut plugins,
-        revision,
-        Some((None, views.tags)),
-    )?;
-    Ok((doc, plugins.take_context()))
-}
-
-pub(crate) fn check_view_rules(
-    dir: &Path,
-    report: &sync::Report,
-    target: &EditTarget,
-    view: &ViewFile,
-    declaration: &str,
-    draft: &str,
-) -> io::Result<()> {
-    use ardent_core::tags::TAG_VIEW;
-    let defs = &report.tag_definitions;
-    if !defs.has_invariants() && !defs.has_preconditions() {
-        return Ok(());
-    }
-    let mut plugins = candidate_plugins(report, defs, report.browse_formats.clone(), &report.views);
-    let root = dir
-        .parent()
-        .ok_or_else(|| io::Error::other("missing project root"))?;
-    let before = load(root, &target.file, &mut plugins, |_| {})?;
-    let args = [declaration.to_owned(), draft.to_owned()];
-    let mut context = plugins.take_context();
-    for id in predicates::edit_actions(target, draft) {
-        predicates::check(
-            &before,
-            &mut context,
-            &target.node,
-            predicates::Invocation {
-                id,
-                arguments: &args,
-            },
-            predicates::Phase::Execution,
+    pub(crate) fn source(
+        &mut self,
+        root: Option<&Path>,
+        file: &str,
+        bytes: &[u8],
+        outline: Outline,
+        format: &FormatPlugin,
+        views: SourceViews,
+    ) -> io::Result<ResolvedFile> {
+        let plugins = &mut self.0;
+        plugins.stored_candidate = views.stored;
+        plugins.computed.draft = views.draft;
+        let stamp = structure::Stamp {
+            size: bytes.len() as u64,
+            mtime: std::time::SystemTime::UNIX_EPOCH,
+            hash: structure::content_hash(bytes),
+            format: format.name.clone(),
+            format_version: format.version.clone(),
+            format_hash: format.format_hash.clone(),
+        };
+        let structure = Structure::new(stamp, outline);
+        let revision = structure.action_revision();
+        let doc = assemble(
+            root,
+            file,
+            bytes.to_owned(),
+            structure,
+            plugins,
+            revision,
+            Some((None, &views.tags)),
         )?;
+        Ok(doc.file)
     }
-    if !defs.has_invariants() {
-        return Ok(());
-    }
-    plugins.computed = context.programs;
-    let candidate = if target.plugin == TAG_VIEW {
-        Some((None, view.clone()))
-    } else {
-        plugins
-            .stored_candidate
-            .insert(target.plugin.clone(), view.clone());
-        None
-    };
-    let after = load_candidate(root, &target.file, &mut plugins, |_| {}, candidate)?;
-    predicates::validate_change(
-        &before.invariant_failures,
-        &after.invariant_failures,
-        Some(&target.node),
-    )
-}
 
-pub(crate) fn requirement_candidate(
-    dir: &Path,
-    report: &sync::Report,
-    defs: &TagDefinitions,
-    path: &str,
-    view: ViewFile,
-) -> io::Result<Document> {
-    requirement_candidates(dir, report, defs)?(path, view)
+    pub(crate) fn view(
+        &mut self,
+        root: &Path,
+        file: &str,
+        replacement: Option<(&str, &ViewFile)>,
+        restore: Option<&EditTarget>,
+    ) -> io::Result<ResolvedFile> {
+        self.0.stored_candidate.clear();
+        let tags = match replacement {
+            Some((TAG_VIEW, view)) => Some((restore, view)),
+            Some((plugin, view)) => {
+                self.0.stored_candidate.insert(plugin.into(), view.clone());
+                None
+            }
+            None => None,
+        };
+        load_candidate(root, file, &mut self.0, |_| {}, tags).map(|doc| doc.file)
+    }
 }
 
 pub(crate) fn requirement_candidates<'a>(
     dir: &'a Path,
-    report: &sync::Report,
-    defs: &TagDefinitions,
-) -> io::Result<impl FnMut(&str, ViewFile) -> io::Result<Document> + use<'a>> {
-    let mut plugins = candidate_plugins(report, defs, report.browse_formats.clone(), &report.views);
+    report: &'a sync::Report,
+    defs: &'a TagDefinitions,
+) -> io::Result<impl FnMut(&str, &ViewFile, DraftInputs) -> io::Result<ResolvedFile> + use<'a>> {
+    let mut plugins = None;
     let root = dir
         .parent()
         .ok_or_else(|| io::Error::other("missing project root"))?;
-    Ok(
-        move |path: &str, view| {
-            load_candidate(root, path, &mut plugins, |_| {}, Some((None, view)))
-        },
-    )
-}
-
-/// Only load the previous values if a changed default could have broken a calculation.
-pub(crate) fn check_child_calculations(
-    dir: &Path,
-    report: &sync::Report,
-    file: &str,
-    candidate: &Document,
-    changed: &BTreeSet<String>,
-) -> io::Result<()> {
-    check_calculations(
-        candidate,
-        |path| changed.contains(path),
-        None,
-        (&BTreeMap::new(), None),
-        || {
-            let root = dir
-                .parent()
-                .ok_or_else(|| io::Error::other("missing project root"))?;
-            let mut plugins = candidate_plugins(
-                report,
-                &report.tag_definitions,
-                report.browse_formats.clone(),
-                &report.views,
-            );
-            load(root, file, &mut plugins, |_| {})
-        },
-    )
-}
-
-/// Compare only failed calculations so an unrelated pre-existing failure does not block repairs.
-pub(crate) fn check_calculations(
-    candidate: &Document,
-    affected: impl Fn(&str) -> bool,
-    edited: Option<&str>,
-    (remapped, deleted): (&BTreeMap<String, String>, Option<&DeletedSubtree>),
-    previous: impl FnOnce() -> io::Result<Document>,
-) -> io::Result<()> {
-    fn failures(doc: &Document) -> impl Iterator<Item = (&str, &str, &RequiredValueError)> {
-        doc.requirement_errors
-            .iter()
-            .filter_map(|(&position, error)| {
-                doc.expressions.get(&position)?;
-                Some((
-                    doc.outline.nodes[position.0].path.as_str(),
-                    doc.declarations.get(&position)?.as_str(),
-                    error,
-                ))
-            })
-    }
-    let survives = |path: &str| !deleted.is_some_and(|subtree| subtree.contains(path));
-    let previous = std::cell::LazyCell::new(|| {
-        let mut doc = previous()?;
-        if !remapped.is_empty() || deleted.is_some() {
-            doc.invariant_failures = doc
-                .invariant_failures
-                .into_iter()
-                .filter(|((path, _), _)| survives(path))
-                .map(|((path, rule), failure)| {
-                    let path = outline::remap_path(remapped, &path).unwrap_or(path);
-                    ((path, rule), failure)
-                })
-                .collect();
-        }
-        Ok::<_, io::Error>(doc)
-    });
-    let load_previous = || {
-        previous
-            .as_ref()
-            .map_err(|error| io::Error::other(error.to_string()))
-    };
-    if !candidate.invariant_failures.is_empty() {
-        predicates::validate_change(
-            &load_previous()?.invariant_failures,
-            &candidate.invariant_failures,
-            edited,
-        )?;
-    }
-    let mut errors = failures(candidate)
-        .filter(|(path, _, _)| affected(path))
-        .peekable();
-    if errors.peek().is_none() {
-        return Ok(());
-    }
-    let previous = load_previous()?;
-    let before: BTreeMap<_, _> = failures(previous)
-        .filter(|(path, _, _)| survives(path))
-        .map(|(path, key, error)| {
-            let path = outline::remap_path(remapped, path).unwrap_or_else(|| path.to_owned());
-            ((path, key), error)
-        })
-        .collect();
-    for (path, key, error) in errors {
-        if before.get(&(path.to_owned(), key)) != Some(&error) {
-            return Err(io::Error::other(format!("{path}: {key}: {error}")));
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_restore(
-    dir: &Path,
-    report: &sync::Report,
-    format: &FormatPlugin,
-    views: &[ViewPlugin],
-    target: &EditTarget,
-    candidate: ViewFile,
-) -> io::Result<()> {
-    let mut plugins =
-        candidate_plugins(report, &report.tag_definitions, vec![format.clone()], views);
-    let root = dir
-        .parent()
-        .ok_or_else(|| io::Error::other("missing project root"))?;
-    load_candidate(
-        root,
-        &target.file,
-        &mut plugins,
-        |_| {},
-        Some((Some(target), candidate)),
-    )?;
-    Ok(())
+    Ok(move |path: &str, view: &ViewFile, draft| {
+        let plugins = plugins.get_or_insert_with(|| DocumentPlugins::for_candidates(report, defs));
+        plugins.computed.draft = draft;
+        load_candidate(root, path, plugins, |_| {}, Some((None, view)))
+            .map(|prepared| prepared.file)
+    })
 }
 
 fn load(
@@ -549,7 +315,19 @@ fn load(
     plugins: &mut DocumentPlugins,
     observed: impl FnOnce(Preview),
 ) -> io::Result<Document> {
-    load_candidate(root, path, plugins, observed, None)
+    Ok(load_candidate(root, path, plugins, observed, None)?.render(Some(root), path, plugins))
+}
+
+pub(crate) fn cached_structure(root: &Path, path: &str) -> io::Result<Structure> {
+    let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
+    let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
+        .map_err(io::Error::other)?;
+    if !structure.outline.matches_source_path(path) {
+        return Err(io::Error::other(
+            "structure belongs to a different source file",
+        ));
+    }
+    Ok(structure)
 }
 
 /// Read the source and its cached structure as a pair. A failed scan can leave an older structure
@@ -559,16 +337,9 @@ fn load_candidate(
     path: &str,
     plugins: &mut DocumentPlugins,
     observed: impl FnOnce(Preview),
-    restore: Option<(Option<&EditTarget>, ViewFile)>,
-) -> io::Result<Document> {
-    let cached = root.join(ARDENT_DIR).join(layout::structure_path(path));
-    let structure = Structure::from_yaml(&io::read_to_string(source::open_regular(&cached)?)?)
-        .map_err(io::Error::other)?;
-    if !structure.outline.matches_source_path(path) {
-        return Err(io::Error::other(
-            "structure belongs to a different source file",
-        ));
-    }
+    restore: Option<(Option<&EditTarget>, &ViewFile)>,
+) -> io::Result<Prepared> {
+    let structure = cached_structure(root, path)?;
     let file = match source::open_regular(&root.join(path)) {
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
             observed(Preview::recheck(path));
@@ -611,6 +382,12 @@ fn load_candidate(
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static CANDIDATE_SESSIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static FILE_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn assemble(
     project: Option<&Path>,
     path: &str,
@@ -618,8 +395,8 @@ fn assemble(
     mut structure: Structure,
     plugins: &mut DocumentPlugins,
     action_revision: String,
-    restore: Option<(Option<&EditTarget>, ViewFile)>,
-) -> io::Result<Document> {
+    restore: Option<(Option<&EditTarget>, &ViewFile)>,
+) -> io::Result<Prepared> {
     let (target, candidate) = restore.unzip();
     let target = target.flatten();
     let ardent_dir = project.map(|root| root.join(ARDENT_DIR));
@@ -640,7 +417,7 @@ fn assemble(
         sync::views::children::document(
             dir,
             path,
-            candidate.as_ref(),
+            candidate,
             &mut structure.outline,
             &tag_definitions,
             &plugins.conflicting_tag_nodes,
@@ -695,7 +472,8 @@ fn assemble(
     let mut diagnostics: Vec<_> = metadata_error.into_iter().collect();
     diagnostics.extend(details.edit_error.take());
     let defaults =
-        sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tag_rows.labels);
+        sync::views::Defaults::resolve(&tag_definitions, &structure.outline, &tag_rows.labels)
+            .map_err(io::Error::other)?;
     let mut hidden_empty_nodes = properties::hidden_empty_nodes(
         &structure.outline,
         &bytes,
@@ -713,74 +491,40 @@ fn assemble(
     tag_rows.apply_required(&tag_definitions, &structure.outline, &mut view);
     tag_rows.record_errors(&mut stored);
     diagnostics.append(&mut tag_rows.diagnostics);
-    let projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
-    let (reference_choices, property_uses) = project
-        .map(|root| property_services(root, plugins, &tag_definitions))
-        .unwrap_or_default();
-    let mut document = Document {
-        source_unsets: details.unsets,
-        property_uses,
-        reference_choices,
-        tag_choices: None,
-        property_catalog: None,
-        orphaned_references: plugins.orphaned_references.clone(),
-        action_revision,
-        hidden_empty_nodes,
-        tag_definitions,
-        property_definitions: projection.definitions,
-        value_types: Default::default(),
-        invariant_failures: Default::default(),
-        requirement_errors: Default::default(),
-        tag_results: Default::default(),
-        local_values: projection.local_values,
-        empty_strings: projection.empty_strings,
-        view_declarations: view.view_declarations,
-        local_members: tag_rows
-            .local
-            .into_iter()
-            .filter_map(|(node, members)| {
-                Some((
-                    tag_rows.writable_entries.get(&node)?.clone(),
-                    (node, members),
-                ))
-            })
-            .collect(),
-        tag_entries: tag_rows.writable_entries,
-        tags: tag_rows.labels,
-        declarations: view.declarations,
-        names: Default::default(),
-        expressions: Default::default(),
-        diagnostics,
-        highlights: details.highlights,
-        properties: view.rows,
-        edits: view.edits,
-        outline: structure.outline,
-        bytes,
-    };
-    properties::attach_unset(&mut document, path);
-    let disabled = match &ardent_dir {
-        Some(dir) => sync::views::disabled_actions(
-            dir,
-            path,
-            &document.outline,
-            &document.tag_definitions,
-            &plugins.conflicting_tag_nodes,
-        ),
-        None => Ok(Default::default()),
-    };
-    if let Err(error) = disabled.and_then(|disabled| {
-        plugins.source_edit_targets(
-            &mut document,
-            &structure.stamp,
-            &disabled,
-            &source_inputs.fallback_content,
-        )
-    }) {
-        document
-            .diagnostics
-            .push(format!("Source property edits unavailable: {error}"));
+    let mut projection = properties::finish(&structure, &details, &tag_rows, &defaults, &mut view);
+    let mut file = ResolvedFile::new(structure.outline, tag_definitions, tag_rows.labels);
+    file.diagnostics = diagnostics;
+    file.property_definitions = projection.definitions;
+    file.child_defaults = projection.child_defaults;
+    file.view_declarations = std::mem::take(&mut view.view_declarations);
+    let rows = Arc::make_mut(&mut view.rows);
+    for (slot, id) in std::mem::take(&mut view.declarations) {
+        let row = rows.get_mut(&slot.0).and_then(|rows| rows.get_mut(slot.1));
+        let text = row
+            .as_ref()
+            .map(|field| field.value.as_str())
+            .filter(|s| !s.is_empty() || projection.empty_strings.contains(&slot));
+        file.bind(slot, id, projection.local_values.remove(&slot), text);
+        if text.is_none()
+            && let Some(row) = row
+            && let Some(value) = file.text(slot)
+        {
+            if value.is_empty() {
+                projection.empty_strings.insert(slot);
+            }
+            row.value = value;
+        }
     }
-    document.resolve_edit_actions();
+    file.local_members = tag_rows
+        .local
+        .into_iter()
+        .filter_map(|(node, members)| {
+            Some((
+                tag_rows.writable_entries.get(&node)?.clone(),
+                (node, members),
+            ))
+        })
+        .collect();
     plugins
         .computed
         .set_cache_dir(plugins.compilation_dir.as_deref());
@@ -788,47 +532,215 @@ fn assemble(
         .formats
         .iter()
         .find(|p| p.name == structure.stamp.format && p.format_hash == structure.stamp.format_hash)
-        .and_then(|plugin| {
-            match NodeFunctions::for_document(plugin, &document.bytes, &document.outline) {
+        .and_then(
+            |plugin| match NodeFunctions::for_document(plugin, &bytes, &file.outline) {
                 Ok(functions) => functions.map(Arc::new),
                 Err(error) => {
-                    document
-                        .diagnostics
+                    file.diagnostics
                         .push(format!("Format functions unavailable: {error}"));
                     None
                 }
-            }
-        });
+            },
+        );
     let restored = target
         .map(|target| {
-            document
-                .edits
+            let unavailable = || io::Error::other("restored property is unavailable");
+            let node = file
+                .outline
+                .nodes
                 .iter()
-                .find_map(|(&position, edit)| {
-                    (edit.entry == target.entry
-                        && edit.node == target.node
-                        && edit.field == target.field)
-                        .then_some(position)
-                })
-                .ok_or_else(|| io::Error::other("restored property is unavailable"))
+                .position(|n| n.path == target.node)
+                .filter(|node| tag_rows.writable_entries.get(node) == Some(&target.entry))
+                .ok_or_else(unavailable)?;
+            file.property_slot(node, &target.field)
+                .map_err(io::Error::other)?
+                .ok_or_else(unavailable)
         })
         .transpose()?;
     let mut receiver = predicates::ReceiverInputs {
         source: source_inputs,
         stored,
-        source_error: details.property_error,
+        source_error: details.property_error.take(),
         functions,
         ..Default::default()
     };
+    #[cfg(test)]
+    FILE_EVALUATIONS.set(FILE_EVALUATIONS.get() + 1);
     plugins
         .computed
-        .present_tags(&mut document, &mut receiver, restored)
+        .resolve(&mut file, &mut receiver, restored)
         .map_err(io::Error::other)?;
-    if document.tag_definitions.has_preconditions() {
+    let fallback_content = std::mem::take(&mut receiver.source.fallback_content);
+    if file.tag_definitions.has_preconditions() {
+        receiver
+            .source
+            .fallback_content
+            .clone_from(&fallback_content);
         plugins.receiver = receiver;
     }
-    present_values(&mut document, &plugins.computed.values);
-    Ok(document)
+    Ok(Prepared {
+        file,
+        bytes,
+        stamp: structure.stamp,
+        details,
+        view,
+        tag_entries: tag_rows.writable_entries,
+        action_revision,
+        hidden_empty_nodes,
+        empty_strings: projection.empty_strings,
+        fallback_content,
+    })
+}
+
+struct Prepared {
+    file: ResolvedFile,
+    bytes: Vec<u8>,
+    stamp: structure::Stamp,
+    details: details::Details,
+    view: sync::views::ViewProperties,
+    tag_entries: BTreeMap<usize, String>,
+    action_revision: String,
+    hidden_empty_nodes: BTreeSet<usize>,
+    empty_strings: BTreeSet<(usize, usize)>,
+    fallback_content: BTreeSet<usize>,
+}
+
+impl Prepared {
+    fn render(self, project: Option<&Path>, path: &str, plugins: &mut DocumentPlugins) -> Document {
+        let Self {
+            mut file,
+            bytes,
+            stamp,
+            details,
+            view,
+            tag_entries,
+            action_revision,
+            hidden_empty_nodes,
+            empty_strings,
+            fallback_content,
+        } = self;
+        let ardent_dir = project.map(|root| root.join(ARDENT_DIR));
+        let local_values = file
+            .declarations
+            .keys()
+            .filter_map(|&slot| Some((slot, file.at(slot)?.contribution()?)))
+            .collect();
+        let calculated: Vec<_> = file
+            .expressions
+            .keys()
+            .chain(
+                file.unions
+                    .iter()
+                    .filter(|slot| !file.expressions.contains_key(slot)),
+            )
+            .filter_map(|&slot| {
+                let value = file
+                    .at(slot)?
+                    .effective
+                    .as_ref()
+                    .map(|_| file.text(slot))
+                    .map_err(ToString::to_string);
+                Some((slot, value))
+            })
+            .collect();
+        let (reference_choices, property_uses) = project
+            .map(|root| property_services(root, plugins, &file.tag_definitions))
+            .unwrap_or_default();
+        for definition in file.property_definitions.values_mut() {
+            definition.bind_tag_choices(&file.tag_definitions);
+        }
+        let mut document = Document {
+            source_unsets: details.unsets,
+            property_uses,
+            reference_choices,
+            tag_choices: None,
+            property_catalog: None,
+            orphaned_references: plugins.orphaned_references.clone(),
+            action_revision,
+            hidden_empty_nodes,
+            tag_results: plugins.computed.resolve_tags(&file.tag_definitions),
+            tag_definitions: file.tag_definitions,
+            property_definitions: file.property_definitions,
+            value_types: Default::default(),
+            invariant_failures: file.invariant_failures,
+            requirement_errors: file.requirement_errors,
+            local_values,
+            empty_strings,
+            view_declarations: file.view_declarations,
+            local_members: file.local_members,
+            tag_entries,
+            tags: file.tags,
+            declarations: file.declarations,
+            names: Default::default(),
+            expressions: file.expressions,
+            diagnostics: file.diagnostics,
+            highlights: details.highlights,
+            properties: view.rows,
+            edits: view.edits,
+            outline: file.outline,
+            bytes,
+        };
+        properties::attach_unset(&mut document, path);
+        let disabled = match &ardent_dir {
+            Some(dir) => sync::views::disabled_actions(
+                dir,
+                path,
+                &document.outline,
+                &document.tag_definitions,
+                &plugins.conflicting_tag_nodes,
+            ),
+            None => Ok(Default::default()),
+        };
+        if let Err(error) = disabled.and_then(|disabled| {
+            plugins.source_edit_targets(&mut document, &stamp, &disabled, &fallback_content)
+        }) {
+            document
+                .diagnostics
+                .push(format!("Source property edits unavailable: {error}"));
+        }
+        document.resolve_edit_actions();
+        let mut labels = BTreeMap::new();
+        let mut items = BTreeMap::new();
+        for (slot, value) in calculated {
+            let Some(id) = document.declarations.get(&slot) else {
+                continue;
+            };
+            let key = document.view_declarations.get(id).unwrap_or(id);
+            if key == "system.node.label" {
+                labels.insert(slot.0, value.as_ref().ok().cloned().flatten());
+            }
+            if key == "utils.li.item-label"
+                && let Ok(Some(name)) = &value
+            {
+                items.insert(slot.0, name.clone());
+            }
+            let value = value.unwrap_or_else(|error| Some(format!("<error: {error}>")));
+            document.empty_strings.remove(&slot);
+            if value.as_deref() == Some("") {
+                document.empty_strings.insert(slot);
+            }
+            if let Some(row) = Arc::make_mut(&mut document.properties)
+                .get_mut(&slot.0)
+                .and_then(|rows| rows.get_mut(slot.1))
+            {
+                row.value = value.unwrap_or_default();
+            }
+        }
+        for (node, name) in labels {
+            if let Some(name) = name
+                .or_else(|| items.remove(&node))
+                .filter(|n| !n.is_empty())
+            {
+                document.names.insert(node, name);
+            }
+        }
+        present_values(
+            &mut document,
+            &plugins.computed.values,
+            file.provider_fields,
+        );
+        document
+    }
 }
 
 fn present_defaults(document: &mut Document, providers: &ValuePlugins) {
@@ -854,7 +766,7 @@ fn present_defaults(document: &mut Document, providers: &ValuePlugins) {
     }
 }
 
-fn present_values(document: &mut Document, providers: &ValuePlugins) {
+fn present_values(document: &mut Document, providers: &ValuePlugins, mut parsed: ProviderFields) {
     use ardent_core::commands::PropertyCommand;
     use ardent_format::RuntimeError;
     use ardent_tui::ValuePresentation;
@@ -878,9 +790,11 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
                 ))
             })
             .collect();
+        let values = parsed.remove(&name).unwrap_or_default();
         document.value_types.insert(
             name,
             ValuePresentation {
+                values,
                 commands,
                 run_command: Some(Arc::new(move |id, text, arguments, ui| {
                     let provider = provider.clone();
@@ -901,51 +815,16 @@ fn present_values(document: &mut Document, providers: &ValuePlugins) {
                     .iter()
                     .map(|f| (f.name.clone(), f.required))
                     .collect(),
-                ..Default::default()
             },
         );
     }
     present_defaults(document, providers);
-    for &(node, row) in document.declarations.keys() {
-        let Some((key, definition)) = document.property_definition(node, row) else {
-            continue;
-        };
-        let Some(ValueType::Plugin(kind)) = definition.kind() else {
-            continue;
-        };
-        let key = key.to_owned();
-        let Some(ty) = document.value_types.get_mut(kind.as_str()) else {
-            document.edits.remove(&(node, row));
-            let reason = format!("unknown value type {kind}");
-            if definition.required {
-                document
-                    .requirement_errors
-                    .insert((node, row), RequiredValueError::Invalid(reason.clone()));
-            }
-            document.diagnostics.push(format!("{key}: {reason}"));
-            continue;
-        };
-        let text = &document.properties[&node][row].value;
-        if (text.is_empty() && !document.empty_strings.contains(&(node, row)))
-            || ty.values.contains_key(text)
-            || (document.expressions.contains_key(&(node, row)) && text.starts_with("<error: "))
+    for &slot in document.declarations.keys() {
+        if let Some((_, definition)) = document.property_definition(slot.0, slot.1)
+            && let Some(ValueType::Plugin(kind)) = definition.kind()
+            && !document.value_types.contains_key(kind.as_str())
         {
-            continue;
-        }
-        match providers.parse(&kind, text) {
-            Ok(fields) => {
-                ty.values.insert(text.clone(), fields);
-            }
-            Err(error) => {
-                if definition.required {
-                    document
-                        .requirement_errors
-                        .insert((node, row), RequiredValueError::Invalid(error.to_string()));
-                }
-                document
-                    .diagnostics
-                    .push(format!("{key}: invalid stored {kind} value"));
-            }
+            document.edits.remove(&slot);
         }
     }
 }

@@ -6,11 +6,11 @@ use std::ops::Range;
 
 use indexmap::{IndexMap, IndexSet};
 
-use super::ValueType;
 use super::{
     ActionVerb, AssignmentError, DeclarationError, DeclarationValue, FormatTag, MemberDefinition,
     Members, NODE, PropertyExpression, PrototypeEdges, ROOT, TAG, TagDefinitions, builtins,
 };
+use super::{PropertyBinding, PropertyDefinition, ValueType};
 use crate::actions::{ActionParameter, ArgumentEditor, NodeEditDeclaration, PrimaryAction};
 use crate::commands::{CommandId, Operation};
 use crate::outline::{self, Node};
@@ -69,7 +69,7 @@ pub struct TagMetadata {
 }
 
 /// Keep the rich signature while resolving the ordinary list value of system.action.arguments.
-enum PrototypeField<'a> {
+pub(super) enum PrototypeField<'a> {
     Value(FieldValue),
     Arguments(&'a Members),
 }
@@ -78,6 +78,24 @@ impl TagDefinitions {
     /// Membership follows the same graph as declarations. A grant is checked separately.
     pub fn commands(&self, base: &str, tags: &[String]) -> BTreeMap<CommandId, String> {
         self.command_union(base, tags).1
+    }
+
+    pub(super) fn commands_on<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> impl Iterator<Item = (CommandId, &'a str)> {
+        let builtins = builtins::NODE_COMMANDS
+            .iter()
+            .copied()
+            .filter(move |_| owner == NODE);
+        let provided = self.formats.get(owner).into_iter().flat_map(|tag| {
+            tag.commands
+                .iter()
+                .map(|(key, title)| (key.as_str(), title.as_str()))
+        });
+        builtins
+            .chain(provided)
+            .filter_map(|(key, title)| Some((CommandId::new(key)?, title)))
     }
 
     pub(super) fn command_union(
@@ -90,21 +108,10 @@ impl TagDefinitions {
         let roots = std::iter::once(base).chain(tags.iter().map(String::as_str));
         if self
             .visit_prototypes(roots, |owner| {
-                let builtins = builtins::NODE_COMMANDS
-                    .iter()
-                    .copied()
-                    .filter(|_| owner == NODE);
-                let provided = self.formats.get(owner).into_iter().flat_map(|tag| {
-                    tag.commands
-                        .iter()
-                        .map(|(key, title)| (key.as_str(), title.as_str()))
-                });
                 let mut ids = Vec::new();
-                for (key, title) in builtins.chain(provided) {
-                    if let Some(id) = CommandId::new(key) {
-                        ids.push(id.to_string());
-                        titles.insert(id, title.to_owned());
-                    }
+                for (id, title) in self.commands_on(owner) {
+                    ids.push(id.to_string());
+                    titles.insert(id, title.to_owned());
                 }
                 if !ids.is_empty() {
                     lists.push(FieldValue::Texts(ids));
@@ -120,21 +127,8 @@ impl TagDefinitions {
 
     /// A tag can inspect its own field even when instances may not inherit its value.
     pub fn tag_property_value(&self, owner: &str, key: &str) -> Option<String> {
-        if key == "system.property.formula" {
-            return self.inherited_expression(owner).map(str::to_owned);
-        }
-        let definition = self.declared_property_definition(key)?;
-        if self.formula(&definition) == Some(super::formula::UNION) {
-            return self.prototype_value(owner, &[], key);
-        }
-        if self
-            .owned_empty_tag_fields(owner)
-            .is_some_and(|fields| fields.contains(key))
-        {
-            return (key == "system.node.label").then(String::new);
-        }
-        self.local_tag_field(owner, key)
-            .or_else(|| self.prototype_value(owner, &[], key))
+        let value = self.tag_property(owner, key).effective.ok()??;
+        self.display_field(key, &value)
     }
 
     pub fn local_tag_field_value(&self, owner: &str, key: &str) -> Option<&DeclarationValue> {
@@ -150,30 +144,17 @@ impl TagDefinitions {
 
     /// The value supplied by a node's base and assigned tags when its own bindings and named defaults are absent.
     pub fn prototype_value(&self, type_tag: &str, tags: &[String], key: &str) -> Option<String> {
-        let definition = self.declared_property_definition(key)?;
-        if self.formula(&definition).is_none() {
-            return builtins::default_value(key);
+        let value = self.prototype_field_value(type_tag, tags, key)?;
+        self.display_field(key, &value)
+    }
+
+    fn display_field(&self, key: &str, value: &FieldValue) -> Option<String> {
+        if matches!(key, "system.tag.color" | "system.property.formula") {
+            return ValueType::String.display(value);
         }
-        match key {
-            "system.node.edit-action" => {
-                self.edit_action_from(type_tag, tags)
-                    .map(|(_, edit)| match edit.action {
-                        PrimaryAction::SetProperty(key) => format!("@set-property {key}"),
-                    })
-            }
-            "system.root.show-when-empty" => {
-                Some(self.visibility_from(type_tag, tags).value.to_string())
-            }
-            _ => {
-                let Some(value) = self.prototype_field_value(type_tag, tags, key) else {
-                    return builtins::default_value(key);
-                };
-                if key == "system.tag.color" {
-                    return ValueType::String.display(&value);
-                }
-                definition.kind()?.display(&value)
-            }
-        }
+        self.declared_property_definition(key)?
+            .kind()?
+            .display(value)
     }
 
     /// Initial text for an instance label override and the CEL source or condition to recheck on save.
@@ -213,11 +194,37 @@ impl TagDefinitions {
         tags: &[String],
         key: &str,
     ) -> Option<FieldValue> {
-        let definition = self.declared_property_definition(key)?;
-        if self.formula(&definition)? == super::formula::UNION {
-            return self.union_value(type_tag, tags, key, definition.kind()?, None);
+        self.resolve_property(type_tag, tags, key, PropertyBinding::default())
+            .effective
+            .ok()
+            .flatten()
+    }
+
+    pub(super) fn inherited_field(
+        &self,
+        type_tag: &str,
+        tags: &[String],
+        key: &str,
+        definition: Option<&PropertyDefinition>,
+    ) -> Option<FieldValue> {
+        if self.formula(definition?).is_none() {
+            return builtins::default_value(key);
         }
-        self.replacement_value(type_tag, tags, key)
+        match key {
+            "system.node.edit-action" => {
+                self.edit_action_from(type_tag, tags)
+                    .map(|(_, edit)| match edit.action {
+                        PrimaryAction::SetProperty(key) => {
+                            FieldValue::Text(format!("@set-property {key}"))
+                        }
+                    })
+            }
+            "system.root.show-when-empty" => {
+                Some(FieldValue::Flag(self.visibility_from(type_tag, tags).value))
+            }
+            _ => self.replacement_value(type_tag, tags, key),
+        }
+        .or_else(|| builtins::default_value(key))
     }
 
     pub fn replacement_value(
@@ -281,7 +288,11 @@ impl TagDefinitions {
         }
     }
 
-    fn prototype_input(&self, owner: &str, key: &str) -> Option<Contribution<PrototypeField<'_>>> {
+    pub(super) fn prototype_input(
+        &self,
+        owner: &str,
+        key: &str,
+    ) -> Option<Contribution<PrototypeField<'_>>> {
         let field = |value| Contribution::Set(PrototypeField::Value(value));
         if key == "system.tag.color" {
             return self.custom.get(owner).map(|tag| match tag.color {
@@ -331,7 +342,7 @@ impl TagDefinitions {
             .any(|owner| self.instance_tags(owner).next().is_some())
     }
 
-    fn instance_tags<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = &'a str> {
+    pub(super) fn instance_tags<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = &'a str> {
         let local = self
             .declaration(owner)
             .into_iter()
@@ -579,21 +590,26 @@ impl TagDefinitions {
         type_tag: &str,
         assigned: &[String],
     ) -> Result<Vec<ActionVerb>, AssignmentError> {
-        use ActionVerb::{CreateNode, DeleteNode, MoveNode, SetProperty};
-
         let mut verbs = IndexSet::new();
         let tags = std::iter::once(type_tag).chain(assigned.iter().map(String::as_str));
-        self.visit_prototypes(tags, |owner| match owner {
-            ROOT => {}
-            TAG => {
-                verbs.extend([SetProperty, ActionVerb::AddProperty]);
-            }
-            NODE => verbs.extend([CreateNode, MoveNode, DeleteNode]),
-            _ => self.declared_actions(owner, |verb, _| {
+        self.visit_prototypes(tags, |owner| {
+            self.declared_verbs(owner, |verb| {
                 verbs.insert(verb);
-            }),
+            });
         })?;
         Ok(verbs.into_iter().collect())
+    }
+
+    pub(super) fn declared_verbs(&self, owner: &str, mut visit: impl FnMut(ActionVerb)) {
+        use ActionVerb::{AddProperty, CreateNode, DeleteNode, MoveNode, SetProperty};
+        match owner {
+            ROOT => {}
+            TAG => [SetProperty, AddProperty].into_iter().for_each(visit),
+            NODE => [CreateNode, MoveNode, DeleteNode]
+                .into_iter()
+                .for_each(visit),
+            _ => self.declared_actions(owner, |verb, _| visit(verb)),
+        }
     }
 
     /// Effective actions in contribution order, retaining every tag that declared each choice.

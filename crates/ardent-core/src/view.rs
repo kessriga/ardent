@@ -7,7 +7,8 @@ use std::collections::{BTreeSet, HashSet};
 
 use indexmap::IndexMap;
 use jiff::Timestamp;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_saphyr::DoubleQuoted;
 
 use crate::outline::{Node, Outline};
 use crate::tags::Members;
@@ -21,13 +22,31 @@ pub type Fields = IndexMap<String, FieldValue>;
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum FieldValue {
-    Text(String),
+    Text(#[serde(serialize_with = "field_text")] String),
     Integer(i64),
     Unsigned(u64),
     Number(f64),
     Flag(bool),
-    Texts(Vec<String>),
+    Texts(#[serde(serialize_with = "field_texts")] Vec<String>),
     Values(Vec<FieldValue>),
+}
+
+// The project reader also recognizes YAML 1.1 booleans. Keep these strings typed in views and recovery records.
+fn field_text<S: Serializer>(text: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    if ["y", "n", "yes", "no", "on", "off"]
+        .iter()
+        .any(|word| text.eq_ignore_ascii_case(word))
+    {
+        DoubleQuoted(text).serialize(serializer)
+    } else {
+        serializer.serialize_str(text)
+    }
+}
+
+fn field_texts<S: Serializer>(texts: &[String], serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Item<'a>(#[serde(serialize_with = "field_text")] &'a str);
+    serializer.collect_seq(texts.iter().map(|text| Item(text)))
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

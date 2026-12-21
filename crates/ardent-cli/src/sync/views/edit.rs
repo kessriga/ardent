@@ -214,7 +214,7 @@ fn check_command(
 
 pub(in crate::sync) fn commit(
     root: &Path,
-    report: &Report,
+    report: &mut Report,
     format: Option<&mut FormatPlugin>,
     plugins: &mut [ViewPlugin],
     target: &EditTarget,
@@ -246,35 +246,6 @@ pub(in crate::sync) fn commit(
             identity::positions(root, &files, &report.tag_definitions)?.remove(&target.file);
         if identity::with_suffix(revision, positions) != target.original {
             return Err(stale());
-        }
-    }
-    if target.kind.restoring()
-        && matches!(
-            target.kind.writer(),
-            EditKind::Tag { .. } | EditKind::UnsetTag { .. }
-        )
-    {
-        let mut candidate = files.get(&path).ok_or_else(stale)?.view.clone();
-        let entry = candidate
-            .entries
-            .iter_mut()
-            .find(|e| e.id.as_deref() == Some(&target.entry))
-            .ok_or_else(stale)?;
-        let definition = report
-            .tag_definitions
-            .entry_property_definition(entry, &target.field)
-            .ok_or_else(stale)?;
-        if definition.required
-            || report.tag_definitions.custom_formula(&definition).is_some()
-            || report.tag_definitions.required_on_entry(
-                index.node_type(&target.node),
-                entry,
-                &target.field,
-            )
-        {
-            entry.fields.shift_remove(&target.field);
-            entry.owned_empty.remove(&target.field);
-            crate::browse::validate_restore(root, report, format, plugins, target, candidate)?;
         }
     }
     if matches!(
@@ -344,7 +315,6 @@ pub(in crate::sync) fn commit(
         local_declaration::replace(root, report, entry, target, draft, &index)?;
     } else if target.plugin == TAG_VIEW {
         replace_tag_field(root, report, entry, target, draft, &index)?;
-        check_formula_input(root, report, target, &view, index.node_type(&target.node))?;
     } else {
         let plugin = plugin.take().ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
@@ -411,7 +381,14 @@ pub(in crate::sync) fn commit(
         .find(|p| p.name == target.plugin)
         .and_then(|p| p.property_declaration(&target.row_name))
         .unwrap_or(&target.field);
-    crate::browse::check_view_rules(root, report, target, &view, key, draft)?;
+    crate::sync::validation::check_view(
+        root,
+        report,
+        target,
+        &view,
+        (key, draft),
+        Default::default(),
+    )?;
     stored.save_checked(root, &path, view, MAX_SOURCE_BYTES, || {
         if !active() {
             return Err(io::Error::new(
@@ -435,7 +412,7 @@ pub(in crate::sync) fn commit(
 
 pub(super) fn snapshot(
     root: &Path,
-    report: &Report,
+    report: &mut Report,
     plugins: &mut [ViewPlugin],
     target: &EditTarget,
 ) -> io::Result<(Context, files::Files)> {
@@ -468,6 +445,25 @@ pub(super) fn snapshot(
         &mut unreadable,
         &mut errors,
     )?;
+    if report.reference_targets.0.is_empty()
+        && (report
+            .tag_definitions
+            .reference_properties()
+            .next()
+            .is_some()
+            || ardent_eval::needs_reference_targets(
+                &report.tag_definitions,
+                files.values().flat_map(|file| &file.view.entries),
+            ))
+    {
+        report.reference_targets = super::reference_choices::Targets::from_files(
+            root,
+            &context,
+            &files,
+            &unreadable,
+            &report.tag_definitions,
+        );
+    }
     let check_rules =
         report.tag_definitions.has_invariants() || report.tag_definitions.has_preconditions();
     if super::blocked(root, &path, &unreadable)
@@ -509,39 +505,6 @@ pub(super) fn snapshot(
     }
     context::install(&context, &candidates, plugins, &mut errors)?;
     Ok((context, files))
-}
-
-fn check_formula_input(
-    root: &Path,
-    report: &Report,
-    target: &EditTarget,
-    view: &ardent_core::view::ViewFile,
-    base: Option<&str>,
-) -> io::Result<()> {
-    if target.kind.restoring() || target.kind.unset_declaration().is_some() {
-        return Ok(());
-    }
-    let definitions = &report.tag_definitions;
-    let entry = view
-        .entries
-        .iter()
-        .find(|entry| entry.anchor.link.path == target.node)
-        .ok_or_else(stale)?;
-    if definitions.required_on_entry(base, entry, &target.field)
-        && definitions
-            .entry_property_definition(entry, &target.field)
-            .is_some_and(|def| definitions.custom_formula(&def).is_some())
-    {
-        let doc = crate::browse::requirement_candidate(
-            root,
-            report,
-            definitions,
-            &target.file,
-            view.clone(),
-        )?;
-        crate::browse::check_calculation(&doc, &target.node, &target.field)?;
-    }
-    Ok(())
 }
 
 fn replace_tag_field(

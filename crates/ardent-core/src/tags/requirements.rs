@@ -12,8 +12,17 @@ use thiserror::Error;
 pub enum RequiredValueError {
     #[error("required value is missing")]
     Missing,
+    /// Evaluation reached an operation that needs an absent input from this property.
+    #[error("formula needs a value for this property")]
+    MissingInput,
+    /// The executed branch needs a node fact that a tag cannot supply.
+    #[error("{0}")]
+    MissingNodeInput(String),
     #[error("{0}")]
     Invalid(String),
+    /// The entry exists even though its typed value cannot be read.
+    #[error("{0}")]
+    InvalidStored(String),
 }
 
 #[derive(Debug, Error)]
@@ -65,92 +74,7 @@ fn always_absent(expr: &Expr) -> bool {
     }
 }
 
-fn local_value(expr: &Expr) -> bool {
-    matches!(expr, Expr::Select(select) if !select.test
-        && select.field == "value"
-        && matches!(&select.operand.expr, Expr::Ident(id) if id == "this"))
-}
-
-// Evaluate only conditions whose outcome is known when the local input is null.
-fn missing_branch(condition: &Expr) -> Option<bool> {
-    match condition {
-        Expr::Literal(LiteralValue::Boolean(value)) => Some(*value == CelBool::TRUE),
-        Expr::Call(call)
-            if matches!(
-                call.func_name.as_str(),
-                operators::EQUALS | operators::NOT_EQUALS
-            ) =>
-        {
-            let [a, b] = call.args.as_slice() else {
-                return None;
-            };
-            let literal = match (&a.expr, &b.expr) {
-                (input, Expr::Literal(value)) | (Expr::Literal(value), input)
-                    if local_value(input) =>
-                {
-                    value
-                }
-                _ => return None,
-            };
-            Some(matches!(literal, LiteralValue::Null) == (call.func_name == operators::EQUALS))
-        }
-        _ => None,
-    }
-}
-
-fn needs_operand(expr: &Expr) -> bool {
-    match expr {
-        Expr::Select(_) => local_value(expr),
-        Expr::Call(call) if call.func_name == operators::CONDITIONAL => {
-            let [condition, yes, no] = call.args.as_slice() else {
-                return false;
-            };
-            needs_operand(&condition.expr)
-                || match missing_branch(&condition.expr) {
-                    Some(true) => needs_operand(&yes.expr),
-                    Some(false) => needs_operand(&no.expr),
-                    None => needs_operand(&yes.expr) && needs_operand(&no.expr),
-                }
-        }
-        Expr::Call(call)
-            if matches!(
-                call.func_name.as_str(),
-                operators::ADD
-                    | operators::SUBSTRACT
-                    | operators::MULTIPLY
-                    | operators::DIVIDE
-                    | operators::MODULO
-                    | operators::NEGATE
-                    | operators::LOGICAL_NOT
-                    | operators::LESS
-                    | operators::LESS_EQUALS
-                    | operators::GREATER
-                    | operators::GREATER_EQUALS
-                    | operators::INDEX
-                    | "int"
-                    | "uint"
-                    | "double"
-                    | "string"
-                    | "bool"
-                    | "size"
-            ) =>
-        {
-            call.target.iter().any(|arg| needs_operand(&arg.expr))
-                || call.args.iter().any(|arg| needs_operand(&arg.expr))
-        }
-        _ => false,
-    }
-}
-
 impl TagDefinitions {
-    /// A writable formula can supply a value without local input unless it needs that operand.
-    pub fn can_calculate_without_input(&self, def: &PropertyDefinition) -> bool {
-        self.custom_formula(def).is_some_and(|text| {
-            !super::Program::compile(text)
-                .is_ok_and(|program| needs_operand(&program.expression().expr))
-        })
-    }
-
     /// Only the project contribution is editable. Format providers keep their own requirements.
     pub fn local_requirements(&self, owner: &str) -> Vec<String> {
         let mut keys = self.requirements_in("tag-definitions", owner).to_vec();
@@ -268,8 +192,7 @@ impl TagDefinitions {
                 })
     }
 
-    /// Check all possible reads, including inactive branches. A calculated input must wait
-    /// until values at lower dependency depths have been supplied.
+    /// Validate every branch and return the depth of each requirement for ordering draft questions.
     pub fn check_required_formulas(
         &self,
         base: &str,

@@ -7,6 +7,7 @@ use ardent_core::properties::{EditKind, EditTarget, NodeProperties, Property};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{self, PropertyDefinition, ValueType};
 use ardent_core::view::FieldValue;
+use ardent_eval::ChildDefault;
 use ardent_tui::Document;
 use std::sync::Arc;
 
@@ -54,6 +55,7 @@ pub(super) fn hidden_empty_nodes(
 pub(super) struct PropertyProjection {
     pub local_values: BTreeMap<(usize, usize), Option<FieldValue>>,
     pub definitions: BTreeMap<String, PropertyDefinition>,
+    pub child_defaults: BTreeMap<(usize, usize), ChildDefault>,
     pub empty_strings: BTreeSet<(usize, usize)>,
 }
 
@@ -92,6 +94,7 @@ pub(super) fn finish(
     let declared = |id: &String| view.view_declarations.get(id).unwrap_or(id).clone();
     let schema = defaults.schema;
     let mut definitions = BTreeMap::new();
+    let mut child_defaults = BTreeMap::new();
     let mut empty_strings = BTreeSet::new();
     let mut local_values = BTreeMap::new();
     let mut type_members = BTreeMap::new();
@@ -184,22 +187,6 @@ pub(super) fn finish(
             "system.root.base",
             item.type_tag.clone(),
         ));
-        let visibility = "system.root.show-when-empty";
-        if !entries
-            .iter()
-            .any(|entry| entry.key.as_deref() == Some(visibility))
-        {
-            let value = if tag_rows
-                .owned_empty
-                .get(&node)
-                .is_some_and(|keys| keys.contains(visibility))
-            {
-                String::new()
-            } else {
-                defaults.show_when_empty(node, &item.type_tag).to_string()
-            };
-            entries.push(DisplayRow::intrinsic(visibility, value));
-        }
 
         // Placeholders exist only in the display document. Views and formulas consume the supplied values.
         let mut present = BTreeSet::new();
@@ -210,35 +197,25 @@ pub(super) fn finish(
                 repeated.insert(key);
             }
         }
-        // The inspector resolves actions and fixed children for each contributing tag.
-        for key in order.keys().filter(|key| {
-            !matches!(key.as_str(), "system.tag.actions" | "system.tag.children")
-                && !present.contains(*key)
-        }) {
-            let Some(definition) = definition_for(key) else {
-                continue;
-            };
-            let value = if tag_rows
+        let cleared = |key: &str| {
+            tag_rows
                 .owned_empty
                 .get(&node)
                 .is_some_and(|keys| keys.contains(key))
                 || view.unset.owns_empty(node, key)
-            {
-                (key == "system.node.label").then(String::new)
+        };
+        for key in order.keys().filter(|key| !present.contains(*key)) {
+            let Some(definition) = definition_for(key) else {
+                continue;
+            };
+            let value = if cleared(key) {
+                None
             } else if key == "system.root.name" {
                 Some(item.name().to_owned())
+            } else if key == "system.root.show-when-empty" {
+                Some(defaults.show_when_empty(node, &item.type_tag).to_string())
             } else {
-                defaults.value(node, key).map(str::to_owned).or_else(|| {
-                    schema.prototype_value(
-                        type_tag,
-                        tag_rows
-                            .labels
-                            .get(&node)
-                            .map(Vec::as_slice)
-                            .unwrap_or_default(),
-                        key,
-                    )
-                })
+                defaults.value(node, key).map(str::to_owned)
             };
             entries.push(DisplayRow {
                 key: Some(key.clone()),
@@ -330,13 +307,13 @@ pub(super) fn finish(
                 }
                 let local = match edit.as_ref().map(|t| t.kind.writer()) {
                     Some(EditKind::Tag { original, .. }) => Some(Some(original.clone())),
-                    _ if tag_rows
-                        .owned_empty
+                    _ if cleared(&declaration) => Some(None),
+                    _ if declaration == "system.root.tags" => tag_rows
+                        .authored
                         .get(&node)
-                        .is_some_and(|keys| keys.contains(&declaration)) =>
-                    {
-                        Some(None)
-                    }
+                        .cloned()
+                        .map(FieldValue::Texts)
+                        .map(Some),
                     _ if supplied && present.contains(&declaration) => definitions
                         .get(&definition_key)
                         .and_then(|d| d.kind()?.parse(&row.value))
@@ -346,25 +323,8 @@ pub(super) fn finish(
                 if let Some(value) = local {
                     local_values.insert(position, value);
                 }
-                if let Some(definition) = definitions.get(&definition_key)
-                    && schema.formula(definition) == Some("union(this)")
-                    && let Some(kind) = definition.kind()
-                {
-                    let assigned = tag_rows
-                        .labels
-                        .get(&node)
-                        .map(Vec::as_slice)
-                        .unwrap_or_default();
-                    row.value = schema
-                        .union_value(
-                            type_tag,
-                            assigned,
-                            &declaration,
-                            kind,
-                            local_values.get(&position).and_then(Option::as_ref),
-                        )
-                        .and_then(|v| kind.display(&v))
-                        .unwrap_or_default();
+                if let Some(default) = defaults.child_default(node, &declaration) {
+                    child_defaults.insert(position, default.clone());
                 }
                 if supplied
                     && row.value.is_empty()
@@ -397,6 +357,7 @@ pub(super) fn finish(
         }
     }
     PropertyProjection {
+        child_defaults,
         local_values,
         definitions,
         empty_strings,
@@ -582,7 +543,7 @@ tag-definitions:
                 &config.tag_definitions,
                 &structure.outline,
                 &BTreeMap::new(),
-            ),
+            )?,
             &mut view,
         );
         let done = view

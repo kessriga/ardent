@@ -228,6 +228,7 @@ impl TagDefinitions {
     fn collect_child_defaults<'a>(
         &'a self,
         owners: impl DoubleEndedIterator<Item = &'a str>,
+        mut source: impl FnMut(&str, &str, &str),
     ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
         let mut defaults = BTreeMap::<&str, Child<'_, String, DeclarationValue>>::new();
         for route in self.prototype_routes(owners, PrototypeEdges::Required)? {
@@ -243,7 +244,10 @@ impl TagDefinitions {
                 let fields = child
                     .defaults
                     .into_iter()
-                    .map(|(key, (_, value))| (key.clone(), value.value()))
+                    .map(|(key, (owner, value))| {
+                        source(name, key, owner);
+                        (key.clone(), value.value())
+                    })
                     .collect();
                 (name.to_owned(), fields)
             })
@@ -256,8 +260,21 @@ impl TagDefinitions {
         parent_type: &str,
         tags: &[String],
     ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
+        self.child_defaults_with_sources(parent_type, tags, |_, _, _| {})
+    }
+
+    /// Report the winning owner of each (child, property) default in the same traversal as the values.
+    pub fn child_defaults_with_sources(
+        &self,
+        parent_type: &str,
+        tags: &[String],
+        source: impl FnMut(&str, &str, &str),
+    ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
         let parent = Some(parent_type).filter(|id| self.contains_tag(id));
-        self.collect_child_defaults(parent.into_iter().chain(tags.iter().map(String::as_str)))
+        self.collect_child_defaults(
+            parent.into_iter().chain(tags.iter().map(String::as_str)),
+            source,
+        )
     }
 
     /// Check a concrete child's own declarations before applying a parent default to it.
@@ -299,7 +316,7 @@ impl TagDefinitions {
         let custom = self.custom.get(owner);
         let extension = self.extensions.get(owner);
         let values = self
-            .collect_child_defaults(std::iter::once(owner))
+            .collect_child_defaults(std::iter::once(owner), |_, _, _| {})
             .ok()?
             .remove(child)
             .unwrap_or_default();

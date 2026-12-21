@@ -562,6 +562,317 @@ fn set_formula(project: &Project, formula: &str) -> io::Result<()> {
 }
 
 #[test]
+fn computed_references_follow_targets_during_creation_and_cached_sync() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    let configure = |property: &str| {
+        project.write(
+            ".ardent/config.yaml",
+            &format!(
+                r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      link: {property}
+    requires: [review.link]
+tag-extensions:
+  markdown.heading: {{tags: [review]}}
+"#
+            ),
+        )
+    };
+    let create = |verb: &str, values: &[&str]| {
+        let mut args = vec![verb, "notes.md", "create-node", "markdown.heading", "New"];
+        args.extend_from_slice(values);
+        action(&project, &args)
+    };
+    configure(r#"{type: reference, formula: 'this.value == null ? null : "@[other.md]"'}"#)?;
+    for (verb, values) in [("preview", &[][..]), ("run", &["@[notes.md]"][..])] {
+        let error = rejected(create(verb, values)?);
+        assert!(error.contains("review.link"), "{error}");
+    }
+    configure(
+        r#"{type: reference, allowed-values: ["@[notes.md]", "@[other.md]"], formula: 'this.value == "@[other.md]" ? "@[notes.md]" : null'}"#,
+    )?;
+    assert!(rejected(create("preview", &[])?).contains("review.link"));
+    project.write("other.md", "")?;
+    assert_eq!(
+        json_preview(create("preview", &[])?)?["status"],
+        "outstanding"
+    );
+    assert_eq!(
+        json_preview(create("preview", &["@[other.md]"])?)?["status"],
+        "complete"
+    );
+    fs::remove_file(project.path("other.md"))?;
+    configure(r#"{type: list<reference>, formula: '["@[notes.md]", "@[other.md]"]'}"#)?;
+    for verb in ["preview", "run"] {
+        let error = rejected(create(verb, &[])?);
+        assert!(error.contains("@[other.md]"), "{error}");
+    }
+    assert!(fs::read(project.path("notes.md"))?.is_empty());
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    project.write("other.md", "")?;
+    successful(create("run", &[])?)?;
+    let check = |missing: bool| -> TestResult {
+        let result = project.sync()?;
+        result.assert_success();
+        let warnings = result.stderr();
+        assert_eq!(warnings.contains("@[other.md]"), missing, "{warnings}");
+        Ok(())
+    };
+    check(false)?;
+    fs::remove_file(project.path("other.md"))?;
+    check(true)?;
+    check(true)?;
+    project.write("other.md", "")?;
+    check(false)?;
+    Ok(())
+}
+
+#[test]
+fn computed_declarations_use_the_same_live_targets_as_inline_formulas() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Referrer\n")?;
+    for (kind, formula) in [
+        ("reference", r#""@[other.md]""#),
+        ("list<reference>", r#"["@[other.md]"]"#),
+    ] {
+        project.write("other.md", "")?;
+        project.write(
+            ".ardent/config.yaml",
+            &format!(
+                r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties: {{link: {kind}}}
+    computed:
+      review.link: {{formula: '{formula}'}}
+    requires: [review.link]
+tag-extensions:
+  markdown.heading: {{tags: [review]}}
+"#
+            ),
+        )?;
+        let preview = || {
+            action(
+                &project,
+                &[
+                    "preview",
+                    "notes.md",
+                    "create-node",
+                    "markdown.heading",
+                    "New",
+                ],
+            )
+        };
+        assert_eq!(json_preview(preview()?)?["status"], "complete");
+        let sync = project.sync()?;
+        sync.assert_success();
+        assert!(!sync.stderr().contains("review.link"), "{}", sync.stderr());
+        fs::remove_file(project.path("other.md"))?;
+        assert!(rejected(preview()?).contains("@[other.md]"));
+        let sync = project.sync()?;
+        sync.assert_success();
+        assert!(sync.stderr().contains("@[other.md]"), "{}", sync.stderr());
+    }
+    Ok(())
+}
+
+#[test]
+fn the_first_heading_can_calculate_a_self_reference_but_cannot_supply_it_as_an_answer() -> TestResult
+{
+    let project = Project::new()?;
+    project.write("README.md", "")?;
+    project.write("docs/spec.md", "")?;
+    project.write("notes.md", "")?;
+    let configure = |kind: &str, formula: &str| {
+        project.write(
+            ".ardent/config.yaml",
+            &format!(
+                r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      link: {{type: {kind}, target-tag: markdown.heading, formula: '{formula}'}}
+    requires: [review.link]
+tag-extensions:
+  markdown.heading: {{tags: [review]}}
+"#
+            ),
+        )
+    };
+    let create = |verb: &str, answers: &[&str]| {
+        let mut args = vec![verb, "notes.md", "create-node", "markdown.heading", "New"];
+        args.extend_from_slice(answers);
+        action(&project, &args)
+    };
+    for kind in ["reference", "list<reference>"] {
+        configure(kind, "this.value == null ? null : this.value")?;
+        assert!(rejected(create("preview", &[])?).contains("review.link"));
+    }
+    configure(
+        "reference",
+        r#"this.value == null ? "@[notes.md#New]" : this.value"#,
+    )?;
+    assert_eq!(json_preview(create("preview", &[])?)?["status"], "complete");
+    rejected(create("run", &["@[notes.md#New]"])?);
+    assert!(fs::read(project.path("notes.md"))?.is_empty());
+    successful(create("run", &[])?)?;
+    assert!(fs::read_to_string(project.path("notes.md"))?.contains("# New"));
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    let sync = project.sync()?;
+    sync.assert_success();
+    assert!(!sync.stderr().contains("review.link"), "{}", sync.stderr());
+    Ok(())
+}
+
+#[test]
+fn an_optional_empty_result_does_not_run_the_unanswered_branch() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    let items = "[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]";
+    project.write(".ardent/config.yaml", &format!(r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      score:
+        type: integer
+        formula: 'this.value != null && {items}.exists(i, {items}.exists(j, {items}.exists(k, i+j+k == 4))) ? 1 : null'
+tag-extensions:
+  markdown.heading:
+    tags: [review]
+    invariants:
+      - {{name: score, formula: '!has(node.properties.score)', message: Unexpected score}}
+"#))?;
+    successful(action(
+        &project,
+        &["run", "notes.md", "create-node", "markdown.heading", "New"],
+    )?)?;
+    assert!(fs::read_to_string(project.path("notes.md"))?.contains("# New"));
+    Ok(())
+}
+
+#[test]
+fn map_membership_requests_a_string_that_survives_creation() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      color: {type: string, formula: 'this.value in {"green": 1, "yes": 2} ? this.value : ""'}
+    requires: [review.color]
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    let create = |verb: &str, answers: &[&str]| {
+        let mut args = vec![verb, "notes.md", "create-node", "markdown.heading", "New"];
+        args.extend_from_slice(answers);
+        action(&project, &args)
+    };
+    let pending = json_preview(create("preview", &[])?)?;
+    assert_eq!(pending["properties"][0]["declaration"], "review.color");
+    assert_eq!(
+        json_preview(create("preview", &["green"])?)?["status"],
+        "complete"
+    );
+    successful(create("run", &["yes"])?)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(
+        project.path(".ardent/views/notes.md/@tags.yaml"),
+    )?)?;
+    assert_eq!(
+        view.entries[0].fields["review.color"],
+        FieldValue::Text("yes".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn creation_reports_independent_failures_before_collecting_answers() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    let configure = |first: &str, second: &str| {
+        project.write(
+            ".ardent/config.yaml",
+            &format!(
+                r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      first: {first}
+      width: {{type: integer, formula: 'size(node.name)'}}
+      second: {{type: integer, formula: '{second}'}}
+    requires: [review.first, review.width, review.second]
+tag-extensions:
+  markdown.heading: {{tags: [review]}}
+"#
+            ),
+        )
+    };
+    let preview = |values: &[&str]| {
+        let mut args = vec![
+            "preview",
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "New",
+        ];
+        args.extend_from_slice(values);
+        action(&project, &args)
+    };
+    for first in ["{type: integer, formula: 'this.value'}", "integer"] {
+        for formula in [
+            "10 / (size(node.name) - 3)",
+            "10 / (node.properties.width - 3)",
+            r#"node.name == "New" ? 10 / 0 : node.properties.first"#,
+        ] {
+            configure(first, formula)?;
+            let error = rejected(preview(&[])?);
+            assert!(
+                error.contains("review.second") && error.contains("zero"),
+                "{error}"
+            );
+        }
+        configure(
+            first,
+            r#"node.name == "New" ? null : node.properties.first"#,
+        )?;
+        let error = rejected(preview(&[])?);
+        assert!(
+            error.contains("review.second") && error.contains("missing"),
+            "{error}"
+        );
+        configure(first, "node.properties.first * 2")?;
+        let pending = json_preview(preview(&[])?)?;
+        assert_eq!(pending["properties"][0]["declaration"], "review.first");
+        assert_eq!(json_preview(preview(&["3"])?)?["status"], "complete");
+
+        configure(
+            first,
+            "this.value == null ? null : node.properties.first * this.value",
+        )?;
+        for (answers, field) in [(&[][..], "review.first"), (&["3"][..], "review.second")] {
+            let pending = json_preview(preview(answers)?)?;
+            assert_eq!(pending["properties"][0]["declaration"], field);
+        }
+        assert_eq!(json_preview(preview(&["3", "4"])?)?["status"], "complete");
+    }
+    assert!(fs::read(project.path("notes.md"))?.is_empty());
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    Ok(())
+}
+
+#[test]
 fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> TestResult {
     let project = scoring_project("this.value + 1")?;
     let preview = |values: &[&str]| {
@@ -634,6 +945,37 @@ fn rename_rejects_a_new_required_calculation_error_before_publication() -> TestR
 }
 
 #[test]
+fn a_required_result_without_a_writable_input_rejects_creation() -> TestResult {
+    let project = scoring_project("this.value")?;
+    for formula in [
+        r#"node.name == "New" ? null : this.value"#,
+        r#"this.value == null ? null : (node.name == "New" ? null : this.value)"#,
+        r#"node.name == "New" ? null : (this.value == null ? null : this.value)"#,
+        r#"this.value == null || node.name == "New" ? null : this.value"#,
+        r#"node.name == "New" || this.value == null ? null : this.value"#,
+        r#"[this.value, null][node.name == "New" ? 1 : 0]"#,
+        r#"this["union"] * 2"#,
+        r#"this[node.name == "New" ? "union" : "value"] * 2"#,
+    ] {
+        set_formula(&project, formula)?;
+        for verb in ["preview", "run"] {
+            let error = rejected(action(
+                &project,
+                &[verb, "notes.md", "create-node", "markdown.heading", "New"],
+            )?);
+            assert!(error.contains("review.score"), "{formula}: {error}");
+            assert!(
+                !error.contains("formula needs a value"),
+                "{formula}: {error}"
+            );
+        }
+        assert!(fs::read(project.path("notes.md"))?.is_empty());
+        assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
     let project = scoring_project("this.value > 0 ? this.value : -this.value")?;
     let preview = |formula: &str| {
@@ -653,7 +995,12 @@ fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
         "this.value > 0 ? this.value : -this.value",
         "this.value == 1 ? 2 : this.value + 5",
         "true ? this.value + 1 : 0",
+        "this.value == null ? null : this.value",
+        r#"this == {"value":null,"replace":null} ? null : this.value"#,
+        r#"this in [{"value":null,"replace":null}] ? null : this.value"#,
         "int(string(this.value))",
+        "replace(this) * 2",
+        r#"this["value"] * 2"#,
     ] {
         let pending = preview(formula)?;
         assert_eq!(

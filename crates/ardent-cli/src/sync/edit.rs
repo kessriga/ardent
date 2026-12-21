@@ -7,6 +7,7 @@ use ardent_core::layout;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
 use ardent_core::structure::Structure;
 use ardent_core::tags::{ReferenceType, TagDefinitions, ValueType};
+use ardent_eval::predicates;
 use ardent_format::{FormatPlugin, ViewPlugin};
 
 use super::tag_definitions::Catalog;
@@ -117,27 +118,43 @@ impl Edit<'_> {
     pub(super) fn commit(
         self,
         dir: &Path,
-        report: &Report,
-        files: &[TrackedFile],
+        report: &mut Report,
         formats: &mut [FormatPlugin],
         views: &mut [ViewPlugin],
     ) -> io::Result<()> {
         self.check_value_provider(report)?;
-        crate::browse::predicates::check_tag_edit(report, self.target, self.value)?;
+        let check_declaration = |report: &mut Report| {
+            if report
+                .tag_definitions
+                .reference_properties()
+                .next()
+                .is_some()
+            {
+                report.reference_targets = views::reference_choices::Targets::read(
+                    dir,
+                    &report.files,
+                    &report.tag_definitions,
+                )?;
+            }
+            predicates::check_tag_edit(report, self.target, self.value)
+        };
         let Self {
             target,
             value,
             active,
         } = self;
-        let format = files
+        let format = report
+            .tracked_files
             .iter()
             .find(|file| file.path == target.file)
             .and_then(|file| formats.get_mut(file.format));
         match target.kind.writer() {
             EditKind::RenameProperty { .. } | EditKind::DeleteProperty { .. } => {
+                check_declaration(report)?;
                 views::rename::commit(dir, report, target, value, active)
             }
             EditKind::FixedChoices { .. } => {
+                check_declaration(report)?;
                 views::choice_edit::commit(dir, report, target, active)
             }
             EditKind::Initialize { .. }
@@ -168,7 +185,10 @@ impl Edit<'_> {
             | EditKind::AddProperty {
                 owner: PropertyOwner::Tag(_),
                 ..
-            } => definition_edit::commit(dir, target, value, active, report),
+            } => {
+                check_declaration(report)?;
+                definition_edit::commit(dir, target, value, active, report)
+            }
         }
     }
 }

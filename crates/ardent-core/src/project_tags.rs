@@ -5,13 +5,12 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use crate::actions::DraftProperty;
-use crate::properties::EditTarget;
-use crate::tags::{RequiredValueError, TAG, TagDefinitions, ValueType};
+use crate::properties::{DeclarationField, EditTarget};
+use crate::tags::{ResolvedProperty, Rule, TAG, TagDefinitions, ValueType};
 use crate::view::FieldValue;
 
 /// Successful absence stays distinct from a property with no calculation.
-pub type TagResults =
-    BTreeMap<String, BTreeMap<String, Result<Option<String>, RequiredValueError>>>;
+pub type TagResults = BTreeMap<String, BTreeMap<String, ResolvedProperty>>;
 
 pub struct TagCatalog {
     pub results: TagResults,
@@ -33,6 +32,17 @@ fn default_type() -> String {
     TAG.into()
 }
 
+fn declaration_key(property: &str) -> Option<&'static str> {
+    match property {
+        "system.root.description" => Some(DeclarationField::TagDescription.name()),
+        "system.tag.color" => Some(DeclarationField::TagColor.name()),
+        "system.root.tags" => Some("tags"),
+        "system.tag.children" => Some("children"),
+        "system.tag.invariants" => Some("invariants"),
+        _ => None,
+    }
+}
+
 impl TagDraft {
     pub fn new(name: String) -> Self {
         Self {
@@ -42,6 +52,7 @@ impl TagDraft {
         }
     }
 
+    /// Include answered inputs for validation even if a later tag choice supplies a default.
     pub fn required_fields(&self, defs: &TagDefinitions) -> io::Result<Vec<DraftProperty>> {
         if !defs.can_create_tag(&self.name) {
             return Err(io::Error::other(format!(
@@ -55,57 +66,70 @@ impl TagDraft {
                 self.type_tag
             )));
         }
-        let mut fields = Vec::new();
-        for key in defs
-            .creation_property_keys(&self.type_tag)
-            .map_err(io::Error::other)?
-        {
-            if key == "system.root.name" || key == "system.root.base" {
-                continue;
+        let tags = match self.fields.get("system.root.tags") {
+            Some(text) => {
+                let Some(FieldValue::Texts(tags)) = ValueType::TagList.parse(text) else {
+                    return Err(io::Error::other("Invalid value for system.root.tags"));
+                };
+                tags
             }
-            let Some(def) = defs.property_for(&self.type_tag, &[], &key) else {
-                continue;
-            };
-            if !def.required
-                || defs.derived_property(&self.type_tag, &[], &key)
-                || defs.custom_formula(&def).is_none()
-                    && defs
-                        .prototype_value(&self.type_tag, &[], &key)
-                        .is_some_and(|v| def.parse(&v).is_some())
+            None => Vec::new(),
+        };
+        let proposed = defs.with_draft_tag(&self.name, &self.type_tag, tags);
+        let mut fields = Vec::new();
+        for key in proposed
+            .requirements(&self.name, &[])
+            .map_err(io::Error::other)?
+            .into_keys()
+        {
+            let def = defs
+                .property_definition(&key)
+                .ok_or_else(|| io::Error::other(format!("Unknown property {key}")))?;
+            if proposed.derived_property(&self.name, &[], &key)
+                || declaration_key(&key).is_none()
+                    && proposed.tag_field_kind(&self.name, &key).is_none()
+                || !self.fields.contains_key(&key)
+                    && proposed.custom_formula(&def).is_none()
+                    && proposed
+                        .resolve_tag_property(&TagResults::new(), &self.name, &key)
+                        .required()
+                        .is_ok()
             {
                 continue;
             }
-            let kind = def
-                .kind()
-                .ok_or_else(|| io::Error::other(format!("Unknown value type for {key}")))?;
-            fields.push(DraftProperty {
-                owner: ".".into(),
-                suggestion: defs.suggestion(&key, &def),
-                declaration: key,
-                value_type: kind,
-                description: def.description,
-                allowed_values: def.choices.into_allowed(),
-                required: true,
-                default_value: None,
-                constraint: None,
-                stored: true,
-            });
+            let suggestion = defs.suggestion(&key, &def);
+            let mut field = DraftProperty::required_stored(&key, def).map_err(io::Error::other)?;
+            field.suggestion = suggestion.filter(|value| field.parse_value(value).is_some());
+            fields.push(field);
         }
         Ok(fields)
     }
 
     pub fn values(&self, defs: &TagDefinitions) -> io::Result<BTreeMap<String, FieldValue>> {
+        let fields = self.required_fields(defs)?;
+        for field in &fields {
+            let key = field.declaration.as_str();
+            if !self.fields.contains_key(key)
+                && defs
+                    .property_definition(key)
+                    .is_none_or(|def| defs.custom_formula(&def).is_none())
+            {
+                return Err(io::Error::other(format!("{key} is required")));
+            }
+        }
+        self.supplied_values(defs, fields)
+    }
+
+    fn supplied_values(
+        &self,
+        defs: &TagDefinitions,
+        fields: Vec<DraftProperty>,
+    ) -> io::Result<BTreeMap<String, FieldValue>> {
         let mut values = BTreeMap::new();
-        for field in self.required_fields(defs)? {
+        for field in fields {
             let key = field.declaration.as_str();
             let Some(input) = self.fields.get(key) else {
-                if defs
-                    .property_definition(key)
-                    .is_some_and(|def| defs.custom_formula(&def).is_some())
-                {
-                    continue;
-                }
-                return Err(io::Error::other(format!("{key} is required")));
+                continue;
             };
             let value = field
                 .parse_value(input)
@@ -128,6 +152,29 @@ impl TagDraft {
             return Err(io::Error::other("Unexpected tag creation field"));
         }
         Ok(values)
+    }
+
+    /// Encode supplied fields for evaluation. The caller must check outstanding requirements before saving.
+    pub fn proposed_declaration(&self, defs: &TagDefinitions) -> io::Result<serde_json::Value> {
+        let mut entry = serde_json::json!({"base": self.type_tag});
+        for (key, value) in self.supplied_values(defs, self.required_fields(defs)?)? {
+            match declaration_key(&key) {
+                Some("invariants") => {
+                    let FieldValue::Texts(items) = value else {
+                        return Err(io::Error::other("Expected a list of invariants"));
+                    };
+                    let rules = items
+                        .iter()
+                        .map(|item| serde_json::from_str::<Rule>(item))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| io::Error::other(format!("{key}: {e}")))?;
+                    entry["invariants"] = serde_json::to_value(rules)?;
+                }
+                Some(name) => entry[name] = serde_json::to_value(value)?,
+                None => entry["fields"][key] = serde_json::to_value(value)?,
+            }
+        }
+        Ok(entry)
     }
 }
 

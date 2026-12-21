@@ -6,17 +6,16 @@ use std::path::Path;
 use ardent_core::actions::{ActionId, AvailableActions};
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::{self, Outline};
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{DeletedSubtree, FieldValue, ViewFile};
-use ardent_tui::Document;
+use ardent_eval::ResolvedFile;
+use ardent_eval::predicates::{self, Invocation, Phase};
+use ardent_eval::requirements::DraftInputs;
 
 use super::{PreparedEdit, Project, Report, Selection, discovery, source_edit::EditSource};
-use crate::browse::{
-    self,
-    predicates::{self, Invocation, Phase},
-};
-
-use super::{StagedSource, WorkspaceRequest};
+use super::{ReferenceSources, StagedSource, WorkspaceRequest};
+use crate::browse;
+use crate::sync::validation::{self, Proposal, Version};
 use crate::sync::views::{self, ActionTags, SourceViews, transfer::Rewritten};
 use crate::sync::{settings, source};
 
@@ -24,6 +23,8 @@ fn project_catalog(
     root: &Path,
     prior: &Rewritten,
     tags: &ActionTags,
+    references: Option<&ReferenceSources>,
+    staged: Option<&BTreeMap<String, StagedSource>>,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Report> {
     let mut report = discovery::full_catalog(&Project::new(root), active)?;
@@ -31,14 +32,38 @@ fn project_catalog(
     if let Some(definitions) = prior.definitions(root, &report)? {
         report.tag_definitions = definitions;
     }
+    if ardent_eval::needs_reference_targets(&report.tag_definitions, tags.entries()) {
+        report.reference_targets = match references {
+            Some(ReferenceSources::Ready(choices)) => choices.targets.clone(),
+            _ => {
+                discovery::live_choices(
+                    root,
+                    &report.tracked_files,
+                    &mut report.browse_formats,
+                    staged,
+                    &report.tag_definitions,
+                    active,
+                )?
+                .targets
+            }
+        };
+    }
     discovery::load_required_views(&root.join(ARDENT_DIR), &mut report)?;
     Ok(report)
 }
 
 pub(super) struct Candidate {
-    pub document: Document,
+    pub document: ResolvedFile,
     pub report: Report,
     pub rewritten: Option<Box<Rewritten>>,
+}
+
+fn needs_result(definitions: &TagDefinitions, tags: Option<&ActionTags>) -> bool {
+    definitions.has_invariants()
+        || tags.is_some_and(|tags| {
+            definitions.has_project_requirements()
+                || tags.entries().any(|entry| !entry.requires.is_empty())
+        })
 }
 
 impl EditSource<'_> {
@@ -50,27 +75,36 @@ impl EditSource<'_> {
                 ..Default::default()
             });
         };
-        project_catalog(root, self.rewritten, tags, active)
+        project_catalog(
+            root,
+            self.rewritten,
+            tags,
+            self.references,
+            self.staged_sources,
+            active,
+        )
     }
 
-    fn current(&self, report: &Report) -> io::Result<(Document, predicates::ActionContext)> {
+    fn current(&self, report: &Report) -> io::Result<(ResolvedFile, predicates::ActionContext)> {
         let view = self
             .project_tags
             .and_then(|(_, tags, _)| tags.local_view())
             .cloned()
             .unwrap_or_default();
-        browse::action_candidate(
+        let mut batch = browse::Candidates::new(report);
+        let doc = batch.source(
             self.project_tags.map(|v| v.0),
             self.file,
             self.bytes,
             self.outline.clone(),
             self.plugin,
-            report,
             SourceViews {
+                draft: DraftInputs::default(),
                 tags: view,
                 stored: self.staged_views.clone(),
             },
-        )
+        )?;
+        Ok((doc, batch.into_context()))
     }
 
     fn check_assignment(&self) -> io::Result<()> {
@@ -136,6 +170,7 @@ impl EditSource<'_> {
             view
         };
         let mut views = SourceViews {
+            draft: DraftInputs::default(),
             tags: view,
             stored: self.staged_views.clone(),
         };
@@ -164,19 +199,20 @@ impl EditSource<'_> {
         if !self.needs_result() {
             return Ok(None);
         }
-        let candidate = self.candidate(bytes, outline, remapped, deleted, initialized, active)?;
+        let candidate = self.candidate(
+            bytes,
+            outline,
+            remapped,
+            deleted,
+            (initialized, DraftInputs::default()),
+            active,
+        )?;
         self.validate_candidate(&candidate, remapped, deleted)?;
         Ok(candidate.rewritten)
     }
 
     pub(super) fn needs_result(&self) -> bool {
-        self.definitions.has_invariants()
-            || self.project_tags.is_some_and(|(_, tags, _)| {
-                self.definitions.has_project_requirements()
-                    || tags
-                        .local_view()
-                        .is_some_and(|v| v.entries.iter().any(|e| !e.requires.is_empty()))
-            })
+        needs_result(self.definitions, self.project_tags.map(|(_, tags, _)| tags))
     }
 
     pub(super) fn candidate(
@@ -185,38 +221,48 @@ impl EditSource<'_> {
         outline: &Outline,
         remapped: &BTreeMap<String, String>,
         deleted: Option<&DeletedSubtree>,
-        initialized: Option<&ViewFile>,
+        (initialized, draft): (Option<&ViewFile>, DraftInputs),
         active: &dyn Fn() -> bool,
     ) -> io::Result<Candidate> {
         let report = self.catalog(active)?;
-        let views = self.candidate_views(&report, remapped, deleted, initialized)?;
+        let mut views = self.candidate_views(&report, remapped, deleted, initialized)?;
+        views.draft = draft;
         let mut candidate = None;
         let mut updates = None;
+        let moved = !remapped.is_empty() || deleted.is_some();
         if let Some((root, tags, _)) = self.project_tags
-            && self.definitions.has_invariants()
-            && (!remapped.is_empty() || deleted.is_some())
+            && (moved || !report.reference_targets.0.is_empty())
         {
-            let rewritten = self.rewritten.reorder(
-                &root.join(ARDENT_DIR),
-                self.definitions,
-                remapped,
-                deleted,
-            )?;
-            candidate =
-                rewritten.check_related(root, &report, tags, Sources::Single(self), active)?;
-            if self.staged_sources.is_some() {
+            let rewritten = if moved {
+                self.rewritten.reorder(
+                    &root.join(ARDENT_DIR),
+                    self.definitions,
+                    remapped,
+                    deleted,
+                )?
+            } else {
+                Rewritten::default()
+            };
+            let sources = Sources::Single {
+                local: self,
+                outline,
+                view: &views.tags,
+            };
+            candidate = Some(rewritten.check_related(root, &report, tags, sources, active)?);
+            if moved && self.staged_sources.is_some() {
                 updates = Some(Box::new(rewritten));
             }
         }
-        let after = browse::source_candidate(
-            self.project_tags.map(|v| v.0),
-            self.file,
-            bytes,
-            outline.clone(),
-            self.plugin,
-            candidate.as_ref().unwrap_or(&report),
-            views,
-        )?;
+        let after = candidate
+            .unwrap_or_else(|| browse::Candidates::new(&report))
+            .source(
+                self.project_tags.map(|v| v.0),
+                self.file,
+                bytes,
+                outline.clone(),
+                self.plugin,
+                views,
+            )?;
         Ok(Candidate {
             document: after,
             report,
@@ -235,9 +281,9 @@ impl EditSource<'_> {
             .and_then(|i| self.outline.nodes.get(i))
             .filter(|n| !deleted.is_some_and(|d| d.contains(&n.path)))
             .map(|n| outline::remap_path(remapped, &n.path).unwrap_or_else(|| n.path.clone()));
-        browse::check_calculations(
+        validation::check_file(
             &candidate.document,
-            |_| true,
+            &validation::RequiredValues::Calculated,
             selected.as_deref(),
             (remapped, deleted),
             || self.current(&candidate.report).map(|(doc, _)| doc),
@@ -305,7 +351,7 @@ impl EditSource<'_> {
 
 fn filter_moves(
     offers: &mut AvailableActions,
-    doc: &Document,
+    doc: &ResolvedFile,
     context: &mut predicates::ActionContext,
     active: &dyn Fn() -> bool,
 ) -> io::Result<()> {
@@ -399,8 +445,12 @@ fn filter_moves(
 }
 
 impl Selection {
+    pub(super) fn needs_result(&self) -> bool {
+        needs_result(&self.definitions, Some(&self.tags))
+    }
+
     pub(super) fn check_prepared(&mut self, edit: &mut PreparedEdit) -> io::Result<()> {
-        if !self.definitions.has_invariants() {
+        if !self.needs_result() {
             return Ok(());
         }
         let outline = self
@@ -425,10 +475,17 @@ impl Selection {
         staged: &BTreeMap<String, StagedSource>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()> {
-        if !self.definitions.has_invariants() {
+        if !self.needs_result() {
             return Ok(());
         }
-        let report = project_catalog(&self.root, &self.rewritten, &self.tags, active)?;
+        let report = project_catalog(
+            &self.root,
+            &self.rewritten,
+            &self.tags,
+            Some(&self.reference_sources),
+            self.staged_sources.as_deref(),
+            active,
+        )?;
         let workspace = Sources::Workspace {
             request,
             staged,
@@ -440,7 +497,11 @@ impl Selection {
 }
 
 enum Sources<'a> {
-    Single(&'a EditSource<'a>),
+    Single {
+        local: &'a EditSource<'a>,
+        outline: &'a Outline,
+        view: &'a ViewFile,
+    },
     Workspace {
         request: &'a WorkspaceRequest,
         staged: &'a BTreeMap<String, StagedSource>,
@@ -463,26 +524,6 @@ impl Rewritten {
         Ok((definitions != report.tag_definitions).then_some(definitions))
     }
 
-    fn catalog(&self, root: &Path, report: &Report) -> io::Result<Option<Report>> {
-        let Some(definitions) = self.definitions(root, report)? else {
-            return Ok(None);
-        };
-        predicates::validate_change(
-            &predicates::tag_failures(&report.tag_definitions, report)?,
-            &predicates::tag_failures(&definitions, report)?,
-            None,
-        )?;
-        Ok(Some(Report {
-            tag_definitions: definitions,
-            browse_formats: report.browse_formats.clone(),
-            views: report.views.clone(),
-            conflicting_tag_nodes: report.conflicting_tag_nodes.clone(),
-            compilation_dir: report.compilation_dir.clone(),
-            values: report.values.clone(),
-            ..Default::default()
-        }))
-    }
-
     fn check_related(
         &self,
         root: &Path,
@@ -490,31 +531,68 @@ impl Rewritten {
         tags: &ActionTags,
         sources: Sources<'_>,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Option<Report>> {
-        let candidate = self.catalog(root, report)?;
+    ) -> io::Result<browse::Candidates> {
         if !report.outlines_complete
-            && (candidate.is_some()
-                || !self.views.is_empty()
-                || matches!(sources, Sources::Workspace { .. }))
+            && (!self.views.is_empty() || matches!(sources, Sources::Workspace { .. }))
         {
             return Err(io::Error::other("Cannot verify all affected files"));
         }
-        let unchanged = BTreeMap::new();
-        let (paths, edited) = match &sources {
-            Sources::Workspace { request, .. } => (
-                request
-                    .transfer
-                    .as_ref()
-                    .map_or(&unchanged, |transfer| &transfer.paths),
-                Some(request.edit.result_path.as_str()),
-            ),
-            Sources::Single(_) => (&unchanged, None),
+        let mut proposal = Proposal {
+            definitions: self.definitions(root, report)?,
+            ..Default::default()
         };
-        for tracked in &report.tracked_files {
+        if !report.reference_targets.0.is_empty() {
+            let mut outlines = BTreeMap::new();
+            match &sources {
+                Sources::Single {
+                    local,
+                    outline,
+                    view,
+                } => {
+                    outlines.insert(local.file, ((*outline).clone(), Some(*view)));
+                }
+                Sources::Workspace {
+                    request, selected, ..
+                } => {
+                    for tracked in &report.tracked_files {
+                        let file = tracked.path.as_str();
+                        let Some(change) = request.edit.files.get(file) else {
+                            continue;
+                        };
+                        if !active() {
+                            return Err(io::Error::other("Rule check cancelled"));
+                        }
+                        let outline = report.browse_formats[tracked.format]
+                            .clone()
+                            .outline(file, &change.after)
+                            .map_err(io::Error::other)?;
+                        let view = self
+                            .views
+                            .get(file)
+                            .and_then(|views| views.get(TAG_VIEW))
+                            .or_else(|| selected.rewritten.views.get(file)?.get(TAG_VIEW))
+                            .or(tags.view_for(file)?);
+                        outlines.insert(file, (outline, view));
+                    }
+                }
+            }
+            proposal.project_outlines(report, outlines)?;
+        }
+        match &sources {
+            Sources::Single { local, .. } => proposal.draft_file = Some(local.file),
+            Sources::Workspace { request, .. } => {
+                proposal.edited = Some(&request.edit.result_path);
+                proposal.remapped = request.transfer.as_ref().map(|transfer| &transfer.paths);
+            }
+        }
+        let changed = |file: &str| {
+            self.views.contains_key(file)
+                || matches!(&sources, Sources::Workspace { request, .. } if request.edit.files.contains_key(file))
+        };
+        proposal.check(report, changed, |tracked| {
             let file = &tracked.path;
             let (change, staged, stored, prior) = match &sources {
-                Sources::Single(local) if local.file == file => continue,
-                Sources::Single(local) => {
+                Sources::Single { local, .. } => {
                     let stage = local.staged_sources.and_then(|files| files.get(file));
                     (None, stage, stage.map(|s| &s.stored), local.rewritten)
                 }
@@ -537,22 +615,16 @@ impl Rewritten {
                     )
                 }
             };
-            if change.is_none() && candidate.is_none() && !self.views.contains_key(file) {
-                continue;
-            }
             if !active() {
                 return Err(io::Error::other("Rule check cancelled"));
             }
-            let original;
-            let (before_bytes, after_bytes) = if let Some(change) = change {
-                (&change.before, &change.after)
-            } else if let Some(stage) = staged {
-                (&stage.bytes, &stage.bytes)
+            let original = if change.is_none() && staged.is_none() {
+                source::read_relative(root, Path::new(file))?
             } else {
-                original = source::read_relative(root, Path::new(file))?;
-                (&original, &original)
+                Vec::new()
             };
             let mut before = SourceViews {
+                draft: DraftInputs::default(),
                 tags: tags.view_for(file)?.cloned().unwrap_or_default(),
                 stored: stored.cloned().unwrap_or_default(),
             };
@@ -564,19 +636,24 @@ impl Rewritten {
                 after.tags.clone_from(tags);
             }
             let mut plugin = report.browse_formats[tracked.format].clone();
-            let mut load = |bytes: &[u8], views, catalog: &Report| {
+            Ok(move |version, batch: &mut browse::Candidates| {
+                let (bytes, views) = match version {
+                    Version::Proposed => (change.map(|c| &c.after), &mut after),
+                    Version::Current => (change.map(|c| &c.before), &mut before),
+                };
+                let bytes = bytes
+                    .or_else(|| staged.map(|stage| &stage.bytes))
+                    .unwrap_or(&original);
                 let outline = plugin.outline(file, bytes).map_err(io::Error::other)?;
-                browse::source_candidate(Some(root), file, bytes, outline, &plugin, catalog, views)
-            };
-            let doc = load(after_bytes, after, candidate.as_ref().unwrap_or(report))?;
-            browse::check_calculations(
-                &doc,
-                |_| true,
-                edited,
-                (paths, None),
-                || load(before_bytes, before, report),
-            )?;
-        }
-        Ok(candidate)
+                batch.source(
+                    Some(root),
+                    file,
+                    bytes,
+                    outline,
+                    &plugin,
+                    std::mem::take(views),
+                )
+            })
+        })
     }
 }

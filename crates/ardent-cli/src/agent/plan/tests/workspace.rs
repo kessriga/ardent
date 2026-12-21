@@ -1045,6 +1045,47 @@ fn simultaneous_approvals_publish_only_one_reviewed_revision() -> io::Result<()>
 }
 
 #[test]
+fn rename_checks_calculated_links_in_unchanged_sources() -> io::Result<()> {
+    use crate::browse::CANDIDATE_SESSIONS;
+    let (dir, project, _) = project()?;
+    for i in 0..5 {
+        fs::write(dir.path().join(format!("a{i}.rs")), "fn untouched() {}\n")?;
+    }
+    fs::write(dir.path().join("b.rs"), "struct Referrer;\n")?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  renamable: {actions: [[workspace, fixture.rename]]}
+  review:
+    properties:
+      link: {type: reference, formula: '"@[a.rs#impl Engine/fn reset]"'}
+    requires: [review.link]
+tag-extensions:
+  rust.fn: {tags: [renamable]}
+  rust.struct: {tags: [review]}
+"#,
+    )?;
+    let plan: Plan = serde_json::from_value(json!({"steps":[rename()]}))?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(SOURCE))]);
+    CANDIDATE_SESSIONS.set(0);
+    let error = plan
+        .review(&project, &mut revisions, &|| true)
+        .expect_err("broken link");
+    assert_eq!(CANDIDATE_SESSIONS.get(), 2, "one session per revision");
+    let message = error.to_string();
+    assert!(
+        message.contains("b.rs#struct Referrer") && message.contains("review.link"),
+        "{message}"
+    );
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
+    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
+    assert!(!dir.path().join(RECEIPT).exists());
+    Ok(())
+}
+
+#[test]
 fn reject_workspace_result_before_creating_a_receipt() -> io::Result<()> {
     let (dir, project, _) = project()?;
     let path = dir.path().join(".ardent/config.yaml");

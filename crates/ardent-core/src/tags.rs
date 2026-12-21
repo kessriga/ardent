@@ -34,6 +34,9 @@ mod lists;
 mod local;
 mod member_edit;
 mod metadata;
+mod resolution;
+pub use ardent_model::{Calculation, Contribution, Source};
+pub use resolution::{Origin, PropertyBinding, PropertyReceiver, ResolvedProperty};
 mod presentation;
 pub use presentation::{PresentationSources, PropertyExpression, TagExpressions};
 mod project_properties;
@@ -300,6 +303,22 @@ pub enum ActionVerb {
 }
 
 impl ActionVerb {
+    /// The action name is fixed for host actions. Workspace grants name their own action.
+    pub fn name(self, target: &str) -> &str {
+        match self {
+            Self::Workspace => target,
+            Self::CreateNode => "create-node",
+            Self::SetProperty => "set-property",
+            Self::AddProperty => "add-property",
+            Self::AppendListItem => "append-list-item",
+            Self::UnsetValue => "unset-value",
+            Self::RestoreValue => "restore-value",
+            Self::DeleteProperty => "delete-property",
+            Self::DeleteNode => "delete-node",
+            Self::MoveNode => "move-node",
+        }
+    }
+
     pub fn description(self) -> &'static str {
         match self {
             Self::Workspace => "Prepares a plugin action on the project workspace.",
@@ -322,7 +341,7 @@ impl ActionVerb {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CustomTag {
     #[serde(default = "default_tag_type", rename = "base")]
@@ -554,27 +573,38 @@ impl ValueType {
     /// Parse the wire spelling and enforce the declaration's contextual membership rule.
     pub fn parse_allowed(self, draft: &str, allowed: Option<&[FieldValue]>) -> Option<FieldValue> {
         let value = self.parse(draft)?;
+        if let Some(choices) = allowed
+            && self.item_type().is_none()
+        {
+            return self.matching_choice(&value, choices).cloned();
+        }
+        self.permits(&value, allowed).then_some(value)
+    }
+
+    /// Validate typed inputs without replacing them with an equivalent choice such as 3 for 3.0.
+    fn permits(self, value: &FieldValue, allowed: Option<&[FieldValue]>) -> bool {
         let Some(choices) = allowed else {
-            return Some(value);
+            return true;
         };
         if let Some(item) = self.item_type() {
-            let items = self.list_items(&value)?;
-            return items
-                .iter()
-                .all(|v| {
-                    item.choice_key(v).is_some_and(|key| {
-                        choices
-                            .iter()
-                            .any(|choice| item.choice_key(choice).as_ref() == Some(&key))
-                    })
-                })
-                .then_some(value);
+            return self.list_items(value).is_some_and(|items| {
+                items
+                    .iter()
+                    .all(|v| item.matching_choice(v, choices).is_some())
+            });
         }
-        let key = self.choice_key(&value)?;
+        self.matching_choice(value, choices).is_some()
+    }
+
+    fn matching_choice<'a>(
+        self,
+        value: &FieldValue,
+        choices: &'a [FieldValue],
+    ) -> Option<&'a FieldValue> {
+        let key = self.choice_key(value)?;
         choices
             .iter()
             .find(|choice| self.choice_key(choice).as_ref() == Some(&key))
-            .cloned()
     }
 
     pub fn parse(self, draft: &str) -> Option<FieldValue> {
@@ -1233,7 +1263,7 @@ impl TagDefinitions {
     }
 
     /// Visit each declaration after its contributing prototypes, once across all roots, preserving assignment order.
-    fn visit_prototypes<'a>(
+    pub fn visit_prototypes<'a>(
         &'a self,
         ids: impl DoubleEndedIterator<Item = &'a str>,
         mut visit: impl FnMut(&'a str),

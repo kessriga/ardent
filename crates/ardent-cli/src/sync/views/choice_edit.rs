@@ -214,7 +214,11 @@ pub(in crate::sync) fn commit(
         .tag_definitions
         .validate_member(name, updated)
         .map_err(io::Error::other)?;
-    let mut context = Context::read(root, &report.files)?;
+    let sources = Context::read(root, &report.files)?;
+    let mut context = Context {
+        outlines: sources.outlines.clone(),
+        ..Default::default()
+    };
     children::project(
         root,
         &mut context,
@@ -338,7 +342,14 @@ pub(in crate::sync) fn commit(
             );
         }
     }
-    requirements::check_invariants(root, report, defs, &context, &snapshot.files)?;
+    requirements::Revision::prepare(
+        root,
+        sources,
+        &snapshot.files,
+        defs,
+        report.outlines_complete,
+    )?
+    .check(report, &snapshot.files, Default::default())?;
     reorder::property::publish(root, writes, active, || {
         if uses(root, target, &report.files)? != changes.uses {
             return Err(stale());

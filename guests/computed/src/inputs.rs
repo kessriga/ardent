@@ -28,6 +28,7 @@ pub(super) fn analyze_with_functions(
             arguments: Vec::new(),
             all_arguments: false,
             variables: Vec::new(),
+            this_fields: Some(Vec::new()),
             node: None,
             children: None,
             descendants: None,
@@ -48,6 +49,7 @@ enum Scope {
 
 #[derive(Clone, PartialEq, Eq)]
 enum Shape {
+    This,
     Arguments,
     Node(Scope),
     Properties(Scope),
@@ -88,6 +90,7 @@ impl Reads<'_> {
 
     fn whole(&mut self, shape: Shape) {
         match shape {
+            Shape::This => self.inputs.this_fields = None,
             Shape::Arguments => self.inputs.all_arguments = true,
             Shape::Node(scope) => {
                 let facts = self.facts(scope);
@@ -132,6 +135,7 @@ impl Reads<'_> {
             self.inputs.variables.push(name.to_owned());
         }
         match name {
+            "this" => vec![Shape::This],
             "arguments" => vec![Shape::Arguments],
             "node" | "entity" => {
                 self.facts(Scope::Node);
@@ -180,6 +184,7 @@ impl Reads<'_> {
 
     fn index_one(&mut self, base: Shape, key: Option<&str>) -> Option<Shape> {
         match base {
+            Shape::This => record_key(&mut self.inputs.this_fields, key),
             Shape::Arguments => match key {
                 Some(key) => insert_key(&mut self.inputs.arguments, key),
                 None => self.inputs.all_arguments = true,
@@ -259,6 +264,10 @@ impl Reads<'_> {
                     }
                 }
             }
+            (name @ ("replace" | "union"), None, [property]) => {
+                let base = self.visit(property);
+                self.index(base, Some(name));
+            }
             ("sourceRange", None, [node]) => {
                 let base = self.visit(node);
                 self.index(base, Some("source_range"));
@@ -292,7 +301,7 @@ impl Reads<'_> {
                 for shape in self.visit(base) {
                     if matches!(
                         shape,
-                        Shape::Arguments | Shape::Properties(_) | Shape::Views(_)
+                        Shape::This | Shape::Arguments | Shape::Properties(_) | Shape::Views(_)
                     ) {
                         self.whole(shape);
                     }
@@ -351,7 +360,9 @@ impl Reads<'_> {
         for shape in self.visit(base) {
             match shape {
                 Shape::List(element) => elements.push(*element),
-                Shape::Arguments | Shape::Properties(_) | Shape::Views(_) => self.whole(shape),
+                Shape::This | Shape::Arguments | Shape::Properties(_) | Shape::Views(_) => {
+                    self.whole(shape)
+                }
                 Shape::Node(_) => {}
             }
         }
@@ -399,6 +410,24 @@ fn literal_key(expr: &IdedExpr) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn property_reads_distinguish_named_and_dynamic_inputs() -> Result<(), String> {
+        for (expr, names) in [
+            ("this.value", Some(vec!["value".into()])),
+            ("replace(this)", Some(vec!["replace".into()])),
+            (
+                "union(this) == this.value",
+                Some(vec!["union".into(), "value".into()]),
+            ),
+            ("this[node.name]", None),
+            ("this.size()", None),
+            ("[1].map(this, this + 1)", Some(vec![])),
+        ] {
+            assert_eq!(super::analyze(expr)?.this_fields, names, "{expr}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn rule_scope_tracks_selectors_and_dynamic_arguments() -> Result<(), String> {
         let named = super::analyze(

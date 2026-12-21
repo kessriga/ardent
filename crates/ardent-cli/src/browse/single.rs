@@ -178,7 +178,7 @@ fn read_document(
         revision,
         None,
     )?;
-    Ok((document, handle))
+    Ok((document.render(None, name, document_plugins), handle))
 }
 
 fn read_revision(path: &Path, plugin: &FormatPlugin, revision: &str) -> io::Result<Vec<u8>> {

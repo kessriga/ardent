@@ -8,6 +8,7 @@ use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
 use ardent_core::tags::{DISABLED_ACTIONS, MemberDefinition, TAG_VIEW, TagDefinitions};
 use ardent_core::view::{FieldValue, Status, ViewEntry};
+use ardent_eval::predicates;
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Context, children, files, read_regular, reorder, requirements, tags, view_path};
@@ -151,7 +152,6 @@ fn project_config(
     candidate
         .resolve_with_metadata(&report.tag_definitions)
         .map_err(io::Error::other)?;
-    crate::browse::validate_requirements(&candidate, report).map_err(io::Error::other)?;
     if new.as_deref().is_some_and(|new| {
         candidate.project_property_source(new) != Some((target.entry.as_str(), member))
     }) || candidate.project_property_source(&target.field).is_some()
@@ -264,7 +264,7 @@ pub(in crate::sync) fn commit(
         (target.field.clone(), new, None)
     };
     if !unchanged && new.is_some() {
-        crate::browse::predicates::check_property_rename(report, &old)?;
+        predicates::check_property_rename(report, &old)?;
     }
     let mut found = false;
     for (path, stored) in &mut files {
@@ -302,11 +302,7 @@ pub(in crate::sync) fn commit(
                     entry.properties.remove(&target.field);
                 }
                 if !entry.requires.is_empty() {
-                    requirements::check_entries(
-                        &report.tag_definitions,
-                        report,
-                        [(base.as_str(), Some(&*entry))],
-                    )?;
+                    requirements::check_entry(report, base, entry)?;
                 }
                 changed = true;
             }
@@ -351,12 +347,23 @@ pub(in crate::sync) fn commit(
             .get(&view_path(&target.file, TAG_VIEW))
             .ok_or_else(stale)?
             .view;
-        crate::browse::check_view_rules(root, report, target, view, &old, "")?;
+        crate::sync::validation::check_view(
+            root,
+            report,
+            target,
+            view,
+            (&old, ""),
+            Default::default(),
+        )?;
     }
-    if defs.has_invariants() {
-        let context = Context::read(root, &report.files)?;
-        requirements::check_invariants(root, report, defs, &context, &files)?;
-    }
+    requirements::Revision::prepare(
+        root,
+        Context::read(root, &report.files)?,
+        &files,
+        defs,
+        report.outlines_complete,
+    )?
+    .check(report, &files, Default::default())?;
     reorder::property::publish(root, writes, active, || {
         if let Some((_, hash, _)) = fingerprint {
             let project = root.parent().ok_or_else(stale)?;

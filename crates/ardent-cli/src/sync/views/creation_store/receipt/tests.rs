@@ -101,6 +101,32 @@ fn recovery_after_either_write_finishes_the_same_entry_once() -> io::Result<()> 
 }
 
 #[test]
+fn recovery_preserves_boolean_like_strings_and_actual_booleans() -> io::Result<()> {
+    let project = tempfile::tempdir()?;
+    let root = project.path();
+    fs::create_dir(root.join(ARDENT_DIR))?;
+    fs::write(root.join(FILE), OLD)?;
+    let mut pending = draft()?;
+    let fields = &mut pending.entries[0].fields;
+    fields.insert("root.audit.answer".into(), FieldValue::Text("yes".into()));
+    fields.insert("root.audit.active".into(), FieldValue::Flag(true));
+    fields.insert(
+        "root.audit.labels".into(),
+        FieldValue::Texts(
+            ["Y", "n", "No", "ON", "off", "true", "green"]
+                .map(String::from)
+                .into(),
+        ),
+    );
+    stage_view(root, pending.clone())?;
+    fs::write(root.join(FILE), NEW)?;
+    recover(root)?;
+    let saved = parse(&fs::read(view(root))?)?;
+    assert_eq!(saved.entries[0].fields, pending.entries[0].fields);
+    require_settled(root)
+}
+
+#[test]
 fn initialization_cannot_bind_to_the_new_occupant_of_a_numbered_path() -> io::Result<()> {
     use crate::sync::views::reference_choices::CreationChoices;
     use ardent_core::outline::ScannedNode;

@@ -97,6 +97,7 @@ tag-definitions:
     tags: [markdown.task]
     properties:
       base-name: string
+      copied: string
       short: string
       tomorrow: string
       present: boolean
@@ -104,11 +105,14 @@ tag-definitions:
       count: integer
     computed:
       schedule.base-name: {formula: 'node.properties["system.root.base"]'}
+      schedule.copied: {template: '$deadline'}
       schedule.short: {formula: 'nextDate(node.properties.deadline).date'}
       schedule.present: {formula: '"markdown.task.deadline" in node.properties'}
       schedule.tomorrow: {formula: 'nextDate(node.properties["markdown.task.deadline"]).date'}
       schedule.original: {formula: 'previousDate(nextDate(node.properties["markdown.task.deadline"]))'}
       schedule.count: {formula: 'node.views["markdown-task"].filter(e, has(e.deadline)).size()'}
+    invariants:
+      - {name: stored, formula: 'node.properties.present == ("markdown.task.deadline" in node.properties)', message: Inconsistent presence}
 "#;
     fs::write(dir.join("config.yaml"), config)?;
     let view = "views/notes.md/markdown-task.yaml";
@@ -116,6 +120,7 @@ tag-definitions:
     let assignment = "schema: 1\nentries:\n  - anchor: {path: 'notes.md#list.1/item.2', fingerprint: '9b9ce72d777f1219', status: confirmed}\n    fields: {tags: [schedule]}\n";
     layout::write_atomic(&dir, "views/notes.md/@tags.yaml", assignment.as_bytes())?;
     let unset = open()?;
+    assert!(unset.invariant_failures.is_empty());
     assert_date_property(&unset, "markdown.task.deadline");
     assert!(
         unset
@@ -136,11 +141,30 @@ tag-definitions:
         unset.diagnostics
     );
     let (_, entry) = stored.split_once("entries:\n").ok_or("example entry")?;
-    let duplicate = format!("{stored}{}", entry.replace("4k2m9qx7tb", "m3tz8e5kdp"));
+    let (anchor, _) = stored.split_once("    fields:").ok_or("deadline fields")?;
+    let cleared = format!("{anchor}    fields: {{}}\n    owned-empty: [markdown.task.deadline]\n");
+    layout::write_atomic(&dir, view, cleared.as_bytes())?;
+    let reopened = open()?;
+    let slot = reopened
+        .declarations
+        .iter()
+        .find_map(|(&slot, key)| {
+            (key == "markdown.task.deadline"
+                && reopened.outline.nodes[slot.0].path == "notes.md#list.1/item.2")
+                .then_some(slot)
+        })
+        .ok_or("missing cleared deadline")?;
+    assert_eq!(reopened.local_values.get(&slot), Some(&None));
+    assert!(!unset.local_values.contains_key(&slot));
+    let second = entry
+        .replace("4k2m9qx7tb", "m3tz8e5kdp")
+        .replace("2026-12-01", "2026-12-02");
+    let duplicate = format!("{stored}{second}");
     layout::write_atomic(&dir, view, duplicate.as_bytes())?;
     let ambiguous = open()?;
+    assert!(ambiguous.invariant_failures.is_empty());
     assert!(
-        ["schedule.short", "schedule.tomorrow"]
+        ["schedule.short", "schedule.tomorrow", "schedule.copied"]
             .iter()
             .all(|field| ambiguous
                 .diagnostics
@@ -174,6 +198,12 @@ tag-definitions:
             .collect::<Vec<_>>();
         let has = |name, value| rows.contains(&(name, value));
         assert!(has("count", "1"), "{rows:?} {:?}", document.diagnostics);
+        assert!(has("present", "true"));
+        assert!(
+            document.invariant_failures.is_empty(),
+            "{:?}",
+            document.diagnostics
+        );
         let mut eligible = 0;
         for &(node, row) in document.declarations.keys() {
             let commands = document.property_commands(node, row);
@@ -198,6 +228,14 @@ tag-definitions:
                 "{:?}",
                 document.diagnostics
             );
+            assert!(
+                document
+                    .diagnostics
+                    .iter()
+                    .any(|e| e.contains("schedule.copied") && e.contains("invalid stored")),
+                "{:?}",
+                document.diagnostics
+            );
             assert!(!has("original", date));
         } else {
             assert!(
@@ -206,7 +244,10 @@ tag-definitions:
                 document.diagnostics
             );
             assert!(
-                has("short", next) && has("tomorrow", next) && has("original", date),
+                has("short", next)
+                    && has("tomorrow", next)
+                    && has("original", date)
+                    && has("copied", date),
                 "{rows:?}"
             );
             let fields = &document.value_types["datetime.DateTime"].values[date];

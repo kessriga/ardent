@@ -83,6 +83,37 @@ pub struct PropertyDefinition {
 }
 
 impl PropertyDefinition {
+    /// Check typed values against the catalog without building the editor's list of available tags.
+    pub fn permits(&self, catalog: &TagDefinitions, value: &FieldValue) -> bool {
+        let Some(kind) = self.kind() else {
+            return false;
+        };
+        if kind.choice_kind() != ValueType::Tag {
+            return kind.permits(value, self.choices.allowed());
+        }
+        let permitted = |item: &FieldValue| {
+            matches!(item, FieldValue::Text(tag) if catalog.contains_tag(tag))
+                && self
+                    .choices
+                    .declared()
+                    .is_none_or(|fixed| fixed.is_empty() || fixed.contains(item))
+        };
+        if kind == ValueType::Tag {
+            return permitted(value);
+        }
+        kind.list_items(value)
+            .is_some_and(|items| items.iter().all(permitted))
+    }
+
+    /// Resolve available tags once for a declaration bound to this catalog revision.
+    pub fn bind_tag_choices(&mut self, catalog: &TagDefinitions) {
+        if self.choices.resolved.is_none()
+            && self.kind().map(ValueType::choice_kind) == Some(ValueType::Tag)
+        {
+            *self = catalog.resolve_member_choices(self.clone());
+        }
+    }
+
     /// Read an editor value using the same type and membership checks as an action argument.
     pub fn parse(&self, draft: &str) -> Option<crate::view::FieldValue> {
         let kind = self.kind()?;

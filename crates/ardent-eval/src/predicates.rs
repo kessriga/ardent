@@ -4,37 +4,55 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::sync::Arc;
 
+use crate::ResolvedFile;
 use ardent_core::project_tags::TagResults;
 use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
-use ardent_core::tags::{ResolvedRule, TagDefinitions, TagSource, ValueType};
-use ardent_format::{CelEngine, Formula, FormulaInputs, FunctionResult, NodeFunctions};
-use ardent_tui::Document;
+use ardent_core::tags::{ResolvedRule, SOURCE_RANGE, TagDefinitions, TagSource, ValueType};
+use ardent_format::{Formula, FormulaInputs, FunctionResult, NodeFunctions};
 use jiff::ZonedDateTime;
 use serde_json::{Value, json};
 
 use super::{DOCUMENT_FUEL, Inputs, Rules, inherited, inputs};
-use crate::sync::{
-    Report,
-    views::{SourceInputs, StoredInputs},
-};
+use crate::{Environment, SourceInputs, StoredInputs, requirements};
 
 #[derive(Default)]
-pub(in crate::browse) struct ReceiverInputs {
-    pub(in crate::browse) source: SourceInputs,
-    pub(in crate::browse) source_error: Option<String>,
-    pub(in crate::browse) stored: StoredInputs,
-    pub(in crate::browse) positions: BTreeMap<usize, usize>,
-    pub(in crate::browse) children: inputs::ChildIndex,
-    pub(in crate::browse) scopes: BTreeMap<String, Arc<BTreeMap<String, String>>>,
-    pub(in crate::browse) functions: Option<Arc<NodeFunctions>>,
-    pub(in crate::browse) failed: BTreeMap<(usize, usize), String>,
+pub struct ReceiverInputs {
+    pub source: SourceInputs,
+    pub source_error: Option<String>,
+    pub stored: StoredInputs,
+    pub positions: BTreeMap<usize, usize>,
+    pub children: inputs::ChildIndex,
+    pub scopes: BTreeMap<String, Arc<BTreeMap<String, String>>>,
+    pub functions: Option<Arc<NodeFunctions>>,
 }
 
 impl ReceiverInputs {
+    pub(super) fn property_error(
+        &self,
+        file: &ResolvedFile,
+        node: usize,
+        key: &str,
+    ) -> Option<String> {
+        let defs = &file.tag_definitions;
+        if let Some(view) = defs.property_view(key) {
+            return self.stored.error(Some(&[view.into()]), node..node + 1);
+        }
+        let error = self.source_error.as_ref()?;
+        // The outline and tag assignments remain available when the format cannot supply its fields.
+        if matches!(
+            key,
+            "system.root.name" | "system.root.base" | "system.root.tags" | SOURCE_RANGE
+        ) {
+            return None;
+        }
+        let base = &file.outline.nodes.get(node)?.type_tag;
+        defs.is_format_member(base, key)
+            .then(|| format!("source properties unavailable: {error}"))
+    }
+
     pub(super) fn inputs(&self) -> Inputs<'_> {
         Inputs {
             properties: &self.source,
-            resolved: None,
             source_error: self.source_error.as_deref(),
             stored: &self.stored,
         }
@@ -42,14 +60,14 @@ impl ReceiverInputs {
 }
 
 #[derive(Default)]
-pub(crate) struct ActionContext {
-    pub(in crate::browse) inputs: ReceiverInputs,
-    pub(in crate::browse) programs: Rules,
+pub struct ActionContext {
+    pub inputs: ReceiverInputs,
+    pub programs: Rules,
 }
 
-pub(crate) type Failures = BTreeMap<(String, String), (String, String)>;
+pub type Failures = BTreeMap<(String, String), (String, String)>;
 
-pub(crate) fn validate_change(
+pub fn validate_change(
     before: &Failures,
     after: &Failures,
     edited: Option<&str>,
@@ -64,19 +82,7 @@ pub(crate) fn validate_change(
 
 impl Rules {
     fn program(&mut self, rule: ResolvedRule<'_>) -> Result<&mut Formula, String> {
-        let text = &rule.rule.formula;
-        let result = self.programs.entry(text.clone()).or_insert_with(|| {
-            let engine = self.engine.get_or_insert_with(|| {
-                CelEngine::new(self.cache_dir.as_deref()).map_err(|e| e.to_string())
-            });
-            engine
-                .as_ref()
-                .map_err(Clone::clone)?
-                .with_values(self.values.clone())
-                .compile_with_functions(text, &self.signatures)
-                .map_err(|e| e.to_string())
-        });
-        let program = result.as_mut().map_err(|e| e.clone())?;
+        let program = self.compiled(&rule.rule.formula)?;
         if let Some(error) = &program.inputs().call_error {
             return Err(error.clone());
         }
@@ -90,23 +96,24 @@ impl Rules {
         Ok(program)
     }
 
-    fn from_report(report: &Report) -> Self {
+    pub fn from_environment(environment: &impl Environment) -> Self {
         Self {
-            values: report.values.clone(),
-            cache_dir: report.compilation_dir.clone(),
+            values: environment.values(),
+            reference_targets: environment.reference_targets(),
+            cache_dir: environment.compilation_dir().map(std::path::Path::to_owned),
             ..Default::default()
         }
     }
 }
 
-pub(crate) fn check_property_rename(report: &Report, key: &str) -> io::Result<()> {
-    let defs = &report.tag_definitions;
-    let mut programs = Rules::from_report(report);
+pub fn check_property_rename(environment: &impl Environment, key: &str) -> io::Result<()> {
+    let defs = environment.definitions();
+    let mut programs = Rules::from_environment(environment);
     let mut loaded = BTreeSet::new();
     let short = key.rsplit('.').next().unwrap_or(key);
     for rule in defs.declared_rules() {
         programs
-            .load_signatures(report, &rule.rule.formula, &mut loaded)
+            .load_signatures(environment, &rule.rule.formula, &mut loaded)
             .map_err(io::Error::other)?;
         let needs = programs.program(rule).map_err(io::Error::other)?.inputs();
         let scope = std::cell::LazyCell::new(|| inherited::scope_keys(defs, rule.owner, &[]));
@@ -134,15 +141,18 @@ pub(crate) fn check_property_rename(report: &Report, key: &str) -> io::Result<()
     Ok(())
 }
 
-pub(crate) fn validate_declarations(defs: &TagDefinitions, report: &Report) -> Result<(), String> {
+pub fn validate_declarations(
+    defs: &TagDefinitions,
+    environment: &impl Environment,
+) -> Result<(), String> {
     if !defs.has_invariants() && !defs.has_preconditions() {
         return Ok(());
     }
-    let mut programs = Rules::from_report(report);
+    let mut programs = Rules::from_environment(environment);
     let mut loaded = BTreeSet::new();
     for rule in defs.declared_rules() {
         programs
-            .load_signatures(report, &rule.rule.formula, &mut loaded)
+            .load_signatures(environment, &rule.rule.formula, &mut loaded)
             .map_err(|e| rule.failure(rule.owner, e))?;
         let scope = std::cell::LazyCell::new(|| inherited::scope_keys(defs, rule.owner, &[]));
         rule.validate_types(
@@ -213,7 +223,7 @@ fn evaluate(
 }
 
 fn facts(
-    doc: &Document,
+    doc: &ResolvedFile,
     receiver: &mut ReceiverInputs,
     index: usize,
     rule: ResolvedRule<'_>,
@@ -227,32 +237,17 @@ fn facts(
         .clone();
     let mut context = receiver.inputs().for_outline(&doc.outline);
     context.children = Cow::Borrowed(&receiver.children);
-    let supplied = |i: usize, row: usize| {
-        let value = &doc.properties[&i][row].value;
-        !value.is_empty() || doc.empty_strings.contains(&(i, row))
-    };
+
     context.projected = Some(inputs::Projected {
-        tags: &doc.tag_definitions,
-        assigned_tags: &doc.tags,
+        file: doc,
+        current: None,
         typed_scalars: true,
-        definitions: &doc.property_definitions,
         list_positions: &receiver.positions,
-        failed: Some(&receiver.failed),
-        rows: &doc.properties,
-        declarations: &doc.declarations,
-        view_declarations: &doc.view_declarations,
-        supplied_scalar: &supplied,
+        computes: &|_, _| false,
     });
     context.scope = Some(scope);
     let encoded = context.encode(index, needs, inputs::byte_limit(*fuel));
-    let mut data: Value = serde_json::from_str(encoded.read(fuel)?).map_err(|e| e.to_string())?;
-    if needs.variables.iter().any(|v| v == "entity") {
-        data["entity"] = data["node"].clone();
-        if !needs.variables.iter().any(|v| v == "node") {
-            data["node"].take();
-        }
-    }
-    Ok(data)
+    serde_json::from_str(encoded.read(fuel)?).map_err(|e| e.to_string())
 }
 
 fn record(
@@ -295,8 +290,8 @@ fn record(
     }
 }
 
-pub(in crate::browse::computed) fn invariants(
-    doc: &Document,
+pub(super) fn invariants(
+    doc: &ResolvedFile,
     programs: &mut Rules,
     receiver: &mut ReceiverInputs,
 ) -> Result<Failures, String> {
@@ -334,74 +329,135 @@ fn tag_input(
     let scope = inherited::scope_keys(defs, owner, &[]);
     let mut props = json!({});
     if let Some(node) = &needs.node {
-        let metadata = std::cell::LazyCell::new(|| defs.inspect_tag(id));
-        for key in defs.property_keys(id, &[]).map_err(|e| e.to_string())? {
-            let short = key.rsplit('.').next().unwrap_or(&key);
-            let alias = scope.get(short) == Some(&key);
-            if node.properties.as_ref().is_some_and(|names| {
-                !names
-                    .iter()
-                    .any(|name| name == &key || alias && name == short)
-            }) {
+        let keys = defs.property_keys(id, &[]).map_err(|e| e.to_string())?;
+        let aliases = inputs::unique_names(keys.iter().map(String::as_str));
+        let names = node.properties.as_deref();
+        for key in &keys {
+            let short = key.rsplit('.').next().unwrap_or(key);
+            let display = if aliases.get(short) == Some(&"") {
+                key
+            } else {
+                short
+            };
+            let requested = inputs::requested_keys(names, Some(&scope), display, key);
+            let mut selected = requested.into_iter().flatten();
+            let Some(first) = selected.next() else {
                 continue;
-            }
-            let value = match key.as_str() {
-                "system.root.name" => json!(id),
-                "system.root.tags" => json!(metadata.as_ref().ok_or("missing tag metadata")?.tags),
-                "system.root.base" => {
-                    let Some(base) = metadata.as_ref().and_then(|m| m.type_tag.as_ref()) else {
-                        continue;
-                    };
-                    json!(base)
-                }
-                "system.root.description" => {
-                    let Some(description) = defs.tag_description(id) else {
-                        continue;
-                    };
-                    json!(description)
-                }
-                _ => {
-                    let text = match results.get(id).and_then(|values| values.get(&key)) {
-                        Some(Ok(value)) => value.clone(),
-                        Some(Err(error)) => return Err(format!("{key}: {error}")),
-                        None => defs.tag_property_value(id, &key),
-                    };
-                    let Some(text) = text else { continue };
+            };
+            let property = defs.resolve_tag_property(results, id, key);
+            let value = match property.effective {
+                Ok(None) => continue,
+                Ok(Some(value)) => {
                     let kind = defs
-                        .property_definition(&key)
+                        .declared_property_definition(key)
                         .and_then(|d| d.kind())
                         .unwrap_or(ValueType::String);
-                    typed(kind, &key, &text)?
+                    inputs::encode_value(kind, key, Some(&value))
                 }
+                Err(error) => inputs::property_failure(format!("{key}: {error}")),
             };
-            if alias {
-                props[short] = value.clone();
+            for alias in selected {
+                props[alias] = value.clone();
             }
-            props[&key] = value;
+            props[first] = value;
         }
     }
     Ok(json!({"entity":{"properties":props},"children":[],"descendants":[]}))
 }
 
-pub(crate) fn tag_failures(defs: &TagDefinitions, report: &Report) -> io::Result<Failures> {
-    let mut failures = Failures::new();
-    if !defs.has_invariants() {
-        return Ok(failures);
+pub fn tag_failures(defs: &TagDefinitions, environment: &impl Environment) -> io::Result<Failures> {
+    catalog_failures(defs, environment, None)
+}
+
+pub fn validate_catalog(
+    current: &impl Environment,
+    defs: &TagDefinitions,
+    proposed: &impl Environment,
+    edit: Option<&EditTarget>,
+) -> io::Result<()> {
+    let failures = catalog_failures(defs, proposed, edit)?;
+    validate_tag_change(current, &failures, None)
+}
+
+fn catalog_failures(
+    defs: &TagDefinitions,
+    environment: &impl Environment,
+    edit: Option<&EditTarget>,
+) -> io::Result<Failures> {
+    let field = edit.and_then(|target| {
+        let EditKind::TagField { owner, .. } = target.kind.writer() else {
+            return None;
+        };
+        let def = defs.property_for(owner, &[], &target.field)?;
+        defs.custom_formula(&def)?;
+        (target.kind.restoring() || def.required).then_some((owner, &target.field, def.required))
+    });
+    if field.is_none() && !defs.has_invariants() && !requirements::has_required_formulas(defs) {
+        return Ok(Failures::new());
     }
-    let results = inherited::tag_results(defs, report);
-    let mut programs = Rules::from_report(report);
+    let mut programs = Rules::from_environment(environment);
+    let results = programs.resolve_tags(defs);
+    if let Some((owner, key, required)) = field {
+        let property = results
+            .get(owner)
+            .and_then(|fields| fields.get(key))
+            .ok_or_else(|| io::Error::other(format!("#{owner}: missing calculation for {key}")))?;
+        let check = if required {
+            property.required().map(drop)
+        } else {
+            property.effective.as_ref().map(drop).map_err(Clone::clone)
+        };
+        check.map_err(|error| io::Error::other(format!("#{owner}: {key}: {error}")))?;
+    }
+    check_tags(defs, &results, &mut programs)
+}
+
+pub(super) fn validate_tag_change(
+    current: &impl Environment,
+    proposed: &Failures,
+    edited: Option<&str>,
+) -> io::Result<()> {
+    if proposed.is_empty() {
+        return Ok(());
+    }
+    validate_change(
+        &tag_failures(current.definitions(), current)?,
+        proposed,
+        edited,
+    )
+}
+
+/// Compare qualified property names separately from rule ids, which start with '#'.
+pub(super) fn check_tags(
+    defs: &TagDefinitions,
+    results: &TagResults,
+    programs: &mut Rules,
+) -> io::Result<Failures> {
+    let mut failures = Failures::new();
     let mut remaining = DOCUMENT_FUEL;
     for id in defs
         .tag_names()
         .filter(|id| matches!(defs.tag_source(id), Some(TagSource::Project)))
     {
+        if let Some(fields) = results.get(id) {
+            for key in defs
+                .requirements(id, &[])
+                .map_err(io::Error::other)?
+                .into_keys()
+            {
+                if let Some(error) = fields.get(&key).and_then(requirements::tag_failure) {
+                    let message = format!("#{id}: {key}: {error}");
+                    failures.insert((id.into(), key), (error.to_string(), message));
+                }
+            }
+        }
         for rule in defs.rules(id, &[], None).map_err(io::Error::other)? {
             record(
                 &mut failures,
                 id,
                 rule,
                 programs.program(rule),
-                |needs, _| tag_input(defs, &results, id, rule.owner, needs),
+                |needs, _| tag_input(defs, results, id, rule.owner, needs),
                 &mut remaining,
                 None,
             );
@@ -417,7 +473,7 @@ fn typed(kind: ValueType, key: &str, text: &str) -> Result<Value, String> {
     Ok(inputs::encode_value(kind, key, Some(&parsed)))
 }
 
-pub(crate) struct Invocation<'a> {
+pub struct Invocation<'a> {
     pub id: &'a str,
     pub arguments: &'a [String],
 }
@@ -480,18 +536,18 @@ impl Invocation<'_> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Phase {
+pub enum Phase {
     Discovery,
     Execution,
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-clock")]
 thread_local! {
-    pub(crate) static TEST_CLOCK: std::cell::RefCell<Option<ZonedDateTime>> = const { std::cell::RefCell::new(None) };
+    pub static TEST_CLOCK: std::cell::RefCell<Option<ZonedDateTime>> = const { std::cell::RefCell::new(None) };
 }
 
-pub(crate) fn check(
-    doc: &Document,
+pub fn check(
+    doc: &ResolvedFile,
     context: &mut ActionContext,
     path: &str,
     call: Invocation<'_>,
@@ -501,15 +557,15 @@ pub(crate) fn check(
 }
 
 fn action_clock() -> ZonedDateTime {
-    #[cfg(test)]
+    #[cfg(feature = "test-clock")]
     if let Some(clock) = TEST_CLOCK.with_borrow(Clone::clone) {
         return clock;
     }
     ZonedDateTime::now()
 }
 
-pub(in crate::browse) fn check_at(
-    doc: &Document,
+pub fn check_at(
+    doc: &ResolvedFile,
     context: &mut ActionContext,
     path: &str,
     call: Invocation<'_>,
@@ -541,7 +597,7 @@ pub(in crate::browse) fn check_at(
 }
 
 fn receiver_rules<'a>(
-    doc: &'a Document,
+    doc: &'a ResolvedFile,
     path: &str,
     action: &'a str,
 ) -> io::Result<(usize, Vec<ResolvedRule<'a>>)> {
@@ -560,7 +616,7 @@ fn receiver_rules<'a>(
 }
 
 fn check_node(
-    doc: &Document,
+    doc: &ResolvedFile,
     context: &mut ActionContext,
     index: usize,
     rules: &[ResolvedRule<'_>],
@@ -584,8 +640,8 @@ fn check_node(
     )
 }
 
-pub(crate) fn move_checks<'a>(
-    doc: &'a Document,
+pub fn move_checks<'a>(
+    doc: &'a ResolvedFile,
     context: &'a mut ActionContext,
     path: &str,
 ) -> io::Result<impl FnMut(&str, &str) -> io::Result<()> + use<'a>> {
@@ -621,7 +677,7 @@ pub(crate) fn move_checks<'a>(
     })
 }
 
-pub(crate) fn edit_actions(target: &EditTarget, draft: &str) -> impl Iterator<Item = &'static str> {
+pub fn edit_actions(target: &EditTarget, draft: &str) -> impl Iterator<Item = &'static str> {
     let action = match target.kind.writer() {
         EditKind::AddProperty { .. } => "add-property",
         EditKind::DeleteProperty { .. } => "delete-property",
@@ -645,8 +701,12 @@ pub(crate) fn edit_actions(target: &EditTarget, draft: &str) -> impl Iterator<It
     std::iter::once(action).chain(appended.then_some("append-list-item"))
 }
 
-pub(crate) fn check_tag_edit(report: &Report, target: &EditTarget, draft: &str) -> io::Result<()> {
-    let defs = &report.tag_definitions;
+pub fn check_tag_edit(
+    environment: &impl Environment,
+    target: &EditTarget,
+    draft: &str,
+) -> io::Result<()> {
+    let defs = environment.definitions();
     if !defs.has_preconditions() {
         return Ok(());
     }
@@ -666,8 +726,8 @@ pub(crate) fn check_tag_edit(report: &Report, target: &EditTarget, draft: &str) 
         }
         _ => return Ok(()),
     };
-    let mut programs = Rules::from_report(report);
-    let results = std::cell::LazyCell::new(|| inherited::tag_results(defs, report));
+    let mut programs = Rules::from_environment(environment);
+    let results = std::cell::LazyCell::new(|| inherited::tag_results(defs, environment));
     let clock = ZonedDateTime::now();
     for id in edit_actions(target, draft) {
         let rules = defs.rules(owner, &[], Some(id)).map_err(io::Error::other)?;
@@ -731,7 +791,35 @@ fn check_rules(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardent_core::config::Config;
+    use ardent_format::CelEngine;
     use std::error::Error;
+
+    #[test]
+    fn static_tag_reads_only_encode_the_requested_spelling() -> Result<(), Box<dyn Error>> {
+        let defs = Config::from_yaml(
+            "schema: 1\ntag-definitions:\n  review: {properties: {note: string}, fields: {review.note: hello}}\n"
+        )?.tag_definitions;
+        let engine = CelEngine::new(None)?;
+        for (expr, short, qualified) in [
+            ("entity.properties.note", true, false),
+            (r#"entity.properties["review.note"]"#, false, true),
+            ("entity.properties[entity.properties.note]", true, true),
+        ] {
+            let program = engine.compile(expr)?;
+            let context = tag_input(
+                &defs,
+                &TagResults::new(),
+                "review",
+                "review",
+                program.inputs(),
+            )?;
+            let fields = &context["entity"]["properties"];
+            assert_eq!(fields.get("note").is_some(), short, "{expr}");
+            assert_eq!(fields.get("review.note").is_some(), qualified, "{expr}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn only_a_boolean_true_within_budget_passes() -> Result<(), Box<dyn Error>> {

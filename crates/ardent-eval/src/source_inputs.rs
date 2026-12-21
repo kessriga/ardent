@@ -1,5 +1,7 @@
+use ardent_core::view::Fields;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use ardent_core::outline::Node;
@@ -10,8 +12,8 @@ use ardent_source as source;
 
 /// Source values shared with computed rules and stored views. Only the canonical rows are displayed.
 #[derive(Default)]
-pub(crate) struct SourceInputs {
-    pub(crate) fallback_content: BTreeSet<usize>,
+pub struct SourceInputs {
+    pub fallback_content: BTreeSet<usize>,
     pub rows: Arc<NodeProperties>,
     pub declarations: Arc<BTreeMap<(usize, usize), String>>,
     pub members: Arc<BTreeMap<usize, Vec<String>>>,
@@ -29,7 +31,7 @@ impl From<SourceRows> for SourceInputs {
 }
 
 impl SourceInputs {
-    pub(crate) fn include_source(
+    pub fn include_source(
         &mut self,
         index: usize,
         node: &Node,
@@ -82,7 +84,7 @@ impl SourceInputs {
     }
 
     /// Supply the former short name only when the bundled type projects a value for node.content.
-    pub(crate) fn legacy_text(&self, index: usize, type_tag: &str) -> Option<&str> {
+    pub fn legacy_text(&self, index: usize, type_tag: &str) -> Option<&str> {
         tags::former_text_property(type_tag)?;
         let rows = self.rows.get(&index)?;
         if rows.iter().any(|field| field.name == "text")
@@ -103,7 +105,7 @@ impl SourceInputs {
         Some(&rows.get(row)?.value)
     }
 
-    pub(super) fn for_view(&self, index: usize, type_tag: &str) -> Cow<'_, [Property]> {
+    pub fn for_view(&self, index: usize, type_tag: &str) -> Cow<'_, [Property]> {
         let rows = self.rows.get(&index).map(Vec::as_slice).unwrap_or_default();
         let mut inputs = Cow::Borrowed(rows);
         if let Some(value) = self.legacy_text(index, type_tag) {
@@ -114,6 +116,43 @@ impl SourceInputs {
             });
         }
         inputs
+    }
+}
+
+/// Validated entries are grouped by resolved node and owning view before inline rows are flattened.
+#[derive(Default)]
+pub struct StoredInputs {
+    pub entries: BTreeMap<usize, BTreeMap<String, Vec<Fields>>>,
+    pub errors: BTreeMap<String, ProviderErrors>,
+}
+
+#[derive(Default)]
+pub struct ProviderErrors {
+    pub file: Option<String>,
+    pub entries: BTreeMap<usize, String>,
+}
+
+impl StoredInputs {
+    pub fn has_errors(&self) -> bool {
+        !self.errors.is_empty()
+    }
+    pub fn error(&self, views: Option<&[String]>, nodes: Range<usize>) -> Option<String> {
+        if nodes.is_empty() {
+            return None;
+        }
+        self.errors.iter().find_map(|(view, errors)| {
+            if views.is_some_and(|names| names.binary_search(view).is_err()) {
+                return None;
+            }
+            let error = errors.file.as_ref().or_else(|| {
+                errors
+                    .entries
+                    .range(nodes.clone())
+                    .next()
+                    .map(|(_, error)| error)
+            })?;
+            Some(format!("stored view fields unavailable: {view}: {error}"))
+        })
     }
 }
 

@@ -6,9 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ardent_core::outline::{self, Node, Outline};
-use ardent_core::properties::NodeProperties;
 use ardent_core::tags::{
-    PropertyDefinition, RangeValue, SOURCE_RANGE, TAG_VIEW, TagDefinitions, ValueType,
+    PropertyInputs, RangeValue, RequiredValueError, SOURCE_RANGE, TAG_VIEW, ValueType,
 };
 use ardent_core::view::{FieldValue, Fields};
 use ardent_format::{CEL_INPUT_BYTES, FactInputs, FormulaInputs};
@@ -16,14 +15,16 @@ use serde::Serialize;
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 use serde_json::{Value, json};
 
-use crate::sync::views::{SourceInputs, StoredInputs};
+use crate::{
+    ResolvedFile, SourceInputs, StoredInputs,
+    file::{Slot, Values},
+};
 
 #[derive(Clone, Copy)]
-pub(in crate::browse) struct Inputs<'a> {
-    pub(in crate::browse) properties: &'a SourceInputs,
-    pub(in crate::browse) resolved: Option<&'a NodeProperties>,
-    pub(in crate::browse) source_error: Option<&'a str>,
-    pub(in crate::browse) stored: &'a StoredInputs,
+pub struct Inputs<'a> {
+    pub properties: &'a SourceInputs,
+    pub source_error: Option<&'a str>,
+    pub stored: &'a StoredInputs,
 }
 
 // Account for host work even when oversized input never reaches the guest.
@@ -36,6 +37,10 @@ pub(super) fn byte_limit(remaining: u64) -> usize {
 pub(super) struct Encoded {
     json: Result<String, String>,
     cost: u64,
+}
+
+pub(super) fn property_failure(error: String) -> Value {
+    json!({"\0ardent-value": error})
 }
 
 pub(super) fn encode_value(kind: ValueType, key: &str, value: Option<&FieldValue>) -> Value {
@@ -51,27 +56,30 @@ pub(super) fn encode_value(kind: ValueType, key: &str, value: Option<&FieldValue
     }
 }
 
-pub(super) fn property(
-    defs: &TagDefinitions,
-    base: &str,
-    tags: &[String],
-    key: &str,
-    kind: ValueType,
-    local: Option<&Option<FieldValue>>,
-) -> Value {
-    let inputs = defs.property_inputs(base, tags, key, kind, local);
-    let encode = |value| encode_value(kind, key, value);
-    json!({
-        "value": encode(inputs.local),
-        "replace": encode(inputs.replacement.as_ref()),
-        "union": inputs.union,
-    })
+pub(super) fn property(needs: &FormulaInputs, inputs: PropertyInputs<'_>) -> Value {
+    let (key, kind) = (inputs.key, inputs.kind);
+    let names = needs.this_fields.as_deref();
+    let mut fields = json!({});
+    if requested(names, "value") {
+        fields["value"] = encode_value(kind, key, inputs.local);
+    }
+    if requested(names, "replace") {
+        fields["replace"] = encode_value(kind, key, inputs.replacement);
+    }
+    if kind.item_type().is_some() && requested(names, "union") {
+        fields["union"] = json!(inputs.union());
+    }
+    fields
 }
 
 impl Encoded {
-    pub(super) fn tag(property: Value, limit: usize) -> Self {
+    pub(super) fn tag(property: Option<Value>, limit: usize) -> Self {
+        let mut context = json!({});
+        if let Some(value) = property {
+            context["this"] = value;
+        }
         Self::write(limit, |buffer| {
-            serde_json::to_writer(buffer, &json!({"this":property})).map_err(|e| e.to_string())
+            serde_json::to_writer(buffer, &context).map_err(|e| e.to_string())
         })
     }
 
@@ -96,21 +104,16 @@ impl Encoded {
 
 #[derive(Clone, Copy)]
 pub(super) struct Projected<'a> {
-    pub(super) tags: &'a TagDefinitions,
-    pub(super) assigned_tags: &'a BTreeMap<usize, Vec<String>>,
+    pub(super) file: &'a ResolvedFile,
+    pub(super) current: Option<Slot>,
     pub(super) typed_scalars: bool,
-    pub(super) failed: Option<&'a BTreeMap<(usize, usize), String>>,
-    pub(super) definitions: &'a BTreeMap<String, PropertyDefinition>,
     pub(super) list_positions: &'a BTreeMap<usize, usize>,
-    pub(super) rows: &'a NodeProperties,
-    pub(super) supplied_scalar: &'a dyn Fn(usize, usize) -> bool,
-    pub(super) declarations: &'a BTreeMap<(usize, usize), String>,
-    pub(super) view_declarations: &'a BTreeMap<String, String>,
+    pub(super) computes: &'a dyn Fn(usize, usize) -> bool,
 }
 
 struct Facts<'a> {
     source: &'a Inputs<'a>,
-    resolved: &'a NodeProperties,
+    calculated: &'a Values,
     projected: Option<Projected<'a>>,
     scope: Option<&'a BTreeMap<String, String>>,
 }
@@ -123,16 +126,14 @@ pub(super) struct DocumentInputs<'a> {
     pub(super) projected: Option<Projected<'a>>,
     pub(super) scope: Option<Arc<BTreeMap<String, String>>>,
     pub(super) this: Option<serde_json::Value>,
-    pub(super) resolved: Cow<'a, NodeProperties>,
+    pub(super) calculated: Values,
     pub(super) children: Cow<'a, ChildIndex>,
 }
 
 impl<'a> Inputs<'a> {
     pub(super) fn for_outline(self, outline: &'a Outline) -> DocumentInputs<'a> {
         DocumentInputs {
-            resolved: self
-                .resolved
-                .map_or_else(|| Cow::Owned(NodeProperties::new()), Cow::Borrowed),
+            calculated: Values::new(),
             projected: None,
             scope: None,
             this: None,
@@ -168,7 +169,7 @@ impl DocumentInputs<'_> {
     ) -> Result<(), String> {
         let source = Facts {
             source: &self.source,
-            resolved: self.resolved.as_ref(),
+            calculated: &self.calculated,
             projected: self.projected,
             scope: self.scope.as_deref(),
         };
@@ -231,38 +232,19 @@ impl DocumentInputs<'_> {
 impl Facts<'_> {
     fn check(&self, facts: &FactInputs, nodes: Range<usize>) -> Result<(), String> {
         if !nodes.is_empty()
-            && facts.properties.as_deref() != Some(&[])
+            && facts.properties.is_none()
             && let Some(error) = self.source.source_error
         {
             return Err(format!("source properties unavailable: {error}"));
         }
-        if let Some(projected) = self.projected
-            && self.source.stored.has_errors()
+        if self.source.stored.has_errors()
+            && facts.properties.as_deref() != Some(&[])
+            && let Some(error) = self
+                .source
+                .stored
+                .error(Some(&[TAG_VIEW.into()]), nodes.clone())
         {
-            if facts.properties.as_deref() != Some(&[])
-                && let Some(error) = self
-                    .source
-                    .stored
-                    .error(Some(&[TAG_VIEW.into()]), nodes.clone())
-            {
-                return Err(error);
-            }
-            let check_view = |key: &String| -> Result<(), String> {
-                let key = self.scope.and_then(|scope| scope.get(key)).unwrap_or(key);
-                if let Some(view) = projected.tags.property_view(key)
-                    && let Some(error) = self
-                        .source
-                        .stored
-                        .error(Some(&[view.to_owned()]), nodes.clone())
-                {
-                    return Err(format!("{key}: {error}"));
-                }
-                Ok(())
-            };
-            match &facts.properties {
-                Some(keys) => keys.iter().try_for_each(check_view)?,
-                None => projected.definitions.keys().try_for_each(check_view)?,
-            }
+            return Err(error);
         }
         if let Some(error) = self.source.stored.error(facts.views.as_deref(), nodes) {
             return Err(error);
@@ -328,7 +310,8 @@ impl Serialize for Fact<'_> {
             "properties",
             &SourceFields {
                 properties,
-                resolved: self.inputs.resolved,
+                source_error: self.inputs.source.source_error,
+                calculated: self.inputs.calculated,
                 projected: self.inputs.projected,
                 scope: self.inputs.scope,
                 node: self.index,
@@ -361,7 +344,8 @@ impl Serialize for ViewFields<'_> {
 
 struct SourceFields<'a> {
     properties: &'a SourceInputs,
-    resolved: &'a NodeProperties,
+    source_error: Option<&'a str>,
+    calculated: &'a Values,
     projected: Option<Projected<'a>>,
     scope: Option<&'a BTreeMap<String, String>>,
     direct_child: bool,
@@ -371,9 +355,6 @@ struct SourceFields<'a> {
 }
 
 struct FieldMap<'a, M> {
-    definitions: Option<&'a BTreeMap<String, PropertyDefinition>>,
-    typed_scalars: bool,
-    assigned_tags: Option<&'a [String]>,
     map: M,
     names: Option<&'a [String]>,
     scope: Option<&'a BTreeMap<String, String>>,
@@ -381,40 +362,43 @@ struct FieldMap<'a, M> {
     projected_ids: BTreeMap<&'a str, usize>,
 }
 
+pub(super) fn requested(names: Option<&[String]>, key: &str) -> bool {
+    names.is_none_or(|names| names.binary_search_by(|n| n.as_str().cmp(key)).is_ok())
+}
+
+pub(super) fn requested_keys<'a>(
+    names: Option<&[String]>,
+    scope: Option<&'a BTreeMap<String, String>>,
+    display: &'a str,
+    id: &'a str,
+) -> [Option<&'a str>; 3] {
+    let local = id.rsplit('.').next().unwrap_or(id);
+    let short = match scope.and_then(|scope| scope.get(local)) {
+        Some(bound) if bound == id => Some(local),
+        Some(_) if display == local => None,
+        _ => Some(display),
+    };
+    let alias = scope
+        .filter(|_| id.starts_with("@self:"))
+        .and_then(|scope| scope.get_key_value(&format!("@self.{local}")))
+        .filter(|(_, key)| *key == id)
+        .map(|(name, _)| name.as_str());
+    [
+        short,
+        scope.map(|_| id).filter(|key| Some(*key) != short),
+        alias,
+    ]
+    .map(|key| key.filter(|name| requested(names, name)))
+}
+
 impl<'a, M: SerializeMap> FieldMap<'a, M> {
-    fn requested(&self, key: &str) -> bool {
-        self.names
-            .is_none_or(|names| names.binary_search_by(|n| n.as_str().cmp(key)).is_ok())
-    }
-
-    fn requested_keys(&self, display: &'a str, id: &'a str) -> [Option<&'a str>; 3] {
-        let local = id.rsplit('.').next().unwrap_or(id);
-        let short = match self.scope.and_then(|scope| scope.get(local)) {
-            Some(bound) if bound == id => Some(local),
-            Some(_) if display == local => None,
-            _ => Some(display),
-        };
-        let alias = self
-            .scope
-            .filter(|_| id.starts_with("@self:"))
-            .and_then(|scope| scope.get_key_value(&format!("@self.{local}")))
-            .filter(|(_, key)| *key == id)
-            .map(|(name, _)| name.as_str());
-        [
-            short,
-            self.scope.map(|_| id).filter(|key| Some(*key) != short),
-            alias,
-        ]
-        .map(|key| key.filter(|name| self.requested(name)))
-    }
-
     fn emit<'v>(
         &mut self,
         display: &'a str,
         id: &'a str,
         value: impl FnOnce() -> Option<&'v str>,
     ) -> Result<(), M::Error> {
-        let names = self.requested_keys(display, id).map(|name| {
+        let names = requested_keys(self.names, self.scope, display, id).map(|name| {
             name.filter(|key| {
                 self.written
                     .as_ref()
@@ -424,63 +408,15 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
         if names.iter().all(Option::is_none) {
             return Ok(());
         }
-        if id == "system.root.tags"
-            && let Some(tags) = self.assigned_tags
-        {
-            for name in names.into_iter().flatten() {
-                self.map.serialize_entry(name, tags)?;
-                if let Some(written) = &mut self.written {
-                    written.insert(name);
-                }
-            }
-            return Ok(());
-        }
         if let Some(value) = value() {
-            let range = if id == SOURCE_RANGE
-                || self
-                    .definitions
-                    .and_then(|defs| defs.get(id))
-                    .and_then(PropertyDefinition::kind)
-                    == Some(ValueType::Range)
-            {
-                let range: RangeValue = value.parse().map_err(serde::ser::Error::custom)?;
-                Some(range.start..range.end)
+            let range = if id == SOURCE_RANGE {
+                let span: RangeValue = value.parse().map_err(serde::ser::Error::custom)?;
+                Some(span.start..span.end)
             } else {
                 None
             };
             for name in names.into_iter().flatten() {
-                if let Some(ValueType::Plugin(kind)) = self
-                    .definitions
-                    .and_then(|defs| defs.get(id))
-                    .and_then(PropertyDefinition::kind)
-                {
-                    let marker = if self.projected_ids.get(id).is_some_and(|count| *count > 1) {
-                        serde_json::json!({"\0ardent-value":[id]})
-                    } else {
-                        serde_json::json!({"\0ardent-value":[id,kind.as_str(),value]})
-                    };
-                    self.map.serialize_entry(name, &marker)?;
-                } else if let Some(kind) = self
-                    .definitions
-                    .and_then(|defs| defs.get(id))
-                    .and_then(PropertyDefinition::kind)
-                    .filter(|kind| {
-                        kind.item_type().is_some()
-                            || self.typed_scalars
-                                && matches!(
-                                    kind,
-                                    ValueType::Integer
-                                        | ValueType::BoundedInteger(_)
-                                        | ValueType::Number
-                                        | ValueType::Boolean
-                                )
-                    })
-                {
-                    let typed = kind.parse(value).ok_or_else(|| {
-                        serde::ser::Error::custom(format!("{id}: expected {}", kind.type_name()))
-                    })?;
-                    self.map.serialize_entry(name, &typed)?;
-                } else if let Some(range) = &range {
+                if let Some(range) = &range {
                     self.map.serialize_entry(name, range)?;
                 } else {
                     self.map.serialize_entry(name, value)?;
@@ -494,32 +430,83 @@ impl<'a, M: SerializeMap> FieldMap<'a, M> {
     }
 }
 
+// Fall back to a receiver's short name only when it denotes one declaration.
+pub(super) fn unique_names<'a>(ids: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, &'a str> {
+    let mut names = BTreeMap::new();
+    for id in ids {
+        let short = id.rsplit('.').next().unwrap_or(id);
+        names
+            .entry(short)
+            .and_modify(|prior| {
+                if *prior != id {
+                    *prior = "";
+                }
+            })
+            .or_insert(id);
+    }
+    names
+}
+
+impl SourceFields<'_> {
+    fn projected_value(
+        &self,
+        projected: Projected<'_>,
+        slot: Slot,
+        id: &str,
+        suppliers: usize,
+    ) -> Option<Value> {
+        let fact = match self.calculated.get(&slot) {
+            Some(result) => result,
+            None if (projected.computes)(slot.0, slot.1) => {
+                // Enumerating the map excludes the current calculation. A direct self-read still waits.
+                return Some(json!({"\0ardent-value": projected.current == Some(slot)}));
+            }
+            None => projected.file.at(slot)?,
+        };
+        let kind = projected.file.kind(slot);
+        if suppliers > 1 && matches!(kind, ValueType::Plugin(_)) {
+            return Some(json!({"\0ardent-value":[id]}));
+        }
+        let value = match &fact.effective {
+            Ok(value) => value.as_ref()?,
+            Err(RequiredValueError::InvalidStored(reason)) => {
+                return Some(json!({"\0ardent-value":[id,reason]}));
+            }
+            Err(error) => return Some(property_failure(format!("{id}: {error}"))),
+        };
+        Some(if suppliers > 1 {
+            property_failure(format!("{id}: multiple supplying entries"))
+        } else if !projected.typed_scalars
+            && matches!(
+                kind,
+                ValueType::Integer
+                    | ValueType::BoundedInteger(_)
+                    | ValueType::Number
+                    | ValueType::Boolean
+            )
+        {
+            json!(kind.display(value))
+        } else {
+            encode_value(kind, id, Some(value))
+        })
+    }
+}
+
 impl Serialize for SourceFields<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let resolved = self.resolved.get(&self.node);
         let mut output = FieldMap {
-            definitions: self.projected.map(|p| p.definitions),
-            typed_scalars: self.projected.is_some_and(|p| p.typed_scalars),
-            assigned_tags: self
-                .projected
-                .and_then(|p| p.assigned_tags.get(&self.node))
-                .map(Vec::as_slice),
             map: serializer.serialize_map(None)?,
             names: self.names,
             scope: self.scope,
             projected_ids: BTreeMap::new(),
-            written: (resolved.is_some() || self.projected.is_some()).then(BTreeSet::new),
+            written: (self.projected.is_some() || self.source_error.is_some()).then(BTreeSet::new),
         };
         if self.names == Some(&[]) {
             return output.map.end();
         }
         let candidate = |display: &str| {
             if self.scope.is_none() {
-                return self.names.is_none_or(|names| {
-                    names
-                        .binary_search_by(|name| name.as_str().cmp(display))
-                        .is_ok()
-                });
+                return requested(self.names, display);
             }
             let suffix = display.rsplit('.').next();
             self.names
@@ -528,52 +515,64 @@ impl Serialize for SourceFields<'_> {
         let fallback_content =
             self.direct_child && self.properties.fallback_content.contains(&self.node);
 
-        // A row's displayed suffix identifies possible matches without inspecting its declaration or value.
-        // The declaration then decides which of two identically named members is in scope.
+        let mut text_declared = self.scope.is_some_and(|scope| scope.contains_key("text"));
         if let Some(projected) = self.projected {
             let fields = projected
-                .rows
-                .get(&self.node)
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .filter(|(_, field)| candidate(&field.name))
-                .filter_map(|(row, field)| {
-                    let key = projected.declarations.get(&(self.node, row))?;
-                    let id = projected.view_declarations.get(key).unwrap_or(key);
-                    Some((row, field, id.as_str()))
+                .file
+                .declarations
+                .range((self.node, 0)..=(self.node, usize::MAX))
+                .filter_map(|(&slot, key)| {
+                    let id = projected
+                        .file
+                        .view_declarations
+                        .get(key)
+                        .unwrap_or(key)
+                        .as_str();
+                    let short = id.rsplit('.').next().unwrap_or(id);
+                    candidate(short).then_some((slot, id, short))
                 });
-            for (_, _, id) in fields.clone() {
+            for (_, id, _) in fields.clone() {
                 *output.projected_ids.entry(id).or_default() += 1;
             }
-            for (row, field, id) in fields {
-                if fallback_content && id == "system.node.content" {
+            let aliases = unique_names(output.projected_ids.keys().copied().filter(|id| {
+                let short = id.rsplit('.').next().unwrap_or(id);
+                self.scope.is_none_or(|scope| !scope.contains_key(short))
+            }));
+            text_declared |= aliases.contains_key("text");
+            for (slot, id, short) in fields {
+                if fallback_content && self.source_error.is_none() && id == "system.node.content" {
                     continue;
                 }
-                if let Some(error) = projected
-                    .failed
-                    .and_then(|rows| rows.get(&(self.node, row)))
-                    && output
-                        .requested_keys(&field.name, id)
-                        .iter()
-                        .any(Option::is_some)
-                {
-                    return Err(serde::ser::Error::custom(format!("{id}: {error}")));
+                let display = if aliases.get(short) == Some(&"") {
+                    id
+                } else {
+                    short
+                };
+                let names = requested_keys(self.names, self.scope, display, id);
+                if names.iter().all(Option::is_none) {
+                    continue;
                 }
-                output.emit(&field.name, id, || {
-                    resolved
-                        .and_then(|values| values.iter().find(|field| field.name == id))
-                        .map(|field| field.value.as_str())
-                        .or_else(|| {
-                            (projected.supplied_scalar)(self.node, row)
-                                .then_some(field.value.as_str())
-                        })
-                })?;
+                let encoded = self.projected_value(projected, slot, id, output.projected_ids[id]);
+                if encoded.is_none() && self.source_error.is_none() {
+                    continue;
+                }
+                for name in names.into_iter().flatten() {
+                    if let Some(written) = &mut output.written
+                        && !written.insert(name)
+                    {
+                        continue;
+                    }
+                    if let Some(value) = &encoded {
+                        output.map.serialize_entry(name, value)?;
+                    }
+                }
             }
         }
-        output.emit("text", "text", || {
-            self.properties.legacy_text(self.node, self.type_tag)
-        })?;
+        if !text_declared {
+            output.emit("text", "text", || {
+                self.properties.legacy_text(self.node, self.type_tag)
+            })?;
+        }
         for (row, field) in self
             .properties
             .rows
@@ -598,9 +597,15 @@ impl Serialize for SourceFields<'_> {
                 output.emit(&field.name, id, || Some(&field.value))?;
             }
         }
-        if self.projected.is_none() {
-            for field in resolved.into_iter().flatten() {
-                output.emit(&field.name, &field.name, || Some(&field.value))?;
+        // A failed scanner may have omitted undeclared fields. A bound absence is still trustworthy.
+        if let (Some(error), Some(names), Some(written)) =
+            (self.source_error, self.names, output.written)
+        {
+            for name in names.iter().filter(|name| !written.contains(name.as_str())) {
+                output.map.serialize_entry(
+                    name,
+                    &property_failure(format!("source properties unavailable: {error}")),
+                )?;
             }
         }
         output.map.end()
@@ -690,6 +695,7 @@ mod tests {
     use std::cell::Cell;
 
     use ardent_core::properties::Property;
+    use ardent_core::tags::TagDefinitions;
 
     use super::*;
 
@@ -711,18 +717,30 @@ mod tests {
             ((0, 1), "system.node.content".into()),
         ]);
         source.fallback_content.insert(0);
-        let resolved = BTreeMap::from([(
-            0,
-            vec![
-                row("content", "raw mapping"),
-                row("provider.answer", "obsolete"),
-                row("other", "ok"),
-            ],
-        )]);
+        let mut file = ResolvedFile::new(
+            Outline::build("yaml", "test.yml", b"", &[]),
+            TagDefinitions::default(),
+            BTreeMap::new(),
+        );
+        file.bind((0, 0), "other".into(), None, Some("ok"));
+        file.bind(
+            (0, 1),
+            "system.node.content".into(),
+            None,
+            Some("raw mapping"),
+        );
+        let positions = BTreeMap::new();
         let fields = SourceFields {
             properties: &source,
-            resolved: &resolved,
-            projected: None,
+            source_error: None,
+            calculated: &Values::new(),
+            projected: Some(Projected {
+                file: &file,
+                current: None,
+                typed_scalars: true,
+                list_positions: &positions,
+                computes: &|_, _| false,
+            }),
             scope: None,
             direct_child: true,
             node: 0,
@@ -766,62 +784,42 @@ mod tests {
         Arc::make_mut(&mut source.declarations).insert((0, 1), "yaml.source.answer".to_owned());
         let stored = StoredInputs::default();
         let outline = Outline::build("yaml", "test.yml", b"", &[]);
-        let rows = BTreeMap::from([(
-            0,
-            vec![
-                Property {
-                    name: "unrelated".into(),
-                    value: "x".repeat(CEL_INPUT_BYTES + 1),
-                    inline: false,
-                },
-                Property {
-                    name: "key-name".into(),
-                    value: "name".into(),
-                    inline: false,
-                },
-            ],
-        )]);
+        let mut file = ResolvedFile::new(outline, TagDefinitions::default(), BTreeMap::new());
+        file.bind(
+            (0, 0),
+            "noise.unrelated".into(),
+            None,
+            Some(&"x".repeat(CEL_INPUT_BYTES + 1)),
+        );
+        file.bind((0, 1), "utils.labeled.key-name".into(), None, Some("name"));
         let visits = Cell::new(0);
-        let supplied_scalar = |node, row| {
+        let computes = |node, row| {
             assert_eq!((node, row), (0, 1));
             visits.set(visits.get() + 1);
-            true
+            false
         };
-        let declarations = BTreeMap::from([
-            ((0, 0), "noise.unrelated".to_owned()),
-            ((0, 1), "utils.labeled.key-name".to_owned()),
-        ]);
-        let view_declarations = BTreeMap::new();
         let mut inputs = Inputs {
             properties: &source,
             stored: &stored,
-            resolved: None,
             source_error: None,
         }
-        .for_outline(&outline);
+        .for_outline(&file.outline);
         inputs.scope = Some(Arc::new(BTreeMap::from([
             ("key-name".into(), "utils.labeled.key-name".into()),
             ("answer".into(), "yaml.source.answer".into()),
         ])));
         let positions = BTreeMap::new();
-        let definitions = BTreeMap::new();
-        let tags = Default::default();
-        let assigned_tags = BTreeMap::new();
         inputs.projected = Some(Projected {
+            file: &file,
+            current: None,
             typed_scalars: false,
-            failed: None,
-            tags: &tags,
-            assigned_tags: &assigned_tags,
-            definitions: &definitions,
             list_positions: &positions,
-            rows: &rows,
-            supplied_scalar: &supplied_scalar,
-            declarations: &declarations,
-            view_declarations: &view_declarations,
+            computes: &computes,
         });
         let needs = FormulaInputs {
             call_error: None,
             variables: vec!["node".into()],
+            this_fields: Some(vec![]),
             arguments: vec![],
             all_arguments: false,
             children: None,

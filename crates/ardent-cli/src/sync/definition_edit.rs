@@ -19,7 +19,7 @@ pub(in crate::sync) mod rename_yaml;
 pub(in crate::sync) mod tag_yaml;
 
 use super::source_insertion::Target;
-use super::{Report, config_references, source, views};
+use super::{Report, config_references, source, validation::Declaration, views};
 
 pub(super) fn commit(
     root: &Path,
@@ -45,65 +45,22 @@ pub(super) fn commit(
             &member.property_definition(),
         )?;
     }
-    let (edited, mut candidate) =
+    let (edited, candidate) =
         edit_with(&original, target, value, &report.tag_definitions, |text| {
             super::settings::project(root, text, super::settings::Read::Browse)
         })?;
-    crate::browse::validate_requirements(&candidate.tag_definitions, report)
-        .map_err(io::Error::other)?;
-    if target.kind.restoring()
-        && let EditKind::TagField { owner, .. } = target.kind.writer()
-        && let Some(definition) = candidate.tag_definitions.property_definition(&target.field)
-        && candidate
-            .tag_definitions
-            .custom_formula(&definition)
-            .is_some()
-    {
-        let results = crate::browse::tag_results(&candidate.tag_definitions, report);
-        results
-            .get(owner)
-            .and_then(|fields| fields.get(&target.field))
-            .ok_or_else(stale)?
-            .as_ref()
-            .map_err(|error| io::Error::other(format!("{}: {error}", target.field)))?;
-    }
-    if !target.kind.restoring()
-        && target.kind.unset_declaration().is_none()
-        && (matches!(target.kind.writer(), EditKind::TagField { .. })
-            || matches!(target.kind.writer(), EditKind::ChildDefault { .. }) && !value.is_empty())
-    {
-        let definition = candidate
-            .tag_definitions
-            .property_definition(&target.field)
-            .ok_or_else(stale)?;
-        views::reference_choices::validate(root, report, &definition, value)?;
-    }
-    let integer_setting = matches!(
-        target.kind.writer(),
-        EditKind::Declaration {
-            field: field @ DeclarationField::ValueTypeSetting { .. },
-            ..
-        } if !field.is_reference_target()
-    );
-    let catalog = if edited != original && !integer_setting {
-        views::reference_choices::declaration::validate(
-            root,
-            report,
-            &candidate.tag_definitions,
-            target,
-        )?
-    } else {
-        None
+    let declaration = Declaration {
+        dir: root,
+        report,
+        definitions: &candidate.tag_definitions,
+        target,
     };
-    let edited = capture_new_references(root, report, edited, &mut candidate, catalog)?;
-    if views::requirements::affects_receivers(target, &candidate.tag_definitions)
-        && edited != original
-    {
+    let (receivers, catalog) = declaration.check(value, (&original, &edited))?;
+    let edited = capture_new_references(root, report, edited, &candidate, catalog)?;
+    if let Some(validator) = receivers {
         return views::requirements::publish(
-            root,
-            report,
-            &candidate.tag_definitions,
-            target,
+            declaration,
+            validator,
             (&original, &edited, value),
             active,
         );
@@ -115,13 +72,8 @@ pub(super) fn commit(
                 "The edit closed.",
             ));
         }
-        if integer_setting && edited != original {
-            views::reference_choices::declaration::validate(
-                root,
-                report,
-                &candidate.tag_definitions,
-                target,
-            )?;
+        if edited != original {
+            declaration.check_bounds()?;
         }
         Ok(())
     })
@@ -131,7 +83,7 @@ fn capture_new_references(
     root: &Path,
     report: &Report,
     text: String,
-    config: &mut Config,
+    config: &Config,
     catalog: Option<views::reference_choices::declaration::Catalog>,
 ) -> io::Result<String> {
     if !config_references::has_references(config) {
@@ -139,9 +91,11 @@ fn capture_new_references(
     }
     let paths = config_references::yaml::paths(&text)?;
     let recorded = config.refs.len();
-    let retained: Vec<_> = std::mem::take(&mut config.refs)
-        .into_iter()
+    let retained: Vec<_> = config
+        .refs
+        .iter()
         .filter(|r| paths.contains(&r.path))
+        .cloned()
         .collect();
     if paths.len() > retained.len() {
         return match catalog {
@@ -178,7 +132,7 @@ pub(super) fn read_config(path: &Path) -> io::Result<String> {
     io::read_to_string(source::open_regular(path)?)
 }
 
-fn stale() -> io::Error {
+pub(super) fn stale() -> io::Error {
     io::Error::other("The property definition changed. Reopen it to edit its current value.")
 }
 

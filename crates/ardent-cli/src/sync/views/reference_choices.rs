@@ -10,6 +10,7 @@ use ardent_core::actions::DraftProperty;
 use ardent_core::outline::{self, Outline};
 use ardent_core::tags::{PropertyDefinition, TAG_VIEW, TagDefinitions, ValueType};
 use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
+use ardent_eval::{ReferenceTarget as Target, ReferenceTargets, requirements};
 use ardent_tui::ReferenceChoices;
 
 pub(in crate::sync) mod declaration;
@@ -17,12 +18,8 @@ pub(in crate::sync) mod declaration;
 use super::{Context, blocked, children, files, tags};
 use crate::sync::{CacheNames, Report, config_references};
 
-struct Target {
-    type_tag: String,
-    assigned: Vec<String>,
-}
-
-pub(super) struct Targets(BTreeMap<String, Target>);
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(crate) struct Targets(pub(crate) Arc<ReferenceTargets>);
 
 /// Node assignments and local properties can reference tags absent from the project configuration.
 pub(in crate::sync) fn needs_catalog(root: &Path, tags: &TagDefinitions) -> io::Result<bool> {
@@ -114,7 +111,46 @@ fn project_children<'a>(
 }
 
 impl Targets {
-    fn read(
+    /// Replace whole files together so every receiver sees the same additions, moves and removals.
+    pub(in crate::sync) fn proposed(
+        &self,
+        mut changed: BTreeMap<&str, (Outline, Option<&ViewFile>)>,
+        definitions: &TagDefinitions,
+        report: &Report,
+    ) -> io::Result<Self> {
+        if changed.is_empty() {
+            return Ok(self.clone());
+        }
+        if definitions.has_required_children() {
+            for (outline, view) in changed.values_mut() {
+                children::compose_document(
+                    *view,
+                    outline,
+                    definitions,
+                    &report.conflicting_tag_nodes,
+                )?;
+            }
+        }
+        let index = AnchorIndex::new(changed.iter().map(|(&path, (outline, _))| (path, outline)));
+        let mut next = Self::from_entries(
+            &index,
+            changed.values().map(|(outline, _)| outline),
+            changed
+                .values()
+                .filter_map(|(_, view)| *view)
+                .flat_map(|view| &view.entries),
+            definitions,
+        );
+        let targets = Arc::make_mut(&mut next.0);
+        for (path, target) in self.0.iter() {
+            if !changed.contains_key(outline::source_file(path).as_str()) {
+                targets.insert(path.clone(), target.clone());
+            }
+        }
+        Ok(next)
+    }
+
+    pub(in crate::sync) fn read(
         root: &Path,
         sources: &[(String, Option<String>)],
         definitions: &TagDefinitions,
@@ -146,7 +182,7 @@ impl Targets {
     ) -> Self {
         let entries = files
             .iter()
-            .filter(|(file, _)| !blocked(root, file, unreadable))
+            .filter(|(file, _)| tags::is_tag_file(file) && !blocked(root, file, unreadable))
             .flat_map(|(_, stored)| &stored.view.entries);
         Self::from_entries(
             &context.index(),
@@ -189,7 +225,7 @@ impl Targets {
                 },
             );
         }
-        Self(targets)
+        Self(Arc::new(targets))
     }
 
     pub(super) fn accepts(
@@ -198,13 +234,16 @@ impl Targets {
         required: Option<&str>,
         definitions: &TagDefinitions,
     ) -> bool {
-        self.0.get(path).is_some_and(|target| {
-            required
-                .is_none_or(|tag| definitions.matches_tag(&target.type_tag, &target.assigned, tag))
-        })
+        self.0
+            .get(path)
+            .is_some_and(|target| target.accepts(required, definitions))
     }
 
-    fn choices(&self, definition: &PropertyDefinition, tags: &TagDefinitions) -> Vec<FieldValue> {
+    pub(super) fn choices(
+        &self,
+        definition: &PropertyDefinition,
+        tags: &TagDefinitions,
+    ) -> Vec<FieldValue> {
         let accepts = |path: &str| self.accepts(path, definition.value_type.target_tag(), tags);
         if let Some(fixed) = definition.choices.allowed() {
             return fixed
@@ -229,7 +268,7 @@ impl Targets {
 
 /// Required project members can also be filled by node creation, before the first sync.
 pub(in crate::sync) struct CreationChoices {
-    targets: Targets,
+    pub(in crate::sync) targets: Targets,
     assignments: Vec<ViewEntry>,
     outlines: Arc<BTreeMap<String, Outline>>,
 }
@@ -365,7 +404,9 @@ impl CreationChoices {
                 .property_definition(&field.declaration)
                 .ok_or_else(|| format!("unknown reference declaration {}", field.declaration))?;
             let choices = self.targets.choices(&definition, definitions);
-            if choices.is_empty() {
+            if choices.is_empty()
+                && !requirements::calculated_input(definitions, &field.declaration)
+            {
                 return Err(format!(
                     "no eligible references for {} on {}",
                     field.declaration, field.owner

@@ -236,7 +236,7 @@ pub(in crate::sync) fn validate_member_references(
 
 #[cfg(test)]
 mod tests {
-    use super::super::Target;
+    use super::super::{ReferenceTargets, Target};
     use super::*;
     use ardent_core::config::Config;
     use ardent_core::tags::DeclaredType;
@@ -252,7 +252,7 @@ mod tests {
             ..Default::default()
         };
         let targets = Targets(
-            [
+            ReferenceTargets::from([
                 (
                     "a.md".into(),
                     Target {
@@ -267,7 +267,7 @@ mod tests {
                         assigned: vec![],
                     },
                 ),
-            ]
+            ])
             .into(),
         );
         let mut list = PropertyDefinition::new(

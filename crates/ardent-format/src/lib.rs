@@ -12,7 +12,7 @@ pub use package::{
 };
 pub use runtime::computed::{
     CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
-    ScalarType as FunctionResult, Signature as FunctionSignature,
+    InputMode, ScalarType as FunctionResult, Signature as FunctionSignature,
 };
 pub use runtime::node_functions::NodeFunctions;
 pub use runtime::relocation::{Boundary as ReceivingBoundary, Selection as Relocation};

@@ -9,7 +9,7 @@ use ardent_core::layout;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::structure::{self, Structure};
 use ardent_core::tags::{ActionDeclaration, TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Status, ViewFile};
+use ardent_core::view::{AnchorIndex, Status, ViewEntry, ViewFile};
 
 use super::tags::{assignment, duplicate, is_tag_file};
 use super::{files, read_regular, view_path};
@@ -297,6 +297,10 @@ impl ActionTags {
 
     pub(in crate::sync) fn local_view(&self) -> Option<&ViewFile> {
         self.files.get(&self.local).map(|stored| &stored.view)
+    }
+
+    pub(in crate::sync) fn entries(&self) -> impl Iterator<Item = &ViewEntry> {
+        self.files.values().flat_map(|file| &file.view.entries)
     }
 
     pub(in crate::sync) fn lookup<'a>(

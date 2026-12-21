@@ -11,17 +11,18 @@ use crate::view::Fields;
 pub const MAX_DRAFT_NODES: usize = 4096;
 
 impl TagDefinitions {
-    /// Evaluate writable calculations only after the draft has its ordinary inputs.
-    pub fn split_formula_inputs(
-        &self,
-        fields: Vec<DraftProperty>,
-    ) -> (Vec<DraftProperty>, Vec<DraftProperty>) {
-        fields.into_iter().partition(|field| {
-            field.stored
-                && self
-                    .property_definition(&field.declaration)
-                    .is_some_and(|def| self.can_calculate_without_input(&def))
-        })
+    /// Resolve creation inputs on the prospective owner, including its own prototype edges.
+    pub(crate) fn with_draft_tag(&self, name: &str, base: &str, tags: Vec<String>) -> Self {
+        let mut proposed = self.clone();
+        proposed.custom.insert(
+            name.into(),
+            super::CustomTag {
+                type_tag: base.into(),
+                tags: tags.into_iter().map(TagReference::from).collect(),
+                ..Default::default()
+            },
+        );
+        proposed
     }
 
     /// Property slots supplied by the chosen type and the prototypes required on each instance.
@@ -369,7 +370,7 @@ impl TagDefinitions {
                     && !value.is_empty()
                     && definition.parse(value).is_some()
             });
-        let field = DraftProperty {
+        let mut field = DraftProperty {
             owner: owner.into(),
             suggestion: if default_value.is_none() {
                 self.suggestion(key, &definition)
@@ -385,7 +386,8 @@ impl TagDefinitions {
             required: true,
             stored: true,
         };
-        validate_required_choices(&field)?;
+        field.retain_required_choices();
+        field.check_choices()?;
         Ok(field)
     }
 
@@ -453,28 +455,9 @@ impl TagDefinitions {
         if field.required && field.default_value.is_none() {
             field.suggestion = suggestion.filter(|value| field.parse_value(value).is_some());
         }
-        validate_required_choices(field)
+        field.retain_required_choices();
+        field.check_choices()
     }
-}
-
-fn validate_required_choices(field: &DraftProperty) -> Result<(), String> {
-    if field.required
-        && field.allowed_values.as_ref().is_some_and(|choices| {
-            !choices.iter().any(|value| {
-                field
-                    .value_type
-                    .choice_kind()
-                    .display(value)
-                    .is_some_and(|text| field.value_type.item_type().is_some() || !text.is_empty())
-            })
-        })
-    {
-        return Err(format!(
-            "no allowed values for {} on {}",
-            field.declaration, field.owner
-        ));
-    }
-    Ok(())
 }
 
 fn index_owners(

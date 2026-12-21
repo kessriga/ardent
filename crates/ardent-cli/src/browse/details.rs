@@ -11,21 +11,22 @@ use ardent_core::properties::NodeProperties;
 use ardent_core::structure::Stamp;
 use ardent_core::tags::{FormatTag, PropertyDefinition, TagDefinitions};
 use ardent_core::view::ViewFile;
+use ardent_eval::{Rules, predicates::ReceiverInputs};
 use ardent_format::{ContentEdit, FormatPlugin, ViewPlugin};
 use ardent_tui::Document;
 
 use super::refresh::Update;
-use crate::sync::tag_definitions::ViewDeclarations;
+use crate::sync::{Report, tag_definitions::ViewDeclarations};
 
 #[derive(Default)]
 pub(super) struct DocumentPlugins {
-    pub(super) receiver: super::predicates::ReceiverInputs,
+    pub(super) receiver: ReceiverInputs,
     pub(super) stored_candidate: BTreeMap<String, ViewFile>,
     pub(super) sources: Arc<[(String, Option<String>)]>,
     pub(super) formats: Vec<FormatPlugin>,
     pub(super) views: Vec<ViewPlugin>,
     pub(super) compilation_dir: Option<PathBuf>,
-    pub(super) computed: super::computed::Rules,
+    pub(super) computed: Rules,
     pub(super) tag_definitions: TagDefinitions,
     pub(super) positions: crate::sync::views::identity::Snapshot,
     pub(super) authored_view_nodes: BTreeSet<String>,
@@ -167,6 +168,7 @@ impl DocumentPlugins {
         self.formats = update.formats;
         self.views = update.views;
         self.computed.set_values(update.values);
+        self.computed.reference_targets = update.reference_targets;
         self.conflicting_tag_nodes = update.conflicting_tag_nodes;
         self.authored_view_nodes = update.authored_view_nodes;
         self.orphaned_references = update.orphaned_references.into();
@@ -189,12 +191,27 @@ impl DocumentPlugins {
             ..Self::default()
         };
         next.computed.set_values(self.computed.values.clone());
+        next.computed.reference_targets = self.computed.reference_targets.clone();
         std::mem::replace(self, next)
     }
 
     pub(super) fn with_positions(positions: crate::sync::views::identity::Snapshot) -> Self {
         Self {
             positions,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn for_candidates(report: &Report, definitions: &TagDefinitions) -> Self {
+        #[cfg(test)]
+        super::CANDIDATE_SESSIONS.set(super::CANDIDATE_SESSIONS.get() + 1);
+        Self {
+            formats: report.browse_formats.clone(),
+            views: report.views.clone(),
+            compilation_dir: report.compilation_dir.clone(),
+            computed: Rules::from_environment(report),
+            tag_definitions: definitions.clone(),
+            conflicting_tag_nodes: report.conflicting_tag_nodes.clone(),
             ..Self::default()
         }
     }

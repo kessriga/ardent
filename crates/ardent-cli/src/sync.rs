@@ -16,6 +16,7 @@ use ardent_core::properties::SaveError;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::{DeclarationValue, TagDefinitions};
 use ardent_core::view::{FieldValue, Reference};
+use ardent_eval::{ReferenceTargets, inherited};
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
     FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ValuePlugins,
@@ -38,6 +39,7 @@ mod source_insertion;
 pub(crate) use startup::Event as StartupEvent;
 mod startup;
 pub(crate) mod tag_definitions;
+mod validation;
 pub(crate) mod views;
 use cache_names::CacheNames;
 pub(crate) use views::creation_store;
@@ -112,6 +114,7 @@ pub struct Report {
     pub(crate) values: ValuePlugins,
     pub(crate) compilation_dir: Option<PathBuf>,
     pub(crate) tag_definitions: TagDefinitions,
+    pub(crate) reference_targets: views::reference_choices::Targets,
     pub(crate) authored_view_nodes: BTreeSet<String>,
     pub(crate) orphaned_references: BTreeSet<String>,
     pub(crate) conflicting_tag_nodes: BTreeSet<String>,
@@ -120,13 +123,31 @@ pub struct Report {
     positions: BTreeMap<String, String>,
     outlines_complete: bool,
     edit_patterns: Option<Patterns>,
-    structure_inputs: blake3::Hasher,
+    structure_inputs: BTreeMap<String, blake3::Hash>,
     config_reference_source: Option<String>,
     invalid_config_value: bool,
     pub scanned: usize,
     pub removed: usize,
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
+}
+
+impl ardent_eval::Environment for Report {
+    fn definitions(&self) -> &TagDefinitions {
+        &self.tag_definitions
+    }
+    fn reference_targets(&self) -> Arc<ReferenceTargets> {
+        self.reference_targets.0.clone()
+    }
+    fn formats(&self) -> &[FormatPlugin] {
+        &self.browse_formats
+    }
+    fn values(&self) -> ValuePlugins {
+        self.values.clone()
+    }
+    fn compilation_dir(&self) -> Option<&Path> {
+        self.compilation_dir.as_deref()
+    }
 }
 
 enum Outcome {
@@ -443,30 +464,19 @@ fn run_with_lock(
     report.browse_formats.clone_from(&plugins);
     // A one-shot sync can reuse the verified project signature in views::sync.
     if !matches!(mode, Run::Once) {
-        crate::browse::validate_requirements(&report.tag_definitions, &report).map_err(
-            |reason| SyncError::Config {
+        inherited::validate_requirements(&report.tag_definitions, &report).map_err(|reason| {
+            SyncError::Config {
                 path: ardent_dir.join(config::FILE_NAME),
                 source: ConfigError::InvalidTags(reason.into()),
-            },
-        )?;
+            }
+        })?;
     }
     validate_config_values(&mut report);
     if let Run::Edit(edit) = mode {
-        if matches!(
-            edit.target.kind.writer(),
-            ardent_core::properties::EditKind::Declaration {
-                field: ardent_core::properties::DeclarationField::TagRules,
-                ..
-            } | ardent_core::properties::EditKind::AssignedTags { .. }
-                | ardent_core::properties::EditKind::Tag { .. }
-                | ardent_core::properties::EditKind::UnsetTag { .. }
-        ) || report.tag_definitions.has_preconditions()
-            || views::requirements::affects_receivers(edit.target, &report.tag_definitions)
-        {
-            report.views.clone_from(&views);
-            report.edit_patterns = Some(patterns);
-        }
-        edit.commit(&ardent_dir, &report, &walk.files, &mut plugins, &mut views)
+        report.edit_patterns = Some(patterns);
+        report.views.clone_from(&views);
+        report.tracked_files = walk.files;
+        edit.commit(&ardent_dir, &mut report, &mut plugins, &mut views)
             .map_err(|error| SyncError::Edit(error.into()))?;
         return Ok(report);
     }
@@ -575,8 +585,7 @@ fn scan_files(
         let error = match outcome {
             Ok((outcome, digest)) => {
                 report.scanned += usize::from(matches!(outcome, Outcome::Scanned));
-                hash_part(&mut report.structure_inputs, file.path.as_bytes());
-                report.structure_inputs.update(digest.as_bytes());
+                report.structure_inputs.insert(file.path.clone(), digest);
                 None
             }
             Err(err) => Some(format!("{err} (format {})", plugin.name)),

@@ -2317,39 +2317,372 @@ tag-extensions:
 }
 
 #[test]
-fn broken_tag_view_preserves_other_files_invariant_warnings() -> TestResult {
+fn a_missing_deadline_passes_the_guard_but_an_unreadable_view_fails_both_lookups() -> TestResult {
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write(".ardent/config.yaml", r#"schema: 1
+formats: {markdown: {}}
+views: {markdown-task: {}}
+tag-extensions:
+  markdown.checkbox: {requires: [markdown.task.deadline]}
+  markdown.file:
+    invariants:
+      - {name: short, formula: 'descendants.all(d, !has(d.properties.deadline))', message: Short lookup}
+      - {name: qualified, formula: 'descendants.all(d, !("markdown.task.deadline" in d.properties))', message: Full lookup}
+"#)?;
+    project.write("README.md", "- [ ] Pending\n")?;
+    let absent = project.sync()?;
+    absent.assert_success();
+    assert!(
+        absent
+            .stderr()
+            .contains("markdown.task.deadline: required value is missing"),
+        "{}",
+        absent.stderr()
+    );
+    assert!(!absent.stderr().contains("lookup"), "{}", absent.stderr());
+    project.write(
+        ".ardent/views/README.md/markdown-task.yaml",
+        "schema: [broken",
+    )?;
+    let failed = project.sync()?;
+    assert_eq!(failed.code(), Some(1));
+    assert!(
+        !failed.stderr().contains("required value is missing"),
+        "{}",
+        failed.stderr()
+    );
+    assert!(
+        failed
+            .stderr()
+            .contains("markdown.task.deadline: stored view fields unavailable"),
+        "{}",
+        failed.stderr()
+    );
+    for name in ["Short lookup", "Full lookup"] {
+        let warnings = failed.stderr();
+        assert!(
+            warnings.lines().any(|line| line.contains(name)
+                && line.contains("markdown.task.deadline")
+                && line.contains("unavailable")),
+            "{warnings}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn broken_tag_view_preserves_other_files_requirement_and_invariant_warnings() -> TestResult {
+    use ardent_core::structure::Structure;
+
     let project = Project::new()?;
     project.write(
         ".ardent/config.yaml",
         r#"schema: 1
 formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties: {score: integer}
+    requires: [review.score]
 tag-extensions:
   markdown.heading:
+    tags: [review]
     invariants:
       - {name: named, formula: 'node.name != "Bad"', message: Rename me}
 "#,
     )?;
     project.write("README.md", "# Bad\n")?;
+    project.write("docs/spec.md", "# Other\n")?;
+    project.write("peer.md", "A target\n")?;
     let warning = "README.md#Bad: #markdown.heading.named: Rename me";
+    let missing = "README.md#Bad: review.score";
     let view = ".ardent/views/docs/spec.md/@tags.yaml";
-    project.write(view, "schema: 1\nentries: [\n")?;
-    for _ in 0..2 {
+    project.sync()?.assert_success();
+    let record = project.path(".ardent/cache/verified/views/project.yaml");
+    let original = std::fs::read(&record)?;
+    let structure = Structure::from_yaml(&project.structure("docs/spec.md")?)?;
+    let fingerprint = &structure.outline.nodes[1].fingerprint;
+    let entry = format!(
+        "- anchor: {{path: 'docs/spec.md#Other', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{tags: [review]}}\n"
+    );
+    let check_broken = |entries: &str, error: &str| -> TestResult {
+        let saved = format!("schema: 1\nentries:\n{entries}");
+        project.write(view, &saved)?;
         let result = project.sync()?;
+        assert_eq!(std::fs::read_to_string(project.path(view))?, saved);
         assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        assert!(result.stderr().contains(error), "{}", result.stderr());
+        assert!(result.stderr().contains(warning), "{}", result.stderr());
+        assert!(result.stderr().contains(missing), "{}", result.stderr());
         assert!(
-            result.stderr().contains("@tags.yaml"),
+            !result
+                .stderr()
+                .lines()
+                .any(|line| line.contains("docs/spec.md#") && line.contains("review.score")),
             "{}",
             result.stderr()
         );
-        assert!(result.stderr().contains(warning), "{}", result.stderr());
-    }
+        assert_eq!(std::fs::read(&record)?, original);
+        Ok(())
+    };
+    check_broken("[\n", "@tags.yaml")?;
+    check_broken(&entry.repeat(2), "Multiple @tags.yaml entries")?;
+    check_broken(&entry.replace("[review]", "[nonexistent]"), "nonexistent")?;
+
+    // A valid reference default must survive the second pass after sync assigns an ID.
+    let readme = Structure::from_yaml(&project.structure("README.md")?)?;
+    project.write(
+        ".ardent/views/README.md/@tags.yaml",
+        &format!(
+            "schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}\n  fields: {{}}\n  properties: {{peer: {{type: reference, default: '@[peer.md]'}}}}\n",
+            readme.outline.nodes[0].fingerprint
+        ),
+    )?;
+    check_broken(
+        &entry.replace(
+            "  fields: {tags: [review]}",
+            r#"  properties:
+    start: integer
+    due: {type: integer, formula: 'node.properties.start + 1'}
+  requires: ['@self.due']
+  fields: {'@self.start': 4}"#,
+        ),
+        "property is not required",
+    )?;
     project.write(view, "schema: 1\nentries: []\n")?;
+    project.write("docs/spec.md", "No heading\n")?;
     let repaired = project.sync()?;
     repaired.assert_success();
     assert!(repaired.stderr().contains(warning));
+    assert!(repaired.stderr().contains(missing));
     project.write("README.md", "# Fixed\n")?;
     let clean = project.sync()?;
     clean.assert_success();
     assert!(!clean.stderr().contains(warning));
+    assert!(!clean.stderr().contains(missing));
+    Ok(())
+}
+
+#[test]
+fn rules_read_the_computed_priority_on_each_receiver() -> TestResult {
+    let project = Project::new()?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, formula: "this.value * 2"}
+    fields: {review.priority: 5}
+    requires: [review.priority]
+    invariants:
+      - {name: priority, formula: 'entity.properties.priority == EXPECTED', message: Wrong priority}
+"#;
+    let tags = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml");
+    let (header, _) = tags.split_once("    fields:").ok_or("missing entry")?;
+    project.write("notes.md", include_str!("../../../../examples/notes.md"))?;
+    project.write(
+        ".ardent/views/notes.md/@tags.yaml",
+        &format!("{header}    fields: {{tags: [review], review.priority: 4}}\n"),
+    )?;
+    for (expected, node_fails) in [("10", true), ("8", false)] {
+        project.write(".ardent/config.yaml", &config.replace("EXPECTED", expected))?;
+        let result = project.sync()?;
+        result.assert_success();
+        let warnings = result.stderr();
+        assert_eq!(warnings.matches("Wrong priority").count(), 1, "{warnings}");
+        assert_eq!(
+            warnings.contains("notes.md#list.1/item.2"),
+            node_fails,
+            "{warnings}"
+        );
+        assert!(
+            !warnings.contains("required value is missing"),
+            "{warnings}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_trapped_formula_does_not_spend_the_next_files_budget() -> TestResult {
+    let project = Project::new()?;
+    let items = (1..=20).collect::<Vec<_>>();
+    project.write(
+        ".ardent/config.yaml",
+        &format!(
+            r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      score:
+        type: boolean
+        formula: 'node.name != "Slow" || {items:?}.all(i,{items:?}.all(j,{items:?}.all(k,i+j+k>0)))'
+tag-extensions:
+  markdown.heading:
+    tags: [review]
+    invariants:
+      - {{name: score, formula: 'entity.properties.score', message: Expected true}}
+"#
+        ),
+    )?;
+    project.write("README.md", "# Slow\n")?;
+    let headings = (0..20)
+        .map(|i| format!("# Heading {i}\n"))
+        .collect::<String>();
+    project.write("docs/spec.md", &headings)?;
+    let initial = project.sync()?;
+    initial.assert_success();
+    assert!(
+        initial.stderr().contains("CEL execution limit exceeded"),
+        "{}",
+        initial.stderr()
+    );
+    assert!(
+        !initial.stderr().contains("docs/spec.md"),
+        "{}",
+        initial.stderr()
+    );
+
+    project.write("README.md", "# Fast\n")?;
+    let incremental = project.sync()?;
+    incremental.assert_success();
+    std::fs::remove_file(project.path(".ardent/cache/verified/views/project.yaml"))?;
+    let full = project.sync()?;
+    full.assert_success();
+    assert_eq!(incremental.stderr(), full.stderr());
+    assert!(full.stderr().is_empty(), "{}", full.stderr());
+    Ok(())
+}
+
+#[test]
+fn file_diagnostics_match_a_fresh_process_after_edits_moves_and_repairs() -> TestResult {
+    use std::fs;
+    use std::io::{self, Write};
+    let project = Project::new()?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      score: {type: integer, formula: '1'}
+      due: string
+    requires: [review.score, review.due]
+tag-extensions:
+  markdown.heading:
+    tags: [review]
+    invariants:
+      - {name: score, formula: 'node.properties.score >= 2', message: Too low}
+"#;
+    let record = project.path(".ardent/cache/verified/views/project.yaml");
+    let compare = || -> io::Result<String> {
+        let incremental = project.sync()?;
+        incremental.assert_success();
+        let first = fs::read(&record)?;
+        fs::remove_file(&record)?;
+        let full = project.sync()?;
+        assert_eq!(incremental.code(), full.code());
+        assert_eq!(incremental.stderr(), full.stderr());
+        assert_eq!(first, fs::read(&record)?);
+        Ok(full.stderr())
+    };
+    project.write(".ardent/config.yaml", config)?;
+    project.write("a.md", "# First\n")?;
+    project.write("b.md", "# Second\n")?;
+    project.write("clean.md", "")?;
+    let before = compare()?;
+    assert!(before.contains("a.md#First: review.due"), "{before}");
+    assert_eq!(
+        before
+            .matches("b.md#Second: #markdown.heading.score")
+            .count(),
+        1
+    );
+    let intact = fs::read_to_string(&record)?;
+    assert!(intact.contains("clean.md"));
+    let (header, _) = intact.split_once("warnings:").expect("cached warnings");
+    for broken in [
+        header,
+        "schema: 1\nsignature: old\n",
+        "invalid: [",
+        "schema: 2\nsignature: stale\n",
+    ] {
+        fs::write(&record, broken)?;
+        assert_eq!(compare()?, before);
+    }
+    let prior = fs::read(&record)?;
+    // A custom section changes the provider revision while keeping its manifest valid.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(project.path(".ardent/plugins/markdown/format.wasm"))?
+        .write_all(&[0, 1, 0])?;
+    assert_eq!(compare()?, before);
+    assert_ne!(fs::read(&record)?, prior);
+    project.write("a.md", "fixed\n")?;
+    let edited = compare()?;
+    assert!(!edited.contains("a.md#First"));
+    assert_eq!(
+        edited
+            .matches("b.md#Second: #markdown.heading.score")
+            .count(),
+        1
+    );
+    fs::rename(project.path("b.md"), project.path("c.md"))?;
+    let moved = compare()?;
+    assert!(moved.contains("c.md#Second"));
+    assert!(!moved.contains("b.md#Second"));
+    fs::remove_file(project.path("c.md"))?;
+    assert!(!compare()?.contains("c.md#Second"));
+    project.write(".ardent/config.yaml", &config.replace("'1'", "'2'"))?;
+    assert!(!compare()?.contains("Too low"));
+    Ok(())
+}
+
+#[test]
+fn changing_only_the_assignment_or_local_value_rechecks_the_receiver() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: integer, formula: 'this.value * 2'}
+    fields: {review.priority: 5}
+    invariants:
+      - {name: high, formula: 'entity.properties.priority >= 10', message: Too low}
+"#;
+    let record = project.path(".ardent/cache/verified/views/project.yaml");
+    let path = ".ardent/views/notes.md/@tags.yaml";
+    let (header, _) = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml")
+        .split_once("    fields:")
+        .ok_or("missing fields")?;
+    project.write(".ardent/config.yaml", config)?;
+    project.write("notes.md", include_str!("../../../../examples/notes.md"))?;
+    for (fields, expected) in [
+        ("tags: [review], review.priority: 4", 1),
+        ("tags: [review], review.priority: 6", 0),
+        ("tags: [review], review.priority: 3", 1),
+        ("tags: []", 0),
+    ] {
+        project.write(path, &format!("{header}    fields: {{{fields}}}\n"))?;
+        let result = project.sync()?;
+        result.assert_success();
+        assert_eq!(
+            result.stderr().matches("Too low").count(),
+            expected,
+            "{}",
+            result.stderr()
+        );
+        let authored = || {
+            ["notes.md", ".ardent/config.yaml", path].map(|name| fs::read(project.path(name)).ok())
+        };
+        let original = authored();
+        fs::remove_file(&record)?;
+        let full = project.sync()?;
+        assert_eq!(full.code(), result.code());
+        assert_eq!(full.stderr(), result.stderr());
+        assert_eq!(authored(), original);
+    }
     Ok(())
 }

@@ -10,15 +10,13 @@ use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::project_tags::{TagCatalog, TagDraft, TagHost};
 use ardent_core::properties::{EditKind, EditTarget};
 use ardent_core::structure;
-use ardent_core::tags::{PropertyChoice, RequiredValueError};
-use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::FieldValue;
+use ardent_core::tags::{PropertyChoice, TAG_VIEW, TagDefinitions};
+use ardent_eval::{inherited, requirements};
 use ardent_format::MAX_SOURCE_BYTES;
-use yaml_edit::{ScalarValue, YamlFile};
+use yaml_edit::YamlFile;
 
 use super::reference_choices::CreationChoices;
 use super::{edit, files, read_regular, reorder, tag_lifecycle, view_path};
-use crate::browse;
 use crate::sync::{
     self, Project, Report, TagEditLock,
     actions::{self, discovery},
@@ -39,11 +37,7 @@ fn stale() -> io::Error {
     io::Error::other("The tag or its target changed. Review the current tags.")
 }
 
-fn insert_tag(
-    original: &str,
-    draft: &TagDraft,
-    values: BTreeMap<String, FieldValue>,
-) -> io::Result<String> {
+fn insert_tag(original: &str, draft: &TagDraft, defs: &TagDefinitions) -> io::Result<String> {
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
     let doc = file.document().ok_or_else(stale)?;
     crate::config_edit::set_project_schema(&doc).map_err(io::Error::other)?;
@@ -51,17 +45,14 @@ fn insert_tag(
     if tags.contains_key(draft.name.as_str()) {
         return Err(stale());
     }
-    let entry = yaml_edit::Mapping::new();
-    entry.set("base", ScalarValue::double_quoted(&draft.type_tag));
-    if !values.is_empty() {
-        let fields = serde_json::to_string(&values)?
-            .parse::<YamlFile>()
-            .map_err(io::Error::other)?
-            .document()
-            .and_then(|d| d.as_mapping())
-            .ok_or_else(stale)?;
-        entry.set("fields", fields);
-    }
+    let entry = draft
+        .proposed_declaration(defs)?
+        .to_string()
+        .parse::<YamlFile>()
+        .map_err(io::Error::other)?
+        .document()
+        .and_then(|d| d.as_mapping())
+        .ok_or_else(stale)?;
     tags.set(draft.name.as_str(), entry);
     Ok(file.to_string())
 }
@@ -73,36 +64,14 @@ fn proposed_tag(
     draft: &TagDraft,
     outstanding: &mut Vec<DraftProperty>,
 ) -> io::Result<(String, TagDefinitions)> {
-    let values = draft.values(&report.tag_definitions)?;
-    let text = insert_tag(original, draft, values)?;
+    let text = insert_tag(original, draft, &report.tag_definitions)?;
     let config = settings::project(dir, &text, settings::Read::Browse).map_err(io::Error::other)?;
     let mut schema = config.tag_definitions;
     schema
         .resolve_with_metadata(&report.tag_definitions)
         .map_err(io::Error::other)?;
-    browse::validate_requirements(&schema, report).map_err(io::Error::other)?;
-    if let Some(results) = browse::tag_results(&schema, report).get(&draft.name) {
-        let required = schema
-            .requirements(&draft.name, &[])
-            .map_err(io::Error::other)?;
-        outstanding.retain(|field| !matches!(results.get(&field.declaration), Some(Ok(Some(_)))));
-        for (key, result) in results {
-            if required.contains_key(key)
-                && let Err(reason) = result
-                && !(matches!(reason, RequiredValueError::Missing)
-                    && outstanding.iter().any(|field| &field.declaration == key))
-            {
-                return Err(io::Error::other(format!("{key}: {reason}")));
-            }
-        }
-    }
-    if outstanding.is_empty() && schema.has_invariants() {
-        browse::predicates::validate_change(
-            &browse::predicates::tag_failures(&report.tag_definitions, report)?,
-            &browse::predicates::tag_failures(&schema, report)?,
-            Some(&draft.name),
-        )?;
-    }
+    inherited::validate_requirements(&schema, report).map_err(io::Error::other)?;
+    requirements::check_tag(report, &schema, &draft.name, outstanding)?;
     Ok((text, schema))
 }
 
@@ -303,21 +272,18 @@ impl TagHost for Project {
         let mut report = discovery::full_catalog(self, active)?;
         let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
         let revision = revision(&report.tag_definitions, &config);
-        let (fields, _) = self.tag_fields(draft, &mut report, active)?;
-        let (mut deferred, required) = report.tag_definitions.split_formula_inputs(fields);
-        if !required.is_empty() {
-            return Ok((revision, required));
-        }
-        proposed_tag(&dir, &report, &config, draft, &mut deferred)?;
-        Ok((revision, deferred))
+        let (mut pending, _) = self.tag_fields(draft, &mut report, active)?;
+        proposed_tag(&dir, &report, &config, draft, &mut pending)?;
+        Ok((revision, pending))
     }
 
     fn catalog(&self, active: &dyn Fn() -> bool) -> io::Result<TagCatalog> {
         let dir = self.root.join(ARDENT_DIR);
         let _lock = sync::edit_lock(&dir, active)?;
         let config = definition_edit::read_config(&dir.join(config::FILE_NAME))?;
-        let report = discovery::full_catalog(self, active)?;
-        let results = crate::browse::tag_results(&report.tag_definitions, &report);
+        let mut report = discovery::full_catalog(self, active)?;
+        discovery::tag_creation_references(self, &mut report, &[], active)?;
+        let results = inherited::tag_results(&report.tag_definitions, &report);
         let definitions = report.tag_definitions;
         Ok(TagCatalog {
             results,

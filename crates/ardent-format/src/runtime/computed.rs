@@ -18,6 +18,7 @@ wasmtime::component::bindgen!({
     world: "computed",
     additional_derives: [PartialEq, Eq, PartialOrd, Ord, Hash],
 });
+use ardent::computed::types::EvaluationError;
 pub use ardent::computed::types::{FactInputs, Inputs as FormulaInputs, Scalar, ScalarType};
 
 fn link_functions(linker: &mut Linker<HostState>) -> wasmtime::Result<()> {
@@ -82,6 +83,10 @@ pub enum CelError {
     Compile(String),
     #[error("{0}")]
     Evaluation(String),
+    #[error("formula needs a value for this property")]
+    MissingInput,
+    #[error("{0}")]
+    MissingNodeInput(String),
     #[error("expected text, an integer, a finite number or a boolean")]
     UnsupportedResult,
     #[error("{}", diagnostic::runtime(.0))]
@@ -103,6 +108,8 @@ impl From<EvaluationError> for CelError {
             EvaluationError::ExecutionLimit => Self::ExecutionLimit,
             EvaluationError::UnsupportedResult => Self::UnsupportedResult,
             EvaluationError::Failure(reason) => Self::Evaluation(reason),
+            EvaluationError::MissingInput => Self::MissingInput,
+            EvaluationError::MissingNodeInput(reason) => Self::MissingNodeInput(reason),
         }
     }
 }
@@ -153,6 +160,7 @@ impl CelEngine {
             signatures: signatures.to_vec(),
             inputs,
             active: Some(active),
+            analysis: None,
         })
     }
 
@@ -200,9 +208,15 @@ pub struct Formula {
     signatures: Vec<Signature>,
     inputs: FormulaInputs,
     active: Option<Active>,
+    analysis: Option<Active>,
 }
 
 impl Formula {
+    /// A trap discards the instance. Recompile it before sharing the formula with a new document.
+    pub fn needs_recovery(&self) -> bool {
+        self.active.is_none()
+    }
+
     pub fn inputs(&self) -> &FormulaInputs {
         &self.inputs
     }
@@ -219,7 +233,7 @@ impl Formula {
         input: &str,
         remaining: &mut u64,
     ) -> Result<String, CelError> {
-        self.evaluate_with_functions(input, remaining, None, ValueType::Dyn)?
+        self.evaluate_with_functions(input, remaining, None, None)?
             .ok_or(CelError::UnsupportedResult)
     }
 
@@ -231,23 +245,53 @@ impl Formula {
     }
 
     /// Evaluate with the node functions for this source revision and charge the caller's budget.
+    /// Omit the result type only for callers that expect an unquoted scalar spelling.
     pub fn evaluate_with_functions(
         &mut self,
         input: &str,
         remaining: &mut u64,
         functions: Option<Arc<NodeFunctions>>,
-        kind: ValueType,
+        kind: impl Into<Option<ValueType>>,
     ) -> Result<Option<String>, CelError> {
-        if let Some((store, _)) = &mut self.active {
+        self.evaluate_property(
+            input,
+            remaining,
+            functions,
+            kind.into(),
+            None,
+            InputMode::Actual,
+        )
+    }
+
+    /// Draft checks reuse their own interpreter so a trap leaves the live formula intact.
+    /// Append property reads even when a calculation fails.
+    pub fn evaluate_property(
+        &mut self,
+        input: &str,
+        remaining: &mut u64,
+        functions: Option<Arc<NodeFunctions>>,
+        kind: Option<ValueType>,
+        reads: Option<&mut Vec<String>>,
+        mode: InputMode,
+    ) -> Result<Option<String>, CelError> {
+        let instance = match &mode {
+            InputMode::Actual => &mut self.active,
+            InputMode::Unknown | InputMode::Answer(_) => &mut self.analysis,
+        };
+        if let Some((store, _)) = instance {
             store.data_mut().function_results = DefaultHasher::new();
         }
-        if input.len() > INPUT_BYTES {
+        let answer_bytes = match &mode {
+            InputMode::Answer(text) => text.len(),
+            _ => 0,
+        };
+        if input.len().saturating_add(answer_bytes) > INPUT_BYTES {
             return Err(CelError::InputTooLarge);
         }
         if *remaining == 0 {
             return Err(CelError::ExecutionLimit);
         }
-        let (mut store, bindings) = match self.active.take() {
+        let (mut store, bindings) = match instance.take() {
             Some(active) => active,
             None => {
                 self.engine
@@ -262,20 +306,26 @@ impl Formula {
                 store,
                 input,
                 &match kind {
-                    list if list.item_type().is_some() => ResultType::Items,
-                    ValueType::Range => ResultType::Range,
-                    ValueType::Integer | ValueType::BoundedInteger(_) => ResultType::Integer,
-                    ValueType::Number => ResultType::Number,
-                    ValueType::Boolean => ResultType::Boolean,
-                    ValueType::String => ResultType::Text,
-                    ValueType::Plugin(name) => ResultType::Plugin(name.to_string()),
-                    _ => ResultType::Scalar,
+                    None => ResultType::Scalar,
+                    Some(list) if list.item_type().is_some() => ResultType::Items,
+                    Some(ValueType::Range) => ResultType::Range,
+                    Some(ValueType::Integer | ValueType::BoundedInteger(_)) => ResultType::Integer,
+                    Some(ValueType::Number) => ResultType::Number,
+                    Some(ValueType::Boolean) => ResultType::Boolean,
+                    Some(ValueType::Dyn | ValueType::Value) => ResultType::JsonScalar,
+                    Some(ValueType::Plugin(name)) => ResultType::Plugin(name.to_string()),
+                    Some(_) => ResultType::Text,
                 },
+                reads.is_some(),
+                &mode,
             )
         })?;
         // Only a trap invalidates the guest. An ordinary CEL error leaves it ready for another call.
         store.data_mut().node_functions = None;
-        self.active = Some((store, bindings));
-        result.map_err(Into::into)
+        *instance = Some((store, bindings));
+        if let Some(reads) = reads {
+            reads.extend(result.reads);
+        }
+        result.value.map_err(Into::into)
     }
 }

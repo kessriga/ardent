@@ -1,7 +1,6 @@
 //! Project-owned tag assignments participate in ordinary stored view anchor recovery.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,7 +12,7 @@ use ardent_core::tags::{
 use ardent_core::view::{AnchorIndex, FieldValue, Reference, ViewEntry, ViewFile};
 use ardent_format::ValuePlugins;
 
-use super::{Candidates, parse, read_regular, view_path};
+use super::{Candidates, view_entries, view_path};
 
 pub(super) fn is_tag_file(path: &Path) -> bool {
     path.file_stem().and_then(|name| name.to_str()) == Some(TAG_VIEW)
@@ -372,19 +371,15 @@ pub(crate) fn tag_properties(
     root: &Path,
     document: &super::ViewSource<'_>,
     (definitions, conflicts): (&TagDefinitions, &BTreeSet<String>),
-    candidate: Option<ViewFile>,
+    candidate: Option<&ViewFile>,
     properties: &mut Arc<NodeProperties>,
     edits: &mut EditTargets,
     declarations: &mut BTreeMap<(usize, usize), String>,
 ) -> TagRows {
     let (path, structure) = (document.path, document.structure);
     let relative = view_path(path, TAG_VIEW);
-    let file = match candidate.map_or_else(
-        || read_regular(root, &relative).and_then(|bytes| parse(&bytes)),
-        Ok,
-    ) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => ViewFile::default(),
+    let entries = match view_entries(root, &relative, candidate) {
+        Ok(entries) => entries,
         Err(e) => {
             let error = format!("{}: {e}", relative.display());
             return TagRows {
@@ -397,8 +392,8 @@ pub(crate) fn tag_properties(
             };
         }
     };
-    let mut assignments = BTreeMap::<usize, Vec<ViewEntry>>::new();
-    for entry in file.entries {
+    let mut assignments = BTreeMap::<usize, Vec<&ViewEntry>>::new();
+    for entry in entries.iter() {
         if let Some(node) = document.target(&entry.anchor) {
             assignments.entry(node).or_default().push(entry);
         }
@@ -442,6 +437,10 @@ pub(crate) fn tag_properties(
                 value,
                 inline: false,
             });
+            result.labels.insert(
+                node,
+                assignment.tags.into_iter().map(|(id, _)| id).collect(),
+            );
         }
         if let Some(id) = &entry.id {
             result.writable_entries.insert(node, id.clone());
@@ -449,10 +448,6 @@ pub(crate) fn tag_properties(
         if let Some(FieldValue::Texts(tags)) = entry.fields.get("tags") {
             result.authored.insert(node, tags.clone());
         }
-        result.labels.insert(
-            node,
-            assignment.tags.into_iter().map(|(id, _)| id).collect(),
-        );
         if !entry.properties.is_empty() {
             result.local.insert(node, entry.properties.clone());
             result.requires.insert(node, entry.requires.clone());
@@ -496,6 +491,7 @@ mod tests {
     use super::*;
     use ardent_core::config::Config;
     use ardent_core::view::Status;
+    use std::io;
 
     #[test]
     fn reference_diagnostic_identifies_the_extension_that_owns_the_value() -> io::Result<()> {

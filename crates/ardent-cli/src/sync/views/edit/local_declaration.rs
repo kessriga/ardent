@@ -72,7 +72,7 @@ pub(super) fn replace(
 
     if !entry.requires.is_empty() {
         let base = index.node_type(&target.node).ok_or_else(stale)?;
-        requirements::check_entries(definitions, report, [(base, Some(&*entry))])?;
+        requirements::check_entry(report, base, entry)?;
     }
 
     if field.is_reference_target() {

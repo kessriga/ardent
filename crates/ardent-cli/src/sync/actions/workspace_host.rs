@@ -615,7 +615,7 @@ impl WorkspaceRequest {
                 .check_call(&self.target, &self.id, &self.arguments, active)?;
         }
         if let Some(transfer) = &self.transfer {
-            if !inputs.started && current.definitions.has_invariants() {
+            if !inputs.started && current.needs_result() {
                 current.check_workspace_result(
                     self,
                     &Rewritten::transfer(transfer)?,
@@ -625,7 +625,7 @@ impl WorkspaceRequest {
             }
             // Transfer revisions cover all authored views, including destination grants.
             transfer.verify(&project.root, &Projection::default())?;
-        } else if current.definitions.has_invariants() {
+        } else if current.needs_result() {
             let revision = current.tags.rule_revision(
                 self.edit.files.keys(),
                 &discovery::required_views(&current.definitions),
