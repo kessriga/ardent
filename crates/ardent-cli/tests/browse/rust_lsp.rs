@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::{Session, common, pty};
-use ardent_core::layout;
+use ardent_core::{layout, structure};
 
 const DISABLED: &str = "schema: 1\nlanguage-servers: {rust: {enabled: false}}\n";
 
@@ -493,19 +493,22 @@ fn rust_lsp_rename_across_files() -> io::Result<()> {
         "    ticker.reset();\n    engine.reset();",
     );
     fs::write(root.join("calls.rs"), &edited)?;
-    let structure = root
+    let cached = root
         .join(".ardent")
         .join(layout::structure_path("calls.rs"));
-    let revision = ardent_core::structure::content_hash(edited.as_bytes());
     // Sync publishes the structure before releasing the project lock. Approval needs the lock to check the preview.
     let lock = File::options()
         .write(true)
         .open(root.join(".ardent").join(layout::LOCK_FILE))?;
-    session.wait_until("finish syncing the external edit to calls.rs", |_| {
-        fs::read_to_string(&structure).is_ok_and(|text| text.contains(&revision))
-            && lock.try_lock().is_ok()
-    })?;
-    lock.unlock()?;
+    let wait_for_sync = |session: &mut Session, text: &str| -> io::Result<()> {
+        let revision = structure::content_hash(text.as_bytes());
+        session.wait_until("finish syncing the external edit to calls.rs", |_| {
+            fs::read_to_string(&cached).is_ok_and(|text| text.contains(&revision))
+                && lock.try_lock().is_ok()
+        })?;
+        lock.unlock()
+    };
+    wait_for_sync(&mut session, &edited)?;
     session.keys(b"y")?;
     session.wait_for("Preview the action again")?;
     session.keys(b"q")?;
@@ -521,6 +524,7 @@ fn rust_lsp_rename_across_files() -> io::Result<()> {
     assert_eq!(fs::read_to_string(root.join("calls.rs"))?, edited);
     session.keys(b"q")?;
     session.wait_screen(&["fn reset"], &["Actions:"])?;
+    wait_for_sync(&mut session, &edited)?;
     preview_rename(&mut session, "4:12")?;
     session.keys(b"y")?;
     let renamed = DECLARATIONS.replacen("fn reset", "fn restart", 1);
