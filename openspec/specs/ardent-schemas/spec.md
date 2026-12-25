@@ -989,8 +989,9 @@ view or config file. Recovery SHALL survive removal of the derived cache.
 
 A tag declaration SHALL use the existing project tag definition or extension. A concrete node's `@tags.yaml` entry SHALL
 accept an optional ordered `properties` mapping using the project member declaration grammar. A value for a local
-declaration named `name` SHALL use `fields["@self.name"]` in that entry. Omitting the field SHALL preserve the
-declaration. Existing entries without `properties` SHALL retain their meaning.
+declaration named `name` SHALL use `fields["self.name"]` in that entry. A requirement for that declaration SHALL use the
+same key in `requires`. Omitting the field SHALL preserve the declaration. Existing entries without `properties` SHALL
+retain their meaning.
 
 #### Scenario: An empty local property survives reopening
 
@@ -1001,7 +1002,7 @@ declaration. Existing entries without `properties` SHALL retain their meaning.
 #### Scenario: A local value shares a name with an inherited value
 
 - **WHEN** the function stores its own priority as 3 and a review priority as 1
-- **THEN** one entry can contain `properties: {priority: integer}`, `fields["@self.priority"]: 3` and
+- **THEN** one entry can contain `properties: {priority: integer}`, `fields["self.priority"]: 3` and
   `fields["review.priority"]: 1`
 - **AND** assigning either value preserves the other, the anchor and unrelated fields
 
@@ -1420,33 +1421,34 @@ preserve the original files.
 - **THEN** the tag definition and the node's tag view entry each hold their own `requires` list
 - **AND** neither property writes the old flag and an action argument's `required` flag remains intact
 
-### Requirement: Store each initialized value as a local field
+### Requirement: Store only explicit local values
 
-When a new requirement initializes missing values, Ardent SHALL save the typed default or the reader's replacement under
-its qualified key in each affected node's tag view `fields`. It SHALL create missing view entries, remove any matching
-`owned-empty` marker and preserve unrelated fields and existing valid values.
+Adding or removing a requirement SHALL change only the declaration. Ardent SHALL preserve local values and `owned-empty`
+markers. Only an explicit value supplied for a node SHALL create a local field on that node.
 
 #### Scenario: Preserve the original value across provider changes
 
-- **WHEN** a new requirement initializes 100 issues with priority 5 across two files
-- **THEN** each of the 100 tag view entries contains `issue.priority: 5` in `fields`
-- **WHEN** the default changes to 7, a prototype supplies 9 and the project reopens after a cache rebuild
-- **THEN** the original 100 still own 5 and a new inheritor sees 9
+- **WHEN** a reader requires priority on 100 issues with no local priority and a declared default of 5
+- **THEN** no issue acquires a local field or a new tag view entry
+- **WHEN** a prototype supplies 9 and the project reopens after a cache rebuild
+- **THEN** the issues inherit 9
 
 #### Scenario: Edit and restore independently
 
-- **WHEN** one initialized issue saves 3 and another restores a valid inherited 9
-- **THEN** the first owns 3, the second follows its provider and the remaining 98 keep 5
-- **AND** removing the requirement leaves their values intact
+- **WHEN** one issue saves 3 and another restores an inherited 9
+- **THEN** the first owns 3 and the second follows its provider
+- **AND** removing the requirement leaves both values intact
 - **WHEN** a later node receives the same node path as a removed issue without inheriting its anchor
 - **THEN** the later node does not acquire the removed issue's local priority
 
 #### Scenario: Initialize a previously cleared property
 
 - **GIVEN** one issue has explicitly cleared its priority and another inherits a valid priority
-- **WHEN** a new requirement initializes the first issue with a replacement of 4
-- **THEN** the first entry stores `issue.priority: 4` in `fields` and drops the key from `owned-empty`
+- **WHEN** the reader adds a requirement for priority
+- **THEN** the first entry keeps its `owned-empty` marker and the issue reports a missing priority
 - **AND** the second issue keeps following its provider without a local priority
+- **WHEN** the reader then sets the first priority to 4
+- **THEN** the first entry owns 4 and its `owned-empty` marker disappears
 
 ### Requirement: Store rules with their declaring owner
 
@@ -1464,9 +1466,15 @@ contribution and preserve existing grants, provider declarations and unrelated d
 
 #### Scenario: Reject an invalid declaration
 
-- **WHEN** an edit supplies a duplicate rule identity, an empty message, an invalid formula or an unknown action
+- **WHEN** an edit supplies a duplicate rule identity, an empty message or an unknown action
 - **THEN** Ardent names the owner and offending declaration and preserves the previous configuration
 - **AND** a project cannot replace a plugin rule by reusing its identity
+
+#### Scenario: Save an invalid project rule for repair
+
+- **WHEN** a reader saves a structurally valid project rule with a malformed formula
+- **THEN** the saved rule keeps the formula and the error outline identifies its owner
+- **AND** an invalid precondition blocks its action until repaired
 
 #### Scenario: Keep earlier projects unchanged
 

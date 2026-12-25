@@ -3,7 +3,7 @@ id: doc-3
 title: Ardent architecture migration plan
 type: other
 created_date: '2026-12-18 01:02'
-updated_date: '2026-12-18 01:17'
+updated_date: '2026-12-25 08:41'
 ---
 ## Start here
 
@@ -41,7 +41,7 @@ production code. TASK-66 and TASK-67 can proceed independently once their prereq
 | 1 | Map and extract reusable inheritance | TASK-36 and the phase 0 baseline for comparison | [TASK-40](../tasks/task-40%20-%20Extract-the-property-inheritance-model-into-a-reusable-Rust-crate.md) |
 | 2 | Choose a CEL validation strategy | TASK-64 | [TASK-66](../tasks/task-66%20-%20Decide-how-Ardent-validates-CEL-formulas.md) |
 | 3 | Resolve entities without the browser | TASK-40 and TASK-64 | [TASK-67](../tasks/task-67%20-%20Resolve-entity-values-and-rules-without-the-terminal-browser.md) |
-| 4 | Consolidate expression analysis and binding | TASK-66 and TASK-67 | [TASK-68](../tasks/task-68%20-%20Use-one-CEL-analysis-for-declarations-evaluation-and-property-renames.md) |
+| 4 | Evaluate CEL and observe runtime reads | TASK-66 and TASK-67 | [TASK-68](../tasks/task-68%20-%20Use-one-CEL-analysis-for-declarations-evaluation-and-property-renames.md) |
 | 5 | Prepare, check and publish one action | TASK-68 | [TASK-69](../tasks/task-69%20-%20Validate-and-publish-one-complete-action-through-a-shared-executor.md) |
 | 6 | Migrate the remaining writers and hosted plans | TASK-69 | [TASK-70](../tasks/task-70%20-%20Route-remaining-action-writers-through-the-executor-and-isolate-publication.md) |
 | 7 | Isolate persistence and remove transitional code | Phase 6 | [TASK-70](../tasks/task-70%20-%20Route-remaining-action-writers-through-the-executor-and-isolate-publication.md) |
@@ -60,7 +60,7 @@ actions. Use the existing count and frequency fixture to prove atomicity in phas
 | `ardent-core` | How does Ardent represent outlines, anchors, views, declarations and action requests? | Ardent types and conversions to the reusable model |
 | `ardent-eval` (new) | Which facts does an expression receive and what did evaluating it produce? | Typed inputs, calculated values, dependency information and diagnostics |
 | `ardent-format` and the computed guest | How do providers and CEL programs run within their limits? | Verified providers, function signatures, compiled expressions and bounded execution |
-| `ardent-actions` (new) | Can this action start and does its complete result satisfy the model? | A preview, a rejection or a validated change for one execution |
+| `ardent-actions` (new) | May this action start, and are its inputs still current? | A preview, a rejection or a validated change for one execution |
 | Project storage in `ardent-cli`, later `ardent-project` if justified | What is on disk and how can Ardent publish or recover a change safely? | Snapshots, revision checks, locks, writes and recovery records |
 | `ardent-tui`, CLI commands and hosted agent | What does the caller want, and what should the reader see? | Requests, answers, previews and rendered results |
 
@@ -183,46 +183,40 @@ Start with one stored property on a tagged node. Follow it through `browse::acti
 nodes and tags. A display-only change cannot affect a rule. Required calculations and invariants reuse the same resolved
 state in one sync pass.
 
-## 4. Consolidate formula analysis and typed inputs
+## 4. Evaluate CEL and observe runtime reads
 
-Implement the phase 2 decision. The host supplies the owner scope, declarations, allowed inputs, function signatures and
-expected result. One analysis supplies diagnostics, types and dependencies to all consumers. Reuse its resolved
-references for property rename checks. Block unsafe renames and identify the rule when dynamic access prevents proof.
+Ardent supplies the environment. CEL evaluates the expression. Observe the values read during execution and report
+errors when evaluation reaches them. Keep one representation of each formula. A rename leaves CEL text unchanged. The
+reader can repair a failed expression without losing the declaration or its receiver.
 
-| Consumer | Additional inputs and result policy |
-| --- | --- |
-| Property formula | Supply `this` with local and inherited operations. Successful `null` means absence. Preserve cycle checks and the dependency rules for required formulas. |
-| Invariant | Supply the proposed receiver and its relationships. A guard may read an optional property. Exclude action arguments and time. |
-| Precondition | Supply the current receiver, typed arguments and one fresh host clock reading per action check. Defer unknown arguments only during discovery. |
+Only Boolean true satisfies a precondition. Supply the current receiver, typed arguments and a fresh clock reading.
+Never reuse an earlier permission check. Evaluate requirements and invariants on the resulting data and report
+violations in the outline and Inspector.
 
-Reject known invalid declarations before invocation. Keep runtime checks for missing data, provider failure, wrong types
-and exhausted budgets. Only Boolean true satisfies a rule. Keep the host ban on effects and the guest's execution
-limits. Invalidate compiled analyses when the owner scope, declarations, action signature or provider functions change.
-Never cache the clock or a previous precondition pass.
-
-**Exit.** The phase 2 examples run as regression tests. Loading, editing and executing a rule agree on all statically
-known cases. A property rename no longer depends on searching formula text for quoted names.
+**Exit.** A skipped branch creates no read. Editing a formula, fixing its inputs and running a fresh sync produce
+consistent values and diagnostics.
 
 ## 5. Take one source edit through the full action lifecycle
 
 Use a Markdown heading rename with a stored value and a reference in another file. Exercise it through direct execution
 and preview. Start inside the CLI, then extract `ardent-actions` when the same interface serves both.
 
-1. Capture the current inputs, including source, declarations, relevant views, provider revisions and any earlier
-   projected steps. Distinguish a missing optional value from an unresolved or conflicting assignment.
-2. Resolve the receiver, action and arguments. Check grants, restrictions, support, freshness and preconditions. Passing
-   a rule grants no permission. A draft can request missing inputs without authorizing a write.
-3. Have the operation prepare one proposed change. Include source replacements, stored fields, tag assignments,
-   configuration and reference rewrites, old-to-new node identities, deletions and the revisions it read. Reuse
-   `PreparedEdit`, `StagedSource` and `Rewritten` where they already describe these facts.
-4. Read the proposed state as the current snapshot plus those changes. Resolve affected entities across both states,
-   including ancestors, moved descendants, other files, inherited defaults and computed dependencies. For dynamic reads
-   check the complete relevant collection. Reject the action if the host cannot establish the affected state.
-5. Check requirements and invariants on the complete result. Track surviving entities across path changes. Compare rule
-   identity and inputs so an unrelated existing violation does not block a repair.
-6. When review is required, show the proposal and release locks during interaction. For every execution, recheck grants,
-   revisions, the clock and rule inputs under the project lock. Reject stale approval. Only the executor can construct a
-   `ValidatedChange` for the checked proposal and revisions. The publisher consumes that value once.
+1. Extend the creation checks from TASK-68. Record each input's identity and revision at lookup. Include absent views,
+   original reference owners, numbered positions, provider revisions and earlier projected steps. When a matching
+   assignment has a stale or missing cached outline, scan the current owner before deciding whether it conflicts.
+2. Resolve the receiver, action and arguments. Check grants, restrictions, support and preconditions. A draft can ask
+   for missing format inputs. A missing domain value does not prevent creation.
+3. Prepare one change with source replacements, stored fields, assignments, configuration and reference rewrites, old
+   and new node identities, deletions and the recorded reads. Require these observations in the type of the change. Each
+   caller uses them directly. A source-only creation still depends on the destination tag view.
+4. Show the proposed changes for review and release locks during interaction. A preview cannot authorize a write.
+   Recheck the operation after approval. Keep the exact revisions used during preparation separate from the facts that
+   would change the reader's approval.
+5. Under the project and source locks, recheck grants, the clock, preconditions and the recorded inputs immediately
+   before publication. Only the executor can construct a `ValidatedChange`. Storage consumes it once. Discard any
+   unpublished intent on rejection. Preserve the recovery record once publication starts.
+6. Report missing values, failed calculations and invariant violations on the resulting entities. Preserve the authored
+   edits and allow repairs.
 
 Unify the logical rewrite now calculated by `Rewritten::reorder` and `views::reorder::stage`. Let storage verify the
 original bytes, serialize the checked result and maintain its recovery record. Avoid recomputing the intended edits
@@ -239,14 +233,15 @@ publication safeguards. Remove the old decision path after the comparison tests 
 
 | Order | Writer family | Required comparison |
 | --- | --- | --- |
-| 1 | Remaining source edits, creation, deletion, sibling moves and standalone mode | Required initialization, cancellation, renumbered siblings and plugin rules work without assuming a project exists. |
+| 1 | Remaining source edits, creation, deletion, sibling moves and standalone mode | Format inputs, cancellation, renumbered siblings and plugin rules work without assuming a project exists. |
 | 2 | Stored fields, tag assignments, clear and restore | Direct edits and Inspector edits agree. Reject an unreadable or possibly moved assignment before destructive changes. |
-| 3 | Defaults, tag and property declarations, choices and local rule editing | Check affected instances without local entries. Preserve plugin ownership. Allow a valid false precondition. Reject a newly broken invariant. |
+| 3 | Defaults, tag and property declarations, choices and local rule editing | Check affected instances without local entries. Preserve plugin ownership. Apply preconditions to actions and report failed invariants on the affected entities. |
 | 4 | Cross-file transfers, workspace edits and recovery | Check both parents and all rewritten references. Interrupt each publication step and preserve external edits during recovery. |
 | 5 | Hosted plans, commands and direct callers | Preview step two against step one's projected state. Repeat checks after approval. Recheck each action at execution and report earlier committed steps. |
 
-A command can invoke several actions. Preserve each action's boundary. A later step cannot repair an invalid earlier
-step. Recheck the underlying action after a command prompt. Preview and discovery leave authored data unchanged.
+A command can invoke several actions. Preserve each action's boundary. Stop at the first rejected step and report
+completed steps. Advance only revisions written by the preceding approved steps. Recheck the action after a command
+prompt. Preview and discovery leave authored data unchanged.
 
 Separate **starting** an action from **finishing** it. Until the first change to authored data, expiry blocks the
 action. Remove any staged intent for a rejected action. After publication starts, finish the authenticated operation
@@ -285,8 +280,9 @@ Use the following comparisons throughout the migration. Keep the tests with the 
 | Test | Expected evidence |
 | --- | --- |
 | Same action through supported callers | Same decision, rule identity, receiver and proposed effects with the same inputs and fixed clock |
-| Several changes to one task | With count 2 of 3, lowering the frequency to 2 alone fails. Setting count to 3 and active to false in one action passes. |
+| Several changes to one task | Publish all explicit edits together and report any remaining violations on the resulting task. |
 | Successful preview followed by execution and fresh sync | Same effective values, assignments, references and affected nodes |
+| Input changed during preparation | Change each recorded input individually, including a missing view. Preserve unrelated edits and check each rejected write leaves no pending intent. |
 | Invalid action or stale approval | Unchanged authored bytes and no recoverable rejected edit |
 | Incremental versus complete evaluation | Same typed results and diagnostics after source, view, provider and declaration changes |
 | External violation and repair | Repair one invalid task while an unrelated violation survives a path change |

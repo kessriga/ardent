@@ -339,8 +339,8 @@ an explicit function or associated constant in the selected block.
 
 #### Scenario: Insert into one of two inherent impls
 
-- **WHEN** two inherent impls for different types appear in one file and a caller runs `create-node rust.fn reset` on
-  the second
+- **WHEN** two inherent impls for different types appear in one file and a caller runs
+  `create-node rust.fn --name reset` on the second
 - **THEN** the second block gains `fn reset() {}` and sync shows a direct `rust.fn` child there
 - **AND** the first block, existing comments, attributes and source outside the insertion keep their original bytes
 
@@ -364,7 +364,7 @@ function, constant, static, tuple struct or unit struct declared directly in tha
 
 #### Scenario: Create in a nested module
 
-- **WHEN** a caller runs `create-node rust.fn report` on `mod morning` within `mod log`
+- **WHEN** a caller runs `create-node rust.fn --name report` on `mod morning` within `mod log`
 - **THEN** sync exposes `fn report` as a direct child of `mod morning` and sibling modules keep their source bytes
 
 #### Scenario: Select an external module declaration

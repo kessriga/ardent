@@ -520,9 +520,8 @@ leaves the source preview empty. A child required through more than one tag appe
 When editing a Boolean, press `e` and choose `false` or `true` from the dropdown. Type parts of a name to filter and
 rank the choices. For example, `sys ro` finds `#system.root` in a tag dropdown. Use Ctrl+j/Ctrl+k or Down/Up to move,
 Enter to accept the selection and Esc to cancel. A nonempty `allowed-values` list offers its choices in declaration
-order until you type a search. An empty list permits any otherwise valid value. Required properties omit the empty
-string, and a Reference still needs an eligible target. The same rules apply when creating a node that requires the
-property.
+order until you type a search. An empty list permits any otherwise valid value. You can save an empty String when the
+choices permit it. A Reference still needs an eligible target.
 
 A project property can refer to a tag. For example, `route: {type: tag, allowed-values: [urgent, review]}` lets you
 choose either tag and stores its ID, such as `urgent`. Omit `allowed-values` or set it to `[]` to choose from the
@@ -536,8 +535,7 @@ Integer can have a minimum of 1 even though its intrinsic zero falls outside tha
 
 Boolean defaults to `false`, Integer and Number to zero, String to `""`, List to `[]` and Range to `0..0`. Other
 built-in types and `datetime.DateTime` supply no value. A plugin can supply its own fixed default. Assigning a tag
-leaves missing optional properties unset. A default never replaces an existing value or answers a creation prompt on
-your behalf.
+leaves missing properties unset. A default never replaces an existing value.
 
 A newly declared constrained String starts unset. Its value stays blank until you press `e` and pick a choice. If you
 choose the empty String, the row shows `(empty)`.
@@ -547,8 +545,9 @@ qualified names separated by commas, such as `issue.priority, review.state`. Eac
 that tag. The read-only effective list names every contributor. The fixed formula `union(this)` keeps inherited
 requirements. A `*` marks required properties in the property list and inline.
 
-For example, the following configuration adds `review` to each Rust field. A new field needs a name, its Rust type and a
-priority. Confirm the suggested priority of 5 or enter another integer. Esc cancels the draft.
+The following configuration adds `review` to each Rust field. Enter a name and a Rust type to create a field. Ardent
+leaves `review.priority` unset and lists the field under `E`. Open the priority in the Inspector to accept the suggested
+value of 5 or enter another integer.
 
 ```yaml
 tag-definitions:
@@ -563,67 +562,46 @@ tag-extensions:
 
 To migrate `priority: {type: integer, default: 5, required: true}`, remove `required: true` and add
 `requires: [review.priority]` on `review` as shown above. Ardent reads the old spelling and converts it when you save
-the declaration. Node-local requirements stay on their view entry with keys such as `@self.priority`. Back up the
+the declaration. Node-local requirements stay on their view entry with keys such as `self.priority`. Back up the
 configuration and authored views together before using an older version of Ardent.
 
-When you add a requirement in the Inspector, Ardent keeps valid values and fills gaps on existing nodes. For 100 missing
-priorities, it writes `review.priority: 5` in the `fields` of each affected node's `@tags.yaml` entry. Changing the
-default to 7 leaves all 100 values at 5. Press `r` on one priority to restore inheritance when it supplies a valid
-value. If no valid default exists, Ardent shows the affected count and asks once for a replacement. Canceling leaves the
-declaration and all values unchanged.
+Adding a requirement changes the declaration alone. For example, if 100 nodes lack a priority, Ardent leaves their view
+entries alone. An inherited value continues to follow its provider. Each node with a missing priority appears in the
+error outline. Press `E` and unfold a node to find the property.
 
-A required formula can read only required properties. Ardent checks every branch, including in node-local formulas, even
-when all current nodes have values for the optional properties. A formula can turn an empty string into a valid result.
-If the calculation fails, Ardent reports the error and leaves the input unchanged.
+A required property needs a valid result. Its formula can guard an optional input. For example,
+`has(node.properties.start) ? node.properties.start + 1 : 7` returns 7 when the node has no start value. If a
+calculation fails, the property stays required and its value is invalid. Ardent preserves the formula, node and local
+input so you can repair them.
 
-When you create a node or tag, Ardent checks required formulas on the draft. For example, `this.value * 2` needs a local
-value. The formula `this.value == null ? 7 : this.value` supplies 7 without asking. If the node's name forces the result
-to be `null`, Ardent reports the missing result even if the formula also reads `this.value`. You can then change the
-draft or the formula. Ardent waits for an answer only when the calculation reads that property on the draft. If the
-selected branch fails without reading it, Ardent reports the failure before asking for other values. When you create a
-tag, Ardent checks the allowed values of each required field that still needs an answer. If the only allowed color is an
-empty string, Ardent reports the problem before asking for other fields. If you also need to select tags, Ardent asks
-for those first. It checks which fields still need answers after applying inherited values.
-
-If the result depends on the answer, Ardent can try both Boolean values or up to 16 eligible scalar choices. It excludes
-empty answers to required fields and unavailable reference targets before counting the choices. If none can satisfy the
-requirement, Ardent reports the problem. For larger sets, lists and unrestricted values, or when the check reaches its
-execution limit, Ardent may still ask. It checks the answer before saving.
+When you create a node, Ardent asks for the inputs its format needs. For example, a Markdown heading needs a title. You
+can create the heading, create a tag or assign it without entering `review.priority`. A formula such as
+`this.value == null ? 7 : this.value` can satisfy the requirement. If it fails, you can edit the property afterward.
 
 When creating a node, you can supply a Reference only to an existing node. A formula can refer to the new node itself,
 even when you create the first heading in a project. Each Reference the formula returns must match the property's target
 tag, if specified. This applies to every item in a list of references.
 
-Before saving a source action, workspace action or Inspector edit, Ardent checks the proposed values. For example, if a
-required formula divides by a property, Ardent rejects an edit that sets the divisor to zero on the node or on a tag the
-node inherits it from. If a formula in another file requires a Reference to a node tagged `#eligible`, Ardent rejects an
-edit that deletes that node or makes it lose the tag. Removing an explicit assignment still works when the node inherits
-`#eligible`. If you delete the target outside Ardent, sync reports the failed requirement.
+If you set a divisor to zero, Ardent saves the value. The Inspector shows which calculations failed and why. A change to
+a parent, inherited value or reference target can affect other nodes and files. Run `ardent sync` to see their
+diagnostics. A formula on a tag can leave a node input for the instances that supply it.
 
-Ardent checks required calculations on a project tag even when no node uses it. For example, a tag with a required
-Reference can prevent deletion of the heading it points to. A tag can also declare a formula that reads `node`. Ardent
-checks that calculation on the nodes that inherit it.
-
-If you tighten an integer bound or restrict a Reference to a tag, Ardent checks saved values and required formula
-results before saving the declaration. For example, if a required formula returns 4, you can lower the maximum to 4.
-Ardent rejects a maximum of 3 and keeps the previous declaration.
+Ardent checks explicit values against their declared types, choices and reference restrictions. Tightening a bound can
+exclude a calculated result. The new bound takes effect and the calculation shows an error.
 
 In a node-local formula, `node.properties.start` reads the node's own `start` when a tag declares the same name. You can
-also write `node.properties["@self.start"]`. Use `node.properties["task.start"]` to read the tag's property.
+also write `node.properties["self.start"]`. Use `node.properties["task.start"]` to read the tag's property.
 
-Removing a tag from a parent can remove a default that a child needs. Ardent rejects the edit if the child would lose a
-required value or a required calculation would fail.
-
-If you add a requirement outside Ardent, `ardent sync` warns on each run when no value is available. It leaves the value
-for you to supply. An explicit clear in `owned-empty` or an invalid stored value makes sync fail. For example, a stored
-empty string fails for a required String with the default formula. Supply a valid value and run sync again.
+A missing result, empty String or empty List leaves a requirement unsatisfied. Zero and false satisfy it. An explicit
+clear in `owned-empty` survives sync. Press `r` to remove the override and follow the provider again. After a repair,
+the next refresh removes the error. Sync still reports malformed storage and invalid declarations.
 
 When editing a view file by hand, quote strings such as `"yes"`, `"no"` and `"ON"`. The YAML reader treats those words
 as booleans without quotes. Ardent adds the quotes when it saves a string.
 
 #### Invariants and action preconditions
 
-An invariant checks the result of one edit. A precondition checks whether an action may start. For example, the
+An invariant reports a problem on the saved entity. A precondition checks whether an action may start. For example, the
 following tag allows two completions out of three. Reducing the frequency to two while the task is active would break
 the invariant. An action can raise the count to three and set `active` to false together.
 
@@ -641,44 +619,76 @@ tag-definitions:
     preconditions:
       set-property:
         - name: lock-count
-          formula: arguments.property != 'task.count' || arguments.value >= 0
+          formula: arguments.property != property(task.count) || arguments.value >= 0
           message: Enter a nonnegative count.
 ```
 
 You can also put these lists under `tag-extensions`. Each rule has a local name, an optional description, a pure Boolean
-Common Expression Language (CEL) formula and a message. Read effective values through `entity.properties`. Use a
-qualified key such as `entity.properties["task.count"]` to distinguish properties with the same name. On nodes, `node`,
-`children` and `descendants` refer to the current outline for a precondition and the proposed outline for an invariant.
-Guard optional values with `has`. Only Boolean true passes. A missing result or a failed provider blocks the edit.
+Common Expression Language (CEL) formula and a message. In a rule, `entity` is the tag or node that Ardent checks. Use
+`type(entity) == ardent.Tag` to select a tag-specific branch. On a node, `entity` and `node` refer to the same
+`ardent.Node`. Read effective values through `entity.properties`. Use a qualified key such as
+`entity.properties["task.count"]` to distinguish properties with the same name. On nodes, `node`, `children` and
+`descendants` refer to the current outline. Guard optional values with `has`. Only Boolean true passes. A failed
+precondition blocks its action. A failed invariant appears in the error outline.
 
 A precondition may also read typed `arguments`, the local date `today` (`YYYY-MM-DD`) and `now` (an RFC 3339 timestamp
 with its offset). Both times come from one clock reading. For example, a project with an existing `task.markDone` action
 and an ISO date string `start` can require `today >= entity.properties.start` on `task.markDone`. The Inspector shows
-why an action is unavailable. Ardent defers checks that need an unanswered argument and checks again on execution. A
-rule grants no permission by itself. When one action changes several files, Ardent checks the time before the first
-write. If the time window closes during the write, Ardent can still finish the action or resume it during sync.
+why an action is unavailable. Ardent defers a check when it reaches an unanswered argument. For example,
+`node.name != "Locked" && arguments.value != ""` immediately blocks an edit on a node named `Locked`. On other nodes it
+waits for the proposed value. Ardent checks the rule again on execution. A rule grants no permission by itself. When one
+action changes several files, Ardent checks the time before the first write. If the time window closes during the write,
+Ardent can still finish the action or resume it during sync.
 
 For `move-node`, use `arguments.direction` with `arguments.sibling` for `before` and `after`, or with
 `arguments.destination` for `into`. Ardent checks each placement separately. The proposed outline includes stored
 properties and required children that move with the node. For `create-node`, Ardent checks `arguments["child-type"]`
 before asking for initial values. For `set-property`, `arguments.value` has the property's declared type, including
-node-local properties. A range exposes `start` and `end`.
+node-local properties. A range exposes `start` and `end`. When you assign tags, `arguments.value` contains the proposed
+list of tags. For example, a rule can prevent assignment of `#special` with
+`arguments.property != property(system.root.tags) || !(tag('special') in arguments.value)`. The receiver still shows the
+current tags.
 
 Expand `invariants` on a tag or `preconditions` on an action to read the effective rules. Follow `owner` to the
 declaring tag. Ardent checks each inherited rule once, even when several tags grant the action. In the Inspector, select
 `local rules` on the tag and press `a`. Edit the JSON object in one draft. For an invariant, enter
 `{"name":"valid","formula":"entity.properties.count >= 0","message":"Check count"}`. Add `"action":"set-property"` for a
 precondition. Press Enter to save or Esc to cancel. Expand the list and use `e` to edit an item or `d` to remove it.
-Only project contributions on that tag are editable. A precondition can be false when you save it. A new invariant must
-hold on affected tags and nodes.
+Only project contributions on that tag are editable. A precondition can be false when you save it. You can also save a
+failing invariant and repair it later.
 
-If a rule reads a property you want to rename, Ardent names the rule and stops the rename before saving any changes.
-Update the rule first. A rule that reads the whole property map can block any property rename.
+Use `property(task.count)` to compare declarations. The argument and the lookup both produce an `ardent.Property`. The
+guard above rejects a negative value for `task.count` and leaves `review.count` alone. Comparing the declaration
+directly with the string `'task.count'` returns false. Use `arguments.property.qualified_name` when you need text. Use
+quotes for names outside CEL identifier syntax, as in `property('utils.checkbox.is-checked')`. On a node,
+`property(self.priority)` identifies that node's local declaration. Use `property('self.review-note')` for a name with a
+hyphen. Ardent resolves the local name only when CEL runs the lookup. `property()` rejects names that include a private
+view entry ID. Use `tag('task')` and `action('set-property')` for tags and actions. Each declaration exposes `name`,
+`qualified_name` and a `properties` map of metadata.
 
-If an external edit breaks an invariant, `ardent sync` reports its owner, name, target and message. It keeps the
-authored data. Correct the named value or its inherited source, then sync again. You can repair one node while another
-still fails. Back up the configuration and plugin packages together before opening the project with an older reader that
-does not recognize these fields.
+In a rule on a parent, `property(self.priority)` looks up the parent's declaration. Use `c.properties['self.priority']`
+inside `children.all(c, ...)` to read each child's own value. A missing key and a failed calculation have different
+effects. You can guard a missing key with `'self.priority' in c.properties`. Reading a failed calculation fails the
+rule.
+
+Equality and list membership compare declarations by type and qualified name. For example, on the tag `#review`,
+`entity == tag("review")` is true. This comparison loads no property values. The same holds when you pass the tag
+through a map, filter a list by name or mix tags and actions in a list. Use `entity.properties` to read the tag's
+effective values and `tag("review").properties` to read its metadata.
+
+Inside a loop, a variable named `task` takes precedence over the tag name. Use `property(.task.count)` to select the
+tag's declaration there. The leading dot also works with `property(.self.priority)` and types such as `.ardent.Node`.
+
+Renaming a property leaves formulas and rules unchanged. Ardent validates the proposed project. Check any formulas that
+use the old name. For example, after renaming `task.count` to `task.total`, a rule that calls `property("task.count")`
+can fail the next time it reaches that call. A short name can also resolve to another property.
+
+When an invariant fails, `ardent sync` reports its owner, name, target and message. You can repair one node while
+another still fails. Ardent keeps a broken project rule editable. A broken precondition prevents its action from
+starting. A false precondition simply makes the action unavailable.
+
+Back up the configuration and plugin packages together before opening the project with an older reader that does not
+recognize these fields.
 
 Project tags accept new properties and children by default. To extend an existing tag, add a `tag-extensions` entry.
 This example gives each node carrying `review` an `approval` child and declares a string property named
@@ -760,17 +770,56 @@ properties:
   priority: {type: integer, formula: "this.value * 2"}
   next: {type: integer, formula: "node.properties.priority + 1"}
 fields:
-  "@self.priority": 4
+  self.priority: 4
 ```
 
 The node displays 8 for `priority` and 9 for `next`. The inline formula for `next` reads the displayed priority as an
 integer. Reading `node.properties.priority` inside the formula for `priority` creates a cycle. Ardent reports the error
 and keeps the local 4.
 
+Ardent checks declarations even on unused tags. A single sync reports errors in property formulas, invariants and
+preconditions together. For example, `ardent sync` reports a String result for the Integer formula `node.name` and exits
+with status 1. Some errors depend on the input. A test on every child can succeed on an empty list and fail after the
+first child appears. Ardent reports that failure when the test runs.
+
+You can save and reopen a broken property formula. The Inspector shows the cause and any source location before the
+formula excerpt. If the formula reads a failed property, the Inspector shows the original error first. The names below
+it trace the path to the failed property.
+
+The message bar shows the document's error count in red at the right edge, for example `E: 14`. The label follows your
+shortcut. When you create a node, choose a command or edit a value, the bar shows `Errors: 14` because the shortcut is
+unavailable. You also see this label if you unbind the shortcut. The count disappears when you fix the last error. A
+narrow bar can show just the number. An invalid stored value counts once, even for an optional property. The editor
+keeps its original text so you can correct it.
+
+Press `E` in the explorer, outline or source pane to see nodes with errors. The **Project declarations** section lists
+problems on tags, including unused tags. Press Enter or `p` on the section to read all its messages, or unfold it and
+open one error. The text wraps to fit the window. Esc returns to the selected row.
+
+Unfold a node with Right, `l` or Space to see its invalid properties and failed invariants. Select a property and press
+Enter or `p` to open it in the Inspector, where you can read the cause above the declaration. If you assign Enter to
+another action, use the inspection shortcut shown in the hints. From either the outline or the source pane, press `E`,
+Esc or `q` to return to the document. The outline and sync messages use names such as `self.priority` for properties
+declared on the node.
+
+To fix the Integer formula, edit `local formula`, enter `node.name.size()` and press Enter. The count updates on
+refresh. You can fix one error while others remain. Independent results stay available. Run `ardent sync` again after
+the last repair.
+
+A precondition that reads a failed property blocks its action. Even `has(node.properties.deadline) || true` fails when
+the plugin cannot read the stored deadline as a date. In `true || has(node.properties.deadline)`, CEL skips the read.
+`"deadline" in node.properties` checks only the key. You can still read the original text through `node.views`. Counting
+the keys, iterating over them or comparing the map with another map requires every calculation and stored value in the
+map to be valid. Counting nodes with `size(children)` or `size(descendants)` reads no node fields.
+
+Sync reports an unreadable view file even when a formula skips it. For example,
+`true ? 7 : size(node.views["markdown-task"])` still returns 7. Reading the broken view or counting all the views
+reports the error in the formula too.
+
 Omit `formula` to inherit the property prototype's expression. Write `formula: null` to clear it. The quoted
 `formula: "null"` evaluates successfully and leaves the property unset even when it has a default. Empty text, an empty
-list, zero and false remain values. Use `x` to clear a formula. The editor rejects a blank expression. Before restoring
-a required property, Ardent checks that its formula still produces a valid value without the local input.
+list, zero and false remain values. Use `x` to clear a formula. The editor rejects a blank expression. Restoring
+inheritance can leave a required value missing. The Inspector shows the error until you repair it.
 
 Ardent reads older `inherit-value: false` declarations as `formula: null` and treats true as omission. If the declaring
 tag already supplies a `computed` expression, Ardent keeps that expression. Use only one setting per declaration.
@@ -795,7 +844,8 @@ review.priority: 1
 ```
 
 A concrete node stores its own declarations under `properties` on that same anchored entry. It can declare `priority`
-even if its tag already declares that name. The two values have different keys:
+even if its tag already declares that name. Ardent reserves `self` for the current node, so you cannot use it as a tag
+ID. The two values have different keys.
 
 ```yaml
 properties:
@@ -804,7 +854,7 @@ properties:
 fields:
   tags: [review]
   review.priority: 1
-  "@self.priority": 3
+  self.priority: 3
 ```
 
 Here `review-note` survives reopening with no value. The declarations and values follow the entry when sync reattaches
@@ -866,12 +916,12 @@ empty list shows `[]`. Unfolding the property shows its current items one per ro
 the property and unfold `allowed-values`. Removing an item from the property keeps it available in the picker.
 
 Unfold the list to select its items. Press `a` to add the first item to an empty list. An edit on an inheriting node
-keeps its own copy of the sequence. Duplicates retain their positions. Each item must satisfy the property's choices and
-a required list needs at least one item. For a creation argument, enter a JSON array, such as `[2,1,2]`. A Reference
-list follows its targets when they move. If several items in a Reference list lose eligibility, edit or remove one and
-the picker prompts for each remaining unavailable item. Enter confirms each correction. Ardent writes the list once all
-items are eligible. Esc cancels the draft. A String list displays marker-shaped text literally, even when the row is
-unfocused.
+keeps its own copy of the sequence. Duplicates retain their positions. Each item must satisfy the property's choices.
+Saving an empty required list leaves an error until you add an item. For a creation argument, enter a JSON array, such
+as `[2,1,2]`. A Reference list follows its targets when they move. If several items in a Reference list lose
+eligibility, edit or remove one and the picker prompts for each remaining unavailable item. Enter confirms each
+correction. Ardent writes the list once all items are eligible. Esc cancels the draft. A String list displays
+marker-shaped text literally, even when the row is unfocused.
 
 Ardent reserves the `system` namespace for built-in prototypes and value types. For example, `#system.node` is the
 prototype for outline nodes. You can define a project tag named `#node` independently. Built-in properties use the same
@@ -908,7 +958,8 @@ Ardent validates the edited configuration before saving it to that file.
 On a source node, press `t` and type a tag name with or without `#`. For example, typing `review` can offer both
 `Create #review` first and `#reviewer` below it. Enter on the first choice starts creation. Select an existing tag and
 press Enter to assign it. Select Create to define and assign the new tag together. Press Enter to accept the default
-base `#system.tag`, or select another tag and fill in its required properties. Esc cancels the draft.
+base `#system.tag` or select another tag. Esc cancels the draft. If the assigned tag leaves a required value missing,
+press `E` to find the node and edit the property.
 
 Unfold a node's `tags` row to edit its directly assigned tags. Press `d` on a tag to remove its assignment, or `a` on
 the list or anywhere inside it to append a tag. Removing a tag hides the properties it alone provides. Reapplying it
@@ -919,11 +970,11 @@ definition with `d` opens a confirmation dialog showing how many other places us
 those links and the tag's saved values, including values hidden on nodes that once carried it. A tag whose base referred
 directly to the deleted tag gets base `#system.tag`. Creating a tag with the deleted name starts with fresh values.
 
-With `replace(this)` a property follows its provider until you edit it on that entity. Press `x` on a writable optional
-property in the viewer or inline to clear its value. A cleared inherited property stays unset when the provider changes.
-Save a value with `e` to take ownership of it, even if the value is `0`, `false`, `""` or `[]`. Clearing
-`show-when-empty` restores the visibility rule for a missing setting. Source properties support `x` only when their
-format can remove the property.
+With `replace(this)` a property follows its provider until you edit it on that entity. Press `x` on a writable property
+in the viewer or inline to clear its value. A cleared inherited property stays unset when the provider changes. Save a
+value with `e` to take ownership of it, even if the value is `0`, `false`, `""` or `[]`. Clearing `show-when-empty`
+restores the visibility rule for a missing setting. Source properties support `x` only when their format can remove the
+property.
 
 In the Inspector, open a project or node-local property declaration and edit `default` with `e`. Press `x` on that row
 to remove the explicit default and use the type's default on the next request. Neither operation changes existing
@@ -1010,6 +1061,7 @@ a scanner-only plugin have a plain source preview and the same navigation keys.
 | Outline node | `o` | Start an inline draft for a permitted child type. |
 | Outline node | `d` | Confirm deletion of the selected subtree when permitted. |
 | Outline node | `A` | Browse the source actions available on this node. |
+| Explorer, Outline or Source | `E` | Toggle the error outline for the open document. Unfold a node to see its invalid properties. |
 | Explorer or outline | `C` | Inspect commands grouped by provider. |
 | Outline node, inline property or property list | `>` | Open the command menu for the selected node or property. |
 | Source outline | `r` | Preview a semantic rename on a granted identifier. |
@@ -1099,21 +1151,25 @@ token at the cursor and keeps the other arguments. It can complete a qualified c
 declared value. For example, type `>creat`. Enter does nothing while the name is incomplete. Press Tab to get
 `>system.create`, then type a space to see child types.
 
+For a creation flag with `=`, place the cursor before `=` to complete the flag name or after it to complete a declared
+value. For example, Tab expands `--dec` to `--declared-type` in both `--dec="Result<u32, E>"` and
+`"--dec=Result<u32, E>"`. The type stays intact.
+
 Enter runs the exact name you typed. You can use the last part of a name if it identifies one command here. Case
 matters. If several commands match, Ardent lists their qualified names. An unknown name or invalid argument leaves the
 line open for correction. Esc discards the draft and returns to the same row.
 
-- On an eligible Rust impl, type `>create rust.fn reset` or `>system.create rust.fn reset` and press Enter to open the
-  Actions review. With `>create`, choose a type if several are available. With `>create rust.fn`, the inline draft asks
-  for the name.
+- On an eligible Rust impl, type `>create rust.fn --name reset` or `>system.create rust.fn --name reset` and press Enter
+  to open the Actions review. With `>create`, choose a type if several are available. With `>create rust.fn`, the inline
+  draft asks for the name.
 - On a declaration that supports semantic rename, `>rust.rename` asks for the new name. Use `>rust.rename calculate` to
   review the edits directly. Press `y` to apply or `n` to cancel.
 - On a writable date, `>nextDate` advances the selected date by one day. Use `>datetime.previousDate` to go back one
   day. This works inline and in the property modal.
 
 Separate arguments with spaces. Double quotes keep spaces in one argument, as in
-`>create markdown.checkbox "Read the tide gauge"`. Inside quotes, use `\"` for a quote and `\\` for a backslash. `""`
-supplies an empty string. Commands still check the values and ask for missing inputs.
+`>create markdown.checkbox --content "Read the tide gauge"`. Inside quotes, use `\"` for a quote and `\\` for a
+backslash. `""` supplies an empty string. Commands still check the values and ask for missing inputs.
 
 ### Review a proposed edit
 
@@ -1150,7 +1206,7 @@ Scripts and agents can discover and run the same action in the example project:
 ```sh
 cd examples
 ardent action list 'rust/shift_log.rs#mod log/mod morning'
-ardent action run 'rust/shift_log.rs#mod log/mod morning' create-node rust.fn report
+ardent action run 'rust/shift_log.rs#mod log/mod morning' create-node rust.fn --name report
 ```
 
 Use `ardent action list --with-revision NODE` when a script pauses between discovery and execution. Its first line
@@ -1303,27 +1359,70 @@ properties, deletes a subtree or remaps node paths, review the move in a separat
 
 The CLI also accepts `create` and `delete`. To edit source content in scripts, use `set-property system.node.content`.
 
-The list includes `create-node rust.fn <name>` alongside the other child types permitted at this location. Listing reads
-the current source and tag assignments without updating project structures or views. A successful run prints the new
-node path. Creation rechecks the source and tag permissions and preserves the surrounding bytes. Ardent serializes its
-own edits and checks again just before replacing the file. An external editor can still write between that final check
-and replacement.
+The list includes `create-node rust.fn` alongside the other child types permitted at this location. Listing reads the
+current source and tag assignments without updating project structures or views. A successful run prints the new node
+path. Creation rechecks the source and tag permissions and preserves the surrounding bytes. Ardent serializes its own
+edits and checks again just before replacing the file. An external editor can still write between that final check and
+replacement.
 
 When creating a Rust item, Ardent checks names already declared or explicitly imported in the selected scope. If it
 cannot resolve an explicit import from the current file, it reserves that spelling for both types and values.
 
-A project can require an authored property when creating a source node. For example, if each new Rust field requires an
-integer `review.priority`, the form asks for the priority along with the field name and type. Approval writes the field
-to the Rust file and the priority to its anchored entry in `@tags.yaml`. If creation is interrupted, run `ardent sync`
-to finish recovery. If a file has changed in the meantime, sync reports the conflict and preserves both files. Changing
-the tag view after preview, even to add a YAML comment, requires a fresh approval.
+A named Rust field needs a name and a type. If the project also requires `review.priority`, you can supply that value
+explicitly or leave it for later. Approval writes any explicit priority to the field's anchored entry in `@tags.yaml`.
+If creation is interrupted, run `ardent sync` to finish recovery. If a file has changed in the meantime, sync reports
+the conflict and preserves both files. Changing the tag view after preview, even to add a YAML comment, requires a fresh
+approval.
 
-To inspect the values a command needs, run `ardent action preview NODE create-node rust.fn`. The result identifies the
-new function's `system.root.name` and gives you a scope for that preview. You can pass that scope with `--scope` and
-repeat `--initialize '{"owner":".","declaration":"system.root.name","value":"reset"}'` for each property, before the
-action verb. Use the completed preview’s `digest` with `action run --digest` and the same request to apply the exact
-candidate. Scripts can also use `ardent action run NODE create-node rust.fn reset` to supply the values in preview
-order.
+Use named flags after the child type in both the CLI and the command bar. For example, on a Rust struct where the
+project declares an integer property `stats.count`, these commands add a field named `items` with a count of 32.
+
+```sh
+ardent action run 'state.rs#struct State' create-node rust.field --name items --declared-type u32 --count 32
+```
+
+```text
+>create rust.field --name items --declared-type u32 --count 32
+```
+
+Flags can appear in any order. Write `--note=` for an empty value or `--note=--literal` for a value that starts with
+`--`. Run `ardent action run NODE create-node --help` for usage. After the child type, `--help docs` assigns `docs` to a
+property named `help`. Use the advertised flag for each format input. For stored properties, a short name must identify
+one writable declaration, including optional system properties. Use `--review.priority 3` if several tags declare
+`priority`. To set a property on a new descendant, prefix it with the relative node path. For example,
+`create-node rust.union --name Bits --field-name count --declared-type u32 --count/review.priority 3` sets the priority
+on the field named `count`. Use the field's node path here, even when the format calls its role `first-field`. Omit a
+property to keep its inherited value.
+
+In a flag name, write `\=` for an equals sign in the node path. For a child named `note=ops`, enter
+`--note\=ops/system.root.show-when-empty=true` in the command bar. In a shell, quote the flag as
+`'--note\=ops/system.root.show-when-empty=true'` to keep the backslash. The first unescaped `=` starts the value. For
+example, `--note=a=b/c` sets the new node's note to `a=b/c`.
+
+If a format input is missing, the CLI error and the terminal help show its flag, qualified property and owner. For
+example, `--field-name (system.root.name on first-field)` means you can supply `--field-name count`.
+
+Run `ardent action preview NODE create-node rust.fn` to see missing format inputs. Each `input` gives the flag name
+without the leading `--`. Repeat your flags when continuing a preview. Pass `--scope SCOPE` before `create-node` to
+require the same source, format, catalog and parent tags. Once the format has its inputs, Ardent scans the proposed
+source and checks stored values against the nodes it produced. An unknown path, ambiguous name, duplicate assignment or
+invalid explicit value stops the edit. If a stored value fails validation after you answer a prompt, the command bar
+reopens with your flags and answers so you can correct it. You can fill in missing project properties later.
+
+Before approving, check the `notes` in the CLI preview or unfold the action in the terminal. Each stored change shows
+the full node path, the qualified property name and the value Ardent will write. For example,
+`store review.priority = 3 on "state.rs#struct State/items"` shows which field will receive the integer `3`. Ardent
+omits inherited values.
+
+To apply a reviewed edit, pass `--digest DIGEST` before `create-node` on `ardent action run` and repeat the same values.
+Ardent checks the proposed edit again before writing. If the file's tag view has changed, preview again even when you
+supplied only format inputs. If a link uses a numbered node path, preview again when the linked file changes or the
+nodes change places. For example, two sections can each contain an identical `Summary` heading. Swapping the sections
+changes which summary `Existing.2/Summary` selects. This check also covers links in free text and lists of references.
+If the project configuration, destination tag view, linked source or an assignment supplying a link changes during
+preparation, Ardent stops before saving the new node or its tag view. Preview the edit again. If another file contains a
+tag assignment with the same fingerprint, Ardent checks that its owner still exists. You can proceed without a sync when
+the owner is still there.
 
 ### Recover an interrupted workspace edit
 
@@ -1387,8 +1486,8 @@ return type u32 here” and press Enter. On first use, complete Sign in with Cha
 login in `$XDG_DATA_HOME/ardent/codex` (by default `~/.local/share/ardent/codex`) and reuses it on later requests.
 
 The first nonblank character in the message bar determines what Enter does. A leading `>` always starts a command. You
-can ask “Why is x > y?” directly. To send a literal example such as `>create rust.fn reset`, press `G` on a node and
-type it in the Ask agent modal.
+can ask “Why is x > y?” directly. To send a literal example such as `>create rust.fn --name reset`, press `G` on a node
+and type it in the Ask agent modal.
 
 On an inline property or in the property modal, press `:` and ask “Why is this overdue?” The agent receives the owning
 node path and the qualified property name, such as `⁘issue.due`, even on a read-only row. Esc returns to the row.
@@ -1426,8 +1525,13 @@ node that needs it. For `create-node`, the only action argument is `child-type`.
 `system.root.name` on that function. After the agent supplies the outstanding values, it can propose the verified edit.
 
 To define a project tag, ask the agent to create `#bug` with base `#issue`. The agent can list available bases and
-preview the required properties. Review the proposed name, base and property values before approving. The new tag
-appears under Project in the tag outline. The request creates the definition without assigning it to the selected node.
+preview the supplied properties. Review the proposed name, base and property values before approving. If a reference
+changes targets, or a file containing a numbered target changes, Ardent asks for a fresh review. The new tag appears
+under Project in the tag outline. The request creates the definition without assigning it to the selected node.
+
+When the agent previews a new node or project tag, Ardent remembers the files its links point to. If one changes before
+the agent submits the proposal, Ardent identifies the file and asks for a fresh review. The agent can still use a link
+to a node that an earlier step in the same plan creates or edits.
 
 Ardent previews each step against the source produced by the previous step in memory. Review and cancellation leave the
 files untouched. The review lists one numbered step per edit. As in the outline, `>` marks the selected row in the left
@@ -1443,6 +1547,9 @@ function key for approval. Ardent writes and syncs each approved step and rechec
 current project rules. Pressing `q` during execution returns to the outline while the edit finishes. Press `G` to see
 its outcome. If a later step fails, the modal identifies the completed edits. In the reset example, the second step uses
 the function created by the first, producing `fn reset() -> u32 {}`. A third step can use that result to set visibility.
+
+When a step saves a link to a numbered node in another file, later steps can still edit that file. Ardent tracks the
+positions after each step. If an outside edit changes those positions, review the plan again.
 
 Cancelling a plan stops any remaining steps. It leaves completed edits in place. If publication stops between files,
 check the reported paths and run `ardent sync` to recover the pending edit. If the edit committed and only sync failed,
@@ -1571,7 +1678,9 @@ label.
 
 To share a calculation across nodes, declare a property on a tag and apply the tag to those nodes. In a node formula,
 `node` is the receiving node, `children` contains its immediate children, and `descendants` includes all levels in
-source order.
+source order. The same node compares equal through either collection. For example, `children.all(c, c in descendants)`
+is true even when a child has an invalid property. Comparing nodes reads no fields. Compare their `properties` maps
+explicitly to compare values.
 
 An inline `formula` reads integers and Booleans from `node.properties` with their declared types. The older `computed`
 syntax reads them as text. For example, when a node displays priority 8, use `node.properties.priority + 1` in an inline
@@ -1698,9 +1807,10 @@ If you previously bound `j` to `outline.next_sibling`, move that binding to `out
 
 The [bundled keymap](crates/ardent-tui/default-keymap.yaml) lists every configurable browser action and its default
 keys. Copy the entries you want to change into your personal keymap. Use `[]` to leave an action unbound. If you already
-use `:` or `G`, your personal binding takes precedence in that context. Set `outline.compose_agent` and
-`properties.compose_agent` independently to change the message bar shortcut. Set `outline.ask_agent` to change the Ask
-agent shortcut.
+use `:`, `G` or `E`, your personal binding takes precedence in that context. Set `outline.show_errors`,
+`explorer.show_errors` or `source.show_errors` to change the error outline shortcut in that pane. Set
+`outline.compose_agent` and `properties.compose_agent` independently to change the message bar shortcut. Set
+`outline.ask_agent` to change the Ask agent shortcut.
 
 You can reuse a key in different panes. A conflict within one input context produces a diagnostic in the message bar and
 restores the built-in controls for that session. For example, assigning Ctrl+h to both `focus.source` and

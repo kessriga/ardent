@@ -129,6 +129,9 @@ by a dot. Inheritance preserves this name.
 If A defines `foo` and B inherits it, the property is `⁘A.foo` even when B supplies its own value. If B also inherits
 `foo` from C, the names `⁘A.foo` and `⁘C.foo` distinguish the two properties.
 
+For a property declared on the current node, use the reserved owner `self`. For example, `⁘self.priority` and
+`⁘review.priority` can both appear on that node. A tag cannot have the ID `self`.
+
 ## Node
 
 A *node* is an entity displayed in the Outline. Nodes sit at the bottom of the inheritance hierarchy. Each node has
@@ -148,25 +151,12 @@ from the tag's own list. Its *effective requirements* combine that list with all
 `union(this)`. The property list and inline rows mark each required property with `*`. The Inspector distinguishes
 declared and inherited requirements and names every tag that requires the property.
 
-For example, `#task.task` declares an optional due date. Its descendant `#task.recurring` requires `⁘task.task.due`. A
-node that inherits `#task.recurring` is a recurring task. The reader can change the date but cannot clear it while any
-tag requires it. Removing the last requirement leaves the date in place and lets the reader clear it.
+A required property needs a valid effective value. Missing values, empty Strings, empty Lists and failed calculations
+leave the requirement unsatisfied. Zero and false satisfy it. A prototype can leave an input for its instances.
 
-A required formula can read only properties that the receiver also requires. For example, if the formula for
-`⁘task.task.due` uses `node.properties.start`, then `#task.recurring` must also require `⁘task.task.start`. Ardent
-checks every branch and follows dependencies through other formulas when you edit a declaration. It rejects a change
-that removes the last guarantee for `start`, even if every existing task has a start date. A one-off task can keep both
-properties optional. A formula can still use its own local input through `this.value`.
-
-When a reader creates a node or assigns a tag, Ardent asks once for each missing required value. It prefills the draft
-with a valid [default](#default-value). A valid local, inherited or derived value already satisfies the requirement.
-Absence never satisfies a requirement. For example, a recurring task with no due date needs a date from the reader
-unless the property supplies a valid default.
-
-When a tag gains a requirement, Ardent fills missing values on existing nodes automatically. If the default is absent or
-invalid, Ardent asks once for a replacement that works for all affected nodes. Each node stores its own value. Changing
-the default later leaves those values intact. If the reader cancels or the replacement fails validation, the tag and
-nodes stay unchanged.
+A reader can create a node, assign a tag, clear an inherited value or restore inheritance with an unsatisfied
+requirement. Ardent reports the problem on the entity. Adding a requirement updates only its declaration. Existing
+values keep their owners. Creating a node asks only for the inputs its action and format need to construct it.
 
 ## Rule
 
@@ -176,13 +166,19 @@ action arguments and host time. A passing precondition grants no permission.
 
 The declaring owner and local name identify a rule. For a precondition the owner includes the action. Both
 `⁘system.tag.invariants` and `⁘system.action.preconditions` use the fixed formula `union(this)`. Each rule applies once,
-even when several prototypes contribute it. Every applicable rule must pass.
+even when several prototypes contribute it. Each failed invariant produces a diagnostic. Every applicable precondition
+must pass before the action starts.
 
 ## Formula
 
 A *formula* is an expression written in Common Expression Language (CEL) and stored as a value of type `Formula`.
 Evaluation has no side effects. For example, `nextDate(node.properties["markdown.task.deadline"])` returns a
 `datetime.DateTime` and leaves the deadline unchanged.
+
+A node is an `ardent.Node`. The functions `property`, `tag` and `action` return declaration objects. For example,
+`property(task.count)` denotes the declaration that a precondition can receive as `arguments.property`. A declaration
+has a name, a qualified name that identifies its owner and a map of metadata. The receiver's effective value and the
+action's proposed value are separate from that declaration.
 
 In a formula, `this` refers to the property whose effective value Ardent is calculating. The formula can read its local
 value through `this.value`. If it reads its own effective value, directly or through another property, Ardent reports a

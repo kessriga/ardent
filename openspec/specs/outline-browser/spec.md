@@ -1384,7 +1384,8 @@ text fields SHALL keep the text editor. These dropdowns SHALL use the same borde
   eligible Tag choices
 - **AND** inspecting `system.root.tags` shows `List<Tag>` and `allowed-values: []`. The picker offers current tags,
   including newly declared ones
-- **AND** a required property omits the empty string even if it appears in the declared choices
+- **AND** an empty String in the choices remains selectable on a required property. Saving it reports the unmet
+  requirement
 - **AND** an unset constrained String has a blank value inline and in the viewer. Editing it shows its choices. Saving a
   permitted empty String displays `(empty)` after saving and reopening
 - **AND** Enter accepts the highlighted option and Esc cancels the draft without writing
@@ -1522,6 +1523,11 @@ these settings. The property editor SHALL omit the former required flag.
 - **THEN** the viewer follows the renamed declaration and existing values and ownership markers keep their meaning after
   reopening
 - **AND** a name collision preserves both declarations and their values
+
+#### Scenario: A rename leaves a failing rule
+
+- **WHEN** a valid new name causes an invariant to fail
+- **THEN** the viewer follows the renamed declaration and shows the failure on its receiver
 
 #### Scenario: Change inheritance from a function
 
@@ -1690,9 +1696,9 @@ keep the intrinsic default read-only. Editing a default SHALL leave existing val
 ### Requirement: Unset a selected property value
 
 The browser SHALL expose `@unset-value`, bound by default to `x` on a property row in the property viewer and inline. It
-SHALL clear a writable optional local contribution through its owning writer without applying a default. The action
-SHALL be unavailable for required or read-only properties and where the writer cannot represent absence. The declaration
-SHALL remain available for another edit.
+SHALL clear a writable local contribution through its owning writer without applying a default. The action SHALL be
+unavailable for read-only properties and where the writer cannot represent absence. The declaration SHALL remain
+available for another edit.
 
 #### Scenario: Use a type default
 
@@ -1716,8 +1722,9 @@ SHALL remain available for another edit.
 - **THEN** the list is unset and an explicitly saved empty list still displays as `[]`
 - **WHEN** the reader unsets the optional fixed choices on a required String property
 - **THEN** the property still requires a String and accepts a previously unlisted String
-- **WHEN** the reader tries the same action on the required String itself or on a read-only computed row
-- **THEN** the stored values stay intact
+- **WHEN** the reader clears the required String itself
+- **THEN** the property stays unset on reopen and Ardent reports the missing value
+- **AND** a read-only computed row still offers no clear action
 
 #### Scenario: Restore visibility
 
@@ -1733,7 +1740,7 @@ SHALL remain available for another edit.
 
 #### Scenario: Reject a stale clear
 
-- **WHEN** another session changes the selected value, makes it required or removes write permission before the clear
+- **WHEN** another session changes the selected value or removes write permission before the clear
 - **THEN** Ardent rejects the edit and preserves the current data
 
 #### Scenario: Clear a tag color and retain required settings
@@ -1845,13 +1852,13 @@ inspection SHALL work on the corresponding rows. The reader SHALL be able to ret
 ### Requirement: Assign or create a tag inline
 
 With a node selected in the source outline, `t` SHALL open a tag name field on that node. The field SHALL accept a
-qualified name with or without a leading `#`. Enter on an existing choice SHALL resolve missing required values before
-appending the tag and refreshing the outline. A valid unused name SHALL offer creation even when longer names match.
+qualified name with or without a leading `#`. Enter on an existing choice SHALL append the tag and refresh the outline.
+Missing property values SHALL appear in the error outline. A valid unused name SHALL offer creation even when longer
+names match.
 
 #### Scenario: Assign an existing tag
 
-- **WHEN** the reader presses `t`, types `#review` and completes any required inputs for the existing `#review` on a
-  node carrying `#urgent`
+- **WHEN** the reader presses `t`, types `#review` and accepts the existing `#review` on a node carrying `#urgent`
 - **THEN** the outline immediately shows both tags in assignment order, the node retains its base, and reopening
   restores both tags
 - **AND** pressing `t` on a tag reference in the property viewer still opens its definition
@@ -1864,7 +1871,7 @@ appending the tag and refreshing the outline. A valid unused name SHALL offer cr
 - **WHEN** the reader chooses creation
 - **THEN** the required base field initially selects `#system.tag`. Enter accepts it, or the reader can select any
   existing tag
-- **AND** the draft prompts for outstanding required properties as it does for a new child
+- **AND** the reader can finish the draft without supplying any domain properties
 - **WHEN** the reader completes the draft
 - **THEN** the new tag and its assignment appear immediately and survive reopening
 - **AND** cancelling before submission leaves both the catalog and the node as they were
@@ -2059,7 +2066,7 @@ selection or the suspended message bar draft.
 
 #### Scenario: Send a literal command example
 
-- **WHEN** the reader types `>create rust.fn reset` in the Ask agent input and submits it
+- **WHEN** the reader types `>create rust.fn --name reset` in the Ask agent input and submits it
 - **THEN** the agent receives the literal text and the browser invokes no command
 
 ### Requirement: Open one explicit file
@@ -2455,8 +2462,9 @@ nonblank text SHALL remain a question. Command input SHALL work without a hosted
 
 #### Scenario: Edit the prefix
 
-- **WHEN** the reader removes the leading `>` from `>create rust.fn reset` and submits the draft with an agent ready
-- **THEN** the agent receives `create rust.fn reset` as a question and no command runs
+- **WHEN** the reader removes the leading `>` from `>create rust.fn --name reset` and submits the draft with an agent
+  ready
+- **THEN** the agent receives `create rust.fn --name reset` as a question and no command runs
 - **WHEN** the reader submits `Why is x > y?` as a new question
 - **THEN** the agent receives the entire question
 
@@ -2500,16 +2508,16 @@ the draft editable and run nothing.
 
 #### Scenario: Reject an unavailable command
 
-- **WHEN** the reader submits `>create rust.fn reset` on a read-only date whose owner permits creation
+- **WHEN** the reader submits `>create rust.fn --name reset` on a read-only date whose owner permits creation
 - **THEN** the bar reports that Create is unavailable on the property and keeps the text for correction
 - **AND** the source, views and agent transcript remain unchanged
 
 ### Requirement: Complete the token at the cursor
 
-The message bar SHALL suggest applicable commands, permitted child types and declared choices directly above the input.
-Command titles and IDs SHALL use the menu’s two left-aligned columns. Tab SHALL insert the selected completion without
-submitting or changing other tokens. In a question or empty draft Tab SHALL retain its conversation shortcut. Discovery
-SHALL allow editing, resize and cancellation. Obsolete results SHALL have no effect.
+The message bar SHALL suggest applicable commands, permitted child types, unused format flags and declared choices
+directly above the input. Command titles and IDs SHALL use the menu’s two left-aligned columns. Tab SHALL insert the
+selected completion without submitting or changing other tokens. In a question or empty draft Tab SHALL retain its
+conversation shortcut. Discovery SHALL allow editing, resize and cancellation. Obsolete results SHALL have no effect.
 
 #### Scenario: Align commands above the input
 
@@ -2520,10 +2528,17 @@ SHALL allow editing, resize and cancellation. Obsolete results SHALL have no eff
 #### Scenario: Complete a child type
 
 - **GIVEN** the selected impl permits functions and excludes structs
-- **WHEN** the reader types `>create rust.f reset` and places the cursor after `rust.f`
+- **WHEN** the reader types `>create rust.f --name reset` and places the cursor after `rust.f`
 - **THEN** completion offers `rust.fn` and omits `rust.struct`
 - **WHEN** the reader accepts `rust.fn` with Tab
-- **THEN** the line reads `>create rust.fn reset` and no preview or write has occurred
+- **THEN** the line reads `>create rust.fn --name reset` and no preview or write has occurred
+
+#### Scenario: Complete either side of a quoted creation flag
+
+- **WHEN** the reader presses Tab just before `=` in `--dec="Result<u32, E>"` or `"--dec=Result<u32, E>"`
+- **THEN** the command bar replaces `--dec` with `--declared-type` and preserves the value and surrounding arguments
+- **WHEN** the reader completes a declared value after `=` in a quoted assignment
+- **THEN** the flag keeps its name and the completed value parses as one argument
 
 #### Scenario: Complete a declared value while an agent request is pending
 
@@ -2539,15 +2554,15 @@ SHALL allow editing, resize and cancellation. Obsolete results SHALL have no eff
 
 ### Requirement: Supply command arguments and review edits
 
-The browser SHALL accept positional arguments separated by whitespace and double-quoted strings containing spaces. It
-SHALL keep supplied values, collect missing values through the command's existing interactions and preserve all
-validation and approval checks. Invalid or extra arguments SHALL leave an editable draft with a diagnostic.
-Cancellation, denial and stale targets SHALL leave source and views unchanged.
+The browser SHALL accept whitespace-separated arguments and double-quoted strings containing spaces. After a creation
+child type it SHALL accept only named flags. It SHALL keep supplied values, collect missing values through the command's
+existing interactions and preserve all validation and approval checks. Invalid or extra arguments SHALL leave an
+editable draft with a diagnostic. Cancellation, denial and stale targets SHALL leave source and views unchanged.
 
 #### Scenario: Create a function with either spelling
 
-- **WHEN** the reader submits `>create rust.fn reset` or `>system.create rust.fn reset` on an eligible inherent Rust
-  impl
+- **WHEN** the reader submits `>create rust.fn --name reset` or `>system.create rust.fn --name reset` on an eligible
+  inherent Rust impl
 - **THEN** the Actions review shows the proposed insertion on the selected impl without asking for the name again
 - **AND** the reader can page through the edit and press Esc to cancel
 - **AND** the source stays unchanged until the reader approves the preview
@@ -2560,6 +2575,13 @@ Cancellation, denial and stale targets SHALL leave source and views unchanged.
 - **THEN** the child type picker opens
 - **WHEN** the reader cancels and submits `>create rust.fn` on that parent
 - **THEN** the inline draft asks for the missing name
+
+#### Scenario: Correct a stored value after supplying a missing format input
+
+- **WHEN** the reader submits `>create rust.field --name items --priority bad` and enters `u32` at the type prompt
+- **THEN** the command bar shows the error and restores the editable flags including `--declared-type u32`
+- **WHEN** the reader corrects the priority and submits the command
+- **THEN** the browser shows the proposed edit and waits for approval
 
 #### Scenario: Rename with or without an argument
 
@@ -2672,45 +2694,41 @@ its formula SHALL be read-only.
 - **WHEN** the reader removes the last requirement
 - **THEN** both displays lose the mark and the value remains
 
-### Requirement: Complete requirements before assigning a tag
+### Requirement: Report missing values after tag assignment
 
-Every assignment path SHALL ask once for each missing required input, prefilled with a valid property default or, if
-none is declared, a valid type default. Ardent SHALL leave optional properties alone and skip valid effective values.
-Confirming SHALL save the assignment and answers together. Canceling SHALL preserve the node, its views and any draft
-tag definition's prior state.
+Assigning a tag SHALL ask no domain questions.
+
+#### Scenario: Assign a recurring tag
+
+- **WHEN** the due date is missing
+- **THEN** the tag remains assigned and the reader sees a missing date
 
 #### Scenario: Assign recurrence to an existing task
 
 - **WHEN** the reader assigns `#task.recurring` to a task with no date or explicit default
-- **THEN** the date field starts blank and the reader must supply a valid date
-- **WHEN** the reader cancels
-- **THEN** neither the tag nor a date appears after reopening
-- **WHEN** the reader assigns the tag to another task with an inherited date
-- **THEN** the assignment needs no date prompt and the date stays inherited
+- **THEN** the assignment persists and the error outline identifies the missing date
 
-### Requirement: Initialize missing values when a tag gains a requirement
+### Requirement: Preserve node values when a tag gains a requirement
 
-When a declaration adds a requirement, Ardent SHALL preserve valid effective values and initialize missing writable
-inputs with valid defaults without prompting. For each property lacking a valid default it SHALL request one replacement
-valid for every affected receiver needing it. It SHALL show the affected count and reject invalid, canceled,
-unauthorized or stale edits without changing any declaration or value.
+Adding a requirement SHALL change only the declaration.
+
+#### Scenario: Require a property with a default
+
+- **WHEN** 100 nodes lack the property
+- **THEN** the reader sees the unsatisfied requirements and no node receives a local value
 
 #### Scenario: Initialize a hundred issues
 
 - **GIVEN** 100 issues lack priority and another two have valid local and inherited priorities
 - **WHEN** the reader requires priority with a valid default of 5
-- **THEN** all 100 receive 5 without a prompt and the other two keep their values and ownership
-- **WHEN** the reader changes the default to 7 and reopens the project
-- **THEN** the 100 still show 5 and a new issue draft offers 7
+- **THEN** Ardent writes only the declaration, reports 100 missing priorities and leaves both existing values untouched
 
 #### Scenario: Resolve one missing value across several files
 
 - **GIVEN** a required priority would exclude its intrinsic zero and no explicit default exists
 - **WHEN** the reader adds the requirement across several files
-- **THEN** one prompt shows how many nodes need a priority and accepts one value valid for all of them
-- **AND** a missing date default follows the same rule
-- **WHEN** the reader cancels, supplies an invalid value or the affected set changes before confirmation
-- **THEN** no part of the edit is saved
+- **THEN** the edit changes only the declaration and each affected node reports a missing priority without receiving a
+  zero
 
 ### Requirement: Connect children in every foldable tree
 
@@ -2815,9 +2833,9 @@ and inspect its base. Inherited rules, plugin declarations and the two union for
 ### Requirement: Edit local rules in the Inspector
 
 Readers SHALL be able to create, inspect, edit and delete project rules on their writable owners, including new
-preconditions on inherited actions. Saving SHALL validate the complete declaration. A changed invariant SHALL hold on
-all affected entities. A well-formed precondition SHALL be saveable even when false. Canceling, a stale draft or a
-failed check SHALL preserve the previous declarations and values.
+preconditions on inherited actions. Ardent SHALL validate the structure, owner and identity of the rule before saving.
+It SHALL preserve an invalid project expression for repair. A failed invariant SHALL report a diagnostic. An invalid
+precondition SHALL block its action. Canceling or a stale draft SHALL preserve the previous declarations and values.
 
 #### Scenario: Create and revise an invariant
 
@@ -2835,11 +2853,137 @@ failed check SHALL preserve the previous declarations and values.
 
 #### Scenario: Refuse unsafe edits
 
-- **WHEN** the reader submits a malformed rule or an invariant that would fail on a descendant in another file
-- **THEN** the Inspector identifies the rule and the syntax error or affected entity and leaves the draft correctable
-- **AND** canceling the draft preserves the original configuration, views and source
+- **WHEN** the reader submits a duplicate rule name on the same owner and action
+- **THEN** the Inspector preserves the original declaration and leaves the draft correctable
+- **WHEN** a saved invariant fails on a descendant in another file
+- **THEN** Ardent reports the failure on the descendant and keeps the rule editable
 
 #### Scenario: Another writer changed the rule
 
 - **WHEN** the owner changes after the reader opens a rule for editing or deletion
 - **THEN** the Inspector reports a stale draft and preserves the other writer's change
+
+### Requirement: Repair a saved formula
+
+A failed required or optional calculation SHALL leave the entity, local inputs and formula editable. The Inspector SHALL
+identify the cause and the message bar SHALL show a count of detected errors. The browser SHALL use the outline pane to
+show errors in the open document. It SHALL preserve the normal outline's folds when the reader dismisses the error
+outline. Refresh SHALL clear repaired errors and retain unrelated errors.
+
+#### Scenario: Count invalid stored values
+
+- **GIVEN** an optional stored deadline contains invalid text
+- **WHEN** the reader opens the document
+- **THEN** the error outline lists that property once with the provider's reason and the editor retains the original
+  text
+- **AND** making the property required does not count the failure twice
+
+#### Scenario: Show the error count
+
+- **WHEN** the document has 14 errors and the active shortcut is `E`
+- **THEN** the message bar shows `E: 14` in red at its right edge
+- **AND** the count follows a remapped shortcut and remains visible without the shortcut while a draft blocks it
+- **AND** the count disappears when the last error clears
+
+#### Scenario: Keep the count visible while creating a node or choosing a command
+
+- **GIVEN** the open document has three errors
+- **WHEN** the reader chooses a node type, enters its name or opens the command menu
+- **THEN** the message bar shows `Errors: 3` in red at the right edge when space permits
+- **AND** help and menu text use the remaining width
+- **WHEN** the reader cancels and returns to the outline
+- **THEN** the count shows the active shortcut again
+
+#### Scenario: Inspect a calculation that depends on a failed property
+
+- **GIVEN** `review.total` reads `review.third`, which reads `review.second`, which reads `review.first`
+- **AND** `review.first` divides by zero
+- **WHEN** the reader opens `review.total` in the Inspector
+- **THEN** the first line below the title reports the division by zero
+- **AND** the next line shows `via review.third → review.second → review.first`
+- **AND** sync reports the cause and path on the first line of the warning, before any source excerpt
+
+#### Scenario: Inspect a required failure
+
+- **GIVEN** one node has two invalid properties, another has a failed invariant and a third has no errors
+- **WHEN** the reader presses `E` in the explorer, outline or source pane
+- **THEN** the outline pane shows only the first two nodes, folded and in document order
+- **AND** the source pane follows the selected node
+- **WHEN** the reader unfolds the first node using the usual outline controls
+- **THEN** its two invalid properties appear beneath it with their causes
+- **WHEN** the reader selects one and presses Enter
+- **THEN** the Inspector opens the selected property on that node for repair
+- **AND** its cause remains visible even when earlier errors fill the message bar
+- **AND** the Inspector shows the cause before any multiline formula excerpt
+- **AND** local properties use their stored names such as `self.priority` in diagnostics and the error outline
+
+#### Scenario: Use a personal Enter shortcut in the error outline
+
+- **GIVEN** the reader binds Enter to the next row and `v` to inspection
+- **WHEN** the reader unfolds a node in the error outline and presses Enter
+- **THEN** the selection moves to the first failed property
+- **AND** the hints show Enter for movement and `v` for inspection
+- **AND** pressing `v` opens the selected property in the Inspector
+
+#### Scenario: Show error shortcuts in the source pane
+
+- **GIVEN** the error outline is open
+- **WHEN** the reader focuses the source pane and shows the hints
+- **THEN** the hints show the source pane's shortcuts for inspection and returning to the document
+- **AND** the hints omit the unavailable shortcut for toggling properties
+- **WHEN** the reader presses `q`
+- **THEN** the error outline closes and the ordinary source pane hints return
+
+#### Scenario: Dismiss the error outline
+
+- **WHEN** the reader presses `E` or Esc in the error outline
+- **THEN** the ordinary outline returns with its previous selection and folds
+
+#### Scenario: Repair one of two formulas
+
+- **GIVEN** two optional Integer formulas return `node.name` and an independent formula returns 7
+- **WHEN** the reader opens the project
+- **THEN** the Inspector reports both type errors, shows the independent 7 and offers the writable formulas for editing
+- **WHEN** the reader changes one formula to `node.name.size()`, saves and reopens
+- **THEN** that property shows the name length and the other error remains visible
+- **AND** the repair preserves existing local contributions
+
+#### Scenario: Correct a node-local draft without requirements
+
+- **GIVEN** a node has a local Integer declaration and no local requirements
+- **WHEN** the reader tries to save `node.name` as its formula
+- **THEN** the editor identifies the incompatible String, saves the editable formula and marks its result invalid
+- **WHEN** the reader supplies a valid Integer expression and saves
+- **THEN** the new formula takes effect and survives reopening
+
+#### Scenario: Block an edit that relies on a failed calculation
+
+- **GIVEN** a precondition reads a failed optional property through a presence guard
+- **WHEN** the reader tries to run the action
+- **THEN** Ardent reports the failure and saves nothing, even if the guard permits a genuinely absent value
+- **AND** the failed property cannot satisfy a requirement
+- **WHEN** the reader repairs the formula and tries the action again
+- **THEN** Ardent checks permissions and applicable preconditions again against current inputs
+
+#### Scenario: A rule reads an invalid or ambiguous plugin value
+
+- **WHEN** a rule reads a deadline that the provider cannot decode or that two entries supply
+- **THEN** the read fails the rule even if a later operand makes the expression true
+- **AND** skipping the read, testing key membership or inspecting the original view entries does not decode the deadline
+
+#### Scenario: Inspect a project declaration error
+
+- **WHEN** an unused project tag has an invalid rule
+- **THEN** the error outline identifies its owner and cause even without an affected node
+- **WHEN** the reader inspects the project section or a single declaration
+- **THEN** the text viewer shows the full messages for that selection and wraps long lines
+- **AND** Esc returns to the same row of the error outline
+
+#### Scenario: Keep project errors consistent across formats
+
+- **GIVEN** a project uses Rust and Markdown and an unused tag has an invalid computed property and precondition
+- **WHEN** the reader switches from a Markdown file to a Rust file
+- **THEN** the project section keeps both errors reported by sync and counts each once
+- **AND** Markdown functions remain available for checking Markdown declarations
+- **WHEN** the reader repairs one declaration
+- **THEN** the project section and count retain only the other failure
