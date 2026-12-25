@@ -8,7 +8,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use ardent_core::actions::{ArgumentEditor, NodeEditDeclaration, PrimaryAction};
+use ardent_core::actions::{ArgumentEditor, Initialization, NodeEditDeclaration, PrimaryAction};
 use ardent_core::tags::TagReference;
 use ardent_core::yaml;
 
@@ -332,7 +332,7 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
         .ok_or("missing signature")?;
     assert_eq!(signature.child_type, "rust.fn");
     assert_eq!(signature.properties[0].declaration, "system.root.name");
-    assert!(signature.properties[0].required);
+    assert!(signature.properties[0].required());
     assert_eq!(
         signature.properties[0].description.as_deref(),
         Some("The name of the function")
@@ -348,8 +348,16 @@ fn create_in_the_selected_inherent_impl() -> Result<(), Box<dyn Error>> {
             .iter()
             .all(|s| s.child_type != "rust.fn")
     );
-    assert!(rust.prepare_create(source, 2, "rust.fn", &[]).is_err());
-    let (offset, bytes) = rust.prepare_create(source, 2, "rust.fn", &["reset".into()])?;
+    assert!(matches!(
+        signature.resolve_values(&[])?,
+        Initialization::Outstanding(_)
+    ));
+    let request = signature.named_request(&parent.path, "revision", &["--name=reset".into()])?;
+    let Initialization::Complete(inputs) = signature.resolve_values(&request.initialization)?
+    else {
+        return Err("missing function input".into());
+    };
+    let (offset, bytes) = rust.prepare_creation(source, 2, &inputs)?;
     let mut candidate = source.to_vec();
     candidate.splice(offset..offset, bytes);
     let edited = rust.outline("a.rs", &candidate)?;
@@ -376,15 +384,23 @@ fn a_created_field_exposes_its_writable_declared_type() -> Result<(), Box<dyn Er
         signature
             .properties
             .iter()
-            .map(|a| (a.declaration.as_str(), a.required))
+            .map(|a| (a.declaration.as_str(), a.required()))
             .collect::<Vec<_>>(),
         [
             ("system.root.name", true),
             ("rust.field.declared-type", true)
         ]
     );
-    let (offset, insert) =
-        rust.prepare_create(&bytes, 1, "rust.field", &["count".into(), "u32".into()])?;
+    let request = signature.named_request(
+        "Counters",
+        "revision",
+        &["--declared-type=u32".into(), "--name=count".into()],
+    )?;
+    let Initialization::Complete(inputs) = signature.resolve_values(&request.initialization)?
+    else {
+        return Err("missing field input".into());
+    };
+    let (offset, insert) = rust.prepare_creation(&bytes, 1, &inputs)?;
     bytes.splice(offset..offset, insert);
     let outline = rust.outline("sample.rs", &bytes)?;
     let field = outline

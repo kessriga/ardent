@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::io;
 
 use ardent_core::actions::{
-    ActionChoice, ActionId, ActionParameter, AvailableActions, DELETE_NODE_DESCRIPTION,
-    PreviewRequest, PropertyBinding, SiblingPlacement,
+    ActionChoice, ActionId, ActionParameter, ActionPreview, AvailableActions,
+    DELETE_NODE_DESCRIPTION, PreviewRequest, PropertyBinding, SiblingPlacement,
 };
 use ardent_core::project_tags::TagHost;
 use ardent_core::tags::ActionVerb;
@@ -17,7 +17,7 @@ use ardent_tui::{
 };
 use serde_json::{Value, json};
 
-use crate::sync::{Project, SourceSnapshots, actions};
+use crate::sync::{Project, SourceSnapshots, actions, views::identity::ReviewedReferences};
 use plan::Plan;
 
 #[derive(serde::Deserialize)]
@@ -117,10 +117,11 @@ impl HostedAgent for Project {
             }
             Proposal::Plan(plan) => plan,
             Proposal::CreateTag { create_tag, reason } => {
-                let reviewed = tools.check_tag(create_tag)?.review()?;
+                let reviewed = tools.check_tag(create_tag)?;
+                let revisions = tools.revisions;
                 let project = self.clone();
                 let plan = AgentPlan::reviewed(vec![reviewed.step(reason)], move |feedback| {
-                    let name = reviewed.execute(&project, &|| feedback.active())?;
+                    let name = reviewed.execute(&project, &revisions, &|| feedback.active())?;
                     feedback.report(format!("Created project tag #{name}"), None);
                     Ok(())
                 })?;
@@ -160,8 +161,10 @@ struct ProjectTools<'a> {
 
 impl ProjectTools<'_> {
     fn check_tag(&mut self, creation: tags::Creation) -> io::Result<tags::Preview> {
-        let preview = creation.check(self.project, &|| self.feedback.active())?;
-        self.observe_tags(&preview.revision)?;
+        let preview = creation.check(self.project, &mut self.revisions, &|| {
+            self.feedback.active()
+        })?;
+        self.observe_tags(preview.review.catalog_revision())?;
         Ok(preview)
     }
 
@@ -177,6 +180,39 @@ impl ProjectTools<'_> {
         }
         Ok(())
     }
+}
+
+fn verify_observations<'a>(
+    project: &Project,
+    observed: impl Iterator<Item = (&'a String, &'a String)>,
+    active: &dyn Fn() -> bool,
+) -> io::Result<()> {
+    for (file, revision) in observed {
+        let current = if file == TAG_CATALOG {
+            project.catalog(active)?.revision
+        } else if revision.contains(':') {
+            let bytes = project.outline_source(file, active)?;
+            project.agent_outline(file, &bytes, active)?.1
+        } else {
+            project.readable_revision(file, active)?
+        };
+        if &current != revision {
+            return Err(io::Error::other(format!(
+                "An observed input changed: {file}. Review the plan again."
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn observe_preview<T>(
+    revisions: &mut BTreeMap<String, String>,
+    (preview, references): (T, ReviewedReferences),
+) -> io::Result<T> {
+    for (file, revision) in references.observations() {
+        observe(revisions, file, &revision)?;
+    }
+    Ok(preview)
 }
 
 // A raw source read can precede action discovery, which also pins the format owner.
@@ -198,9 +234,9 @@ fn observe(revisions: &mut BTreeMap<String, String>, file: &str, revision: &str)
         *seen = revision.to_owned();
         return Ok(());
     }
-    Err(io::Error::other(
-        "Source changed during planning. Review the current source and format.",
-    ))
+    Err(io::Error::other(format!(
+        "Source changed during planning. Review the current source and format for {file}.",
+    )))
 }
 
 fn action_signatures(
@@ -341,6 +377,30 @@ struct PreviewCall {
     scope: Option<String>,
 }
 
+impl PreviewCall {
+    fn check(
+        self,
+        project: &Project,
+        revisions: &mut BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<ActionPreview> {
+        let request = PreviewRequest {
+            verb: self.verb,
+            arguments: self.arguments,
+            initialization: self.initialization,
+            scope: self.scope,
+        };
+        let preview =
+            project.preview_agent_action(&self.node_path, &self.revision, request, active)?;
+        observe(
+            revisions,
+            &actions::source_file(&self.node_path),
+            &self.revision,
+        )?;
+        observe_preview(revisions, preview)
+    }
+}
+
 impl codex::Tools for ProjectTools<'_> {
     fn call(&mut self, name: &str, args: Value) -> io::Result<Value> {
         let argument = |key: &str| {
@@ -399,20 +459,9 @@ impl codex::Tools for ProjectTools<'_> {
             }
             "preview" => {
                 let call: PreviewCall = serde_json::from_value(args)?;
-                let file = actions::source_file(&call.node_path);
-                let request = PreviewRequest {
-                    verb: call.verb,
-                    arguments: call.arguments,
-                    initialization: call.initialization,
-                    scope: call.scope,
-                };
-                let preview = self.project.preview_agent_action(
-                    &call.node_path,
-                    &call.revision,
-                    request,
-                    &|| self.feedback.active(),
-                )?;
-                observe(&mut self.revisions, &file, &call.revision)?;
+                let preview = call.check(self.project, &mut self.revisions, &|| {
+                    self.feedback.active()
+                })?;
                 Ok(serde_json::to_value(preview)?)
             }
             _ => Err(io::Error::other("unknown project read tool")),

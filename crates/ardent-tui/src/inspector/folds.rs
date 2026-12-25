@@ -7,6 +7,7 @@ use ardent_core::outline;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, Property};
 use ardent_core::tags::{
     self, ChildDefaultField, PropertyDefinition, PropertyExpression, TagDefinitions, TagMetadata,
+    local,
 };
 
 mod actions;
@@ -482,7 +483,7 @@ impl Row<'_> {
             property_fields(definition, key, &doc.tag_definitions, expression.as_ref());
         for (id, property, declaration, contents) in &mut fields {
             if id == "system.property.formula"
-                && (key.starts_with("@self:")
+                && (local::parts(key).is_some()
                     || doc.tag_definitions.project_property_source(key).is_some())
             {
                 property.name = format!("{ownership} formula");
@@ -573,7 +574,7 @@ impl Row<'_> {
         }
         let (kind, section, key, row_name, original) =
             match (self.declaration_owner(), &self.contents) {
-                (Some((key, field)), _) if key.starts_with("@self:") => {
+                (Some((key, field)), _) if local::parts(key).is_some() => {
                     return doc.local_declaration_target(key, field);
                 }
                 (Some((key, field)), _) => {
@@ -1196,7 +1197,7 @@ impl<'a> Projection<'a, '_> {
         } else {
             ""
         };
-        self.group_rows(start, path, entity, own, &direct);
+        self.group_rows(start, path, &local::display(entity), own, &direct);
     }
 
     fn field(&mut self, root: usize, parent: &[String], field: Field, ancestors: &mut Vec<String>) {
@@ -1437,7 +1438,7 @@ pub(super) fn property_fields(
             .collect::<Vec<_>>()
     });
     let editable =
-        owner.starts_with("@self:") || definitions.project_property_source(owner).is_some();
+        local::parts(owner).is_some() || definitions.project_property_source(owner).is_some();
     let formula = definitions.formula(&definition).map(str::to_owned);
     let description = definition
         .description

@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::path::Path;
 
-use ardent_core::actions::{ActionId, ActionPreview, PreviewRequest, PropertyBinding};
+use ardent_core::actions::{ActionId, ActionPreview, PreviewRequest};
 use ardent_core::view::FieldValue;
 use clap::Subcommand;
 
@@ -11,7 +11,7 @@ use crate::sync::{self, Project};
 pub(crate) enum Command {
     /// Withdraw this user's pending workspace edit and keep the current source files.
     AbandonWorkspaceEdit,
-    /// List permitted actions and their ordered arguments for a node path.
+    /// List permitted actions and child types for a node path.
     List {
         node_path: String,
         /// Print a revision that action run can require.
@@ -23,8 +23,9 @@ pub(crate) enum Command {
         node_path: String,
         #[arg(long)]
         revision: Option<String>,
-        #[command(flatten)]
-        bindings: Bindings,
+        /// Scope returned by a partial creation preview.
+        #[arg(long)]
+        scope: Option<String>,
         #[command(subcommand)]
         action: Action,
     },
@@ -34,24 +35,15 @@ pub(crate) enum Command {
         /// Require the source and owning format seen by action list.
         #[arg(long)]
         revision: Option<String>,
-        #[command(flatten)]
-        bindings: Bindings,
+        /// Scope returned by a partial creation preview.
+        #[arg(long)]
+        scope: Option<String>,
         /// Publish only the exact result returned by the completed preview.
         #[arg(long)]
         digest: Option<String>,
         #[command(subcommand)]
         action: Action,
     },
-}
-
-#[derive(clap::Args)]
-pub(crate) struct Bindings {
-    /// Scope returned by preview for this target and revision.
-    #[arg(long)]
-    scope: Option<String>,
-    /// JSON object containing a draft owner, qualified declaration and value. Repeat for each binding.
-    #[arg(long = "initialize", value_parser = parse_binding)]
-    initialization: Vec<PropertyBinding>,
 }
 
 #[derive(Subcommand)]
@@ -70,18 +62,13 @@ pub(crate) enum Action {
         #[arg(allow_hyphen_values = true)]
         value: String,
     },
-    /// Create a child of this type with initialization values in preview order.
+    /// Create a child with --property value flags. Preview the child type for its inputs.
     #[command(alias = "create")]
     CreateNode {
-        #[arg(value_name = "child-type")]
-        child_type: String,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        arguments: Vec<String>,
+        /// One child type followed by any number of --property value pairs.
+        #[arg(required = true, num_args = 1.., trailing_var_arg = true, value_name = "ARG")]
+        inputs: Vec<String>,
     },
-}
-
-fn parse_binding(text: &str) -> Result<PropertyBinding, String> {
-    serde_json::from_str(text).map_err(|error| error.to_string())
 }
 
 impl Action {
@@ -90,22 +77,17 @@ impl Action {
         selection: &mut sync::actions::Selection,
         target: &str,
         scope: Option<String>,
-        initialization: Vec<PropertyBinding>,
     ) -> io::Result<PreviewRequest> {
         let (verb, arguments) = match self {
-            Self::CreateNode {
-                child_type,
-                arguments,
-            } => {
-                if !arguments.is_empty() {
-                    if scope.is_some() || !initialization.is_empty() {
-                        return Err(io::Error::other(
-                            "Use positional values or scoped property bindings, not both",
-                        ));
-                    }
-                    return selection.positional_create(target, &child_type, &arguments, &|| true);
+            Self::CreateNode { inputs } => {
+                let (child_type, flags) = inputs
+                    .split_first()
+                    .ok_or_else(|| io::Error::other("Missing child type"))?;
+                let mut request = selection.named_create(target, child_type, flags)?;
+                if scope.is_some() {
+                    request.scope = scope;
                 }
-                (ActionId::CreateNode, vec![child_type])
+                return Ok(request);
             }
             Self::MoveNode {
                 direction,
@@ -117,7 +99,7 @@ impl Action {
         Ok(PreviewRequest {
             verb,
             arguments,
-            initialization,
+            initialization: Vec::new(),
             scope,
         })
     }
@@ -213,19 +195,14 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
         Command::Preview {
             node_path,
             revision,
-            bindings,
+            scope,
             action,
         } => {
             let mut selection = project
                 .select(&node_path, revision.as_deref(), None)
                 .map_err(|e| e.to_string())?;
             let request = action
-                .request(
-                    &mut selection,
-                    &node_path,
-                    bindings.scope,
-                    bindings.initialization,
-                )
+                .request(&mut selection, &node_path, scope)
                 .map_err(|e| e.to_string())?;
             let preview = if let Some(id) = request.workspace_id().map_err(|e| e.to_string())? {
                 let review = selection
@@ -259,19 +236,14 @@ pub(crate) fn run(dir: &Path, command: Command) -> Result<(), String> {
             node_path,
             revision,
             digest,
-            bindings,
+            scope,
             action,
         } => {
             let mut selection = project
                 .select(&node_path, revision.as_deref(), None)
                 .map_err(|e| e.to_string())?;
             let request = action
-                .request(
-                    &mut selection,
-                    &node_path,
-                    bindings.scope,
-                    bindings.initialization,
-                )
+                .request(&mut selection, &node_path, scope)
                 .map_err(|e| e.to_string())?;
             let operation = match request.verb {
                 ActionId::MoveNode => "Moved subtree:",

@@ -31,14 +31,14 @@ mod fields;
 mod formula;
 pub use formula::{FormulaSetting, PropertyInputs};
 mod lists;
-mod local;
+pub mod local;
 mod member_edit;
 mod metadata;
 mod resolution;
 pub use ardent_model::{Calculation, Contribution, Source};
 pub use resolution::{Origin, PropertyBinding, PropertyReceiver, ResolvedProperty};
 mod presentation;
-pub use presentation::{PresentationSources, PropertyExpression, TagExpressions};
+pub use presentation::{FormulaOrigin, PresentationSources, PropertyExpression, TagExpressions};
 mod project_properties;
 mod property_type;
 pub use property_type::{DeclaredType, PropertyType, ReferenceType};
@@ -47,15 +47,18 @@ pub use range::RangeValue;
 mod references;
 mod requirements;
 mod rules;
-pub use requirements::{DependencyError, RequiredValueError, RequirementError};
-pub use rules::{ResolvedRule, Rule, RuleLists};
+pub use requirements::{DependencyError, RequiredValueError};
+pub use rules::{ResolvedRule, Rule, RuleLists, ScannerRoot};
 mod type_entities;
 mod values;
 use child_defaults::ChildDefaults;
-pub use child_defaults::{ChildDefaultField, DeclarationValue};
+pub use child_defaults::{ChildDefault, ChildDefaultField, DeclarationValue, Defaults};
 pub use composite::{CompositeTypeSettings, IntegerBounds, TypeSetting};
-pub use creation::{MAX_DRAFT_NODES, draft_owner_component};
+pub use creation::{
+    CreationContext, CreationParent, CreationRevision, MAX_DRAFT_NODES, StoredInputs,
+};
 pub use defaults::{DeclarationError, DefaultError};
+pub(crate) use definition::literal_reference_markers;
 pub use definition::{MemberDefinition, Members, PropertyChoices, PropertyDefinition};
 pub use edit::DeclarationEdit;
 pub(crate) use extensions::TagExtension;
@@ -143,9 +146,9 @@ pub struct TagApplication {
 pub struct FormatTag {
     #[serde(flatten)]
     pub rules: RuleLists,
-    /// File-root rules to validate in a shared namespace. Each document binds only its own scanner.
+    /// File roots whose rules and expressions need validation before a document selects a scanner.
     #[serde(skip)]
-    pub provider_rules: Vec<RuleLists>,
+    pub provider_roots: Vec<FormatTag>,
     /// Explicit declaration base. Structural types and mixins otherwise use their built-in defaults.
     #[serde(rename = "base", default, skip_serializing_if = "Option::is_none")]
     pub type_tag: Option<String>,
@@ -250,7 +253,7 @@ impl Default for FormatTag {
     fn default() -> Self {
         Self {
             rules: RuleLists::default(),
-            provider_rules: Vec::new(),
+            provider_roots: Vec::new(),
             type_tag: None,
             format_plugin: None,
             value_plugin: None,
@@ -582,7 +585,7 @@ impl ValueType {
     }
 
     /// Validate typed inputs without replacing them with an equivalent choice such as 3 for 3.0.
-    fn permits(self, value: &FieldValue, allowed: Option<&[FieldValue]>) -> bool {
+    pub(crate) fn permits(self, value: &FieldValue, allowed: Option<&[FieldValue]>) -> bool {
         let Some(choices) = allowed else {
             return true;
         };
@@ -776,7 +779,8 @@ enum PrototypeEdges {
 
 impl TagDefinitions {
     fn valid_project_tag_name(&self, id: &str) -> bool {
-        !id.starts_with("system.")
+        id != local::OWNER
+            && !id.starts_with("system.")
             && id.split('.').all(valid_property_name)
             && !id
                 .split_once('.')
@@ -838,6 +842,9 @@ impl TagDefinitions {
                 return Err(
                     format!("tag {id:?} is declared by both the project and a plugin").into(),
                 );
+            }
+            if id == local::OWNER {
+                return Err(format!("invalid or reserved tag {id:?}").into());
             }
             if id.starts_with("system.") {
                 return Err(format!("{id}: system is reserved for built-in tags").into());
@@ -1555,43 +1562,9 @@ impl TagDefinitions {
                 "tags cannot be both populated and owned-empty".into(),
             ));
         }
-        let tags = entry.assigned_tags();
-        let required = self.requirements(type_tag.unwrap_or_default(), tags)?;
         for key in &entry.owned_empty {
-            if required.contains_key(key)
-                || entry.requires.contains(key)
-                || self.entry_property_definition(entry, key).is_none()
-            {
+            if self.entry_property_definition(entry, key).is_none() {
                 return Err(AssignmentError::Invalid(format!("{key} cannot be unset")));
-            }
-        }
-        for key in required.keys().chain(&entry.requires) {
-            if let Some(value) = entry.fields.get(key)
-                && let Some(mut definition) = self.entry_property_definition(entry, key)
-            {
-                // The raw contribution is type checked below. A custom formula can turn an
-                // empty contribution into a valid required result.
-                if self.custom_formula(&definition).is_some() {
-                    continue;
-                }
-                definition.required = true;
-                let union = if self.formula(&definition) == Some(formula::UNION) {
-                    definition.kind().and_then(|kind| {
-                        self.union_value(type_tag.unwrap_or_default(), tags, key, kind, Some(value))
-                    })
-                } else {
-                    None
-                };
-                if definition
-                    .kind()
-                    .and_then(|kind| kind.display(union.as_ref().unwrap_or(value)))
-                    .and_then(|s| definition.parse(&s))
-                    .is_none()
-                {
-                    return Err(AssignmentError::Invalid(format!(
-                        "{key}: invalid required value"
-                    )));
-                }
             }
         }
         self.assignment_with_members(
@@ -1660,7 +1633,7 @@ impl TagDefinitions {
         for (name, member) in local.iter() {
             self.validate_member(name, member)
                 .map_err(AssignmentError::Declaration)?;
-            declarations.insert(format!("@self.{name}"), member);
+            declarations.insert(local::key(name), member);
         }
         for (key, value) in fields {
             if matches!(key.as_str(), "tags" | DISABLED_ACTIONS) || declarations.contains_key(key) {
@@ -1713,11 +1686,7 @@ impl TagDefinitions {
             AssignmentError::Invalid(format!("{key}: expected a permitted {}", kind.type_name()))
         })?;
         self.member_definition(local, key)
-            .and_then(|mut definition| {
-                // Stored contributions are type checked even when the owner is unassigned.
-                definition.required = false;
-                definition.parse(&text)
-            })
+            .and_then(|definition| definition.parse(&text))
             .ok_or_else(|| {
                 AssignmentError::Invalid(format!("{key}: value is outside its declaration"))
             })?;

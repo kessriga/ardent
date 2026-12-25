@@ -1,81 +1,102 @@
 //! Inspect the current tracked source without publishing structures or reconciling stored views.
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use ardent_core::actions::DraftProperty;
-use ardent_core::config::Config;
+use ardent_core::config::{self, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::structure;
 use ardent_core::tags::{PropertyChoice, TagDefinitions, TagSource, ValueType};
-use ardent_eval::inherited;
+use ardent_core::view::FieldValue;
 use ardent_format::{FormatPlugin, InstalledPackages, ValuePlugins};
 
-use crate::sync::views::reference_choices::{self, CreationChoices};
+use crate::sync::views::reference_choices::{self, CreationChoices, Targets};
 use crate::sync::{self, Project, Report, settings, source, tag_definitions};
 use crate::tracked::{Patterns, TrackedFile};
 use crate::{tracked, update, xdg};
 
-pub(super) enum ReferenceFiles {
+enum ReferenceFiles {
     Listed(Vec<TrackedFile>),
     Scoped(Patterns),
 }
 
-pub(super) enum ReferenceSources {
-    Unneeded,
-    Pending {
-        root: PathBuf,
-        files: ReferenceFiles,
-        staged: Option<Arc<BTreeMap<String, super::StagedSource>>>,
-        formats: Vec<FormatPlugin>,
-    },
-    Ready(CreationChoices),
+/// All consumers of a single selection see the same projected targets.
+pub(super) struct ReferenceSources {
+    pub(super) catalog: Rc<SourceCatalog>,
+    pub(super) config: ProjectRevision,
+    choices: OnceCell<io::Result<CreationChoices>>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::sync) struct ProjectRevision(String);
+
+impl ProjectRevision {
+    pub(in crate::sync) fn verify(&self, dir: &Path) -> io::Result<()> {
+        let path = dir.join(config::FILE_NAME);
+        let text = sync::definition_edit::read_config(&path)?;
+        if structure::content_hash(text.as_bytes()) != self.0 {
+            return Err(io::Error::other(format!(
+                "{} changed during creation. Review the action again.",
+                path.display()
+            )));
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::sync) struct SourceCatalog {
+    root: PathBuf,
+    files: ReferenceFiles,
+    formats: Vec<FormatPlugin>,
+}
+
+impl SourceCatalog {
+    fn tracked(
+        &self,
+        scope: Option<&str>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Cow<'_, [TrackedFile]>> {
+        match &self.files {
+            ReferenceFiles::Listed(files) => Ok(Cow::Borrowed(files)),
+            ReferenceFiles::Scoped(patterns) => Ok(Cow::Owned(
+                patterns.readable_walk(&self.root, scope, active)?.files,
+            )),
+        }
+    }
+
+    pub(in crate::sync) fn owner(&self, file: &str) -> Option<&FormatPlugin> {
+        let files = self.tracked(Some(file), &|| true).ok()?;
+        let entry = files.iter().find(|f| f.path == file)?;
+        self.formats.get(entry.format)
+    }
 }
 
 impl ReferenceSources {
-    pub(super) fn for_fields(
-        &mut self,
-        fields: &[DraftProperty],
+    pub(super) fn load(
+        &self,
         definitions: &TagDefinitions,
+        staged: Option<&BTreeMap<String, super::StagedSource>>,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<Option<&CreationChoices>> {
-        if !fields
-            .iter()
-            .any(|field| field.required && field.value_type.choice_kind() == ValueType::Reference)
-        {
-            return Ok(None);
-        }
-        if let Self::Pending {
-            root,
-            files,
-            staged,
-            formats,
-        } = self
-        {
-            let walk;
-            let files = match files {
-                ReferenceFiles::Listed(files) => files.as_slice(),
-                ReferenceFiles::Scoped(patterns) => {
-                    walk = patterns.readable_walk(root, None, active)?;
-                    &walk.files
-                }
-            };
-            *self = Self::Ready(live_choices(
-                root,
-                files,
-                formats,
-                staged.as_deref(),
-                definitions,
-                active,
-            )?);
-        }
-        match self {
-            Self::Ready(choices) => Ok(Some(choices)),
-            _ => Err(io::Error::other(
-                "Missing project sources for a required reference",
-            )),
-        }
+    ) -> io::Result<&CreationChoices> {
+        self.choices
+            .get_or_init(|| {
+                let catalog = &self.catalog;
+                let files = catalog.tracked(None, active)?;
+                live_choices(
+                    &catalog.root,
+                    &files,
+                    &mut catalog.formats.clone(),
+                    staged,
+                    definitions,
+                    active,
+                )
+            })
+            .as_ref()
+            .map_err(|error| io::Error::new(error.kind(), error.to_string()))
     }
 }
 
@@ -87,6 +108,8 @@ pub(in crate::sync) fn live_choices(
     definitions: &TagDefinitions,
     active: &dyn Fn() -> bool,
 ) -> io::Result<CreationChoices> {
+    #[cfg(test)]
+    super::REFERENCE_SCANS.set(super::REFERENCE_SCANS.get() + 1);
     let mut outlines = BTreeMap::new();
     for entry in files {
         if !active() {
@@ -99,7 +122,9 @@ pub(in crate::sync) fn live_choices(
         if let Ok(bytes) = bytes
             && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
         {
-            outlines.insert(entry.path.clone(), outline);
+            let revision =
+                super::action_revision(&formats[entry.format], &structure::content_hash(&bytes));
+            outlines.insert(entry.path.clone(), (outline, revision));
         }
     }
     CreationChoices::from_outlines(
@@ -116,10 +141,33 @@ pub(in crate::sync) fn live_choices(
 pub(in crate::sync) fn validate_value(
     root: &Path,
     field: &DraftProperty,
-    text: &str,
+    value: &FieldValue,
+    references: Option<&Targets>,
+    definitions: &TagDefinitions,
+    mut selected: impl FnMut(&str),
 ) -> io::Result<()> {
+    if field.requires_target_check(value) {
+        let choices = references.ok_or_else(|| io::Error::other("Missing reference targets"))?;
+        let def = definitions
+            .declared_property_definition(&field.declaration)
+            .ok_or_else(|| io::Error::other(format!("Unknown property {}", field.declaration)))?;
+        if let Some(items) = field.value_type.list_items(value) {
+            for item in &items {
+                selected(choices.require_current(item, &def, definitions)?);
+            }
+            return Ok(());
+        }
+        selected(choices.require_current(value, &def, definitions)?);
+        return Ok(());
+    }
     let ValueType::Plugin(kind) = field.value_type else {
         return Ok(());
+    };
+    let FieldValue::Text(text) = value else {
+        return Err(io::Error::other(format!(
+            "Expected text for {}",
+            field.declaration
+        )));
     };
     let dir = root.join(ARDENT_DIR);
     let user = xdg::config_dir();
@@ -159,11 +207,17 @@ struct CatalogInputs {
     report: Report,
 }
 
-fn catalog_inputs(project: &Project, active: &dyn Fn() -> bool) -> io::Result<CatalogInputs> {
-    let root = project.root.as_path();
-    let config = settings::load(root, xdg::config_dir().as_deref(), settings::Read::Browse)
-        .map_err(|error| io::Error::other(error.to_string()))?;
-    inputs_with_config(project, active, config)
+fn catalog_snapshot(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+) -> io::Result<(CatalogInputs, String)> {
+    let (config, text) = settings::load_snapshot(
+        &project.root,
+        xdg::config_dir().as_deref(),
+        settings::Read::Browse,
+    )
+    .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok((inputs_with_config(project, active, config)?, text))
 }
 
 fn inputs_with_config(
@@ -243,7 +297,26 @@ pub(in crate::sync) fn full_catalog(
     project: &Project,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Report> {
-    resolve_catalog(project, active, catalog_inputs(project, active)?)
+    let (inputs, _) = catalog_snapshot(project, active)?;
+    resolve_catalog(project, active, inputs)
+}
+
+/// Pair the editable text with the declarations resolved from those exact bytes.
+pub(in crate::sync) fn editable_catalog(
+    project: &Project,
+    active: &dyn Fn() -> bool,
+) -> io::Result<(Report, String)> {
+    let path = project.root.join(ARDENT_DIR).join(config::FILE_NAME);
+    let text = sync::definition_edit::read_config(&path)?;
+    let (config, _) = settings::resolve_text(
+        &project.root,
+        xdg::config_dir().as_deref(),
+        &text,
+        settings::Read::Browse,
+    )
+    .map_err(|error| io::Error::other(error.to_string()))?;
+    let inputs = inputs_with_config(project, active, config)?;
+    Ok((resolve_catalog(project, active, inputs)?, text))
 }
 
 /// Resolve plugin declarations while migrating the on-disk project configuration.
@@ -255,22 +328,20 @@ pub(in crate::sync) fn migration_catalog(
     Ok(resolve_catalog(project, &|| true, inputs)?.tag_definitions)
 }
 
-pub(super) fn required_views(defs: &TagDefinitions) -> BTreeSet<&str> {
-    let mut names = defs
-        .project_requirements()
-        .filter_map(|key| defs.property_view(key))
-        .collect::<BTreeSet<_>>();
-    if defs.has_invariants() || defs.has_preconditions() {
-        names.extend(defs.tag_names().filter_map(|id| match defs.tag_source(id) {
+pub(super) fn precondition_views(defs: &TagDefinitions) -> BTreeSet<&str> {
+    if !defs.has_preconditions() {
+        return BTreeSet::new();
+    }
+    defs.tag_names()
+        .filter_map(|id| match defs.tag_source(id) {
             Some(TagSource::View(name)) => Some(name),
             _ => None,
-        }));
-    }
-    names
+        })
+        .collect()
 }
 
-pub(in crate::sync) fn load_required_views(dir: &Path, report: &mut Report) -> io::Result<()> {
-    let names = required_views(&report.tag_definitions);
+pub(in crate::sync) fn load_precondition_views(dir: &Path, report: &mut Report) -> io::Result<()> {
+    let names = precondition_views(&report.tag_definitions);
     if names.is_empty() {
         return Ok(());
     }
@@ -282,7 +353,7 @@ pub(in crate::sync) fn load_required_views(dir: &Path, report: &mut Report) -> i
         let view = packages
             .load_view(name)
             .map_err(io::Error::other)?
-            .ok_or_else(|| io::Error::other(format!("Missing required view {name}")))?;
+            .ok_or_else(|| io::Error::other(format!("Missing precondition view {name}")))?;
         report.views.push(view);
     }
     Ok(())
@@ -292,7 +363,7 @@ pub(in crate::sync) fn full_property_catalog(
     project: &Project,
     active: &dyn Fn() -> bool,
 ) -> io::Result<BTreeMap<String, PropertyChoice>> {
-    let inputs = catalog_inputs(project, active)?;
+    let (inputs, _) = catalog_snapshot(project, active)?;
     Ok(resolve_catalog(project, active, inputs)?
         .tag_definitions
         .property_catalog())
@@ -327,7 +398,6 @@ fn resolve_catalog(
     )
     .map_err(io::Error::other)?;
     report.browse_formats = formats;
-    inherited::validate_requirements(&schema, &report).map_err(io::Error::other)?;
     if !report.errors.is_empty() {
         return Err(io::Error::other(report.errors.join("\n")));
     }
@@ -342,19 +412,11 @@ fn resolve_catalog(
     Ok(report)
 }
 
-pub(in crate::sync) fn tag_creation_references(
+pub(in crate::sync) fn tag_references(
     project: &Project,
     report: &mut Report,
-    fields: &[DraftProperty],
     active: &dyn Fn() -> bool,
-) -> io::Result<Option<CreationChoices>> {
-    if !fields
-        .iter()
-        .any(|field| field.required && field.value_type.choice_kind() == ValueType::Reference)
-        && !ardent_eval::needs_reference_targets(&report.tag_definitions, std::iter::empty())
-    {
-        return Ok(None);
-    }
+) -> io::Result<CreationChoices> {
     let choices = live_choices(
         &project.root,
         &report.tracked_files,
@@ -364,7 +426,7 @@ pub(in crate::sync) fn tag_creation_references(
         active,
     )?;
     report.reference_targets = choices.targets.clone();
-    Ok(Some(choices))
+    Ok(choices)
 }
 
 pub(super) fn format(
@@ -374,6 +436,7 @@ pub(super) fn format(
 ) -> io::Result<(FormatPlugin, TagDefinitions, ReferenceSources)> {
     let root = project.root.as_path();
     let dir = root.join(ARDENT_DIR);
+    let (inputs, text) = catalog_snapshot(project, hosted.unwrap_or(&|| true))?;
     let CatalogInputs {
         schema,
         mut formats,
@@ -382,15 +445,13 @@ pub(super) fn format(
         unavailable,
         mut report,
         ..
-    } = catalog_inputs(project, hosted.unwrap_or(&|| true))?;
-    let required_references = schema
-        .reference_properties()
-        .any(|(key, _)| schema.has_requirement(&key));
+    } = inputs;
     let schema = &schema;
     let scoped = hosted.is_some()
         && !schema.has_invariants()
         && !schema.has_preconditions()
-        && !formats.iter().any(FormatPlugin::declares_rules)
+        && !schema.has_property_formulas()
+        && !formats.iter().any(FormatPlugin::declares_formulas)
         && tag_definitions::shared_scanner_namespaces(&formats).is_empty()
         && view_declarations.is_empty()
         && !schema.needs_tag_catalog()
@@ -425,25 +486,19 @@ pub(super) fn format(
         &mut report.errors,
     )
     .map_err(io::Error::other)?;
-    report.browse_formats.clone_from(&formats);
-    inherited::validate_requirements(&definitions, &report).map_err(io::Error::other)?;
-    if !required_references {
-        return Ok((
-            formats.swap_remove(selected.format),
-            definitions,
-            ReferenceSources::Unneeded,
-        ));
-    }
     let plugin = formats[selected.format].clone();
-    let references = ReferenceSources::Pending {
-        staged: None,
-        root: root.into(),
-        files: if scoped {
-            ReferenceFiles::Scoped(patterns)
-        } else {
-            ReferenceFiles::Listed(walk.files)
-        },
-        formats,
+    let references = ReferenceSources {
+        choices: OnceCell::new(),
+        config: ProjectRevision(structure::content_hash(text.as_bytes())),
+        catalog: Rc::new(SourceCatalog {
+            root: root.into(),
+            files: if scoped {
+                ReferenceFiles::Scoped(patterns)
+            } else {
+                ReferenceFiles::Listed(walk.files)
+            },
+            formats,
+        }),
     };
     Ok((plugin, definitions, references))
 }

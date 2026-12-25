@@ -100,7 +100,7 @@ fn conflicting_formula(text: &str) -> Option<String> {
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .map(|entry| (entry["id"].as_str().unwrap_or("@self"), entry));
+        .map(|entry| (entry["id"].as_str().unwrap_or("self"), entry));
     for (owner, record) in tags.chain(entries) {
         if let Some(properties) = record["properties"].as_object()
             && let Some((name, _)) = properties.iter().find(|(_, member)| {

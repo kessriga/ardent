@@ -1,7 +1,6 @@
 use super::*;
-use ardent_core::actions::DraftProperty;
 use ardent_core::config::Config;
-use ardent_core::project_tags::{TagDraft, TagHost};
+use ardent_core::project_tags::{TagDraft, TagHost, TagReview};
 use crossterm::event::KeyCode::{Char, Down, Enter, Esc};
 use std::sync::{
     Arc, Mutex,
@@ -44,25 +43,25 @@ impl TagHost for Host {
     fn catalog(&self, _: &dyn Fn() -> bool) -> io::Result<TagCatalog> {
         Ok(catalog())
     }
-    fn preview_tag(
-        &self,
-        draft: &TagDraft,
-        _: &dyn Fn() -> bool,
-    ) -> io::Result<(String, Vec<DraftProperty>)> {
+    fn preview_tag(&self, draft: &TagDraft, _: &dyn Fn() -> bool) -> io::Result<TagReview> {
         let catalog = catalog();
-        let mut fields = draft.required_fields(&catalog.definitions)?;
-        fields.retain(|f| !draft.fields.contains_key(&f.declaration));
-        Ok((catalog.revision, fields))
+        draft.resolve(&catalog.definitions)?;
+        Ok(TagReview::new(
+            draft.clone(),
+            catalog.revision,
+            "approval".into(),
+        ))
     }
     fn create_tag(
         &self,
-        draft: &TagDraft,
-        revision: &str,
+        review: &TagReview,
         target: Option<&EditTarget>,
         _: &dyn Fn() -> bool,
     ) -> io::Result<()> {
-        assert_eq!(revision, "fixture");
-        draft.values(&catalog().definitions)?;
+        assert_eq!(review.catalog_revision(), "fixture");
+        assert_eq!(review.digest(), "approval");
+        let draft = review.draft();
+        draft.resolve(&catalog().definitions)?;
         self.saved.lock().expect("writes").push(format!(
             "{}:{}:{}",
             draft.name,
@@ -263,7 +262,7 @@ fn rename_has_a_visible_bar_at_the_edit_position() -> Result<(), std::convert::I
 }
 
 #[test]
-fn create_suggestion_respects_package_names_and_required_lists_accept_json() {
+fn create_suggestion_respects_package_names_and_skips_domain_fields() {
     let (mut browser, saved) = browser();
     type_text(&mut browser, "t#markdown.new");
     let screen = view(&browser);
@@ -276,9 +275,7 @@ fn create_suggestion_respects_package_names_and_required_lists_accept_json() {
     key(&mut browser, Enter);
     type_text(&mut browser, "tagged");
     key(&mut browser, Enter);
-    assert!(view(&browser).contains("tagged.labels: enter a JSON array"));
-    type_text(&mut browser, r#"["reviewer","issue"]"#);
-    key(&mut browser, Enter);
+    assert!(!view(&browser).contains("tagged.labels:"));
     assert_eq!(*saved.lock().expect("writes"), ["sample:tagged:true"]);
 }
 
@@ -549,10 +546,7 @@ fn browse_inspect_fold_and_cancel_or_finish_a_typed_tag() {
         type_text(&mut browser, "obug");
         key(&mut browser, Enter);
         type_text(&mut browser, "issue");
-        key(&mut browser, Enter);
-        assert!(view(&browser).contains("issue.priority"));
         if finish {
-            key(&mut browser, Char('3'));
             key(&mut browser, Enter);
         } else {
             key(&mut browser, Esc);

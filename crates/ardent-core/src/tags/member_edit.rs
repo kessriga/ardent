@@ -129,8 +129,7 @@ impl MemberDefinition {
                         return Err(format!("{key}: expected a formula").into());
                     }
                     *formula = super::FormulaSetting::Expression(draft.into());
-                    self.property_definition()
-                        .validate_formula(key, Some(draft))?;
+                    super::formula::validate_expression(key, draft)?;
                 }
                 PropertyInline => *inline = field.parse_boolean(draft)?,
                 PropertyShowWhenEmpty => {

@@ -30,7 +30,6 @@ impl Page {
             return Ok(None);
         };
         let mut definition = doc.resolve_edit_definition(definition)?;
-        definition.required |= self.required_for_edit(target, &key);
         if item_kind == ValueType::Reference {
             definition
                 .choices
@@ -84,9 +83,6 @@ impl Draft {
             .as_ref()
             .ok_or("Missing list declaration.")?;
         let list = self.list.as_ref().ok_or("List editor closed.")?;
-        if definition.required && list.items().is_empty() {
-            return Err("This property requires at least one item.".into());
-        }
         let kind = definition.kind().ok_or("Unknown list type.")?;
         let text = kind
             .collect_list(list.items().iter().map(|(_, item)| item.clone()))
@@ -137,11 +133,11 @@ mod tests {
             ),
         ] {
             let mut doc = editing_document(initial)?;
-            let key = "@self:abc.items";
+            let key = "self:abc.items";
             doc.property_definitions
                 .insert(key.into(), PropertyDefinition::new(kind.type_name(), false));
             let target = doc.edits.get_mut(&(1, 2)).expect("local field");
-            target.field = "@self.items".into();
+            target.field = "self.items".into();
             target.kind = EditKind::Tag {
                 declaration: kind,
                 original: kind.parse(initial).expect("valid saved list"),
@@ -185,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn save_preserves_repeated_items_and_checks_required_and_allowed_items() -> io::Result<()> {
+    fn save_preserves_empty_and_repeated_items_and_checks_allowed_items() -> io::Result<()> {
         let doc = editing_document("")?;
         let target = doc.edits.values().next().expect("editable fixture");
         let mut draft = Draft::new(target, PropertyEditor::Standard, None);
@@ -200,7 +196,7 @@ mod tests {
 
         draft.list =
             Some(ListDraft::ordinary(ValueType::String, vec![]).map_err(io::Error::other)?);
-        assert!(draft.ordinary_list_value().is_err());
+        assert_eq!(draft.ordinary_list_value().as_deref(), Ok("[]"));
         draft.list = Some(
             ListDraft::ordinary(ValueType::String, vec![pair.clone(), blank, pair])
                 .map_err(io::Error::other)?,

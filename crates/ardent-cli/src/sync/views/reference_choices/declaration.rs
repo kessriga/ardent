@@ -51,26 +51,6 @@ pub(in crate::sync) fn validate(
     let EditKind::Declaration { field, .. } = *target.kind.writer() else {
         return Ok(None);
     };
-    if field == TagRequires {
-        for key in &definitions.local_requirements(&target.field) {
-            let def = definitions
-                .property_for(&target.field, &[], key)
-                .ok_or_else(|| io::Error::other(format!("unknown property {key}")))?;
-            if let Some(ValueType::Plugin(id)) = def.kind() {
-                for (owner, value) in definitions.configured_property_values(key) {
-                    if definitions.matches_tag(owner, &[], &target.field)
-                        && let FieldValue::Text(text) = value
-                    {
-                        report
-                            .values
-                            .parse(id.as_str(), &text)
-                            .map_err(|e| io::Error::other(format!("{owner}: {key}: {e}")))?;
-                    }
-                }
-            }
-        }
-        return Ok(None);
-    }
     if !field.affects_default() {
         return Ok(None);
     }

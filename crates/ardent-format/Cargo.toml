@@ -12,6 +12,7 @@ ardent-execution.workspace = true
 tokio.workspace = true
 ardent-core.workspace = true
 ignore = "0.4.34"
+scoped-tls-hkt = "0.1.5"
 same-file = "1.0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2"

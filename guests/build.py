@@ -28,9 +28,14 @@ def build():
         f"-ffile-prefix-map={cargo_home}=/cargo",
         f"-ffile-prefix-map={sdk}=/wasi-sdk",
     ])
-    subprocess.run([
-        "cargo", "build", "--workspace", "--locked", "--release", "--target", "wasm32-wasip2",
+    command = [
+        "cargo", "build", "--locked", "--target", "wasm32-wasip2",
         "--manifest-path", "guests/Cargo.toml", "--target-dir", "target/guests",
+    ]
+    # Keep the workspace feature set used by the bundled plugins.
+    subprocess.run([*command, "--workspace", "--release"], cwd=root, env=env, check=True)
+    subprocess.run([
+        *command, "-p", "ardent-computed-component", "--profile", "evaluator",
     ], cwd=root, env=env, check=True)
 
 

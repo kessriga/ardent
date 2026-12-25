@@ -8,10 +8,36 @@ use super::{AssignmentError, FormatTag, Members, TagDefinitions, TagReference, V
 /// A tag-owned expression. Its key identifies the property declaration whose value it supplies.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub enum PropertyExpression {
-    Formula(String),
+pub enum PropertyExpression<Cel = String> {
+    Formula(Cel),
     Template(String),
-    ConditionalTemplate { when: String, template: String },
+    ConditionalTemplate { when: Cel, template: String },
+}
+
+impl<Cel> PropertyExpression<Cel> {
+    /// Return the formula or the guard that must run before rendering the template.
+    pub fn cel(&self) -> Option<&Cel> {
+        match self {
+            Self::Formula(formula) | Self::ConditionalTemplate { when: formula, .. } => {
+                Some(formula)
+            }
+            Self::Template(_) => None,
+        }
+    }
+
+    /// Bind or recover the CEL source while preserving the original template.
+    pub fn map_cel<T>(self, map: impl FnOnce(Cel) -> T) -> PropertyExpression<T> {
+        match self {
+            Self::Formula(formula) => PropertyExpression::Formula(map(formula)),
+            Self::ConditionalTemplate { when, template } => {
+                PropertyExpression::ConditionalTemplate {
+                    when: map(when),
+                    template,
+                }
+            }
+            Self::Template(text) => PropertyExpression::Template(text),
+        }
+    }
 }
 
 impl PropertyExpression {
@@ -27,6 +53,13 @@ impl PropertyExpression {
 
 pub type TagExpressions = BTreeMap<String, PropertyExpression>;
 
+/// Property formulas read typed scalars. Formulas in a tag's `computed` map read their display text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormulaOrigin {
+    Property,
+    Computed,
+}
+
 /// Effective tag expressions and the authors whose member names their inputs use.
 #[derive(Default)]
 pub struct PresentationSources {
@@ -38,6 +71,14 @@ pub struct PresentationSources {
 impl PresentationSources {
     pub fn contains(&self, key: &str) -> bool {
         self.expressions.contains_key(key)
+    }
+
+    pub fn formula_origin(&self, key: &str) -> FormulaOrigin {
+        if self.contains(key) {
+            FormulaOrigin::Computed
+        } else {
+            FormulaOrigin::Property
+        }
     }
 
     /// Select both the calculation and its lexical scope from the same contributor.
@@ -147,40 +188,48 @@ impl TagDefinitions {
             .chain(self.formats.iter().map(|(id, t)| (id, &t.computed)))
             .filter(|(_, rules)| !rules.is_empty())
         {
-            for (key, expression) in expressions {
-                let Some((owner, _)) = key.rsplit_once('.') else {
-                    return Err(format!(
-                        "{id}: expected a qualified computed property, found {key:?}"
-                    ));
-                };
-                if owner.starts_with("system.") && key != "system.node.label" {
-                    return Err(format!("{id}: {key} is supplied by the host"));
-                }
-                // Format declarations can arrive after project configuration is parsed.
-                if !self.contains_tag(owner) && self.referenced_format_tags().contains(owner) {
-                    continue;
-                }
-                if key != "system.node.label" && owner != id && !self.matches_tag(id, &[], owner) {
-                    return Err(format!(
-                        "{id}: {key} is unavailable through this tag's prototypes"
-                    ));
-                }
-                let definition = self.declared_property_definition(key);
-                if let (PropertyExpression::Formula(text), Some(definition)) =
-                    (expression, &definition)
-                {
-                    definition.validate_union(key, text)?;
-                }
-                let kind = definition.and_then(|d| d.kind());
-                match (expression, kind) {
-                    (
-                        PropertyExpression::Template(_)
-                        | PropertyExpression::ConditionalTemplate { .. },
-                        Some(ValueType::String),
-                    )
-                    | (PropertyExpression::Formula(_), Some(_)) => {}
-                    _ => return Err(format!("{id}: invalid computed property {key}")),
-                }
+            self.validate_expression_map(id, expressions)?;
+        }
+        for root in self.scanner_roots().filter(|r| !r.tag.computed.is_empty()) {
+            root.bind(self)
+                .validate_expression_map(root.owner, &root.tag.computed)?;
+        }
+        Ok(())
+    }
+
+    fn validate_expression_map(
+        &self,
+        id: &str,
+        expressions: &TagExpressions,
+    ) -> Result<(), String> {
+        for (key, expression) in expressions {
+            let Some((owner, _)) = key.rsplit_once('.') else {
+                return Err(format!(
+                    "{id}: expected a qualified computed property, found {key:?}"
+                ));
+            };
+            if owner.starts_with("system.") && key != "system.node.label" {
+                return Err(format!("{id}: {key} is supplied by the host"));
+            }
+            // Format declarations can arrive after project configuration is parsed.
+            if !self.contains_tag(owner) && self.referenced_format_tags().contains(owner) {
+                continue;
+            }
+            if key != "system.node.label" && owner != id && !self.matches_tag(id, &[], owner) {
+                return Err(format!(
+                    "{id}: {key} is unavailable through this tag's prototypes"
+                ));
+            }
+            let definition = self.declared_property_definition(key);
+            let kind = definition.and_then(|d| d.kind());
+            match (expression, kind) {
+                (
+                    PropertyExpression::Template(_)
+                    | PropertyExpression::ConditionalTemplate { .. },
+                    Some(ValueType::String),
+                )
+                | (PropertyExpression::Formula(_), Some(_)) => {}
+                _ => return Err(format!("{id}: invalid computed property {key}")),
             }
         }
         Ok(())
@@ -188,16 +237,38 @@ impl TagDefinitions {
 
     /// Expressions supplied through a tag's `computed` map, keyed by their destination declaration.
     pub fn computed_expressions(&self) -> impl Iterator<Item = (&String, &PropertyExpression)> {
+        self.authored_expressions()
+            .map(|(_, key, expression)| (key, expression))
+            .chain(
+                self.formats
+                    .values()
+                    .flat_map(|tag| &tag.provider_roots)
+                    .flat_map(|root| &root.computed),
+            )
+    }
+
+    /// Keep the author even when the expression supplies a property inherited from another tag.
+    pub fn authored_expressions(
+        &self,
+    ) -> impl Iterator<Item = (&str, &String, &PropertyExpression)> {
         self.formats
-            .values()
-            .map(|tag| &tag.computed)
-            .chain(self.custom.values().map(|tag| &tag.computed))
-            .flatten()
+            .iter()
+            .map(|(owner, tag)| (owner, &tag.computed))
+            .chain(
+                self.custom
+                    .iter()
+                    .map(|(owner, tag)| (owner, &tag.computed)),
+            )
+            .flat_map(|(owner, expressions)| {
+                expressions
+                    .iter()
+                    .map(move |(key, expr)| (owner.as_str(), key, expr))
+            })
     }
 
     /// Whether any tag formula could read stored view inputs in the opened document.
     pub fn has_property_formulas(&self) -> bool {
-        self.project_formulas().next().is_some()
+        self.declared_formulas().next().is_some()
             || self.computed_expressions().any(|(_, expression)| {
                 matches!(
                     expression,
@@ -358,6 +429,11 @@ tag-definitions:
         let mut definitions = Config::from_yaml(text)?.tag_definitions;
         definitions.resolve_formats(Default::default(), Default::default())?;
         let tags = vec!["badge".into()];
+        let sources = definitions.presentation_sources("system.node", &tags)?;
+        assert_eq!(
+            sources.formula_origin("badge.summary"),
+            FormulaOrigin::Computed
+        );
         assert_eq!(
             definitions
                 .prototype_value("system.node", &tags, "system.node.label")

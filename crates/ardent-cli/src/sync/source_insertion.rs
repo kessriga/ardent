@@ -18,13 +18,15 @@ mod unix_metadata;
 #[cfg(windows)]
 mod windows_metadata;
 
-use super::{actions::PreparedEdit, source};
+use super::source;
 use crate::{staging::Stage, update};
 pub(super) use ardent_core::layout::RecoveryRequired;
 pub(super) use replacement::Replacement;
 
 pub(super) struct Insertion {
-    pub edit: PreparedEdit,
+    pub bytes: Vec<u8>,
+    pub path: String,
+    pub remapped: BTreeMap<String, String>,
     pub outline: Outline,
 }
 
@@ -44,16 +46,9 @@ pub(super) fn prepare(
     let child = inserted_child(&after, parent, child_type, span.clone())?;
     let moved = survivors(before, &after, child, &span, &bytes)?;
     Ok(Insertion {
-        edit: PreparedEdit {
-            rewritten: None,
-            creation_rules: None,
-            stored: None,
-            deleted: None,
-            bytes,
-            path: child.path.clone(),
-            displaced: moved.keys().cloned().collect(),
-            remapped: moved,
-        },
+        bytes,
+        path: child.path.clone(),
+        remapped: moved,
         outline: after,
     })
 }

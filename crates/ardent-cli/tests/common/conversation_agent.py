@@ -47,7 +47,7 @@ for line in sys.stdin:
             assert prompt["selected_property"] == "issue.due"
             assert turns[-1]["property"] is None
             answer = "Property received"
-        elif prompt["request"] == ">create rust.fn reset":
+        elif prompt["request"] == ">create rust.fn --name reset":
             assert prompt["selected_property"] == "issue.due"
             assert all(t["property"] == "issue.due" for t in turns[-2:])
             assert turns[-2]["text"] == "Why due?"

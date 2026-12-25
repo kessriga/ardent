@@ -56,7 +56,7 @@ fn tag_and_local_strings_keep_absence_clear_and_empty_separate() -> io::Result<(
             key.into(),
             tags::ResolvedProperty {
                 calculation: None,
-                input_dependent: false,
+                read_contribution: false,
                 local: None,
                 effective: Ok(result.map(ardent_core::view::FieldValue::Text)),
             },
@@ -159,7 +159,7 @@ fn direct_tag_edits_index_the_authored_members_of_the_displayed_list() -> io::Re
 fn restricted_local_list_shows_only_saved_items() -> io::Result<()> {
     use ardent_core::view::FieldValue;
 
-    let key = "@self:entry.haha";
+    let key = "self:entry.haha";
     for (saved, expected) in [("", vec![]), ("[]", vec![]), (r#"["asdf"]"#, vec!["asdf"])] {
         let mut doc = crate::tests::editing_document(saved)?;
         doc.declarations.insert((1, 2), key.into());
@@ -594,6 +594,7 @@ fn selecting_a_long_node_path_keeps_one_row_until_unfolded() -> io::Result<()> {
                 owner,
             },
             origin: InspectionOrigin::Fold(Vec::new()),
+            node_property: None,
             row: fields
                 .iter()
                 .position(|f| f.0 == "node-path")

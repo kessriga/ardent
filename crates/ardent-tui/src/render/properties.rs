@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 
 use ardent_core::properties::{EditKind, Property};
+use ardent_core::tags::RequiredValueError;
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
@@ -118,7 +119,7 @@ pub(super) fn draw(
         pane_with_border(frame, area, title, border.into())
     };
     let writable = |index: usize| rows[index].writable_target(open).is_some();
-    let body = if browser.show_key_hints {
+    let mut body = if browser.show_key_hints {
         controls::draw(
             frame,
             body,
@@ -152,6 +153,18 @@ pub(super) fn draw(
     } else {
         body
     };
+    let property = match inspection {
+        Some(entry) if matches!(entry.subject, InspectionSubject::Property { .. }) => {
+            entry.node_property
+        }
+        None => rows.get(selected).and_then(|row| row.node_property),
+        _ => None,
+    };
+    if body.width > 0
+        && let Some(error) = property.and_then(|slot| open.document.property_errors.get(&slot))
+    {
+        body = draw_failure(frame, body, error);
+    }
     let inset = u16::from(body.width > 1);
     let mut list = Rect::new(body.x, body.y, body.width - inset, body.height);
     let mut paging = Paging::default();
@@ -341,6 +354,36 @@ pub(super) fn draw(
     paging
 }
 
+fn draw_failure(frame: &mut Frame<'_>, mut body: Rect, error: &RequiredValueError) -> Rect {
+    let (cause, path) = match error {
+        RequiredValueError::Dependency(failure) => {
+            (Cow::Borrowed(failure.cause.as_str()), Some(failure.via()))
+        }
+        other => (Cow::Owned(other.to_string()), None),
+    };
+    // Reserve room for the path even when the cause includes a multiline formula excerpt.
+    let width = usize::from(body.width);
+    let available = usize::from(body.height.saturating_sub(1));
+    let cause_rows = if path.is_some() && available == 2 {
+        1
+    } else {
+        2
+    };
+    let lines = super::wrapped(&cause, width).take(cause_rows).chain(
+        path.iter()
+            .flat_map(|text| super::wrapped(text, width).take(2)),
+    );
+    for text in lines.take(available) {
+        frame.render_widget(
+            Line::styled(text, Style::default().fg(Color::LightRed)),
+            Rect::new(body.x, body.y, body.width, 1),
+        );
+        body.y += 1;
+        body.height -= 1;
+    }
+    body
+}
+
 #[derive(Default)]
 pub(crate) struct PropertyValue {
     pub scroll: usize,
@@ -441,6 +484,26 @@ mod tests {
     use crate::render::{draw, snapshot};
     use crate::tests::{editing_document, files};
     use crate::{Browser, Focus, Screen};
+
+    #[test]
+    fn multiline_cause_leaves_space_for_the_path_and_a_property_row()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let error = RequiredValueError::Invalid("bad result\nline one\nline two".into())
+            .through("review.first")
+            .into();
+        for (height, path_row) in [(3, 1), (4, 2)] {
+            let mut terminal = Terminal::new(TestBackend::new(32, height))?;
+            terminal.draw(|frame| {
+                let remaining = draw_failure(frame, frame.area(), &error);
+                assert_eq!(remaining.height, 1);
+            })?;
+            let buffer = terminal.backend().buffer();
+            let row = |y| (0..32).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+            assert_eq!(row(0).trim_end(), "bad result");
+            assert_eq!(row(path_row).trim_end(), "via review.first");
+        }
+        Ok(())
+    }
 
     #[test]
     fn empty_lists_and_special_values_have_distinct_dropdown_labels()

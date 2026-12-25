@@ -68,6 +68,14 @@ pub mod actions {
     };
 }
 
+pub mod creation_slots {
+    wit_bindgen::generate!({
+        path: "../../wit", world: "source-creation-slots", pub_export_macro: true,
+        with: {"ardent:format/source-creation@0.1.0": crate::actions},
+    });
+    pub use exports::ardent::format::creation_slots::Guest;
+}
+
 pub mod rename_bindings {
     wit_bindgen::generate!({ path: "../../wit", world: "source-rename-bindings", pub_export_macro: true });
     pub use exports::ardent::format::rename_bindings::Guest;

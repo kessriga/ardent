@@ -89,7 +89,7 @@ tag-definitions:
 entries:
   - anchor: {path: x, fingerprint: '0000000000000000', status: confirmed}
     properties: {span: {type: range, allowed-values: [12..27]}}
-    fields: {'@self.span': +012..027}",
+    fields: {'self.span': +012..027}",
     )?;
     let mut reopened = ViewFile::from_yaml(&yaml::to_string(&view)?)?;
     let entry = &mut reopened.entries[0];
@@ -98,11 +98,11 @@ entries:
         assignment
             .properties
             .iter()
-            .any(|p| p.key == "@self.span" && p.value == "12..27")
+            .any(|p| p.key == "self.span" && p.value == "12..27")
     );
     entry
         .fields
-        .insert("@self.span".into(), FieldValue::Text("12..28".into()));
+        .insert("self.span".into(), FieldValue::Text("12..28".into()));
     assert!(defs.assignment_for_entry(None, entry).is_err());
     Ok(())
 }
@@ -358,16 +358,16 @@ fn local_declarations_round_trip_and_keep_independent_values() -> Result<(), Box
     );
     entry
         .fields
-        .insert("@self.priority".into(), FieldValue::Text("high".into()));
+        .insert("self.priority".into(), FieldValue::Text("high".into()));
     let file = ViewFile::from_yaml(&yaml::to_string(&file)?)?;
     let entry = &file.entries[0];
     let assignment = defs.assignment_for_entry(None, entry)?;
-    assert!(assignment.member_keys.contains(&"@self.review-note".into()));
+    assert!(assignment.member_keys.contains(&"self.review-note".into()));
     assert!(
         assignment
             .properties
             .iter()
-            .any(|p| p.key == "@self.priority" && p.value == "high")
+            .any(|p| p.key == "self.priority" && p.value == "high")
     );
     assert!(
         assignment
@@ -2130,9 +2130,9 @@ fn property_and_argument_rules_distinguish_types_and_empty_choices() {
         .resolve(vec![FieldValue::Text(String::new())]);
     assert!(property.parse("").is_some());
     property.required = true;
-    assert!(property.parse("").is_none());
+    assert_eq!(property.parse(""), Some(FieldValue::Text(String::new())));
     property.choices = Default::default();
-    assert!(property.parse("").is_none());
+    assert_eq!(property.parse(""), Some(FieldValue::Text(String::new())));
     property.choices.resolve(vec![]);
     assert_eq!(property.parse("done"), None);
     property.choices.resolve(vec![

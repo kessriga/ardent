@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
-use ardent_core::{tags::ValueType, yaml};
+use ardent_core::{actions::Initialization, tags::ValueType, yaml};
 
 fn outline_yaml(name: &str) -> Result<String, Box<dyn Error>> {
     let source = fs::read(
@@ -118,7 +118,7 @@ fn packaged_checkbox_creation_and_property_edit_round_trip() -> Result<(), Box<d
     assert_eq!(signature.properties.len(), 1);
     assert_eq!(signature.properties[0].declaration, "system.node.content");
     let argument = &signature.properties[0];
-    assert!(argument.required);
+    assert!(argument.required());
     assert_eq!(argument.value_type, ValueType::String);
     assert_eq!(
         argument.description.as_deref(),
@@ -129,8 +129,12 @@ fn packaged_checkbox_creation_and_property_edit_round_trip() -> Result<(), Box<d
         Some("Nonempty text on one line.")
     );
 
-    let (offset, bytes) =
-        plugin.prepare_create(&source, list, "markdown.checkbox", &["Send notes".into()])?;
+    let request = signature.named_request("list", "revision", &["--content=Send notes".into()])?;
+    let Initialization::Complete(inputs) = signature.resolve_values(&request.initialization)?
+    else {
+        return Err("missing checkbox input".into());
+    };
+    let (offset, bytes) = plugin.prepare_creation(&source, list, &inputs)?;
     source.splice(offset..offset, bytes);
     assert_eq!(
         source,

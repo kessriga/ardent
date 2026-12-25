@@ -162,9 +162,6 @@ fn outline_previews_exact_workspace_replacements_and_approves_once() -> io::Resu
         fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
             Ok(Vec::new())
         }
-        fn create(&mut self, _: &str, _: &str, _: &str, _: &[String]) -> io::Result<Created> {
-            Err(io::Error::other("unexpected create"))
-        }
         fn refresh(&mut self, _: &str) -> io::Result<()> {
             Ok(())
         }
@@ -504,7 +501,7 @@ impl HostedAgent for Agent {
                 PlanStep {
                     reason: "User request".into(),
                     summary: "Create function reset".into(),
-                    details: vec!["create-node rust.fn reset on notes.md".into()],
+                    details: vec!["create-node rust.fn --name reset on notes.md".into()],
                     initialized_type: None,
                     moves: Vec::new(),
                     replacements: Vec::new(),
@@ -1171,10 +1168,6 @@ impl SourceActions for Deletion {
         Ok(vec![])
     }
 
-    fn create(&mut self, _: &str, _: &str, _: &str, _: &[String]) -> io::Result<Created> {
-        Err(io::Error::other("unexpected create"))
-    }
-
     fn refresh(&mut self, _: &str) -> io::Result<()> {
         Err(io::Error::other("unexpected sync retry"))
     }
@@ -1485,9 +1478,6 @@ impl SourceActions for Properties {
 
     fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
         Ok(vec![])
-    }
-    fn create(&mut self, _: &str, _: &str, _: &str, _: &[String]) -> io::Result<Created> {
-        Err(io::Error::other("unexpected create"))
     }
     fn properties(&mut self, _: &str, _: &str) -> io::Result<Vec<PropertyAction>> {
         self.reads += 1;
@@ -2044,7 +2034,7 @@ fn property_questions_preserve_the_owner_and_qualified_name_across_turns() {
         browser.key(key, 5, false, &properties);
     }
     assert!(browser.command_menu.is_none());
-    for c in ":>create rust.fn reset".chars() {
+    for c in ":>create rust.fn --name reset".chars() {
         browser.key(Char(c), 5, false, &properties);
     }
     browser.key(Enter, 5, false, &properties);

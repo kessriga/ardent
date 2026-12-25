@@ -10,6 +10,7 @@ use ardent_core::layout::{self, RecoveryRequired};
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Directory, FileIdentity, Stage, Target, source, stale};
+use crate::sync::actions::AuthorizedEdit;
 
 const CANDIDATE: &str = "candidate";
 
@@ -58,6 +59,76 @@ enum Publication {
     SingleFile,
 }
 
+/// Constructed and consumed under the same source lock. The checked replacement is single-use.
+struct ValidatedChange<'a> {
+    replacement: Replacement,
+    target: &'a Target<'a>,
+    original: &'a [u8],
+    old: FileIdentity,
+    digest: blake3::Hash,
+}
+
+impl<'a> ValidatedChange<'a> {
+    fn new(
+        replacement: Replacement,
+        target: &'a Target<'a>,
+        original: &'a [u8],
+        before_write: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let file = target.revision.identity.as_file();
+        target.verify_against(original, Some(file))?;
+        let old = FileIdentity::read(file)?;
+        let digest = blake3::hash(original);
+        before_write()?;
+        Ok(Self {
+            replacement,
+            target,
+            original,
+            old,
+            digest,
+        })
+    }
+
+    fn publish(
+        self,
+        publication: Publication,
+        capture: impl FnOnce(&Replacement) -> io::Result<&'static str>,
+    ) -> io::Result<Stage> {
+        let Self {
+            replacement,
+            target,
+            original,
+            old,
+            digest,
+        } = self;
+        let file = target.revision.identity.as_file();
+        let displaced = match capture(&replacement) {
+            Ok(displaced) => displaced,
+            Err(error) if publication == Publication::Project && exchange_unavailable(&error) => {
+                // A failed Windows replacement may already have merged metadata into the candidate.
+                if !matches_file(
+                    &replacement.stage.path().join(CANDIDATE),
+                    replacement.identity,
+                    replacement.digest,
+                    &replacement.access,
+                    None,
+                )? {
+                    return Err(stale());
+                }
+                target.verify_against(original, Some(file))?;
+                replacement.rename_candidate(target)?;
+                return Ok(replacement.stage);
+            }
+            Err(error) => return Err(replacement.capture_error(target, "original", error)),
+        };
+        let path = replacement.stage.path().join(displaced);
+        if matches_file(&path, old, digest, &replacement.access, Some(file)).unwrap_or(false) {
+            return Ok(replacement.stage);
+        }
+        replacement.restore(target, displaced)
+    }
+}
+
 impl Replacement {
     /// Promote only a fully written candidate from the cache into private recovery storage.
     pub(in crate::sync) fn retain_for_exchange(mut self, storage: &Directory) -> io::Result<Self> {
@@ -102,11 +173,36 @@ impl Replacement {
     }
 
     pub(in crate::sync) fn publish(self, target: &Target<'_>, original: &[u8]) -> io::Result<()> {
+        self.publish_project(target, original, || Ok(()))
+    }
+
+    pub(in crate::sync) fn publish_project_checked<'a>(
+        self,
+        target: &Target<'_>,
+        original: &[u8],
+        authorize: impl FnOnce() -> io::Result<AuthorizedEdit<'a>>,
+    ) -> io::Result<()> {
+        let staged = self.digest;
+        self.publish_project(target, original, || {
+            let approved = authorize()?;
+            if blake3::hash(approved.bytes()) != staged {
+                return Err(stale());
+            }
+            Ok(())
+        })
+    }
+
+    fn publish_project(
+        self,
+        target: &Target<'_>,
+        original: &[u8],
+        before_write: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
         self.publish_using(
             target,
             original,
             Publication::Project,
-            || Ok(()),
+            before_write,
             |staged| staged.capture(target, CANDIDATE, "original"),
         )
         .map(drop)
@@ -148,38 +244,8 @@ impl Replacement {
     ) -> io::Result<Stage> {
         let file = target.revision.identity.as_file();
         file.try_lock().map_err(io::Error::from)?;
-        let result = (|| {
-            target.verify_against(original, Some(file))?;
-            let old = FileIdentity::read(file)?;
-            let digest = blake3::hash(original);
-            before_write()?;
-            let displaced = match capture(&self) {
-                Ok(displaced) => displaced,
-                Err(error)
-                    if publication == Publication::Project && exchange_unavailable(&error) =>
-                {
-                    // A failed Windows replacement may already have merged metadata into the candidate.
-                    if !matches_file(
-                        &self.stage.path().join(CANDIDATE),
-                        self.identity,
-                        self.digest,
-                        &self.access,
-                        None,
-                    )? {
-                        return Err(stale());
-                    }
-                    target.verify_against(original, Some(file))?;
-                    self.rename_candidate(target)?;
-                    return Ok(self.stage);
-                }
-                Err(error) => return Err(self.capture_error(target, "original", error)),
-            };
-            let path = self.stage.path().join(displaced);
-            if matches_file(&path, old, digest, &self.access, Some(file)).unwrap_or(false) {
-                return Ok(self.stage);
-            }
-            self.restore(target, displaced)
-        })();
+        let result = ValidatedChange::new(self, target, original, before_write)
+            .and_then(|change| change.publish(publication, capture));
         let _ = file.unlock();
         result
     }

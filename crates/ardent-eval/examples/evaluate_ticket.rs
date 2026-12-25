@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         assert_eq!(origin.via, tags[0]);
         assert_eq!(origin.sources, [Source::Entity(supplier)]);
 
-        rules.resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+        rules.resolve(&mut file, &mut ReceiverInputs::default())?;
         file.check_required(0, KEY)?;
         let result = priority(&file)?;
         let origin = file.origin(SLOT).ok_or("missing result origin")?;

@@ -2,27 +2,21 @@
 use std::collections::BTreeSet;
 use std::io;
 
-use ardent_core::actions::DraftProperty;
 use ardent_core::project_tags::{TagCatalog, TagDraft, TagHost};
-use ardent_core::properties::{EditKind, EditTarget, RequiredInput};
+use ardent_core::properties::EditTarget;
 use ardent_core::tags::{TagSource, ValueType};
 use crossterm::event::KeyCode;
 use ratatui::{Frame, layout::Rect, text::Line};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::keymap::Action;
+use crate::render;
 use crate::value_choices::ValueChoices;
-use crate::{ReferenceChoices, render};
 
 enum Field {
     Assign(ValueChoices),
     Name(String),
     Type(ValueChoices),
-    Property {
-        field: Box<DraftProperty>,
-        text: String,
-        choices: Option<ValueChoices>,
-    },
     Rename {
         name: String,
         revision: String,
@@ -98,11 +92,7 @@ impl TagInput {
     }
 
     pub(crate) fn creates_in_project_group(&self) -> bool {
-        self.target.is_none()
-            && matches!(
-                self.field,
-                Field::Name(_) | Field::Type(_) | Field::Property { .. }
-            )
+        self.target.is_none() && matches!(self.field, Field::Name(_) | Field::Type(_))
     }
 
     pub(crate) fn renaming(&self) -> bool {
@@ -144,27 +134,6 @@ impl TagInput {
                     choices.field_label()
                 )
             }
-            Field::Property { field, text, .. }
-                if field.value_type.item_type().is_some() && text.is_empty() =>
-            {
-                format!(
-                    "{} · {}: enter a JSON array",
-                    self.draft.name, field.declaration
-                )
-            }
-            Field::Property {
-                field,
-                text,
-                choices,
-            } => format!(
-                "{} · {}: {}",
-                self.draft.name,
-                field.declaration,
-                choices
-                    .as_ref()
-                    .map(ValueChoices::field_label)
-                    .unwrap_or_else(|| text.clone())
-            ),
             Field::Rename { text, .. } => format!("New tag name: {text}"),
             Field::Delete { name, uses, .. } => {
                 let unit = if *uses == 1 { "place" } else { "places" };
@@ -190,12 +159,9 @@ impl TagInput {
         orphans: &BTreeSet<String>,
     ) {
         match &self.field {
-            Field::Assign(choices)
-            | Field::Type(choices)
-            | Field::Property {
-                choices: Some(choices),
-                ..
-            } => render::dropdown::values(frame, area, row, column, choices, orphans, limit),
+            Field::Assign(choices) | Field::Type(choices) => {
+                render::dropdown::values(frame, area, row, column, choices, orphans, limit)
+            }
             _ => {}
         }
     }
@@ -207,20 +173,11 @@ impl TagInput {
                 let name = choices.query().strip_prefix('#').unwrap_or(choices.query());
                 choices.offer_creation(self.catalog.definitions.can_create_tag(name));
             }
-            Field::Type(choices)
-            | Field::Property {
-                choices: Some(choices),
-                ..
-            } => {
+            Field::Type(choices) => {
                 choices.navigate(key);
             }
             Field::Rename { text, caret, .. } => edit_name(text, caret, key),
-            Field::Name(text)
-            | Field::Property {
-                text,
-                choices: None,
-                ..
-            } => match key {
+            Field::Name(text) => match key {
                 KeyCode::Backspace => {
                     text.pop();
                 }
@@ -233,16 +190,12 @@ impl TagInput {
 
     fn choose_type(&mut self, name: String) -> io::Result<bool> {
         self.draft = TagDraft::new(name);
-        self.draft.required_fields(&self.catalog.definitions)?;
+        self.draft.check_identity(&self.catalog.definitions)?;
         self.field = Field::Type(tag_choices(&self.catalog, "system.tag"));
         Ok(false)
     }
 
-    pub(super) fn confirm(
-        &mut self,
-        references: &ReferenceChoices,
-        host: &dyn TagHost,
-    ) -> io::Result<bool> {
+    pub(super) fn confirm(&mut self, host: &dyn TagHost) -> io::Result<bool> {
         match &self.field {
             Field::Assign(choices) => {
                 if let Some(name) = choices.selected_creation() {
@@ -257,7 +210,7 @@ impl TagInput {
                     .ok_or_else(|| io::Error::other("Missing assignment target"))?;
                 let result = host.assign_tag(name, target);
                 self.draft.name = name.to_owned();
-                return self.finish(result);
+                return result.map(|()| true);
             }
             Field::Name(name) => {
                 return self.choose_type(name.strip_prefix('#').unwrap_or(name).into());
@@ -300,93 +253,15 @@ impl TagInput {
                     .ok_or_else(|| io::Error::other("Choose a base."))?
                     .into();
             }
-            Field::Property {
-                field,
-                text,
-                choices,
-            } => {
-                let value = match choices {
-                    Some(choices) => choices
-                        .value()
-                        .ok_or_else(|| io::Error::other("Choose a value."))?,
-                    None => text,
-                };
-                if field.parse_value(value).is_none() {
-                    return Err(io::Error::other(format!(
-                        "Invalid value for {}",
-                        field.declaration
-                    )));
-                }
-                if let Some(target) = self.target.as_mut()
-                    && let EditKind::Initialize { answers, .. } = &mut target.kind
-                {
-                    answers.insert(field.declaration.clone(), value.to_owned());
-                    if self.catalog.definitions.contains_tag(&self.draft.name) {
-                        let result = host.assign_tag(&self.draft.name, target);
-                        return self.finish(result);
-                    }
-                } else {
-                    self.draft
-                        .fields
-                        .insert(field.declaration.clone(), value.into());
-                }
-            }
         }
-        let (revision, outstanding) = host.preview_tag(&self.draft, &|| true)?;
-        if revision != self.catalog.revision {
+        let review = host.preview_tag(&self.draft, &|| true)?;
+        if review.catalog_revision() != self.catalog.revision {
             return Err(io::Error::other(
                 "The tag catalog changed. Review the draft again.",
             ));
         }
-        if let Some(mut field) = outstanding.into_iter().next() {
-            if field.value_type == ValueType::Reference {
-                let def = self
-                    .catalog
-                    .definitions
-                    .property_definition(&field.declaration)
-                    .ok_or_else(|| io::Error::other("Missing declaration"))?;
-                field.allowed_values = Some(references.load(&def)?);
-            }
-            let text = field
-                .suggestion
-                .clone()
-                .filter(|s| field.parse_value(s).is_some())
-                .unwrap_or_default();
-            let choices =
-                ValueChoices::for_creation_field(&field, &self.catalog.definitions, &text);
-            self.field = Field::Property {
-                field: Box::new(field),
-                text,
-                choices,
-            };
-            return Ok(false);
-        }
-        let result = host.create_tag(
-            &self.draft,
-            &self.catalog.revision,
-            self.target.as_ref(),
-            &|| true,
-        );
-        self.finish(result)
-    }
-
-    fn finish(&mut self, result: io::Result<()>) -> io::Result<bool> {
-        let Err(error) = result else { return Ok(true) };
-        let input = error.downcast::<RequiredInput>()?;
-        let target = self
-            .target
-            .as_mut()
-            .ok_or_else(|| io::Error::other("Missing assignment target"))?;
-        let field = Box::new(input.field.clone());
-        let text = field.suggestion.clone().unwrap_or_default();
-        let choices = ValueChoices::for_creation_field(&field, &self.catalog.definitions, &text);
-        target.kind.prompt(input);
-        self.field = Field::Property {
-            field,
-            text,
-            choices,
-        };
-        Ok(false)
+        let result = host.create_tag(&review, self.target.as_ref(), &|| true);
+        result.map(|()| true)
     }
 }
 

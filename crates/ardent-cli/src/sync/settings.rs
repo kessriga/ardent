@@ -155,8 +155,20 @@ pub(super) fn resolved_snapshot(
         path: path.clone(),
         source,
     })?;
+    let (project, dependencies) = resolve_text(root, user_dir, &text, mode)?;
+    Ok((project, text, dependencies))
+}
+
+pub(super) fn resolve_text(
+    root: &Path,
+    user_dir: Option<&Path>,
+    text: &str,
+    mode: Read,
+) -> Result<(Config, Resolution), SyncError> {
+    let dir = root.join(ARDENT_DIR);
+    let path = dir.join(config::FILE_NAME);
     let (mut project, dependencies) =
-        project_with_user(&dir, user_dir, &text, mode, Access::Recover)
+        project_with_user(&dir, user_dir, text, mode, Access::Recover)
             .map_err(|source| SyncError::Config { path, source })?;
     dependencies.enable(&mut project);
     if let Some(dir) = user_dir {
@@ -174,5 +186,5 @@ pub(super) fn resolved_snapshot(
             Err(error) => return Err(error),
         }
     }
-    Ok((project, text, dependencies))
+    Ok((project, dependencies))
 }

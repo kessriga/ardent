@@ -1,6 +1,6 @@
 use super::{CALL_FUEL, Instance, MAX_SOURCE_BYTES, RuntimeError, TagNamespace, rich};
 use crate::runtime::tags::{self, Registry};
-use ardent_core::actions::{CreateSignature, DraftNode, DraftProperty};
+use ardent_core::actions::{CreateSignature, DraftNode, DraftProperty, DraftRole};
 use std::collections::{BTreeMap, BTreeSet};
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "source-creation-drafts" });
@@ -224,18 +224,21 @@ pub(super) fn resolve(
         properties.push(DraftProperty {
             owner: binding.owner,
             declaration: binding.declaration,
-            required: arg.required,
+            role: if arg.required {
+                DraftRole::RequiredInput(arg.name.clone())
+            } else {
+                DraftRole::OptionalInput(arg.name.clone())
+            },
             value_type,
             allowed_values: None,
             description: None,
             constraint: None,
             suggestion: None,
             default_value: None,
-            stored: false,
         });
     }
     Ok(CreateSignature {
-        requirements_revision: String::new(),
+        context: Default::default(),
         child_type: child.into(),
         nodes,
         properties,
@@ -305,7 +308,7 @@ mod tests {
         let draft = resolve("rust", "rust.fn", shape, &args, &registry)?;
         assert_eq!(draft.properties[0].owner, ".");
         assert_eq!(draft.properties[0].declaration, "system.root.name");
-        assert!(!draft.properties[0].stored);
+        assert!(!draft.properties[0].stored());
         assert!(legacy("rust.fn", &[], &registry).is_none());
         assert!(legacy("rust.fn", &["description".into()], &registry).is_none());
         assert!(legacy("other.fn", &names, &registry).is_none());

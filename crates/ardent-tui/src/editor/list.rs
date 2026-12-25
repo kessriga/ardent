@@ -238,9 +238,7 @@ impl Draft {
                 .iter()
                 .filter_map(|v| list.kind.display(v))
                 .collect();
-            if !definition.required || list.items.len() > 1 {
-                options.push(REMOVE_REFERENCE.into());
-            }
+            options.push(REMOVE_REFERENCE.into());
             self.reference_repair = Some(format!(
                 "Unavailable reference at item {}: {stale}",
                 index + 1

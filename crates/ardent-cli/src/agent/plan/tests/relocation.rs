@@ -14,7 +14,7 @@ fn markdown_move_discovers_only_receiving_parents_and_checks_direct_invocations(
     fs::write(dir.path().join(".gitignore"), "ignored.md\n")?;
     let path = "a.md#Guide/Usage";
     let mut selected = project.select(path, None, Some(&|| true))?;
-    let offers = selected.collect_offers(path, &|| true)?;
+    let offers = selected.listed_actions(path, &|| true)?;
     let into = offers
         .workspace
         .iter()
@@ -709,7 +709,7 @@ fn recovery_resolves_matching_parent_grants_from_before_the_removal() -> io::Res
 }
 
 #[test]
-fn moving_a_child_validates_both_affected_parents_before_publication() -> io::Result<()> {
+fn moving_a_child_reports_both_affected_parents_after_publication() -> io::Result<()> {
     let source = b"# Guide\n## Usage\nText\n";
     let (dir, project) = format_project("markdown", "a.md", source)?;
     let root = dir.path();
@@ -738,77 +738,58 @@ tag-extensions:
 "#
             ),
         )?;
-        let mut selected = project.select(path, None, Some(&|| true))?;
-        let error = selected
-            .prepare_workspace(
-                &project,
-                path,
-                "move-node",
-                &["into".into(), "b.md#Manual".into()],
-                &Default::default(),
-                &|| true,
-            )
-            .expect_err("invalid move")
-            .to_string();
-        selected.finish_review()?;
+        fs::write(root.join("a.md"), source)?;
+        fs::write(root.join("b.md"), destination)?;
+        let (_, revision) = project.agent_outline("a.md", source, &|| true)?;
+        let mut revisions = BTreeMap::from([("a.md".into(), revision)]);
+        let plan: Plan = serde_json::from_value(json!({"steps":[
+            {"reason":"Move Usage","verb":"move-node","target":{"node_path":path},"arguments":["into","b.md#Manual"]}
+        ]}))?;
+        let review = plan.review(&project, &mut revisions, &|| true)?;
+        review.execute(&project, revisions, &|| true, &|_, _| {})?;
+        let report = sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
         assert!(
-            error.contains(affected) && error.contains("Keep the sections"),
-            "{error}"
+            report
+                .warnings
+                .iter()
+                .any(|m| m.contains(affected) && m.contains("Keep the sections")),
+            "{:?}",
+            report.warnings
         );
-        assert_eq!(fs::read(root.join("a.md"))?, source);
-        assert_eq!(fs::read_to_string(root.join("b.md"))?, destination);
         assert!(!root.join(".ardent/.pending-workspace-edit.yaml").exists());
     }
     Ok(())
 }
 
-fn rejected_transfer(root: &Path, project: &Project, name: &str, message: &str) -> io::Result<()> {
+fn transfer_with_warning(
+    root: &Path,
+    project: &Project,
+    name: &str,
+    message: &str,
+) -> io::Result<()> {
     let source = fs::read(root.join("a.md"))?;
     let destination = "# Manual\n";
     fs::write(root.join("b.md"), destination)?;
     sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
-    let view = root.join(".ardent/views/a.md").join(name);
-    let saved = fs::read(&view)?;
     let path = "a.md#Guide/Usage";
-    let mut selected = project.select(path, None, Some(&|| true))?;
-    let error = selected
-        .prepare_workspace(
-            project,
-            path,
-            "move-node",
-            &["into".into(), "b.md#Manual".into()],
-            &Default::default(),
-            &|| true,
-        )
-        .expect_err("invalid destination")
-        .to_string();
-    selected.finish_review()?;
+    let (_, revision) = project.agent_outline("a.md", &source, &|| true)?;
+    let mut revisions = BTreeMap::from([("a.md".into(), revision)]);
+    let plan: Plan = serde_json::from_value(json!({"steps":[
+        {"reason":"Move Usage","verb":"move-node","target":{"node_path":path},"arguments":["into","b.md#Manual"]}
+    ]}))?;
+    let review = plan.review(project, &mut revisions, &|| true)?;
+    review.execute(project, revisions, &|| true, &|_, _| {})?;
+    let report = sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
     assert!(
-        error.contains("b.md#Manual") && error.contains(message),
-        "{error}"
+        report
+            .warnings
+            .iter()
+            .any(|m| m.contains("b.md#Manual") && m.contains(message)),
+        "{:?}",
+        report.warnings
     );
-    assert_eq!(fs::read(root.join("a.md"))?, source);
-    assert_eq!(fs::read_to_string(root.join("b.md"))?, destination);
-    assert_eq!(fs::read(view)?, saved);
-    assert!(!root.join(".ardent/views/b.md").join(name).exists());
+    assert!(root.join(".ardent/views/b.md").join(name).exists());
     assert!(!root.join(".ardent/.pending-workspace-edit.yaml").exists());
-    Ok(())
-}
-
-fn install_deadline(metadata: &Path, node: &str) -> io::Result<()> {
-    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
-    for (name, wasm) in [("markdown-task", "view.wasm"), ("datetime", "value.wasm")] {
-        let installed = metadata.join("plugins").join(name);
-        fs::create_dir_all(&installed)?;
-        for file in ["plugin.yaml", wasm] {
-            fs::copy(release.join(name).join(file), installed.join(file))?;
-        }
-    }
-    let views = metadata.join("views/a.md");
-    fs::create_dir_all(&views)?;
-    let view = include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml")
-        .replace("notes.md#list.1/item.2", node);
-    fs::write(views.join("markdown-task.yaml"), view)?;
     Ok(())
 }
 
@@ -831,7 +812,7 @@ tag-extensions:
 "#,
     )?;
     install_deadline(&metadata, "a.md#Guide/Usage/list.1/item.1")?;
-    rejected_transfer(
+    transfer_with_warning(
         dir.path(),
         &project,
         "markdown-task.yaml",
@@ -868,7 +849,7 @@ tag-extensions:
             outline.nodes[2].fingerprint,
         ),
     )?;
-    rejected_transfer(dir.path(), &project, "@tags.yaml", "Only one descendant")
+    transfer_with_warning(dir.path(), &project, "@tags.yaml", "Only one descendant")
 }
 
 #[test]
@@ -887,6 +868,7 @@ tag-extensions:
     preconditions:
       move-node:
         - {name: unlocked, formula: 'node.name != "Locked"', message: Locked receiver}
+        - {name: supplied, formula: 'arguments != {}', message: Actual placement required}
         - name: placement
           formula: >-
             arguments.direction == "into" ? arguments.destination == "a.md#Manual" :
@@ -972,7 +954,7 @@ tag-extensions:
 }
 
 #[test]
-fn rewritten_references_must_still_satisfy_tag_and_node_rules() -> io::Result<()> {
+fn invariants_on_rewritten_references_do_not_block_review() -> io::Result<()> {
     let source = b"# Guide\n## Usage\n";
     for on_tag in [true, false] {
         let (dir, project) = format_project("markdown", "a.md", source)?;
@@ -1031,14 +1013,7 @@ tag-definitions:
                 {"reason":"Move heading","verb":verb,"target":{"node_path":"a.md#Guide/Usage"},"arguments":args}
             ]}))?;
             let mut revisions = BTreeMap::from([("a.md".into(), revision.clone())]);
-            let error = plan
-                .review(&project, &mut revisions, &|| true)
-                .expect_err("pinned reference")
-                .to_string();
-            assert!(
-                error.contains("Keep the original target"),
-                "{verb}: {error}"
-            );
+            plan.review(&project, &mut revisions, &|| true)?;
             assert_eq!(fs::read(root.join("a.md"))?, source);
             assert_eq!(fs::read(root.join("b.md"))?, b"# Manual\n");
             assert_eq!(fs::read(&config)?, original);
@@ -1294,16 +1269,17 @@ tag-extensions:
             project.agent_outline("c.md", index, &|| true)?.1,
         ),
     ]);
-    let error = plan
-        .review(&project, &mut revisions, &|| true)
-        .expect_err("proposed heading pins the old reference")
-        .to_string();
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let report = sync::run(root).map_err(|e| io::Error::other(e.to_string()))?;
     assert!(
-        error.contains("Keep the pinned reference") && error.contains("c.md#Pinned"),
-        "{error}"
+        report
+            .warnings
+            .iter()
+            .any(|m| m.contains("Keep the pinned reference") && m.contains("c.md#Pinned")),
+        "{:?}",
+        report.warnings
     );
-    assert_eq!(fs::read(root.join("c.md"))?, index);
-    assert_eq!(fs::read(root.join("a.md"))?, source);
     Ok(())
 }
 
@@ -1350,7 +1326,7 @@ tag-extensions:
 }
 
 #[test]
-fn moving_an_invalid_heading_must_fix_its_own_violation() -> io::Result<()> {
+fn moving_an_invalid_heading_does_not_require_a_repair() -> io::Result<()> {
     let source = b"# Guide\n## Bad\n# Manual\n";
     let (dir, project) = format_project("markdown", "a.md", source)?;
     fs::write(dir.path().join("b.md"), "# Remote\n")?;
@@ -1367,21 +1343,14 @@ tag-extensions:
     let path = "a.md#Guide/Bad";
     let mut selected = project.select(path, None, Some(&|| true))?;
     for parent in ["a.md#Manual", "b.md#Remote"] {
-        let error = selected
-            .prepare_workspace(
-                &project,
-                path,
-                "move-node",
-                &["into".into(), parent.into()],
-                &Default::default(),
-                &|| true,
-            )
-            .expect_err("invalid moved node")
-            .to_string();
-        assert!(
-            error.contains(&format!("{parent}/Bad")) && error.contains("Rename me"),
-            "{error}"
-        );
+        selected.prepare_workspace(
+            &project,
+            path,
+            "move-node",
+            &["into".into(), parent.into()],
+            &Default::default(),
+            &|| true,
+        )?;
     }
     selected.finish_review()?;
     assert_eq!(fs::read(dir.path().join("a.md"))?, source);

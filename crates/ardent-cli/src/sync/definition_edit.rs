@@ -6,8 +6,10 @@ use std::path::Path;
 
 use ardent_core::config::{self, Config};
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, PropertyOwner};
-use ardent_core::tags::TagDefinitions;
+use ardent_core::tags::{TagDefinitions, ValueType};
+use ardent_core::view::FieldValue;
 use ardent_core::{layout, yaml};
+use ardent_eval::predicates;
 use yaml_edit::anchor_resolution::{DocumentResolvedExt, MappingMergedExt};
 use yaml_edit::{Document, Mapping, YamlFile, YamlValue};
 
@@ -45,26 +47,22 @@ pub(super) fn commit(
             &member.property_definition(),
         )?;
     }
-    let (edited, candidate) =
-        edit_with(&original, target, value, &report.tag_definitions, |text| {
-            super::settings::project(root, text, super::settings::Read::Browse)
-        })?;
+    let (edited, candidate) = edit_with(
+        &original,
+        target,
+        value,
+        &report.tag_definitions,
+        |text| super::settings::project(root, text, super::settings::Read::Browse),
+        |value| predicates::check_tag_edit(report, target, value),
+    )?;
     let declaration = Declaration {
         dir: root,
         report,
         definitions: &candidate.tag_definitions,
         target,
     };
-    let (receivers, catalog) = declaration.check(value, (&original, &edited))?;
+    let catalog = declaration.check(value, (&original, &edited))?;
     let edited = capture_new_references(root, report, edited, &candidate, catalog)?;
-    if let Some(validator) = receivers {
-        return views::requirements::publish(
-            declaration,
-            validator,
-            (&original, &edited, value),
-            active,
-        );
-    }
     publish(root, &original, &edited, || {
         if !active() {
             return Err(io::Error::new(
@@ -143,7 +141,15 @@ pub(in crate::sync) fn edit(
     value: &str,
     resolved: &TagDefinitions,
 ) -> io::Result<String> {
-    edit_with(original, target, value, resolved, Config::browse_settings).map(|(text, _)| text)
+    edit_with(
+        original,
+        target,
+        value,
+        resolved,
+        Config::browse_settings,
+        |_| Ok(()),
+    )
+    .map(|(text, _)| text)
 }
 
 fn edit_with(
@@ -152,6 +158,7 @@ fn edit_with(
     value: &str,
     resolved: &TagDefinitions,
     parse: impl Fn(&str) -> Result<Config, config::ConfigError>,
+    check_field: impl FnOnce(Option<(ValueType, &FieldValue)>) -> io::Result<()>,
 ) -> io::Result<(String, Config)> {
     let mut expected = parse(original).map_err(io::Error::other)?;
     let file = original.parse::<YamlFile>().map_err(io::Error::other)?;
@@ -252,6 +259,7 @@ fn edit_with(
                 defs.set_tag_field(owner, key, value)
                     .map_err(io::Error::other)?
             };
+            check_field(typed.as_ref().map(|v| (*declaration, v)))?;
             let keys = defs.owned_empty_tag_fields(owner).ok_or_else(stale)?;
             if was_empty != keys.contains(key) {
                 let (mapping, _) = mapping_at(&doc, section, [owner.as_str()])?;

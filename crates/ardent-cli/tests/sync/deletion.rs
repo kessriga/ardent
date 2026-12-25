@@ -28,7 +28,288 @@ fn successful(output: Output) -> Result<String, Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn a_required_tag_reference_protects_its_target_without_nodes_or_invariants() -> TestResult {
+fn deletion_recognizes_a_direct_child_among_descendants() -> TestResult {
+    let project = Project::new()?;
+    let source = "# Keep\n## Child\n";
+    project.write("notes.md", source)?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      broken: {type: integer, formula: "1 / 0"}
+    preconditions:
+      delete-node:
+        - name: protect
+          message: Keep the direct child
+          formula: >-
+            node == entity && !descendants.exists(d, d.name == "Child" && d in children)
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    let delete = |verb: &str| action(&project, &[verb, "notes.md#Keep", "delete-node"]);
+    for verb in ["preview", "run"] {
+        let output = delete(verb)?;
+        let error = String::from_utf8(output.stderr)?;
+        assert!(!output.status.success(), "{verb}");
+        assert!(
+            error.contains("Keep the direct child") && error.contains("condition is false"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(project.path("notes.md"))?, source);
+    }
+    project.write("notes.md", "# Keep\n## Other\n### Child\n")?;
+    successful(delete("preview")?)?;
+    Ok(())
+}
+
+#[test]
+fn deletion_checks_each_childs_own_local_property() -> TestResult {
+    let project = Project::new()?;
+    let source = "# Parent\n## Child\n";
+    project.write("README.md", source)?;
+    project.sync()?.assert_success();
+    let structure = ardent_core::structure::Structure::from_yaml(&project.structure("README.md")?)?;
+    let parent = &structure.outline.nodes[1];
+    let child = &structure.outline.nodes[2];
+    let view = |properties: &str, fields: &str| {
+        project.write(
+            ".ardent/views/README.md/@tags.yaml",
+            &format!(
+                r#"schema: 1
+entries:
+- id: '0000000001'
+  anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}
+  properties: {{priority: integer}}
+  fields: {{self.priority: 3}}
+- id: '0000000002'
+  anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}
+  properties: {properties}
+  fields: {fields}
+"#,
+                parent.path, parent.fingerprint, child.path, child.fingerprint
+            ),
+        )
+    };
+    for nodes in ["children", "descendants"] {
+        project.write(".ardent/config.yaml", &format!(r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    preconditions:
+      delete-node:
+        - name: local
+          message: Check priority
+          formula: "{nodes}.all(c, !('self.priority' in c.properties) || c.properties['self.priority'] < 4)"
+tag-extensions:
+  markdown.heading: {{tags: [review]}}
+"#))?;
+        let delete = |verb: &str| action(&project, &[verb, "README.md#Parent", "delete-node"]);
+        view("{}", "{}")?;
+        successful(delete("preview")?)?;
+        view("{priority: integer}", "{self.priority: 3}")?;
+        successful(delete("preview")?)?;
+        for (properties, fields, reason) in [
+            (
+                "{priority: integer}",
+                "{self.priority: 4}",
+                "condition is false",
+            ),
+            (
+                "{priority: {type: integer, formula: '1 / 0'}}",
+                "{}",
+                "Division by zero",
+            ),
+        ] {
+            view(properties, fields)?;
+            for verb in ["preview", "run"] {
+                let output = delete(verb)?;
+                let error = String::from_utf8(output.stderr)?;
+                assert!(!output.status.success(), "{nodes} {reason} {verb}");
+                assert!(
+                    error.contains("Check priority") && error.contains(reason),
+                    "{error}"
+                );
+                assert_eq!(fs::read_to_string(project.path("README.md"))?, source);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn local_property_lookups_wait_for_execution_on_the_selected_node() -> TestResult {
+    let project = Project::new()?;
+    project.write("README.md", "# Keep\n# Other\n")?;
+    project.sync()?.assert_success();
+    let structure = ardent_core::structure::Structure::from_yaml(&project.structure("README.md")?)?;
+    let first = &structure.outline.nodes[1];
+    project.write(".ardent/views/README.md/@tags.yaml", &format!(
+        "schema: 1\nentries:\n- id: 4k2m9qx7tb\n  anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}\n  properties: {{priority: integer}}\n  fields: {{self.priority: 3}}\n",
+        first.path, first.fingerprint))?;
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: integer
+      label: {type: string, formula: 'node.name == "Keep" ? property(self.priority).name : "skip"'}
+    preconditions:
+      delete-node:
+        - name: local
+          message: Check priority
+          formula: "property('self.priority') != property(review.priority)"
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#;
+    project.write(".ardent/config.yaml", config)?;
+    let result = project.sync()?;
+    result.assert_success();
+    assert!(
+        !result.stderr().contains("unknown declaration"),
+        "{}",
+        result.stderr()
+    );
+    let preview = |node: &str| action(&project, &["preview", node, "delete-node"]);
+    successful(preview("README.md#Keep")?)?;
+    let missing = preview("README.md#Other")?;
+    assert!(!missing.status.success());
+    let diagnostic = String::from_utf8(missing.stderr)?;
+    assert!(
+        diagnostic.contains("unknown declaration self.priority"),
+        "{diagnostic}"
+    );
+    project.write(
+        ".ardent/config.yaml",
+        &config.replace(
+            "property('self.priority')",
+            "true || property(self.priority)",
+        ),
+    )?;
+    successful(preview("README.md#Other")?)?;
+    Ok(())
+}
+
+#[test]
+fn a_double_limit_cannot_round_down_the_count_that_blocks_deletion() -> TestResult {
+    let project = Project::new()?;
+    let source = "# Keep\n";
+    project.write("README.md", source)?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      floor: {type: number, formula: '9007199254740992'}
+      count: {type: number, formula: 'node.properties.floor + 1u'}
+    preconditions:
+      delete-node:
+        - {name: limit, formula: 'node.properties.count <= 9007199254740992.0', message: Too many}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    for verb in ["preview", "run"] {
+        let output = action(&project, &[verb, "README.md#Keep", "delete-node"])?;
+        let error = String::from_utf8(output.stderr)?;
+        assert!(!output.status.success(), "{verb}");
+        assert!(error.contains("Too many (condition is false)"), "{error}");
+        assert_eq!(fs::read_to_string(project.path("README.md"))?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failed_calculation_cannot_look_absent_during_deletion() -> TestResult {
+    let project = Project::new()?;
+    let source = "# Keep\n";
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      count: {type: integer, formula: '1 / 0'}
+    preconditions:
+      delete-node:
+        - name: protect
+          message: Locked
+          formula: "{rule}"
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#;
+    project.write("README.md", source)?;
+    for rule in [
+        "!node.properties.exists(k,k=='count')",
+        "!has(node.properties.count) || node.name == 'Keep'",
+    ] {
+        let config = config.replace("{rule}", rule);
+        project.write(".ardent/config.yaml", &config)?;
+        for verb in ["preview", "run"] {
+            let output = action(&project, &[verb, "README.md#Keep", "delete-node"])?;
+            let error = String::from_utf8(output.stderr)?;
+            assert!(!output.status.success(), "{verb}");
+            assert!(
+                error.contains("review.count") && error.contains("Division by zero"),
+                "{error}"
+            );
+            assert_eq!(fs::read_to_string(project.path("README.md"))?, source);
+            assert_eq!(
+                fs::read_to_string(project.path(".ardent/config.yaml"))?,
+                config
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_filtered_child_can_select_the_property_that_blocks_deletion() -> TestResult {
+    let project = Project::new()?;
+    let source = "# Probe\n\n## F\n\n## T\n";
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      count: {type: integer, formula: '4'}
+tag-extensions:
+  markdown.heading:
+    tags: [review]
+    preconditions:
+      delete-node:
+        - name: protect
+          message: Locked
+          formula: >-
+            !(((children[0].name=='T'?'zz':'co') +
+            (([0]+children.map(c,c.name=='T'?c.name:0)).filter(k,type(k)==string)[0]=='T'?'unt':'xx'))
+            in node.properties)
+"#;
+    project.write("README.md", source)?;
+    project.write(".ardent/config.yaml", config)?;
+    for verb in ["preview", "run"] {
+        let output = action(&project, &[verb, "README.md#Probe", "delete-node"])?;
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{message}");
+        assert!(
+            message.contains("#markdown.heading.@delete-node.protect: Locked (condition is false)"),
+            "{message}"
+        );
+        assert_eq!(fs::read_to_string(project.path("README.md"))?, source);
+        assert_eq!(
+            fs::read_to_string(project.path(".ardent/config.yaml"))?,
+            config
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn deleting_a_target_reports_the_invalid_reference_on_an_unused_tag() -> TestResult {
     let project = Project::new()?;
     let file = "other.md";
     let config = r#"schema: 1
@@ -42,20 +323,14 @@ tag-definitions:
     project.write(".ardent/config.yaml", config)?;
     project.write(file, "# Target\n")?;
     for verb in ["preview", "run"] {
-        let output = action(&project, &[verb, "other.md#Target", "delete-node"])?;
-        let message = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success(), "{message}");
-        assert!(
-            message.contains("#review: review.link") && message.contains("@[other.md#Target]"),
-            "{message}"
-        );
-        assert_eq!(fs::read_to_string(project.path(file))?, "# Target\n");
+        successful(action(&project, &[verb, "other.md#Target", "delete-node"])?)?;
+        let expected = if verb == "preview" { "# Target\n" } else { "" };
+        assert_eq!(fs::read_to_string(project.path(file))?, expected);
         assert_eq!(
             fs::read_to_string(project.path(".ardent/config.yaml"))?,
             config
         );
     }
-    project.write(file, "")?;
     for _ in 0..2 {
         let sync = project.sync()?;
         sync.assert_success();
@@ -67,9 +342,8 @@ tag-definitions:
 }
 
 #[test]
-fn deleting_a_calculated_target_checks_unchanged_files_before_writing() -> TestResult {
+fn deleting_a_calculated_target_reports_errors_in_unchanged_files() -> TestResult {
     let project = Project::new()?;
-    project.write("other.md", "# Target\n")?;
     project.write("notes.md", "# Referrer\n")?;
     let config = r#"schema: 1
 formats: {markdown: {}}
@@ -89,16 +363,26 @@ tag-extensions:
 "#,
     ] {
         project.write(".ardent/config.yaml", &format!("{config}{rule}"))?;
+        project.write("other.md", "# Target\n")?;
         for verb in ["preview", "run"] {
-            let result = action(&project, &[verb, "other.md#Target", "delete-node"])?;
-            let message = String::from_utf8_lossy(&result.stderr);
-            assert!(!result.status.success(), "{message}");
-            assert!(message.contains("review.link"), "{message}");
-            if !rule.is_empty() {
-                assert!(message.contains("Expected a valid link"), "{message}");
-            }
-            assert_eq!(fs::read_to_string(project.path("other.md"))?, "# Target\n");
+            successful(action(&project, &[verb, "other.md#Target", "delete-node"])?)?;
         }
+        let report = project.sync()?;
+        report.assert_success();
+        let warnings = report.stderr();
+        assert!(
+            warnings.contains("notes.md#Referrer: review.link"),
+            "{warnings}"
+        );
+        assert_eq!(
+            warnings.contains("Expected a valid link"),
+            !rule.is_empty(),
+            "{warnings}"
+        );
+        assert_eq!(
+            fs::read_to_string(project.path("notes.md"))?,
+            "# Referrer\n"
+        );
     }
     Ok(())
 }

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ardent_core::actions::{Created, Initialization, SourceActions};
+use ardent_core::actions::{Created, DraftRole, Initialization, PropertyBinding, SourceActions};
 use ardent_core::outline::ScannedNode;
 use crossterm::event::KeyCode::{self, Char, Down, Enter, Esc, Tab};
 use crossterm::event::KeyEventKind;
@@ -19,11 +19,7 @@ struct Fixture {
     submissions: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
-impl SourceActions for Fixture {
-    fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
-        Ok(self.types.clone())
-    }
-
+impl Fixture {
     fn create(
         &mut self,
         parent: &str,
@@ -47,11 +43,17 @@ impl SourceActions for Fixture {
             refresh_error: (name == "retry").then(|| "initial refresh failed".into()),
         })
     }
+}
+
+impl SourceActions for Fixture {
+    fn list(&mut self, _: &str, _: &str) -> io::Result<Vec<CreateSignature>> {
+        Ok(self.types.clone())
+    }
 
     fn preview(
         &mut self,
-        _: &str,
-        _: &str,
+        parent: &str,
+        revision: &str,
         request: &PreviewRequest,
         _: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
@@ -78,10 +80,11 @@ impl SourceActions for Fixture {
             .map_err(io::Error::other)?
         {
             Initialization::Outstanding(properties) => Ok(ActionPreview::Outstanding {
-                scope: "fixture".into(),
+                scope: offer.scope(parent, revision)?,
                 properties,
             }),
             Initialization::Complete(values) => {
+                let values: Vec<_> = values.written().map(|(_, text)| text).collect();
                 if values.first().is_some_and(|v| v.starts_with("duplicate")) {
                     return Err(io::Error::other(
                         "name already exists in this implementation",
@@ -143,14 +146,17 @@ impl SourceActions for Fixture {
 
 fn signature(kind: &str, fields: &[(&str, bool)]) -> CreateSignature {
     CreateSignature {
-        requirements_revision: String::new(),
+        context: Default::default(),
         child_type: kind.into(),
         nodes: vec![],
         properties: fields
             .iter()
             .map(|(name, required)| DraftProperty {
-                stored: false,
-                required: *required,
+                role: if *required {
+                    DraftRole::RequiredInput((*name).into())
+                } else {
+                    DraftRole::OptionalInput((*name).into())
+                },
                 owner: ".".into(),
                 declaration: format!("system.root.{name}"),
                 value_type: ValueType::String,
@@ -248,8 +254,8 @@ fn message_bar_completes_and_previews_only_the_selected_child() {
         browser.bar_input().expect("bar").values[0],
         "  >system.create"
     );
-    type_line(&mut browser, " rust.f ready", &load);
-    for _ in 0..6 {
+    type_line(&mut browser, " rust.f --name ready", &load);
+    for _ in 0..13 {
         press(&mut browser, KeyCode::Left, &load);
     }
     let narrow = snapshot(&browser, 26, 9).0;
@@ -258,13 +264,13 @@ fn message_bar_completes_and_previews_only_the_selected_child() {
     press(&mut browser, Tab, &load);
     assert_eq!(
         browser.bar_input().expect("bar").values[0],
-        "  >system.create rust.fn ready"
+        "  >system.create rust.fn --name ready"
     );
     press(&mut browser, KeyCode::End, &load);
     press(&mut browser, Tab, &load);
     assert_eq!(
         browser.bar_input().expect("bar").values[0],
-        "  >system.create rust.fn \"ready for review\""
+        "  >system.create rust.fn --name \"ready for review\""
     );
     press(&mut browser, Enter, &load);
     let (rows, page) = snapshot(&browser, 110, 30);
@@ -297,6 +303,102 @@ fn message_bar_completes_and_previews_only_the_selected_child() {
 }
 
 #[test]
+fn message_bar_completes_only_unused_creation_flags() {
+    let mut browser = Browser::new(files(None));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![signature(
+            "rust.field",
+            &[("name", true), ("declared-type", true)],
+        )],
+        submissions: Default::default(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    type_line(&mut browser, ":>create rust.field --name=count ", &load);
+    press(&mut browser, Tab, &load);
+    assert_eq!(
+        browser.bar_input().expect("draft").values[0],
+        ">create rust.field --name=count --declared-type"
+    );
+    press(&mut browser, Esc, &load);
+    type_line(
+        &mut browser,
+        ":>create rust.field --nam count --declared-type u32",
+        &load,
+    );
+    for _ in 0.." count --declared-type u32".len() {
+        press(&mut browser, KeyCode::Left, &load);
+    }
+    press(&mut browser, Tab, &load);
+    assert_eq!(
+        browser.bar_input().expect("draft").values[0],
+        ">create rust.field --name count --declared-type u32"
+    );
+    for existing in ["--name count", "--name=count"] {
+        press(&mut browser, Esc, &load);
+        type_line(
+            &mut browser,
+            &format!(":>create rust.field  {existing}"),
+            &load,
+        );
+        for _ in 0..=existing.len() {
+            press(&mut browser, KeyCode::Left, &load);
+        }
+        press(&mut browser, Tab, &load);
+        assert_eq!(
+            browser.bar_input().expect("draft").values[0],
+            format!(">create rust.field --declared-type {existing}")
+        );
+    }
+}
+
+#[test]
+fn message_bar_completes_each_side_of_a_joined_creation_flag() {
+    let mut browser = Browser::new(files(None));
+    let mut offer = signature("rust.field", &[("name", true), ("declared-type", true)]);
+    offer.properties[0].allowed_values = Some(vec![FieldValue::Text("ready for review".into())]);
+    let submissions = Arc::new(Mutex::new(Vec::new()));
+    browser.actions = Some(Arc::new(Mutex::new(Fixture {
+        types: vec![offer],
+        submissions: submissions.clone(),
+    })));
+    let load = |_: &str| Ok(document(None));
+    press(&mut browser, Enter, &load);
+    for (flag, completed) in [
+        ("--na=ready", "--name=\"ready for review\""),
+        ("--na=\"ready\"", "--name=\"ready for review\""),
+        ("--na=", "--name=\"ready for review\""),
+        ("\"--na=ready\"", "\"--name=ready for review\""),
+        ("\"--na=\"", "\"--name=ready for review\""),
+        ("\"--na\"=\"ready\"", "--name=\"ready for review\""),
+    ] {
+        type_line(
+            &mut browser,
+            &format!(":>create rust.field {flag} --declared-type u32"),
+            &load,
+        );
+        let (_, value) = flag.split_once('=').expect("assignment");
+        for _ in 0..format!("={value} --declared-type u32").chars().count() {
+            press(&mut browser, KeyCode::Left, &load);
+        }
+        press(&mut browser, Tab, &load);
+        let (name, _) = completed.split_once('=').expect("completed assignment");
+        assert_eq!(
+            browser.bar_input().expect("draft").values[0],
+            format!(">create rust.field {name}={value} --declared-type u32")
+        );
+        press(&mut browser, KeyCode::Right, &load);
+        press(&mut browser, Tab, &load);
+        assert_eq!(
+            browser.bar_input().expect("draft").values[0],
+            format!(">create rust.field {completed} --declared-type u32")
+        );
+        press(&mut browser, Esc, &load);
+    }
+    assert!(submissions.lock().expect("submissions").is_empty());
+}
+
+#[test]
 fn message_bar_preserves_bad_arguments_and_collects_missing_ones() {
     let mut browser = Browser::new(files(None));
     let submissions = Arc::new(Mutex::new(Vec::new()));
@@ -316,7 +418,7 @@ fn message_bar_preserves_bad_arguments_and_collects_missing_ones() {
         ">create rust.struct",
         ">create rust.fn x y",
         ">create rust.fn \"x",
-        ">create rust.fn duplicate",
+        ">create rust.fn --name duplicate",
     ] {
         type_line(&mut browser, &format!(":{line}"), &load);
         press(&mut browser, Enter, &load);
@@ -328,7 +430,7 @@ fn message_bar_preserves_bad_arguments_and_collects_missing_ones() {
     for (line, prompt) in [
         (":>create", "rust.mod"),
         (":>create rust.fn", "⚬ name:"),
-        (":>create rust.fn reset", "Apply reviewed edit?"),
+        (":>create rust.fn --name reset", "Apply reviewed edit?"),
     ] {
         type_line(&mut browser, line, &load);
         press(&mut browser, Enter, &load);
@@ -381,7 +483,7 @@ fn refresh_or_escape_discards_a_deferred_command() {
     let load = |_: &str| Ok(document(None));
     press(&mut browser, Enter, &load);
     let _busy = host.lock().expect("hold discovery");
-    for c in ":>create rust.fn reset".chars() {
+    for c in ":>create rust.fn --name reset".chars() {
         browser.key(Char(c), 12, false, &load);
     }
     browser.key(Enter, 12, false, &load);
@@ -393,7 +495,7 @@ fn refresh_or_escape_discards_a_deferred_command() {
     assert!(browser.pending_action.is_none());
     assert_eq!(
         browser.bar_input().expect("draft").values[0],
-        ">create rust.fn reset"
+        ">create rust.fn --name reset"
     );
     let _busy = host.lock().expect("hold replacement lookup");
     browser.refresh(files(None), &load);
@@ -577,11 +679,11 @@ fn contextual_validation_refocuses_the_invalid_field_for_replacement() {
         caret: 9,
         selected: false,
     };
-    assert!(arguments.submit(&offer.properties, |_| true).is_err());
+    assert!(arguments.submit(&offer.properties).is_err());
     assert_eq!(arguments.focus, 1);
     arguments.edit(Char('2'));
     let bindings = arguments
-        .submit(&offer.properties, |_| true)
+        .submit(&offer.properties)
         .expect("corrected priority");
     assert_eq!(bindings[1].value, "2");
 }
@@ -593,6 +695,7 @@ fn a_partial_preview_keeps_both_owners_and_allows_correction_before_confirmation
         &[("name", true), ("name", true), ("declared-type", true)],
     );
     offer.properties[1].owner = "first-field".into();
+    offer.properties[1].role = DraftRole::RequiredInput("field-name".into());
     offer.properties[2].owner = "first-field".into();
     offer.properties[2].declaration = "rust.field.declared-type".into();
     let calls = Arc::new(Mutex::new(Vec::new()));
@@ -609,11 +712,23 @@ fn a_partial_preview_keeps_both_owners_and_allows_correction_before_confirmation
     }
     press(&mut browser, Enter, &load);
     let form = snapshot(&browser, 100, 24).0.join("\n");
-    assert!(form.contains("first-field / name:") && form.contains("first-field / declared-type:"));
+    assert!(
+        form.contains("first-field / field-name:") && form.contains("first-field / declared-type:")
+    );
+    assert!(
+        form.contains("--field-name (system.root.name on first-field)")
+            && form.contains("\nAlt+Enter newline"),
+        "{form}"
+    );
     for c in "byte".chars() {
         press(&mut browser, Char(c), &load);
     }
     press(&mut browser, Tab, &load);
+    let form = snapshot(&browser, 110, 24).0.join("\n");
+    assert!(
+        form.contains("--declared-type (rust.field.declared-type on first-field)"),
+        "{form}"
+    );
     for c in "u8".chars() {
         press(&mut browser, Char(c), &load);
     }
@@ -790,7 +905,7 @@ fn focus_first_required_argument_and_cancel_before_submission() {
         snapshot(&browser, 110, 30)
             .0
             .join("\n")
-            .contains("name is required")
+            .contains("Enter --name (system.root.name on .)")
     );
     press(&mut browser, Char('r'), &load);
     press(&mut browser, Tab, &load);
@@ -934,36 +1049,35 @@ fn type_and_partial_previews_replay_buffered_fields_but_require_fresh_confirmati
 }
 
 #[test]
-fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_changes() {
-    let offer = signature("rust.union", &[("name", true)]);
-    let name = offer.properties[0].clone();
-    let mut note = signature("review", &[("note", true)]).properties.remove(0);
-    note.declaration = "review.note".into();
-    note.owner = "generated/child".into();
-    note.stored = true;
+fn correcting_a_format_input_preserves_multiline_text_and_explicit_stored_bindings() {
+    let mut offer = signature("rust.union", &[("name", true), ("note", true)]);
+    offer.properties[1].owner = "first-field".into();
+    offer.properties[1].declaration = "demo.note".into();
+    let note = offer.properties[1].clone();
     let mut draft = Draft::new(
         "types.rs".into(),
         "rev".into(),
         vec![offer],
         &TagDefinitions::default(),
     );
-    let initial = create_request("rust.union");
-    draft.receive(
-        initial,
-        ActionPreview::Outstanding {
-            scope: "source".into(),
-            properties: vec![name],
+    let mut first = create_request("rust.union");
+    first.scope = Some("source".into());
+    first.initialization = vec![
+        PropertyBinding {
+            owner: ".".into(),
+            declaration: "system.root.name".into(),
+            value: "U".into(),
         },
-        &TagDefinitions::default(),
-    );
-    draft.key(Char('U').into());
-    let Some(Operation::Preview(first, _)) = draft.key(Enter.into()) else {
-        unreachable!()
-    };
+        PropertyBinding {
+            owner: ".".into(),
+            declaration: "review.priority".into(),
+            value: "5".into(),
+        },
+    ];
     draft.receive(
         first,
         ActionPreview::Outstanding {
-            scope: "generated".into(),
+            scope: "source".into(),
             properties: vec![note],
         },
         &TagDefinitions::default(),
@@ -975,9 +1089,9 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
     let Some(Operation::Preview(unchanged, _)) = draft.key(Enter.into()) else {
         unreachable!()
     };
-    assert_eq!(unchanged.scope.as_deref(), Some("generated"));
-    assert_eq!(unchanged.initialization[1].value, "a\nb");
-    assert_eq!(unchanged.initialization[1].owner, "generated/child");
+    assert_eq!(unchanged.scope.as_deref(), Some("source"));
+    assert_eq!(unchanged.initialization[2].value, "a\nb");
+    assert_eq!(unchanged.initialization[2].owner, "first-field");
     let guides = render::Guides::new(std::iter::once(false), 2);
     let lines = draft.lines(&guides, 80, &Default::default());
     assert_eq!(lines.len(), 4);
@@ -997,19 +1111,19 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
             "{lines:?}"
         );
     }
-    if let Step::Fields(properties, _) = &mut draft.step {
-        properties[1].allowed_values = Some(Vec::new());
-    }
     let Some(Operation::Preview(changed, _)) = draft.key(Enter.into()) else {
         unreachable!()
     };
     assert_eq!(changed.scope.as_deref(), Some("source"));
-    assert_eq!(changed.initialization.len(), 1);
-    assert_eq!(changed.initialization[0].value, "V");
+    assert_eq!(changed.initialization.len(), 3);
+    assert_eq!(changed.initialization[0].declaration, "review.priority");
+    assert_eq!(changed.initialization[0].value, "5");
+    assert_eq!(changed.initialization[1].value, "V");
+    assert_eq!(changed.initialization[2].value, "a\nb");
     draft.receive(
         unchanged,
         ActionPreview::Complete {
-            notes: Vec::new(),
+            notes: vec!["store review.priority = 5 on \"types.rs#U\"".into()],
             moves: Vec::new(),
             replacements: Vec::new(),
             node_path: "types.rs#U".into(),
@@ -1024,16 +1138,20 @@ fn correcting_a_dynamic_field_preserves_its_value_and_refreshes_scope_if_source_
         unreachable!()
     };
     page.create = Some(Box::new(draft));
-    for key in "ljjjl".chars() {
+    for key in "ljjjjl".chars() {
         press(&mut browser, Char(key), &load);
     }
     let rows = snapshot(&browser, 110, 30).0.join("\n");
-    assert!(rows.contains("⚬ system.root.name: \"U\""), "{rows}");
     assert!(
-        rows.contains("⚬ generated/child / review.note (2 lines)"),
+        rows.contains("store review.priority = 5 on \"types.rs#U\""),
         "{rows}"
     );
-    for key in "jjv".chars() {
+    assert!(rows.contains("⚬ system.root.name: \"U\""), "{rows}");
+    assert!(
+        rows.contains("⚬ first-field / demo.note (2 lines)"),
+        "{rows}"
+    );
+    for key in "jjjv".chars() {
         press(&mut browser, Char(key), &load);
     }
     assert_eq!(browser.text_viewer.as_ref().expect("note").text, "a\nb");

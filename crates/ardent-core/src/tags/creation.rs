@@ -1,14 +1,240 @@
-//! Resolve a format's prospective nodes against the declarations in force at each draft owner.
-use std::collections::{BTreeMap, BTreeSet};
+//! Bind the format inputs first. Only the scanned outline can supply stored property owners.
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::{
-    DeclarationError, NODE, PropertyDefinition, TagApplication, TagDefinitions, TagReference,
+    AssignmentError, DeclarationError, Defaults, TagApplication, TagDefinitions, TagReference,
 };
-use crate::actions::{CreateSignature, DraftNode, DraftProperty};
-use crate::view::Fields;
+use crate::actions::{CreateSignature, CreationInputs, DraftNode, DraftProperty};
+use crate::outline::{self, Node, Outline};
+use crate::view::{Anchor, FieldValue, Fields, Reference, ViewEntry};
+use indexmap::IndexMap;
+use serde::Serialize;
 
-/// Maximum size of one proposed or verified creation subtree.
+/// A catalog or parent membership change invalidates partial construction answers.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CreationContext {
+    catalog: u64,
+    parent_tags: Vec<String>,
+}
+
+/// Use the same parent membership for grants and inherited defaults.
+pub struct CreationParent<'a> {
+    definitions: &'a TagDefinitions,
+    grants: BTreeSet<&'a str>,
+    context: CreationContext,
+}
+
+impl CreationParent<'_> {
+    pub fn permits(&self, child_type: &str) -> bool {
+        self.grants.contains(child_type)
+    }
+
+    pub fn offer(&self, signature: &CreateSignature) -> Result<Option<CreateSignature>, String> {
+        self.permits(&signature.child_type)
+            .then(|| self.definitions.resolve_creation(&self.context, signature))
+            .transpose()
+    }
+}
+
+impl CreationInputs<'_> {
+    /// The scanned outline supplies every target, including descendants introduced by source text.
+    pub fn bind(
+        self,
+        definitions: &TagDefinitions,
+        outline: &Outline,
+        result: &str,
+        validate: impl FnMut(&DraftProperty, &FieldValue) -> Result<(), String>,
+        resolve: impl FnMut(&str) -> Result<Option<Reference>, String>,
+    ) -> Result<StoredInputs, String> {
+        let parent = outline::parent_path(result).ok_or("created node has no parent")?;
+        let parent = outline
+            .nodes
+            .iter()
+            .position(|node| node.path == parent)
+            .ok_or("missing creation parent")?;
+        let tags = BTreeMap::from([(parent, self.signature().context.parent_tags.clone())]);
+        let defaults = Defaults::resolve(definitions, outline, &tags).map_err(|e| e.to_string())?;
+        let subtree = CreationSubtree::scan(outline, result, &defaults, self.signature())?;
+        subtree.bind(self, validate, resolve)
+    }
+}
+
+/// Maximum size of one format description or proposed creation subtree.
 pub const MAX_DRAFT_NODES: usize = 4096;
+
+struct CreationDeclarations {
+    stored: BTreeMap<String, DraftProperty>,
+    revision: String,
+}
+
+struct CreationSubtree<'a> {
+    nodes: BTreeMap<&'a str, &'a Node>,
+    declarations: BTreeMap<&'a str, CreationDeclarations>,
+    revision: CreationRevision,
+}
+
+impl<'a> CreationSubtree<'a> {
+    fn scan(
+        outline: &'a Outline,
+        result: &str,
+        defaults: &Defaults<'_>,
+        signature: &CreateSignature,
+    ) -> Result<Self, String> {
+        let prefix = format!("{result}/");
+        let mut nodes = BTreeMap::new();
+        let mut declarations = BTreeMap::new();
+        let mut hash = blake3::Hasher::new();
+        hash.update(&serde_json::to_vec(signature).map_err(|e| e.to_string())?);
+        for (index, node) in outline.nodes.iter().enumerate() {
+            let path = if node.path == result {
+                "."
+            } else if let Some(relative) = node.path.strip_prefix(&prefix) {
+                relative
+            } else {
+                continue;
+            };
+            if nodes.len() >= MAX_DRAFT_NODES {
+                return Err("creation exceeds the draft node limit".into());
+            }
+            if nodes.insert(path, node).is_some() {
+                return Err(format!("ambiguous creation path {path}"));
+            }
+            let ty = node.type_tag.as_str();
+            let schema = match declarations.entry(ty) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(defaults.schema.creation_declarations(ty)?),
+            };
+            let facts = (
+                &node.path,
+                ty,
+                &schema.revision,
+                defaults.contributions(index),
+            );
+            hash.update(&serde_json::to_vec(&facts).map_err(|e| e.to_string())?);
+        }
+        if !nodes.contains_key(".") {
+            return Err("missing proposed node".into());
+        }
+        Ok(Self {
+            nodes,
+            declarations,
+            revision: CreationRevision(hash.finalize().to_hex().to_string()),
+        })
+    }
+}
+
+impl CreationDeclarations {
+    fn writable(&self, name: &str) -> Result<&DraftProperty, String> {
+        if let Some(field) = self.stored.get(name) {
+            return Ok(field);
+        }
+        let mut matches = self.stored.values().filter(|field| {
+            field
+                .declaration
+                .rsplit_once('.')
+                .is_some_and(|(_, local)| local == name)
+        });
+        let Some(field) = matches.next() else {
+            return Err(format!("unknown or read-only property {name}"));
+        };
+        if let Some(other) = matches.next() {
+            return Err(format!(
+                "ambiguous property {name}, use {} or {}",
+                field.declaration, other.declaration
+            ));
+        }
+        Ok(field)
+    }
+}
+
+/// All entries have been checked against the proposed nodes and their declarations.
+pub struct StoredInputs {
+    revision: CreationRevision,
+    entries: Vec<ViewEntry>,
+}
+
+impl StoredInputs {
+    pub fn into_parts(self) -> (CreationRevision, Vec<ViewEntry>) {
+        (self.revision, self.entries)
+    }
+}
+
+impl CreationSubtree<'_> {
+    fn bind(
+        self,
+        inputs: CreationInputs<'_>,
+        mut validate: impl FnMut(&DraftProperty, &FieldValue) -> Result<(), String>,
+        mut resolve: impl FnMut(&str) -> Result<Option<Reference>, String>,
+    ) -> Result<StoredInputs, String> {
+        let mut rows = BTreeMap::new();
+        for binding in inputs.pending {
+            let node = *self
+                .nodes
+                .get(binding.owner.as_str())
+                .ok_or_else(|| format!("unknown created node {}", binding.owner))?;
+            let schema = self
+                .declarations
+                .get(node.type_tag.as_str())
+                .ok_or("missing node declarations")?;
+            let field = schema
+                .writable(&binding.declaration)
+                .map_err(|error| format!("{error} on {}", node.path))?;
+            let (_, fields) = rows
+                .entry(node.path.as_str())
+                .or_insert_with(|| (node, BTreeMap::new()));
+            if fields
+                .insert(&field.declaration, (field, binding.value.as_str()))
+                .is_some()
+            {
+                return Err(format!(
+                    "duplicate value for {} on {}",
+                    field.declaration, node.path
+                ));
+            }
+        }
+        let mut entries = Vec::with_capacity(rows.len());
+        for (node, bindings) in rows.into_values() {
+            let mut fields = Fields::with_capacity(bindings.len());
+            let mut refs = IndexMap::new();
+            for (key, (field, raw)) in bindings {
+                let context = |why: String| format!("{key} on {}: {why}", node.path);
+                let value = field
+                    .parse_stored(raw, |path| {
+                        Ok(resolve(path)?
+                            .map(|link| refs.entry(link.path.clone()).or_insert(link).path.clone()))
+                    })
+                    .map_err(context)?;
+                validate(field, &value).map_err(context)?;
+                fields.insert(key.clone(), value);
+            }
+            entries.push(ViewEntry {
+                id: None,
+                created: None,
+                anchor: Anchor::for_node(node),
+                fields,
+                properties: Default::default(),
+                owned_empty: Default::default(),
+                requires: Vec::new(),
+                disabled_action_candidates: Default::default(),
+                refs: refs.into_values().collect(),
+            });
+        }
+        Ok(StoredInputs {
+            revision: self.revision,
+            entries,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct CreationRevision(String);
+
+impl CreationRevision {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 
 impl TagDefinitions {
     /// Resolve creation inputs on the prospective owner, including its own prototype edges.
@@ -91,8 +317,7 @@ impl TagDefinitions {
             for members in declared {
                 for (name, member) in members.iter() {
                     let definition = member.property_definition();
-                    definition
-                        .validate_formula(&format!("{owner}.{name}"), self.formula(&definition))?;
+                    self.validate_saved_formula(&format!("{owner}.{name}"), &definition)?;
                     if definition.formula.local().is_some()
                         && self
                             .expressions_on(owner)
@@ -123,132 +348,100 @@ impl TagDefinitions {
         Ok(())
     }
 
-    /// Bind approval to the requirements and formulas of the actual draft types.
-    pub fn creation_requirements<'a>(
-        &self,
-        types: impl Iterator<Item = &'a str>,
-    ) -> Result<String, String> {
+    fn creation_declarations(&self, ty: &str) -> Result<CreationDeclarations, String> {
+        let keys = self.creation_property_keys(ty).map_err(|e| e.to_string())?;
+        let sources = self
+            .presentation_sources(ty, &[])
+            .map_err(|e| e.to_string())?;
+        let required = self.requirements(ty, &[]).map_err(|e| e.to_string())?;
+        let writable = self
+            .writable_instance_members(ty, &[])
+            .map_err(|e| e.to_string())?;
         let mut hash = blake3::Hasher::new();
-        for ty in types.collect::<BTreeSet<_>>() {
-            let sources = self
-                .presentation_sources(ty, &[])
-                .map_err(|e| e.to_string())?;
-            for (key, owners) in self.requirements(ty, &[]).map_err(|e| e.to_string())? {
-                let def = self.property_definition(&key);
-                let formula = def.as_ref().and_then(|d| self.formula(d));
-                let inherited = self.prototype_value(ty, &[], &key);
-                let expression = sources.for_field(&key, inherited.as_deref());
-                let rule = (ty, key, owners, formula, inherited, expression);
-                hash.update(&serde_json::to_vec(&rule).map_err(|e| e.to_string())?);
+        let mut stored = BTreeMap::new();
+        for key in &keys {
+            let owners = required.get(key);
+            let accepts = writable.contains_key(key);
+            if !accepts && owners.is_none() {
+                continue;
+            }
+            let Some(definition) = self.declared_property_definition(key) else {
+                continue;
+            };
+            let inherited = self
+                .prototype_contributions(ty, key, &definition)
+                .map_err(|error| error.to_string())?;
+            let text = inherited
+                .effective()
+                .and_then(|value| definition.kind()?.display(value));
+            let facts = (
+                key,
+                owners,
+                accepts,
+                definition.value_type.declared(),
+                self.formula(&definition),
+                &inherited,
+                sources.for_field(key, text.as_deref()),
+                &definition.default,
+                definition.choices.declared(),
+            );
+            hash.update(&serde_json::to_vec(&facts).map_err(|e| e.to_string())?);
+            if accepts {
+                let field =
+                    DraftProperty::stored_binding(key, self.resolve_member_choices(definition))?;
+                stored.insert(key.clone(), field);
             }
         }
-        Ok(hash.finalize().to_hex().to_string())
+        Ok(CreationDeclarations {
+            stored,
+            revision: hash.finalize().to_hex().to_string(),
+        })
     }
 
-    /// Validate the prospective structure and resolve contextual input types, restrictions and requirements.
-    /// Source slots retain the component order. Missing, writable project values follow in declaration order.
-    pub fn resolve_creation(&self, signature: &mut CreateSignature) -> Result<(), String> {
+    pub fn creation_parent(
+        &self,
+        type_tag: &str,
+        assigned: &[String],
+    ) -> Result<CreationParent<'_>, AssignmentError> {
+        let mut hash = DefaultHasher::new();
+        self.hash(&mut hash);
+        Ok(CreationParent {
+            definitions: self,
+            grants: self.create_grants(type_tag, assigned)?,
+            context: CreationContext {
+                catalog: hash.finish(),
+                parent_tags: assigned.to_vec(),
+            },
+        })
+    }
+
+    fn resolve_creation(
+        &self,
+        context: &CreationContext,
+        signature: &CreateSignature,
+    ) -> Result<CreateSignature, String> {
         if signature.nodes.len() > MAX_DRAFT_NODES {
             return Err("creation exceeds the draft node limit".into());
         }
         let mut draft = signature.clone();
-        self.resolve_nodes(&mut draft)?;
-        draft.requirements_revision =
-            self.creation_requirements(draft.nodes.iter().map(|node| node.node_type.as_str()))?;
-        *signature = draft;
-        Ok(())
+        let owners = index_owners(self, &draft)?;
+        let inputs = index_inputs(&draft, &owners)?;
+        for node in &draft.nodes {
+            let keys = self
+                .creation_property_keys(&node.node_type)
+                .map_err(|e| e.to_string())?;
+            self.resolve_inputs(node, &keys, inputs.get(&node.owner), &mut draft.properties)?;
+        }
+        draft.context = context.clone();
+        Ok(draft)
     }
 
-    fn resolve_nodes(&self, draft: &mut CreateSignature) -> Result<(), String> {
-        let mut owners = index_owners(self, draft)?;
-        let first_stored = draft
-            .properties
-            .iter()
-            .position(|field| field.stored)
-            .unwrap_or(draft.properties.len());
-        let previous = draft.properties.split_off(first_stored);
-        let inputs = index_inputs(draft, &owners)?;
-        let mut index = 0;
-        while index < draft.nodes.len() {
-            let node = &draft.nodes[index];
-            let defaults = if node.owner == "." {
-                Fields::new()
-            } else {
-                let parent_node = &draft.nodes[owners[parent(&node.owner)]];
-                self.effective_child_defaults(&parent_node.node_type, &[])
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .find(|(name, _)| draft_owner_component(name) == local(&node.owner))
-                    .map(|(_, values)| values)
-                    .unwrap_or_default()
-            };
-            self.resolve_properties(
-                node,
-                &self
-                    .creation_property_keys(&node.node_type)
-                    .map_err(|e| e.to_string())?,
-                &defaults,
-                inputs.get(&node.owner),
-                &mut draft.properties,
-            )?;
-            for child in self
-                .required_children(&node.node_type, &[])
-                .map_err(|error| error.to_string())?
-            {
-                let node = &draft.nodes[index];
-                let component = draft_owner_component(child);
-                let owner = if node.owner == "." {
-                    component
-                } else {
-                    format!("{}/{component}", node.owner)
-                };
-                if !valid_owner(&owner) {
-                    return Err(format!("invalid required child {child:?}"));
-                }
-                let ty = self
-                    .declared_child_type(&node.node_type, child)
-                    .unwrap_or(NODE)
-                    .to_owned();
-                if let Some(existing) = owners.get(&owner) {
-                    let actual = &draft.nodes[*existing].node_type;
-                    if ty != NODE && actual != &ty && !self.is_format_type(actual, &ty) {
-                        return Err(format!(
-                            "required child {owner} has type {actual}, expected {ty}"
-                        ));
-                    }
-                } else {
-                    if draft.nodes.len() == MAX_DRAFT_NODES {
-                        return Err("creation exceeds the draft node limit".into());
-                    }
-                    owners.insert(owner.clone(), draft.nodes.len());
-                    draft.nodes.push(DraftNode {
-                        owner,
-                        node_type: ty,
-                        supplied: vec!["system.root.name".into()],
-                    });
-                }
-            }
-            index += 1;
-        }
-        let generated = &draft.properties[first_stored..];
-        if !previous.is_empty()
-            && (previous.len() != generated.len()
-                || previous.iter().zip(generated).any(|(old, new)| {
-                    !old.stored || old.owner != new.owner || old.declaration != new.declaration
-                }))
-        {
-            return Err("invalid stored creation bindings".into());
-        }
-        Ok(())
-    }
-
-    fn resolve_properties(
+    fn resolve_inputs(
         &self,
         node: &DraftNode,
         keys: &[String],
-        defaults: &Fields,
         inputs: Option<&BTreeMap<String, usize>>,
-        fields: &mut Vec<DraftProperty>,
+        fields: &mut [DraftProperty],
     ) -> Result<(), String> {
         let known: BTreeSet<_> = keys.iter().map(String::as_str).collect();
         let mut supplied = BTreeSet::new();
@@ -273,122 +466,9 @@ impl TagDefinitions {
                     node.owner
                 ));
             }
-            self.resolve_input(&mut fields[*index], node, key, defaults)?;
-        }
-        for key in keys {
-            let Some(definition) = self.property_for(&node.node_type, &[], key) else {
-                continue;
-            };
-            if !definition.required
-                || self.derived_property(&node.node_type, &[], key)
-                || self.custom_formula(&definition).is_some()
-                || supplied.contains(key.as_str())
-                || inputs.is_some_and(|m| m.contains_key(key))
-            {
-                continue;
-            }
-            if let Some(value) = defaults.get(key)
-                && definition
-                    .kind()
-                    .and_then(|kind| kind.display(value))
-                    .filter(|text| !text.is_empty())
-                    .and_then(|text| definition.parse(&text))
-                    .is_some()
-            {
-                continue;
-            }
-            fields.push(self.stored_creation_field(
-                &node.node_type,
-                &node.owner,
-                key,
-                definition,
-                None,
-            )?);
+            self.resolve_input(&mut fields[*index], node, key)?;
         }
         Ok(())
-    }
-
-    /// Resolve required declarations on an actual new node after parsing the caller's source inputs.
-    pub fn scanned_creation_fields<'a>(
-        &self,
-        node_type: &str,
-        owner: &str,
-        source_value: impl Fn(&str) -> Option<&'a str>,
-        child_default: impl Fn(&str) -> Option<&'a str>,
-    ) -> Result<Vec<DraftProperty>, String> {
-        let keys = self
-            .creation_property_keys(node_type)
-            .map_err(|e| e.to_string())?;
-        let mut fields = Vec::new();
-        for key in keys {
-            let Some(definition) = self
-                .property_for(node_type, &[], &key)
-                .filter(|d| d.required)
-            else {
-                continue;
-            };
-            if self.derived_property(node_type, &[], &key) {
-                continue;
-            }
-            if self.is_format_member(node_type, &key)
-                && source_value(&key)
-                    .is_some_and(|v| !v.is_empty() && definition.parse(v).is_some())
-            {
-                continue;
-            }
-            fields.push(self.stored_creation_field(
-                node_type,
-                owner,
-                &key,
-                definition,
-                child_default(&key),
-            )?);
-        }
-        Ok(fields)
-    }
-
-    fn stored_creation_field(
-        &self,
-        node_type: &str,
-        owner: &str,
-        key: &str,
-        definition: PropertyDefinition,
-        child_default: Option<&str>,
-    ) -> Result<DraftProperty, String> {
-        let kind = self
-            .writable_child_property(node_type, &[], key)
-            .map_err(|e| e.to_string())?
-            .map(|(kind, _)| kind)
-            .ok_or_else(|| {
-                format!("required declaration {key} on {owner} has no value or creation binding")
-            })?;
-        let default_value = child_default
-            .map(str::to_owned)
-            .or_else(|| self.prototype_value(node_type, &[], key))
-            .filter(|value| {
-                self.custom_formula(&definition).is_none()
-                    && !value.is_empty()
-                    && definition.parse(value).is_some()
-            });
-        let mut field = DraftProperty {
-            owner: owner.into(),
-            suggestion: if default_value.is_none() {
-                self.suggestion(key, &definition)
-            } else {
-                None
-            },
-            declaration: key.into(),
-            description: definition.description,
-            value_type: kind,
-            allowed_values: definition.choices.into_allowed(),
-            constraint: None,
-            default_value,
-            required: true,
-            stored: true,
-        };
-        field.retain_required_choices();
-        field.check_choices()?;
-        Ok(field)
     }
 
     fn resolve_input(
@@ -396,10 +476,9 @@ impl TagDefinitions {
         field: &mut DraftProperty,
         node: &DraftNode,
         key: &str,
-        defaults: &Fields,
     ) -> Result<(), String> {
         let definition = self
-            .property_for(&node.node_type, &[], key)
+            .property_definition(key)
             .ok_or_else(|| format!("missing declaration {key}"))?;
         let kind = definition
             .kind()
@@ -421,7 +500,9 @@ impl TagDefinitions {
         {
             choices.retain(|choice| kind.choice_kind().display(choice).is_some());
         }
-        let suggestion = self.suggestion(key, &definition);
+        let suggestion = (field.required() && field.default_value.is_none())
+            .then(|| self.suggestion(key, &definition))
+            .flatten();
         if let Some(restriction) = definition.choices.into_allowed() {
             if let Some(choices) = &mut field.allowed_values {
                 choices.retain(|choice| {
@@ -437,13 +518,6 @@ impl TagDefinitions {
             }
         }
         field.description = field.description.take().or(definition.description);
-        field.required |= definition.required;
-        if let Some(value) = defaults.get(key) {
-            field.default_value = Some(
-                kind.display(value)
-                    .ok_or_else(|| format!("invalid default for {key}"))?,
-            );
-        }
         if let Some(value) = &field.default_value
             && field.parse_value(value).is_none()
         {
@@ -452,7 +526,7 @@ impl TagDefinitions {
                 node.owner
             ));
         }
-        if field.required && field.default_value.is_none() {
+        if field.required() && field.default_value.is_none() {
             field.suggestion = suggestion.filter(|value| field.parse_value(value).is_some());
         }
         field.retain_required_choices();
@@ -490,15 +564,16 @@ fn index_owners(
     Ok(owners)
 }
 
-type DraftInputs = BTreeMap<String, BTreeMap<String, usize>>;
+type InputPositions = BTreeMap<String, BTreeMap<String, usize>>;
 
 fn index_inputs(
     draft: &CreateSignature,
     owners: &BTreeMap<String, usize>,
-) -> Result<DraftInputs, String> {
+) -> Result<InputPositions, String> {
     let mut inputs = BTreeMap::<String, BTreeMap<String, usize>>::new();
     for (index, field) in draft.properties.iter().enumerate() {
-        if !owners.contains_key(&field.owner)
+        if field.stored()
+            || !owners.contains_key(&field.owner)
             || inputs
                 .entry(field.owner.clone())
                 .or_default()
@@ -514,31 +589,8 @@ fn index_inputs(
     Ok(inputs)
 }
 
-/// Encode one child label for use in a slash-separated creation draft owner.
-pub fn draft_owner_component(name: &str) -> String {
-    if !matches!(name, "." | "..")
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-    {
-        return name.into();
-    }
-    let mut escaped = String::new();
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') {
-            escaped.push(char::from(byte))
-        } else {
-            escaped.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    escaped
-}
-
 fn parent(owner: &str) -> &str {
     owner.rsplit_once('/').map_or(".", |(parent, _)| parent)
-}
-fn local(owner: &str) -> &str {
-    owner.rsplit('/').next().unwrap_or(owner)
 }
 fn valid_owner(owner: &str) -> bool {
     owner == "."

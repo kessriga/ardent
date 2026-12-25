@@ -451,7 +451,7 @@ fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
     created: 2026-11-30T00:00:00Z
     properties:
       score: {type: integer, formula: 'descendants.exists(n, "markdown-task" in n.views) ? this.value * 2 : 0'}
-    fields: {"@self.score": 4}"#,
+    fields: {"self.score": 4}"#,
     );
     fs::write(
         dir.join("config.yaml"),
@@ -462,7 +462,7 @@ fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
     let (&pos, _) = local_doc
         .declarations
         .iter()
-        .find(|(_, key)| key.as_str() == "@self:8m2tw4g6kp.score")
+        .find(|(_, key)| key.as_str() == "self:8m2tw4g6kp.score")
         .ok_or("missing node-local formula")?;
     assert_eq!(
         local_doc.properties[&pos.0][pos.1].value, "8",
@@ -490,10 +490,11 @@ fn assigned_tag_formulas_follow_source_and_stored_edits() -> TestResult {
             .any(|e| e.contains("all-views:") && e.contains("test-view"))
     );
     assert!(
-        broken
-            .diagnostics
+        broken.properties[&1]
             .iter()
-            .any(|e| e.contains("lookup:") && e.contains("test-view"))
+            .any(|p| p.name == "lookup" && p.value == "false"),
+        "{:?}",
+        broken.diagnostics
     );
     assert_eq!(broken.names[&1], "Installation steps [2/3]");
     // Only the child entry fails validation; the heading's own view map is still complete.
@@ -1120,23 +1121,27 @@ tag-extensions:
         |_| {},
     )?;
     for key in ["review.needed", "review.broken"] {
-        assert_eq!(
-            doc.diagnostics
-                .iter()
-                .filter(|d| d.contains(&format!("{key}: required value is missing")))
-                .count(),
-            2,
-            "{:?}",
-            doc.diagnostics
-        );
-    }
-    assert_eq!(
-        doc.diagnostics
+        let messages: Vec<_> = doc
+            .diagnostics
             .iter()
-            .filter(|d| d.contains("review.broken:"))
-            .count(),
-        4
-    );
+            .filter(|d| d.contains(&format!("{key}:")))
+            .collect();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert_eq!(
+            doc.property_errors
+                .keys()
+                .filter(|slot| doc.declarations.get(slot).is_some_and(|id| id == key))
+                .count(),
+            2
+        );
+        for message in messages {
+            assert_eq!(
+                message.contains("required value is missing"),
+                key == "review.needed",
+                "{message}"
+            );
+        }
+    }
     for name in ["direct", "first", "second", "wrong", "missing", "needed"] {
         for heading in ["One", "Two"] {
             let prefix = format!("{FILE}#{heading}: review.{name}:");
@@ -1159,9 +1164,12 @@ tag-extensions:
             if index == node {
                 assert_eq!(actual, value);
             } else if key == "review.guarded" {
-                assert!(actual.contains("review.first: cyclic"), "{actual}");
+                assert_eq!(
+                    actual,
+                    "<error: cyclic property reference (via review.first)>"
+                );
             } else {
-                assert!(actual.contains("cyclic"), "{actual}");
+                assert_eq!(actual, "<error: cyclic property reference>");
             }
         }
         assert_eq!(count, 2, "{key}");

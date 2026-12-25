@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use ardent_core::actions::{
     ActionId, ActionPreview, CreateSignature, DraftProperty, MoveDirection, PreviewRequest,
-    PropertyBinding, SiblingPlacement,
+    SiblingPlacement,
 };
 use ardent_core::commands::{Command, CommandError, Target};
 use ardent_core::tags::{ActionVerb, TagDefinitions, ValueType};
@@ -18,8 +18,9 @@ pub(super) mod arguments;
 mod worker;
 use arguments::Arguments;
 pub(super) use worker::Pending;
-use worker::{DraftCommand, Operation, Response};
+use worker::{Operation, Response};
 
+use crate::message_bar::Bar;
 use crate::project_dialog::{PlanOutline, PlanStep};
 use crate::tree::OpenRows;
 use crate::value_choices::{self, ValueChoices};
@@ -37,12 +38,11 @@ pub(super) struct Draft {
     parent: String,
     revision: String,
     command: Option<Arc<Command>>,
+    retry: Option<Bar>,
     types: Vec<CreateSignature>,
     chosen: usize,
     step: Step,
     request: PreviewRequest,
-    initial_scope: Option<String>,
-    seen_properties: Vec<DraftProperty>,
     pub(super) error: Option<String>,
     pub(super) status_scroll: usize,
 }
@@ -84,11 +84,10 @@ impl Draft {
             revision,
             types,
             command: None,
+            retry: None,
             chosen: 0,
             step: Step::Type(type_choices),
             request,
-            initial_scope: None,
-            seen_properties: Vec::new(),
             error: None,
             status_scroll: 0,
         }
@@ -100,24 +99,13 @@ impl Draft {
         self.status_scroll = 0;
         self.step = match preview {
             ActionPreview::Outstanding { scope, properties } => {
-                self.initial_scope.get_or_insert_with(|| scope.clone());
                 self.request.scope = Some(scope);
-                for property in &properties {
-                    if let Some(previous) = self.seen_properties.iter_mut().find(|previous| {
-                        previous.owner == property.owner
-                            && previous.declaration == property.declaration
-                    }) {
-                        previous.clone_from(property);
-                    } else {
-                        self.seen_properties.push(property.clone());
-                    }
-                }
                 let mut fields = Arguments {
                     values: properties
                         .iter()
                         .map(|p| p.suggestion.clone().unwrap_or_default())
                         .collect(),
-                    focus: properties.iter().position(|p| p.required).unwrap_or(0),
+                    focus: properties.iter().position(|p| p.required()).unwrap_or(0),
                     caret: 0,
                     selected: false,
                     choices: Vec::new(),
@@ -132,12 +120,14 @@ impl Draft {
                 digest,
                 replacements,
                 moves,
-                ..
+                notes,
             } => {
                 let step = PlanStep {
                     summary: format!("@{} on {}", self.request.verb, self.parent),
                     reason: "Requested from the outline".into(),
-                    details: vec![format!("result: {node_path}")],
+                    details: std::iter::once(format!("result: {node_path}"))
+                        .chain(notes)
+                        .collect(),
                     initialized_type: self.request.arguments.first().cloned(),
                     replaces_contents: false,
                     arguments: self
@@ -173,7 +163,7 @@ impl Draft {
             let prior = &self.request.initialization;
             let mut combined = Vec::new();
             let mut values = Vec::new();
-            for property in &self.seen_properties {
+            for property in &self.types[self.chosen].properties {
                 let value = properties
                     .iter()
                     .position(|p| {
@@ -183,7 +173,7 @@ impl Draft {
                     .or_else(|| {
                         prior
                             .iter()
-                            .find(|b| matches_field(b, property))
+                            .find(|b| property.matches_binding(b))
                             .map(|b| &b.value)
                     });
                 if let Some(value) = value {
@@ -247,7 +237,7 @@ impl Draft {
         {
             return None;
         }
-        let requirement = if argument.required {
+        let requirement = if argument.required() {
             "required"
         } else {
             "optional"
@@ -255,15 +245,15 @@ impl Draft {
         let mut help = format!(
             "@create-node {}  {} ({}, {requirement})",
             signature.child_type,
-            argument.declaration,
+            argument.prompt(),
             argument.value_type.type_name()
         );
         if self.value_choices().is_some() {
-            help.push_str(" — Ctrl+j/k or ↑/↓ choose · Enter preview · Tab next field");
+            help.push_str("\nCtrl+j/k or ↑/↓ choose · Enter preview · Tab next field");
         } else if argument.value_type.item_type().is_some() {
-            help.push_str(" — enter a JSON array");
+            help.push_str("\nEnter a JSON array");
         } else if argument.value_type == ValueType::String {
-            help.push_str(" — Alt+Enter newline");
+            help.push_str("\nAlt+Enter newline");
         }
         if let Some(description) = &argument.description {
             help.push_str(" — ");
@@ -346,13 +336,6 @@ impl Draft {
         }
     }
 
-    fn draft_command(&self) -> Option<DraftCommand> {
-        self.command.as_ref().map(|command| DraftCommand {
-            command: command.clone(),
-            fields: self.seen_properties.clone(),
-        })
-    }
-
     fn key(&mut self, event: KeyEvent) -> Option<Operation> {
         let event = if self.value_choices().is_some() {
             value_choices::navigation_key(event).map_or(event, KeyEvent::from)
@@ -381,7 +364,6 @@ impl Draft {
         if !(modifiers.is_empty() || altgr) {
             return None;
         }
-        let signature = &self.types[self.chosen];
         match &mut self.step {
             Step::Type(choices) => match event.code {
                 KeyCode::Enter | KeyCode::Right => {
@@ -397,7 +379,7 @@ impl Draft {
                         },
                         None => create_request(child),
                     };
-                    return Some(Operation::Preview(request, self.draft_command()));
+                    return Some(Operation::Preview(request, self.command.clone()));
                 }
                 KeyCode::Tab => {
                     choices.navigate(KeyCode::Down);
@@ -417,42 +399,22 @@ impl Draft {
                     return None;
                 }
                 let mut request = self.request.clone();
-                let changes_source = request.scope != self.initial_scope
-                    && properties
-                        .iter()
-                        .zip(&fields.values)
-                        .any(|(property, value)| {
-                            !property.stored
-                                && self
-                                    .request
-                                    .initialization
-                                    .iter()
-                                    .find(|b| matches_field(b, property))
-                                    .map_or("", |b| b.value.as_str())
-                                    != value
-                        });
-                let relevant = |property: &DraftProperty| {
-                    !changes_source
-                        || signature.properties.iter().any(|p| {
-                            p.owner == property.owner && p.declaration == property.declaration
-                        })
-                };
-                match fields.submit(properties, relevant) {
+                match fields.submit(properties) {
                     Ok(values) => {
                         request.initialization.retain(|binding| {
-                            !properties.iter().any(|p| matches_field(binding, p))
+                            !properties.iter().any(|p| p.matches_binding(binding))
                         });
-                        if changes_source {
-                            request.scope.clone_from(&self.initial_scope);
-                            request.initialization.retain(|binding| {
-                                signature
-                                    .properties
-                                    .iter()
-                                    .any(|p| matches_field(binding, p))
-                            });
+                        if let Some(bar) = &mut self.retry {
+                            for (field, value) in properties.iter().zip(&fields.values) {
+                                if let Some(input) = field.input()
+                                    && !value.is_empty()
+                                {
+                                    bar.append_input(input, value);
+                                }
+                            }
                         }
                         request.initialization.extend(values);
-                        return Some(Operation::Preview(request, self.draft_command()));
+                        return Some(Operation::Preview(request, self.command.clone()));
                     }
                     Err(message) => {
                         self.error = Some(message);
@@ -470,10 +432,6 @@ impl Draft {
         }
         None
     }
-}
-
-fn matches_field(binding: &PropertyBinding, property: &DraftProperty) -> bool {
-    binding.owner == property.owner && binding.declaration == property.declaration
 }
 
 pub(super) enum Pick {
@@ -605,7 +563,7 @@ impl Browser {
         let operation = Operation::Create {
             digest: digest.clone(),
             request: draft.request.clone(),
-            command: draft.draft_command(),
+            command: draft.command.clone(),
         };
         self.start_action(draft.parent.clone(), draft.revision.clone(), operation);
     }
@@ -756,13 +714,12 @@ impl Browser {
                     &page.document.tag_definitions,
                 );
                 draft.command = command;
-                if let Some((request, _)) = &preview
-                    && !request.initialization.is_empty()
-                {
-                    draft.initial_scope.clone_from(&request.scope);
-                    draft.seen_properties.clone_from(&draft.types[0].properties);
-                }
                 if let Some((request, preview)) = preview {
+                    if !request.initialization.is_empty()
+                        && matches!(preview, ActionPreview::Outstanding { .. })
+                    {
+                        draft.retry = pending.retry.take();
+                    }
                     draft.receive(request, preview, &page.document.tag_definitions);
                     page.tree.navigate(Action::Unfold);
                 }
@@ -854,6 +811,14 @@ impl Browser {
                     && let Some(page) = page
                     && let Some(draft) = page.create.as_mut()
                 {
+                    if same_target
+                        && pending.previewing()
+                        && let Some(retry) = draft.retry.take()
+                    {
+                        page.create = None;
+                        self.restore_bar(Some(retry), error.to_string());
+                        return Vec::new();
+                    }
                     draft.error = Some(error.to_string());
                     draft.status_scroll = 0;
                     draft.correct_fields(&page.document.tag_definitions);

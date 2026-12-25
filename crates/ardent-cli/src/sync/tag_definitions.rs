@@ -211,7 +211,11 @@ pub(super) fn resolve(
         required.extend(edited.as_deref());
     }
     let catalog = matches!(request, Catalog::All)
-        || packages.formats.iter().any(FormatPlugin::declares_rules)
+        || packages
+            .formats
+            .iter()
+            .any(|plugin| plugin.declares_formulas() || plugin.uses_list_tags())
+        || definitions.has_property_formulas()
         || definitions.has_invariants()
         || definitions.has_preconditions()
         || definitions.needs_tag_catalog()
@@ -384,7 +388,7 @@ fn register_file_root(
     schemas: &mut BTreeMap<String, FormatTag>,
     member_owners: &mut BTreeMap<String, String>,
     id: String,
-    tag: FormatTag,
+    mut tag: FormatTag,
     package: &str,
 ) -> Result<(), String> {
     for name in tag.properties.keys() {
@@ -402,6 +406,10 @@ fn register_file_root(
             package,
         ));
     }
+    let mut provider_roots = std::mem::take(&mut existing.provider_roots);
+    if existing.format_plugin.is_some() {
+        provider_roots.push(existing.clone());
+    }
     for (name, member) in tag.properties.iter() {
         if let Some(previous) = existing.properties.insert(name.clone(), member.clone())
             && &previous != member
@@ -411,20 +419,17 @@ fn register_file_root(
         }
     }
     let mut children = std::mem::take(&mut existing.children);
-    children.extend(tag.children);
+    children.extend(tag.children.iter().cloned());
     children.sort();
     children.dedup();
-    let mut provider_rules = std::mem::take(&mut existing.provider_rules);
-    for rules in [std::mem::take(&mut existing.rules), tag.rules] {
-        if !rules.invariants.is_empty() || !rules.preconditions.is_empty() {
-            provider_rules.push(rules);
-        }
-    }
+    let is_final = existing.is_final || tag.is_final;
+    tag.format_plugin = Some(package.to_owned());
+    provider_roots.push(tag);
     *existing = FormatTag {
-        provider_rules,
+        provider_roots,
         properties: std::mem::take(&mut existing.properties),
         children,
-        is_final: existing.is_final || tag.is_final,
+        is_final,
         ..Default::default()
     };
     Ok(())

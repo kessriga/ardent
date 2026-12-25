@@ -187,6 +187,44 @@ three displays `[2/3]` after its ordinary label.
 python guests/package.py target/guests/wasm32-wasip2/release plugins
 ```
 
+The computed component takes the declaration scope and input types from the host. It checks the source with `cel-core`
+and runs it with `cel`. Keep both on the same source. Supply the same environment for every expression in a scope. CEL
+requests `node`, its alias `entity`, `children` and `descendants` through the variable resolver. It also resolves
+qualified declaration names against the catalog. A formula gets a handle to its contribution as `this`. Each evaluation
+owns one handle per node and map kind. The `outline` reply lists node indices. The guest uses `node-fields` to read
+fields such as `name` and `source_range` on demand. A child and the same node in `descendants` share these fields and
+their view map. Their property maps can differ.
+
+Register node functions and contribution operations from the same contracts used by the checker. Bind `listPosition`,
+`sourceRange` and format functions to `ardent.Node`. Keep `this` usable as a map and check its identity when `replace`
+or `union` runs. Preserve both kinds of receiver through indexing and collections.
+
+Use the same numeric rules for checking and execution, including unary minus. An Integer property can supply a signed or
+unsigned value. Negating an unsigned integer produces a signed result. Compare either representation with a double
+without rounding the integer.
+
+Call `read-map` with `contains` for `in`. The host reports whether the key exists, along with any error, pending
+calculation. The marker `1` fits even when the value occupies one byte. Cache the membership result until a `key` or
+`remaining` request supplies the entry. Only the loaded entry can supply its value.
+
+For iteration, size or equality, use `remaining` with the sorted keys whose values the guest has loaded. The guest
+merges cached entries with the remaining entries and checks stored values when a rule reads the whole map. The initial
+input and the maps share one 1 MiB allowance. Charge each entry once, replacing any earlier membership charge when the
+value arrives. Every transfer consumes execution fuel. Discard the handles when the evaluation ends.
+
+Use the same public keys for membership, direct lookup and iteration. For a local property such as `self.note`, expose
+the qualified name and, where it resolves to the same property, the short name `note`. Keep the view entry ID private.
+
+Keep provider errors with the affected map or key until CEL reads it. Return the original cause and the path of property
+names through which the error reached the caller. Report whether a formula read its own contribution. A tag can defer
+that input to its instances. A skipped branch consumes no value.
+
+Bind a rule's `entity` to the current `ardent.Tag` or `ardent.Node` with its effective properties. Access a field by
+name or string index. Use `node.properties` and `node.views` for iteration and membership. A provider receives the
+private node index only when its function runs. Precondition arguments can contain native `ardent.Property`,
+`ardent.Tag` and `ardent.Action` declarations. Compare a property with `property(task.count)`. For a hyphenated key use
+`property('utils.checkbox.is-checked')`.
+
 A format can export the optional `source-node-functions` world. In `describe`, give each function a local CEL
 identifier, a description and its return type (`integer`, `boolean` or `text`). A function takes one outline node.
 Formulas use the package name as the function namespace, with hyphens written as underscores. A tag namespace override
@@ -199,10 +237,12 @@ exposes `markdown.headingLevel(node)` this way. Its manifest declares the call a
 `markdown.heading.level`.
 
 The browser embeds the CEL evaluator for computed properties. After changing its source or WIT interface, rebuild the
-guests with `python3 guests/build.py` and copy the evaluator into the host crate.
+guests with `python3 guests/build.py`. The workspace build keeps the plugins' shared features in the `release` profile.
+The `evaluator` profile uses link-time optimization to keep formula compilation within the WebAssembly fuel limit. Cargo
+caches the profiles separately. Copy the component from the `evaluator` directory into the host crate.
 
 ```sh
-cp target/guests/wasm32-wasip2/release/ardent_computed_component.wasm crates/ardent-format/src/runtime/computed.wasm
+cp target/guests/wasm32-wasip2/evaluator/ardent_computed_component.wasm crates/ardent-format/src/runtime/computed.wasm
 ```
 
 The CLI integration tests use a scanner-only component to check compatibility with existing plugins. When the test
@@ -218,6 +258,14 @@ Build the separate Move fixture with its optional exports. Keep the scanner-only
 cargo build --locked --release --manifest-path guests/Cargo.toml --target-dir target/guests \
   --target wasm32-wasip2 -p test-scanner --features move-provider
 cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-cli/tests/components/test-move.wasm
+```
+
+Build the creation fixture separately. It echoes the inputs that reached the component, including omitted values.
+
+```sh
+cargo build --locked --release --manifest-path guests/Cargo.toml --target-dir target/guests \
+  --target wasm32-wasip2 -p test-scanner --features creation-provider
+cp target/guests/wasm32-wasip2/release/test_scanner.wasm crates/ardent-format/tests/components/test-creation.wasm
 ```
 
 The `test-view` fixture calls the stored view host's `outline-of` and `backlinks` imports. After changing it, copy its
@@ -373,23 +421,30 @@ qualified type of a child it permits. On discovery, `signatures` receives the cu
 parent's zero-based scanner index, or `none` for the file root. Return the child types supported at that location and
 the ordered argument names for each type. Each child type and each name within a signature can appear once.
 
-Export `source-creation-drafts` to bind the ordered inputs to properties. Its `describe` function receives the source,
-parent index, child type and input names for one signature. Return the prospective nodes in parent-first order. Use `.`
-for the new child and relative paths for descendants. On each node, list any qualified properties the format supplies
-through a default, a source value or a derived label. Bind each input, in order, to an owner and a qualified property it
-declares or inherits. Each owner and property pair can have only one value. Bind a source text input to
+Export `source-creation-drafts` to bind each named format input to an owner and a qualified property. Its `describe`
+function receives the source, parent index, child type and input names for one signature. Return the owners in
+parent-first order. Use `.` for the new child and a relative role for each descendant the format needs to describe. On
+each owner, list the qualified properties the format supplies through a default, a source value or a derived label. Bind
+the inputs in signature order. Each owner and property pair can have only one value. Bind a source text input to
 `system.node.content` when the format exposes that property. The bundled components name this input `content`. Earlier
 components can keep their existing input names and format-local text bindings.
 
-For example, a union's first two inputs both initialize `system.root.name`. The union owns the first value and its
-`first-field` child owns the second. Its third input initializes `rust.field.declared-type` on that same field. In
-`required-properties`, list declarations that every instance of their tag needs. Use the signature's required flag for
-requirements that depend on source form, such as the name of a braced field. A tuple field supplies its name.
+For a Rust union, `name` initializes `system.root.name` on the union. The `field-name` and `declared-type` inputs
+initialize `system.root.name` and `rust.field.declared-type` on the owner called `first-field`. The scanner supplies the
+field's actual node path. For example, a reader who names the field `count` uses `--count/review.priority 3` to set its
+stored priority. List properties that each instance needs in `required-properties`. Mark a format input required when
+the source needs it, such as the name of a braced field. A tuple field supplies its own name.
 
-The host intersects each offer with the parent’s grants. Preview asks for the outstanding properties. When the request
-is complete, the host calls `prepare` with the source, parent, child type and the format's bound values in input order.
-The host handles any required stored view properties separately. Validate the inputs and return an insertion offset and
-bytes, or an error. Only the host can publish a verified insertion.
+The host intersects each offer with the parent’s grants. Preview asks only for missing inputs that the format requires.
+The host then calls `prepare` with the source, parent, child type and bound format values in signature order. Validate
+the inputs and return an insertion offset and bytes, or an error. The host scans the result, verifies the format’s
+bindings and resolves explicit stored assignments on the actual nodes. Only the host can publish a verified insertion.
+
+If callers can skip an input before supplying a later one, export `source-creation-slots` alongside `source-actions`.
+Ardent calls `creation-slots.prepare` whenever you export it. It passes one slot per input in signature order. An
+omitted input arrives as `none`, and an explicit empty string arrives as `some("")`. With only `source-actions`, Ardent
+can omit trailing inputs. It reports an error if skipping an earlier input would shift a supplied value to another
+property.
 
 Use `source-creation-arguments` to supply contextual descriptions and value constraints for the ordered inputs. Its
 `describe` function receives the same source and scanner index, child type and input name. The reported value type must

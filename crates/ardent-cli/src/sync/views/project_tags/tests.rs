@@ -13,6 +13,14 @@ use crate::sync::Run;
 const SOURCE: &str = "# Read this\n";
 const CONFIG: &str = "schema: 1\nformats: {markdown: {}, rust: {}}\n";
 
+fn changed_draft(review: &TagReview, draft: &TagDraft) -> TagReview {
+    TagReview::new(
+        draft.clone(),
+        review.catalog_revision().into(),
+        review.digest().into(),
+    )
+}
+
 #[test]
 fn deleting_a_tag_retires_inherited_values_on_project_children() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
@@ -88,6 +96,114 @@ fn the_property_picker_discovers_unused_formats_and_properties_on_other_nodes()
 }
 
 #[test]
+fn tag_review_binds_the_selected_reference_until_publication() -> Result<(), Box<dyn Error>> {
+    let (temp, project, _) = project()?;
+    let root = temp.path();
+    let path = root.join(ARDENT_DIR).join(config::FILE_NAME);
+    let original = format!(
+        "{CONFIG}tag-definitions:\n  review: {{properties: {{person: reference, people: {{type: list<reference>}}}}}}\n"
+    );
+    fs::write(&path, &original)?;
+    let file = root.join("b.md");
+    let sections = |first, second| {
+        format!("# Existing\n{first}\n## Summary\n\n# Existing\n{second}\n## Summary\n")
+    };
+    for (key, value) in [
+        ("review.person", "@[b.md#Existing.2]"),
+        ("review.people", r#"["@[b.md#Existing.2/Summary]"]"#),
+    ] {
+        fs::write(&file, sections("Alice", "Bob"))?;
+        let mut draft = TagDraft::new("linked".into());
+        draft.type_tag = "review".into();
+        draft.fields.insert(key.into(), value.into());
+        let review = project.preview_tag(&draft, &|| true)?;
+        fs::write(&file, sections("Bob", "Alice"))?;
+        project
+            .create_tag(&review, None, &|| true)
+            .expect_err("the approved tag linked to Bob");
+        assert_eq!(fs::read_to_string(&path)?, original);
+    }
+    let mut draft = TagDraft::new("linked".into());
+    draft.type_tag = "review".into();
+    draft
+        .fields
+        .insert("review.person".into(), "@[b.md#Existing.1]".into());
+    let review = project.preview_tag(&draft, &|| true)?;
+    let mut different = draft.clone();
+    different
+        .fields
+        .insert("review.person".into(), "@[b.md#Existing.2]".into());
+    project
+        .create_tag(&changed_draft(&review, &different), None, &|| true)
+        .expect_err("another valid target needs its own review");
+    let comments = root.join(".ardent/views/b.md/comments.yaml");
+    fs::create_dir_all(comments.parent().ok_or("missing view directory")?)?;
+    fs::write(
+        &comments,
+        "schema: 1\nentries:\n- anchor: {path: 'b.md#Existing.1', fingerprint: '0000000000000000', status: confirmed}\n  fields: {note: Bob}\n",
+    )?;
+    project
+        .create_tag(&review, None, &|| true)
+        .expect_err("the position changed without a source edit");
+    assert_eq!(fs::read_to_string(&path)?, original);
+    let review = project.preview_tag(&draft, &|| true)?;
+    fs::write(root.join("unrelated.md"), "# Elsewhere\n")?;
+    let staging = root.join(ARDENT_DIR).join("cache/tmp");
+    let change_after_staging = || {
+        if fs::read_dir(&staging).is_ok_and(|mut entries| entries.next().is_some()) {
+            fs::write(&file, sections("Alice", "Bob")).expect("external edit");
+        }
+        true
+    };
+    let error = project
+        .create_tag(&review, None, &change_after_staging)
+        .expect_err("the link changed after the write was prepared");
+    assert!(error.to_string().contains("b.md"), "{error}");
+    assert_eq!(fs::read_to_string(&path)?, original);
+    reorder::require_settled(root)?;
+    fs::write(&file, sections("Bob", "Alice"))?;
+    project.create_tag(&review, None, &|| true)?;
+    assert!(fs::read_to_string(path)?.contains("@[b.md#Existing.1]"));
+    Ok(())
+}
+
+#[test]
+fn tag_creation_rechecks_the_assignment_supplying_a_linked_child() -> Result<(), Box<dyn Error>> {
+    let config = r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  approved: {children: [reviewer]}
+  review: {properties: {person: reference}}
+"#;
+    let (temp, project, target) =
+        project_at(SOURCE, config, "notes.md", &[("markdown", "format.wasm")])?;
+    project.assign_tag("approved", &target)?;
+    let dir = temp.path().join(ARDENT_DIR);
+    let tags = dir.join(view_path("notes.md", TAG_VIEW));
+    let mut draft = TagDraft::new("linked".into());
+    draft.type_tag = "review".into();
+    draft
+        .fields
+        .insert("review.person".into(), "@[notes.md#reviewer]".into());
+    let review = project.preview_tag(&draft, &|| true)?;
+    let staging = dir.join("cache/tmp");
+    let remove_after_staging = || {
+        if fs::read_dir(&staging).is_ok_and(|mut entries| entries.next().is_some()) {
+            fs::write(&tags, "schema: 1\nentries: []\n").expect("external tag edit");
+        }
+        true
+    };
+    let error = project
+        .create_tag(&review, None, &remove_after_staging)
+        .expect_err("removing the tag also removed the selected child");
+    assert!(error.to_string().contains("notes.md"), "{error}");
+    assert_eq!(fs::read_to_string(tags)?, "schema: 1\nentries: []\n");
+    assert_eq!(fs::read_to_string(dir.join(config::FILE_NAME))?, config);
+    reorder::require_settled(temp.path())?;
+    Ok(())
+}
+
+#[test]
 fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
     let dir = temp.path().join(ARDENT_DIR);
@@ -101,30 +217,25 @@ fn create_tag_with_a_required_reference_to_an_unsynced_source() -> Result<(), Bo
     let current = project.catalog(&|| true)?;
     let mut draft = TagDraft::new("related".into());
     draft.type_tag = "linked".into();
-    let (review, missing) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(review, current.revision);
-    assert_eq!(missing.len(), 1);
-    assert_eq!(
-        missing[0].allowed_values,
-        Some(vec![FieldValue::Text("@[fresh.rs]".into())])
-    );
+    let review = project.preview_tag(&draft, &|| true)?;
+    assert_eq!(review.catalog_revision(), current.revision);
     draft
         .fields
         .insert("linked.source".into(), "@[notes.md]".into());
     assert!(project.preview_tag(&draft, &|| true).is_err());
     assert!(
         project
-            .create_tag(&draft, &current.revision, None, &|| true)
+            .create_tag(&changed_draft(&review, &draft), None, &|| true)
             .is_err()
     );
     assert_eq!(fs::read_to_string(&config)?, text);
     draft
         .fields
         .insert("linked.source".into(), "@[fresh.rs]".into());
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
+    let review = project.preview_tag(&draft, &|| true)?;
     assert!(!dir.join(layout::structure_path("fresh.rs")).exists());
     assert_eq!(fs::read_to_string(&config)?, text);
-    project.create_tag(&draft, &current.revision, None, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
     let saved = settings::project(&dir, &fs::read_to_string(&config)?, settings::Read::Browse)?;
     assert_eq!(saved.refs.len(), 1);
     assert_eq!(saved.refs[0].path, "fresh.rs");
@@ -201,7 +312,7 @@ fn project_at(
 #[test]
 fn deletion_recovers_interrupted_creation_before_counting_and_committing()
 -> Result<(), Box<dyn Error>> {
-    use crate::sync::views::{ActionTags, creation_store};
+    use crate::sync::views::creation_store;
 
     let (temp, project, _) = project()?;
     let root = temp.path();
@@ -217,18 +328,21 @@ fn deletion_recovers_interrupted_creation_before_counting_and_committing()
     let structure =
         Structure::from_yaml(&fs::read_to_string(dir.join(layout::structure_path(file)))?)?;
     let heading = &structure.outline.nodes[1];
-    let tags = ActionTags::load(&dir, file, Default::default())?;
-    let stored = creation_store::prepare(
-        &tags,
-        &structure.outline,
-        vec![(
-            heading.path.clone(),
-            "issue.rank".into(),
-            FieldValue::Integer(3),
-        )],
+    use ardent_core::view::{Anchor, Fields, ViewEntry};
+    let stored = creation_store::StoredInitialization::new(
         None,
-        &BTreeMap::new(),
-        &project.catalog(&|| true)?.definitions,
+        ViewFile::default(),
+        vec![ViewEntry {
+            id: None,
+            created: None,
+            anchor: Anchor::for_node(heading),
+            fields: Fields::from([("issue.rank".into(), FieldValue::Integer(3))]),
+            properties: Default::default(),
+            owned_empty: Default::default(),
+            requires: Vec::new(),
+            disabled_action_candidates: Default::default(),
+            refs: Vec::new(),
+        }],
     )?;
     fs::write(root.join(file), "")?;
     stored.stage(root, file, b"", SOURCE.as_bytes(), None)?;
@@ -266,6 +380,7 @@ fn busy_reader_tag_edits_return_without_writing_and_can_be_retried() -> Result<(
     let catalog = project.catalog(&|| true)?;
     let draft = TagDraft::new("review".into());
 
+    let review = project.preview_tag(&draft, &|| true)?;
     let lock = sync::lock(&dir).map_err(|error| io::Error::other(error.to_string()))?;
     let (release, released) = std::sync::mpsc::channel();
     let holder = std::thread::spawn(move || {
@@ -279,7 +394,7 @@ fn busy_reader_tag_edits_return_without_writing_and_can_be_retried() -> Result<(
         project.tag_uses("review").map(|_| ()),
         project.change_tag("review", None, &catalog.revision),
         project.assign_tag("rust.fn", &target),
-        project.create_tag(&draft, &catalog.revision, Some(&target), &|| true),
+        project.create_tag(&review, Some(&target), &|| true),
     ] {
         let error = attempt.expect_err("the reader must regain control while the project is busy");
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
@@ -291,7 +406,7 @@ fn busy_reader_tag_edits_return_without_writing_and_can_be_retried() -> Result<(
     release.send(())?;
     holder.join().expect("lock holder");
 
-    project.create_tag(&draft, &catalog.revision, Some(&target), &|| true)?;
+    project.create_tag(&review, Some(&target), &|| true)?;
     assert!(project.tag_choices()?.contains_tag("review"));
     let saved = ViewFile::from_yaml(&fs::read_to_string(view)?)?;
     assert_eq!(
@@ -307,13 +422,14 @@ fn create_and_assign_a_tag_typed_by_an_unused_plugin() -> Result<(), Box<dyn Err
     let (saved, after_save) = std::sync::mpsc::channel();
     project.saved_tag_definitions = Some(saved);
     fs::write(temp.path().join("unscanned.md"), "# Newly created\n")?;
-    let catalog = project.catalog(&|| true)?;
+
     let mut draft = TagDraft::new("payload".into());
     draft.type_tag = "rust.field".into();
     draft
         .fields
         .insert("rust.field.declared-type".into(), "usize".into());
-    project.create_tag(&draft, &catalog.revision, Some(&target), &|| true)?;
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, Some(&target), &|| true)?;
     let immediate = after_save.try_recv()?;
     assert!(immediate.contains_tag("payload") && immediate.contains_tag("rust.field"));
 
@@ -377,13 +493,13 @@ fn invalid_drafts_stale_revisions_and_changed_targets_leave_both_files_untouched
     let config = dir.join(config::FILE_NAME);
     let view = dir.join(view_path("notes.md", TAG_VIEW));
     let draft = TagDraft::new("review".into());
-    let first = project.catalog(&|| true)?;
+    let first = project.preview_tag(&draft, &|| true)?;
 
     let mut incomplete = draft.clone();
-    incomplete.type_tag = "rust.field".into();
+    incomplete.type_tag = "unknown.type".into();
     assert!(
         project
-            .create_tag(&incomplete, &first.revision, Some(&target), &|| true)
+            .create_tag(&changed_draft(&first, &incomplete), Some(&target), &|| true)
             .is_err()
     );
     assert_eq!(fs::read_to_string(&config)?, CONFIG);
@@ -391,16 +507,12 @@ fn invalid_drafts_stale_revisions_and_changed_targets_leave_both_files_untouched
 
     let changed = format!("{CONFIG}# concurrent edit\n");
     fs::write(&config, &changed)?;
-    assert!(
-        project
-            .create_tag(&draft, &first.revision, Some(&target), &|| true)
-            .is_err()
-    );
-    let current = project.catalog(&|| true)?;
+    assert!(project.create_tag(&first, Some(&target), &|| true).is_err());
+    let current = project.preview_tag(&draft, &|| true)?;
     target.node.push_str("#gone");
     assert!(
         project
-            .create_tag(&draft, &current.revision, Some(&target), &|| true)
+            .create_tag(&current, Some(&target), &|| true)
             .is_err()
     );
     assert_eq!(fs::read_to_string(&config)?, changed);
@@ -421,31 +533,25 @@ fn create_tags_with_root_and_property_types_and_inherit_their_values() -> Result
     let mut plain = TagDraft::new("plain".into());
     plain.type_tag = "system.root".into();
     let first = project.catalog(&|| true)?;
-    assert!(plain.required_fields(&first.definitions)?.is_empty());
-    project.create_tag(&plain, &first.revision, None, &|| true)?;
+    assert!(plain.resolve(&first.definitions)?.fields().is_empty());
+    project.create_tag(&project.preview_tag(&plain, &|| true)?, None, &|| true)?;
 
     let mut flag = TagDraft::new("flag".into());
     flag.type_tag = "system.property".into();
     let current = project.catalog(&|| true)?;
-    let keys: Vec<_> = flag
-        .required_fields(&current.definitions)?
-        .into_iter()
-        .map(|field| field.declaration)
-        .collect();
-    assert!(keys.iter().any(|key| key == "system.property.type"));
-    assert!(!keys.iter().any(|key| key == "system.property.formula"));
+    assert!(flag.resolve(&current.definitions)?.fields().is_empty());
     flag.fields = [
         ("system.property.type".into(), "Boolean".into()),
         ("system.property.inline".into(), "true".into()),
     ]
     .into();
-    project.create_tag(&flag, &current.revision, None, &|| true)?;
+    project.create_tag(&project.preview_tag(&flag, &|| true)?, None, &|| true)?;
 
     let mut derived = TagDraft::new("derived".into());
     derived.type_tag = "flag".into();
     let current = project.catalog(&|| true)?;
-    assert!(derived.required_fields(&current.definitions)?.is_empty());
-    project.create_tag(&derived, &current.revision, None, &|| true)?;
+    assert!(derived.resolve(&current.definitions)?.fields().is_empty());
+    project.create_tag(&project.preview_tag(&derived, &|| true)?, None, &|| true)?;
     let reopened = Project::new(temp.path()).catalog(&|| true)?.definitions;
     assert_eq!(
         reopened
@@ -537,7 +643,7 @@ fn append_from_definition_inspector_preserves_optional_applications() -> io::Res
 }
 
 #[test]
-fn deleting_a_tag_checks_references_against_the_remaining_children() -> Result<(), Box<dyn Error>> {
+fn deleting_a_tag_can_leave_a_calculated_reference_unresolved() -> Result<(), Box<dyn Error>> {
     let config = r#"schema: 1
 formats: {markdown: {}}
 tag-definitions:
@@ -557,21 +663,21 @@ tag-extensions:
     )?;
     let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
     let revision = project.tag_revision("approval")?;
-    let error = project
-        .change_tag("approval", None, &revision)
-        .expect_err("lost the referenced child");
-    assert!(error.to_string().contains("review.score"), "{error}");
-    assert_eq!(fs::read_to_string(&path)?, config);
-
-    fs::write(&path, config.replace("/approval]", "]"))?;
-    let revision = project.tag_revision("approval")?;
     project.change_tag("approval", None, &revision)?;
-    assert!(!fs::read_to_string(&path)?.contains("approval"));
+    let saved = fs::read_to_string(&path)?;
+    assert!(saved.contains("@[notes.md#Note/approval]"));
+    let catalog = project.catalog(&|| true)?;
+    assert!(!catalog.definitions.contains_tag("approval"));
+    assert!(
+        catalog.results["review"]["review.score"]
+            .required()
+            .is_err()
+    );
     Ok(())
 }
 
 #[test]
-fn deleting_a_tag_resolves_each_proposed_file_once() -> Result<(), Box<dyn Error>> {
+fn deleting_a_tag_skips_candidate_evaluation() -> Result<(), Box<dyn Error>> {
     use crate::browse::{CANDIDATE_SESSIONS, FILE_EVALUATIONS};
     let config = r#"schema: 1
 formats: {markdown: {}}
@@ -597,8 +703,8 @@ tag-extensions:
     CANDIDATE_SESSIONS.set(0);
     FILE_EVALUATIONS.set(0);
     project.change_tag("unused", None, &revision)?;
-    assert_eq!(CANDIDATE_SESSIONS.get(), 1);
-    assert_eq!(FILE_EVALUATIONS.get(), 2);
+    assert_eq!(CANDIDATE_SESSIONS.get(), 0);
+    assert_eq!(FILE_EVALUATIONS.get(), 0);
     Ok(())
 }
 
@@ -628,7 +734,7 @@ tag-extensions:
 }
 
 #[test]
-fn deleting_the_last_provider_preserves_the_tag_and_assignment() -> Result<(), Box<dyn Error>> {
+fn deleting_the_last_provider_preserves_other_assignments() -> Result<(), Box<dyn Error>> {
     let (temp, project, target) = project()?;
     let dir = temp.path().join(ARDENT_DIR);
     let config = format!(
@@ -645,12 +751,13 @@ fn deleting_the_last_provider_preserves_the_tag_and_assignment() -> Result<(), B
     let original = yaml::to_string(&view)?;
     fs::write(&path, &original)?;
     let (_, revision) = project.tag_uses("planned")?;
-    let error = project
-        .change_tag("planned", None, &revision)
-        .expect_err("missing provider");
-    assert!(error.to_string().contains("task.due"), "{error}");
-    assert_eq!(fs::read_to_string(path)?, original);
-    assert_eq!(fs::read_to_string(dir.join(config::FILE_NAME))?, config);
+    project.change_tag("planned", None, &revision)?;
+    let saved = ViewFile::from_yaml(&fs::read_to_string(path)?)?;
+    assert_eq!(
+        saved.entries[0].fields["tags"],
+        FieldValue::Texts(vec!["recurring".into()])
+    );
+    assert!(!fs::read_to_string(dir.join(config::FILE_NAME))?.contains("planned"));
     Ok(())
 }
 
@@ -681,7 +788,7 @@ tag-definitions:
 }
 
 #[test]
-fn assignment_checks_existing_deadlines_with_the_value_plugin() -> Result<(), Box<dyn Error>> {
+fn assignment_preserves_invalid_deadlines_for_repair() -> Result<(), Box<dyn Error>> {
     let source = include_str!("../../../../../../examples/notes.md");
     let stored =
         include_str!("../../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
@@ -706,17 +813,6 @@ tag-definitions:
     let tags = dir.join(view_path(&target.file, TAG_VIEW));
     let invalid = stored.replace("2026-12-01", "next Friday");
     layout::write_atomic(&dir, &view, invalid.as_bytes())?;
-    let error = project
-        .assign_tag("scheduled", &target)
-        .expect_err("invalid saved date");
-    assert!(
-        error.to_string().contains("markdown.task.deadline"),
-        "{error}"
-    );
-    assert!(!tags.exists());
-    assert_eq!(fs::read_to_string(dir.join(&view))?, invalid);
-
-    layout::write_atomic(&dir, &view, stored.as_bytes())?;
     project.assign_tag("scheduled", &target)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(tags)?)?;
     assert_eq!(
@@ -728,15 +824,13 @@ tag-definitions:
             .fields
             .contains_key("markdown.task.deadline")
     );
-    assert_eq!(fs::read_to_string(dir.join(view))?, stored);
+    assert_eq!(fs::read_to_string(dir.join(view))?, invalid);
     Ok(())
 }
 
 #[test]
-fn assigning_a_tag_requires_confirmation_before_publishing_the_default()
--> Result<(), Box<dyn Error>> {
-    use ardent_core::properties::RequiredInput;
-    let (temp, project, mut target) = project()?;
+fn assigning_a_tag_leaves_its_default_inherited() -> Result<(), Box<dyn Error>> {
+    let (temp, project, target) = project()?;
     let dir = temp.path().join(ARDENT_DIR);
     fs::write(
         dir.join(config::FILE_NAME),
@@ -745,27 +839,45 @@ fn assigning_a_tag_requires_confirmation_before_publishing_the_default()
         ),
     )?;
     let path = dir.join(view_path("notes.md", TAG_VIEW));
-    let input = project
-        .assign_tag("issue", &target)
-        .expect_err("missing answer")
-        .downcast::<RequiredInput>()?;
-    assert_eq!(input.field.suggestion.as_deref(), Some("5"));
-    assert!(!path.exists());
-    target.kind.prompt(input);
-    if let EditKind::Initialize { answers, .. } = &mut target.kind {
-        answers.insert("issue.rank".into(), "0".into());
-    }
     project.assign_tag("issue", &target)?;
     let saved = ViewFile::from_yaml(&fs::read_to_string(path)?)?;
+    assert_eq!(saved.entries[0].assigned_tags(), ["issue"]);
+    assert!(!saved.entries[0].fields.contains_key("issue.rank"));
+    Ok(())
+}
+
+#[test]
+fn tag_creation_accepts_explicit_optional_values_only_on_their_owner() -> Result<(), Box<dyn Error>>
+{
+    let (temp, project, _) = project()?;
+    let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
+    let config = format!(
+        "{CONFIG}tag-definitions:\n  review: {{properties: {{score: integer}}}}\n  other: {{properties: {{score: integer}}}}\n"
+    );
+    fs::write(&path, &config)?;
+    let mut tag = TagDraft::new("third".into());
+    tag.type_tag = "review".into();
+    for (key, text) in [("other.score", "7"), ("review.score", "no")] {
+        tag.fields = [(key.into(), text.into())].into();
+        assert!(project.preview_tag(&tag, &|| true).is_err());
+        assert_eq!(fs::read_to_string(&path)?, config);
+    }
+    tag.fields = [("review.score".into(), "0".into())].into();
+    let review = project.preview_tag(&tag, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
+    let reopened = Project::new(temp.path()).catalog(&|| true)?;
     assert_eq!(
-        saved.entries[0].fields["issue.rank"],
-        FieldValue::Integer(0)
+        reopened
+            .definitions
+            .resolve_tag_property(&reopened.results, "third", "review.score")
+            .required(),
+        Ok(&FieldValue::Integer(0))
     );
     Ok(())
 }
 
 #[test]
-fn tag_answers_survive_a_later_choice_that_supplies_a_default() -> Result<(), Box<dyn Error>> {
+fn explicit_tag_fields_override_inherited_defaults() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
     let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
     fs::write(
@@ -783,22 +895,22 @@ fn tag_answers_survive_a_later_choice_that_supplies_a_default() -> Result<(), Bo
     )?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "review".into();
-    let (revision, fields) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(fields[0].declaration, "review.score");
+    let revision = project.preview_tag(&draft, &|| true)?;
     draft.fields.insert("review.score".into(), "5".into());
-    let (_, fields) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(fields.len(), 1);
-    assert_eq!(fields[0].declaration, "system.root.tags");
+    let next = project.preview_tag(&draft, &|| true)?;
+    assert_eq!(next.catalog_revision(), revision.catalog_revision());
+    assert_ne!(next.digest(), revision.digest());
     draft
         .fields
         .insert("system.root.tags".into(), r#"["extra"]"#.into());
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
+    project.preview_tag(&draft, &|| true)?;
     draft.fields.remove("review.score");
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
+    project.preview_tag(&draft, &|| true)?;
     draft.fields.insert("review.score".into(), "invalid".into());
     assert!(project.preview_tag(&draft, &|| true).is_err());
     draft.fields.insert("review.score".into(), "5".into());
-    project.create_tag(&draft, &revision, None, &|| true)?;
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
     let reopened = Project::new(temp.path()).catalog(&|| true)?;
     assert_eq!(
         reopened
@@ -819,13 +931,10 @@ fn tag_creation_saves_and_checks_invariant_declarations() -> Result<(), Box<dyn 
     fs::write(&path, &config)?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "review".into();
-    let (revision, fields) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(fields.len(), 1);
-    assert_eq!(fields[0].declaration, key);
+    let revision = project.preview_tag(&draft, &|| true)?;
     for invalid in [
         "invalid",
         r#"{"name":"valid","formula":"true","message":"Expected true","action":"@delete-node"}"#,
-        r#"{"name":"valid","formula":"false","message":"Expected true"}"#,
     ] {
         draft
             .fields
@@ -833,17 +942,17 @@ fn tag_creation_saves_and_checks_invariant_declarations() -> Result<(), Box<dyn 
         assert!(project.preview_tag(&draft, &|| true).is_err(), "{invalid}");
         assert!(
             project
-                .create_tag(&draft, &revision, None, &|| true)
+                .create_tag(&changed_draft(&revision, &draft), None, &|| true)
                 .is_err()
         );
         assert_eq!(fs::read_to_string(&path)?, config);
     }
-    let rule = r#"{"name":"valid","formula":"true","message":"Expected true"}"#;
+    let rule = r#"{"name":"valid","formula":"false","message":"Expected true"}"#;
     draft
         .fields
         .insert(key.into(), serde_json::to_string(&[rule])?);
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
-    project.create_tag(&draft, &revision, None, &|| true)?;
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
     let reopened = Project::new(temp.path()).catalog(&|| true)?;
     let rules = reopened.definitions.local_rules("third");
     assert_eq!(rules.invariants.len(), 1);
@@ -861,21 +970,14 @@ fn tag_creation_cannot_supply_provider_commands() -> Result<(), Box<dyn Error>> 
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "review".into();
     let catalog = project.catalog(&|| true)?;
-    assert!(draft.required_fields(&catalog.definitions)?.is_empty());
-    assert!(
-        project
-            .preview_tag(&draft, &|| true)
-            .err()
-            .ok_or("expected missing commands")?
-            .to_string()
-            .contains(key)
-    );
+    assert!(draft.resolve(&catalog.definitions)?.fields().is_empty());
+    let review = project.preview_tag(&draft, &|| true)?;
     draft
         .fields
         .insert(key.into(), r#"[">task.markDone"]"#.into());
     assert!(
         project
-            .create_tag(&draft, &catalog.revision, None, &|| true)
+            .create_tag(&changed_draft(&review, &draft), None, &|| true)
             .is_err()
     );
     assert_eq!(fs::read_to_string(&path)?, config);
@@ -892,31 +994,21 @@ fn tag_preview_and_save_check_the_new_tags_own_metadata() -> Result<(), Box<dyn 
     fs::write(&path, &config)?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "review".into();
-    let (revision, outstanding) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(outstanding.len(), 3);
+    let revision = project.preview_tag(&draft, &|| true)?;
     for (key, value) in [
         ("system.tag.color", "#778899"),
         ("system.root.description", "Third"),
         ("system.root.tags", r#"["extra"]"#),
     ] {
-        assert!(
-            outstanding.iter().any(|field| field.declaration == key),
-            "{key}"
-        );
         draft.fields.insert(key.into(), value.into());
     }
-    let (_, pending) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].declaration, "extra.points");
-    assert!(
-        project
-            .create_tag(&draft, &revision, None, &|| true)
-            .is_err()
-    );
+    let next = project.preview_tag(&draft, &|| true)?;
+    assert_eq!(next.catalog_revision(), revision.catalog_revision());
+    assert_ne!(next.digest(), revision.digest());
     assert_eq!(fs::read_to_string(&path)?, config);
     draft.fields.insert("extra.points".into(), "0".into());
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
-    project.create_tag(&draft, &revision, None, &|| true)?;
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
     let reopened = Project::new(temp.path()).catalog(&|| true)?;
     for (key, expected) in [
         ("system.tag.color", FieldValue::Text("#778899".into())),
@@ -942,11 +1034,13 @@ fn an_unanswered_title_does_not_hide_an_independent_tag_failure() -> Result<(), 
     fs::write(&path, &config)?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "scale".into();
-    let error = project
-        .preview_tag(&draft, &|| true)
-        .expect_err("invalid factor");
-    assert!(error.to_string().contains("scale.factor"), "{error}");
-    assert_eq!(fs::read_to_string(&path)?, config);
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
+    assert!(
+        project.catalog(&|| true)?.results["third"]["scale.factor"]
+            .required()
+            .is_err()
+    );
     Ok(())
 }
 
@@ -962,17 +1056,10 @@ fn a_tag_formula_can_supply_its_own_missing_input() -> Result<(), Box<dyn Error>
     )?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "scale".into();
-    let (revision, pending) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].declaration, "scale.title");
-    assert!(
-        project
-            .create_tag(&draft, &revision, None, &|| true)
-            .is_err()
-    );
+    project.preview_tag(&draft, &|| true)?;
     draft.fields.insert("scale.title".into(), "Third".into());
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
-    project.create_tag(&draft, &revision, None, &|| true)?;
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
     let catalog = project.catalog(&|| true)?;
     assert_eq!(
         catalog.results["third"]["scale.factor"].required(),
@@ -1003,14 +1090,15 @@ fn tag_formulas_check_the_target_tag_on_each_computed_reference() -> Result<(), 
     );
     fs::write(temp.path().join("fresh.rs"), "fn ready() {}\n")?;
     fs::write(&path, &config)?;
-    let error = project
-        .preview_tag(&draft, &|| true)
-        .expect_err("wrong target tag");
-    assert!(error.to_string().contains("@[notes.md]"), "{error}");
+    project.preview_tag(&draft, &|| true)?;
+    assert!(
+        project.catalog(&|| true)?.results["linked"]["linked.source"]
+            .required()
+            .is_err()
+    );
     fs::write(&path, config.replace("notes.md", "fresh.rs"))?;
-    let (revision, outstanding) = project.preview_tag(&draft, &|| true)?;
-    assert!(outstanding.is_empty());
-    project.create_tag(&draft, &revision, None, &|| true)?;
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
     assert_eq!(
         project.catalog(&|| true)?.results["third"]["linked.source"].required(),
         Ok(&FieldValue::Text("@[fresh.rs]".into()))
@@ -1019,8 +1107,7 @@ fn tag_formulas_check_the_target_tag_on_each_computed_reference() -> Result<(), 
 }
 
 #[test]
-fn tag_preview_rejects_an_impossible_choice_before_asking_for_other_fields()
--> Result<(), Box<dyn Error>> {
+fn tag_creation_can_leave_a_requirement_unsatisfied() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
     let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
     let config = format!(
@@ -1035,60 +1122,26 @@ fn tag_preview_rejects_an_impossible_choice_before_asking_for_other_fields()
     fs::write(&path, &config)?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "review".into();
-    let error = project
-        .preview_tag(&draft, &|| true)
-        .expect_err("no permitted color");
-    assert!(
-        error
-            .to_string()
-            .contains("review.color has no permitted value"),
-        "{error}"
-    );
+    project.preview_tag(&draft, &|| true)?;
     assert_eq!(fs::read_to_string(&path)?, config);
     let with_tags = config.replace(
         "review.color]",
         "review.color, system.root.tags]\n  extra: {}",
     );
     fs::write(&path, &with_tags)?;
-    let (revision, pending) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].declaration, "system.root.tags");
+    project.preview_tag(&draft, &|| true)?;
     let mut selected = draft.clone();
     selected
         .fields
         .insert("system.root.tags".into(), r#"["extra"]"#.into());
-    for error in [
-        project
-            .preview_tag(&selected, &|| true)
-            .expect_err("no permitted color"),
-        project
-            .create_tag(&selected, &revision, None, &|| true)
-            .expect_err("no permitted color"),
-    ] {
-        assert!(
-            error
-                .to_string()
-                .contains("review.color has no permitted value"),
-            "{error}"
-        );
-    }
-    assert_eq!(fs::read_to_string(&path)?, with_tags);
-    fs::write(&path, config.replace(r#"[""]"#, r#"["", green]"#))?;
-    let (_, pending) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(pending.len(), 2);
-    let color = pending
-        .iter()
-        .find(|f| f.declaration == "review.color")
-        .ok_or("missing color")?;
-    assert_eq!(
-        color.allowed_values.as_deref(),
-        Some([FieldValue::Text("green".into())].as_slice())
-    );
+    let review = project.preview_tag(&selected, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
+    assert!(project.catalog(&|| true)?.definitions.contains_tag("third"));
     Ok(())
 }
 
 #[test]
-fn tag_preview_asks_only_for_inputs_the_formula_needs() -> Result<(), Box<dyn Error>> {
+fn tag_creation_preserves_explicit_formula_inputs() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
     let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
     let config = format!(
@@ -1106,20 +1159,13 @@ fn tag_preview_asks_only_for_inputs_the_formula_needs() -> Result<(), Box<dyn Er
     fs::write(&path, &config)?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "scale".into();
-    let (revision, outstanding) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(outstanding.len(), 3);
-    assert!(
-        project
-            .create_tag(&draft, &revision, None, &|| true)
-            .is_err()
-    );
+    project.preview_tag(&draft, &|| true)?;
     assert_eq!(fs::read_to_string(&path)?, config);
     for key in ["scale.direct", "scale.indexed", "scale.factor"] {
-        assert!(outstanding.iter().any(|field| field.declaration == key));
         draft.fields.insert(key.into(), "3".into());
     }
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
-    project.create_tag(&draft, &revision, None, &|| true)?;
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
     let catalog = project.catalog(&|| true)?;
     for (key, expected) in [
         ("scale.direct", 6),
@@ -1136,16 +1182,16 @@ fn tag_preview_asks_only_for_inputs_the_formula_needs() -> Result<(), Box<dyn Er
 }
 
 #[test]
-fn a_tag_cannot_prompt_for_an_input_that_cannot_change_the_result() -> Result<(), Box<dyn Error>> {
+fn tag_creation_never_prompts_for_a_domain_value() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
     let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "scale".into();
-    for formula in [
-        r#"true ? "" : this.value"#,
-        r#"[this.value, ""][1]"#,
-        r#"this.value != null && false ? this.value : """#,
-        r#"this["union"] + "x""#,
+    for (formula, read) in [
+        (r#"true ? "" : this.value"#, false),
+        (r#"[this.value, ""][1]"#, true),
+        (r#"this.value != null && false ? this.value : """#, true),
+        (r#"this["union"] + "x""#, false),
     ] {
         let config = format!(
             r#"{CONFIG}tag-definitions:
@@ -1156,23 +1202,20 @@ fn a_tag_cannot_prompt_for_an_input_that_cannot_change_the_result() -> Result<()
 "#
         );
         fs::write(&path, &config)?;
-        let error = project
-            .preview_tag(&draft, &|| true)
-            .expect_err("no answer can satisfy this formula");
-        assert!(error.to_string().contains("scale.title"), "{error}");
-        let revision = project.catalog(&|| true)?.revision;
-        assert!(
-            project
-                .create_tag(&draft, &revision, None, &|| true)
-                .is_err()
-        );
+        let mut draft = draft.clone();
+        if read {
+            draft.fields.insert("scale.title".into(), "Title".into());
+        }
+        let review = project.preview_tag(&draft, &|| true)?;
         assert_eq!(fs::read_to_string(&path)?, config);
+        project.create_tag(&review, None, &|| true)?;
+        assert!(project.catalog(&|| true)?.definitions.contains_tag("third"));
     }
     Ok(())
 }
 
 #[test]
-fn required_tag_result_is_checked_before_preview_and_save() -> Result<(), Box<dyn Error>> {
+fn tag_creation_retains_a_failed_calculation_for_repair() -> Result<(), Box<dyn Error>> {
     let (temp, project, _) = project()?;
     let path = temp.path().join(ARDENT_DIR).join(config::FILE_NAME);
     let config = format!(
@@ -1181,22 +1224,11 @@ fn required_tag_result_is_checked_before_preview_and_save() -> Result<(), Box<dy
     fs::write(&path, &config)?;
     let mut draft = TagDraft::new("third".into());
     draft.type_tag = "scale".into();
-    let (revision, outstanding) = project.preview_tag(&draft, &|| true)?;
-    assert_eq!(outstanding.len(), 1);
+    project.preview_tag(&draft, &|| true)?;
     draft.fields.insert("scale.factor".into(), "0".into());
-    assert!(project.preview_tag(&draft, &|| true).is_err());
-    assert!(
-        project
-            .create_tag(&draft, &revision, None, &|| true)
-            .is_err()
-    );
-    assert_eq!(fs::read_to_string(&path)?, config);
-    draft.fields.insert("scale.factor".into(), "3".into());
-    assert!(project.preview_tag(&draft, &|| true)?.1.is_empty());
-    project.create_tag(&draft, &revision, None, &|| true)?;
-    assert_eq!(
-        project.catalog(&|| true)?.results["third"]["scale.factor"].required(),
-        Ok(&FieldValue::Integer(3))
-    );
+    let review = project.preview_tag(&draft, &|| true)?;
+    project.create_tag(&review, None, &|| true)?;
+    let catalog = project.catalog(&|| true)?;
+    assert!(catalog.results["third"]["scale.factor"].required().is_err());
     Ok(())
 }

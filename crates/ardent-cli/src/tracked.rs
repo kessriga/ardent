@@ -12,7 +12,7 @@ use ignore::gitignore::Gitignore;
 use ignore::{DirEntry, WalkBuilder};
 
 /// A tracked file: its source path, relative to the project root with `/` between parts, and the index of its format.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackedFile {
     pub path: String,
     pub format: usize,

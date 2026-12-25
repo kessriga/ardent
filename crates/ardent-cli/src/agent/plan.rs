@@ -9,12 +9,11 @@ use ardent_core::actions::{
     ActionId, MoveTarget, PreviewRequest, PropertyAction, PropertyBinding, ReviewedMove,
     ReviewedReplacement,
 };
-use ardent_core::project_tags::TagHost;
 use ardent_core::view;
 use ardent_tui::CommittedAgentEdit;
 use serde::Deserialize;
 
-use crate::sync::{Project, actions};
+use crate::sync::{Project, actions, views::identity::PositionDependencies};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,11 +26,13 @@ pub(super) struct Plan {
 pub(super) struct ReviewedPlan {
     steps: Vec<ReviewedStep>,
     tag_revisions: actions::TagRevisions,
+    positions: PositionDependencies,
 }
 
 #[derive(Debug)]
 struct ReviewedStep {
     replacements: Vec<ReviewedReplacement>,
+    notes: Vec<String>,
     workspace: Option<actions::WorkspaceReview>,
     target_path: String,
     action: Step,
@@ -161,12 +162,7 @@ impl Step {
         } else {
             Arc::make_mut(&mut staged.sources).remove(&file)
         };
-        let (mut selection, disk_revision) =
-            project.select_preview(path, revision, active, preview, staged)?;
-        if self.verb == ActionId::CreateNode && !staged.sources.is_empty() {
-            selection.project_reference_choices(&staged.sources);
-        }
-        Ok((selection, disk_revision))
+        project.select_preview(path, revision, active, preview, staged)
     }
 
     fn request(&self) -> PreviewRequest {
@@ -184,12 +180,14 @@ impl Step {
         path: &str,
         active: &dyn Fn() -> bool,
     ) -> io::Result<(actions::PreparedEdit, String)> {
-        let request = self.request();
+        let mut request = self.request();
+        let plan_scope = selected.scope_creation(path, &mut request)?;
         let edit = selected
             .preview_action(path, &request, active)?
             .require_complete()?;
-        let hash = match self.verb {
-            ActionId::MoveNode => selected.reviewed_digest(path, &request, &edit)?,
+        let hash = match (&self.verb, plan_scope) {
+            (ActionId::MoveNode, _) => selected.reviewed_digest(path, &request, &edit)?,
+            (_, Some(scope)) => format!("{}:{scope}", edit.candidate_digest()),
             _ => edit.candidate_digest(),
         };
         Ok((edit, hash))
@@ -242,6 +240,7 @@ impl Plan {
         let mut results = Vec::new();
         let mut staged = actions::StagedWorkspace::default();
         let mut tag_revisions = actions::TagRevisions::new();
+        let mut positions = PositionDependencies::default();
         let mut reviewed = Vec::with_capacity(self.steps.len());
         let mut moves = Vec::new();
         for (index, mut action) in self.steps.into_iter().enumerate() {
@@ -253,6 +252,7 @@ impl Plan {
                 action.select_projected(project, &path, None, &mut staged, active)?;
             super::observe(revisions, &file, &disk_revision)?;
             if let Some(id) = action.request().workspace_id()? {
+                positions.observe(selected.position_dependencies(None))?;
                 let review = selected
                     .prepare_workspace(project, &path, id, &action.arguments, &staged, active)
                     .map_err(|error| {
@@ -276,6 +276,7 @@ impl Plan {
                 results.push(result.clone());
                 reviewed.push(ReviewedStep {
                     replacements: request.edit.replacements.clone(),
+                    notes: request.edit.notes.clone(),
                     workspace: Some(review),
                     target_path: path,
                     action,
@@ -290,31 +291,27 @@ impl Plan {
             if matches!(action.verb, ActionId::SetProperty) {
                 action.bind_property(&selected.available_properties()?, &path)?;
             }
-            if let (ActionId::CreateNode, [child, values @ ..]) =
-                (&action.verb, action.arguments.as_slice())
-                && !values.is_empty()
-            {
-                if !action.initialization.is_empty() || action.scope.is_some() {
-                    return Err(io::Error::other(
-                        "Use either positional initialization values or scoped property bindings",
-                    ));
-                }
-                let request = selected.positional_create(&path, child, values, active)?;
-                action.arguments = request.arguments;
-                action.initialization = request.initialization;
-                action.scope = request.scope;
-            }
             let replaces_body = action.sets_content()
                 && action
                     .arguments
                     .get_mut(1)
                     .is_some_and(|value| selected.format_agent_contents(value));
             let (mut edit, hash) = action.prepare(&mut selected, &path, active)?;
+            if let Some(references) = edit.references() {
+                for (file, revision) in references.observations() {
+                    // Earlier steps supply staged bytes. Only disk inputs can match a tool observation.
+                    if !staged.sources.contains_key(file) && revisions.contains_key(file) {
+                        super::observe(revisions, file, &revision)?;
+                    }
+                }
+            }
+            positions.observe(selected.position_dependencies(Some(&edit)))?;
+            // The checked offer and its positions now belong to the plan.
+            action.scope = None;
             if !active() {
                 return Err(io::Error::other("Planning cancelled"));
             }
-            if edit.stored.is_some() || edit.deleted.is_some() || !edit.remapped.is_empty() {
-                let (path, revision) = selected.tag_revision();
+            if let Some((path, revision)) = edit.tag_dependency(&selected) {
                 let first = tag_revisions
                     .entry(path.to_owned())
                     .or_insert_with(|| revision.clone());
@@ -327,6 +324,7 @@ impl Plan {
             results.push(edit.path.clone());
             reviewed.push(ReviewedStep {
                 replacements,
+                notes: edit.review_notes()?,
                 workspace: None,
                 replaces_body,
                 target_path: path,
@@ -341,6 +339,7 @@ impl Plan {
         Ok(ReviewedPlan {
             steps: reviewed,
             tag_revisions,
+            positions,
         })
     }
 }
@@ -414,24 +413,13 @@ impl ReviewedPlan {
             .iter()
             .map(|step| actions::source_file(&step.target_path))
             .collect();
-        for (file, revision) in revisions
-            .iter()
-            .filter(|(file, _)| !targets.contains(*file))
-        {
-            let current = if file == super::TAG_CATALOG {
-                project.catalog(active)?.revision
-            } else if revision.contains(':') {
-                let bytes = project.outline_source(file, active)?;
-                project.agent_outline(file, &bytes, active)?.1
-            } else {
-                project.readable_revision(file, active)?
-            };
-            if &current != revision {
-                return Err(io::Error::other(format!(
-                    "An observed input changed: {file}. Review the plan again."
-                )));
-            }
-        }
+        super::verify_observations(
+            project,
+            revisions
+                .iter()
+                .filter(|(file, _)| !targets.contains(*file)),
+            active,
+        )?;
         // A single structural step performs these checks under its publication lock.
         if matches!(self.steps.as_slice(), [only] if only.workspace.is_none()) {
             return Ok(());
@@ -460,7 +448,7 @@ impl ReviewedPlan {
     pub(super) fn execute(
         self,
         project: &Project,
-        mut revisions: BTreeMap<String, String>,
+        revisions: BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
         report: &dyn Fn(String, Option<&str>),
     ) -> io::Result<()> {
@@ -468,7 +456,11 @@ impl ReviewedPlan {
         let mut rewritten = ChangedTargets::default();
         let count = self.steps.len();
         self.preflight(project, &revisions, active)?;
-        let mut tag_revisions = self.tag_revisions;
+        let mut approved = actions::PlanRevisions {
+            sources: revisions,
+            tags: self.tag_revisions,
+            positions: self.positions,
+        };
         for (index, reviewed) in self.steps.into_iter().enumerate() {
             let action = &reviewed.action;
             let number = index + 1;
@@ -493,18 +485,18 @@ impl ReviewedPlan {
                     "A preceding result changed. Review the plan again.",
                 )));
             }
-            let revision = expected(&revisions, &target).map_err(rejected)?;
             let mut result = || {
+                let revision = expected(&approved.sources, &target)?;
                 let selected = project.select(&target, Some(revision), Some(active))?;
                 if let Some(review) = &reviewed.workspace {
                     return selected.commit_workspace(
                         project,
                         &review.request,
-                        &mut tag_revisions,
+                        &mut approved,
                         active,
                     );
                 }
-                selected.commit_reviewed(project, &mut tag_revisions, |selected| {
+                selected.commit_reviewed(project, &mut approved, |selected| {
                     reviewed.structural_edit(selected, active)
                 })
             };
@@ -523,10 +515,9 @@ impl ReviewedPlan {
                     "\n{}",
                     actions::workspace_publish::applied_summary(&request.edit)
                 ));
-                review.advance_positions(&mut revisions);
                 for (path, file) in &request.edit.files {
                     if path != &actions::source_file(&changed.node_path)
-                        && let Some(previous) = revisions.get_mut(path)
+                        && let Some(previous) = approved.sources.get_mut(path)
                     {
                         *previous = if previous.contains(':') {
                             project
@@ -560,7 +551,9 @@ impl ReviewedPlan {
                 (moved || matches!(action.verb, ActionId::DeleteNode))
                     .then_some(changed.node_path.as_str()),
             );
-            revisions.insert(actions::source_file(&changed.node_path), new_revision);
+            approved
+                .sources
+                .insert(actions::source_file(&changed.node_path), new_revision);
             rewritten.record(index, displaced);
             results.push(changed.node_path);
         }

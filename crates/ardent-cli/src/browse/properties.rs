@@ -5,7 +5,7 @@ use crate::sync::views::{Defaults, TagRows, ViewProperties};
 use ardent_core::outline::Outline;
 use ardent_core::properties::{EditKind, EditTarget, NodeProperties, Property};
 use ardent_core::structure::Structure;
-use ardent_core::tags::{self, PropertyDefinition, ValueType};
+use ardent_core::tags::{self, PropertyDefinition, ValueType, local};
 use ardent_core::view::FieldValue;
 use ardent_eval::ChildDefault;
 use ardent_tui::Document;
@@ -102,7 +102,7 @@ pub(super) fn finish(
         let rows = properties.entry(node).or_default();
         let local = tag_rows.local.get(&node);
         let definition_for = |key: &str| {
-            if let Some(name) = key.strip_prefix("@self.") {
+            if let Some(name) = local::name(key) {
                 let mut definition = local?.get(name)?.property_definition();
                 definition.required |= tag_rows
                     .requires
@@ -245,7 +245,7 @@ pub(super) fn finish(
             };
             let declaration = declared(key);
             (
-                declaration.starts_with("@self."),
+                local::name(&declaration).is_some(),
                 schema.property_view(&declaration).is_some(),
                 order.get(&declaration).copied().unwrap_or(usize::MAX),
             )
@@ -293,11 +293,11 @@ pub(super) fn finish(
                         },
                     );
                 }
-                let local_key = declaration.strip_prefix("@self.").and_then(|name| {
+                let local_key = local::name(&declaration).and_then(|name| {
                     tag_rows
                         .writable_entries
                         .get(&node)
-                        .map(|id| format!("@self:{id}.{name}"))
+                        .map(|id| local::identity(id, name))
                 });
                 let definition_key = local_key.clone().unwrap_or_else(|| declaration.clone());
                 if let Entry::Vacant(slot) = definitions.entry(definition_key.clone())
@@ -380,7 +380,7 @@ pub(super) fn attach_unset(doc: &mut Document, file: &str) {
             });
         let Some(members) = members else { continue };
         for (&position, key) in doc.declarations.range((node, 0)..=(node, usize::MAX)) {
-            let local = key.strip_prefix("@self:").and_then(|id| id.split_once('.'));
+            let local = local::parts(key);
             let (field, declaration) = if let Some((id, name)) = local {
                 if id != entry {
                     continue;
@@ -392,7 +392,7 @@ pub(super) fn attach_unset(doc: &mut Document, file: &str) {
                 else {
                     continue;
                 };
-                (format!("@self.{name}"), kind)
+                (local::key(name), kind)
             } else if let Some(&kind) = members.get(key) {
                 (key.clone(), kind)
             } else {
@@ -478,7 +478,7 @@ tag-definitions:
             "review.missing",
             "review.done",
             "review.count",
-            "@self.last",
+            "self.last",
         ];
         let supplied = [
             ("system.root.tags", ""),

@@ -94,8 +94,9 @@ impl Document {
             }
         }
         Self {
+            declaration_errors: Vec::new(),
             invariant_failures: Default::default(),
-            requirement_errors: Default::default(),
+            property_errors: Default::default(),
             tag_results: catalog.results,
             tag_definitions: catalog.definitions,
             action_revision: catalog.revision,
@@ -453,7 +454,6 @@ impl Browser {
             .as_ref()
             .map(|_| ardent_execution::reserve())
             .transpose()?;
-        let references = page.document.reference_choices.clone();
         let (mut input, edit) = if let Some(input) = page.tag_input.take() {
             (input, None)
         } else {
@@ -471,7 +471,7 @@ impl Browser {
                 input.edit_definition(&name, edit, host.as_ref())?;
                 Ok(false)
             } else {
-                input.confirm(&references, host.as_ref())
+                input.confirm(host.as_ref())
             };
             Ok((input, result))
         };

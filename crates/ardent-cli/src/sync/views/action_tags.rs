@@ -4,25 +4,27 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use ardent_core::layout;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::structure::{self, Structure};
 use ardent_core::tags::{ActionDeclaration, TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Status, ViewEntry, ViewFile};
+use ardent_core::view::{AnchorIndex, Status, ViewFile};
+use ardent_format::FormatPlugin;
 
 use super::tags::{assignment, duplicate, is_tag_file};
 use super::{files, read_regular, view_path};
-use crate::sync::{self, CacheNames};
+use crate::sync::{self, CacheNames, actions::discovery::SourceCatalog};
 
 /// Authored tag sidecars read once under the action request's project lock.
 pub(in crate::sync) struct ActionTags {
     pub(super) dir: PathBuf,
+    catalog: Option<Rc<SourceCatalog>>,
     pub(in crate::sync) local: PathBuf,
     pub(in crate::sync) disk_revision: Option<String>,
     pub(in crate::sync) conflicts: BTreeSet<String>,
     pub(super) files: BTreeMap<PathBuf, TagFile>,
-    unreadable: HashSet<PathBuf>,
 }
 
 pub(super) struct TagFile {
@@ -34,20 +36,19 @@ pub(super) struct TagFile {
 impl TagFile {
     pub(super) fn current_outline(
         &self,
-        dir: &Path,
+        tags: &ActionTags,
         path: &Path,
         definitions: &TagDefinitions,
-        conflicts: &BTreeSet<String>,
     ) -> Option<&Outline> {
         self.source
             .get_or_init(|| {
-                let mut outline = current_tag_source(dir, path)?;
+                let mut outline = tags.current_tag_source(path)?;
                 if definitions.has_required_children() {
                     super::children::compose_document(
                         Some(&self.view),
                         &mut outline,
                         definitions,
-                        conflicts,
+                        &tags.conflicts,
                     )
                     .ok()?;
                 }
@@ -82,7 +83,7 @@ impl ActionTags {
         }
         Ok(Self {
             dir: dir.into(),
-            unreadable,
+            catalog: None,
             disk_revision: files.get(&local).and_then(|stored| stored.digest.clone()),
             local,
             conflicts,
@@ -100,6 +101,29 @@ impl ActionTags {
                 })
                 .collect(),
         })
+    }
+
+    pub(in crate::sync) fn with_catalog(mut self, catalog: Rc<SourceCatalog>) -> Self {
+        self.catalog = Some(catalog);
+        self
+    }
+
+    pub(in crate::sync) fn refresh(&self, file: &str) -> io::Result<Self> {
+        let mut current = Self::load(&self.dir, file, self.conflicts.clone())?;
+        current.catalog.clone_from(&self.catalog);
+        Ok(current)
+    }
+
+    fn current_tag_source(&self, tag_file: &Path) -> Option<Outline> {
+        let file = tag_file.parent()?.strip_prefix("views").ok()?;
+        let name = file.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
+        let owner = match &self.catalog {
+            Some(catalog) => Some(catalog.owner(&name)?),
+            None => None,
+        };
+        let bytes = read_regular(self.dir.parent()?, file).ok()?;
+        cached_outline(&self.dir, &name, &bytes, owner)
+            .or_else(|| owner?.clone().outline(&name, &bytes).ok())
     }
 
     /// A partially published file no longer matches its cache. Resolve its grants
@@ -201,11 +225,10 @@ impl ActionTags {
             return Ok(());
         }
         // An external move can leave the only assignment in the old file until sync.
-        let entire_file = definitions.has_invariants()
-            || outline
-                .nodes
-                .first()
-                .is_some_and(|node| node.path == target);
+        let entire_file = outline
+            .nodes
+            .first()
+            .is_some_and(|node| node.path == target);
         let prefix = format!("{target}/");
         let (paths, fingerprints): (HashSet<_>, HashSet<_>) = outline
             .nodes
@@ -242,7 +265,7 @@ impl ActionTags {
                 continue;
             }
             // A missing anchor with the same fingerprint may move onto this node at the next sync.
-            let snapshot = stored.current_outline(&self.dir, other, definitions, &self.conflicts);
+            let snapshot = stored.current_outline(self, other, definitions);
             if !matches.all(|e| {
                 snapshot.is_some_and(|outline| {
                     outline.nodes.iter().any(|n| n.path == e.anchor.link.path)
@@ -256,51 +279,8 @@ impl ActionTags {
         Ok(())
     }
 
-    pub(in crate::sync) fn rule_revision<'a>(
-        &self,
-        files: impl Iterator<Item = &'a String>,
-        views: &BTreeSet<&str>,
-    ) -> io::Result<blake3::Hash> {
-        let mut hash = blake3::Hasher::new();
-        for file in files {
-            sync::hash_part(&mut hash, file.as_bytes());
-            if let Some(revision) = self.tag_file(file)?.and_then(|f| f.revision.as_ref()) {
-                sync::hash_part(&mut hash, revision.as_bytes());
-            }
-            for name in views {
-                match read_regular(&self.dir, &view_path(file, name)) {
-                    Ok(bytes) => {
-                        sync::hash_part(&mut hash, name.as_bytes());
-                        sync::hash_part(&mut hash, &bytes);
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
-                }
-            }
-        }
-        Ok(hash.finalize())
-    }
-
-    fn tag_file(&self, file: &str) -> io::Result<Option<&TagFile>> {
-        let path = view_path(file, TAG_VIEW);
-        if super::blocked(&self.dir, &path, &self.unreadable) {
-            return Err(io::Error::other(format!(
-                "Cannot verify action settings for {file}"
-            )));
-        }
-        Ok(self.files.get(&path))
-    }
-
-    pub(in crate::sync) fn view_for(&self, file: &str) -> io::Result<Option<&ViewFile>> {
-        Ok(self.tag_file(file)?.map(|stored| &stored.view))
-    }
-
     pub(in crate::sync) fn local_view(&self) -> Option<&ViewFile> {
         self.files.get(&self.local).map(|stored| &stored.view)
-    }
-
-    pub(in crate::sync) fn entries(&self) -> impl Iterator<Item = &ViewEntry> {
-        self.files.values().flat_map(|file| &file.view.entries)
     }
 
     pub(in crate::sync) fn lookup<'a>(
@@ -331,11 +311,21 @@ impl ActionTagLookup<'_> {
         source: &[u8],
         definitions: &TagDefinitions,
     ) -> io::Result<Vec<ActionDeclaration>> {
-        // A stale assignment cannot grant an action or revoke an independent type grant.
-        let tags = self.assigned(node, source, definitions).unwrap_or_default();
+        let tags = self.grant_tags(node, source, definitions);
         definitions
             .action_declarations(&node.type_tag, &tags)
             .map_err(io::Error::other)
+    }
+
+    /// During discovery a stale assignment can neither grant actions nor revoke type grants.
+    /// Execution checks the assignment strictly before evaluating preconditions.
+    pub(in crate::sync) fn grant_tags(
+        &self,
+        node: &Node,
+        source: &[u8],
+        definitions: &TagDefinitions,
+    ) -> Vec<String> {
+        self.assigned(node, source, definitions).unwrap_or_default()
     }
 
     pub(in crate::sync) fn assigned(
@@ -375,14 +365,17 @@ impl ActionTagLookup<'_> {
     }
 }
 
-fn current_tag_source(dir: &Path, tag_file: &Path) -> Option<Outline> {
-    let file = tag_file.parent()?.strip_prefix("views").ok()?;
-    let bytes = read_regular(dir.parent()?, file).ok()?;
-    let name = file.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
-    let cached = read_regular(dir, Path::new(&layout::structure_path(&name))).ok()?;
+fn cached_outline(
+    dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    owner: Option<&FormatPlugin>,
+) -> Option<Outline> {
+    let cached = read_regular(dir, Path::new(&layout::structure_path(name))).ok()?;
     let state = Structure::from_yaml(std::str::from_utf8(&cached).ok()?).ok()?;
-    (state.stamp.hash == structure::content_hash(&bytes)
-        && state.outline.matches_source_path(&name))
+    (owner.is_none_or(|plugin| sync::built_by(&state.stamp, plugin))
+        && state.stamp.hash == structure::content_hash(bytes)
+        && state.outline.matches_source_path(name))
     .then_some(state.outline)
 }
 
@@ -482,8 +475,8 @@ mod tests {
         fs::write(&remote, "unrelated invalid YAML")?;
         assert_eq!(discover()?, ["make"]);
         let snapshot = ActionTags::load(&dir, file, BTreeSet::new())?;
-        assert!(snapshot.view_for(other).is_err());
-        assert!(snapshot.view_for(file)?.is_some());
+        assert!(ActionTags::load(&dir, other, BTreeSet::new()).is_err());
+        assert!(snapshot.local_view().is_some());
         fs::write(&remote, format!("schema: 1\nentries:\n{valid}"))?;
         assert_eq!(
             snapshot
@@ -491,10 +484,9 @@ mod tests {
                 .assigned(node, source, &definitions)?,
             ["make"]
         );
-        assert!(snapshot.view_for(other).is_err());
         assert!(
-            ActionTags::load(&dir, file, BTreeSet::new())?
-                .view_for(other)?
+            ActionTags::load(&dir, other, BTreeSet::new())?
+                .local_view()
                 .is_some()
         );
         assert!(discover().is_err());

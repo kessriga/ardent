@@ -465,7 +465,7 @@ tag-definitions:
         ))?;
         let local = reopened
             .tag_definitions
-            .entry_property_definition(&view.entries[0], "@self.routes")
+            .entry_property_definition(&view.entries[0], "self.routes")
             .ok_or("missing local copy")?;
         assert_eq!(local.kind(), metadata.kind());
         assert!(

@@ -16,7 +16,7 @@ use ardent_core::properties::SaveError;
 use ardent_core::structure::{self, Stamp, Structure};
 use ardent_core::tags::{DeclarationValue, TagDefinitions};
 use ardent_core::view::{FieldValue, Reference};
-use ardent_eval::{ReferenceTargets, inherited};
+use ardent_eval::ReferenceTargets;
 use ardent_format::patterns::{self, PatternError};
 use ardent_format::{
     FormatPlugin, FormatSession, InstalledPackages, MAX_SOURCE_BYTES, PluginError, ValuePlugins,
@@ -462,15 +462,6 @@ fn run_with_lock(
     })?;
     report.compilation_dir = cache_dir;
     report.browse_formats.clone_from(&plugins);
-    // A one-shot sync can reuse the verified project signature in views::sync.
-    if !matches!(mode, Run::Once) {
-        inherited::validate_requirements(&report.tag_definitions, &report).map_err(|reason| {
-            SyncError::Config {
-                path: ardent_dir.join(config::FILE_NAME),
-                source: ConfigError::InvalidTags(reason.into()),
-            }
-        })?;
-    }
     validate_config_values(&mut report);
     if let Run::Edit(edit) = mode {
         report.edit_patterns = Some(patterns);

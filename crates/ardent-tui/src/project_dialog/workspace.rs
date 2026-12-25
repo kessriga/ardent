@@ -224,6 +224,7 @@ fn review_workspace(
         replacements,
         moves,
         notes,
+        ..
     } = preview
     else {
         return Err(io::Error::other("Workspace action requires more input."));

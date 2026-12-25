@@ -221,7 +221,7 @@ fn external_source(key: &str, name: &str, entity: &str) -> String {
             .and_then(|s| s.split_once('.'))
             .map_or(view, |(_, provider)| provider);
         format!("View {provider}")
-    } else if key.starts_with("@node/") || key.starts_with("@self:") {
+    } else if key.starts_with("@node/") {
         entity.into()
     } else {
         key.rsplit_once('.')

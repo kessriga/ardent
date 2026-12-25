@@ -11,8 +11,10 @@ pub use package::{
     Package, PackageKind, PluginError, ViewPlugin, ViewTags, bundled_rust_server,
 };
 pub use runtime::computed::{
-    CelEngine, CelError, FactInputs, Formula, FormulaInputs, INPUT_BYTES as CEL_INPUT_BYTES,
-    InputMode, ScalarType as FunctionResult, Signature as FunctionSignature,
+    Atom as CelAtom, CelEngine, CelError, CelInput, CelMaps, CelScope,
+    Declaration as CelDeclaration, DeclaredType as CelType, EntityKind as CelEntityKind, Formula,
+    INPUT_BYTES as CEL_INPUT_BYTES, MapKind as CelMapKind, MapRequest as CelMapRequest,
+    ScalarType as FunctionResult, Signature as FunctionSignature, Usage as CelUsage,
 };
 pub use runtime::node_functions::NodeFunctions;
 pub use runtime::relocation::{Boundary as ReceivingBoundary, Selection as Relocation};

@@ -292,18 +292,29 @@ fn single_file_checks_plugin_rules_even_without_project_configuration() -> Resul
         .expect("test plugin");
     let (mut session, doc) = Session::start(&file, format)?;
     let target = name_edit(&doc, "Good");
-    for (name, reason) in [
-        ("early", "Wait for approval"),
-        ("invalid", "Invalid heading"),
-    ] {
-        let error = session
-            .save(&target, name, &|| true, &|_| Ok(()))
-            .expect_err("rule failed")
-            .to_string();
-        assert!(error.contains(reason), "{error}");
-        assert_eq!(fs::read_to_string(&file)?, original);
-    }
-    session.save(&target, "Allowed", &|| true, &|_| Ok(()))?;
+    let error = session
+        .save(&target, "early", &|| true, &|_| Ok(()))
+        .expect_err("precondition failed")
+        .to_string();
+    assert!(error.contains("Wait for approval"), "{error}");
+    assert_eq!(fs::read_to_string(&file)?, original);
+
+    session.save(&target, "invalid", &|| true, &|_| Ok(()))?;
+    assert_eq!(fs::read_to_string(&file)?, "# invalid\n");
+    let invalid = session.reload()?;
+    assert!(
+        invalid
+            .invariant_failures
+            .values()
+            .any(|msg| msg.contains("Invalid heading"))
+    );
+    session.save(
+        &name_edit(&invalid, "invalid"),
+        "Allowed",
+        &|| true,
+        &|_| Ok(()),
+    )?;
+    assert!(session.reload()?.invariant_failures.is_empty());
     assert_eq!(fs::read_to_string(file)?, "# Allowed\n");
     Ok(())
 }

@@ -26,7 +26,7 @@ fn keys(draft: &mut Draft, commands: &str) {
 }
 
 #[test]
-fn unset_requires_a_writable_optional_property_and_a_verified_source_removal() -> io::Result<()> {
+fn unset_allows_required_properties_and_checks_source_removal() -> io::Result<()> {
     use super::{ArgumentEditor, EditKind, Page};
     use ardent_core::config::Config;
     let mut doc = editing_document("true")?;
@@ -59,7 +59,7 @@ tag-definitions:
     let (draft, operation) = clear(&page)?.expect("native removal");
     assert_eq!(operation.kind.unset_declaration(), Some("review.active"));
     assert!(draft.text.is_empty());
-    for (name, available) in [("priority", false), ("labels", true), ("active", true)] {
+    for (name, available) in [("priority", true), ("labels", true), ("active", true)] {
         target.field = format!("review.{name}");
         target.kind = EditKind::TagField {
             owner: "review".into(),
@@ -346,8 +346,8 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
     for (values, required, offered) in [
         (vec!["later", "soon"], false, vec!["later", "soon"]),
         (vec!["", "soon"], false, vec!["", "soon"]),
-        (vec!["", "later", "soon"], true, vec!["later", "soon"]),
-        (vec![""], true, vec![]),
+        (vec!["", "later", "soon"], true, vec!["", "later", "soon"]),
+        (vec![""], true, vec![""]),
         (vec![], false, vec![]),
     ] {
         let load = |_: &str| {
@@ -388,7 +388,10 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
             .value_choices()
             .expect("dropdown");
         assert_eq!(choices.values(), offered);
-        assert_eq!(choices.selected(), Some(usize::from(!offered.is_empty())));
+        assert_eq!(
+            choices.selected(),
+            Some(offered.iter().position(|v| *v == "soon").unwrap_or(0))
+        );
         for key in [KeyCode::Home, Char('z'), Esc, Char('e')] {
             press(&mut browser, key);
         }
@@ -403,7 +406,12 @@ fn explicit_property_options_limit_the_inline_editor_and_an_empty_list_stays_emp
         if offered.is_empty() {
             assert!(browser.typing() && saved.borrow().is_empty());
         } else {
-            assert_eq!(saved.borrow().as_slice(), [offered[0]]);
+            let previous = offered
+                .iter()
+                .position(|v| *v == "soon")
+                .unwrap_or(0)
+                .saturating_sub(1);
+            assert_eq!(saved.borrow().as_slice(), [offered[previous]]);
         }
     }
 }

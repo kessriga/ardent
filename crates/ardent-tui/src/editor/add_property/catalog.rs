@@ -8,7 +8,7 @@ use std::{
 use super::{DeclarationForm, member_name};
 use crate::{Browser, Document, Screen, editor::Draft, value_choices::ValueChoices};
 use ardent_core::properties::EditTarget;
-use ardent_core::tags::{PropertyChoice, ValueType};
+use ardent_core::tags::{PropertyChoice, ValueType, local};
 use crossterm::event::{KeyCode, KeyEvent};
 
 impl Browser {
@@ -85,8 +85,11 @@ impl DeclarationForm {
         target: &EditTarget,
         mut catalog: BTreeMap<String, PropertyChoice>,
     ) -> ValueChoices {
+        let shared = |key: &str| {
+            !key.starts_with('@') && local::parts(key).is_none() && local::name(key).is_none()
+        };
         for (key, definition) in &doc.property_definitions {
-            if !key.starts_with('@') {
+            if shared(key) {
                 catalog.entry(format!("⁘{key}")).or_insert_with(|| {
                     PropertyChoice::from_definition(member_name(key), definition.clone())
                 });
@@ -94,7 +97,7 @@ impl DeclarationForm {
         }
         for (&(node, row), id) in &doc.declarations {
             let key = doc.declaration_for_row(id);
-            if !key.starts_with('@')
+            if shared(key)
                 && let Entry::Vacant(slot) = catalog.entry(format!("⁘{key}"))
                 && let Some((_, definition)) = doc.property_definition(node, row)
             {

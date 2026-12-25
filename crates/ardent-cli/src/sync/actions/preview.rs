@@ -1,22 +1,23 @@
 //! Resolve an action on a locked source snapshot without publishing its candidate.
-use std::collections::BTreeMap;
 use std::io;
 
 use ardent_core::actions::ActionId;
 use ardent_core::actions::{
-    ActionPreview, CreateSignature, Created, DraftProperty, Initialization, PreviewRequest,
-    PropertyBinding,
+    ActionPreview, CreateSignature, Created, CreationInputs, DraftProperty, Initialization,
+    PreviewRequest,
 };
+use ardent_core::structure;
 use ardent_core::tags::ActionVerb;
-use ardent_core::{outline::Outline, structure};
-use ardent_eval::requirements::{self, DraftInputs};
 
 use crate::sync::{
-    creation_store,
-    views::{Defaults, identity},
+    creation_store::ProposedCreation,
+    views::identity::{self, ReviewedReferences},
 };
 
-use super::{PreparedEdit, Project, Selection, action_revision, source_insertion};
+use super::{
+    CreationAuthorization, CreationOffer, PreparedEdit, Project, Selection, action_revision,
+    source_insertion,
+};
 
 mod initialization;
 
@@ -35,33 +36,37 @@ impl Preview {
             Self::Outstanding { properties, .. } => {
                 let missing = properties
                     .iter()
-                    .map(|p| format!("{} on {}", p.declaration, p.owner))
+                    .map(DraftProperty::prompt)
                     .collect::<Vec<_>>()
                     .join(", ");
                 Err(io::Error::other(format!(
-                    "Required initialization properties: {missing}"
+                    "Missing required inputs: {missing}"
                 )))
             }
         }
     }
 }
 
-impl Selection {
-    fn offered_creation(
-        &mut self,
-        path: &str,
-        child: &str,
-        active: &dyn Fn() -> bool,
-    ) -> io::Result<CreateSignature> {
-        let mut offers = self.create_offers(Some(child), active)?;
-        if let Some(error) = offers.rejected.get(child) {
-            return Err(io::Error::other(format!(
-                "Cannot initialize {child} on {path}: {error}"
-            )));
+impl PreparedEdit {
+    pub(crate) fn review_notes(&self) -> io::Result<Vec<String>> {
+        match self.stored() {
+            Some(stored) => stored.review_notes(),
+            None => Ok(Vec::new()),
         }
-        offers.signatures.pop().ok_or_else(|| {
-            io::Error::other(format!("create-node {child} is not permitted on {path}"))
-        })
+    }
+}
+
+impl Selection {
+    fn offered_creation(&mut self, path: &str, child: &str) -> io::Result<&CreateSignature> {
+        match self.creation_offer(child)? {
+            CreationOffer::Enabled(signature) => Ok(signature),
+            CreationOffer::Rejected(error) => Err(io::Error::other(format!(
+                "Cannot initialize {child} on {path}: {error}"
+            ))),
+            CreationOffer::Unavailable => Err(io::Error::other(format!(
+                "create-node {child} is not permitted on {path}"
+            ))),
+        }
     }
 
     fn revision(&self) -> String {
@@ -72,58 +77,38 @@ impl Selection {
         identity::with_suffix(self.revision(), self.positions.clone())
     }
 
-    pub(crate) fn positional_create(
+    pub(crate) fn named_create(
         &mut self,
         path: &str,
         child: &str,
-        values: &[String],
-        active: &dyn Fn() -> bool,
+        flags: &[String],
     ) -> io::Result<PreviewRequest> {
-        let signature = self.offered_creation(path, child, active)?;
-        let source_count = signature
-            .properties
-            .iter()
-            .take_while(|p| !p.stored)
-            .count();
-        let (native, mut authored) = values.split_at(values.len().min(source_count));
-        let mut request = PreviewRequest {
-            verb: ActionId::CreateNode,
-            arguments: vec![child.to_owned()],
-            scope: Some(signature.scope(path, &self.scope_revision())?),
-            initialization: signature
-                .bind_positional(native)
-                .map_err(io::Error::other)?,
+        let revision = self.scope_revision();
+        self.offered_creation(path, child)?
+            .named_request(path, &revision, flags)
+    }
+
+    /// Validate any supplied scope in preview. The plan tracks numbered positions separately
+    /// so its own writes can advance them without relaxing the rest of the offer.
+    pub(crate) fn scope_creation(
+        &mut self,
+        path: &str,
+        request: &mut PreviewRequest,
+    ) -> io::Result<Option<String>> {
+        let (ActionId::CreateNode, [child]) = (&request.verb, request.arguments.as_slice()) else {
+            return Ok(None);
         };
-        while !authored.is_empty() {
-            let Preview::Outstanding { scope, properties } =
-                self.preview_action(path, &request, active)?
-            else {
-                return Err(io::Error::other(format!(
-                    "too many initialization values for {child}"
-                )));
-            };
-            if properties.is_empty() {
-                return Err(io::Error::other(format!(
-                    "too many initialization values for {child}"
-                )));
-            }
-            let (batch, remaining) = authored.split_at(authored.len().min(properties.len()));
-            authored = remaining;
-            request.scope = Some(scope);
-            request
-                .initialization
-                .extend(
-                    properties
-                        .into_iter()
-                        .zip(batch)
-                        .map(|(p, value)| PropertyBinding {
-                            owner: p.owner,
-                            declaration: p.declaration,
-                            value: value.clone(),
-                        }),
-                );
+        let revision = self.revision();
+        let positions = self.positions.clone();
+        let offer = self.offered_creation(path, child)?;
+        let scope = offer.scope(path, &revision)?;
+        if request.scope.is_none() {
+            request.scope = Some(match positions {
+                None => scope.clone(),
+                Some(_) => offer.scope(path, &identity::with_suffix(revision, positions))?,
+            });
         }
-        Ok(request)
+        Ok(Some(scope))
     }
 
     pub(crate) fn preview_action(
@@ -172,132 +157,39 @@ impl Selection {
         request: &PreviewRequest,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Preview> {
-        let signature = self.offered_creation(path, child, active)?;
-        let scope = signature.scope(path, &self.scope_revision())?;
-        if request.scope.is_none() && !request.initialization.is_empty()
-            || request
-                .scope
-                .as_deref()
-                .is_some_and(|old| old.split('.').next() != Some(scope.as_str()))
-        {
+        let offer = self.offered_creation(path, child)?.clone();
+        let scope = offer.scope(path, &self.scope_revision())?;
+        if !request.accepts_scope(&scope) {
             return Err(initialization::stale());
         }
-        self.edit_source()
-            .check_call(path, "create-node", &request.arguments, active)?;
-        let mut native = signature.clone();
-        native.properties.retain(|field| !field.stored);
-        let source_bindings: Vec<_> = request
-            .initialization
-            .iter()
-            .filter(|binding| {
-                native
-                    .properties
-                    .iter()
-                    .any(|p| p.owner == binding.owner && p.declaration == binding.declaration)
-            })
-            .cloned()
-            .collect();
-        let Initialization::Complete(values) = native
-            .resolve_values(&source_bindings)
-            .map_err(io::Error::other)?
-        else {
-            if request.scope.as_ref().is_some_and(|old| old != &scope) {
-                return Err(initialization::stale());
+        let authorization = self
+            .edit_source()
+            .authorize_creation(path, &offer, active)?;
+        let values = match offer.resolve_request(request).map_err(io::Error::other)? {
+            Initialization::Outstanding(properties) => {
+                return Ok(Preview::Outstanding { scope, properties });
             }
-            let Initialization::Outstanding(properties) = signature
-                .resolve_values(&request.initialization)
-                .map_err(io::Error::other)?
-            else {
-                return Err(io::Error::other("Missing source initialization"));
-            };
-            return Ok(Preview::Outstanding { scope, properties });
+            Initialization::Complete(values) => values,
         };
-        let (insertion, mut resolved) =
-            self.scan_creation(&signature, &values, &source_bindings)?;
-        let source_insertion::Insertion { mut edit, outline } = insertion;
-        let references =
-            self.reference_sources
-                .for_fields(&resolved.properties, &self.definitions, active)?;
-        if let Some(choices) = references {
-            choices
-                .apply(&mut resolved.properties, &self.definitions)
-                .map_err(io::Error::other)?;
-        }
-        let candidate_scope = resolved.scope(&scope, &signature, &values, request)?;
-        native
-            .properties
-            .extend(resolved.properties.iter().cloned());
-        let checks =
-            requirements::required_calculations(&self.definitions, &outline, &resolved.paths)
-                .map_err(io::Error::other)?;
-        let pending = match native
-            .resolve_values(&request.initialization)
-            .map_err(io::Error::other)?
-        {
-            Initialization::Outstanding(properties) if checks.is_empty() => {
-                return Ok(Preview::Outstanding {
-                    scope: candidate_scope,
-                    properties,
-                });
-            }
-            Initialization::Outstanding(properties) => properties,
-            Initialization::Complete(_) => Vec::new(),
-        };
-        let stored = resolved.stored(&self.root, &request.initialization)?;
-        if !stored.is_empty() {
-            edit.stored = Some(creation_store::prepare(
-                &self.tags,
-                &outline,
-                stored,
-                references,
-                &edit.remapped,
-                &self.definitions,
-            )?);
-        }
-        let source = self.edit_source();
-        if !checks.is_empty() || source.needs_result() {
-            let candidate = source.candidate(
-                &edit.bytes,
-                &outline,
-                &edit.remapped,
-                None,
-                (
-                    edit.stored.as_ref().map(|s| s.candidate()),
-                    DraftInputs::creation(&resolved.paths, &pending).map_err(io::Error::other)?,
-                ),
-                active,
-            )?;
-            let document = &candidate.document;
-            let missing = document
-                .creation_inputs(&candidate.report, &resolved.paths, pending, &checks)
-                .map_err(io::Error::other)?;
-            if !missing.is_empty() {
-                return Ok(Preview::Outstanding {
-                    scope: candidate_scope,
-                    properties: missing,
-                });
-            }
-            source.validate_candidate(&candidate, &edit.remapped, None)?;
-            edit.rewritten = candidate.rewritten;
-        }
-        edit.creation_rules = Some(resolved.rules);
-        Ok(Preview::Complete(edit))
+        let insertion = self.scan_creation(values, authorization, active)?;
+        Ok(Preview::Complete(insertion))
     }
 
     fn scan_creation(
         &mut self,
-        signature: &CreateSignature,
-        values: &[String],
-        source_bindings: &[PropertyBinding],
-    ) -> io::Result<(source_insertion::Insertion, initialization::ResolvedFields)> {
+        inputs: CreationInputs<'_>,
+        authorization: CreationAuthorization,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<PreparedEdit> {
+        let signature = inputs.signature();
         let index = self
             .index
             .ok_or_else(|| io::Error::other("The selected parent has no source"))?;
         let insertion = self
             .plugin
-            .prepare_create(&self.bytes, index, &signature.child_type, values)
+            .prepare_creation(&self.bytes, index, &inputs)
             .map_err(io::Error::other)?;
-        let mut insertion = source_insertion::prepare(
+        let insertion = source_insertion::prepare(
             &self.file,
             &self.bytes,
             &self.outline,
@@ -306,50 +198,37 @@ impl Selection {
             insertion,
             &mut self.plugin,
         )?;
-        let edit = &insertion.edit;
         let outline = &insertion.outline;
         let rows = self
             .plugin
-            .source_properties(&edit.bytes, outline)
+            .source_properties(&insertion.bytes, outline)
             .map_err(io::Error::other)?;
-        let composed = self.tags.compose_local(outline, &self.definitions)?;
-        let scanned = initialization::ScannedCreation::new(
-            &self.plugin,
-            outline,
-            composed.as_ref(),
-            &rows,
-            &self.definitions,
-        );
-        let visible = composed.as_ref().unwrap_or(outline);
-        creation_store::check_unassigned(
-            &self.tags,
-            &self.file,
-            visible,
-            &edit.path,
-            &self.definitions,
-        )?;
-        let defaults = self.creation_defaults(index, visible)?;
-        let fields = scanned.properties(signature, source_bindings, &edit.path, &defaults)?;
-        if let Some(composed) = composed {
-            insertion.outline = composed;
-        }
-        Ok((insertion, fields))
+        initialization::ScannedCreation::new(&self.plugin, outline, &rows, &insertion.path)?
+            .verify(&inputs, &self.definitions)?;
+        ProposedCreation::new(&self.tags, insertion, &self.definitions, &self.rewritten)?.prepare(
+            inputs,
+            authorization,
+            &self.root,
+            self.reference_sources.config.clone(),
+            self.positions.clone(),
+            || {
+                self.reference_sources.load(
+                    &self.definitions,
+                    self.staged_sources.as_deref(),
+                    active,
+                )
+            },
+        )
     }
 
-    fn creation_defaults(&self, index: usize, visible: &Outline) -> io::Result<Defaults<'_>> {
-        let mut parent_tags = BTreeMap::new();
-        if self.definitions.has_child_defaults() {
-            let parent = &self.outline.nodes[index];
-            let assigned = self.tags.lookup(&self.file, self.tag_outline()).assigned(
-                parent,
-                &self.bytes,
-                &self.definitions,
-            )?;
-            if let Some(parent_index) = visible.nodes.iter().position(|n| n.path == parent.path) {
-                parent_tags.insert(parent_index, assigned);
-            }
+    pub(crate) fn position_dependencies(
+        &self,
+        edit: Option<&PreparedEdit>,
+    ) -> identity::PositionDependencies {
+        match edit.and_then(PreparedEdit::references) {
+            Some(review) => review.positions.clone(),
+            None => identity::PositionDependencies::local(&self.file, self.positions.clone()),
         }
-        Defaults::resolve(&self.definitions, visible, &parent_tags).map_err(io::Error::other)
     }
 
     fn digest(
@@ -364,10 +243,12 @@ impl Selection {
             revision,
             request.verb.as_str(),
             &request.arguments,
-            &request.initialization,
-            &request.scope,
             &edit.path,
-            edit.digest(),
+            edit.candidate_digest(),
+            edit.creation
+                .as_ref()
+                .map(|creation| creation.destination().1),
+            edit.references().map(|review| &review.positions),
         ))?;
         Ok(structure::content_hash(&encoded))
     }
@@ -407,17 +288,35 @@ impl Selection {
         request: &PreviewRequest,
         active: &dyn Fn() -> bool,
     ) -> io::Result<ActionPreview> {
+        self.preview_with_references(path, request, active)
+            .map(|(preview, _)| preview)
+    }
+
+    fn preview_with_references(
+        &mut self,
+        path: &str,
+        request: &PreviewRequest,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<(ActionPreview, ReviewedReferences)> {
         match self.preview_action(path, request, active)? {
-            Preview::Outstanding { scope, properties } => {
-                Ok(ActionPreview::Outstanding { scope, properties })
+            Preview::Outstanding { scope, properties } => Ok((
+                ActionPreview::Outstanding { scope, properties },
+                ReviewedReferences::default(),
+            )),
+            Preview::Complete(edit) => {
+                let preview = ActionPreview::Complete {
+                    replacements: self.review_replacements(&edit)?,
+                    notes: edit.review_notes()?,
+                    moves: Vec::new(),
+                    digest: self.digest(&self.action_revision, path, request, &edit)?,
+                    node_path: edit.path,
+                };
+                let references = edit
+                    .creation
+                    .map(|creation| creation.into_references())
+                    .unwrap_or_default();
+                Ok((preview, references))
             }
-            Preview::Complete(edit) => Ok(ActionPreview::Complete {
-                replacements: self.review_replacements(&edit)?,
-                notes: Vec::new(),
-                moves: Vec::new(),
-                digest: self.digest(&self.action_revision, path, request, &edit)?,
-                node_path: edit.path,
-            }),
         }
     }
 }
@@ -429,15 +328,11 @@ impl Project {
         revision: &str,
         mut request: PreviewRequest,
         active: &dyn Fn() -> bool,
-    ) -> io::Result<ActionPreview> {
+    ) -> io::Result<(ActionPreview, ReviewedReferences)> {
         if let Some(id) = request.workspace_id()? {
-            return self.preview_workspace_for_agent(
-                path,
-                revision,
-                id,
-                &request.arguments,
-                active,
-            );
+            let preview =
+                self.preview_workspace_for_agent(path, revision, id, &request.arguments, active)?;
+            return Ok((preview, ReviewedReferences::default()));
         }
         let mut selected = self.select(path, Some(revision), Some(active))?;
         if let (ActionId::SetProperty, [property, value]) =
@@ -446,7 +341,8 @@ impl Project {
         {
             selected.format_agent_contents(value);
         }
-        selected.public_preview(path, &request, active)
+        selected.scope_creation(path, &mut request)?;
+        selected.preview_with_references(path, &request, active)
     }
 
     pub(super) fn submit_preview(

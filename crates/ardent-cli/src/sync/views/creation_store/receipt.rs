@@ -149,7 +149,7 @@ impl Receipt {
             .or(raw.as_deref());
         let mut used = used_ids(&dir, &path)?;
         let timestamp = view::creation_time();
-        let mut additions = stored.additions.clone();
+        let mut additions = stored.additions().to_vec();
         for entry in &mut additions {
             entry.id = Some(view::fresh_id(&mut used));
             entry.created = Some(timestamp.clone());

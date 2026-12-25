@@ -19,6 +19,7 @@ use view_tags::ViewTag;
 pub use view_tags::ViewTags;
 
 use crate::{ContentEdit, CreationOffers, SiblingPayloads, SourceRows};
+use ardent_core::actions::CreationInputs;
 use ardent_core::actions::{CreateSignature, PropertyEdit};
 use ardent_core::config::{self, ConfigError};
 use ardent_core::highlight::Highlight;
@@ -687,10 +688,12 @@ pub struct FormatPlugin {
 
 impl FormatPlugin {
     /// The host must load these declarations even when the project names no format tags.
-    pub fn declares_rules(&self) -> bool {
-        self.tags
-            .values()
-            .any(|tag| !tag.rules.invariants.is_empty() || !tag.rules.preconditions.is_empty())
+    pub fn declares_formulas(&self) -> bool {
+        self.tags.values().any(|tag| {
+            !tag.computed.is_empty()
+                || !tag.rules.invariants.is_empty()
+                || !tag.rules.preconditions.is_empty()
+        })
     }
 
     pub fn uses_list_tags(&self) -> bool {
@@ -811,16 +814,15 @@ impl FormatPlugin {
         self.with_runtime(|runtime| runtime.creation_offers(self.tag_namespace(), source, parent))
     }
 
-    /// Prepare a single insertion for the same source revision and source-only outline index.
-    pub fn prepare_create(
+    /// Only the component boundary uses the input order declared by the format.
+    pub fn prepare_creation(
         &mut self,
         source: &[u8],
         parent: usize,
-        child_type: &str,
-        arguments: &[String],
+        inputs: &CreationInputs<'_>,
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
         self.with_runtime(|runtime| {
-            runtime.prepare_create(self.tag_namespace(), source, parent, child_type, arguments)
+            runtime.prepare_creation(self.tag_namespace(), source, parent, inputs)
         })
     }
 
@@ -1386,6 +1388,7 @@ mod tests {
     use std::io::Write;
 
     use super::*;
+    use ardent_core::actions::Initialization;
     use ardent_core::tags::PropertyExpression;
 
     type TestResult = Result<(), Box<dyn Error>>;
@@ -1628,7 +1631,12 @@ mod tests {
                 .iter()
                 .any(|key| key == "notes.checkbox.checked")
         );
-        let (_, text) = format.prepare_create(source, list, "notes.checkbox", &["Later".into()])?;
+        let request = draft.named_request("list", "revision", &["--content=Later".into()])?;
+        let Initialization::Complete(inputs) = draft.resolve_values(&request.initialization)?
+        else {
+            return Err("missing checkbox input".into());
+        };
+        let (_, text) = format.prepare_creation(source, list, &inputs)?;
         assert!(str::from_utf8(&text)?.contains("[ ] Later"));
         Ok(())
     }

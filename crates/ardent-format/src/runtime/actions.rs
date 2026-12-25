@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::tags::Registry;
 use crate::CreationOffers;
-use ardent_core::actions::{CreateGrant, CreateSignature};
+use ardent_core::actions::{CreateGrant, CreateSignature, CreationInputs};
 use ardent_core::tags::FormatTag;
 mod drafts;
 
@@ -11,8 +11,9 @@ use super::{
     source_node_index,
 };
 
-wasmtime::component::bindgen!({ path: "../../wit", world: "source-actions" });
-use exports::ardent::format::source_creation::{Insertion, Signature};
+wasmtime::component::bindgen!({ path: "../../wit", world: "source-actions-with-slots" });
+use exports::ardent::format::{creation_slots, source_creation};
+use source_creation::{Insertion, Signature};
 
 mod rich {
     wasmtime::component::bindgen!({ path: "../../wit", world: "source-creation-arguments" });
@@ -38,7 +39,7 @@ impl Instance {
         Ok(Some(bindings))
     }
 
-    fn source_actions(&mut self) -> wasmtime::Result<Option<SourceActions>> {
+    fn source_actions(&mut self) -> wasmtime::Result<Option<source_creation::Guest>> {
         if self
             .component
             .get_export_index(&mut self.store, None, "ardent:format/source-creation@0.1.0")
@@ -46,11 +47,51 @@ impl Instance {
         {
             return Ok(None);
         }
-        let bindings = SourceActions::new(&mut self.store, &self.component)?;
+        let bindings =
+            source_creation::GuestIndices::new(&self.component.instance_pre(&self.store))?
+                .load(&mut self.store, &self.component)?;
         self.prepare()?;
         self.store.set_fuel(CALL_FUEL)?;
         Ok(Some(bindings))
     }
+    fn prepare_insertion(
+        &mut self,
+        source: &[u8],
+        parent: Option<u32>,
+        child: &str,
+        slots: &[Option<&str>],
+    ) -> wasmtime::Result<Result<Insertion, String>> {
+        if self
+            .component
+            .get_export_index(&mut self.store, None, "ardent:format/creation-slots@0.1.0")
+            .is_some()
+        {
+            let api = creation_slots::GuestIndices::new(&self.component.instance_pre(&self.store))?
+                .load(&mut self.store, &self.component)?;
+            self.prepare()?;
+            self.store.set_fuel(CALL_FUEL)?;
+            let values: Vec<_> = slots.iter().map(|value| value.map(str::to_owned)).collect();
+            return api.call_prepare(&mut self.store, source, parent, child, &values);
+        }
+        let Some(api) = self.source_actions()? else {
+            return Ok(Err("format does not support source creation".into()));
+        };
+        let Some(values) = legacy_arguments(slots) else {
+            return Ok(Err(
+                "This format needs creation-slots to omit an input before a supplied value".into(),
+            ));
+        };
+        api.call_prepare(&mut self.store, source, parent, child, &values)
+    }
+}
+
+/// Earlier components can express omission only at the end of the signature.
+fn legacy_arguments(slots: &[Option<&str>]) -> Option<Vec<String>> {
+    let len = slots.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+    slots[..len]
+        .iter()
+        .map(|value| value.map(str::to_owned))
+        .collect()
 }
 
 impl Runtime {
@@ -60,9 +101,7 @@ impl Runtime {
         types: &mut BTreeMap<String, FormatTag>,
     ) -> Result<(), RuntimeError> {
         let grants = self.call(|i| match i.source_actions()? {
-            Some(bindings) => bindings
-                .ardent_format_source_creation()
-                .call_grants(&mut i.store),
+            Some(bindings) => bindings.call_grants(&mut i.store),
             None => Ok(Vec::new()),
         })?;
         let mut seen = BTreeSet::new();
@@ -106,11 +145,7 @@ impl Runtime {
         let parent = source_node_index(source, parent)?;
         let signatures = self
             .call(|i| match i.source_actions()? {
-                Some(bindings) => bindings.ardent_format_source_creation().call_signatures(
-                    &mut i.store,
-                    source,
-                    parent,
-                ),
+                Some(bindings) => bindings.call_signatures(&mut i.store, source, parent),
                 None => Ok(Ok(Vec::new())),
             })?
             .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?;
@@ -181,14 +216,14 @@ impl Runtime {
         Ok(draft)
     }
 
-    pub(crate) fn prepare_create(
+    pub(crate) fn prepare_creation(
         &mut self,
         names: TagNamespace<'_>,
         source: &[u8],
         parent: usize,
-        child_type: &str,
-        arguments: &[String],
+        inputs: &CreationInputs<'_>,
     ) -> Result<(usize, Vec<u8>), RuntimeError> {
+        let child_type = inputs.signature().child_type.as_str();
         let (mut offers, wire_child) =
             self.bound_offers(names, source, parent, Some(child_type))?;
         if let Some(reason) = offers.rejected.remove(child_type) {
@@ -197,23 +232,12 @@ impl Runtime {
         let offer = offers.signatures.pop().ok_or(RuntimeError::Invalid(
             "creation choice has no supported property bindings",
         ))?;
-        offer
-            .validate_arguments(arguments)
-            .map_err(RuntimeError::Action)?;
+        let slots = inputs.slots_for(&offer).map_err(RuntimeError::Action)?;
         let wire_child =
             wire_child.ok_or(RuntimeError::Invalid("missing selected creation signature"))?;
         let parent = source_node_index(source, parent)?;
         let result = self
-            .call(|i| match i.source_actions()? {
-                Some(bindings) => bindings.ardent_format_source_creation().call_prepare(
-                    &mut i.store,
-                    source,
-                    parent,
-                    &wire_child,
-                    arguments,
-                ),
-                None => Ok(Err("format does not support source creation".into())),
-            })?
+            .call(|i| i.prepare_insertion(source, parent, &wire_child, slots))?
             .map_err(|e| RuntimeError::Action(diagnostic::summary(e)))?;
         checked_insertion(result, source.len())
     }
@@ -277,6 +301,71 @@ fn checked_insertion(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ardent_core::actions::Initialization;
+    use std::error::Error;
+
+    #[test]
+    fn optional_inputs_keep_their_slots_across_the_component_boundary() -> Result<(), Box<dyn Error>>
+    {
+        let mut scanner =
+            Runtime::compile(include_bytes!("../../tests/components/test-creation.wasm"))?;
+        let names = TagNamespace {
+            package: "probe",
+            name: "probe",
+        };
+        let mut offers = scanner.creation_offers(names, b"sample", 0)?;
+        assert!(offers.rejected.is_empty(), "{:?}", offers.rejected);
+        let mut offer = offers.signatures.pop().ok_or("missing probe signature")?;
+        for (flags, expected) in [
+            ("--name=x", r#"[Some("x"), None, None, None]"#),
+            ("--rank=4 --name=x", r#"[Some("x"), None, None, Some("4")]"#),
+            (
+                "--name=x --note= --rank=4",
+                r#"[Some("x"), None, Some(""), Some("4")]"#,
+            ),
+            (
+                "--active=false --name=x --note=ok --rank=0",
+                r#"[Some("x"), Some("false"), Some("ok"), Some("0")]"#,
+            ),
+        ] {
+            let flags: Vec<_> = flags.split_whitespace().map(str::to_owned).collect();
+            let request = offer.named_request("root", "rev", &flags)?;
+            let Initialization::Complete(inputs) = offer.resolve_values(&request.initialization)?
+            else {
+                return Err("missing required input".into());
+            };
+            assert_eq!(inputs.written().count(), flags.len());
+            let (_, bytes) = scanner.prepare_creation(names, b"sample", 0, &inputs)?;
+            assert_eq!(str::from_utf8(&bytes)?, expected);
+        }
+        let request =
+            offer.named_request("root", "rev", &["--name=x".into(), "--active=".into()])?;
+        assert!(offer.resolve_values(&request.initialization).is_err());
+
+        offer.properties.swap(1, 2);
+        let request =
+            offer.named_request("root", "rev", &["--name=x".into(), "--note=ok".into()])?;
+        let Initialization::Complete(inputs) = offer.resolve_values(&request.initialization)?
+        else {
+            return Err("missing required input".into());
+        };
+        assert!(
+            matches!(scanner.prepare_creation(names, b"sample", 0, &inputs),
+            Err(RuntimeError::Action(reason)) if reason.contains("inputs changed"))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn earlier_components_receive_only_a_contiguous_prefix() {
+        assert_eq!(legacy_arguments(&[None, None]), Some(vec![]));
+        assert_eq!(
+            legacy_arguments(&[Some("x"), Some(""), None]),
+            Some(vec!["x".into(), "".into()])
+        );
+        assert_eq!(legacy_arguments(&[Some("x"), None, Some("4")]), None);
+    }
+
     #[test]
     fn discovery_keeps_valid_siblings_and_reports_rejected_children() -> Result<(), RuntimeError> {
         let signatures = [
@@ -304,7 +393,7 @@ mod tests {
                     return Err(RuntimeError::Invalid("unknown draft binding"));
                 }
                 Ok(CreateSignature {
-                    requirements_revision: String::new(),
+                    context: Default::default(),
                     child_type: child.to_owned(),
                     nodes: Vec::new(),
                     properties: Vec::new(),
@@ -366,16 +455,7 @@ mod tests {
         assert!(scanner.content_edits(b"sample")?.is_empty());
         assert!(
             scanner
-                .prepare_create(
-                    TagNamespace {
-                        package: "demo",
-                        name: "demo"
-                    },
-                    b"sample",
-                    0,
-                    "demo.text",
-                    &[]
-                )
+                .call(|i| i.prepare_insertion(b"sample", None, "demo.text", &[]))?
                 .is_err()
         );
         scanner.scan("input.txt", b"sample")?;

@@ -81,6 +81,7 @@ pub(crate) enum Action {
     BrowseTags,
     BrowseSettings,
     BrowseCommands,
+    BrowseErrors,
     SemanticRename,
     AssignTag,
     ShowActions,
@@ -332,6 +333,7 @@ const COMMANDS: &[Command] = commands! {
         "show_tags" => BrowseTags,
         "show_settings" => BrowseSettings,
         "show_commands" => BrowseCommands,
+        "show_errors" => BrowseErrors,
         "previous" => Previous,
         "next" => Next,
         "left" => Left,
@@ -348,6 +350,7 @@ const COMMANDS: &[Command] = commands! {
         "show_tags" => BrowseTags,
         "show_settings" => BrowseSettings,
         "show_commands" => BrowseCommands,
+        "show_errors" => BrowseErrors,
         "assign_tag" => AssignTag,
         "previous" => Previous,
         "next" => Next,
@@ -378,6 +381,7 @@ const COMMANDS: &[Command] = commands! {
         "page_down" => PageDown,
     }
     "source" {
+        "show_errors" => BrowseErrors,
         "show_properties" => ShowProperties,
         "toggle_properties" => ToggleProperties,
         "previous" => Previous,
@@ -494,8 +498,10 @@ impl Keymap {
         }
         // Adding a default shortcut must preserve existing personal bindings in overlapping contexts.
         for binding in &mut self.bindings {
-            if (matches!(binding.command.action, AskAgent | ComposeAgent | ViewText)
-                || (binding.command.group == "outline" && binding.command.action == RunCommand))
+            if (matches!(
+                binding.command.action,
+                AskAgent | ComposeAgent | ViewText | BrowseErrors
+            ) || (binding.command.group == "outline" && binding.command.action == RunCommand))
                 && !preferences
                     .keymap
                     .get(binding.command.group)
@@ -571,17 +577,19 @@ impl Keymap {
         })
     }
 
+    pub(crate) fn primary_key(&self, context: Context, action: Action) -> Option<String> {
+        self.active(context)
+            .find(|binding| binding.command.action == action)?
+            .keys
+            .first()
+            .map(ToString::to_string)
+    }
+
     /// A compact label using each command's primary binding in the active context.
     pub(crate) fn hint(&self, context: Context, actions: &[Action], label: &str) -> Option<String> {
         let keys = actions
             .iter()
-            .filter_map(|action| {
-                self.active(context)
-                    .find(|b| b.command.action == *action)?
-                    .keys
-                    .first()
-                    .map(ToString::to_string)
-            })
+            .filter_map(|&action| self.primary_key(context, action))
             .collect::<Vec<_>>();
         if keys.is_empty() {
             return None;
@@ -723,6 +731,27 @@ mod tests {
         assert_eq!(
             map.resolve(Context::Properties, Char('w').into()),
             Some(ViewText)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn error_outline_yields_to_personal_bindings() -> Result<(), BindingError> {
+        let mut prefs = BrowserPreferences::default();
+        remap(&mut prefs, "outline", "parent", "E");
+        let map = Keymap::new(&prefs)?;
+        assert_eq!(
+            map.resolve(Context::Outline, Char('E').into()),
+            Some(Parent)
+        );
+        assert!(map.keys(Context::Outline, BrowseErrors).is_empty());
+        for context in [Context::Explorer, Context::Source] {
+            assert_eq!(map.resolve(context, Char('E').into()), Some(BrowseErrors));
+        }
+        remap(&mut prefs, "outline", "show_errors", "B");
+        assert_eq!(
+            Keymap::new(&prefs)?.resolve(Context::Outline, Char('B').into()),
+            Some(BrowseErrors)
         );
         Ok(())
     }

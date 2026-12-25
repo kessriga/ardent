@@ -6,8 +6,9 @@ use std::path::Path;
 use ardent_core::actions::SourceActions;
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget, SaveError, SaveResult};
 use ardent_core::structure;
-use ardent_core::tags::{TAG_VIEW, TagDefinitions, ValueType};
+use ardent_core::tags::{TAG_VIEW, TagDefinitions, ValueType, local};
 use ardent_core::view::{AnchorIndex, FieldValue, ViewEntry};
+use ardent_eval::predicates;
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES, ViewPlugin};
 
 use super::{
@@ -175,10 +176,7 @@ fn check_command(
         | EditKind::UnsetTag {
             declaration: ty, ..
         } if target.plugin == TAG_VIEW && ty == kind => {
-            let key = target
-                .field
-                .strip_prefix("@self.")
-                .map(|field| format!("@self:{}.{field}", target.entry));
+            let key = local::name(&target.field).map(|field| local::identity(&target.entry, field));
             key.as_deref().unwrap_or(&target.field) == declaration
         }
         EditKind::Stored => {
@@ -282,13 +280,7 @@ pub(in crate::sync) fn commit(
         .as_ref()
         .and_then(|p| p.property_declaration(&target.row_name))
     {
-        let base = index.node_type(&target.node).ok_or_else(stale)?;
-        let assigned = if report.tag_definitions.has_requirement(key) {
-            stored::assignment(report, &context, &files, target, base)?
-        } else {
-            Vec::new()
-        };
-        report.tag_definitions.property_for(base, &assigned, key)
+        report.tag_definitions.property_definition(key)
     } else {
         None
     };
@@ -311,10 +303,17 @@ pub(in crate::sync) fn commit(
         .display_target(&target.file, &entry.anchor)
         .filter(|&i| outline.nodes[i].path == target.node)
         .ok_or_else(stale)?;
-    if matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }) {
+    let proposed;
+    let value = if matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }) {
         local_declaration::replace(root, report, entry, target, draft, &index)?;
+        proposed = FieldValue::Text(draft.to_owned());
+        Some((ValueType::String, &proposed))
     } else if target.plugin == TAG_VIEW {
         replace_tag_field(root, report, entry, target, draft, &index)?;
+        let EditKind::Tag { declaration, .. } = target.kind.writer() else {
+            return Err(stale());
+        };
+        entry.fields.get(&target.field).map(|v| (*declaration, v))
     } else {
         let plugin = plugin.take().ok_or_else(stale)?;
         let source_nodes = || outline.nodes.iter().filter(|n| n.source_range().is_some());
@@ -336,28 +335,33 @@ pub(in crate::sync) fn commit(
             .unwrap_or_default();
         if let Some(key) = target.kind.unset_declaration()
             && (plugin.property_declaration(&target.row_name) != Some(key)
-                || stored_definition.as_ref().is_none_or(|d| d.required))
+                || stored_definition.is_none())
         {
             return Err(stale());
         }
         let value_type = stored_definition
             .as_ref()
             .and_then(|definition| definition.kind());
-        let validate = |text: &str| -> io::Result<()> {
-            if stored_definition
-                .as_ref()
-                .is_some_and(|def| def.required && def.parse(text).is_none())
-            {
-                return Err(io::Error::other(format!("{} is required", target.row_name)));
-            }
-            if let Some(ValueType::Plugin(name)) = value_type {
+        let kind = value_type.unwrap_or(ValueType::String);
+        let validate = |text: &str| -> io::Result<Option<FieldValue>> {
+            if let ValueType::Plugin(name) = kind {
                 report.values.parse(&name, text).map_err(io::Error::other)?;
             }
-            Ok(())
+            if let Some(def) = &stored_definition {
+                return def.parse(text).map(Some).ok_or_else(|| {
+                    io::Error::other(format!(
+                        "{}: expected a permitted {kind} value",
+                        target.row_name
+                    ))
+                });
+            }
+            Ok(None)
         };
-        if target.kind.unset_declaration().is_none() {
-            validate(draft)?;
-        }
+        let parsed = if target.kind.unset_declaration().is_none() {
+            validate(draft)?
+        } else {
+            None
+        };
         stored::apply(
             plugin,
             entry,
@@ -372,23 +376,32 @@ pub(in crate::sync) fn commit(
         {
             return Err(stale());
         }
-        if let Some(FieldValue::Text(accepted)) = entry.fields.get(&target.field) {
-            validate(accepted)?;
+        match entry.fields.get(&target.field) {
+            Some(field @ FieldValue::Text(accepted)) => {
+                let parsed = if accepted == draft {
+                    parsed
+                } else {
+                    validate(accepted)?
+                };
+                if matches!(kind, ValueType::String | ValueType::Plugin(_)) {
+                    Some((kind, field))
+                } else {
+                    proposed = parsed.or_else(|| kind.parse(accepted)).ok_or_else(|| {
+                        io::Error::other(format!("{}: expected {kind}", target.row_name))
+                    })?;
+                    Some((kind, &proposed))
+                }
+            }
+            field => field.map(|v| (kind, v)),
         }
-    }
+    };
     let key = plugins
         .iter()
         .find(|p| p.name == target.plugin)
         .and_then(|p| p.property_declaration(&target.row_name))
         .unwrap_or(&target.field);
-    crate::sync::validation::check_view(
-        root,
-        report,
-        target,
-        &view,
-        (key, draft),
-        Default::default(),
-    )?;
+    let calls = predicates::edit_calls(target, key, value)?;
+    crate::sync::validation::check_view(root, report, target, calls)?;
     stored.save_checked(root, &path, view, MAX_SOURCE_BYTES, || {
         if !active() {
             return Err(io::Error::new(
@@ -396,14 +409,7 @@ pub(in crate::sync) fn commit(
                 "The edit closed.",
             ));
         }
-        if (report.tag_definitions.has_invariants()
-            || report.tag_definitions.has_preconditions()
-            || first_save
-            || target.kind.restoring()
-            || matches!(target.kind, EditKind::Command { .. })
-            || matches!(target.kind.writer(), EditKind::LocalDeclaration { .. }))
-            && read_regular(project, Path::new(&target.file))? != bytes
-        {
+        if read_regular(project, Path::new(&target.file))? != bytes {
             return Err(stale());
         }
         Ok(())
@@ -464,10 +470,9 @@ pub(super) fn snapshot(
             &report.tag_definitions,
         );
     }
-    let check_rules =
-        report.tag_definitions.has_invariants() || report.tag_definitions.has_preconditions();
+    let check_preconditions = report.tag_definitions.has_preconditions();
     if super::blocked(root, &path, &unreadable)
-        || ((check_rules || matches!(target.kind.writer(), EditKind::UnsetStored { .. }))
+        || ((check_preconditions || matches!(target.kind.writer(), EditKind::UnsetStored { .. }))
             && super::blocked(root, &view_path(&target.file, TAG_VIEW), &unreadable))
     {
         return Err(stale());
@@ -477,7 +482,7 @@ pub(super) fn snapshot(
         EditKind::UnsetTag { .. } | EditKind::AssignedTags { .. } | EditKind::AddProperty { .. }
     ) {
         unset::validate(report, &context, &files, target)?;
-    } else if target.plugin == TAG_VIEW || check_rules {
+    } else if target.plugin == TAG_VIEW || check_preconditions {
         let mut assignments = files
             .iter()
             .filter(|(path, _)| tags::is_tag_file(path))
@@ -491,7 +496,7 @@ pub(super) fn snapshot(
             if assignments.next().is_some() {
                 return Err(io::Error::other(tags::duplicate(&target.node)));
             }
-            if check_rules {
+            if check_preconditions {
                 tags::assignment(
                     &report.tag_definitions,
                     index.node_type(&target.node),
@@ -534,11 +539,9 @@ fn replace_tag_field(
     {
         return Err(stale());
     }
-    let mut definition = definitions
+    let definition = definitions
         .entry_property_definition(entry, &target.field)
         .ok_or_else(stale)?;
-    definition.required |=
-        definitions.required_on_entry(index.node_type(&target.node), entry, &target.field);
     if let EditKind::RestoreValue { formula, .. } = &target.kind {
         if definitions.formula(&definition) != formula.as_deref() {
             return Err(stale());
@@ -548,7 +551,7 @@ fn replace_tag_field(
         return Ok(());
     }
     if let Some(key) = target.kind.unset_declaration() {
-        if key != target.field || definition.required {
+        if key != target.field {
             return Err(stale());
         }
         entry.fields.shift_remove(key);
@@ -556,20 +559,15 @@ fn replace_tag_field(
         index.update_refs_after_edit(entry, Some(&definitions.fixed_string_fields()));
         return Ok(());
     }
-    definition.required &= definitions.custom_formula(&definition).is_none();
     super::reference_choices::validate(root, report, &definition, draft)?;
     if draft == target.original {
         return Ok(());
     }
     let value = definition.parse(draft).ok_or_else(|| {
-        if draft.is_empty() && definition.required {
-            io::Error::other(format!("{} is required", target.field))
-        } else {
-            io::Error::other(format!(
-                "{}: expected a permitted {declaration} value",
-                target.field
-            ))
-        }
+        io::Error::other(format!(
+            "{}: expected a permitted {declaration} value",
+            target.field
+        ))
     })?;
     entry.fields.insert(target.field.clone(), value);
     if target.original.contains("@[") || draft.contains("@[") {

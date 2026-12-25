@@ -74,6 +74,9 @@ impl Browser {
             return false;
         }
         let action = self.keymap.resolve(context, key);
+        if self.error_key(key, action) {
+            return false;
+        }
         if let Some(target) = self.confirmation_target() {
             if plain && (key.code == KeyCode::Esc || (key.code == KeyCode::Enter && !frame.more)) {
                 match target {

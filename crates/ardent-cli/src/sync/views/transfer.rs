@@ -1,12 +1,12 @@
 //! Exact authored changes stored with the private workspace approval.
-use super::{files, identity, parse_view, read_regular, tags};
-use crate::sync::{actions, config_references, source_insertion::Target};
+use super::{files, parse_view, read_regular, reorder::Relocation, tags};
+use crate::sync::{actions, config_references, settings, source_insertion::Target};
 use ardent_core::{
     config,
     layout::ARDENT_DIR,
     outline, structure,
     tags::{TAG_VIEW, TagDefinitions},
-    view::{AnchorIndex, DeletedSubtree, ViewFile},
+    view::{AnchorIndex, ViewFile},
 };
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
@@ -29,8 +29,6 @@ pub(in crate::sync) struct Transfer {
     pub completed: BTreeSet<PathBuf>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     donors: BTreeMap<PathBuf, PathBuf>,
-    #[serde(skip)]
-    positions: BTreeMap<String, (Option<String>, Option<String>)>,
     original: BTreeMap<PathBuf, String>,
     writes: BTreeMap<PathBuf, Option<String>>,
 }
@@ -172,14 +170,6 @@ impl Transfer {
         let (mut all, bytes) = projection.load(&dir)?;
         let mut original = revisions(&all);
         let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-        let positions = |files: &files::Files, text: &str| -> io::Result<_> {
-            Ok(identity::position_hashes(
-                files,
-                &config_references::yaml::occurrences(text)?,
-                definitions,
-            ))
-        };
-        let before = positions(&all, text)?;
         let mut donors = BTreeMap::new();
         let changed = remap_views(&mut all, &paths, definitions, index, &mut donors)?;
         if files::pending_endpoints(&dir)?
@@ -205,18 +195,6 @@ impl Transfer {
         let config = PathBuf::from(config::FILE_NAME);
         let remapped = config_references::remap(text, &paths, None)?;
         let updated = config_references::resolve_text(&remapped, index, false)?;
-        let after = positions(&all, &updated)?;
-        let positions = before
-            .keys()
-            .chain(after.keys())
-            .filter(|file| before.get(*file) != after.get(*file))
-            .map(|file| {
-                (
-                    file.clone(),
-                    (before.get(file).cloned(), after.get(file).cloned()),
-                )
-            })
-            .collect();
         original.insert(config.clone(), structure::content_hash(&bytes));
         if text != updated {
             writes.insert(config, Some(updated));
@@ -227,7 +205,6 @@ impl Transfer {
             completed: BTreeSet::new(),
             paths,
             donors,
-            positions,
             original,
             writes,
         };
@@ -239,24 +216,6 @@ impl Transfer {
         self.original
             .get(&super::view_path(file, TAG_VIEW))
             .cloned()
-    }
-
-    pub fn advance_positions(&self, revisions: &mut BTreeMap<String, String>) {
-        for (file, (before, after)) in &self.positions {
-            let Some(revision) = revisions.get_mut(file).filter(|r| r.contains(':')) else {
-                continue;
-            };
-            let base = match before {
-                Some(hash) => {
-                    let Some(base) = revision.strip_suffix(&format!(":{hash}")) else {
-                        continue;
-                    };
-                    base.to_owned()
-                }
-                None => revision.clone(),
-            };
-            *revision = identity::with_suffix(base, after.clone());
-        }
     }
 
     fn current(dir: &Path, projection: &Projection) -> io::Result<BTreeMap<PathBuf, String>> {
@@ -585,13 +544,38 @@ impl Rewritten {
         views.get(TAG_VIEW)
     }
 
-    pub fn reorder(
+    pub fn definitions(
         &self,
         dir: &Path,
-        definitions: &TagDefinitions,
-        paths: &BTreeMap<String, String>,
-        deleted: Option<&DeletedSubtree>,
-    ) -> io::Result<Self> {
+        current: &TagDefinitions,
+    ) -> io::Result<Option<TagDefinitions>> {
+        let Some(text) = &self.config else {
+            return Ok(None);
+        };
+        let mut definitions = settings::project(dir, text, settings::Read::Browse)
+            .map_err(io::Error::other)?
+            .tag_definitions;
+        definitions
+            .resolve_with_metadata(current)
+            .map_err(io::Error::other)?;
+        Ok((definitions != *current).then_some(definitions))
+    }
+
+    pub fn relocated_config(&self, dir: &Path, relocation: &Relocation<'_>) -> io::Result<Self> {
+        let bytes;
+        let text = if let Some(staged) = self.config.as_deref() {
+            staged
+        } else {
+            bytes = read_regular(dir, Path::new(config::FILE_NAME))?;
+            std::str::from_utf8(&bytes).map_err(io::Error::other)?
+        };
+        Ok(Self {
+            config: relocation.config(text)?,
+            ..Self::default()
+        })
+    }
+
+    pub fn reorder(&self, dir: &Path, relocation: &Relocation<'_>) -> io::Result<Self> {
         let (mut all, bytes) = Projection::default().load(dir)?;
         for (file, views) in &self.views {
             for (name, view) in views {
@@ -605,18 +589,12 @@ impl Rewritten {
             .config
             .as_deref()
             .unwrap_or(std::str::from_utf8(&bytes).map_err(io::Error::other)?);
-        let updated = config_references::remap(text, paths, deleted)?;
-        let mut result = Self::default();
-        if updated != text {
-            result.config = Some(updated);
-        }
-        let fixed = definitions.fixed_string_fields();
+        let mut result = Self {
+            config: relocation.config(text)?,
+            ..Self::default()
+        };
         for (path, mut stored) in all {
-            if stored.view.remap_after_deletion(
-                paths,
-                deleted,
-                tags::is_tag_file(&path).then_some(&fixed),
-            ) {
+            if relocation.view(&path, &mut stored.view) {
                 result.insert(&path, stored.view)?;
             }
         }

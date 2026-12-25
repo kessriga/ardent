@@ -28,7 +28,7 @@ use ardent_core::config::PropertyEditor;
 use ardent_core::properties::{
     ChoiceChanges, DeclarationField, EditKind, EditTarget, EditTargets, Property, SaveResult,
 };
-use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType};
+use ardent_core::tags::{ChoiceEdit, ChoiceRemapError, TAG_VIEW, ValueType, local};
 use crossterm::event::KeyCode;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -298,11 +298,6 @@ impl Draft {
                             .iter()
                             .filter(|v| eligible.as_ref().is_none_or(|values| values.contains(v)))
                             .filter_map(|v| kind.display(v))
-                            .filter(|v| {
-                                !definition.required
-                                    || definition.kind().is_some_and(|k| k.item_type().is_some())
-                                    || !v.is_empty()
-                            })
                             .collect(),
                         "",
                     )
@@ -832,9 +827,7 @@ impl Page {
                     return Ok(None);
                 };
                 let key = self.document.declaration_for_row(&id);
-                if self.required_for_edit(target, key)
-                    || self.document.definition(key).is_none_or(|d| d.required)
-                {
+                if self.document.definition(key).is_none() {
                     return Ok(None);
                 }
                 match target.kind {
@@ -898,8 +891,8 @@ impl Page {
             EditKind::ChildDefault { declaration, .. }
             | EditKind::Tag { declaration, .. }
             | EditKind::UnsetTag { declaration, .. } => {
-                let key = match target.field.strip_prefix("@self.") {
-                    Some(name) => Cow::Owned(format!("@self:{}.{}", target.entry, name)),
+                let key = match local::name(&target.field) {
+                    Some(name) => Cow::Owned(local::identity(&target.entry, name)),
                     None => Cow::Borrowed(target.field.as_str()),
                 };
                 (key, Some(*declaration))
@@ -922,31 +915,6 @@ impl Page {
             }
             _ => return None,
         })
-    }
-
-    fn required_for_edit(&self, target: &EditTarget, key: &str) -> bool {
-        let doc = &self.document;
-        if let EditKind::TagField { owner, .. } = &target.kind {
-            return doc
-                .tag_definitions
-                .property_for(owner, &[], key)
-                .is_some_and(|d| d.required);
-        }
-        let Some(node) = doc
-            .outline
-            .nodes
-            .iter()
-            .position(|node| node.path == target.node)
-        else {
-            return false;
-        };
-        let key = doc.declaration_for_row(key);
-        doc.tag_definitions
-            .requirements(
-                &doc.outline.nodes[node].type_tag,
-                doc.tags.get(&node).map_or(&[][..], Vec::as_slice),
-            )
-            .is_ok_and(|set| set.contains_key(key))
     }
 
     fn edit_choices(&self, target: &EditTarget) -> io::Result<Option<ValueChoices>> {
@@ -982,10 +950,7 @@ impl Page {
         } else {
             definition.as_ref().and_then(|d| d.choices.allowed())
         };
-        let required =
-            self.required_for_edit(target, &key) || definition.as_ref().is_some_and(|d| d.required);
-        let Some(mut choices) =
-            doc.edit_value_choices(kind, allowed, required, &target.original)?
+        let Some(mut choices) = doc.edit_value_choices(kind, allowed, false, &target.original)?
         else {
             return Ok(None);
         };
@@ -1497,7 +1462,7 @@ impl Page {
 impl Browser {
     pub(super) fn property_cursor(&self) -> Option<&PropertyCursor> {
         match self.screen()? {
-            Screen::Outline(page) => page.cursor.as_ref().filter(|c| {
+            Screen::Outline(page) if page.errors.is_none() => page.cursor.as_ref().filter(|c| {
                 self.focus == Focus::Outline
                     || (self.focus == Focus::Source && c.list == PropertyList::Modal)
             }),
@@ -1711,24 +1676,11 @@ impl Browser {
                         }
                         _ => {}
                     }
-                    let value = if let EditKind::Initialize {
-                        question, answers, ..
-                    } = &mut target.kind
-                    {
-                        answers.insert(question.field.declaration.clone(), value.into_owned());
-                        Cow::Owned(question.original.clone())
-                    } else {
-                        value
-                    };
                     let result = submit(&target, &value, Arc::downgrade(&draft.lifetime));
-                    if matches!(target.kind, EditKind::Initialize { .. }) {
-                        draft.target.kind.clone_from(&target.kind);
-                    }
                     cursor.submitted(result);
                 }
                 KeyCode::Esc
                     if draft.confirmation.is_some()
-                        || matches!(draft.target.kind, EditKind::Initialize { .. })
                         || draft.choices.is_some()
                         || draft.discard_on_escape() =>
                 {

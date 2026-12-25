@@ -136,7 +136,10 @@ impl Edit<'_> {
                     &report.tag_definitions,
                 )?;
             }
-            predicates::check_tag_edit(report, self.target, self.value)
+            if matches!(self.target.kind.writer(), EditKind::TagField { .. }) {
+                return Ok(());
+            }
+            predicates::check_tag_edit(report, self.target, None)
         };
         let Self {
             target,
@@ -157,8 +160,7 @@ impl Edit<'_> {
                 check_declaration(report)?;
                 views::choice_edit::commit(dir, report, target, active)
             }
-            EditKind::Initialize { .. }
-            | EditKind::Command { .. }
+            EditKind::Command { .. }
             | EditKind::UnsetValue { .. }
             | EditKind::RestoreValue { .. }
             | EditKind::Source { .. }

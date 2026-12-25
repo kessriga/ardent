@@ -5,70 +5,75 @@ interface types {
     execution-limit,
     unsupported-result,
     failure(string),
+    /// Original cause and the property names followed to reach it.
+    dependency(tuple<string, list<string>>),
     missing-input,
     missing-node-input(string),
+    pending-property(string),
   }
 
   record evaluation {
     value: result<option<string>, evaluation-error>,
-    /// Receiver properties accessed before the result or error, when requested.
-    reads: list<string>,
+    /// The executed expression accessed a value supplied by this property.
+    read-contribution: bool,
   }
 
-  /// A draft can supply an unknown contribution or one encoded scalar choice.
-  variant input-mode {
-    actual,
-    unknown,
-    answer(string),
-  }
-
+  /// Outline collections contain node indices. Node fields belong to the selected index.
+  enum map-kind { properties, child-properties, views, contribution, outline, node-fields }
+  /// Contains returns presence and read metadata. Only key transfers the selected value.
+  /// Remaining lists the keys whose values the guest already holds, in sorted order.
+  variant map-request { contains(string), key(string), remaining(list<string>) }
   enum scalar-type { integer, boolean, text }
   variant scalar { integer(s64), boolean(bool), text(string) }
   record signature { name: string, returns: scalar-type }
 
   variant result-type { scalar, range, plugin(string), items, integer, number, boolean, text, json-scalar }
 
-  record fact-inputs {
-    /// Whether the node's half-open source byte range is needed.
-    source-range: bool,
-    /// Whether a plugin function needs the identity of this node.
-    node-id: bool,
-    /// Whether the expression reads the intrinsic name.
-    name: bool,
-    /// Whether the expression reads the outline label, including any sibling number.
-    label: bool,
-    /// Whether a list item's one-based position is needed.
-    list-position: bool,
-    /// Named source properties, or none for a dynamic lookup across all properties.
-    properties: option<list<string>>,
-    /// Named view providers, or none for a dynamic lookup across all providers.
-    views: option<list<string>>,
+  /// A list carries its element type. A plugin name identifies a verified value provider.
+  enum entity-kind { property, tag, action }
+  record declaration {
+    kind: entity-kind,
+    name: string,
+    metadata: list<tuple<string, string>>,
   }
-  record inputs {
-    /// A call that the evaluator cannot resolve, if any.
-    call-error: option<string>,
-    /// Static argument names remain available even when the whole map is read.
-    arguments: list<string>,
-    all-arguments: bool,
-    /// Top-level inputs, excluding comprehension bindings.
-    variables: list<string>,
-    /// Fields read on the current property, or none for a dynamic lookup.
-    this-fields: option<list<string>>,
-    node: option<fact-inputs>,
-    children: option<fact-inputs>,
-    descendants: option<fact-inputs>,
+  variant atom { entity(entity-kind), integer, number, boolean, text, range, plugin(string), dynamic }
+  record declared-type { item: atom, is-list: bool }
+  /// Only properties declare a result type. Guards and rules always require Boolean.
+  variant usage {
+    property(declared-type),
+    legacy(declared-type),
+    guard,
+    invariant,
+    precondition(list<tuple<string, declared-type>>),
   }
+  /// Properties include all qualified keys and the aliases visible to the expression author.
+  /// Only preconditions can read arguments or time. Only properties can return null.
+  record scope {
+    purpose: usage,
+    declarations: list<declaration>,
+    properties: list<tuple<string, declared-type>>,
+    /// Each unambiguous property alias and its declaration in the author's scope.
+    bindings: list<tuple<string, string>>,
+    providers: list<tuple<string, list<string>>>,
+  }
+
+  /// Inferred CEL type and half-open byte range in the original UTF-8 expression.
+  record checked-result { type-name: string, start: u32, end: u32 }
+
 }
 
 interface functions {
-  use types.{scalar};
+  use types.{scalar, map-kind, map-request};
+  read-map: func(node: u32, kind: map-kind, request: map-request) -> result<string, string>;
   value-call: func(kind: string, operation: option<string>, text: string) -> result<tuple<string, list<tuple<string, string>>>, string>;
   invoke: func(name: string, node: u32) -> result<scalar, string>;
 }
 
 world computed {
   import functions;
-  use types.{inputs, evaluation, input-mode, signature, result-type};
-  export compile: func(expression: string, functions: list<signature>, operations: list<tuple<string, string>>, effects: list<string>) -> result<inputs, string>;
-  export evaluate: func(input: string, expected: result-type, track-reads: bool, mode: input-mode) -> evaluation;
+  use types.{checked-result, evaluation, signature, result-type, scope};
+  /// Validate a declaration before installing its executable. Errors refer to the original source.
+  /// Unbound calls are for standalone evaluation without a declaration.
+  export compile: func(expression: string, functions: list<signature>, operations: list<tuple<string, string>>, effects: list<string>, schema: option<scope>) -> result<option<checked-result>, string>;
+  export evaluate: func(input: string, expected: result-type) -> evaluation;
 }

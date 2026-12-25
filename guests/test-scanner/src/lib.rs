@@ -9,6 +9,8 @@ use ardent_format_guest as guest;
 use guest::scanner::{ByteRange, Guest, Metadata, Node, ScanError};
 
 pub struct Scanner;
+#[cfg(all(feature = "creation-provider", not(feature = "move-provider")))]
+mod creation;
 #[cfg(feature = "move-provider")]
 mod movement;
 #[cfg(target_arch = "wasm32")]

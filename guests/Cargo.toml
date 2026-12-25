@@ -24,3 +24,7 @@ panic = "deny"
 
 [profile.release]
 strip = "debuginfo"
+
+[profile.evaluator]
+inherits = "release"
+lto = true

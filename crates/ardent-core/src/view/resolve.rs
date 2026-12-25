@@ -1,4 +1,7 @@
+use crate::tags::local;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use std::convert::Infallible;
 
 use indexmap::IndexMap;
 
@@ -19,7 +22,7 @@ struct Target<'a> {
 
 fn fixed_string_field(project: Option<&BTreeSet<String>>, local: &Members, key: &str) -> bool {
     let Some(project) = project else { return false };
-    match key.strip_prefix("@self.") {
+    match local::name(key) {
         Some(name) => local
             .get(name)
             .is_some_and(MemberDefinition::keeps_reference_markers_literal),
@@ -165,6 +168,11 @@ impl<'a> AnchorIndex<'a> {
     /// The source byte range for an already resolved node path.
     pub fn node_range(&self, path: &str) -> Option<std::ops::Range<usize>> {
         self.paths.get(path).map(|target| target.node.range.clone())
+    }
+
+    /// Iterate over the same nodes that can receive an exact anchor.
+    pub fn nodes(&self) -> impl Iterator<Item = &'a Node> + '_ {
+        self.paths.values().map(|target| target.node)
     }
 
     pub fn node_type(&self, path: &str) -> Option<&'a str> {
@@ -459,23 +467,47 @@ impl ViewEntry {
     }
 }
 
+impl FieldValue {
+    pub(crate) fn resolve_markers(
+        &mut self,
+        mut resolve: impl FnMut(&str) -> Result<Option<String>, String>,
+    ) -> Result<(), String> {
+        let mut visit = |text: &mut String| -> Result<(), String> {
+            try_rewrite_paths(text, |path| Ok(resolve(path)?.filter(|new| new != path))).map(|_| ())
+        };
+        match self {
+            Self::Text(text) => visit(text),
+            Self::Texts(texts) => texts.iter_mut().try_for_each(visit),
+            _ => Ok(()),
+        }
+    }
+}
+
 fn rewrite_paths(text: &mut String, mut target: impl FnMut(&str) -> Option<String>) -> bool {
+    let Ok(changed) = try_rewrite_paths(text, |path| Ok::<_, Infallible>(target(path)));
+    changed
+}
+
+fn try_rewrite_paths<E>(
+    text: &mut String,
+    mut target: impl FnMut(&str) -> Result<Option<String>, E>,
+) -> Result<bool, E> {
     let mut rewritten = String::new();
     let mut copied = 0;
     for range in reference_ranges(text) {
         let (start, end) = (range.start, range.end);
-        if let Some(new) = target(&text[range]) {
+        if let Some(new) = target(&text[range])? {
             rewritten.push_str(&text[copied..start]);
             rewritten.push_str(&new);
             copied = end;
         }
     }
     if copied == 0 {
-        return false;
+        return Ok(false);
     }
     rewritten.push_str(&text[copied..]);
     *text = rewritten;
-    true
+    Ok(true)
 }
 
 /// Byte ranges of node paths inside inline `@[...]` markers, excluding the delimiters.

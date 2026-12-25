@@ -3,6 +3,117 @@ use std::fs;
 use super::super::{Project, TestResult, common};
 
 #[test]
+fn an_invariant_does_not_block_previews_when_its_inputs_change() -> TestResult {
+    let project = Project::new()?;
+    project.write("README.md", "# Good\n# Bad\n## Child\n")?;
+    for (target, condition) in [
+        ("Good", "node.name != \"Bad\""),
+        (
+            "Good",
+            "node.name != \"Bad\" || sourceRange(node).start < 0",
+        ),
+        (
+            "Bad/Child",
+            r#"node.name != "Bad" || !("name" in children[0].properties)"#,
+        ),
+        (
+            "Bad/Child",
+            r#"node.name != "Bad" || children[0].properties.name == """#,
+        ),
+    ] {
+        project.write(
+            ".ardent/config.yaml",
+            &format!(
+                r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    invariants:
+      - name: valid
+        formula: 'type(entity) == ardent.Tag || {condition}'
+        message: Name must change
+tag-extensions:
+  markdown.heading: {{tags: [review]}}
+"#
+            ),
+        )?;
+        let output = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .args([
+                "action",
+                "preview",
+                &format!("README.md#{target}"),
+                "set-property",
+                "name",
+                "Fine!",
+            ])
+            .current_dir(project.root())
+            .output()?;
+        let error = String::from_utf8(output.stderr)?;
+        assert!(output.status.success(), "{condition}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn published_writes_report_the_local_property_name_on_sync() -> TestResult {
+    use ardent_core::structure::Structure;
+
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\n",
+    )?;
+    project.write("README.md", "# One\n")?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure("README.md")?)?;
+    let fingerprint = &structure.outline.nodes[1].fingerprint;
+    project.write(
+        ".ardent/views/README.md/@tags.yaml",
+        &format!(
+            r#"schema: 1
+entries:
+- id: 4k2m9qx7tb
+  anchor: {{path: 'README.md#One', fingerprint: '{fingerprint}', status: confirmed}}
+  properties: {{priority: {{type: integer, formula: 'node.name == "One" ? 3 : 1 / 0'}}}}
+  fields: {{}}
+  requires: [self.priority]
+"#
+        ),
+    )?;
+    project.sync()?.assert_success();
+    for mode in ["preview", "run"] {
+        let result = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+            .args([
+                "action",
+                mode,
+                "README.md#One",
+                "set-property",
+                "name",
+                "New",
+            ])
+            .current_dir(project.root())
+            .output()?;
+        let error = String::from_utf8(result.stderr)?;
+        assert!(result.status.success(), "{error}");
+        let expected = if mode == "preview" {
+            "# One\n"
+        } else {
+            "# New\n"
+        };
+        assert_eq!(fs::read_to_string(project.path("README.md"))?, expected);
+    }
+    let report = project.sync()?;
+    report.assert_success();
+    let warnings = report.stderr();
+    assert!(
+        warnings.contains("self.priority: Division by zero"),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("4k2m9qx7tb"), "{warnings}");
+    Ok(())
+}
+
+#[test]
 fn a_tag_child_restriction_stays_on_that_child_when_source_fingerprints_match() -> TestResult {
     let project = Project::new()?;
     project.write(
@@ -80,16 +191,16 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     let name = &pending["properties"][0];
     assert_eq!(name["declaration"], "system.root.name");
     let scope = pending["scope"].as_str().expect("scope");
-    let binding = serde_json::json!({"owner":name["owner"],"declaration":name["declaration"],"value":"reset"}).to_string();
+    assert_eq!(name["input"], "name");
     let ready = action(&[
         "preview",
         parent,
         "--scope",
         scope,
-        "--initialize",
-        &binding,
         "create-node",
         "rust.fn",
+        "--name",
+        "reset",
     ])?;
     assert!(
         ready.status.success(),
@@ -104,12 +215,12 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
             parent,
             "--scope",
             scope,
-            "--initialize",
-            &binding,
             "--digest",
             "different",
             "create-node",
-            "rust.fn"
+            "rust.fn",
+            "--name",
+            "reset"
         ])?
         .status
         .success()
@@ -120,12 +231,12 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
         parent,
         "--scope",
         scope,
-        "--initialize",
-        &binding,
         "--digest",
         ready["digest"].as_str().expect("digest"),
         "create-node",
         "rust.fn",
+        "--name",
+        "reset",
     ])?;
     assert!(
         created.status.success(),
@@ -168,7 +279,7 @@ fn edit_function_properties_incrementally_through_the_project_host() -> TestResu
     let before = fs::read(project.path(file))?;
     for (node, args) in [
         (function.as_str(), ["set-property", "visibility", "pub"]),
-        (parent, ["create-node", "rust.fn", "stale"]),
+        (parent, ["create-node", "rust.fn", "--name=stale"]),
     ] {
         let rejected = action(&[
             "run",
@@ -392,7 +503,7 @@ fn disabling_an_instance_action_hides_its_offer_and_blocks_direct_writes() -> Te
         (
             "engine.rs#impl Engine",
             "create rust.fn",
-            &["create-node", "rust.fn", "unexpected"],
+            &["create-node", "rust.fn", "--name=unexpected"],
         ),
         (
             "engine.rs#impl Engine/fn reset",
@@ -654,6 +765,7 @@ fn create_then_check_a_markdown_task_and_keep_heading_depth() -> TestResult {
         list,
         "create-node",
         "markdown.checkbox",
+        "--content",
         "Send notes",
     ])?;
     assert!(

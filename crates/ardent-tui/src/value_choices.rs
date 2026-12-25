@@ -147,7 +147,7 @@ impl ValueChoices {
         Self::new(
             field.value_type,
             field.allowed_values.as_deref(),
-            field.required,
+            field.required(),
             definitions,
             current,
         )

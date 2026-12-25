@@ -1,13 +1,14 @@
-//! Decode provider values only when CEL indexes a node's property map.
+//! Decode provider values on selection or when a rule needs the complete map.
 use std::any::Any;
-use std::collections::{BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::iter;
+use std::sync::{Arc, OnceLock};
 
 use cel::common::ast::{CallExpr, Expr, operators};
 use cel::common::traits::{Container, Indexer, Iterable, Sizer};
 use cel::common::types::DYN_TYPE;
 use cel::common::types::{
-    CelBool, CelList, CelMap, CelMapKey, CelNull, CelString, CelType, MAP_TYPE, Type,
+    CelBool, CelList, CelMap, CelMapKey, CelNull, CelString, CelStruct, CelType, MAP_TYPE, Type,
 };
 use cel::common::value::{BuiltinRef, CowVal, Val};
 use cel::objects::Opaque;
@@ -15,69 +16,45 @@ use cel::parser::Macro;
 use cel::{Env, ExecutionError, Value};
 use serde_json::Value as Json;
 
-use super::{InputMode, values};
+use super::bindings::ardent::computed::types::EntityKind;
+mod deferred;
+use super::{entities, numbers, values};
+use deferred::DeferredMap;
+use deferred::MapInputs;
+mod environment;
+mod node;
+pub(super) use environment::Environment;
 
 type Input = Box<dyn Val>;
+pub(super) const PENDING_ARGUMENT: &str = "\0ardent-argument";
 pub(super) const PENDING: &str = "\0ardent-pending";
+pub(super) const DEPENDENCY: &str = "\0ardent-dependency";
 
-// An answer is non-null, even when its value is unknown. A comparison can itself be unknown.
+// Distinguish an operation on an absent contribution from an error on a literal null.
 #[derive(Debug, PartialEq, Eq)]
-enum Contribution {
-    Missing,
-    Supplied,
-    Unbound,
-}
+struct Missing;
 const MISSING: &str = "ardent.MissingInput";
-const SUPPLIED: &str = "ardent.SuppliedInput";
-const UNBOUND: &str = "ardent.UnboundInput";
 
-impl Opaque for Contribution {
+impl Opaque for Missing {
     fn runtime_type_name(&self) -> &str {
-        match self {
-            Self::Missing => MISSING,
-            Self::Supplied => SUPPLIED,
-            Self::Unbound => UNBOUND,
-        }
+        MISSING
     }
-}
-
-impl Contribution {
-    fn marker(self) -> Result<Input, ExecutionError> {
-        Value::Opaque(Arc::new(self)).try_into()
-    }
-}
-
-fn missing(value: &Value) -> bool {
-    matches!(value, Value::Opaque(v) if v.downcast_ref::<Contribution>().is_some())
 }
 
 pub(super) fn absent(value: &Value) -> bool {
-    matches!(value, Value::Opaque(v) if v.downcast_ref::<Contribution>() == Some(&Contribution::Missing))
-}
-
-pub(super) fn unknown(value: &Value) -> bool {
-    match value {
-        Value::List(items) => items.iter().any(unknown),
-        Value::Map(map) => map.map.values().any(unknown),
-        _ => missing(value) && !absent(value),
-    }
+    matches!(value, Value::Opaque(v) if v.downcast_ref::<Missing>().is_some())
 }
 
 pub(super) fn needs_input(error: &ExecutionError) -> bool {
     match error {
         ExecutionError::UnsupportedBinaryOperator(_, a, b)
         | ExecutionError::ValuesNotComparable(a, b)
-        | ExecutionError::UnsupportedIndex(a, b) => missing(a) || missing(b),
+        | ExecutionError::UnsupportedIndex(a, b) => absent(a) || absent(b),
         ExecutionError::UnsupportedKeyType(value)
         | ExecutionError::UnsupportedTargetType { target: value }
-        | ExecutionError::NotSupportedAsMethod { target: value, .. } => missing(value),
-        ExecutionError::NoSuchOverload(call) => call
-            .argument_types()
-            .iter()
-            .any(|t| t == MISSING || t == SUPPLIED || t == UNBOUND),
-        ExecutionError::UnexpectedType { got, .. } => {
-            got == MISSING || got == SUPPLIED || got == UNBOUND
-        }
+        | ExecutionError::NotSupportedAsMethod { target: value, .. } => absent(value),
+        ExecutionError::NoSuchOverload(call) => call.argument_types().iter().any(|t| t == MISSING),
+        ExecutionError::UnexpectedType { got, .. } => got == MISSING,
         _ => false,
     }
 }
@@ -91,96 +68,85 @@ fn visible_type(value: &dyn Val) -> &Type {
     }
 }
 
-// A known mismatch settles equality even if another pair is unresolved.
-fn all_equal(pairs: impl Iterator<Item = Option<bool>>) -> Option<bool> {
-    let mut result = Some(true);
-    for pair in pairs {
-        match pair {
-            Some(false) => return Some(false),
-            None => result = None,
-            Some(true) => {}
-        }
+// CEL calls equals only on the left. Either side can contain a map that must record its reads.
+fn equal(left: &dyn Val, right: &dyn Val) -> bool {
+    if let Some(map) = DeferredMap::from_val(left) {
+        return map.equals(right);
     }
-    result
-}
-
-// CEL calls equals only on the left. Compare matching containers in pairs so that
-// a type probe never reads a pending map, even inside another container.
-fn equal(left: &dyn Val, right: &dyn Val) -> Option<bool> {
-    if left.get_type().name() == UNBOUND || right.get_type().name() == UNBOUND {
-        return None;
-    }
-    for (answer, other) in [(left, right), (right, left)] {
-        if answer.get_type().name() == SUPPLIED {
-            let null = visible_type(other) == CelNull::cel_type()
-                || CelType::from(CelNull::cel_type()).equals(other);
-            return null.then_some(false);
-        }
+    if let Some(map) = DeferredMap::from_val(right) {
+        return map.equals(left);
     }
     match (left.as_builtin(), right.as_builtin()) {
+        // A tag receiver carries effective values where a lookup carries declaration metadata.
+        (BuiltinRef::Struct(a), BuiltinRef::Struct(b))
+            if let (Some(id), Some(other)) = (
+                a.field_value("qualified_name"),
+                b.field_value("qualified_name"),
+            ) =>
+        {
+            a.name() == b.name() && id.equals(other)
+        }
         (BuiltinRef::Map(a), BuiltinRef::Map(b)) => {
             for value in [left, right] {
-                if let Some(map) = value.as_any().and_then(|v| v.downcast_ref::<Properties>())
-                    && map.complete_entries().is_none()
-                {
-                    return Some(false);
+                if let Some(map) = value.as_any().and_then(|v| v.downcast_ref::<InputMap>()) {
+                    if map.complete_entries().is_none() {
+                        return false;
+                    }
+                    if map.contribution {
+                        map.maps.contribution.get_or_init(|| ());
+                    }
                 }
             }
-            if a.len() != b.len() {
-                return Some(false);
-            }
-            all_equal(a.inner().iter().map(|(key, value)| {
-                b.get(key.inner())
-                    .map_or(Some(false), |other| equal(value.as_ref(), other.as_ref()))
-            }))
+            a.len() == b.len()
+                && a.inner().iter().all(|(key, value)| {
+                    b.get(key.inner())
+                        .is_ok_and(|other| equal(value.as_ref(), other.as_ref()))
+                })
         }
         (BuiltinRef::List(a), BuiltinRef::List(b)) => {
-            if a.len() != b.len() {
-                return Some(false);
-            }
-            all_equal(
-                a.inner()
+            a.len() == b.len()
+                && a.inner()
                     .iter()
                     .zip(b.inner())
-                    .map(|(a, b)| equal(a.as_ref(), b.as_ref())),
-            )
+                    .all(|(a, b)| equal(a.as_ref(), b.as_ref()))
         }
         (BuiltinRef::Optional(a), BuiltinRef::Optional(b)) => match (a.inner(), b.inner()) {
             (Some(a), Some(b)) => equal(a, b),
-            (None, None) => Some(true),
-            _ => Some(false),
+            (None, None) => true,
+            _ => false,
         },
         _ if left.get_type().name() == MISSING || right.get_type().name() == MISSING => {
-            Some(visible_type(left) == visible_type(right))
+            visible_type(left) == visible_type(right)
         }
-        _ => Some(left.equals(right)),
+        _ => numbers::mixed_order(left, right)
+            .map_or_else(|| left.equals(right), |order| order.is_eq()),
     }
 }
 
 pub(super) fn register_comparisons(env: &mut Env) -> Result<(), String> {
-    for (op, name) in [
+    for (op, name) in numbers::COMPARISONS.into_iter().chain([
         (operators::EQUALS, "@ardentEqual"),
         (operators::NOT_EQUALS, "@ardentNotEqual"),
         (operators::IN, "@ardentIn"),
         ("type", "@ardentType"),
-    ] {
+    ]) {
         let arity = if op == "type" { 1 } else { 2 };
-        env.add_macro(Macro::global(op, arity, move |helper, _, args| {
-            Ok(Some(helper.next_expr(Expr::Call(CallExpr {
-                func_name: name.into(),
-                args: std::mem::take(args),
-                target: None,
-            }))))
-        }))
-        .map_err(|e| e.to_string())?;
+        // The runtime expands macros before it resolves absolute function names.
+        for spelling in iter::once(op).chain((op == "type").then_some(".type")) {
+            env.add_macro(Macro::global(spelling, arity, move |helper, _, args| {
+                Ok(Some(helper.next_expr(Expr::Call(CallExpr {
+                    func_name: name.into(),
+                    args: std::mem::take(args),
+                    target: None,
+                }))))
+            }))
+            .map_err(|e| e.to_string())?;
+        }
         if op == "type" {
             env.add_overload_with(name, name, vec![DYN_TYPE], |args| {
                 let [value] = args.as_slice() else {
                     return Err(ExecutionError::invalid_argument_count(1, args.len()));
                 };
-                if matches!(value.get_type().name(), SUPPLIED | UNBOUND) {
-                    return Ok(CowVal::Owned(value.as_ref().clone_as_boxed()));
-                }
                 Ok(CowVal::owned(CelType::from(visible_type(value.as_ref()))))
             })
             .map_err(|e| e.to_string())?;
@@ -191,113 +157,148 @@ pub(super) fn register_comparisons(env: &mut Env) -> Result<(), String> {
                 return Err(ExecutionError::invalid_argument_count(2, args.len()));
             };
             let result = match op {
-                operators::IN if let BuiltinRef::List(items) = right.as_builtin() => {
-                    let misses = items
-                        .inner()
-                        .iter()
-                        .map(|item| equal(item.as_ref(), left.as_ref()).map(|matched| !matched));
-                    all_equal(misses).map(|none| !none)
-                }
-                operators::IN
-                    if matches!(left.get_type().name(), SUPPLIED | UNBOUND)
-                        && let BuiltinRef::Map(entries) = right.as_builtin() =>
-                {
-                    entries.is_empty().then_some(false)
-                }
-                operators::IN => Some(
-                    right
-                        .as_container()
-                        .ok_or_else(|| {
-                            let types = args.iter().map(|arg| arg.get_type().name().to_owned());
-                            ExecutionError::no_such_overload(op, types.collect())
-                        })?
-                        .contains(left.as_ref())?,
-                ),
+                operators::IN if let BuiltinRef::List(items) = right.as_builtin() => items
+                    .inner()
+                    .iter()
+                    .any(|item| equal(item.as_ref(), left.as_ref())),
+                operators::IN => right
+                    .as_container()
+                    .ok_or_else(|| {
+                        let types = args.iter().map(|arg| arg.get_type().name().to_owned());
+                        ExecutionError::no_such_overload(op, types.collect())
+                    })?
+                    .contains(left.as_ref())?,
                 operators::EQUALS => equal(left.as_ref(), right.as_ref()),
-                _ => equal(left.as_ref(), right.as_ref()).map(|same| !same),
+                operators::NOT_EQUALS => !equal(left.as_ref(), right.as_ref()),
+                _ => numbers::compare(op, left.as_ref(), right.as_ref())?,
             };
-            match result {
-                Some(known) => Ok(CowVal::owned(CelBool::from(known))),
-                None => Ok(CowVal::Owned(Contribution::Unbound.marker()?)),
-            }
+            Ok(CowVal::owned(CelBool::from(result)))
         })
         .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
-pub(super) type Pending = Arc<OnceLock<String>>;
-pub(super) type Reads = Arc<Mutex<BTreeSet<String>>>;
-
-pub(super) fn collected(reads: Reads) -> Vec<String> {
-    Arc::into_inner(reads)
-        .and_then(|set| set.into_inner().ok())
-        .map(|set| set.into_iter().collect())
-        .unwrap_or_default()
+#[derive(Debug)]
+pub(super) struct MapReads {
+    pub is_rule: bool,
+    pub failure: OnceLock<ExecutionError>,
+    pub contribution: OnceLock<()>,
 }
 
-pub(super) fn variable(
-    name: &str,
-    value: Json,
-    pending: &Pending,
-    reads: Option<&Reads>,
-    mode: &InputMode,
-) -> Result<Input, ExecutionError> {
-    if name == "this"
-        && let Json::Object(mut fields) = value
-    {
-        match mode {
-            InputMode::Actual => {}
-            InputMode::Unknown => {
-                let mut entries = HashMap::new();
-                for (key, _) in fields {
-                    entries.insert(CelMapKey::from(key), Contribution::Supplied.marker()?);
-                }
-                return Ok(Box::new(CelMap::from(entries)));
-            }
-            InputMode::Answer(text) => {
-                let answer: Json = serde_json::from_str(text)
-                    .map_err(|e| ExecutionError::function_error("this", e.to_string()))?;
-                for field in fields.values_mut() {
-                    field.clone_from(&answer);
-                }
-            }
+pub(super) fn dependency(detail: &Json) -> ExecutionError {
+    ExecutionError::function_error(DEPENDENCY, detail.to_string())
+}
+
+impl MapInputs {
+    pub(super) fn variable(
+        self: &Arc<Self>,
+        name: &str,
+        value: Json,
+        catalog: &entities::Catalog,
+    ) -> Result<Input, ExecutionError> {
+        if name == "this" {
+            return self.input(value, name);
         }
-        return Properties::decode(fields, pending, name, None);
+        if name == "arguments" {
+            return match value {
+                Json::Object(fields) => {
+                    InputMap::decode(fields, &self.maps, name, Some(catalog)).map(InputMap::boxed)
+                }
+                value => raw(value),
+            };
+        }
+        // Nodes bind entity as an alias. Only tag rules supply a separate receiver.
+        if name == "entity" {
+            let invalid = || ExecutionError::function_error("entity", "expected a tag receiver");
+            let Json::Object(mut fields) = value else {
+                return Err(invalid());
+            };
+            let Some(Json::String(id)) = fields.remove("qualified_name") else {
+                return Err(invalid());
+            };
+            let Some(props) = fields.remove("properties") else {
+                return Err(invalid());
+            };
+            let mut tag = entities::Catalog::named_entity(EntityKind::Tag, &id);
+            let props = self.input(props, "properties")?;
+            tag.add_field_value("properties".into(), CowVal::Owned(props));
+            return Ok(Box::new(tag));
+        }
+        match value {
+            Json::Array(nodes) => {
+                let nodes = nodes
+                    .into_iter()
+                    .map(|value| self.node(value))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(Box::new(CelList::from(nodes)))
+            }
+            value => self.node(value),
+        }
     }
-    if name == "arguments" {
-        return match value {
-            Json::Object(fields) => Properties::decode(fields, pending, name, None),
-            value => raw(value),
+
+    fn node(self: &Arc<Self>, value: Json) -> Result<Input, ExecutionError> {
+        let Json::Object(mut fields) = value else {
+            return raw(value);
         };
-    }
-    match value {
-        Json::Array(nodes) => {
-            let nodes = nodes
-                .into_iter()
-                .map(|value| node(value, pending, None))
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(Box::new(CelList::from(nodes)))
+        let mut index = fields
+            .remove("node_id")
+            .map(|index| {
+                index
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .ok_or_else(|| ExecutionError::function_error("node", "invalid node index"))
+            })
+            .transpose()?;
+        let mut node = CelStruct::new(entities::NODE.into());
+        if index.is_some() {
+            fields
+                .entry("properties")
+                .or_insert_with(|| Json::Object(Default::default()));
         }
-        value => node(value, pending, reads),
+        for (name, value) in fields {
+            let field = match (name.as_str(), value) {
+                ("properties" | "views", map) => {
+                    let field = self.input(map, &name)?;
+                    if let Some(handle) = DeferredMap::from_val(field.as_ref()) {
+                        if index.is_some_and(|id| id != handle.node()) {
+                            return Err(ExecutionError::function_error(
+                                "node",
+                                "conflicting node indices",
+                            ));
+                        }
+                        index = Some(handle.node());
+                    }
+                    field
+                }
+                (_, value) => raw(value)?,
+            };
+            node.add_field_value(name, CowVal::Owned(field));
+        }
+        Ok(Box::new(node::Node::supplied(index, self, node)))
     }
 }
 
-fn node(value: Json, pending: &Pending, reads: Option<&Reads>) -> Result<Input, ExecutionError> {
-    let Json::Object(fields) = value else {
-        return raw(value);
-    };
-    let mut node = HashMap::new();
-    for (name, value) in fields {
-        let field = match (name.as_str(), value) {
-            ("properties", Json::Object(properties)) => {
-                Properties::decode(properties, pending, &name, reads)?
-            }
-            (_, value) => raw(value)?,
-        };
-        node.insert(CelMapKey::from(name), field);
+// Keep CEL map operations on this. Only a host contribution can supply inheritance inputs.
+pub(super) struct Contribution<'a>(&'a (dyn Indexer + 'static));
+
+impl<'a> Contribution<'a> {
+    pub(super) fn from_val(value: &'a dyn Val) -> Option<Self> {
+        if let Some(map) = DeferredMap::from_val(value) {
+            return map.is_contribution().then_some(Self(map));
+        }
+        let map = value.as_any()?.downcast_ref::<InputMap>()?;
+        map.contribution.then_some(Self(map))
     }
-    Ok(Box::new(CelMap::from(node)))
+
+    pub(super) fn read<'b, 'v>(&self, name: &str) -> Result<CowVal<'b, 'v>, ExecutionError> {
+        let value = self.0.get(&CelString::from(name))?;
+        Ok(CowVal::Owned(value.into_owned()))
+    }
+}
+
+pub(super) fn node_id(value: &dyn Val) -> Option<u32> {
+    node::Node::index(value)
 }
 
 fn raw(value: Json) -> Result<Input, ExecutionError> {
@@ -334,15 +335,20 @@ fn raw(value: Json) -> Result<Input, ExecutionError> {
 #[derive(Clone, Debug)]
 struct Stored {
     input: Json,
-    decoded: OnceLock<Result<Input, ExecutionError>>,
+    decoded: OnceLock<Result<Input, PropertyError>>,
+    maps: Arc<MapReads>,
 }
 
 impl Stored {
     fn value(&self) -> Result<&(dyn Val + 'static), ExecutionError> {
         self.decoded
-            .get_or_init(|| values::parse(&self.input)?.try_into())
+            .get_or_init(|| {
+                values::parse(&self.input)
+                    .and_then(TryInto::try_into)
+                    .map_err(PropertyError::Failed)
+            })
             .as_deref()
-            .map_err(Clone::clone)
+            .map_err(|error| error.read(&self.maps))
     }
 }
 
@@ -379,109 +385,184 @@ impl Val for Stored {
     }
 }
 
+// CEL can recover from an operand error. A pending property still has to run.
 #[derive(Clone, Debug)]
-struct Properties {
-    entries: CelMap<'static>,
-    errors: HashMap<String, ExecutionError>,
-    pending: Option<(String, Pending)>,
-    reads: Option<Reads>,
+enum PropertyError {
+    PendingArgument(ExecutionError),
+    PendingProperty(ExecutionError),
+    Failed(ExecutionError),
 }
 
-impl Properties {
+impl PropertyError {
+    fn read(&self, maps: &MapReads) -> ExecutionError {
+        match self {
+            Self::PendingArgument(error) => error.clone(),
+            Self::Failed(error) if !maps.is_rule => error.clone(),
+            Self::PendingProperty(error) | Self::Failed(error) => {
+                maps.failure.get_or_init(|| error.clone());
+                error.clone()
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ProviderFailure {
+    error: ExecutionError,
+    known: HashSet<String>,
+}
+
+#[derive(Clone, Debug)]
+struct InputMap {
+    contribution: bool,
+    entries: CelMap<'static>,
+    errors: HashMap<String, PropertyError>,
+    maps: Arc<MapReads>,
+    provider: Option<Arc<ProviderFailure>>,
+    incomplete: Option<ExecutionError>,
+    whole_read: OnceLock<Result<(), ExecutionError>>,
+}
+
+impl InputMap {
     fn check(&self, key: &dyn Val) -> Result<(), ExecutionError> {
         if let Some(name) = key.downcast_ref::<CelString>() {
-            if let Some(reads) = &self.reads {
-                reads
-                    .lock()
-                    .map_err(|_| {
-                        ExecutionError::function_error("properties", "cannot record read")
-                    })?
-                    .insert(name.inner().to_owned());
-            }
             if let Some(error) = self.errors.get(name.inner()) {
-                return Err(error.clone());
+                return Err(error.read(&self.maps));
+            }
+            if let Some(provider) = &self.provider
+                && !provider.known.contains(name.inner())
+            {
+                return Err(PropertyError::Failed(provider.error.clone()).read(&self.maps));
             }
         }
         Ok(())
     }
 
     fn decode(
-        fields: serde_json::Map<String, Json>,
-        read: &Pending,
+        mut fields: serde_json::Map<String, Json>,
+        maps: &Arc<MapReads>,
         variable: &str,
-        reads: Option<&Reads>,
-    ) -> Result<Input, ExecutionError> {
+        catalog: Option<&entities::Catalog>,
+    ) -> Result<Self, ExecutionError> {
         let mut entries = HashMap::new();
         let mut errors = HashMap::new();
-        let mut stored = false;
-        let mut pending = None;
+        let provider = if let Some(failure) = fields.remove("\0ardent-unavailable") {
+            let (reason, known): (String, _) = serde_json::from_value(failure)
+                .map_err(|e| ExecutionError::function_error(variable, e.to_string()))?;
+            Some(Arc::new(ProviderFailure {
+                error: ExecutionError::function_error(variable, reason),
+                known,
+            }))
+        } else {
+            None
+        };
+        let mut incomplete = provider.as_ref().map(|failure| failure.error.clone());
         for (name, mut value) in fields {
+            if variable == "arguments" && value.get(values::KEY).is_some_and(Json::is_null) {
+                let error = ExecutionError::function_error(PENDING_ARGUMENT, &name);
+                incomplete.get_or_insert_with(|| error.clone());
+                errors.insert(name, PropertyError::PendingArgument(error));
+                continue;
+            }
             // Defer provider decoding and individual property failures until the key is read.
-            let field: Input = if let Some(marker) = value.get_mut(values::KEY) {
+            let field: Input = if let Some(catalog) = catalog
+                && let Some(entity) = catalog.argument(&name, &value)?
+            {
+                entity
+            } else if let Some(marker) = value.get_mut(values::KEY) {
                 if let Json::Bool(current) = marker {
-                    if !*current {
-                        pending.get_or_insert_with(|| (name.clone(), Arc::clone(read)));
-                    }
                     let error = ExecutionError::function_error(PENDING, &name);
-                    errors.insert(name, error);
+                    if !*current {
+                        incomplete.get_or_insert_with(|| error.clone());
+                    }
+                    errors.insert(name, PropertyError::PendingProperty(error));
                     continue;
                 }
-                if let Json::String(error) = marker {
-                    // A failed calculation can report a read error but contributes no map entry.
-                    errors.insert(
-                        name,
-                        ExecutionError::function_error("properties", error.as_str()),
-                    );
+                // CEL can recover from a failed read. Carry the structured failure through its
+                // string-valued function error and decode it only if it escapes evaluation.
+                let failure = if let Some(detail) = marker.get("dependency") {
+                    Some(dependency(detail))
+                } else {
+                    marker
+                        .as_str()
+                        .map(|error| ExecutionError::function_error(variable, error))
+                };
+                if let Some(error) = failure {
+                    // A whole-map read needs every view. Rules also require complete property maps.
+                    if maps.is_rule || variable == "views" {
+                        incomplete.get_or_insert_with(|| error.clone());
+                    }
+                    errors.insert(name, PropertyError::Failed(error));
                     continue;
                 }
-                stored = true;
                 Box::new(Stored {
                     input: marker.take(),
                     decoded: OnceLock::new(),
+                    maps: Arc::clone(maps),
                 })
             } else if variable == "this" && value.is_null() {
-                Contribution::Missing.marker()?
+                Value::Opaque(Arc::new(Missing)).try_into()?
             } else {
                 raw(value)?
             };
             entries.insert(CelMapKey::from(name), field);
         }
-        let entries = CelMap::from(entries);
-        if errors.is_empty() && !stored && reads.is_none() {
-            return Ok(Box::new(entries));
-        }
-        Ok(Box::new(Self {
-            entries,
+        Ok(Self {
+            contribution: variable == "this",
+            entries: CelMap::from(entries),
             errors,
-            pending,
-            reads: reads.cloned(),
-        }))
+            maps: Arc::clone(maps),
+            provider,
+            incomplete,
+            whole_read: OnceLock::new(),
+        })
+    }
+
+    fn boxed(self) -> Input {
+        Box::new(self)
+    }
+
+    fn read_all(&self) -> Result<(), ExecutionError> {
+        if let Some(error) = &self.incomplete {
+            return Err(error.clone());
+        }
+        if self.maps.is_rule {
+            for value in self.entries.inner().values() {
+                if let Some(stored) = value.as_any().and_then(|v| v.downcast_ref::<Stored>()) {
+                    stored.value()?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn complete_entries(&self) -> Option<&CelMap<'static>> {
-        if let Some((key, read)) = &self.pending {
-            // CEL's iteration, size and equality traits cannot return a pending-property error.
-            read.get_or_init(|| key.clone());
+        // CEL's iteration, size and equality traits cannot return an error.
+        if let Err(error) = self.whole_read.get_or_init(|| self.read_all()) {
+            self.maps.failure.get_or_init(|| error.clone());
             return None;
         }
         Some(&self.entries)
     }
 }
 
-impl Container for Properties {
+impl Container for InputMap {
     fn contains(&self, key: &dyn Val) -> Result<bool, ExecutionError> {
         self.check(key)?;
         self.entries.contains(key)
     }
 }
 
-impl Indexer for Properties {
+impl Indexer for InputMap {
     fn get<'b, 'v>(&'b self, key: &dyn Val) -> Result<CowVal<'b, 'v>, ExecutionError>
     where
         Self: 'v,
     {
         self.check(key)?;
         let value = self.entries.get(key)?;
+        if self.contribution {
+            self.maps.contribution.get_or_init(|| ());
+        }
         if let CowVal::Borrowed(value) = value
             && let Some(stored) = value.as_any().and_then(|v| v.downcast_ref::<Stored>())
         {
@@ -498,7 +579,7 @@ impl Indexer for Properties {
     }
 }
 
-impl Val for Properties {
+impl Val for InputMap {
     fn as_any(&self) -> Option<&dyn Any> {
         Some(self)
     }
@@ -509,7 +590,7 @@ impl Val for Properties {
         BuiltinRef::Map(&self.entries)
     }
     fn equals(&self, other: &dyn Val) -> bool {
-        matches!(other.as_builtin(), BuiltinRef::Map(_)) && equal(self, other) == Some(true)
+        matches!(other.as_builtin(), BuiltinRef::Map(_)) && equal(self, other)
     }
     fn get_type(&self) -> &Type {
         &MAP_TYPE

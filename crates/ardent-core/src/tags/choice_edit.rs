@@ -17,7 +17,6 @@ pub struct ChoiceEdit {
     updated: MemberDefinition,
     choices: Vec<FieldValue>,
     kind: ValueType,
-    required: bool,
     originals: BTreeMap<String, (usize, Option<usize>)>,
     surviving: BTreeMap<String, Vec<usize>>,
 }
@@ -78,14 +77,8 @@ impl ChoiceEdit {
             {
                 return Err("A surviving choice cannot have a removal replacement.".into());
             }
-            let value = choices
-                .get(replacement)
-                .ok_or("Unknown replacement choice.")?;
-            if definition.required
-                && declared.item_type().is_none()
-                && kind.display(value).is_some_and(|text| text.is_empty())
-            {
-                return Err("A required property cannot use an empty replacement.".into());
+            if replacement >= choices.len() {
+                return Err("Unknown replacement choice.".into());
             }
         }
         let originals = groups
@@ -121,7 +114,6 @@ impl ChoiceEdit {
             updated,
             choices,
             kind,
-            required: definition.required && declared.item_type().is_none(),
             originals,
             surviving,
         })
@@ -160,11 +152,6 @@ impl ChoiceEdit {
                 "Saved value {key:?} is absent from the draft baseline."
             )));
         };
-        if self.required && matches!(result, FieldValue::Text(value) if value.is_empty()) {
-            return Err(ChoiceRemapError::Invalid(
-                "A required property cannot hold an empty value.".into(),
-            ));
-        }
         Ok(result.clone())
     }
 }
@@ -257,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_empty_string_options_but_required_values_cannot_be_empty() -> Result<(), String> {
+    fn a_required_string_can_be_remapped_to_an_explicit_empty_choice() -> Result<(), String> {
         let baseline = [text("a")];
         let edited = [(Some(0), text(""))];
         let mut original = member(&["a"]);
@@ -267,10 +254,16 @@ mod tests {
             *required = true;
         }
         let edit = ChoiceEdit::new("test", &original, &baseline, &edited, &BTreeMap::new())?;
-        assert!(matches!(
-            edit.remap(&text("a")),
-            Err(ChoiceRemapError::Invalid(_))
-        ));
+        assert_eq!(edit.remap(&text("a")), Ok(text("")));
+        let removed = [(None, text(""))];
+        let replacement = ChoiceEdit::new(
+            "test",
+            &original,
+            &baseline,
+            &removed,
+            &BTreeMap::from([(0, 0)]),
+        )?;
+        assert_eq!(replacement.remap(&text("a")), Ok(text("")));
         Ok(())
     }
 

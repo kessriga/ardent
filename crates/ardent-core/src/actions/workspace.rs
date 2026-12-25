@@ -23,14 +23,30 @@ pub struct WorkspaceActionOffer {
     pub enabled: bool,
 }
 
+/// A grant and the values accepted by that exact signature.
+pub struct AuthorizedWorkspaceAction<'a> {
+    offer: &'a WorkspaceActionOffer,
+    values: Vec<FieldValue>,
+}
+
+impl<'a> AuthorizedWorkspaceAction<'a> {
+    pub fn offer(&self) -> &'a WorkspaceActionOffer {
+        self.offer
+    }
+
+    pub fn values(&self) -> &[FieldValue] {
+        &self.values
+    }
+}
+
 impl WorkspaceActionOffer {
     /// Bind one invocation to the unique enabled signature discovered on this node.
-    pub fn authorize(
-        offers: &[Self],
+    pub fn authorize<'a>(
+        offers: &'a [Self],
         id: &str,
         node_path: &str,
         values: &[String],
-    ) -> io::Result<Vec<FieldValue>> {
+    ) -> io::Result<AuthorizedWorkspaceAction<'a>> {
         let mut matches = offers
             .iter()
             .filter(|offer| {
@@ -39,7 +55,11 @@ impl WorkspaceActionOffer {
                     && offer.id.as_str() == id
                     && offer.node_path == node_path
             })
-            .filter_map(|offer| offer.bind(values));
+            .filter_map(|offer| {
+                offer
+                    .bind(values)
+                    .map(|values| AuthorizedWorkspaceAction { offer, values })
+            });
         match (matches.next(), matches.next()) {
             (Some(arguments), None) => Ok(arguments),
             (None, _) => Err(io::Error::other(format!(
@@ -229,11 +249,23 @@ mod tests {
                 &offer.node_path,
                 &values,
             )
+            .map(|call| call.values)
         };
         assert_eq!(
             bind(&offer, offer.id.as_str(), &["3"])?,
             [FieldValue::Integer(3)]
         );
+        let mut other = offer.clone();
+        other.arguments[0].value_type = ValueType::Boolean;
+        let offers = [other, offer.clone()];
+        let selected = WorkspaceActionOffer::authorize(
+            &offers,
+            offer.id.as_str(),
+            &offer.node_path,
+            &["3".into()],
+        )?;
+        assert_eq!(selected.offer(), &offer);
+        assert_eq!(selected.values(), [FieldValue::Integer(3)]);
         for values in [&[][..], &["three"], &["4"], &["3", "3"]] {
             assert!(bind(&offer, offer.id.as_str(), values).is_err());
         }

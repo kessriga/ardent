@@ -8,6 +8,8 @@ use ardent_core::outline::Outline;
 use ardent_core::structure::{Stamp, Structure};
 use ardent_core::tags::ValueType;
 use ardent_core::view::ViewFile;
+use ardent_eval::ResolvedFile;
+use ardent_eval::predicates::Invocation;
 use tempfile::TempDir;
 
 use super::*;
@@ -67,7 +69,7 @@ impl Fixture {
             };
             // A detached node keeps its qualified fields, even without an authored tags value.
             let view = format!(
-                "schema: 1\nentries:\n  - id: '000000000{i}'\n    anchor: {{path: {file}, fingerprint: '{}', status: confirmed}}\n    properties: {{state: string}}\n    fields: {{'@self.state': {local_value}{fields}}}\n{empty}",
+                "schema: 1\nentries:\n  - id: '000000000{i}'\n    anchor: {{path: {file}, fingerprint: '{}', status: confirmed}}\n    properties: {{state: string}}\n    fields: {{'self.state': {local_value}{fields}}}\n{empty}",
                 node.fingerprint
             );
             layout::write_atomic(&dir, view_path(file, TAG_VIEW), view.as_bytes())?;
@@ -158,7 +160,7 @@ fn project_rename_migrates_detached_slots_defaults_and_restrictions() -> Result<
         Some(&FieldValue::Text("done".into()))
     );
     assert_eq!(
-        a.fields.get("@self.state"),
+        a.fields.get("self.state"),
         Some(&FieldValue::Text("one".into()))
     );
     assert_eq!(
@@ -237,7 +239,7 @@ fn deletion_removes_only_the_declaring_tags_qualified_uses() -> Result<(), Box<d
         a.fields[DISABLED_ACTIONS],
         FieldValue::Texts(vec!["set-property audit.state".into()])
     );
-    assert_eq!(a.fields["@self.state"], FieldValue::Text("one".into()));
+    assert_eq!(a.fields["self.state"], FieldValue::Text("one".into()));
     assert!(
         !f.view("b.md")?.entries[0]
             .owned_empty
@@ -295,8 +297,8 @@ fn local_deletion_preserves_other_owners_and_shared_reference_fingerprints()
             "state: list<reference>, other: reference}",
         )
         .replace(
-            "'@self.state': one",
-            "'@self.state': ['@[only.md]', '@[shared.md]'], '@self.other': '@[shared.md]'",
+            "'self.state': one",
+            "'self.state': ['@[only.md]', '@[shared.md]'], 'self.other': '@[shared.md]'",
         );
     let refs = "    refs:\n      - {path: only.md, fingerprint: '0000000000000001', status: confirmed}\n      - {path: shared.md, fingerprint: '0000000000000002', status: confirmed}\n";
     fs::write(&file, before + refs)?;
@@ -306,7 +308,7 @@ fn local_deletion_preserves_other_owners_and_shared_reference_fingerprints()
     target.plugin = TAG_VIEW.into();
     target.entry = "0000000000".into();
     target.field = "state".into();
-    target.row_name = "@self:0000000000.state".into();
+    target.row_name = "self:0000000000.state".into();
     target.kind = EditKind::DeleteProperty {
         member: MemberDefinition::Type(ValueType::ReferenceList),
     };
@@ -320,7 +322,7 @@ fn local_deletion_preserves_other_owners_and_shared_reference_fingerprints()
     commit(&f.dir, &f.report, &target, "", &|| true)?;
     let a = &f.view("a.md")?.entries[0];
     assert!(!a.properties.contains_key("state"));
-    assert!(!a.fields.contains_key("@self.state"));
+    assert!(!a.fields.contains_key("self.state"));
     assert_eq!(a.fields["review.state"], FieldValue::Text("done".into()));
     assert_eq!(a.refs.len(), 1);
     assert_eq!(a.refs[0].path, "shared.md");
@@ -337,7 +339,7 @@ fn local_rename_updates_only_the_identified_entry() -> Result<(), Box<dyn Error>
     target.plugin = TAG_VIEW.into();
     target.entry = "0000000000".into();
     target.field = "state".into();
-    target.row_name = "@self:0000000000.state".into();
+    target.row_name = "self:0000000000.state".into();
     let other_path = f.dir.join(view_path("b.md", TAG_VIEW));
     let before = fs::read(&other_path)?;
     commit(&f.dir, &f.report, &target, "status", &|| true)?;
@@ -345,7 +347,7 @@ fn local_rename_updates_only_the_identified_entry() -> Result<(), Box<dyn Error>
     assert!(a.properties.contains_key("status"));
     assert!(!a.properties.contains_key("state"));
     assert_eq!(
-        a.fields.get("@self.status"),
+        a.fields.get("self.status"),
         Some(&FieldValue::Text("one".into()))
     );
     assert_eq!(
@@ -355,5 +357,79 @@ fn local_rename_updates_only_the_identified_entry() -> Result<(), Box<dyn Error>
     assert_eq!(fs::read(other_path)?, before);
     assert_eq!(fs::read_to_string(f.dir.join(config::FILE_NAME))?, CONFIG);
     assert!(commit(&f.dir, &f.report, &target, "reused", &|| true).is_err());
+    Ok(())
+}
+
+#[test]
+fn renames_preserve_authored_cel_and_check_the_rule_when_reached() -> Result<(), Box<dyn Error>> {
+    for (local, selector) in [
+        (false, "arguments.property != property('review.state')"),
+        (true, "arguments.property != property(self.state)"),
+    ] {
+        let mut f = Fixture::open()?;
+        let config = CONFIG.replace(
+            "    children:",
+            &format!(
+                r#"    preconditions:
+      set-property:
+        - name: protect
+          message: Locked
+          formula: "{selector} || arguments.value != 'bad'"
+    children:"#
+            ),
+        );
+        let path = f.dir.join(config::FILE_NAME);
+        fs::write(&path, &config)?;
+        f.report.tag_definitions = Config::from_yaml(&config)?.tag_definitions;
+        let mut target = f.project_target();
+        if local {
+            target.plugin = TAG_VIEW.into();
+            target.entry = "0000000000".into();
+            target.field = "state".into();
+            target.row_name = "self:0000000000.state".into();
+        }
+        let source = f.dir.parent().ok_or("root")?.join("a.md");
+        let files = [
+            path,
+            source,
+            f.dir.join(view_path("a.md", TAG_VIEW)),
+            f.dir.join(view_path("b.md", TAG_VIEW)),
+        ];
+        let read = || files.iter().map(fs::read).collect::<io::Result<Vec<_>>>();
+        let before = read()?;
+        commit(&f.dir, &f.report, &target, "status", &|| true)?;
+        let after = read()?;
+        assert_eq!(before[1], after[1]);
+        assert!(fs::read_to_string(&files[0])?.contains(selector));
+        let reopened = Config::from_yaml(&fs::read_to_string(&files[0])?)?;
+        let mut outline = Outline::build("demo", "a.md", &fs::read(&files[1])?, &[]);
+        outline.nodes[0].type_tag = "system.node".into();
+        let mut doc = ResolvedFile::new(
+            outline,
+            reopened.tag_definitions,
+            BTreeMap::from([(0, vec!["review".into()])]),
+        );
+        let key = if local {
+            "self.status"
+        } else {
+            "review.status"
+        };
+        if local {
+            doc.declarations
+                .insert((0, 0), local::identity("0000000000", "status"));
+        }
+        let denied = predicates::check(
+            &doc,
+            &mut Default::default(),
+            "a.md",
+            Invocation::set_property(key, ValueType::String, &FieldValue::Text("bad".into())),
+        )
+        .expect_err("the old lookup now reports its missing declaration");
+        assert!(
+            denied.to_string().contains("unknown declaration")
+                && denied.to_string().contains("state"),
+            "{denied}"
+        );
+    }
     Ok(())
 }

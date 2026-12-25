@@ -1,4 +1,7 @@
 //! Project-owned property values supplied by the parent tag to a named child.
+mod resolved;
+pub use resolved::Defaults;
+
 use std::collections::BTreeMap;
 
 use ardent_model::Child;
@@ -6,6 +9,70 @@ use serde::{Deserialize, Serialize};
 
 use super::{AssignmentError, DefaultError, NODE, PrototypeEdges, TagDefinitions, ValueType};
 use crate::view::{FieldValue, Fields};
+
+/// The parent declaration responsible for a named child's inherited contribution.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ChildDefault {
+    pub owner: String,
+    /// An empty Tag or Reference selection masks the prototype.
+    pub value: Option<FieldValue>,
+}
+
+/// Winning defaults for each name, before the child type is known.
+#[derive(Default)]
+pub(super) struct NamedDefaults(BTreeMap<String, BTreeMap<String, (String, FieldValue)>>);
+
+/// Only applicable contributions, including explicit clears, with their original owners.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub(super) struct ChildContributions(BTreeMap<String, ResolvedDefault>);
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct ResolvedDefault {
+    #[serde(skip)]
+    text: String,
+    contribution: ChildDefault,
+}
+
+impl ChildContributions {
+    pub fn get(&self, key: &str) -> Option<&ChildDefault> {
+        Some(&self.0.get(key)?.contribution)
+    }
+
+    pub fn text(&self, key: &str) -> Option<&str> {
+        Some(&self.0.get(key)?.text)
+    }
+}
+
+impl NamedDefaults {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn for_child(
+        &self,
+        schema: &TagDefinitions,
+        name: &str,
+        child_type: &str,
+        tags: &[String],
+    ) -> Option<ChildContributions> {
+        let mut values = BTreeMap::new();
+        for (key, (owner, value)) in self.0.get(name)? {
+            let Ok(Some((kind, _))) = schema.writable_child_property(child_type, tags, key) else {
+                continue;
+            };
+            let Some(text) = kind.display_child_default(value) else {
+                continue;
+            };
+            let cleared = text.is_empty() && matches!(kind, ValueType::Tag | ValueType::Reference);
+            let contribution = ChildDefault {
+                owner: owner.clone(),
+                value: (!cleared).then(|| value.clone()),
+            };
+            values.insert(key.clone(), ResolvedDefault { text, contribution });
+        }
+        (!values.is_empty()).then_some(ChildContributions(values))
+    }
+}
 
 pub(super) type ChildDefaults = BTreeMap<String, BTreeMap<String, DeclarationValue>>;
 
@@ -164,8 +231,7 @@ impl TagDefinitions {
                     let definition = self
                         .declared_property_definition(key)
                         .ok_or("missing child property")?;
-                    let no_selection = !definition.required
-                        && matches!(kind, ValueType::Tag | ValueType::Reference)
+                    let no_selection = matches!(kind, ValueType::Tag | ValueType::Reference)
                         && matches!(value, DeclarationValue::Text(s) if s.is_empty());
                     if !no_selection
                         && kind
@@ -228,8 +294,7 @@ impl TagDefinitions {
     fn collect_child_defaults<'a>(
         &'a self,
         owners: impl DoubleEndedIterator<Item = &'a str>,
-        mut source: impl FnMut(&str, &str, &str),
-    ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
+    ) -> Result<NamedDefaults, AssignmentError> {
         let mut defaults = BTreeMap::<&str, Child<'_, String, DeclarationValue>>::new();
         for route in self.prototype_routes(owners, PrototypeEdges::Required)? {
             for section in self.declared_child_defaults(route.owner) {
@@ -238,20 +303,21 @@ impl TagDefinitions {
                 }
             }
         }
-        Ok(defaults
-            .into_iter()
-            .map(|(name, child)| {
-                let fields = child
-                    .defaults
-                    .into_iter()
-                    .map(|(key, (owner, value))| {
-                        source(name, key, owner);
-                        (key.clone(), value.value())
-                    })
-                    .collect();
-                (name.to_owned(), fields)
-            })
-            .collect())
+        Ok(NamedDefaults(
+            defaults
+                .into_iter()
+                .map(|(name, child)| {
+                    let fields = child
+                        .defaults
+                        .into_iter()
+                        .map(|(key, (owner, value))| {
+                            (key.clone(), (owner.to_owned(), value.value()))
+                        })
+                        .collect();
+                    (name.to_owned(), fields)
+                })
+                .collect(),
+        ))
     }
 
     /// The property defaults for a concrete parent's children, resolved from inherited to local and then in tag assignment order.
@@ -260,21 +326,27 @@ impl TagDefinitions {
         parent_type: &str,
         tags: &[String],
     ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
-        self.child_defaults_with_sources(parent_type, tags, |_, _, _| {})
+        Ok(self
+            .named_defaults(parent_type, tags)?
+            .0
+            .into_iter()
+            .map(|(name, values)| {
+                let fields = values
+                    .into_iter()
+                    .map(|(key, (_, value))| (key, value))
+                    .collect();
+                (name, fields)
+            })
+            .collect())
     }
 
-    /// Report the winning owner of each (child, property) default in the same traversal as the values.
-    pub fn child_defaults_with_sources(
+    pub(super) fn named_defaults(
         &self,
         parent_type: &str,
         tags: &[String],
-        source: impl FnMut(&str, &str, &str),
-    ) -> Result<BTreeMap<String, Fields>, AssignmentError> {
+    ) -> Result<NamedDefaults, AssignmentError> {
         let parent = Some(parent_type).filter(|id| self.contains_tag(id));
-        self.collect_child_defaults(
-            parent.into_iter().chain(tags.iter().map(String::as_str)),
-            source,
-        )
+        self.collect_child_defaults(parent.into_iter().chain(tags.iter().map(String::as_str)))
     }
 
     /// Check a concrete child's own declarations before applying a parent default to it.
@@ -316,7 +388,7 @@ impl TagDefinitions {
         let custom = self.custom.get(owner);
         let extension = self.extensions.get(owner);
         let values = self
-            .collect_child_defaults(std::iter::once(owner), |_, _, _| {})
+            .effective_child_defaults(owner, &[])
             .ok()?
             .remove(child)
             .unwrap_or_default();
@@ -397,9 +469,6 @@ impl TagDefinitions {
         let definition = self
             .property_definition(key)
             .ok_or_else(|| DefaultError::UnknownProperty(key.into()))?;
-        if definition.required {
-            return Err(DefaultError::Required(key.into()));
-        }
         let empty = match definition.kind() {
             Some(ValueType::Tag | ValueType::Reference) => true,
             Some(ValueType::String) => definition.parse("").is_some(),

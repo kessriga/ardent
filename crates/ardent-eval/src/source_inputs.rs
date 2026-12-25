@@ -154,6 +154,12 @@ impl StoredInputs {
             Some(format!("stored view fields unavailable: {view}: {error}"))
         })
     }
+
+    pub(super) fn error_at(&self, view: &str, node: usize) -> Option<String> {
+        let errors = self.errors.get(view)?;
+        let reason = errors.file.as_ref().or_else(|| errors.entries.get(&node))?;
+        Some(format!("stored view fields unavailable: {view}: {reason}"))
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 //! A project tag proposal becomes writable only through the reader's approved plan.
+use std::collections::BTreeMap;
 use std::io;
 
-use ardent_core::actions::DraftProperty;
-use ardent_core::project_tags::{TagDraft, TagHost};
+use ardent_core::project_tags::{TagDraft, TagHost, TagReview};
 use ardent_tui::PlanStep;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,79 +47,64 @@ impl Creation {
         Ok(draft)
     }
 
-    pub(super) fn check(self, project: &Project, active: &dyn Fn() -> bool) -> io::Result<Preview> {
+    pub(super) fn check(
+        self,
+        project: &Project,
+        revisions: &mut BTreeMap<String, String>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<Preview> {
         let draft = self.into_draft()?;
-        let (revision, outstanding) = project.preview_tag(&draft, active)?;
-        Ok(Preview {
-            draft,
-            revision,
-            outstanding,
-        })
+        let review = super::observe_preview(revisions, project.review_tag(&draft, active)?)?;
+        Ok(Preview { review })
     }
 }
 
 pub(super) struct Preview {
-    draft: TagDraft,
-    pub(super) revision: String,
-    outstanding: Vec<DraftProperty>,
+    pub(super) review: TagReview,
 }
 
 impl Preview {
     pub(super) fn response(&self) -> io::Result<Value> {
-        if self.outstanding.is_empty() {
-            Ok(json!({"complete": self.draft}))
-        } else {
-            Ok(json!({"outstanding": serde_json::to_value(&self.outstanding)?}))
-        }
+        Ok(json!({"complete": self.review.draft()}))
     }
 
-    pub(super) fn review(self) -> io::Result<Reviewed> {
-        if let Some(field) = self.outstanding.first() {
-            return Err(io::Error::other(format!(
-                "{} is required",
-                field.declaration
-            )));
-        }
-        Ok(Reviewed {
-            draft: self.draft,
-            revision: self.revision,
-        })
-    }
-}
-
-pub(super) struct Reviewed {
-    draft: TagDraft,
-    revision: String,
-}
-
-impl Reviewed {
     pub(super) fn step(&self, reason: String) -> PlanStep {
+        let draft = self.review.draft();
         PlanStep {
-            summary: format!("Create project tag #{}", self.draft.name),
+            summary: format!("Create project tag #{}", draft.name),
             reason,
             details: vec![
-                format!("target: #{}", self.draft.name),
+                format!("target: #{}", draft.name),
                 "action: @create-tag".into(),
-                format!("base: #{}", self.draft.type_tag),
+                format!("base: #{}", draft.type_tag),
             ],
             initialized_type: None,
             moves: Vec::new(),
             replacements: Vec::new(),
             replaces_contents: false,
-            arguments: self.draft.fields.clone().into_iter().collect(),
+            arguments: draft.fields.clone().into_iter().collect(),
         }
     }
 
     pub(super) fn execute(
         self,
-        host: &dyn TagHost,
+        project: &Project,
+        observed: &BTreeMap<String, String>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<String> {
         if !active() {
             return Err(io::Error::other("Plan execution cancelled"));
         }
-        host.create_tag(&self.draft, &self.revision, None, active)?;
-        Ok(self.draft.name)
+        // The host checks the catalog under the same lock as the write.
+        super::verify_observations(
+            project,
+            observed
+                .iter()
+                .filter(|(file, _)| file.as_str() != super::TAG_CATALOG),
+            active,
+        )?;
+        project.create_tag(&self.review, None, active)?;
+        Ok(self.review.draft().name.clone())
     }
 }
 
@@ -150,19 +135,13 @@ mod tests {
         let source = dir.path().join("a.rs");
         fs::write(&source, "fn demo() {}\n")?;
         let project = Project::new(dir.path());
-        let check = |input| proposal(input)?.check(&project, &|| true);
+        let observed =
+            BTreeMap::from([("a.rs".into(), project.readable_revision("a.rs", &|| true)?)]);
+        let check = |input| proposal(input)?.check(&project, &mut BTreeMap::new(), &|| true);
         let property = check(json!({"name":"flag","base":"system.property"}))?.response()?;
-        let fields = property["outstanding"]
-            .as_array()
-            .expect("required property fields");
-        assert!(
-            fields
-                .iter()
-                .any(|field| field["declaration"] == "system.property.type"
-                    && field["value_type"] == "TypeReference")
-        );
+        assert_eq!(property["complete"]["name"], "flag");
         let default = json!({"name":"later","base":null,"fields":[]});
-        let cancelled = check(default.clone())?.review()?;
+        let cancelled = check(default.clone())?;
         let step = cancelled.step("User request".into());
         assert_eq!(
             step.details,
@@ -172,29 +151,33 @@ mod tests {
         drop(cancelled);
         let missing = json!({"name":"bug","base":"issue","fields":[]});
         let preview = check(missing.clone())?.response()?;
-        assert_eq!(preview["outstanding"][0]["declaration"], "issue.severity");
-        assert!(check(missing)?.review().is_err());
+        assert_eq!(preview["complete"]["name"], "bug");
         let complete = json!({"name":"bug","base":"issue","fields":[{"declaration":"issue.severity","value":"3"}]});
         let mut invalid = complete.clone();
         invalid["fields"][0]["value"] = json!("0");
-        let failure = check(invalid).err().expect("invalid completed tag");
-        assert!(
-            failure.to_string().contains("Positive severity required"),
-            "{failure}"
-        );
+        assert!(check(invalid.clone()).is_ok());
+        invalid["fields"][0]["value"] = json!("abc");
+        assert!(check(invalid).is_err());
         assert_eq!(fs::read_to_string(&config)?, before);
-        let approve = || check(complete.clone())?.review();
+        let approve = || check(complete.clone());
         assert!(
             approve()?
                 .step("User request".into())
                 .arguments
                 .contains(&("issue.severity".into(), "3".into()))
         );
-        assert!(approve()?.execute(&project, &|| false).is_err());
+        assert!(approve()?.execute(&project, &observed, &|| false).is_err());
+        fs::write(&source, "fn changed_during_planning() {}\n")?;
+        let stale_input = approve()?;
+        let error = stale_input
+            .execute(&project, &observed, &|| true)
+            .expect_err("the agent read the previous source");
+        assert!(error.to_string().contains("a.rs"), "{error}");
         assert_eq!(fs::read_to_string(&config)?, before);
+        fs::write(&source, "fn demo() {}\n")?;
         let replay = approve()?;
-        let stale = check(json!({"name":"unrelated"}))?.review()?;
-        assert_eq!(approve()?.execute(&project, &|| true)?, "bug");
+        let stale = check(json!({"name":"unrelated"}))?;
+        assert_eq!(approve()?.execute(&project, &observed, &|| true)?, "bug");
         let saved = fs::read_to_string(&config)?;
         let catalog = Document::tag_catalog(
             project.catalog(&|| true)?,
@@ -210,11 +193,11 @@ mod tests {
         );
         assert!(!metadata.join("views/a.rs/@tags.yaml").exists());
         assert_eq!(fs::read_to_string(source)?, "fn demo() {}\n");
-        assert!(replay.execute(&project, &|| true).is_err());
-        assert!(stale.execute(&project, &|| true).is_err());
+        assert!(replay.execute(&project, &observed, &|| true).is_err());
+        assert!(stale.execute(&project, &observed, &|| true).is_err());
         assert_eq!(fs::read_to_string(&config)?, saved);
         assert_eq!(
-            check(default)?.review()?.execute(&project, &|| true)?,
+            check(default)?.execute(&project, &observed, &|| true)?,
             "later"
         );
         Ok(())

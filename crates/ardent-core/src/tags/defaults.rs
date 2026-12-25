@@ -73,7 +73,6 @@ impl TagDefinitions {
     pub fn suggestion(&self, key: &str, definition: &PropertyDefinition) -> Option<String> {
         let value = self.property_default(key, definition, |_| Ok(())).ok()??;
         let text = definition.kind()?.display(&value)?;
-        definition.parse(&text)?;
         Some(text)
     }
 
@@ -149,9 +148,7 @@ impl PropertyDefinition {
         if let Some(parsed) = self.parse(&text) {
             return Ok((text, parsed));
         }
-        if self.choices.allowed().is_some()
-            && kind.parse_allowed(&text, self.choices.allowed()).is_none()
-        {
+        if self.choices.allowed().is_some() {
             return Err(DefaultError::Excluded {
                 key: key.into(),
                 value,

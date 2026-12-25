@@ -1,15 +1,14 @@
 //! Local declarations retain their origin even when a project extends a plugin type.
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
 
 use ardent_model::RuleScope;
-use cel::Env;
-use cel::common::ast::{Expr, LiteralValue, operators};
 use serde::{Deserialize, Serialize};
 
-use super::{ACTION, AssignmentError, DeclarationSource, PrototypeEdges, TagDefinitions, formula};
+use super::{
+    ACTION, AssignmentError, DeclarationSource, FormatTag, PrototypeEdges, TagDefinitions, formula,
+};
 use crate::config::valid_property_name;
-
-mod types;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -46,7 +45,7 @@ impl ResolvedRule<'_> {
         }
     }
 
-    pub fn failure(&self, target: &str, cause: impl std::fmt::Display) -> String {
+    pub fn failure(&self, target: &str, cause: impl Display) -> String {
         format!("{target}: {}: {} ({cause})", self.id(), self.rule.message)
     }
 }
@@ -107,7 +106,20 @@ impl RuleLists {
             })
     }
 
+    /// Installed packages must supply valid rule programs. A project can keep a rule under repair.
     pub fn validate(&self, owner: &str) -> Result<(), String> {
+        self.validate_shape(owner)?;
+        for entry in self.iter(owner, DeclarationSource::Format) {
+            let program =
+                formula::compile(&entry.rule.formula).map_err(|e| entry.failure(owner, e))?;
+            if entry.action.is_none() {
+                formula::check_invariant_inputs(&program).map_err(|e| entry.failure(owner, e))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_shape(&self, owner: &str) -> Result<(), String> {
         let mut names = BTreeSet::new();
         for entry in self.iter(owner, DeclarationSource::Project) {
             let rule = entry.rule;
@@ -120,106 +132,44 @@ impl RuleLists {
             if rule.formula.len() > 16 * 1024 {
                 return Err(entry.failure(owner, "formula exceeds 16 KiB"));
             }
-            let expr = Env::default()
-                .parser()
-                .parse(&rule.formula)
-                .map_err(|e| entry.failure(owner, e))?;
-            if !can_return_boolean(&expr.expr, entry.action) {
-                return Err(entry.failure(owner, "expected a Boolean"));
-            }
-            let program = formula::compile(&rule.formula).map_err(|e| entry.failure(owner, e))?;
-            if entry.action.is_none()
-                && ["arguments", "today", "now"]
-                    .iter()
-                    .any(|key| program.references().has_variable(key))
-            {
-                return Err(entry.failure(owner, "invariants cannot read arguments or time"));
-            }
         }
         Ok(())
     }
 }
 
-fn node_expression(expr: &Expr) -> bool {
-    let list = match expr {
-        Expr::Ident(id) => return matches!(id.trim_start_matches('.'), "node" | "entity"),
-        Expr::Call(call) if call.func_name == operators::INDEX => call.args.first(),
-        Expr::Call(call) if call.func_name == "only" => call.target.as_deref(),
-        _ => None,
-    };
-    matches!(list.map(|v| &v.expr), Some(Expr::Ident(id)) if matches!(id.trim_start_matches('.'), "children" | "descendants"))
+/// A file declaration whose inherited names depend on the scanner that supplied it.
+#[derive(Clone, Copy)]
+pub struct ScannerRoot<'a> {
+    pub owner: &'a str,
+    pub package: &'a str,
+    pub tag: &'a FormatTag,
 }
 
-fn boolean_field(base: &Expr, field: &str, action: Option<&str>) -> bool {
-    if node_expression(base) {
-        return field == "in_section";
+impl<'a> ScannerRoot<'a> {
+    pub fn bind(self, definitions: &TagDefinitions) -> TagDefinitions {
+        let mut local = definitions.clone();
+        local.bind_document_root(self.package, self.owner, self.tag);
+        local
     }
-    if !matches!(base, Expr::Ident(id) if id.trim_start_matches('.') == "arguments") {
-        return true;
-    }
-    !matches!(
-        (action, field),
-        (
-            Some(
-                "set-property"
-                    | "unset-value"
-                    | "restore-value"
-                    | "delete-property"
-                    | "add-property"
-                    | "append-list-item"
-            ),
-            "property"
-        ) | (Some("move-node"), "direction" | "sibling" | "destination")
-            | (Some("create-node"), "child-type")
-    )
-}
 
-fn can_return_boolean(expr: &Expr, action: Option<&str>) -> bool {
-    match expr {
-        Expr::Literal(value) => matches!(value, LiteralValue::Boolean(_)),
-        Expr::List(_) | Expr::Map(_) | Expr::Struct(_) | Expr::Ident(_) => false,
-        Expr::Select(field) => {
-            field.test || boolean_field(&field.operand.expr, &field.field, action)
-        }
-        Expr::Call(call) => match call.func_name.as_str() {
-            operators::INDEX => match &call.args[1].expr {
-                Expr::Literal(LiteralValue::String(key)) => {
-                    boolean_field(&call.args[0].expr, key.inner(), action)
-                }
-                _ => {
-                    !matches!(&call.args[0].expr, Expr::Ident(id) if matches!(id.trim_start_matches('.'), "children" | "descendants"))
-                }
-            },
-            operators::CONDITIONAL => call
-                .args
-                .iter()
-                .skip(1)
-                .all(|arg| can_return_boolean(&arg.expr, action)),
-            operators::ADD
-            | operators::SUBSTRACT
-            | operators::NEGATE
-            | operators::MULTIPLY
-            | operators::DIVIDE
-            | operators::MODULO
-            | operators::MAP
-            | operators::FILTER
-            | "size"
-            | "string"
-            | "int"
-            | "uint"
-            | "double"
-            | "bytes"
-            | "timestamp"
-            | "duration"
-            | "listPosition"
-            | "sourceRange" => false,
-            _ => true,
-        },
-        _ => true,
+    pub fn rules(self) -> impl Iterator<Item = ResolvedRule<'a>> {
+        self.tag.rules.iter(self.owner, DeclarationSource::Format)
     }
 }
 
 impl TagDefinitions {
+    pub fn scanner_roots(&self) -> impl Iterator<Item = ScannerRoot<'_>> {
+        self.formats.iter().flat_map(|(owner, tag)| {
+            tag.provider_roots.iter().filter_map(move |root| {
+                Some(ScannerRoot {
+                    owner,
+                    package: root.format_plugin.as_deref()?,
+                    tag: root,
+                })
+            })
+        })
+    }
+
     pub fn local_rules(&self, owner: &str) -> RuleLists {
         let mut result = RuleLists::default();
         for (_, rules) in self
@@ -290,14 +240,20 @@ impl TagDefinitions {
         self.formats
             .get(owner)
             .into_iter()
-            .flat_map(|tag| &tag.provider_rules)
-            .map(|rules| (DeclarationSource::Format, rules))
+            .flat_map(|tag| &tag.provider_roots)
+            .map(|root| (DeclarationSource::Format, &root.rules))
             .chain(self.contributions(owner))
     }
 
     pub fn declared_rules(&self) -> impl Iterator<Item = ResolvedRule<'_>> {
+        self.catalog_rules()
+            .chain(self.scanner_roots().flat_map(ScannerRoot::rules))
+    }
+
+    /// Rules that can be bound directly in this catalog. Bind scanner roots separately.
+    pub fn catalog_rules(&self) -> impl Iterator<Item = ResolvedRule<'_>> {
         self.tag_names().flat_map(|id| {
-            self.declarations(id)
+            self.contributions(id)
                 .flat_map(move |(source, lists)| lists.iter(id, source))
         })
     }
@@ -328,7 +284,11 @@ impl TagDefinitions {
         for owner in self.rule_owners() {
             let mut ids = BTreeSet::new();
             for (source, lists) in self.declarations(owner) {
-                lists.validate(owner)?;
+                if source == DeclarationSource::Format {
+                    lists.validate(owner)?;
+                } else {
+                    lists.validate_shape(owner)?;
+                }
                 for action in lists.preconditions.keys() {
                     let recognized = self.known_rule_action(action)
                         || self.deferred_tags.contains(action)
@@ -495,17 +455,10 @@ tag-extensions:
                 "{formula}"
             );
         }
-        for formula in ["arguments.property", r#"arguments["property"]"#] {
-            assert!(
-                Config::from_yaml(&config.replace("today >= entity.properties.start", formula))
-                    .is_err(),
-                "{formula}"
-            );
-        }
     }
 
     #[test]
-    fn invalid_declarations_fail_before_use() {
+    fn rule_shape_is_checked_while_invalid_programs_remain_editable() {
         for invalid in [
             "message: ''",
             "name: extra",
@@ -515,35 +468,18 @@ tag-extensions:
             assert!(Config::from_yaml(&CONFIG.replace("message: Wait", invalid)).is_err());
         }
         for formula in [
-            "node.name",
-            r#"node["name"]"#,
-            "children[0].name",
-            "children.only().name",
-            r#"descendants[0]["label"]"#,
-            "entity.label",
-            "children.size()",
-            r#"node.name != "" ? 0 : true"#,
             "today",
             "arguments.value",
             "now",
             "setProperty(arguments)",
             "(",
-            "42",
-            "null",
         ] {
             let expression = "!has(entity.properties.frequency) || !entity.properties.active || entity.properties.count < entity.properties.frequency";
             assert!(
-                Config::from_yaml(&CONFIG.replace(expression, formula)).is_err(),
+                Config::from_yaml(&CONFIG.replace(expression, formula)).is_ok(),
                 "{formula}"
             );
         }
-        assert!(
-            Config::from_yaml(&CONFIG.replace(
-                "today >= entity.properties.start",
-                "arguments.property + arguments.value"
-            ))
-            .is_err()
-        );
         assert!(Config::from_yaml(&CONFIG.replace("task.markDone: [", "unknown: [")).is_err());
         assert!(
             Config::from_yaml(&CONFIG.replace(
