@@ -73,6 +73,7 @@ type Candidates = Vec<(PathBuf, Vec<Candidate>)>;
 
 mod reconcile;
 mod resolve;
+pub(crate) use reconcile::EntryMetadata;
 pub(in crate::sync) use reconcile::Plan as ViewPlan;
 
 fn blocked(root: &Path, path: &Path, unreadable: &HashSet<PathBuf>) -> bool {
@@ -359,6 +360,7 @@ pub(super) fn sync(
                 &mut candidates,
                 plugins,
                 &mut report.errors,
+                |_, _, _| true,
             )?;
             protected
         } else {
@@ -406,8 +408,8 @@ pub(super) fn sync(
             &unreadable,
             candidates,
             |path| preserve(path) || blocked(root, path, &protected),
-            &mut report.errors,
-            &mut report.warnings,
+            (&mut report.errors, &mut report.warnings),
+            None,
         )?;
         let invalid_tags = plan.publish(root, &mut files, &mut unreadable, &mut report.errors);
         let next = context::signature(report, plugins, complete, &files, strict);

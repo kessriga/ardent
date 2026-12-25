@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 19:18'
+updated_date: '2026-12-25 20:12'
 labels: []
 dependencies:
   - TASK-68
@@ -91,6 +91,11 @@ Resolve entry destinations and metadata once and use the exact planned writes, m
 from source, assignment and reference lookups. Make validation transfer ownership of the complete publication to
 storage. Preserve the existing recovery formats and direct repair policy. Retain the regression suite, compare planned
 views and fresh sync, and test that validation and refresh cannot silently substitute other changes.
+
+Address all eight review findings before TASK-70. Use current project matches, view plugin checks and declaration
+recovery in the prepared result. Bind duplicate ID decisions to approval, leave unrelated conflicts alone and reuse
+generated metadata across hosted steps. Group moves by destination and source so one batch retains bounded copies.
+Recheck the CLI cases, hosted plan execution, storage limits and recovery, then time the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -170,4 +175,16 @@ changed. The new quote case kept the saved ID and creation time through sync and
 temporary projects the CLI preserved concurrent edits, rejected stale owners and handled both sides of the YAML and
 intermediate 64 MiB limits. Two syncs after an interrupted 32-entry move kept one copy per entry. The maintainer’s full
 just check and the OpenSpec archive remain pending.
+
+Heading preparation now checks the proposed outlines with enabled view plugins, protects invalid manifests, checks
+competing fingerprint matches and recovers declaration references. The planner chooses which entry keeps a duplicate ID
+before selecting files to write. Approval covers that decision. A hosted plan reuses its generated IDs and creation
+times. Moves retain one merge per destination and one remainder per source with the existing recovery records.
+
+The final timed just check-fast passed in 590.69 seconds, including 41 heading cases and four compile-fail checks. No
+new exclusions. Temporary projects passed the CLI checks for stale approvals, provider changes, unrelated edits and both
+sides of the YAML and 64 MiB limits. Two syncs recovered interrupted moves of 32 entries from one file and 64 entries
+from 64 files without duplicates. With 320 source files supplying one 1 KiB comment each, the debug preview took 0.35
+seconds and peaked at 124 MiB, down from 4.31 seconds and 214 MiB. The maintainer’s full just check and the OpenSpec
+archive remain pending.
 <!-- SECTION:NOTES:END -->

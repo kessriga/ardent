@@ -3,7 +3,7 @@ use super::{
     structure, sync,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const OLD: &str = "notes.md#Plan";
 const NEW: &str = "notes.md#Design";
@@ -723,6 +723,11 @@ fn a_second_review_uses_the_projected_heading_and_rewritten_references() -> io::
     let (dir, project) = fixture()?;
     let root = dir.path();
     resync(root)?;
+    let links = root.join(LINKS);
+    fs::write(
+        &links,
+        "schema: 1\nentries:\n- anchor: {path: 'other.md#Index', fingerprint: '71c2da85dbcc1b10', status: confirmed}\n  fields: {note: 'See @[notes.md#Plan]'}\n",
+    )?;
     let before = snapshot(root)?;
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
         {"reason":"Rename heading","verb":"set-property","target":{"node_path":OLD},"arguments":["name","Design"]},
@@ -740,6 +745,13 @@ fn a_second_review_uses_the_projected_heading_and_rewritten_references() -> io::
     assert!(notes.iter().any(|note| note.contains("links.yaml")));
     assert!(notes.iter().any(|note| note.contains("config.yaml")));
     assert_eq!(snapshot(root)?, before);
+    plan.execute(&project, observed, &|| true, &|_, _| {})?;
+    let published = fs::read_to_string(&links)?;
+    for item in ["id:", "created:", "@[notes.md#Final]"] {
+        assert!(published.contains(item), "{published}");
+    }
+    resync(root)?;
+    assert_eq!(fs::read_to_string(links)?, published);
     Ok(())
 }
 
@@ -1653,5 +1665,200 @@ entries:
     );
     resync(root)?;
     assert_eq!(fs::read_to_string(comments)?, saved);
+    Ok(())
+}
+
+fn comment(root: &Path, file: &str, anchor: &str) -> io::Result<PathBuf> {
+    let dir = root.join(format!(".ardent/views/{file}.md"));
+    fs::create_dir_all(&dir)?;
+    let path = dir.join("comments.yaml");
+    fs::write(
+        &path,
+        format!(
+            "schema: 1\nentries:\n- id: 5k2m9qx7tb\n  created: 2026-11-29T08:00:00Z\n  anchor: {{path: '{anchor}', fingerprint: '2bc74ace523e7329', status: confirmed}}\n  fields: {{note: '{file}'}}\n"
+        ),
+    )?;
+    Ok(path)
+}
+
+#[test]
+fn heading_repairs_duplicate_ids_in_sync_order_and_binds_the_owner() -> io::Result<()> {
+    for (other, reviewed) in [("a", true), ("z", false)] {
+        let (dir, project) = format_project("markdown", "notes.md", SOURCE)?;
+        let root = dir.path();
+        fs::write(root.join(format!("{other}.md")), "# Index\n")?;
+        let primary = comment(root, "notes", OLD)?;
+        let (digest, _) = review(&project, OLD)?;
+        let duplicate = comment(root, other, &format!("{other}.md#Index"))?;
+        let (changed, notes) = review(&project, OLD)?;
+        assert_ne!(digest, changed);
+        assert!(
+            notes.iter().any(|note| note.contains("duplicate entry")),
+            "{notes:?}"
+        );
+        attempt(&project, reviewed, |_| Ok(()))?;
+        let ids = || -> io::Result<Vec<String>> {
+            [&primary, &duplicate]
+                .into_iter()
+                .map(|path| {
+                    let text = fs::read_to_string(path)?;
+                    Ok(text
+                        .lines()
+                        .find(|line| line.contains("id:"))
+                        .expect("stored id")
+                        .trim()
+                        .to_owned())
+                })
+                .collect()
+        };
+        let published = ids()?;
+        assert_ne!(published[0], published[1]);
+        assert_eq!(published[0].contains("5k2m9qx7tb"), other == "z");
+        resync(root)?;
+        assert_eq!(ids()?, published);
+    }
+    Ok(())
+}
+
+#[test]
+fn unrelated_duplicates_leave_the_review_and_their_files_unchanged() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", SOURCE)?;
+    let root = dir.path();
+    let (digest, _) = review(&project, OLD)?;
+    let a = comment(root, "a", "a.md#A")?;
+    let b = comment(root, "b", "b.md#B")?;
+    let before = [fs::read(&a)?, fs::read(&b)?];
+    assert_eq!(review(&project, OLD)?.0, digest);
+    attempt(&project, true, |_| Ok(()))?;
+    assert_eq!([fs::read(a)?, fs::read(b)?], before);
+    Ok(())
+}
+
+#[test]
+fn fingerprint_recovery_considers_other_documents_at_review_and_commit() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", SOURCE)?;
+    let root = dir.path();
+    let path = comment(root, "notes", "notes.md#Earlier")?;
+    let original = fs::read(&path)?;
+    let (unique, _) = review(&project, OLD)?;
+    assert!(
+        attempt(&project, false, |_| fs::write(
+            root.join("twin.md"),
+            "# Design\n## Child\n"
+        ))
+        .is_err()
+    );
+    assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+    assert_eq!(fs::read(&path)?, original);
+    assert_ne!(review(&project, OLD)?.0, unique);
+    attempt(&project, true, |_| Ok(()))?;
+    let published = fs::read_to_string(&path)?;
+    for item in [NEW, "unconfirmed", "notes.md#Earlier"] {
+        assert!(published.contains(item), "{published}");
+    }
+    resync(root)?;
+    assert_eq!(fs::read_to_string(path)?, published);
+    Ok(())
+}
+
+#[test]
+fn review_includes_recovered_declaration_references() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", b"# Earlier\n## Child\n")?;
+    let root = dir.path();
+    let config = root.join(CONFIG);
+    fs::write(
+        &config,
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    properties: {target: reference}\n    fields: {review.target: '@[notes.md#Earlier/Child]'}\n",
+    )?;
+    resync(root)?;
+    fs::write(root.join("notes.md"), SOURCE)?;
+    let (_, notes) = review(&project, OLD)?;
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("#review") && note.contains("config.yaml")),
+        "{notes:?}"
+    );
+    attempt(&project, true, |_| Ok(()))?;
+    let published = fs::read_to_string(&config)?;
+    assert!(
+        published.contains("@[notes.md#Design/Child]"),
+        "{published}"
+    );
+    resync(root)?;
+    assert_eq!(fs::read_to_string(config)?, published);
+    Ok(())
+}
+
+#[test]
+fn invalid_disabled_view_manifest_protects_incoming_entries() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", SOURCE)?;
+    let root = dir.path();
+    let package = root.join(".ardent/plugins/tasks");
+    let install_invalid = || -> io::Result<()> {
+        fs::create_dir_all(&package)?;
+        fs::write(
+            package.join("plugin.yaml"),
+            "schema: 1\nname: tasks\nversion: '1'\nkind: view\ncomponent: view.wasm\nwritable_fields: {deadline: unknown}\n",
+        )?;
+        Ok(())
+    };
+    let path = root.join(".ardent/views/other.md/tasks.yaml");
+    fs::create_dir_all(path.parent().expect("view directory"))?;
+    let original = "schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '0000000000000000', status: orphan}\n  fields: {deadline: late}\n";
+    fs::write(&path, original)?;
+    for reviewed in [false, true] {
+        let error = attempt(&project, reviewed, |_| install_invalid()).expect_err("protected view");
+        assert!(error.to_string().contains("tasks.yaml"), "{error}");
+        assert_eq!(fs::read_to_string(&path)?, original);
+        assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+    }
+    Ok(())
+}
+
+#[test]
+fn plugin_normalization_uses_the_proposed_project_snapshot() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", b"# Plan\n")?;
+    let root = dir.path();
+    fs::write(root.join("other.md"), "# Index\n")?;
+    fs::write(
+        root.join(CONFIG),
+        "schema: 1\nformats: {markdown: {}}\nviews: {test-view: {}}\n",
+    )?;
+    let package = root.join(".ardent/plugins/test-view");
+    fs::create_dir_all(&package)?;
+    fs::write(
+        package.join("plugin.yaml"),
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        package.join("view.wasm"),
+    )?;
+    let path = root.join(".ardent/views/other.md/test-view.yaml");
+    fs::create_dir_all(path.parent().expect("view directory"))?;
+    fs::write(
+        &path,
+        "schema: 1\nentries:\n- anchor: {path: 'other.md#Index', fingerprint: '0000000000000000', status: confirmed}\n  fields: {text: 'Read @[notes.md#Plan]', file: notes.md}\n",
+    )?;
+    resync(root)?;
+    let unrelated = root.join(".ardent/views/unrelated.md/test-view.yaml");
+    fs::create_dir_all(unrelated.parent().expect("view directory"))?;
+    let invalid = "schema: 1\nentries:\n- anchor: {path: 'unrelated.md#Page', fingerprint: '0000000000000000', status: confirmed}\n  fields: {expect-label: absent}\n";
+    fs::write(&unrelated, invalid)?;
+    attempt(&project, true, |_| Ok(()))?;
+    assert_eq!(fs::read_to_string(&unrelated)?, invalid);
+    fs::remove_file(unrelated)?;
+    let published = fs::read_to_string(&path)?;
+    assert!(published.contains(NEW), "{published}");
+    assert!(
+        published
+            .lines()
+            .any(|line| line.contains("last-label:") && line.contains("Design")),
+        "{published}"
+    );
+    resync(root)?;
+    assert_eq!(fs::read_to_string(path)?, published);
     Ok(())
 }

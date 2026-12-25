@@ -1234,9 +1234,14 @@ destination file does not exist yet. This includes comments and references that 
 an external rename. A change to the resulting children or assignments also requires a new preview. A reference to an
 unrelated list item in a separate view leaves approval valid.
 
-Before saving the heading, Ardent fills in missing entry IDs and creation times in the affected views. It checks that it
-can save and reopen each view during and after a move. It uses those same entries when it saves the rename. Unrelated
-views wait for the next sync.
+If a stored path has disappeared, Ardent checks other tracked files before it treats a fingerprint match as unique. The
+preview includes declaration references that follow the heading. If several nodes match, Ardent marks the chosen match
+as unconfirmed and keeps the previous path. Enabled view plugins check the proposed values. If an affected view has a
+broken plugin manifest, fix it before retrying the rename.
+
+Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. If an ID
+occurs more than once, the preview shows which entry gets a new ID. Later steps in an approved plan use the same IDs and
+creation times. Unrelated views wait for the next sync.
 
 Ardent checks permissions, format ownership and preconditions again before writing. If an ignore rule hides a file a
 precondition reads, Ardent stops the rename. A change to a value used only by a rule can still pass that check. If a

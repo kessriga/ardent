@@ -68,6 +68,7 @@ thread_local! {
 }
 
 pub(crate) struct Selection {
+    pub(crate) heading_metadata: Option<views::EntryMetadata>,
     root: PathBuf,
     language_target: Option<lsp::Target>,
     relocation: Vec<Arc<relocation::Relocation>>,
@@ -229,6 +230,12 @@ impl AuthorizedEdit<'_> {
 }
 
 impl PreparedEdit {
+    pub(crate) fn heading_metadata(&self) -> Option<views::EntryMetadata> {
+        self.heading
+            .as_ref()
+            .map(|plan| plan.publication().effects.metadata.clone())
+    }
+
     pub(crate) fn is_creation(&self) -> bool {
         self.creation.is_some()
     }
@@ -782,6 +789,7 @@ impl Project {
         let anchors = tag_outline.as_ref().unwrap_or(&outline);
         let disabled_actions = tags.disabled_actions(&file, anchors, &definitions)?;
         let mut selection = Selection {
+            heading_metadata: None,
             root: self.root.clone(),
             language_target: None,
             relocation: Vec::new(),

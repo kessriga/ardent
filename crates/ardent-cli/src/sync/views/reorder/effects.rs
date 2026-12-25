@@ -1,10 +1,13 @@
 //! Derive the exact authored replacements before a caller sees the review.
+use super::project::ViewPlugins;
 use super::{
     BTreeMap, BTreeSet, MAX_SOURCE_BYTES, Path, PathBuf, Projection, Relocation, Rewritten, config,
     config_references, conflict, files, io, outline, parse, structure, tags,
 };
+use crate::sync::actions::{StagedSource, discovery::SourceCatalog};
 use crate::sync::views::{
-    ActionTags, Context, ViewPlan, children, identity::HeadingPositions, resolve, view_path,
+    ActionTags, Context, EntryMetadata, ViewPlan, children, identity::HeadingPositions,
+    reconcile::HeadingViews, resolve, view_path,
 };
 use ardent_core::outline::Outline;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
@@ -15,7 +18,10 @@ use std::sync::Arc;
 pub(in crate::sync) struct Effects {
     pub rewritten: Rewritten,
     plan: ViewPlan,
-    repair: Option<config_references::Repair>,
+    pub metadata: EntryMetadata,
+    repair: Option<(String, config_references::Repair)>,
+    pub reconciliation: String,
+    project_matches: bool,
     pub original: BTreeMap<PathBuf, String>,
     pub writes: BTreeMap<PathBuf, String>,
     pub nodes: BTreeSet<String>,
@@ -56,6 +62,10 @@ pub(in crate::sync) struct Document<'a> {
     pub bytes: &'a [u8],
     pub outline: &'a Outline,
     pub definitions: &'a TagDefinitions,
+    pub metadata: Option<&'a EntryMetadata>,
+    pub catalog: &'a SourceCatalog,
+    pub staged: Option<&'a BTreeMap<String, StagedSource>>,
+    pub active: &'a dyn Fn() -> bool,
 }
 
 impl Effects {
@@ -66,6 +76,10 @@ impl Effects {
     }
 
     pub(in crate::sync) fn check_sync_views(&self, dir: &Path) -> io::Result<()> {
+        let config = Path::new(config::FILE_NAME);
+        if self.repair.is_some() && !self.writes.contains_key(config) {
+            files::check_revision(dir, config, self.original.get(config).map(String::as_str))?;
+        }
         for (path, (original, _)) in &self.sync_views {
             if !self.writes.contains_key(path) {
                 files::check_revision(dir, path, original.as_deref())?;
@@ -87,10 +101,8 @@ impl Effects {
     }
 
     pub(in crate::sync) fn finish_config(self, dir: &Path) -> io::Result<ViewPlan> {
-        if let Some(repair) = self.repair {
-            let path = Path::new(config::FILE_NAME);
-            let original = self.writes.get(path).ok_or_else(|| conflict(path))?;
-            repair.publish(dir, original)?;
+        if let Some((original, repair)) = self.repair {
+            repair.publish(dir, &original)?;
         }
         Ok(self.plan)
     }
@@ -102,6 +114,7 @@ impl Effects {
         before: &BTreeMap<PathBuf, ViewFile>,
         context: &Context,
         document: Document<'_>,
+        plugins: &mut ViewPlugins,
     ) -> io::Result<()> {
         let index = context.index();
         let mut errors = Vec::new();
@@ -114,9 +127,26 @@ impl Effects {
             resolve::Scope::Document {
                 file: document.file,
                 bytes: document.bytes,
+                staged: document.staged,
             },
             &mut unreadable,
             &mut errors,
+        )?;
+        resolve::normalize(
+            context,
+            &index,
+            true,
+            &mut candidates,
+            &mut plugins.loaded,
+            &mut errors,
+            |path, slot, entry| {
+                let input = &all[path].view.entries[slot];
+                before
+                    .get(path)
+                    .is_some_and(|old| &old.entries[slot] != input)
+                    || self.touches_destination(input, None)
+                    || self.touches_destination(entry, None)
+            },
         )?;
         let mut affected: BTreeSet<_> = before.keys().cloned().collect();
         for (path, entries) in &mut candidates {
@@ -160,32 +190,26 @@ impl Effects {
                 affected.insert(candidate.destination.clone());
             }
         }
-        candidates.retain(|(path, _)| affected.contains(path));
-        // Bind the resolved intent before sync allocates IDs and timestamps for new entries.
-        for path in &affected {
-            self.sync_views.insert(
-                path.clone(),
-                (self.original.get(path).cloned(), String::new()),
-            );
-        }
-        for (path, entries) in &candidates {
-            let mut digest = blake3::Hasher::new();
-            for candidate in entries {
-                serde_json::to_writer(&mut digest, &(&candidate.entry, &candidate.destination))?;
-            }
-            if let Some((_, after)) = self.sync_views.get_mut(path) {
-                *after = digest.finalize().to_hex().to_string();
-            }
-        }
+        self.metadata = document.metadata.cloned().unwrap_or_default();
         self.plan = ViewPlan::prepare(
             dir,
             all,
             &unreadable,
             candidates,
-            |path| !affected.contains(path),
-            &mut errors,
-            &mut Vec::new(),
+            |path| plugins.protected(path),
+            (&mut errors, &mut self.notes),
+            Some(HeadingViews {
+                affected: &mut affected,
+                metadata: &mut self.metadata,
+                revisions: &mut self.sync_views,
+            }),
         )?;
+        for path in &affected {
+            plugins.check(path)?;
+        }
+        for (path, (before, _)) in &mut self.sync_views {
+            *before = self.original.get(path).cloned();
+        }
         if !errors.is_empty() {
             return Err(io::Error::other(errors.join("\n")));
         }
@@ -236,39 +260,79 @@ impl Relocation<'_> {
         &self,
         dir: &Path,
         all: &files::Files,
-        Document {
-            file,
-            outline,
-            definitions,
-            ..
-        }: Document<'_>,
-    ) -> io::Result<Context> {
-        let mut context = Context::default();
-        Arc::make_mut(&mut context.outlines).insert(file.to_owned(), outline.clone());
-        if definitions.has_required_children() {
-            let mut assignments = files::Files::new();
+        text: &str,
+        document: Document<'_>,
+        plugins: &ViewPlugins,
+    ) -> io::Result<(Context, bool)> {
+        let local = || {
+            let mut context = Context::default();
+            Arc::make_mut(&mut context.outlines)
+                .insert(document.file.to_owned(), document.outline.clone());
+            context
+        };
+        let mut context = local();
+        if document.definitions.has_required_children() {
+            let mut local_tags = files::Files::new();
             for (path, stored) in all.iter().filter(|(path, _)| tags::is_tag_file(path)) {
-                let view = &mut assignments.entry(path.clone()).or_default().view;
+                let view = &mut local_tags.entry(path.clone()).or_default().view;
                 view.entries.extend(
                     stored
                         .view
                         .entries
                         .iter()
-                        .filter(|entry| outline::source_file(&entry.anchor.link.path) == file)
+                        .filter(|entry| {
+                            outline::source_file(&entry.anchor.link.path) == document.file
+                        })
                         .cloned(),
                 );
-                self.tags(view);
             }
             children::project(
                 dir,
                 &mut context,
-                &assignments,
+                &local_tags,
                 &Default::default(),
-                definitions,
+                document.definitions,
                 true,
             )?;
         }
-        Ok(context)
+        let needs_matches = {
+            let index = context.index();
+            let missing = |link: &view::Reference| {
+                index.node_type(&link.path).is_none()
+                    && index.matching_paths(&link.fingerprint).next().is_some()
+            };
+            all.values()
+                .flat_map(|file| &file.view.entries)
+                .any(|entry| {
+                    (outline::source_file(&entry.anchor.link.path) == document.file
+                        && missing(&entry.anchor.link))
+                        || entry.refs.iter().any(missing)
+                })
+                || config_references::metadata(text)?.iter().any(missing)
+        };
+        // Exact links need only this file. Fingerprint ties and view snapshots need the project.
+        let project = needs_matches || !plugins.loaded.is_empty();
+        if project {
+            context = local();
+            document.catalog.scan_others(
+                document.file,
+                document.staged,
+                document.active,
+                |file, outline, hash| {
+                    context.source_hashes.insert(file.clone(), hash);
+                    Arc::make_mut(&mut context.outlines).insert(file, outline);
+                },
+            )?;
+            children::project(
+                dir,
+                &mut context,
+                all,
+                &Default::default(),
+                document.definitions,
+                true,
+            )?;
+        }
+        Ok((context, project))
     }
 
     pub(in crate::sync) fn prepare(
@@ -300,22 +364,6 @@ impl Relocation<'_> {
             literals: self.literals.clone(),
             ..Effects::default()
         };
-        let context = heading
-            .map(|source| self.heading_context(dir, &all, source))
-            .transpose()?;
-        let index = context.as_ref().map(Context::index);
-        if let Some(index) = &index {
-            let reverse: BTreeMap<_, _> = self
-                .paths
-                .iter()
-                .map(|(old, new)| (new.clone(), old.clone()))
-                .collect();
-            effects.destinations = index
-                .nodes()
-                .filter(|node| outline::remap_path(&reverse, &node.path).is_some())
-                .map(|node| node.path.clone())
-                .collect();
-        }
         let mut originals = BTreeMap::new();
         for (path, stored) in &mut all {
             let before = stored.digest.take().ok_or_else(|| conflict(path))?;
@@ -355,9 +403,6 @@ impl Relocation<'_> {
                 }
             }
         }
-        if let (Some(document), Some(context)) = (heading, &context) {
-            effects.resolve_views(dir, &all, &originals, context, document)?;
-        }
         let text = prior
             .config
             .as_deref()
@@ -375,31 +420,57 @@ impl Relocation<'_> {
                 );
             }
             effects.declarations = config_references::yaml::affected_tags(text, self.paths)?;
-            for owner in &effects.declarations {
-                effects.notes.push(format!(
-                    "{} · #{owner} · update declaration references",
-                    config.display()
-                ));
+            effects.rewritten.config = Some(updated.clone());
+            effects.writes.insert(config.clone(), updated);
+        }
+        if let Some(document) = heading {
+            let raw = effects.rewritten.config.as_deref().unwrap_or(text);
+            let mut plugins = ViewPlugins::load(dir, raw, &all, document.file)?;
+            let (context, project) = self.heading_context(dir, &all, raw, document, &plugins)?;
+            effects.project_matches = project;
+            let index = context.index();
+            let reverse: BTreeMap<_, _> = self
+                .paths
+                .iter()
+                .map(|(old, new)| (new.clone(), old.clone()))
+                .collect();
+            effects.destinations = index
+                .nodes()
+                .filter(|node| outline::remap_path(&reverse, &node.path).is_some())
+                .map(|node| node.path.clone())
+                .collect();
+            if let Some(repair) = config_references::Repair::heading(
+                dir,
+                raw,
+                document.definitions,
+                &index,
+                all.values()
+                    .flat_map(|file| &file.view.entries)
+                    .flat_map(|entry| &entry.refs),
+                &effects.destinations,
+                &mut effects.declarations,
+            )? {
+                let updated = repair.text.clone();
+                effects.repair = Some((raw.to_owned(), repair));
+                effects.rewritten.config = Some(updated);
             }
-            // The schema 1 receipt replays path rewrites. Prepare the metadata update separately.
-            if let (Some(document), Some(index)) = (heading, &index) {
-                effects.repair = config_references::Repair::prepare(
-                    dir,
-                    &updated,
-                    document.definitions,
-                    index,
-                    false,
-                    std::iter::empty(),
-                )?;
-            }
-            effects.rewritten.config = Some(
-                effects
-                    .repair
-                    .as_ref()
-                    .map_or(&updated, |r| &r.text)
-                    .clone(),
-            );
-            effects.writes.insert(config, updated);
+            effects.resolve_views(dir, &all, &originals, &context, document, &mut plugins)?;
+            let config_revision = effects.rewritten.config.as_ref().map(|updated| {
+                (
+                    effects.original.get(&config),
+                    structure::content_hash(updated.as_bytes()),
+                )
+            });
+            effects.reconciliation = structure::content_hash(&serde_json::to_vec(&(
+                plugins.revisions(),
+                config_revision,
+            ))?);
+        }
+        for owner in &effects.declarations {
+            effects.notes.push(format!(
+                "{} · #{owner} · update declaration references",
+                config.display()
+            ));
         }
         Ok(effects)
     }
@@ -410,12 +481,7 @@ impl Relocation<'_> {
         assignments: &ActionTags,
         prepared: &Effects,
         positions: &HeadingPositions,
-        (file, bytes, definitions, scan): (
-            &str,
-            &[u8],
-            &TagDefinitions,
-            impl FnOnce() -> io::Result<Outline>,
-        ),
+        document: Document<'_>,
     ) -> io::Result<Option<ActionTags>> {
         let dir = &assignments.dir;
         let (all, config) = Projection::default().load(dir)?;
@@ -436,23 +502,17 @@ impl Relocation<'_> {
             .find(|(path, stored)| prepared.original.get(*path) != stored.digest.as_ref())
             .map(|(path, _)| path.clone());
         if config_changed
+            || prepared.project_matches
+            || !prepared.sync_views.is_empty()
+            || prepared.repair.is_some()
             || changed.is_some()
             || self.literals != prepared.literals
             || all.len() + 1 != prepared.original.len()
         {
-            let outline = scan()?;
-            let current = self.project(
-                dir,
-                &Rewritten::default(),
-                Some(Document {
-                    file,
-                    bytes,
-                    outline: &outline,
-                    definitions,
-                }),
-                (all, config),
-            )?;
+            let current =
+                self.project(dir, &Rewritten::default(), Some(document), (all, config))?;
             if current.destinations != prepared.destinations
+                || current.reconciliation != prepared.reconciliation
                 || current.sync_views != prepared.sync_views
                 || current.writes != prepared.writes
             {

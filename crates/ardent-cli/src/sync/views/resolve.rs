@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +9,7 @@ use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
 use super::{Candidate, Candidates, Context, Files, blocked, context, plugin_name, view_path};
 
-use crate::sync::source;
+use crate::sync::{actions::StagedSource, source};
 
 struct Quotes<'a> {
     project: &'a Path,
@@ -38,8 +38,14 @@ impl Quotes<'_> {
 }
 
 pub(super) enum Scope<'a> {
-    Project { complete: bool },
-    Document { file: &'a str, bytes: &'a [u8] },
+    Project {
+        complete: bool,
+    },
+    Document {
+        file: &'a str,
+        bytes: &'a [u8],
+        staged: Option<&'a BTreeMap<String, StagedSource>>,
+    },
 }
 
 pub(super) fn entries(
@@ -89,8 +95,12 @@ pub(super) fn entries(
                 destination = view_path(source, plugin);
                 if entry.anchor.has_quote() {
                     let bytes = match scope {
-                        Scope::Document { bytes, .. } => Ok(bytes),
-                        Scope::Project { .. } => quotes.source(source),
+                        Scope::Document { file, bytes, .. } if file == source => Ok(bytes),
+                        Scope::Document {
+                            staged: Some(staged),
+                            ..
+                        } if staged.contains_key(source) => Ok(staged[source].bytes.as_slice()),
+                        _ => quotes.source(source),
                     }
                     .and_then(|source| {
                         index
@@ -171,6 +181,7 @@ pub(super) fn normalize(
     candidates: &mut Candidates,
     plugins: &mut [ViewPlugin],
     errors: &mut Vec<String>,
+    report_invalid: impl Fn(&Path, usize, &ViewEntry) -> bool,
 ) -> io::Result<()> {
     if plugins.is_empty() {
         return Ok(());
@@ -184,7 +195,7 @@ pub(super) fn normalize(
             let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
                 continue;
             };
-            for candidate in entries {
+            for (slot, candidate) in entries.iter_mut().enumerate() {
                 let entry = &mut candidate.entry;
                 match plugin.check(&entry.fields) {
                     Ok(fields) => {
@@ -198,6 +209,9 @@ pub(super) fn normalize(
                     }
                     Err(err) => {
                         candidate.valid = false;
+                        if !report_invalid(path, slot, entry) {
+                            continue;
+                        }
                         diagnostics.push(format!(
                             "{}: entry {}: {err}",
                             path.display(),

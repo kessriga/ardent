@@ -97,6 +97,37 @@ usable if the same identities, effects and permissions still hold and all checks
 - **WHEN** a comment and an incoming reference follow the heading by fingerprint
 - **THEN** preview identifies both views and a later change to either view invalidates approval
 
+#### Scenario: Another document has the same fingerprint
+
+- **GIVEN** a stored path disappeared and its fingerprint matches both the renamed heading and another tracked node
+- **WHEN** Ardent prepares the rename
+- **THEN** it uses the same match, previous path and unconfirmed status as a full sync
+- **AND** if a new match changes that result before publication, Ardent stops before it writes the source
+
+#### Scenario: A declaration follows a heading by fingerprint
+
+- **GIVEN** a declaration still references a descendant under a previous heading name
+- **WHEN** the stored fingerprint identifies the descendant under the proposed name
+- **THEN** the review identifies the declaration owner and the rename saves the recovered reference
+
+#### Scenario: A view plugin checks an affected entry
+
+- **WHEN** an enabled view plugin normalizes a field using the proposed project outlines
+- **THEN** Ardent includes the normalized value in the change it checks and saves
+- **AND** an invalid manifest that protects an affected view stops the rename even when the plugin is disabled
+
+#### Scenario: An affected entry shares its ID with another view
+
+- **WHEN** the planner decides which entry keeps the ID
+- **THEN** it follows sync's preservation and ordering rules and includes the replacement in review
+- **AND** a duplicate ID confined to unrelated views leaves the review unchanged
+
+#### Scenario: A later step uses generated entry metadata
+
+- **GIVEN** the first step of a hosted plan supplies a missing entry ID or creation time
+- **WHEN** a later step uses the same view
+- **THEN** preflight and execution use the values that the later step saw during review
+
 #### Scenario: A moved entry also changes its node path
 
 - **GIVEN** a view for another file holds an entry anchored to the heading's original node path

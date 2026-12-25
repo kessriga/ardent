@@ -18,7 +18,7 @@ pub(super) fn has_references(config: &Config) -> bool {
     !config.refs.is_empty() || config.tag_definitions.has_project_references()
 }
 
-fn metadata(text: &str) -> io::Result<Vec<Reference>> {
+pub(super) fn metadata(text: &str) -> io::Result<Vec<Reference>> {
     #[derive(Deserialize)]
     struct Metadata {
         #[serde(default)]
@@ -43,6 +43,17 @@ fn resolve_with_stored_refs<'a>(
     complete: bool,
     stored: impl Iterator<Item = &'a Reference>,
 ) -> io::Result<(String, bool)> {
+    resolve_selected(text, index, complete, stored, None)
+        .map(|(text, recovered, _)| (text, recovered))
+}
+
+fn resolve_selected<'a>(
+    text: &str,
+    index: &AnchorIndex<'_>,
+    complete: bool,
+    stored: impl Iterator<Item = &'a Reference>,
+    destinations: Option<&BTreeSet<String>>,
+) -> io::Result<(String, bool, BTreeSet<String>)> {
     let paths = yaml::paths(text)?;
     let mut previous: BTreeMap<_, _> = metadata(text)?
         .into_iter()
@@ -71,6 +82,7 @@ fn resolve_with_stored_refs<'a>(
             }
         }
     }
+    let mut affected = BTreeMap::new();
     let mut recovers_existing = false;
     let mut replacements = BTreeMap::new();
     let mut refs = BTreeMap::new();
@@ -87,6 +99,17 @@ fn resolve_with_stored_refs<'a>(
         } else {
             continue;
         };
+        if let Some(selected) = destinations {
+            if !selected.contains(&reference.path) {
+                if let Some(original) = previous.get(&path) {
+                    refs.entry(path).or_insert_with(|| original.clone());
+                }
+                continue;
+            }
+            if previous.get(&path) != Some(&reference) {
+                affected.insert(path.clone(), reference.path.clone());
+            }
+        }
         recovers_existing |= previous.get(&path).is_some_and(|saved| *saved != reference);
         if reference.path != path {
             recovers_existing = true;
@@ -94,8 +117,16 @@ fn resolve_with_stored_refs<'a>(
         }
         refs.entry(reference.path.clone()).or_insert(reference);
     }
+    if destinations.is_some() && affected.is_empty() {
+        return Ok((text.to_owned(), false, BTreeSet::new()));
+    }
+    let owners = if affected.is_empty() {
+        BTreeSet::new()
+    } else {
+        yaml::affected_tags(text, &affected)?
+    };
     let rewritten = yaml::rewrite(text, &replacements, &refs.into_values().collect::<Vec<_>>())?;
-    Ok((rewritten, recovers_existing))
+    Ok((rewritten, recovers_existing, owners))
 }
 
 pub(in crate::sync) fn remap(
@@ -164,6 +195,31 @@ impl Repair {
     ) -> io::Result<Option<Self>> {
         let (text, recovers_existing) =
             resolve_with_stored_refs(original, index, complete, stored)?;
+        Self::checked(root, original, resolved, text, recovers_existing)
+    }
+
+    pub(super) fn heading<'a>(
+        root: &Path,
+        original: &str,
+        resolved: &TagDefinitions,
+        index: &AnchorIndex<'_>,
+        stored: impl Iterator<Item = &'a Reference>,
+        destinations: &BTreeSet<String>,
+        owners: &mut BTreeSet<String>,
+    ) -> io::Result<Option<Self>> {
+        let (text, recovered, affected) =
+            resolve_selected(original, index, true, stored, Some(destinations))?;
+        owners.extend(affected);
+        Self::checked(root, original, resolved, text, recovered)
+    }
+
+    fn checked(
+        root: &Path,
+        original: &str,
+        resolved: &TagDefinitions,
+        text: String,
+        recovers_existing: bool,
+    ) -> io::Result<Option<Self>> {
         if text == original {
             return Ok(None);
         }

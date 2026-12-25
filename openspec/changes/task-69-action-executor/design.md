@@ -58,17 +58,21 @@ references. Preserve fixed strings and formula text. Resolve the proposed state 
 inputs. In a projected step, use the data and revisions supplied by earlier steps.
 
 Recover local tag assignments by fingerprint and follow moved parents as sync does. Compose the proposed outline with
-the children those assignments supply. Resolve anchors and references in the edited document by path and fingerprint. A
-changed node path can also move an entry between files. Merge arriving entries in ID order without reordering existing
-entries. Check for duplicate assignments after the merge.
+the children those assignments supply. Resolve exact links first. When a missing path has a possible fingerprint match
+in the proposed outline, check all tracked outlines for competing matches. Include stored declaration references in that
+check. Give enabled view plugins the proposed outlines and backlinks when they normalize fields. Preserve views with
+invalid manifests and reject a rename that would change one.
 
-Use the same entry resolver and reconciliation planner for heading changes and normal sync. The planner assigns missing
-IDs and creation times, checks each intermediate view and merged destination, and orders the writes. Approval covers the
-original entries and the operation that fills missing metadata. The generated values belong to the current attempt, so
-another process can review the same logical change. The publisher uses this plan directly. A successful rename refreshes
-derived data without a second pass that chooses authored edits. For a group of entries moving between the same two
-views, sync records each move with the existing receipt format. It saves the destination once, verifies it, then removes
-the group from the source in one write. Recovery can still reconcile each entry separately.
+Use the same entry resolver and reconciliation planner for heading changes and normal sync. Reserve IDs on preserved
+entries first. For each affected ID, use the schema's file order to decide which entry keeps it. Bind the repair and the
+owner to approval. Leave unrelated duplicates alone. Independent previews may allocate different IDs and creation times.
+Within a hosted plan, retain the first step's allocations so later steps see the same entries during review, preflight
+and execution.
+
+Group moves that share a source or destination. Merge arriving entries in ID order without reordering existing entries.
+Check each intermediate view, each final view and the resulting assignments before publication. Keep one merged view per
+destination and one remainder per source. Save all arrivals in the group before removing originals. Verify the
+destinations again before saving each remainder. The existing receipt format lets sync recover each entry separately.
 
 Evaluate every affected node at its proposed path, including children that a reattached tag introduces. Bind the
 resulting node paths, both original file revisions and the projected view contents to review. Record an absent

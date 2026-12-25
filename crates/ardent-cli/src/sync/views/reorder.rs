@@ -20,6 +20,7 @@ use ardent_core::tags::TagDefinitions;
 use ardent_core::view::ViewFile;
 
 mod effects;
+mod project;
 pub(in crate::sync) use effects::{Document, Effects};
 pub(in crate::sync) mod property;
 

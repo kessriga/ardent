@@ -382,8 +382,8 @@ fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
             &Default::default(),
             vec![(VIEW.into(), entries)],
             |_| false,
-            &mut Vec::new(),
-            &mut Vec::new(),
+            (&mut Vec::new(), &mut Vec::new()),
+            None,
         )
     };
     let check = |view, limit| prepare(view)?.checked_results(limit).map(|_| ());

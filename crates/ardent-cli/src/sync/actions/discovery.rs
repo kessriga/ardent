@@ -9,6 +9,7 @@ use std::rc::Rc;
 use ardent_core::actions::DraftProperty;
 use ardent_core::config::{self, Config};
 use ardent_core::layout::{self, ARDENT_DIR};
+use ardent_core::outline::Outline;
 use ardent_core::structure;
 use ardent_core::tags::{PropertyChoice, TagDefinitions, TagSource, ValueType};
 use ardent_core::view::FieldValue;
@@ -21,7 +22,7 @@ use crate::tracked::{Patterns, TrackedFile};
 use crate::{tracked, update, xdg};
 
 enum ReferenceFiles {
-    Listed(Vec<TrackedFile>),
+    Listed(Vec<TrackedFile>, Patterns),
     Scoped(Patterns),
 }
 
@@ -62,13 +63,45 @@ impl SourceCatalog {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Cow<'_, [TrackedFile]>> {
         match &self.files {
-            ReferenceFiles::Listed(files) => Ok(Cow::Borrowed(files)),
+            ReferenceFiles::Listed(files, _) => Ok(Cow::Borrowed(files)),
             ReferenceFiles::Scoped(patterns) => Ok(Cow::Owned(
                 patterns
                     .readable_walk(&self.project.root, scope, active)?
                     .files,
             )),
         }
+    }
+
+    pub(in crate::sync) fn scan_others(
+        &self,
+        local: &str,
+        staged: Option<&BTreeMap<String, super::StagedSource>>,
+        active: &dyn Fn() -> bool,
+        mut add: impl FnMut(String, Outline, String),
+    ) -> io::Result<()> {
+        let patterns = match &self.files {
+            ReferenceFiles::Listed(_, patterns) | ReferenceFiles::Scoped(patterns) => patterns,
+        };
+        let root = &self.project.root;
+        let walk = patterns.readable_walk(root, None, active)?;
+        if !walk.errors.is_empty() {
+            return Err(io::Error::other(walk.errors.join("\n")));
+        }
+        let mut formats = self.formats.clone();
+        for entry in walk.files.into_iter().filter(|entry| entry.path != local) {
+            if !active() {
+                return Err(io::Error::other("Planning cancelled"));
+            }
+            let bytes = match staged.and_then(|files| files.get(&entry.path)) {
+                Some(stage) => Cow::Borrowed(stage.bytes.as_slice()),
+                None => Cow::Owned(source::read_relative(root, Path::new(&entry.path))?),
+            };
+            let outline = formats[entry.format]
+                .outline(&entry.path, &bytes)
+                .map_err(io::Error::other)?;
+            add(entry.path, outline, structure::content_hash(&bytes));
+        }
+        Ok(())
     }
 
     pub(in crate::sync) fn owner(&self, file: &str) -> Option<&FormatPlugin> {
@@ -565,7 +598,7 @@ pub(super) fn format(
             files: if scoped {
                 ReferenceFiles::Scoped(patterns)
             } else {
-                ReferenceFiles::Listed(walk.files)
+                ReferenceFiles::Listed(walk.files, patterns)
             },
             formats,
         }),

@@ -97,6 +97,10 @@ impl EditSource<'_> {
             &dir,
             &prior,
             Some(views::reorder::Document {
+                metadata: self.heading_metadata,
+                catalog: &references.catalog,
+                staged: self.staged_sources,
+                active,
                 file: self.file,
                 bytes,
                 outline,
@@ -137,6 +141,7 @@ impl EditSource<'_> {
             source: structure::content_hash(bytes),
             replacements,
             sync_views: effects.sync_views.clone(),
+            reconciliation: effects.reconciliation.clone(),
             destinations: effects.destinations.clone(),
             owners: effects.nodes.clone(),
             declarations: effects.declarations.clone(),
@@ -414,18 +419,22 @@ impl Selection {
                 let (_, tags, anchors) = source
                     .project_tags
                     .ok_or_else(|| io::Error::other("Missing rename project"))?;
+                let outline = source
+                    .plugin
+                    .outline(source.file, &edit.bytes)
+                    .map_err(io::Error::other)?;
+                let document = views::reorder::Document {
+                    file: source.file,
+                    bytes: &edit.bytes,
+                    outline: &outline,
+                    definitions: source.definitions,
+                    catalog: &references.catalog,
+                    staged: None,
+                    metadata: Some(&effects.metadata),
+                    active: &|| true,
+                };
                 if let Some(changed) = Relocation::new(&edit.remapped, None, source.definitions)
-                    .verify_membership(
-                        tags,
-                        effects,
-                        &publication.positions,
-                        (source.file, &edit.bytes, source.definitions, || {
-                            source
-                                .plugin
-                                .outline(source.file, &edit.bytes)
-                                .map_err(io::Error::other)
-                        }),
-                    )?
+                    .verify_membership(tags, effects, &publication.positions, document)?
                 {
                     for path in edit.remapped.keys() {
                         changed.check_rule_inputs(anchors, path, source.definitions)?;
