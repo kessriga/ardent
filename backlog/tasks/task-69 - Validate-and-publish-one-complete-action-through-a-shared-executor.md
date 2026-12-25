@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 21:59'
+updated_date: '2026-12-25 22:33'
 labels: []
 dependencies:
   - TASK-68
@@ -106,6 +106,11 @@ Keep resolved destinations for indirect edits. Reproduce ID ordering during appr
 revisions to the relevant effects, and show field changes alongside references. Add CLI regressions for all five review
 findings. Check approval, fresh sync, storage limits and recovery, then run the timed fast gate and documentation
 checks.
+
+Give reconciliation one typed result for changed entries, backlink dependencies and protected file revisions. Drive
+diagnostics, review, approval and publication from that result. Compare direct and reviewed edits with the same
+unrelated failure in a shared or separate file, a failure actually read and a concurrent edit. Run the timed fast gate
+and documentation checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -222,4 +227,14 @@ seconds with all 41 heading cases and 159 sync cases. Comparing both test lists 
 All 47 CLI checks passed, including ten identical previews, plugin revision changes, concurrent edits and size limits.
 Interrupted moves of 32 and 64 entries recovered without duplicates. The maintainer’s full just check and the OpenSpec
 archive remain open.
+
+Reconciliation now returns the changed entries and owners, checked views and publication plan. It traces summary reads
+from changed entries and compares failures by original entry and cause through ID assignment and moves. A pre-existing
+failure on an unrelated entry can stay in a shared file. Any edit to that file after review still invalidates approval.
+
+The timed fast gate passed in 560.51 seconds and again in 571.43 seconds after the final interface change. All 41 hosted
+heading cases, 160 sync cases and four compile-fail checks passed. All 63 extra CLI cases passed, including shared and
+separate files, indirect reads and the exact 64 MiB limit. Two syncs recovered interrupted moves from one source and
+from 64 sources without duplicates. Previewing 320 source files took 0.36 seconds and peaked at 124 MiB. The
+maintainer’s full gate and OpenSpec archive remain pending.
 <!-- SECTION:NOTES:END -->

@@ -242,7 +242,7 @@ pub(super) fn sync(
         invalid_views,
         unreadable: &mut unreadable,
     }
-    .prepare(reconcile::Goal::Project {
+    .project(reconcile::Project {
         report,
         validator: strict.then_some(&mut validator),
         config_refs,

@@ -1,5 +1,5 @@
 //! Decide entry identities, ordering and file transitions before any view is written.
-use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
+use std::collections::{BTreeMap, HashSet, btree_map::Entry};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,10 @@ use super::{Candidates, Files, blocked, files, parse_view, resolve, tags};
 use ardent_core::view::{self, ViewEntry, ViewFile};
 use ardent_format::MAX_SOURCE_BYTES;
 mod engine;
-pub(super) use engine::{Engine, Goal, Heading, Resolution};
+mod scope;
+pub(super) use engine::{Engine, Heading, Project, Resolution};
+use scope::HeadingViews;
+pub(super) use scope::{Change, Detail, Reconciliation};
 
 /// Reuse generated values when a hosted plan prepares an earlier step again.
 #[derive(Clone, Debug, Default)]
@@ -47,12 +50,6 @@ impl EntryMetadata {
         ids.insert(slot, id.clone());
         Ok(id)
     }
-}
-
-#[derive(Default)]
-struct HeadingViews {
-    affected: BTreeSet<PathBuf>,
-    revisions: BTreeMap<PathBuf, (Option<String>, String)>,
 }
 
 #[derive(Default)]
@@ -112,7 +109,7 @@ fn id_repairs(
     let touched = heading.as_ref().map(|scope| {
         files
             .iter()
-            .filter(|(path, _)| scope.affected.contains(*path))
+            .filter(|(path, _)| scope.files.contains_key(*path))
             .flat_map(|(_, stored)| &stored.view.entries)
             .filter_map(|entry| entry.id.as_deref())
             .collect::<HashSet<_>>()
@@ -137,7 +134,7 @@ fn id_repairs(
                 }
                 Entry::Occupied(owner) => {
                     if let Some(scope) = &mut heading {
-                        scope.affected.insert(path.clone());
+                        scope.include(files, path);
                     }
                     repairs
                         .entry(path.clone())
@@ -153,31 +150,6 @@ fn id_repairs(
         }
     }
     repairs
-}
-
-impl HeadingViews {
-    fn bind(&mut self, candidates: &Candidates, repairs: &Repairs) -> io::Result<()> {
-        for path in self.affected.iter() {
-            self.revisions.insert(path.clone(), (None, String::new()));
-        }
-        // Bind every ID replacement and its original owner, excluding fresh random values.
-        for (path, entries) in candidates
-            .iter()
-            .filter(|(path, _)| self.affected.contains(path))
-        {
-            let mut digest = blake3::Hasher::new();
-            serde_json::to_writer(&mut digest, &repairs.get(path))?;
-            for (slot, candidate) in entries.iter().enumerate().filter(|(_, c)| c.selected) {
-                serde_json::to_writer(
-                    &mut digest,
-                    &(slot, &candidate.entry, &candidate.destination),
-                )?;
-            }
-            self.revisions
-                .insert(path.clone(), (None, digest.finalize().to_hex().to_string()));
-        }
-        Ok(())
-    }
 }
 
 impl Plan {
@@ -225,7 +197,7 @@ impl Plan {
             if protected(path)
                 || heading
                     .as_ref()
-                    .is_some_and(|scope| !scope.affected.contains(path))
+                    .is_some_and(|scope| !scope.files.contains_key(path))
             {
                 continue;
             }
@@ -238,6 +210,9 @@ impl Plan {
                 if !candidate.valid {
                     if tags::is_tag_file(path) {
                         invalid_tags.extend([path.clone(), candidate.destination.clone()]);
+                    }
+                    if let Some(scope) = &mut heading {
+                        scope.record(path, old, path, slot);
                     }
                     next.entries.push(old.clone());
                     continue;
@@ -262,6 +237,9 @@ impl Plan {
                         .get_or_insert_with(view::creation_time)
                         .clone()
                 });
+                if let Some(scope) = &mut heading {
+                    scope.record(destination, &entry, path, slot);
+                }
                 if destination != path && !protected(destination) {
                     moves
                         .entry(destination.clone())
@@ -299,7 +277,7 @@ impl Plan {
         &'a self,
         files: &'a Files,
         candidates: &'a Candidates,
-    ) -> impl Iterator<Item = (&'a Path, &'a ViewEntry)> {
+    ) -> impl Iterator<Item = (&'a Path, usize, &'a ViewEntry)> {
         // Preserved files still contribute their resolved references to the plugin snapshot.
         let mut layout = BTreeMap::new();
         for (path, entries) in candidates {
@@ -321,9 +299,12 @@ impl Plan {
         }
         let mut ordered: Vec<_> = layout.into_iter().collect();
         ordered.sort_by_cached_key(|(path, _)| resolve::file_order(path));
-        ordered
-            .into_iter()
-            .flat_map(|(path, entries)| entries.into_iter().map(move |entry| (path, entry)))
+        ordered.into_iter().flat_map(|(path, entries)| {
+            entries
+                .into_iter()
+                .enumerate()
+                .map(move |(slot, entry)| (path, slot, entry))
+        })
     }
 
     pub(super) fn checked_results(&self, limit: usize) -> io::Result<BTreeMap<&Path, &ViewFile>> {

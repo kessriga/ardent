@@ -141,8 +141,7 @@ impl EditSource<'_> {
             paths: paths.clone(),
             source: structure::content_hash(bytes),
             replacements,
-            sync_views: effects.sync_views.clone(),
-            reconciliation: effects.reconciliation.clone(),
+            reconciliation: effects.reconciliation.approval().to_owned(),
             destinations: effects.destinations.clone(),
             owners: effects.nodes.clone(),
             declarations: effects.declarations.clone(),
@@ -432,7 +431,7 @@ impl Selection {
                     definitions: source.definitions,
                     catalog: &references.catalog,
                     staged: None,
-                    metadata: Some(&effects.metadata),
+                    metadata: Some(effects.reconciliation.metadata()),
                     active: &|| true,
                 };
                 if let Some(changed) = Relocation::new(&edit.remapped, None, source.definitions)

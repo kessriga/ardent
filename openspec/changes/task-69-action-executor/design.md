@@ -81,10 +81,15 @@ paths, compare the plugin's result on the same input in the original and propose
 review. Preserve the resolved destination until that comparison finishes. Use the original entry and location for
 entries outside the edit. Leave stale fields alone when both results agree.
 
-Record which backlink lists the host supplies to each field check and summary call. Follow these reads from the affected
-entries through any summaries they use. Bind the contributing plugin revisions to approval. Report new summary failures
-and any failure on that path. An unchanged failure outside it stays visible to standalone sync. Loading a plugin to
-check an unrelated entry does not bind it to the rename.
+The reconciliation engine decides which entries change, which summaries they read and which files publication will
+replace. Keep the original file and position of each entry through ID assignment and moves. Use this identity to compare
+summary failures with the original project. Report new failures and any failure on a changed entry or a summary it
+reads, directly or through another summary. Standalone sync still reports an existing error on an unrelated entry in the
+same file.
+
+Use the engine's result for owner checks, review, approval and publication. Bind the contributing plugin revisions and
+the original revision of each file to approval, including an absent destination. A shared file requires a fresh preview
+if any entry in it changes. Loading a plugin to check an unrelated entry does not bind it to the rename.
 
 If a plugin changes a field or an entry's validity, plan again from the original slots with those results. Stop when the
 fields and validity agree with that layout. Fail after 32 rounds without publishing a partial result. Review and storage

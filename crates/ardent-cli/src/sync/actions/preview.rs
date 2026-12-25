@@ -333,7 +333,8 @@ impl Selection {
                             .chain(
                                 heading
                                     .effects
-                                    .sync_views
+                                    .reconciliation
+                                    .files()
                                     .keys()
                                     .filter(|path| !heading.effects.writes.contains_key(*path)),
                             )

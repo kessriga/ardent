@@ -218,6 +218,7 @@ impl Checks {
 }
 
 struct Incoming<'a> {
+    slot: usize,
     file: &'a Path,
     view: &'a str,
     entry: &'a ViewEntry,
@@ -239,13 +240,13 @@ impl Incoming<'_> {
 }
 
 fn incoming<'a>(
-    entries: impl IntoIterator<Item = (&'a Path, &'a ViewEntry)>,
+    entries: impl IntoIterator<Item = (&'a Path, usize, &'a ViewEntry)>,
     plugins: &[ViewPlugin],
     errors: &mut Vec<String>,
 ) -> io::Result<(Vec<Incoming<'a>>, usize)> {
     let mut rows = Vec::new();
     let mut room = MAX_SOURCE_BYTES;
-    for (file, entry) in entries {
+    for (file, slot, entry) in entries {
         let view = plugin_name(file)?;
         let plugin = plugins.iter().position(|p| p.name == view);
         let mut targets = Vec::new();
@@ -268,6 +269,7 @@ fn incoming<'a>(
         if !targets.is_empty() {
             room = remaining;
             rows.push(Incoming {
+                slot,
                 file,
                 view,
                 entry,
@@ -317,7 +319,8 @@ pub(super) fn install(
         candidates.iter().flat_map(|(path, entries)| {
             entries
                 .iter()
-                .map(move |candidate| (path.as_path(), &candidate.entry))
+                .enumerate()
+                .map(move |(slot, candidate)| (path.as_path(), slot, &candidate.entry))
         }),
         plugins,
         errors,
@@ -327,18 +330,28 @@ pub(super) fn install(
 
 #[derive(Default)]
 pub(super) struct Summaries {
-    targets: BTreeMap<String, Vec<usize>>,
-    rows: Vec<Summary>,
+    pub targets: BTreeMap<String, Vec<usize>>,
+    pub rows: Vec<Summary>,
 }
 
-struct Summary {
-    file: PathBuf,
-    reads: BTreeSet<String>,
-    failure: Option<String>,
+pub(super) struct Summary {
+    pub file: PathBuf,
+    pub slot: usize,
+    pub reads: BTreeSet<String>,
+    pub failure: Option<SummaryFailure>,
+}
+
+pub(super) struct SummaryFailure {
+    pub reason: String,
+    pub message: String,
 }
 
 impl Summaries {
     fn record(&mut self, row: Incoming<'_>) {
+        let failure = row.failure.as_ref().map(|reason| SummaryFailure {
+            message: row.diagnostic(reason),
+            reason: reason.clone(),
+        });
         for target in row.targets {
             self.targets
                 .entry(target.to_owned())
@@ -347,53 +360,16 @@ impl Summaries {
         }
         self.rows.push(Summary {
             file: row.file.to_owned(),
+            slot: row.slot,
             reads: row.reads,
-            failure: row.failure,
+            failure,
         });
-    }
-
-    /// Keep a pre-existing summary failure local unless the edit writes it or reads it transitively.
-    pub fn contributors(
-        mut self,
-        affected: &BTreeSet<PathBuf>,
-        mut reads: BTreeSet<String>,
-        previous: &[String],
-        errors: &mut Vec<String>,
-    ) -> io::Result<BTreeSet<String>> {
-        let mut files = affected.clone();
-        let mut reached = vec![false; self.rows.len()];
-        for (i, row) in self.rows.iter_mut().enumerate() {
-            if affected.contains(&row.file) {
-                reached[i] = true;
-                reads.extend(std::mem::take(&mut row.reads));
-            }
-        }
-        while let Some(target) = reads.pop_first() {
-            for i in self.targets.remove(&target).into_iter().flatten() {
-                if !reached[i] {
-                    reached[i] = true;
-                    reads.extend(std::mem::take(&mut self.rows[i].reads));
-                    files.insert(self.rows[i].file.clone());
-                }
-            }
-        }
-        for (row, used) in self.rows.into_iter().zip(reached) {
-            if let Some(message) = row.failure
-                && (used || !previous.contains(&message))
-            {
-                errors.push(message);
-            }
-        }
-        files
-            .iter()
-            .map(|file| plugin_name(file).map(str::to_owned))
-            .collect()
     }
 }
 
 pub(super) fn install_entries<'a>(
     context: &Context,
-    entries: impl IntoIterator<Item = (&'a Path, &'a ViewEntry)>,
+    entries: impl IntoIterator<Item = (&'a Path, usize, &'a ViewEntry)>,
     plugins: &mut [ViewPlugin],
     errors: &mut Vec<String>,
     mut summaries: Option<&mut Summaries>,
@@ -424,14 +400,13 @@ pub(super) fn install_entries<'a>(
                             remaining = rest;
                             text
                         } else {
-                            row.failure =
-                                Some(row.diagnostic("result exceeds the project snapshot limit"));
+                            row.failure = Some("result exceeds the project snapshot limit".into());
                             row.plugin = None;
                             String::new()
                         }
                     }
                     Err(err) => {
-                        row.failure = Some(row.diagnostic(err));
+                        row.failure = Some(err.to_string());
                         row.plugin = None;
                         String::new()
                     }
@@ -439,7 +414,7 @@ pub(super) fn install_entries<'a>(
                 if next != row.summary {
                     changed = true;
                     if round + 1 == rounds && row.plugin.is_some() {
-                        row.failure = Some(row.diagnostic("backlink summaries did not converge"));
+                        row.failure = Some("backlink summaries did not converge".into());
                         row.plugin = None;
                         row.summary.clear();
                     } else {
@@ -457,8 +432,8 @@ pub(super) fn install_entries<'a>(
     for row in rows {
         if let Some(trace) = &mut summaries {
             trace.record(row);
-        } else if let Some(message) = row.failure {
-            errors.push(message);
+        } else if let Some(reason) = &row.failure {
+            errors.push(row.diagnostic(reason));
         }
     }
     Ok(())

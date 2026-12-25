@@ -128,7 +128,7 @@ pub(in crate::sync) fn stage(
             &fresh
         }
     };
-    for (path, (before, _)) in &effects.sync_views {
+    for (path, before) in effects.reconciliation.files() {
         if approved
             .get(path)
             .is_some_and(|expected| expected != before)
@@ -159,12 +159,12 @@ pub(in crate::sync) fn stage(
             views.insert(path.clone(), revisions);
         }
     }
-    if views.is_empty() && config.is_none() && effects.sync_views.is_empty() {
+    if views.is_empty() && config.is_none() && effects.reconciliation.files().is_empty() {
         return Ok(None);
     }
     if files::pending_endpoints(&dir)?
         .iter()
-        .any(|path| views.contains_key(path) || effects.sync_views.contains_key(path))
+        .any(|path| views.contains_key(path) || effects.reconciliation.files().contains_key(path))
     {
         return Err(io::Error::other(
             "Run ardent sync to finish the pending view move before reordering.",

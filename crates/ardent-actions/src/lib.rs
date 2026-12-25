@@ -84,9 +84,7 @@ pub struct Draft {
     pub paths: BTreeMap<String, String>,
     pub source: String,
     pub replacements: BTreeMap<PathBuf, (String, String)>,
-    /// Original revisions, including absence, and projected contents of views updated by sync.
-    pub sync_views: BTreeMap<PathBuf, (Option<String>, String)>,
-    /// Digest of the contributing view plugins and the projected configuration repair.
+    /// Approval covers the projected views, original file revisions, contributing plugins and configuration repair.
     pub reconciliation: String,
     pub destinations: BTreeSet<String>,
     pub owners: BTreeSet<String>,
@@ -134,7 +132,6 @@ impl Draft {
             &self.paths,
             &self.source,
             &self.replacements,
-            &self.sync_views,
             &self.reconciliation,
             &self.destinations,
             &identities,

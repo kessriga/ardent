@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use ardent_core::outline::Outline;
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Fields, Reference, ViewEntry};
-use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
+use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
+use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Candidate, Candidates, Context, Files, blocked, plugin_name, view_path};
 
@@ -165,7 +165,7 @@ pub(super) fn anchor<'a>(
     }
 }
 
-fn resolve_refs(
+pub(super) fn resolve_refs(
     index: &AnchorIndex<'_>,
     entry: &mut ViewEntry,
     complete: bool,
@@ -176,70 +176,4 @@ fn resolve_refs(
     } else {
         index.resolve_exact_refs(entry, project);
     }
-}
-
-// Compare the same input in both projects so an unrelated stale field stays untouched.
-fn affected_by_snapshot(
-    plugin: &mut ViewPlugin,
-    input: &Fields,
-    proposed: Option<&Fields>,
-) -> bool {
-    if proposed.is_some_and(|fields| fields.iter().eq(input.iter())) {
-        return false;
-    }
-    match (plugin.check(input).ok(), proposed) {
-        (Some(old), Some(new)) => !old.iter().eq(new.iter()),
-        (None, None) => false,
-        _ => true,
-    }
-}
-
-/// Check one snapshot. A validity change can change the layout even if no field changes.
-pub(super) fn normalize(
-    index: &AnchorIndex<'_>,
-    complete: bool,
-    candidates: &mut Candidates,
-    plugins: &mut [ViewPlugin],
-    previous: &mut [ViewPlugin],
-    reads: &mut BTreeSet<String>,
-    errors: &mut Vec<String>,
-) -> io::Result<bool> {
-    let mut changed = false;
-    for (path, entries) in candidates {
-        let name = plugin_name(path)?;
-        let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
-            continue;
-        };
-        let mut previous = previous.iter_mut().find(|p| p.name == name);
-        for candidate in entries {
-            let entry = &mut candidate.entry;
-            let fields = plugin.check(&entry.fields);
-            changed |= candidate.valid != fields.is_ok();
-            candidate.valid = fields.is_ok();
-            if !candidate.selected {
-                if !previous.as_deref_mut().is_some_and(|prior| {
-                    affected_by_snapshot(prior, &entry.fields, fields.as_ref().ok())
-                }) {
-                    continue;
-                }
-                candidate.selected = true;
-            }
-            reads.extend(plugin.take_backlink_reads());
-            match fields {
-                Ok(fields) if !entry.fields.iter().eq(fields.iter()) => {
-                    let previous = entry.clone();
-                    entry.fields = fields;
-                    resolve_refs(index, entry, complete, None);
-                    changed |= *entry != previous;
-                }
-                Ok(_) => {}
-                Err(err) => errors.push(format!(
-                    "{}: entry {}: {err}",
-                    path.display(),
-                    entry.id.as_deref().unwrap_or("(without id)")
-                )),
-            }
-        }
-    }
-    Ok(changed)
 }

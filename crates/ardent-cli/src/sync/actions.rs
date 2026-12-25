@@ -233,7 +233,7 @@ impl PreparedEdit {
     pub(crate) fn heading_metadata(&self) -> Option<views::EntryMetadata> {
         self.heading
             .as_ref()
-            .map(|plan| plan.publication().effects.metadata.clone())
+            .map(|plan| plan.publication().effects.reconciliation.metadata().clone())
     }
 
     pub(crate) fn is_creation(&self) -> bool {

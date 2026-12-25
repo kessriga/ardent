@@ -253,6 +253,85 @@ fn unrelated_plugin_activation_and_summary_failure_keep_approval() -> TestResult
 }
 
 #[test]
+fn an_unrelated_summary_failure_is_local_even_in_a_rewritten_view() -> TestResult {
+    use ardent_core::yaml;
+    for (spare, approved) in [("a", false), ("b", false), ("a", true), ("b", true)] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n# Spare\n")?;
+        project.write("b.md", "# Spare\n")?;
+        write_view(
+            &project,
+            "a",
+            "a.md#A",
+            "text: Active, link: '@[notes.md#Plan]'",
+        )?;
+        let path = project.path(&view(spare));
+        let header = if spare == "a" {
+            fs::read_to_string(&path)?
+        } else {
+            "schema: 1\nentries:\n".into()
+        };
+        project.write(&view(spare), &format!("{header}- anchor: {{path: '{spare}.md#Spare', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{text: Loop, link: '@[README.md#Readme]', summary-target: 'README.md#Readme'}}\n"))?;
+        let error = project.sync()?.stderr();
+        assert!(
+            error.contains("backlink summaries did not converge"),
+            "{error}"
+        );
+        if spare == "a" && approved {
+            // Force the failing entry to get a new ID and move ahead of the changed entry.
+            let mut shared = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+            shared
+                .entries
+                .sort_by_key(|entry| entry.anchor.link.path.clone());
+            shared.entries[0].id = Some("zzzzzzzzzz".into());
+            shared.entries[1].id = None;
+            fs::write(&path, yaml::to_string(&shared)?)?;
+        }
+        let saved = fs::read_to_string(&path)?;
+        if approved {
+            let mut review = heading_review(&project)?;
+            assert!(!review["notes"].to_string().contains("Spare"), "{review}");
+            let edited = saved.replace("Loop", "Updated");
+            fs::write(&path, &edited)?;
+            if spare == "a" {
+                let digest = review["digest"].as_str().ok_or("missing approval")?;
+                let result = heading_action(&project, &["run", "--digest", digest])?;
+                assert_ne!(result.code(), Some(0));
+                assert!(
+                    result.stderr().contains("Preview the action again"),
+                    "{}",
+                    result.stderr()
+                );
+                assert_eq!(fs::read_to_string(&path)?, edited);
+                assert_eq!(fs::read_to_string(project.path("notes.md"))?, "# Plan\n");
+                review = heading_review(&project)?;
+            }
+            publish_heading(&project, &review)?;
+            let published = fs::read_to_string(&path)?;
+            if spare == "a" {
+                let shared = ViewFile::from_yaml(&published)?;
+                assert_eq!(shared.entries[0].anchor.link.path, "a.md#Spare");
+                assert!(shared.entries[0].id.is_some());
+                assert!(published.contains("Updated"));
+            } else {
+                assert_eq!(published, edited);
+            }
+        } else {
+            heading_action(&project, &["run"])?.assert_success();
+            let published = fs::read_to_string(&path)?;
+            assert!(published.contains("Loop"));
+            if spare == "b" {
+                assert_eq!(published, saved);
+            }
+        }
+        assert!(fs::read_to_string(project.path(&view("a")))?.contains("@[notes.md#Design]"));
+    }
+    Ok(())
+}
+
+#[test]
 fn affected_entry_cannot_read_a_failed_summary_through_another_summary() -> TestResult {
     let project = Project::new()?;
     install_test_view(&project)?;

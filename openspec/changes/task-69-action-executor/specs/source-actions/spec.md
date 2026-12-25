@@ -130,10 +130,17 @@ usable if the same identities, effects and permissions still hold and all checks
 
 #### Scenario: A backlink summary already fails
 
-- **WHEN** an existing summary fails in an unrelated view
-- **THEN** sync reports it and an unrelated heading edit remains available
-- **BUT** if the edit needs that summary directly or through another summary, preview and execution report the failure
-  before writing
+- **WHEN** a heading edit leaves an entry with a failing summary unchanged and never reads its summary
+- **THEN** sync reports the failure and both direct and approved edits remain available whether the entries share a view
+  file or live in separate files
+- **BUT** if the edit changes that entry or reads its summary directly or through another summary, preview and execution
+  report the failure before writing
+
+#### Scenario: An unrelated entry changes in a shared file after approval
+
+- **GIVEN** a heading rename will replace a view file that also holds an unrelated entry
+- **WHEN** another editor changes the unrelated entry after preview
+- **THEN** Ardent rejects the old approval and preserves the source and the other editor's change
 
 #### Scenario: An affected entry shares its ID with another view
 

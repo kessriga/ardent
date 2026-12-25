@@ -1241,9 +1241,11 @@ move. If a plugin stores the first backlink's summary, the rename saves the new 
 direct link to the heading. To find these changes, Ardent may read all tracked outlines when a stored view uses an
 enabled plugin. Review shows field changes alongside reference updates.
 
-Adding an unrelated view leaves approval valid. Sync still reports a broken backlink summary. If the rename needs that
-summary, even through another summary, fix it before retrying. An existing summary error elsewhere can wait. A broken
-plugin manifest also blocks the rename when it protects an affected view.
+Adding an unrelated view leaves approval valid. Sync still reports a broken backlink summary. Fix it before renaming a
+heading if the rename changes that entry or reads its summary, even through another summary. An existing summary error
+on an unrelated entry can wait, even when both entries share a view. If another editor changes either entry in a file
+the rename will replace, preview again. A broken plugin manifest also blocks the rename when it protects an affected
+view.
 
 Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. If an ID
 occurs more than once, the preview shows which entry gets a new ID. Repeating the preview with unchanged inputs gives

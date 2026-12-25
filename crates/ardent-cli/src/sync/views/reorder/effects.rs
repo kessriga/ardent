@@ -8,26 +8,23 @@ use crate::sync::actions::{StagedSource, discovery::SourceCatalog};
 use crate::sync::views::{
     ActionTags, Context, EntryMetadata, ViewPlan, children,
     identity::HeadingPositions,
-    reconcile::{Engine, Goal, Heading, Resolution},
+    reconcile::{Change, Detail, Engine, Heading, Reconciliation},
     resolve, view_path,
 };
 use ardent_core::outline::Outline;
 use ardent_core::tags::TagDefinitions;
-use ardent_core::view::{self, FieldValue, Fields, ViewEntry, ViewFile};
+use ardent_core::view::{self, FieldValue, Fields};
 use std::sync::Arc;
 
 #[derive(Default)]
 pub(in crate::sync) struct Effects {
     pub rewritten: Rewritten,
-    plan: ViewPlan,
-    pub metadata: EntryMetadata,
+    pub reconciliation: Reconciliation,
     repair: Option<(String, config_references::Repair)>,
-    pub reconciliation: String,
     project_matches: bool,
     pub original: BTreeMap<PathBuf, String>,
     pub writes: BTreeMap<PathBuf, String>,
     pub nodes: BTreeSet<String>,
-    pub sync_views: BTreeMap<PathBuf, (Option<String>, String)>,
     pub(in crate::sync) destinations: BTreeSet<String>,
     pub declarations: BTreeSet<String>,
     literals: BTreeSet<String>,
@@ -72,12 +69,49 @@ pub(in crate::sync) struct Document<'a> {
 }
 
 impl Effects {
+    fn describe(&mut self, change: Change) -> io::Result<()> {
+        let path = change.path.display();
+        let new = change.entry;
+        if let Some(edit) = change.edit {
+            let owner = &edit.owner;
+            let detail = match edit.detail {
+                Detail::Anchor => format!(
+                    "move entry to {} with {}",
+                    new.anchor.link.path,
+                    field_summary(&new.fields)?
+                ),
+                Detail::Fields => {
+                    format!("update stored fields with {}", field_summary(&new.fields)?)
+                }
+                Detail::FieldsAndReferences => format!(
+                    "update references and stored fields with {}",
+                    field_summary(&new.fields)?
+                ),
+                Detail::References => "update references".to_owned(),
+            };
+            let detail = match &edit.moved_to {
+                Some(target) => format!("move to {} and {detail}", target.display()),
+                None => detail,
+            };
+            self.notes.push(format!("{path} · {owner} · {detail}"));
+        }
+        if let Some(target) = change.reattach {
+            self.notes.push(format!(
+                "{path} · reattach {} in {} with {}",
+                new.anchor.link.path,
+                target.display(),
+                field_summary(&new.fields)?
+            ));
+        }
+        Ok(())
+    }
+
     pub(in crate::sync) fn check_sync_views(&self, dir: &Path) -> io::Result<()> {
         let config = Path::new(config::FILE_NAME);
         if self.repair.is_some() && !self.writes.contains_key(config) {
             files::check_revision(dir, config, self.original.get(config).map(String::as_str))?;
         }
-        for (path, (original, _)) in &self.sync_views {
+        for (path, original) in self.reconciliation.files() {
             if !self.writes.contains_key(path) {
                 files::check_revision(dir, path, original.as_deref())?;
             }
@@ -87,7 +121,7 @@ impl Effects {
 
     /// Sync starts after the receipt has published its path rewrites.
     pub(in crate::sync) fn guard_refresh(&self, expected: &mut super::actions::TagRevisions) {
-        for (path, (original, _)) in &self.sync_views {
+        for (path, original) in self.reconciliation.files() {
             expected.insert(path.clone(), original.clone());
         }
         for (path, text) in &self.writes {
@@ -101,106 +135,7 @@ impl Effects {
         if let Some((original, repair)) = self.repair {
             repair.publish(dir, &original)?;
         }
-        Ok(self.plan)
-    }
-
-    fn apply_resolution(
-        &mut self,
-        all: &files::Files,
-        before: &BTreeMap<PathBuf, ViewFile>,
-        resolved: Resolution,
-    ) -> io::Result<()> {
-        for (path, entries) in &resolved.candidates {
-            let raw = &all[path].view;
-            let original = before.get(path).unwrap_or(raw);
-            for ((old, input), candidate) in original.entries.iter().zip(&raw.entries).zip(entries)
-            {
-                if !candidate.selected {
-                    continue;
-                }
-                let new = &candidate.entry;
-                let moved = candidate.destination != *path;
-                if new == old && !moved {
-                    continue;
-                }
-                let reattached = self.destinations.contains(&new.anchor.link.path)
-                    && (moved
-                        || old.anchor.link.path == input.anchor.link.path
-                            && input.anchor != new.anchor);
-                if old != input || !reattached && old != new {
-                    self.describe(
-                        path,
-                        old,
-                        new,
-                        (moved && !reattached).then_some(candidate.destination.as_path()),
-                    )?;
-                }
-                if reattached {
-                    self.notes.push(format!(
-                        "{} · reattach {} in {} with {}",
-                        path.display(),
-                        new.anchor.link.path,
-                        candidate.destination.display(),
-                        field_summary(&new.fields)?
-                    ));
-                }
-            }
-        }
-        drop(resolved.candidates);
-        self.metadata = resolved.metadata;
-        self.declarations.extend(resolved.declarations);
-        self.notes.extend(resolved.warnings);
-        self.sync_views = resolved.revisions;
-        self.plan = resolved.plan;
-        for (path, (before, _)) in &mut self.sync_views {
-            *before = self.original.get(path).cloned();
-        }
-        let results = self.plan.checked_results(MAX_SOURCE_BYTES)?;
-        for path in self.sync_views.keys() {
-            let view = results
-                .get(path.as_path())
-                .copied()
-                .or_else(|| all.get(path).map(|stored| &stored.view))
-                .ok_or_else(|| conflict(path))?;
-            self.rewritten.insert(path, view.clone())?;
-        }
-        Ok(())
-    }
-
-    fn describe(
-        &mut self,
-        path: &Path,
-        old: &ViewEntry,
-        new: &ViewEntry,
-        destination: Option<&Path>,
-    ) -> io::Result<()> {
-        let owner = &old.anchor.link.path;
-        if view::deleted_original_path(owner).is_none() {
-            self.nodes.insert(owner.clone());
-        }
-        let detail = if owner != &new.anchor.link.path {
-            format!(
-                "move entry to {} with {}",
-                new.anchor.link.path,
-                field_summary(&new.fields)?
-            )
-        } else if !old.fields.iter().eq(new.fields.iter()) {
-            let prefix = if old.refs == new.refs {
-                "update stored fields"
-            } else {
-                "update references and stored fields"
-            };
-            format!("{prefix} with {}", field_summary(&new.fields)?)
-        } else {
-            "update references".to_owned()
-        };
-        let detail = match destination {
-            Some(target) => format!("move to {} and {detail}", target.display()),
-            None => detail,
-        };
-        self.notes
-            .push(format!("{} · {owner} · {detail}", path.display()));
-        Ok(())
+        Ok(self.reconciliation.into_plan())
     }
 }
 
@@ -388,7 +323,7 @@ impl Relocation<'_> {
                 .filter(|node| outline::remap_path(&reverse, &node.path).is_some())
                 .map(|node| node.path.clone())
                 .collect();
-            let mut resolved = Engine {
+            let resolved = Engine {
                 root: dir,
                 files: &all,
                 context: &context,
@@ -397,7 +332,7 @@ impl Relocation<'_> {
                 invalid_views: &plugins.invalid,
                 unreadable: &mut Default::default(),
             }
-            .prepare(Goal::Heading(Heading {
+            .heading(Heading {
                 document: resolve::Document {
                     file: document.file,
                     bytes: document.bytes,
@@ -406,26 +341,26 @@ impl Relocation<'_> {
                 },
                 definitions: document.definitions,
                 config: raw,
+                original_config: text,
                 before: &originals,
                 destinations: &effects.destinations,
                 metadata: document.metadata,
-            }))?;
-            if let Some(repair) = resolved.repair.take() {
+            })?;
+            if let Some(repair) = resolved.repair {
                 let updated = repair.text.clone();
                 effects.repair = Some((raw.to_owned(), repair));
                 effects.rewritten.config = Some(updated);
             }
-            let config_revision = effects.rewritten.config.as_ref().map(|updated| {
-                (
-                    effects.original.get(&config),
-                    structure::content_hash(updated.as_bytes()),
-                )
-            });
-            effects.reconciliation = structure::content_hash(&serde_json::to_vec(&(
-                plugins.revisions(&resolved.contributors),
-                config_revision,
-            ))?);
-            effects.apply_resolution(&all, &originals, resolved)?;
+            for change in resolved.changes {
+                effects.describe(change)?;
+            }
+            effects.nodes = resolved.owners;
+            effects.declarations.extend(resolved.declarations);
+            effects.notes.extend(resolved.warnings);
+            for (path, view) in resolved.views {
+                effects.rewritten.insert(&path, view)?;
+            }
+            effects.reconciliation = resolved.publication;
         }
         for owner in &effects.declarations {
             effects.notes.push(format!(
@@ -448,11 +383,8 @@ impl Relocation<'_> {
         let (all, config) = Projection::default().load(dir)?;
         let changed_assignments = assignments.changed_foreign(&all);
         positions.verify(dir, &all, &config)?;
-        for path in prepared.writes.keys().chain(prepared.sync_views.keys()) {
-            if path != Path::new(config::FILE_NAME)
-                && all.get(path).and_then(|stored| stored.digest.as_ref())
-                    != prepared.original.get(path)
-            {
+        for (path, original) in prepared.reconciliation.files() {
+            if all.get(path).and_then(|stored| stored.digest.as_ref()) != original.as_ref() {
                 return Err(conflict(path));
             }
         }
@@ -464,7 +396,7 @@ impl Relocation<'_> {
             .map(|(path, _)| path.clone());
         if config_changed
             || prepared.project_matches
-            || !prepared.sync_views.is_empty()
+            || !prepared.reconciliation.files().is_empty()
             || prepared.repair.is_some()
             || changed.is_some()
             || self.literals != prepared.literals
@@ -473,8 +405,7 @@ impl Relocation<'_> {
             let current =
                 self.project(dir, &Rewritten::default(), Some(document), (all, config))?;
             if current.destinations != prepared.destinations
-                || current.reconciliation != prepared.reconciliation
-                || current.sync_views != prepared.sync_views
+                || current.reconciliation.approval() != prepared.reconciliation.approval()
                 || current.writes != prepared.writes
             {
                 return Err(conflict(changed.as_deref().unwrap_or(path)));

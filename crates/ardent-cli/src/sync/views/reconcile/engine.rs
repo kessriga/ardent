@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::tags::TagDefinitions;
-use ardent_core::view::{AnchorIndex, Reference, ViewEntry, ViewFile};
+use ardent_core::view::{AnchorIndex, Reference, ViewFile};
 use ardent_eval::inherited::RequirementValidator;
 use ardent_format::ViewPlugin;
 
 use super::super::{
     Candidate, Candidates, Context, Files, Report, blocked, context, requirements, resolve, tags,
 };
-use super::{EntryMetadata, HeadingViews, Plan};
+use super::{EntryMetadata, HeadingViews, Plan, scope};
 use crate::sync::config_references::Repair;
 
 pub(in crate::sync::views) struct Engine<'a> {
@@ -25,21 +25,19 @@ pub(in crate::sync::views) struct Engine<'a> {
     pub unreadable: &'a mut HashSet<PathBuf>,
 }
 
-pub(in crate::sync::views) enum Goal<'a> {
-    Project {
-        report: &'a mut Report,
-        validator: Option<&'a mut RequirementValidator>,
-        config_refs: &'a [Reference],
-        verified: bool,
-        invalid_catalog: bool,
-    },
-    Heading(Heading<'a>),
+pub(in crate::sync::views) struct Project<'a> {
+    pub report: &'a mut Report,
+    pub validator: Option<&'a mut RequirementValidator>,
+    pub config_refs: &'a [Reference],
+    pub verified: bool,
+    pub invalid_catalog: bool,
 }
 
 pub(in crate::sync::views) struct Heading<'a> {
     pub document: resolve::Document<'a>,
     pub definitions: &'a TagDefinitions,
     pub config: &'a str,
+    pub original_config: &'a str,
     pub before: &'a BTreeMap<PathBuf, ViewFile>,
     pub destinations: &'a BTreeSet<String>,
     pub metadata: Option<&'a EntryMetadata>,
@@ -51,65 +49,19 @@ pub(in crate::sync::views) struct Resolution {
     pub candidates: Candidates,
     pub repair: Option<Repair>,
     pub protected: HashSet<PathBuf>,
-    pub metadata: EntryMetadata,
-    pub contributors: BTreeSet<String>,
-    pub revisions: BTreeMap<PathBuf, (Option<String>, String)>,
+    pub(super) metadata: EntryMetadata,
+    pub(super) scope: HeadingViews,
     pub declarations: BTreeSet<String>,
     pub warnings: Vec<String>,
     errors: Vec<String>,
 }
 
-impl Heading<'_> {
-    fn select(&self, files: &Files, candidates: &mut Candidates) {
-        let literals = self.definitions.fixed_string_fields();
-        for (path, entries) in candidates {
-            let raw = &files[path].view;
-            let original = self.before.get(path).unwrap_or(raw);
-            let project = tags::is_tag_file(path).then_some(&literals);
-            let touches = |entry: &ViewEntry| {
-                let mut found = false;
-                entry.visit_node_paths(project, |p| found |= self.destinations.contains(p));
-                found
-            };
-            for ((old, input), candidate) in original.entries.iter().zip(&raw.entries).zip(entries)
-            {
-                if old == input && !touches(input) && !touches(&candidate.entry) {
-                    candidate.selected = false;
-                }
-            }
-        }
-    }
-
-    fn changes(&self, files: &Files, candidates: &Candidates) -> HeadingViews {
-        let mut affected: BTreeSet<_> = self.before.keys().cloned().collect();
-        for (path, entries) in candidates {
-            let original = self.before.get(path).unwrap_or(&files[path].view);
-            for (old, candidate) in original.entries.iter().zip(entries) {
-                if candidate.selected && (candidate.entry != *old || candidate.destination != *path)
-                {
-                    affected.insert(path.clone());
-                    affected.insert(candidate.destination.clone());
-                }
-            }
-        }
-        HeadingViews {
-            affected,
-            ..HeadingViews::default()
-        }
-    }
-}
-
 impl Engine<'_> {
-    pub(in crate::sync::views) fn prepare(mut self, goal: Goal<'_>) -> io::Result<Resolution> {
-        let (definitions, scope) = match &goal {
-            Goal::Project { report, .. } => (
-                &report.tag_definitions,
-                resolve::Scope::Project {
-                    complete: report.outlines_complete,
-                },
-            ),
-            Goal::Heading(edit) => (edit.definitions, resolve::Scope::Document(edit.document)),
-        };
+    fn resolve(
+        &mut self,
+        definitions: &TagDefinitions,
+        scope: resolve::Scope<'_>,
+    ) -> io::Result<Resolution> {
         let mut errors = Vec::new();
         let candidates = resolve::entries(
             self.root,
@@ -120,104 +72,117 @@ impl Engine<'_> {
             self.unreadable,
             &mut errors,
         )?;
-        let mut result = Resolution {
+        Ok(Resolution {
             candidates,
             errors,
             ..Resolution::default()
-        };
-        let stored = self
-            .files
+        })
+    }
+
+    fn references(&self) -> impl Iterator<Item = &Reference> {
+        self.files
             .values()
             .flat_map(|file| &file.view.entries)
-            .flat_map(|entry| &entry.refs);
-        match goal {
-            Goal::Project {
-                report,
-                validator,
-                config_refs,
-                verified,
-                invalid_catalog,
-            } => {
-                report.errors.append(&mut result.errors);
-                if verified {
-                    context::install(
-                        self.context,
-                        &result.candidates,
-                        self.plugins,
-                        &mut report.errors,
-                    )?;
-                    return Ok(result);
-                }
-                let complete = report.outlines_complete;
-                let repair =
-                    if !invalid_catalog && let Some(original) = &report.config_reference_source {
-                        Repair::prepare(
-                            self.root,
-                            original,
-                            &report.tag_definitions,
-                            self.index,
-                            complete,
-                            stored,
-                        )?
-                    } else {
-                        None
-                    };
-                (result.repair, result.protected) = checked_repair(
-                    report,
-                    &mut result.candidates,
-                    self.index,
-                    self.unreadable,
-                    validator,
-                    repair,
-                    config_refs,
-                );
-                if !invalid_catalog {
-                    self.settle(&mut result, complete, None)?;
-                    for error in result.errors.drain(..) {
-                        if !report.errors.contains(&error) {
-                            report.errors.push(error);
-                        }
-                    }
-                    report.warnings.append(&mut result.warnings);
-                }
-            }
-            Goal::Heading(edit) => {
-                result.repair = Repair::heading(
-                    self.root,
-                    edit.config,
-                    edit.definitions,
-                    self.index,
-                    stored,
-                    edit.destinations,
-                    &mut result.declarations,
-                )?;
-                result.metadata = edit.metadata.cloned().unwrap_or_default();
-                edit.select(self.files, &mut result.candidates);
-                self.settle(&mut result, true, Some(&edit))?;
-                if !result.errors.is_empty() {
-                    return Err(io::Error::other(result.errors.join("\n")));
-                }
-                let entries = result
-                    .plan
-                    .entries(self.files, &result.candidates)
-                    .filter(|(path, entry)| {
-                        tags::is_tag_file(path)
-                            && edit.destinations.contains(&entry.anchor.link.path)
-                    })
-                    .map(|(_, entry)| entry);
-                if let Some(path) = tags::duplicate_assignments(entries, self.index).first() {
-                    return Err(io::Error::other(tags::duplicate(path)));
+            .flat_map(|entry| &entry.refs)
+    }
+
+    pub(in crate::sync::views) fn project(
+        mut self,
+        project: Project<'_>,
+    ) -> io::Result<Resolution> {
+        let Project {
+            report,
+            validator,
+            config_refs,
+            verified,
+            invalid_catalog,
+        } = project;
+        let complete = report.outlines_complete;
+        let mut result = self.resolve(
+            &report.tag_definitions,
+            resolve::Scope::Project { complete },
+        )?;
+        report.errors.append(&mut result.errors);
+        if verified {
+            context::install(
+                self.context,
+                &result.candidates,
+                self.plugins,
+                &mut report.errors,
+            )?;
+            return Ok(result);
+        }
+        let repair = if !invalid_catalog && let Some(original) = &report.config_reference_source {
+            Repair::prepare(
+                self.root,
+                original,
+                &report.tag_definitions,
+                self.index,
+                complete,
+                self.references(),
+            )?
+        } else {
+            None
+        };
+        (result.repair, result.protected) = checked_repair(
+            report,
+            &mut result.candidates,
+            self.index,
+            self.unreadable,
+            validator,
+            repair,
+            config_refs,
+        );
+        if !invalid_catalog {
+            self.settle(&mut result, complete, None)?;
+            for error in result.errors.drain(..) {
+                if !report.errors.contains(&error) {
+                    report.errors.push(error);
                 }
             }
+            report.warnings.append(&mut result.warnings);
         }
         Ok(result)
+    }
+
+    pub(in crate::sync::views) fn heading(
+        mut self,
+        edit: Heading<'_>,
+    ) -> io::Result<scope::HeadingResult> {
+        let mut result = self.resolve(edit.definitions, resolve::Scope::Document(edit.document))?;
+        result.repair = Repair::heading(
+            self.root,
+            edit.config,
+            edit.definitions,
+            self.index,
+            self.references(),
+            edit.destinations,
+            &mut result.declarations,
+        )?;
+        result.metadata = edit.metadata.cloned().unwrap_or_default();
+        edit.select(self.files, &mut result.candidates);
+        self.settle(&mut result, true, Some(&edit))?;
+        if !result.errors.is_empty() {
+            return Err(io::Error::other(result.errors.join("\n")));
+        }
+        let entries = result
+            .plan
+            .entries(self.files, &result.candidates)
+            .filter(|(path, _, entry)| {
+                tags::is_tag_file(path) && edit.destinations.contains(&entry.anchor.link.path)
+            })
+            .map(|(_, _, entry)| entry);
+        if let Some(path) = tags::duplicate_assignments(entries, self.index).first() {
+            return Err(io::Error::other(tags::duplicate(path)));
+        }
+        result.finish(self.files, &edit)
     }
 
     fn original_plugins(
         &self,
         edit: &Heading<'_>,
         candidates: &Candidates,
-    ) -> io::Result<(Vec<ViewPlugin>, Vec<String>)> {
+    ) -> io::Result<(Vec<ViewPlugin>, scope::Failures)> {
         let mut plugins = self.plugins.to_vec();
         let mut context = Context {
             outlines: Arc::clone(&self.context.outlines),
@@ -232,11 +197,26 @@ impl Engine<'_> {
             input
                 .entries
                 .iter()
-                .map(move |entry| (path.as_path(), entry))
+                .enumerate()
+                .map(move |(slot, entry)| (path.as_path(), slot, entry))
         });
-        let mut errors = Vec::new();
-        context::install_entries(&context, entries, &mut plugins, &mut errors, None)?;
-        Ok((plugins, errors))
+        let mut summaries = context::Summaries::default();
+        context::install_entries(
+            &context,
+            entries,
+            &mut plugins,
+            &mut Vec::new(),
+            Some(&mut summaries),
+        )?;
+        let failures = summaries
+            .rows
+            .into_iter()
+            .filter_map(|row| {
+                row.failure
+                    .map(|failure| ((row.file, row.slot), failure.reason))
+            })
+            .collect();
+        Ok((plugins, failures))
     }
 
     /// Keep original slots stable for ID ownership and approval. Only the projected layout
@@ -248,13 +228,7 @@ impl Engine<'_> {
         heading: Option<&Heading<'_>>,
     ) -> io::Result<()> {
         let (mut previous, earlier_errors) = match heading {
-            Some(edit)
-                if !self.plugins.is_empty()
-                    && result
-                        .candidates
-                        .iter()
-                        .any(|(_, entries)| entries.iter().any(|entry| !entry.selected)) =>
-            {
+            Some(edit) if !self.plugins.is_empty() => {
                 self.original_plugins(edit, &result.candidates)?
             }
             _ => Default::default(),
@@ -282,7 +256,6 @@ impl Engine<'_> {
                 selected.as_mut(),
             )?;
             let mut summaries = context::Summaries::default();
-            let mut reads = BTreeSet::new();
             if !self.plugins.is_empty() {
                 context::install_entries(
                     self.context,
@@ -291,32 +264,27 @@ impl Engine<'_> {
                     &mut errors,
                     heading.map(|_| &mut summaries),
                 )?;
-                if resolve::normalize(
+                if scope::normalize(
                     self.index,
                     complete,
                     &mut result.candidates,
                     self.plugins,
                     &mut previous,
-                    &mut reads,
+                    selected.as_mut(),
                     &mut errors,
                 )? {
                     continue;
                 }
             }
-            if let Some(selected) = selected {
-                if let Some(path) = selected.affected.iter().find(|path| invalid(path)) {
+            if let Some(mut selected) = selected {
+                if let Some(path) = selected.files.keys().find(|path| invalid(path)) {
                     return Err(io::Error::other(format!(
                         "{}: fix the invalid view plugin or finish its update before renaming",
                         path.display()
                     )));
                 }
-                result.contributors = summaries.contributors(
-                    &selected.affected,
-                    reads,
-                    &earlier_errors,
-                    &mut errors,
-                )?;
-                result.revisions = selected.revisions;
+                selected.validate(&plan, summaries, &earlier_errors, self.plugins, &mut errors)?;
+                result.scope = selected;
             }
             result.errors.extend(errors);
             result.warnings = warnings;
