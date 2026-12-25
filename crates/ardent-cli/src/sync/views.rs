@@ -564,9 +564,8 @@ fn reconcile(
         let result =
             files::move_whole_view(root, files, path, destination, group.len()).and_then(|moved| {
                 if !moved {
-                    for (_, _, entry) in group {
-                        files::move_entry(root, files, path, destination, entry)?;
-                    }
+                    let entries: Vec<_> = group.iter().map(|(_, _, entry)| entry).collect();
+                    files::move_entries(root, files, path, destination, &entries)?;
                 }
                 Ok(())
             });

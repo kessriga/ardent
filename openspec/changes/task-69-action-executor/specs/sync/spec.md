@@ -39,6 +39,13 @@ edits. Sync SHALL never publish a rejected rename.
 - **WHEN** the editor saves the view after the source exchange but before refresh
 - **THEN** Ardent reports a refresh conflict and preserves both the renamed heading and the editor's view
 
+#### Scenario: Several entries move into an existing view
+
+- **WHEN** sync moves a group of entries from one view into another
+- **THEN** the destination has the same order as if sync had inserted each arriving entry by ID
+- **AND** an interruption after saving the destination leaves each move recoverable without duplicating or losing an
+  entry
+
 #### Scenario: Publication never started
 
 - **WHEN** the action fails its last check after staging and the reader runs sync twice

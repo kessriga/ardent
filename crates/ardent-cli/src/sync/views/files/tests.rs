@@ -29,12 +29,12 @@ fn interrupt_entry(root: &Path, source: &str, destination: &str, yaml: &str) -> 
     let entry = files[Path::new(source)].view.entries[0].clone();
     fs::write(root.join(source), format!("{yaml}\n# edited during sync\n"))?;
     assert!(
-        move_entry(
+        move_entries(
             root,
             &mut files,
             Path::new(source),
             Path::new(destination),
-            &entry
+            &[&entry]
         )
         .is_err()
     );
@@ -179,12 +179,12 @@ fn rewriting_a_private_view_preserves_its_access_mode() -> TestResult {
         0o600
     );
     let entry = stored.view.entries[0].clone();
-    move_entry(
+    move_entries(
         root,
         &mut files,
         Path::new(SOURCE),
         Path::new(DESTINATION),
-        &entry,
+        &[&entry],
     )?;
     assert_eq!(
         fs::metadata(root.join(DESTINATION))?.permissions().mode() & 0o777,
@@ -227,5 +227,50 @@ fn whole_view_rename_requires_an_empty_destination_and_all_entries() -> TestResu
     assert!(move_whole_view(root, &mut files, source, destination, 2)?);
     assert_eq!(fs::read_to_string(root.join(destination))?, text);
     assert!(!root.join(source).exists());
+    Ok(())
+}
+
+#[test]
+fn grouped_moves_preserve_existing_order_and_recover_each_entry() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let source = Path::new(SOURCE);
+    let destination = Path::new(DESTINATION);
+    let make = |digits: &str| -> io::Result<ViewFile> {
+        let mut view = parse(ENTRY.as_bytes())?;
+        let template = view.entries.remove(0);
+        view.entries = digits
+            .chars()
+            .map(|digit| {
+                let mut entry = template.clone();
+                entry.id = Some(format!("{digit}k2m9qx7tb"));
+                entry
+            })
+            .collect();
+        Ok(view)
+    };
+    let incoming = make("624")?;
+    let existing = make("531")?;
+    let mut expected = existing.clone();
+    for entry in &incoming.entries {
+        expected.insert_by_id(entry.clone());
+    }
+    layout::write_atomic(root, source, yaml::to_string(&incoming)?.as_bytes())?;
+    layout::write_atomic(root, destination, yaml::to_string(&existing)?.as_bytes())?;
+    let mut files = scan(root)?;
+    let entries: Vec<_> = incoming.entries.iter().collect();
+    fs::write(
+        root.join(source),
+        yaml::to_string(&incoming)? + "# changed\n",
+    )?;
+    assert!(move_entries(root, &mut files, source, destination, &entries).is_err());
+    assert_eq!(scan(root)?[destination].view, expected);
+    assert_eq!(scan(root)?[source].view, incoming);
+    for _ in 0..2 {
+        recover_clean(root)?;
+        assert!(pending_endpoints(root)?.is_empty());
+        assert_eq!(scan(root)?[destination].view, expected);
+        assert!(!root.join(source).exists());
+    }
     Ok(())
 }

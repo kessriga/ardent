@@ -1,5 +1,5 @@
 //! A receipt survives cache deletion between destination publication and source removal.
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -122,14 +122,14 @@ pub(in crate::sync::views) fn move_whole_view(
     Ok(true)
 }
 
-pub(in crate::sync::views) fn move_entry(
+pub(in crate::sync::views) fn move_entries(
     root: &Path,
     files: &mut Files,
     source: &Path,
     destination: &Path,
-    entry: &ViewEntry,
+    entries: &[&ViewEntry],
 ) -> io::Result<()> {
-    move_with_limit(root, files, source, destination, entry, MAX_SOURCE_BYTES)
+    move_with_limit(root, files, source, destination, entries, MAX_SOURCE_BYTES)
 }
 
 pub(super) fn move_with_limit(
@@ -137,43 +137,56 @@ pub(super) fn move_with_limit(
     files: &mut Files,
     source: &Path,
     destination: &Path,
-    entry: &ViewEntry,
+    entries: &[&ViewEntry],
     limit: usize,
 ) -> io::Result<()> {
-    let movement = Move {
-        schema: 1,
-        source: source.to_owned(),
-        destination: destination.to_owned(),
-        entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
-    };
     let target = files.entry(destination.to_owned()).or_default();
     let mut view = target.view.clone();
-    view.insert_by_id(entry.clone());
+    super::merge_entries(&mut view, entries.iter().copied().cloned().collect());
     let text = serialize(&view, limit)?;
+    parse_view(destination, text.as_bytes())?;
     target.check_revision(root, destination)?;
-    let receipt = movement.record(root)?;
+    // Each existing receipt can recover its own entry if either grouped write is interrupted.
+    let mut receipts = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let movement = Move {
+            schema: 1,
+            source: source.to_owned(),
+            destination: destination.to_owned(),
+            entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
+        };
+        receipts.push(movement.record(root)?);
+    }
     target.publish(root, destination, view, source, &text, || Ok(()))?;
     target.check_revision(root, destination)?;
-    remove_entry(root, files, source, entry)?;
-    remove_receipt(root, &receipt)
+    remove_entries(root, files, source, entries)?;
+    for receipt in receipts {
+        fs::remove_file(root.join(receipt))?;
+    }
+    layout::sync_dir(&root.join(RECEIPTS))
 }
 
-fn remove_entry(
+fn remove_entries(
     root: &Path,
     files: &mut Files,
     source: &Path,
-    entry: &ViewEntry,
+    entries: &[&ViewEntry],
 ) -> io::Result<()> {
     let stored = files
         .get_mut(source)
         .ok_or_else(|| io::Error::other("source view is missing"))?;
+    let mut pending: BTreeMap<_, _> = entries.iter().map(|&entry| (&entry.id, entry)).collect();
     let mut view = stored.view.clone();
-    let index = view
-        .entries
-        .iter()
-        .position(|e| e == entry)
-        .ok_or_else(|| io::Error::other("source entry changed during move"))?;
-    view.entries.remove(index);
+    view.entries.retain(|entry| {
+        if pending.get(&entry.id) == Some(&entry) {
+            pending.remove(&entry.id);
+            return false;
+        }
+        true
+    });
+    if !pending.is_empty() {
+        return Err(io::Error::other("source entry changed during move"));
+    }
     stored.save(root, source, view)
 }
 
@@ -307,7 +320,7 @@ pub(super) fn finish(root: &Path, files: &mut Files, pending: &Move) -> io::Resu
                 && target.view.entries.contains(entry)
             {
                 let entry = entry.clone();
-                remove_entry(root, files, &pending.source, &entry)?;
+                remove_entries(root, files, &pending.source, &[&entry])?;
                 break;
             }
         }
