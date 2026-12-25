@@ -16,7 +16,7 @@ use ardent_eval::predicates;
 use ardent_format::{RuntimeError, ViewPlugin};
 
 use super::source::read_relative as read_regular;
-use super::{CacheNames, Report, config_references::Repair};
+use super::{CacheNames, Report};
 use crate::tracked::TrackedFile;
 
 mod action_overrides;
@@ -67,6 +67,7 @@ struct Candidate {
     entry: ViewEntry,
     destination: PathBuf,
     valid: bool,
+    selected: bool,
 }
 
 type Candidates = Vec<(PathBuf, Vec<Candidate>)>;
@@ -95,81 +96,6 @@ fn blocked(root: &Path, path: &Path, unreadable: &HashSet<PathBuf>) -> bool {
                 same_file::is_same_file(root.join(current), root.join(pending)).unwrap_or(false)
             })
     })
-}
-
-fn preserve_defaults(entries: &[Candidate], can_check_targets: bool) -> bool {
-    entries.iter().any(|candidate| {
-        candidate.entry.properties.values().any(|member| {
-            (!candidate.valid && member.explicit_default().is_some())
-                || (!can_check_targets && member.default_references().next().is_some())
-        })
-    })
-}
-
-fn checked_repair(
-    report: &mut Report,
-    candidates: &mut Candidates,
-    index: &AnchorIndex<'_>,
-    unreadable: &mut HashSet<PathBuf>,
-    validator: Option<&mut RequirementValidator>,
-    repair: Option<Repair>,
-    config_refs: &[Reference],
-) -> (Option<Repair>, HashSet<PathBuf>) {
-    let definitions = repair
-        .as_ref()
-        .map_or(&report.tag_definitions, |r| &r.config.tag_definitions);
-    report.conflicting_tag_nodes = tags::validate(
-        candidates,
-        definitions,
-        index,
-        &report.values,
-        &mut report.errors,
-    );
-    // Only standalone sync treats a broken local declaration as a verification error.
-    let (protected, invalid_receivers) = validator
-        .map(|validator| {
-            requirements::check_candidates(definitions, report, candidates, index, validator)
-        })
-        .unwrap_or_default();
-    for message in invalid_receivers {
-        if !report.errors.contains(&message) {
-            report.errors.push(message);
-        }
-    }
-    let mut invalid_field = false;
-    let can_check_targets = report.outlines_complete && unreadable.is_empty();
-    if can_check_targets {
-        for (owner, message) in tags::validate_references(
-            candidates,
-            definitions,
-            index,
-            repair.as_ref().map_or(config_refs, |r| &r.config.refs),
-        ) {
-            match owner {
-                tags::ReferenceOwner::Field => invalid_field = true,
-                tags::ReferenceOwner::Default => report.invalid_config_value = true,
-                tags::ReferenceOwner::Local(path) => {
-                    unreadable.insert(path);
-                }
-            }
-            if !report.errors.contains(&message) {
-                report.errors.push(message);
-            }
-        }
-    }
-    for (path, entries) in candidates.iter() {
-        if preserve_defaults(entries, can_check_targets) {
-            unreadable.insert(path.clone());
-        }
-    }
-    let repair = repair.filter(|repair| {
-        // Existing anchors may still follow moves when an unrelated field is invalid.
-        protected.is_empty()
-            && !report.invalid_config_value
-            && (can_check_targets || !repair.has_reference_defaults())
-            && (!invalid_field || repair.recovers_existing)
-    });
-    (repair, protected)
 }
 
 fn reviewed_files(
@@ -231,7 +157,7 @@ pub(super) fn sync(
     let strict = matches!(mode, super::Run::Once);
     let validate_values = strict && requirements::has_value_checks(&report.tag_definitions, &files);
     // Only sync checks the full catalog, even when there are no required values.
-    let mut signature = context::signature(report, plugins, complete, &files, strict);
+    let signature = context::signature(report, plugins, complete, &files, strict);
     let mut previous = (complete && report.errors.is_empty() && unreadable.is_empty())
         .then(|| context::read(root))
         .flatten();
@@ -301,177 +227,123 @@ pub(super) fn sync(
         complete,
     )?;
     let index = context.index();
-    let mut repair = if !verified
-        && !invalid_catalog
+    let reconcile::Resolution {
+        plan,
+        candidates,
+        repair,
+        protected,
+        ..
+    } = reconcile::Engine {
+        root,
+        files: &files,
+        context: &context,
+        index: &index,
+        plugins,
+        invalid_views,
+        unreadable: &mut unreadable,
+    }
+    .prepare(reconcile::Goal::Project {
+        report,
+        validator: strict.then_some(&mut validator),
+        config_refs,
+        verified,
+        invalid_catalog,
+    })?;
+    if invalid_catalog {
+        return Ok(());
+    }
+    let mut config_refs = Cow::Borrowed(config_refs);
+    if let Some(repair) = repair
         && let Some(original) = &report.config_reference_source
     {
-        Repair::prepare(
+        let (text, config) = repair.publish(root, original)?;
+        report.tag_definitions = config.tag_definitions;
+        config_refs = Cow::Owned(config.refs);
+        report.config_reference_source = Some(text);
+    }
+    if browsing {
+        report.orphaned_references = candidates
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .flat_map(|candidate| &candidate.entry.refs)
+            .chain(config_refs.iter())
+            .filter(|reference| reference.status.is_orphan())
+            .map(|reference| reference.path.clone())
+            .collect();
+        report.authored_view_nodes = candidates
+            .iter()
+            .filter(|(path, _)| !tags::is_tag_file(path))
+            .flat_map(|(_, entries)| entries)
+            .filter(|candidate| {
+                candidate.valid
+                    && !candidate.entry.fields.is_empty()
+                    && !candidate.entry.anchor.link.status.is_orphan()
+            })
+            .map(|candidate| candidate.entry.anchor.link.path.clone())
+            .collect();
+    }
+    drop(candidates);
+    if !verified {
+        let invalid_tags = plan.publish(root, &mut files, &mut unreadable, &mut report.errors);
+        unreadable.extend(invalid_tags);
+        unreadable.extend(protected);
+    }
+    if needs_targets {
+        report.reference_targets = reference_choices::Targets::from_files(
             root,
-            original,
-            &report.tag_definitions,
-            &index,
-            complete,
-            files
-                .values()
-                .flat_map(|file| &file.view.entries)
-                .flat_map(|entry| &entry.refs),
-        )?
-    } else {
-        None
-    };
-    let mut config_refs = Cow::Borrowed(config_refs);
-    // A move can change backlink ordering. Recheck against the resulting file layout.
-    for _ in 0..32 {
-        let mut candidates = resolve::entries(
-            root,
-            &files,
             &context,
-            (&index, &report.tag_definitions),
-            resolve::Scope::Project { complete },
-            &mut unreadable,
-            &mut report.errors,
-        )?;
-        let protected = if !verified {
-            let (checked, protected) = checked_repair(
-                report,
-                &mut candidates,
-                &index,
-                &mut unreadable,
-                strict.then_some(&mut validator),
-                repair.take(),
-                &config_refs,
-            );
-            // Local errors need resolved anchors, but a broken catalog must never publish repairs.
-            if invalid_catalog {
-                return Ok(());
-            }
-            if let Some(repair) = checked
-                && let Some(original) = &report.config_reference_source
-            {
-                let (text, config) = repair.publish(root, original)?;
-                report.tag_definitions = config.tag_definitions;
-                config_refs = Cow::Owned(config.refs);
-                report.config_reference_source = Some(text);
-            }
-            resolve::normalize(
-                &context,
-                &index,
-                complete,
-                &mut candidates,
-                plugins,
-                &mut report.errors,
-                |_, _, _| true,
-            )?;
-            protected
-        } else {
-            HashSet::new()
-        };
-        if matches!(mode, super::Run::Browse { .. }) {
-            report.orphaned_references = candidates
-                .iter()
-                .flat_map(|(_, entries)| entries)
-                .flat_map(|candidate| &candidate.entry.refs)
-                .chain(config_refs.iter())
-                .filter(|reference| reference.status.is_orphan())
-                .map(|reference| reference.path.clone())
-                .collect();
-            report.authored_view_nodes = candidates
-                .iter()
-                .filter(|(path, _)| !tags::is_tag_file(path))
-                .flat_map(|(_, entries)| entries)
-                .filter(|candidate| {
-                    candidate.valid
-                        && !candidate.entry.fields.is_empty()
-                        && !candidate.entry.anchor.link.status.is_orphan()
-                })
-                .map(|candidate| candidate.entry.anchor.link.path.clone())
-                .collect();
-        }
-        if verified {
-            if needs_targets {
-                report.reference_targets = reference_choices::Targets::from_files(
-                    root,
-                    &context,
-                    &files,
-                    &unreadable,
-                    &report.tag_definitions,
-                );
-            }
-            if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(root, &files, &report.tag_definitions)?;
-            }
-            return context::install(&context, &candidates, plugins, &mut report.errors);
-        }
-        let plan = ViewPlan::prepare(
-            root,
             &files,
             &unreadable,
-            candidates,
-            |path| preserve(path) || blocked(root, path, &protected),
-            (&mut report.errors, &mut report.warnings),
-            None,
-        )?;
-        let invalid_tags = plan.publish(root, &mut files, &mut unreadable, &mut report.errors);
-        let next = context::signature(report, plugins, complete, &files, strict);
-        if next == signature {
-            unreadable.extend(invalid_tags);
-            unreadable.extend(protected);
-            if needs_targets {
-                report.reference_targets = reference_choices::Targets::from_files(
-                    root,
-                    &context,
-                    &files,
-                    &unreadable,
-                    &report.tag_definitions,
-                );
-            }
-            let prior_warnings = report.warnings.len();
-            if validate_values {
-                report.views = plugins.to_vec();
-                let failures = predicates::tag_failures(&report.tag_definitions, report)?;
-                report.warnings.extend(failures.into_values());
-                let mut checks = context::Checks::new(
-                    report,
-                    complete
-                        && report.errors.is_empty()
-                        && !context.incomplete_children
-                        && unreadable.is_empty(),
-                    &files,
-                    previous,
-                );
-                let warnings = requirements::warnings(
-                    root,
-                    report,
-                    context.outlines.iter().filter(|(file, _)| {
-                        unreadable.is_empty()
-                            || !blocked(root, &view_path(file, TAG_VIEW), &unreadable)
-                    }),
-                    &files,
-                    &mut checks,
-                )?;
-                records = checks.current;
-                report.warnings.extend(warnings);
-            }
-            identity::remember(root, &files);
-            if matches!(mode, super::Run::Browse { .. }) {
-                report.positions = identity::positions(root, &files, &report.tag_definitions)?;
-            }
-            if report.errors.is_empty() {
-                backlinks::save(root, &files)?;
-                if complete && unreadable.is_empty() && !context.incomplete_children {
-                    context::save(root, &next, &report.warnings[prior_warnings..], records)?;
-                }
-                for (path, after) in &mut report.reviewed_tags {
-                    *after = files.get(path).and_then(|f| f.digest.clone());
-                }
-            }
-            return Ok(());
-        }
-        signature = next;
+            &report.tag_definitions,
+        );
     }
-    Err(io::Error::other(
-        "stored view fields did not stabilize after moving entries",
-    ))
+    if verified {
+        if browsing {
+            report.positions = identity::positions(root, &files, &report.tag_definitions)?;
+        }
+        return Ok(());
+    }
+    let next = context::signature(report, plugins, complete, &files, strict);
+    let prior_warnings = report.warnings.len();
+    if validate_values {
+        report.views = plugins.to_vec();
+        let failures = predicates::tag_failures(&report.tag_definitions, report)?;
+        report.warnings.extend(failures.into_values());
+        let mut checks = context::Checks::new(
+            report,
+            complete
+                && report.errors.is_empty()
+                && !context.incomplete_children
+                && unreadable.is_empty(),
+            &files,
+            previous,
+        );
+        let warnings = requirements::warnings(
+            root,
+            report,
+            context.outlines.iter().filter(|(file, _)| {
+                unreadable.is_empty() || !blocked(root, &view_path(file, TAG_VIEW), &unreadable)
+            }),
+            &files,
+            &mut checks,
+        )?;
+        records = checks.current;
+        report.warnings.extend(warnings);
+    }
+    identity::remember(root, &files);
+    if matches!(mode, super::Run::Browse { .. }) {
+        report.positions = identity::positions(root, &files, &report.tag_definitions)?;
+    }
+    if report.errors.is_empty() {
+        backlinks::save(root, &files)?;
+        if complete && unreadable.is_empty() && !context.incomplete_children {
+            context::save(root, &next, &report.warnings[prior_warnings..], records)?;
+        }
+        for (path, after) in &mut report.reviewed_tags {
+            *after = files.get(path).and_then(|f| f.digest.clone());
+        }
+    }
+    Ok(())
 }
 
 fn parse(bytes: &[u8]) -> io::Result<ViewFile> {

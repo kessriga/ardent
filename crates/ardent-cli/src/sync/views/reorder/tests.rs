@@ -374,17 +374,10 @@ fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
                 entry,
                 destination: if i == 0 { VIEW.into() } else { INCOMING.into() },
                 valid: true,
+                selected: true,
             })
             .collect();
-        ViewPlan::prepare(
-            Path::new("."),
-            &all,
-            &Default::default(),
-            vec![(VIEW.into(), entries)],
-            |_| false,
-            (&mut Vec::new(), &mut Vec::new()),
-            None,
-        )
+        ViewPlan::from_candidates(&all, vec![(VIEW.into(), entries)])
     };
     let check = |view, limit| prepare(view)?.checked_results(limit).map(|_| ());
     let plan = prepare(incomplete)?;

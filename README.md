@@ -1236,8 +1236,11 @@ unrelated list item in a separate view leaves approval valid.
 
 If a stored path has disappeared, Ardent checks other tracked files before it treats a fingerprint match as unique. The
 preview includes declaration references that follow the heading. If several nodes match, Ardent marks the chosen match
-as unconfirmed and keeps the previous path. Enabled view plugins check the proposed values. If an affected view has a
-broken plugin manifest, fix it before retrying the rename.
+as unconfirmed and keeps the previous path. View plugins check the proposed values using the backlink order after the
+move. If a plugin stores the first backlink's summary, the rename saves the new summary even when the entry has no
+direct link to the heading. To find these changes, Ardent may read all tracked outlines when a stored view uses an
+enabled plugin. Review includes the changed fields. Unrelated repairs wait for sync. If an affected view has a broken
+plugin manifest, fix it before retrying the rename.
 
 Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. If an ID
 occurs more than once, the preview shows which entry gets a new ID. Later steps in an approved plan use the same IDs and

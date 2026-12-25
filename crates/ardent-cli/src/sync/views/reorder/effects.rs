@@ -6,11 +6,13 @@ use super::{
 };
 use crate::sync::actions::{StagedSource, discovery::SourceCatalog};
 use crate::sync::views::{
-    ActionTags, Context, EntryMetadata, ViewPlan, children, identity::HeadingPositions,
-    reconcile::HeadingViews, resolve, view_path,
+    ActionTags, Context, EntryMetadata, ViewPlan, children,
+    identity::HeadingPositions,
+    reconcile::{Engine, Goal, Heading, Resolution},
+    resolve, view_path,
 };
 use ardent_core::outline::Outline;
-use ardent_core::tags::{TAG_VIEW, TagDefinitions};
+use ardent_core::tags::TagDefinitions;
 use ardent_core::view::{self, FieldValue, Fields, ViewEntry, ViewFile};
 use std::sync::Arc;
 
@@ -61,6 +63,7 @@ pub(in crate::sync) struct Document<'a> {
     pub file: &'a str,
     pub bytes: &'a [u8],
     pub outline: &'a Outline,
+    pub original: &'a Outline,
     pub definitions: &'a TagDefinitions,
     pub metadata: Option<&'a EntryMetadata>,
     pub catalog: &'a SourceCatalog,
@@ -69,12 +72,6 @@ pub(in crate::sync) struct Document<'a> {
 }
 
 impl Effects {
-    fn touches_destination(&self, entry: &ViewEntry, project: Option<&BTreeSet<String>>) -> bool {
-        let mut found = false;
-        entry.visit_node_paths(project, |path| found |= self.destinations.contains(path));
-        found
-    }
-
     pub(in crate::sync) fn check_sync_views(&self, dir: &Path) -> io::Result<()> {
         let config = Path::new(config::FILE_NAME);
         if self.repair.is_some() && !self.writes.contains_key(config) {
@@ -107,65 +104,21 @@ impl Effects {
         Ok(self.plan)
     }
 
-    fn resolve_views(
+    fn apply_resolution(
         &mut self,
-        dir: &Path,
         all: &files::Files,
         before: &BTreeMap<PathBuf, ViewFile>,
-        context: &Context,
-        document: Document<'_>,
-        plugins: &mut ViewPlugins,
+        resolved: Resolution,
     ) -> io::Result<()> {
-        let index = context.index();
-        let mut errors = Vec::new();
-        let mut unreadable = Default::default();
-        let mut candidates = resolve::entries(
-            dir,
-            all,
-            context,
-            (&index, document.definitions),
-            resolve::Scope::Document {
-                file: document.file,
-                bytes: document.bytes,
-                staged: document.staged,
-            },
-            &mut unreadable,
-            &mut errors,
-        )?;
-        resolve::normalize(
-            context,
-            &index,
-            true,
-            &mut candidates,
-            &mut plugins.loaded,
-            &mut errors,
-            |path, slot, entry| {
-                let input = &all[path].view.entries[slot];
-                before
-                    .get(path)
-                    .is_some_and(|old| &old.entries[slot] != input)
-                    || self.touches_destination(input, None)
-                    || self.touches_destination(entry, None)
-            },
-        )?;
-        let mut affected: BTreeSet<_> = before.keys().cloned().collect();
-        for (path, entries) in &mut candidates {
+        for (path, entries) in &resolved.candidates {
             let raw = &all[path].view;
             let original = before.get(path).unwrap_or(raw);
             for ((old, input), candidate) in original.entries.iter().zip(&raw.entries).zip(entries)
             {
-                let new = &candidate.entry;
-                let project = tags::is_tag_file(path).then_some(&self.literals);
-                if old == input
-                    && !self.touches_destination(input, project)
-                    && !self.touches_destination(new, project)
-                {
-                    if new != input {
-                        candidate.entry.clone_from(input);
-                    }
-                    candidate.destination.clone_from(path);
+                if !candidate.selected {
                     continue;
                 }
+                let new = &candidate.entry;
                 let moved = candidate.destination != *path;
                 if new == old && !moved {
                     continue;
@@ -186,51 +139,25 @@ impl Effects {
                         field_summary(&new.fields)?
                     ));
                 }
-                affected.insert(path.clone());
-                affected.insert(candidate.destination.clone());
             }
         }
-        self.metadata = document.metadata.cloned().unwrap_or_default();
-        self.plan = ViewPlan::prepare(
-            dir,
-            all,
-            &unreadable,
-            candidates,
-            |path| plugins.protected(path),
-            (&mut errors, &mut self.notes),
-            Some(HeadingViews {
-                affected: &mut affected,
-                metadata: &mut self.metadata,
-                revisions: &mut self.sync_views,
-            }),
-        )?;
-        for path in &affected {
-            plugins.check(path)?;
-        }
+        drop(resolved.candidates);
+        self.metadata = resolved.metadata;
+        self.declarations.extend(resolved.declarations);
+        self.notes.extend(resolved.warnings);
+        self.sync_views = resolved.revisions;
+        self.plan = resolved.plan;
         for (path, (before, _)) in &mut self.sync_views {
             *before = self.original.get(path).cloned();
         }
-        if !errors.is_empty() {
-            return Err(io::Error::other(errors.join("\n")));
-        }
         let results = self.plan.checked_results(MAX_SOURCE_BYTES)?;
-        for path in affected {
+        for path in self.sync_views.keys() {
             let view = results
                 .get(path.as_path())
                 .copied()
-                .or_else(|| all.get(&path).map(|stored| &stored.view))
-                .ok_or_else(|| conflict(&path))?;
-            self.rewritten.insert(&path, view.clone())?;
-        }
-        let entries = self
-            .rewritten
-            .views
-            .values()
-            .filter_map(|views| views.get(TAG_VIEW))
-            .flat_map(|view| &view.entries)
-            .filter(|entry| self.destinations.contains(&entry.anchor.link.path));
-        if let Some(path) = tags::duplicate_assignments(entries, &index).first() {
-            return Err(io::Error::other(tags::duplicate(path)));
+                .or_else(|| all.get(path).map(|stored| &stored.view))
+                .ok_or_else(|| conflict(path))?;
+            self.rewritten.insert(path, view.clone())?;
         }
         Ok(())
     }
@@ -246,6 +173,8 @@ impl Effects {
                 new.anchor.link.path,
                 field_summary(&new.fields)?
             )
+        } else if old.refs == new.refs && old.fields != new.fields {
+            format!("update stored fields with {}", field_summary(&new.fields)?)
         } else {
             "update references".to_owned()
         };
@@ -425,7 +354,7 @@ impl Relocation<'_> {
         }
         if let Some(document) = heading {
             let raw = effects.rewritten.config.as_deref().unwrap_or(text);
-            let mut plugins = ViewPlugins::load(dir, raw, &all, document.file)?;
+            let mut plugins = ViewPlugins::load(dir, raw, &all)?;
             let (context, project) = self.heading_context(dir, &all, raw, document, &plugins)?;
             effects.project_matches = project;
             let index = context.index();
@@ -439,22 +368,34 @@ impl Relocation<'_> {
                 .filter(|node| outline::remap_path(&reverse, &node.path).is_some())
                 .map(|node| node.path.clone())
                 .collect();
-            if let Some(repair) = config_references::Repair::heading(
-                dir,
-                raw,
-                document.definitions,
-                &index,
-                all.values()
-                    .flat_map(|file| &file.view.entries)
-                    .flat_map(|entry| &entry.refs),
-                &effects.destinations,
-                &mut effects.declarations,
-            )? {
+            let mut resolved = Engine {
+                root: dir,
+                files: &all,
+                context: &context,
+                index: &index,
+                plugins: &mut plugins.loaded,
+                invalid_views: &plugins.invalid,
+                unreadable: &mut Default::default(),
+            }
+            .prepare(Goal::Heading(Heading {
+                document: resolve::Document {
+                    file: document.file,
+                    bytes: document.bytes,
+                    staged: document.staged,
+                    original: document.original,
+                },
+                definitions: document.definitions,
+                config: raw,
+                before: &originals,
+                destinations: &effects.destinations,
+                metadata: document.metadata,
+            }))?;
+            if let Some(repair) = resolved.repair.take() {
                 let updated = repair.text.clone();
                 effects.repair = Some((raw.to_owned(), repair));
                 effects.rewritten.config = Some(updated);
             }
-            effects.resolve_views(dir, &all, &originals, &context, document, &mut plugins)?;
+            effects.apply_resolution(&all, &originals, resolved)?;
             let config_revision = effects.rewritten.config.as_ref().map(|updated| {
                 (
                     effects.original.get(&config),

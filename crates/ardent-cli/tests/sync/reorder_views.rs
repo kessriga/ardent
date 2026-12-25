@@ -22,6 +22,118 @@ fn assert_result(project: &Project, stdout: Vec<u8>, target: &str) -> TestResult
     Ok(())
 }
 
+fn install_test_view(project: &Project) -> TestResult {
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\nviews: {test-view: {}}\n",
+    )?;
+    project.write(
+        ".ardent/plugins/test-view/plugin.yaml",
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        project.path(".ardent/plugins/test-view/view.wasm"),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
+    for approved in [false, true] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("b.md", "# B\n")?;
+        project.write("y.md", "# Y\n")?;
+        project.write("z.md", "# Z\n")?;
+        let view = |file: &str| format!(".ardent/views/{file}.md/test-view.yaml");
+        for (file, anchor, fields) in [
+            (
+                "a",
+                "notes.md#Design",
+                "text: First, link: '@[README.md#Readme]'",
+            ),
+            ("b", "b.md#B", "text: Second, link: '@[README.md#Readme]'"),
+            ("y", "y.md#Y", "target: 'README.md#Readme'"),
+            (
+                "z",
+                "z.md#Z",
+                "target: 'README.md#Readme', link: '@[notes.md#Plan]'",
+            ),
+        ] {
+            project.write(&view(file), &format!("schema: 1\nentries:\n- anchor: {{path: '{anchor}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{{fields}}}\n"))?;
+        }
+        project.sync()?.assert_success();
+        let unrelated = "schema: 1\nentries:\n- anchor: {path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}\n  fields: {file: b.md}\n";
+        project.write(&view("docs/spec"), unrelated)?;
+        let observer = project.path(&view("z"));
+        let indirect = project.path(&view("y"));
+        assert!(fs::read_to_string(&indirect)?.contains("link-summary: First"));
+        let before = fs::read_to_string(&observer)?;
+        assert!(before.contains("link-summary: First"), "{before}");
+        let args = ["notes.md#Plan", "set-property", "name", "Design"];
+        let command = || {
+            let mut cmd = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
+            cmd.current_dir(project.root()).arg("action");
+            cmd
+        };
+        let mut run = command();
+        run.arg("run");
+        if approved {
+            let preview = command().arg("preview").args(args).output()?;
+            assert!(
+                preview.status.success(),
+                "{}",
+                String::from_utf8_lossy(&preview.stderr)
+            );
+            let review: serde_json::Value = serde_json::from_slice(&preview.stdout)?;
+            assert!(
+                review["notes"]
+                    .as_array()
+                    .ok_or("missing notes")?
+                    .iter()
+                    .any(|note| note
+                        .as_str()
+                        .is_some_and(|text| text.contains("y.md#Y") && text.contains("Second"))),
+                "{review}"
+            );
+            run.args([
+                "--digest",
+                review["digest"].as_str().ok_or("missing approval")?,
+            ]);
+            assert_eq!(fs::read_to_string(&observer)?, before);
+            assert!(project.path(&view("a")).exists());
+        }
+        let result = run.args(args).output()?;
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(!project.path(&view("a")).exists());
+        let published = fs::read_to_string(&observer)?;
+        assert!(
+            published.contains("link-summary: Second") && published.contains("@[notes.md#Design]"),
+            "{published}"
+        );
+        assert_eq!(
+            fs::read_to_string(project.path(&view("docs/spec")))?,
+            unrelated
+        );
+        let updated = fs::read_to_string(&indirect)?;
+        assert!(updated.contains("link-summary: Second"), "{updated}");
+        let moved = fs::read(project.path(&view("notes")))?;
+        fs::remove_dir_all(project.path(".ardent/cache"))?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(&observer)?, published);
+        assert_eq!(fs::read_to_string(&indirect)?, updated);
+        assert_eq!(fs::read(project.path(&view("notes")))?, moved);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_checkbox_swap_keeps_both_deadlines_and_an_incoming_reference() -> TestResult {
     swap_checkboxes("- [x] Hang shelf")?;
@@ -37,19 +149,7 @@ fn swap_checkboxes(second: &str) -> TestResult {
     let two = "notes.md#list.1/item.2";
     project.write(file, &format!("- [ ] Buy paint\n{second}\n"))?;
     let observer = ".ardent/views/docs/spec.md/test-view.yaml";
-    project.write(
-        ".ardent/config.yaml",
-        "schema: 1\nformats: {markdown: {}}\nviews: {test-view: {}}\n",
-    )?;
-    project.write(
-        ".ardent/plugins/test-view/plugin.yaml",
-        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
-    )?;
-    fs::copy(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../ardent-format/tests/components/test-view.wasm"),
-        project.path(".ardent/plugins/test-view/view.wasm"),
-    )?;
+    install_test_view(&project)?;
     project.write(observer, &format!("schema: 1\nentries:\n  - anchor: {{path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{target: '{one}'}}\n  - anchor: {{path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{target: '{two}'}}\n"))?;
     project.write(view, &format!(
         "schema: 1\nentries:\n  - id: 4k2m9qx7tb\n    anchor: {{path: '{one}', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{deadline: '2027-01-03'}}\n  - id: m3tz8e5kdp\n    anchor: {{path: '{two}', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{deadline: '2027-02-14'}}\n"

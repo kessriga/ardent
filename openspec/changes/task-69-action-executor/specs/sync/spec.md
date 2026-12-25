@@ -26,6 +26,18 @@ edits. Sync SHALL never publish a rejected rename.
 - **AND** it leaves the unrelated view unchanged
 - **AND** a later sync keeps the same ID, creation time and quote status
 
+#### Scenario: Moving an entry changes which backlink a plugin sees first
+
+- **GIVEN** two view entries reference the same node and a plugin stores the first backlink's summary in two other
+  entries
+- **AND** a heading rename moves the first entry after the second
+- **AND** only one of the entries that store the summary links directly to the heading
+- **WHEN** a caller saves the rename directly or with approval
+- **THEN** both entries already contain the second entry's summary when the action finishes
+- **AND** a preview shows the indirect change before approval
+- **AND** the rename leaves an unrelated stale field unchanged
+- **AND** a fresh sync without cached structures leaves the moved entry and both updated entries unchanged
+
 #### Scenario: A sibling loses its numbered suffix
 
 - **GIVEN** `notes.md` contains two sibling headings named `Plan`

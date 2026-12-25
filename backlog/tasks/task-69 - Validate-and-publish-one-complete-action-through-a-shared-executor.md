@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 20:12'
+updated_date: '2026-12-25 21:04'
 labels: []
 dependencies:
   - TASK-68
@@ -96,6 +96,11 @@ Address all eight review findings before TASK-70. Use current project matches, v
 recovery in the prepared result. Bind duplicate ID decisions to approval, leave unrelated conflicts alone and reuse
 generated metadata across hosted steps. Group moves by destination and source so one batch retains bounded copies.
 Recheck the CLI cases, hosted plan execution, storage limits and recovery, then time the fast gate.
+
+Reproduce the backlink change after a heading move with direct and approved actions. Give one in-memory engine ownership
+of view resolution, validation, normalization, ID assignment, moves and convergence. Pass its final state to review and
+publish only prepared writes. Preserve the existing recovery protocol and sync error isolation. Compare saved views to a
+fresh sync and run the timed fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -187,4 +192,15 @@ sides of the YAML and 64 MiB limits. Two syncs recovered interrupted moves of 32
 from 64 files without duplicates. With 320 source files supplying one 1 KiB comment each, the debug preview took 0.35
 seconds and peaked at 124 MiB, down from 4.31 seconds and 214 MiB. The maintainer’s full just check and the OpenSpec
 archive remain pending.
+
+Heading edits and standalone sync now reconcile views in memory before publication. Plugins see the final backlink
+order. Comparing the same input before and after the edit includes indirect changes in review and leaves unrelated stale
+fields alone. Preserved files still contribute resolved references.
+
+The timed just check-fast passed in 562.59 seconds without new exclusions. All 41 heading cases and 155 sync cases
+passed. Direct and approved edits saved the new first backlink summary before a fresh sync. A filename-only lookup
+followed the rename and changing the contributing entry invalidated approval. The CLI also passed the ID, concurrent
+edit, manifest, YAML and 64 MiB limit checks. After interruptions during moves of 32 and 64 entries, two syncs left one
+copy of each entry. Previewing 320 source files took 0.36 seconds and peaked at 123 MiB in the debug CLI. The
+maintainer’s full gate and OpenSpec archive remain open.
 <!-- SECTION:NOTES:END -->

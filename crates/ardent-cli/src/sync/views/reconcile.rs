@@ -3,9 +3,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::{Candidates, Files, blocked, files, parse_view, tags};
+use super::{Candidates, Files, blocked, files, parse_view, resolve, tags};
+
 use ardent_core::view::{self, ViewEntry, ViewFile};
 use ardent_format::MAX_SOURCE_BYTES;
+mod engine;
+pub(super) use engine::{Engine, Goal, Heading, Resolution};
 
 /// Reuse generated values when a hosted plan prepares an earlier step again.
 #[derive(Clone, Debug, Default)]
@@ -37,10 +40,10 @@ impl EntryMetadata {
     }
 }
 
-pub(super) struct HeadingViews<'a> {
-    pub affected: &'a mut BTreeSet<PathBuf>,
-    pub metadata: &'a mut EntryMetadata,
-    pub revisions: &'a mut BTreeMap<PathBuf, (Option<String>, String)>,
+#[derive(Default)]
+struct HeadingViews {
+    affected: BTreeSet<PathBuf>,
+    revisions: BTreeMap<PathBuf, (Option<String>, String)>,
 }
 
 #[derive(Default)]
@@ -58,7 +61,7 @@ fn id_repairs(
     candidates: &Candidates,
     protected: impl Fn(&Path) -> bool,
     (errors, warnings): (&mut Vec<String>, &mut Vec<String>),
-    mut heading: Option<&mut HeadingViews<'_>>,
+    mut heading: Option<&mut HeadingViews>,
 ) -> Repairs {
     // Entries that cannot be rewritten keep their IDs regardless of file order.
     let mut owners = BTreeMap::new();
@@ -143,14 +146,16 @@ fn id_repairs(
     repairs
 }
 
-impl HeadingViews<'_> {
-    fn select(&mut self, candidates: &mut Candidates, repairs: &Repairs) -> io::Result<()> {
-        candidates.retain(|(path, _)| self.affected.contains(path));
+impl HeadingViews {
+    fn bind(&mut self, candidates: &Candidates, repairs: &Repairs) -> io::Result<()> {
         for path in self.affected.iter() {
             self.revisions.insert(path.clone(), (None, String::new()));
         }
         // Bind every ID replacement and its original owner, excluding fresh random values.
-        for (path, entries) in candidates.iter() {
+        for (path, entries) in candidates
+            .iter()
+            .filter(|(path, _)| self.affected.contains(path))
+        {
             let mut digest = blake3::Hasher::new();
             serde_json::to_writer(&mut digest, &repairs.get(path))?;
             for candidate in entries {
@@ -164,26 +169,38 @@ impl HeadingViews<'_> {
 }
 
 impl Plan {
-    pub(super) fn prepare(
+    #[cfg(test)]
+    pub(super) fn from_candidates(files: &Files, candidates: Candidates) -> io::Result<Self> {
+        Self::prepare(
+            Path::new("."),
+            files,
+            &candidates,
+            |_| false,
+            (&mut Vec::new(), &mut Vec::new()),
+            &mut EntryMetadata::default(),
+            None,
+        )
+    }
+
+    fn prepare(
         root: &Path,
         files: &Files,
-        unreadable: &HashSet<PathBuf>,
-        mut candidates: Candidates,
-        preserve: impl Fn(&Path) -> bool,
+        candidates: &Candidates,
+        protected: impl Fn(&Path) -> bool,
         diagnostics: (&mut Vec<String>, &mut Vec<String>),
-        mut heading: Option<HeadingViews<'_>>,
+        metadata: &mut EntryMetadata,
+        mut heading: Option<&mut HeadingViews>,
     ) -> io::Result<Self> {
-        let protected = |path: &Path| preserve(path) || blocked(root, path, unreadable);
         let repairs = id_repairs(
             root,
             files,
-            &candidates,
-            protected,
+            candidates,
+            &protected,
             diagnostics,
-            heading.as_mut(),
+            heading.as_deref_mut(),
         );
         if let Some(scope) = &mut heading {
-            scope.select(&mut candidates, &repairs)?;
+            scope.bind(candidates, &repairs)?;
         }
         let mut used = files
             .values()
@@ -192,32 +209,34 @@ impl Plan {
         let mut invalid_tags = HashSet::new();
         let mut moves = BTreeMap::<PathBuf, Vec<(PathBuf, ViewEntry)>>::new();
         let mut updates = BTreeMap::new();
-        let mut generated = EntryMetadata::default();
-        let metadata = heading.map_or(&mut generated, |scope| scope.metadata);
         for (path, entries) in candidates {
-            if protected(&path) {
+            if protected(path)
+                || heading
+                    .as_ref()
+                    .is_some_and(|scope| !scope.affected.contains(path))
+            {
                 continue;
             }
             let stored = files
-                .get(&path)
+                .get(path)
                 .ok_or_else(|| io::Error::other("missing source view"))?;
             let mut next = ViewFile::default();
             let mut insert = Vec::new();
             for (slot, (old, candidate)) in stored.view.entries.iter().zip(entries).enumerate() {
                 if !candidate.valid {
-                    if tags::is_tag_file(&path) {
-                        invalid_tags.extend([path.clone(), candidate.destination]);
+                    if tags::is_tag_file(path) {
+                        invalid_tags.extend([path.clone(), candidate.destination.clone()]);
                     }
                     next.entries.push(old.clone());
                     continue;
                 }
-                let mut entry = candidate.entry;
+                let mut entry = candidate.entry.clone();
                 let new_id = entry.id.is_none()
                     || repairs
-                        .get(&path)
+                        .get(path)
                         .is_some_and(|slots| slots.contains_key(&slot));
                 if new_id {
-                    entry.id = Some(metadata.allocate(&path, slot, &mut used)?);
+                    entry.id = Some(metadata.allocate(path, slot, &mut used)?);
                 }
                 entry.created.get_or_insert_with(|| {
                     metadata
@@ -225,9 +244,9 @@ impl Plan {
                         .get_or_insert_with(view::creation_time)
                         .clone()
                 });
-                if candidate.destination != path && !protected(&candidate.destination) {
+                if candidate.destination != *path && !protected(&candidate.destination) {
                     moves
-                        .entry(candidate.destination)
+                        .entry(candidate.destination.clone())
                         .or_default()
                         .push((path.clone(), entry.clone()));
                 }
@@ -239,7 +258,7 @@ impl Plan {
             }
             files::merge_entries(&mut next, insert);
             if next != stored.view || next.entries.is_empty() {
-                updates.insert(path, next);
+                updates.insert(path.clone(), next);
             }
         }
         let moves = files::Batch::prepare(files, &updates, moves)?;
@@ -255,6 +274,27 @@ impl Plan {
             .iter()
             .map(|(path, view)| (path.as_path(), view))
             .chain(self.moves.iter().flat_map(files::Batch::writes))
+    }
+
+    /// Overlay the planned writes in publication order, including both ends of a move.
+    fn entries<'a>(
+        &'a self,
+        candidates: &'a Candidates,
+    ) -> impl Iterator<Item = (&'a Path, &'a ViewEntry)> {
+        // Preserved files still contribute their resolved references to the plugin snapshot.
+        let mut layout = BTreeMap::new();
+        for (path, entries) in candidates {
+            let entries: Vec<_> = entries.iter().map(|candidate| &candidate.entry).collect();
+            layout.insert(path.as_path(), entries);
+        }
+        for (path, view) in self.writes() {
+            layout.insert(path, view.entries.iter().collect());
+        }
+        let mut ordered: Vec<_> = layout.into_iter().collect();
+        ordered.sort_by_cached_key(|(path, _)| resolve::file_order(path));
+        ordered
+            .into_iter()
+            .flat_map(|(path, entries)| entries.into_iter().map(move |entry| (path, entry)))
     }
 
     pub(super) fn checked_results(&self, limit: usize) -> io::Result<BTreeMap<&Path, &ViewFile>> {

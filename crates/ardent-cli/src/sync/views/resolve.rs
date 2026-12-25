@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ardent_core::outline::Outline;
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
+use ardent_core::view::{AnchorIndex, Fields, Reference, ViewEntry};
 use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
-use super::{Candidate, Candidates, Context, Files, blocked, context, plugin_name, view_path};
+use super::{Candidate, Candidates, Context, Files, blocked, plugin_name, view_path};
 
 use crate::sync::{actions::StagedSource, source};
 
@@ -37,15 +38,17 @@ impl Quotes<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Document<'a> {
+    pub file: &'a str,
+    pub bytes: &'a [u8],
+    pub staged: Option<&'a BTreeMap<String, StagedSource>>,
+    pub original: &'a Outline,
+}
+
 pub(super) enum Scope<'a> {
-    Project {
-        complete: bool,
-    },
-    Document {
-        file: &'a str,
-        bytes: &'a [u8],
-        staged: Option<&'a BTreeMap<String, StagedSource>>,
-    },
+    Project { complete: bool },
+    Document(Document<'a>),
 }
 
 pub(super) fn entries(
@@ -81,7 +84,7 @@ pub(super) fn entries(
                     resolve_refs(index, &mut entry, complete, project);
                     complete
                 }
-                Scope::Document { file, .. } => {
+                Scope::Document(Document { file, .. }) => {
                     index.resolve_file_refs(&mut entry, project, file);
                     ardent_core::outline::source_file(&entry.anchor.link.path) == file
                 }
@@ -95,11 +98,11 @@ pub(super) fn entries(
                 destination = view_path(source, plugin);
                 if entry.anchor.has_quote() {
                     let bytes = match scope {
-                        Scope::Document { file, bytes, .. } if file == source => Ok(bytes),
-                        Scope::Document {
+                        Scope::Document(doc) if doc.file == source => Ok(doc.bytes),
+                        Scope::Document(Document {
                             staged: Some(staged),
                             ..
-                        } if staged.contains_key(source) => Ok(staged[source].bytes.as_slice()),
+                        }) if staged.contains_key(source) => Ok(staged[source].bytes.as_slice()),
                         _ => quotes.source(source),
                     }
                     .and_then(|source| {
@@ -124,6 +127,7 @@ pub(super) fn entries(
                 entry,
                 destination,
                 valid: true,
+                selected: true,
             });
         }
         if !blocked(root, path, unreadable) {
@@ -131,20 +135,22 @@ pub(super) fn entries(
         }
     }
     // The schema orders files by their slash-separated bytes, not Path's component ordering.
-    candidates.sort_by_cached_key(|(path, _)| {
-        path.as_os_str()
-            .as_encoded_bytes()
-            .iter()
-            .map(|&c| {
-                if c == std::path::MAIN_SEPARATOR as u8 {
-                    b'/'
-                } else {
-                    c
-                }
-            })
-            .collect::<Vec<_>>()
-    });
+    candidates.sort_by_cached_key(|(path, _)| file_order(path));
     Ok(candidates)
+}
+
+pub(super) fn file_order(path: &Path) -> Vec<u8> {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .map(|&c| {
+            if c == std::path::MAIN_SEPARATOR as u8 {
+                b'/'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 pub(super) fn anchor<'a>(
@@ -172,65 +178,66 @@ fn resolve_refs(
     }
 }
 
-/// A plugin can normalize a reference using a backlink summary. Resolve its output and
-/// rebuild the shared snapshot until validation sees the same inputs that will be saved.
+// Compare the same input in both projects so an unrelated stale field stays untouched.
+fn affected_by_snapshot(
+    plugin: &mut ViewPlugin,
+    input: &Fields,
+    proposed: Option<&Fields>,
+) -> bool {
+    if proposed.is_some_and(|fields| fields.iter().eq(input.iter())) {
+        return false;
+    }
+    match (plugin.check(input).ok(), proposed) {
+        (Some(old), Some(new)) => !old.iter().eq(new.iter()),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+/// Check one snapshot. A validity change can change the layout even if no field changes.
 pub(super) fn normalize(
-    context: &Context,
     index: &AnchorIndex<'_>,
     complete: bool,
     candidates: &mut Candidates,
     plugins: &mut [ViewPlugin],
+    previous: &mut [ViewPlugin],
     errors: &mut Vec<String>,
-    report_invalid: impl Fn(&Path, usize, &ViewEntry) -> bool,
-) -> io::Result<()> {
-    if plugins.is_empty() {
-        return Ok(());
-    }
-    for _ in 0..32 {
-        let mut diagnostics = Vec::new();
-        context::install(context, candidates, plugins, &mut diagnostics)?;
-        let mut changed = false;
-        for (path, entries) in candidates.iter_mut() {
-            let name = plugin_name(path)?;
-            let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
-                continue;
-            };
-            for (slot, candidate) in entries.iter_mut().enumerate() {
-                let entry = &mut candidate.entry;
-                match plugin.check(&entry.fields) {
-                    Ok(fields) => {
-                        candidate.valid = true;
-                        if !entry.fields.iter().eq(fields.iter()) {
-                            let previous = entry.clone();
-                            entry.fields = fields;
-                            resolve_refs(index, entry, complete, None);
-                            changed |= *entry != previous;
-                        }
-                    }
-                    Err(err) => {
-                        candidate.valid = false;
-                        if !report_invalid(path, slot, entry) {
-                            continue;
-                        }
-                        diagnostics.push(format!(
-                            "{}: entry {}: {err}",
-                            path.display(),
-                            entry.id.as_deref().unwrap_or("(without id)")
-                        ));
-                    }
+) -> io::Result<bool> {
+    let mut changed = false;
+    for (path, entries) in candidates {
+        let name = plugin_name(path)?;
+        let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
+            continue;
+        };
+        let mut previous = previous.iter_mut().find(|p| p.name == name);
+        for candidate in entries {
+            let entry = &mut candidate.entry;
+            let fields = plugin.check(&entry.fields);
+            changed |= candidate.valid != fields.is_ok();
+            candidate.valid = fields.is_ok();
+            if !candidate.selected {
+                if !previous.as_deref_mut().is_some_and(|prior| {
+                    affected_by_snapshot(prior, &entry.fields, fields.as_ref().ok())
+                }) {
+                    continue;
                 }
+                candidate.selected = true;
+            }
+            match fields {
+                Ok(fields) if !entry.fields.iter().eq(fields.iter()) => {
+                    let previous = entry.clone();
+                    entry.fields = fields;
+                    resolve_refs(index, entry, complete, None);
+                    changed |= *entry != previous;
+                }
+                Ok(_) => {}
+                Err(err) => errors.push(format!(
+                    "{}: entry {}: {err}",
+                    path.display(),
+                    entry.id.as_deref().unwrap_or("(without id)")
+                )),
             }
         }
-        if !changed {
-            for message in diagnostics {
-                if !errors.contains(&message) {
-                    errors.push(message);
-                }
-            }
-            return Ok(());
-        }
     }
-    Err(io::Error::other(
-        "stored view fields did not converge during validation",
-    ))
+    Ok(changed)
 }

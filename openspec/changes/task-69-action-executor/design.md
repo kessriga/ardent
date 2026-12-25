@@ -63,11 +63,24 @@ in the proposed outline, check all tracked outlines for competing matches. Inclu
 check. Give enabled view plugins the proposed outlines and backlinks when they normalize fields. Preserve views with
 invalid manifests and reject a rename that would change one.
 
-Use the same entry resolver and reconciliation planner for heading changes and normal sync. Reserve IDs on preserved
-entries first. For each affected ID, use the schema's file order to decide which entry keeps it. Bind the repair and the
-owner to approval. Leave unrelated duplicates alone. Independent previews may allocate different IDs and creation times.
-Within a hosted plan, retain the first step's allocations so later steps see the same entries during review, preflight
-and execution.
+Give one in-memory engine ownership of view reconciliation. Standalone sync supplies the project. A heading edit
+supplies the proposed document, the earlier steps and the affected node paths. The engine resolves entries and
+declaration references, checks which entries must stay in place and plans the writes. A heading edit leaves unrelated
+repairs to standalone sync.
+
+Keep the original file and position of each entry when deciding ID ownership. Reserve IDs on preserved entries first.
+Use the schema's file order to decide which entry keeps a duplicate ID. Bind the repair and the owner to approval. Reuse
+generated IDs and creation times across reconciliation rounds and across review, preflight and execution of a hosted
+plan. Independent previews may allocate fresh metadata.
+
+Build the plugin snapshot from the proposed contents of each view after all moves and ID assignments. A move can change
+which backlink appears first. A preserved view still supplies its resolved references. For entries outside the edited
+paths, compare the plugin's result on the same input in the original and proposed projects. Include indirect changes in
+review. Leave stale fields alone when both results agree.
+
+If a plugin changes a field or an entry's validity, plan again from the original slots with those results. Stop when the
+fields and validity agree with that layout. Fail after 32 rounds without publishing a partial result. Review and storage
+consume the settled plan. Storage never decides whether to run another round.
 
 Group moves that share a source or destination. Merge arriving entries in ID order without reordering existing entries.
 Check each intermediate view, each final view and the resulting assignments before publication. Keep one merged view per

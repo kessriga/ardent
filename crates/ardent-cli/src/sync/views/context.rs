@@ -237,47 +237,42 @@ impl Incoming<'_> {
 }
 
 fn incoming<'a>(
-    candidates: &'a Candidates,
+    entries: impl IntoIterator<Item = (&'a Path, &'a ViewEntry)>,
     plugins: &[ViewPlugin],
     errors: &mut Vec<String>,
 ) -> io::Result<(Vec<Incoming<'a>>, usize)> {
     let mut rows = Vec::new();
     let mut room = MAX_SOURCE_BYTES;
-    for (file, entries) in candidates {
+    for (file, entry) in entries {
         let view = plugin_name(file)?;
         let plugin = plugins.iter().position(|p| p.name == view);
-        for candidate in entries {
-            let entry = &candidate.entry;
-            let mut targets = Vec::new();
-            let mut remaining = room;
-            for link in entry.refs.iter().filter(|r| !r.status.is_orphan()) {
-                let size = size_of::<Backlink>()
-                    + link.path.len()
-                    + entry.anchor.link.path.len()
-                    + view.len();
-                let Some(rest) = remaining.checked_sub(size) else {
-                    errors.push(format!(
-                        "{}: entry {} backlinks exceed the project snapshot limit",
-                        file.display(),
-                        entry.id.as_deref().unwrap_or("(without id)")
-                    ));
-                    targets.clear();
-                    break;
-                };
-                remaining = rest;
-                targets.push(link.path.as_str());
-            }
-            if !targets.is_empty() {
-                room = remaining;
-                rows.push(Incoming {
-                    file,
-                    view,
-                    entry,
-                    targets,
-                    plugin,
-                    summary: String::new(),
-                });
-            }
+        let mut targets = Vec::new();
+        let mut remaining = room;
+        for link in entry.refs.iter().filter(|r| !r.status.is_orphan()) {
+            let size =
+                size_of::<Backlink>() + link.path.len() + entry.anchor.link.path.len() + view.len();
+            let Some(rest) = remaining.checked_sub(size) else {
+                errors.push(format!(
+                    "{}: entry {} backlinks exceed the project snapshot limit",
+                    file.display(),
+                    entry.id.as_deref().unwrap_or("(without id)")
+                ));
+                targets.clear();
+                break;
+            };
+            remaining = rest;
+            targets.push(link.path.as_str());
+        }
+        if !targets.is_empty() {
+            room = remaining;
+            rows.push(Incoming {
+                file,
+                view,
+                entry,
+                targets,
+                plugin,
+                summary: String::new(),
+            });
         }
     }
     Ok((rows, room))
@@ -313,11 +308,29 @@ pub(super) fn install(
     plugins: &mut [ViewPlugin],
     errors: &mut Vec<String>,
 ) -> io::Result<()> {
+    install_entries(
+        context,
+        candidates.iter().flat_map(|(path, entries)| {
+            entries
+                .iter()
+                .map(move |candidate| (path.as_path(), &candidate.entry))
+        }),
+        plugins,
+        errors,
+    )
+}
+
+pub(super) fn install_entries<'a>(
+    context: &Context,
+    entries: impl IntoIterator<Item = (&'a Path, &'a ViewEntry)>,
+    plugins: &mut [ViewPlugin],
+    errors: &mut Vec<String>,
+) -> io::Result<()> {
     const MAX_ROUNDS: usize = 32;
     if plugins.is_empty() {
         return Ok(());
     }
-    let (mut rows, room) = incoming(candidates, plugins, errors)?;
+    let (mut rows, room) = incoming(entries, plugins, errors)?;
     // An acyclic chain of n summaries settles in at most n updates and one comparison.
     let rounds = (rows.len() + 1).min(MAX_ROUNDS);
     for _ in 0..2 {
@@ -429,6 +442,7 @@ entries:
                     entry,
                     destination: file.clone(),
                     valid: true,
+                    selected: true,
                 });
             }
         }

@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::Path;
 
-use ardent_core::outline;
 use ardent_format::{InstalledPackages, PluginError, ViewPlugin};
 
 use crate::sync::{
@@ -15,11 +14,11 @@ use crate::{update, xdg};
 #[derive(Default)]
 pub(super) struct ViewPlugins {
     pub loaded: Vec<ViewPlugin>,
-    invalid: HashSet<String>,
+    pub invalid: HashSet<String>,
 }
 
 impl ViewPlugins {
-    pub fn load(dir: &Path, text: &str, files: &Files, file: &str) -> io::Result<Self> {
+    pub fn load(dir: &Path, text: &str, files: &Files) -> io::Result<Self> {
         let names = files
             .keys()
             .filter(|path| !tags::is_tag_file(path))
@@ -51,19 +50,11 @@ impl ViewPlugins {
                 plugins.invalid.insert(name.to_owned());
             }
         }
-        // The active plugin can request backlink summaries from any other view.
-        let mut active = false;
-        for (path, stored) in files {
-            if config.views.contains_key(plugin_name(path)?) {
-                for entry in &stored.view.entries {
-                    entry.visit_node_paths(None, |p| active |= outline::source_file(p) == file);
-                }
-            }
-        }
+        // A plugin can read an outline or backlink without a literal reference to that file.
         for name in names {
             if update::pending(dir, name).map_err(io::Error::other)? {
                 plugins.invalid.insert(name.to_owned());
-            } else if active && config.views.contains_key(name) {
+            } else if config.views.contains_key(name) {
                 match sync::read_package(root, user.as_deref(), name, &mut plugins.invalid, || {
                     packages.load_view(name)
                 }) {
@@ -76,22 +67,6 @@ impl ViewPlugins {
             }
         }
         Ok(plugins)
-    }
-
-    pub fn protected(&self, path: &Path) -> bool {
-        path.file_stem()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| self.invalid.contains(name))
-    }
-
-    pub fn check(&self, path: &Path) -> io::Result<()> {
-        if self.protected(path) {
-            return Err(io::Error::other(format!(
-                "{}: fix the invalid view plugin or finish its update before renaming",
-                path.display()
-            )));
-        }
-        Ok(())
     }
 
     pub fn revisions(&self) -> BTreeMap<&str, &str> {

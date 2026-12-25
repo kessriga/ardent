@@ -97,6 +97,7 @@ impl EditSource<'_> {
             &dir,
             &prior,
             Some(views::reorder::Document {
+                original: self.outline,
                 metadata: self.heading_metadata,
                 catalog: &references.catalog,
                 staged: self.staged_sources,
@@ -424,6 +425,7 @@ impl Selection {
                     .outline(source.file, &edit.bytes)
                     .map_err(io::Error::other)?;
                 let document = views::reorder::Document {
+                    original: source.outline,
                     file: source.file,
                     bytes: &edit.bytes,
                     outline: &outline,
