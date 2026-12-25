@@ -50,6 +50,8 @@ pub enum Error {
     Denied(String),
     #[error("Staged files differ from the proposed rename")]
     StaleReplacement,
+    #[error("The precondition now reads different inputs. Review the action again.")]
+    StaleInputs,
     #[error("A rename owner changed. Review {0} again.")]
     StaleOwner(String),
     #[error(transparent)]
@@ -82,8 +84,8 @@ pub struct Draft {
     pub paths: BTreeMap<String, String>,
     pub source: String,
     pub replacements: BTreeMap<PathBuf, (String, String)>,
-    /// Original revisions of views that sync will reattach at a new path.
-    pub reattachments: BTreeMap<PathBuf, String>,
+    /// Original revisions, including absence, of views that sync will update.
+    pub sync_views: BTreeMap<PathBuf, Option<String>>,
     pub owners: BTreeSet<String>,
     pub declarations: BTreeSet<String>,
 }
@@ -107,7 +109,7 @@ pub struct Proposal {
 }
 
 impl Draft {
-    pub fn prepare(mut self, inputs: Inputs<'_, impl Environment>) -> Result<Proposal, Error> {
+    pub fn prepare(mut self, mut inputs: Inputs<'_, impl Environment>) -> Result<Proposal, Error> {
         self.owners.insert(self.target.clone());
         for node in &inputs.receiver.outline.nodes {
             if outline::remap_path(&self.paths, &node.path).is_some() {
@@ -115,7 +117,7 @@ impl Draft {
             }
         }
         let identities = self.identities(&inputs)?;
-        let reads = self.check(inputs)?;
+        let reads = self.check(&mut inputs)?;
         let command = match &self.origin {
             Origin::Property => None,
             Origin::Command(id) => Some(id.as_str()),
@@ -129,7 +131,7 @@ impl Draft {
             &self.paths,
             &self.source,
             &self.replacements,
-            &self.reattachments,
+            &self.sync_views,
             &identities,
             &self.declarations,
         ))?;
@@ -166,7 +168,10 @@ impl Draft {
         Ok(identities)
     }
 
-    fn check(&self, inputs: Inputs<'_, impl Environment>) -> Result<BTreeSet<Arc<str>>, Error> {
+    fn check(
+        &self,
+        inputs: &mut Inputs<'_, impl Environment>,
+    ) -> Result<BTreeSet<Arc<str>>, Error> {
         let doc = inputs.receiver;
         let index = doc
             .receiver_index(&self.target)
@@ -195,9 +200,16 @@ impl Draft {
                 }
             }
         }
+        self.preconditions(inputs)
+    }
+
+    fn preconditions(
+        &self,
+        inputs: &mut Inputs<'_, impl Environment>,
+    ) -> Result<BTreeSet<Arc<str>>, Error> {
         let value = FieldValue::Text(self.name.clone());
         predicates::check(
-            doc,
+            inputs.receiver,
             inputs.context,
             &self.target,
             Invocation::set_property(NAME, ValueType::String, &value),
@@ -253,10 +265,11 @@ fn diagnostic_at(doc: &ResolvedFile, path: &str, index: usize) -> Option<String>
 }
 
 impl Proposal {
-    /// Report the first failure on each affected owner at its resulting node path.
+    /// Include newly supplied children that had no owner before the rename.
     pub fn diagnostics(
         &self,
         projected: &BTreeMap<String, ResolvedFile>,
+        destinations: &BTreeSet<String>,
     ) -> Result<Vec<(String, String)>, Error> {
         let paths = self
             .draft
@@ -265,6 +278,7 @@ impl Proposal {
             .map(|owner| {
                 outline::remap_path(&self.draft.paths, owner).unwrap_or_else(|| owner.clone())
             })
+            .chain(destinations.iter().cloned())
             .collect();
         Ok(owner_slots(projected.values(), &paths)?
             .into_iter()
@@ -288,7 +302,7 @@ impl Proposal {
     /// Under both locks, evaluate fresh inputs and verify the resulting reads before authorizing publication.
     pub fn validate(
         self,
-        inputs: Inputs<'_, impl Environment>,
+        mut inputs: Inputs<'_, impl Environment>,
         source: &[u8],
         writes: &BTreeMap<PathBuf, String>,
         verify: impl FnOnce(&BTreeSet<Arc<str>>) -> io::Result<()>,
@@ -306,8 +320,14 @@ impl Proposal {
         if self.draft.identities(&inputs)? != self.identities {
             return Err(Error::StaleOwner(self.draft.target));
         }
-        let reads = self.draft.check(inputs)?;
+        let reads = self.draft.check(&mut inputs)?;
         verify(&reads)?;
+        // Verification can outlast a time window or change which branch the rule takes.
+        if inputs.receiver.tag_definitions.has_preconditions()
+            && !self.draft.preconditions(&mut inputs)?.is_subset(&reads)
+        {
+            return Err(Error::StaleInputs);
+        }
         Ok(ValidatedChange(self.draft.source))
     }
 }

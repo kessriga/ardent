@@ -3,10 +3,12 @@ use super::{
     BTreeMap, BTreeSet, MAX_SOURCE_BYTES, Path, PathBuf, Projection, Relocation, Rewritten, config,
     config_references, conflict, files, io, outline, parse, structure, tags,
 };
-use crate::sync::views::view_path;
+use crate::sync::views::{
+    ActionTags, children, identity::HeadingPositions, plugin_name, view_path,
+};
 use ardent_core::outline::Outline;
-use ardent_core::tags::TAG_VIEW;
-use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry};
+use ardent_core::tags::{TAG_VIEW, TagDefinitions};
+use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry, ViewFile};
 
 #[derive(Default)]
 pub(in crate::sync) struct Effects {
@@ -14,8 +16,8 @@ pub(in crate::sync) struct Effects {
     pub original: BTreeMap<PathBuf, String>,
     pub writes: BTreeMap<PathBuf, String>,
     pub nodes: BTreeSet<String>,
-    pub reattachments: BTreeMap<PathBuf, String>,
-    destinations: BTreeSet<String>,
+    pub sync_views: BTreeMap<PathBuf, Option<String>>,
+    pub(in crate::sync) destinations: BTreeSet<String>,
     pub declarations: BTreeSet<String>,
     literals: BTreeSet<String>,
     pub notes: Vec<String>,
@@ -46,6 +48,50 @@ fn field_summary(fields: &Fields) -> io::Result<String> {
 }
 
 impl Effects {
+    fn touches_destination(&self, entry: &ViewEntry, project: Option<&BTreeSet<String>>) -> bool {
+        let mut found = false;
+        entry.visit_node_paths(project, |path| found |= self.destinations.contains(path));
+        found
+    }
+
+    fn project_entry(
+        &mut self,
+        path: &Path,
+        old: &ViewEntry,
+        new: &mut ViewEntry,
+        index: &AnchorIndex<'_>,
+        project: Option<&BTreeSet<String>>,
+    ) -> io::Result<Option<PathBuf>> {
+        if self.touches_destination(new, project) {
+            let refs = new.refs.clone();
+            index.resolve_exact_refs(new, project);
+            if new.refs != refs {
+                self.sync_views.insert(path.to_owned(), None);
+            }
+            let link = &mut new.anchor.link;
+            if old.anchor.link.path == link.path
+                && self.destinations.contains(&link.path)
+                && let Some(file) = index.resolve_exact(link)
+            {
+                let destination = view_path(file, plugin_name(path)?);
+                self.sync_views.insert(path.to_owned(), None);
+                self.sync_views.insert(destination.clone(), None);
+                self.notes.push(format!(
+                    "{} · reattach {} in {} with {}",
+                    path.display(),
+                    link.path,
+                    destination.display(),
+                    field_summary(&new.fields)?
+                ));
+                return Ok((destination != path).then_some(destination));
+            }
+        }
+        if old != new {
+            self.describe(path, old, new)?;
+        }
+        Ok(None)
+    }
+
     fn describe(&mut self, path: &Path, old: &ViewEntry, new: &ViewEntry) -> io::Result<()> {
         let owner = &old.anchor.link.path;
         if view::deleted_original_path(owner).is_none() {
@@ -71,7 +117,7 @@ impl Relocation<'_> {
         &self,
         dir: &Path,
         prior: &Rewritten,
-        heading: Option<(&str, &Outline)>,
+        heading: Option<(&str, &Outline, &TagDefinitions)>,
     ) -> io::Result<Effects> {
         let (mut all, bytes) = Projection::default().load(dir)?;
         for (file, views) in &prior.views {
@@ -87,8 +133,27 @@ impl Relocation<'_> {
             literals: self.literals.clone(),
             ..Effects::default()
         };
-        let index = heading.map(|source| AnchorIndex::new([source]));
-        if let Some((_, outline)) = heading {
+        let mut composed;
+        let index = if let Some((file, outline, definitions)) = heading {
+            let outline = if definitions.has_required_children() {
+                let mut assignments = ViewFile::default();
+                assignments.entries.extend(
+                    all.iter()
+                        .filter(|(path, _)| tags::is_tag_file(path))
+                        .flat_map(|(_, stored)| stored.view.entries.iter().cloned()),
+                );
+                self.tags(&mut assignments);
+                composed = outline.clone();
+                children::compose_document(
+                    Some(&assignments),
+                    &mut composed,
+                    definitions,
+                    &BTreeSet::new(),
+                )?;
+                &composed
+            } else {
+                outline
+            };
             let reverse: BTreeMap<_, _> = self
                 .paths
                 .iter()
@@ -100,11 +165,15 @@ impl Relocation<'_> {
                 .filter(|node| outline::remap_path(&reverse, &node.path).is_some())
                 .map(|node| node.path.clone())
                 .collect();
-        }
-        for (path, stored) in all {
-            let before = stored.digest.ok_or_else(|| conflict(&path))?;
+            Some(AnchorIndex::new([(file, outline)]))
+        } else {
+            None
+        };
+        let mut moves = Vec::new();
+        for (path, stored) in &mut all {
+            let before = stored.digest.take().ok_or_else(|| conflict(path))?;
             effects.original.insert(path.clone(), before);
-            let project = tags::is_tag_file(&path).then_some(&self.literals);
+            let project = tags::is_tag_file(path).then_some(&self.literals);
             if let Some(deleted) = self.deleted {
                 for entry in &stored.view.entries {
                     entry.visit_node_paths(project, |p| {
@@ -115,7 +184,7 @@ impl Relocation<'_> {
                 }
             }
             let mut view = stored.view.clone();
-            let changed = self.view(&path, &mut view);
+            let changed = self.view(path, &mut view);
             if changed && let Some(fields) = project {
                 effects
                     .recorded_strings
@@ -136,28 +205,32 @@ impl Relocation<'_> {
                 effects.writes.insert(path.clone(), encoded);
             }
             if let Some(index) = &index {
-                for (old, new) in stored.view.entries.iter().zip(&mut view.entries) {
-                    let link = &mut new.anchor.link;
-                    if old.anchor.link.path == link.path
-                        && effects.destinations.contains(&link.path)
-                        && index.resolve_exact(link).is_some()
+                for (old, mut new) in stored
+                    .view
+                    .entries
+                    .iter()
+                    .zip(std::mem::take(&mut view.entries))
+                {
+                    if let Some(dest) =
+                        effects.project_entry(path, old, &mut new, index, project)?
                     {
-                        effects
-                            .reattachments
-                            .insert(path.clone(), effects.original[&path].clone());
-                        effects.notes.push(format!(
-                            "{} · reattach {} with {}",
-                            path.display(),
-                            link.path,
-                            field_summary(&new.fields)?
-                        ));
-                    } else if old != new {
-                        effects.describe(&path, old, new)?;
+                        moves.push((dest, new));
+                    } else {
+                        view.entries.push(new);
                     }
                 }
             }
-            if changed || effects.reattachments.contains_key(&path) {
-                effects.rewritten.insert(&path, view)?;
+            stored.view = view;
+        }
+        for (destination, entry) in moves {
+            all.entry(destination).or_default().view.insert_by_id(entry);
+        }
+        for (path, revision) in &mut effects.sync_views {
+            *revision = effects.original.get(path).cloned();
+        }
+        for (path, stored) in all {
+            if effects.writes.contains_key(&path) || effects.sync_views.contains_key(&path) {
+                effects.rewritten.insert(&path, stored.view)?;
             }
         }
         if let Some(index) = &index {
@@ -204,11 +277,15 @@ impl Relocation<'_> {
     /// Only a new match or a changed replacement invalidates the search for incoming links.
     pub(in crate::sync) fn verify_membership(
         &self,
-        dir: &Path,
+        assignments: &ActionTags,
         prepared: &Effects,
-    ) -> io::Result<()> {
+        positions: &HeadingPositions,
+    ) -> io::Result<Option<ActionTags>> {
+        let dir = &assignments.dir;
         let (all, config) = Projection::default().load(dir)?;
-        for path in prepared.writes.keys().chain(prepared.reattachments.keys()) {
+        let changed_assignments = assignments.changed_foreign(&all);
+        positions.verify(dir, &all, &config)?;
+        for path in prepared.writes.keys().chain(prepared.sync_views.keys()) {
             if path != Path::new(config::FILE_NAME)
                 && all.get(path).and_then(|stored| stored.digest.as_ref())
                     != prepared.original.get(path)
@@ -221,12 +298,13 @@ impl Relocation<'_> {
             if same && self.literals == prepared.literals {
                 continue;
             }
+            let project = tags::is_tag_file(&path).then_some(&self.literals);
             if !same
                 && stored
                     .view
                     .entries
                     .iter()
-                    .any(|entry| prepared.destinations.contains(&entry.anchor.link.path))
+                    .any(|entry| prepared.touches_destination(entry, project))
             {
                 return Err(conflict(&path));
             }
@@ -249,6 +327,6 @@ impl Relocation<'_> {
         {
             return Err(conflict(path));
         }
-        Ok(())
+        Ok(changed_assignments)
     }
 }

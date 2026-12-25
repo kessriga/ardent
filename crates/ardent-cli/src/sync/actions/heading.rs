@@ -14,7 +14,7 @@ use ardent_eval::{ResolvedFile, inherited::ReferenceLoader, predicates};
 use views::transfer::Rewritten;
 
 use super::{
-    EditSource, PreparedEdit, Project, Report, Selection, StagedSource, action_revision,
+    EditSource, PreparedEdit, Project, Report, Selection, StagedSource, action_revision, discovery,
     properties, rules::RuleInputs, source, views,
 };
 use crate::browse;
@@ -88,7 +88,7 @@ impl EditSource<'_> {
         let mut effects = Relocation::new(paths, None, self.definitions).prepare(
             &dir,
             &prior,
-            Some((self.file, outline)),
+            Some((self.file, outline, self.definitions)),
         )?;
         if prior
             .views
@@ -123,7 +123,7 @@ impl EditSource<'_> {
             paths: paths.clone(),
             source: structure::content_hash(bytes),
             replacements,
-            reattachments: effects.reattachments.clone(),
+            sync_views: effects.sync_views.clone(),
             owners: effects.nodes.clone(),
             declarations: effects.declarations.clone(),
         };
@@ -146,7 +146,7 @@ impl EditSource<'_> {
         effects.notes.insert(0, format!("{target} → {result}"));
         let projected =
             self.project_heading(&mut state.current.report, &effects, bytes, outline, active)?;
-        for (path, cause) in proposal.diagnostics(&projected)? {
+        for (path, cause) in proposal.diagnostics(&projected, &effects.destinations)? {
             effects.notes.push(format!("{path} · {cause}"));
         }
         if !effects.declarations.is_empty() {
@@ -269,6 +269,7 @@ impl EditSource<'_> {
         };
         let mut observed = ReviewedReferences::default();
         observed.observe_tags(&tags.local, &tags.disk_revision);
+        tags.observe_owners(&mut observed);
         let others = self.other_owners(
             &request.owners,
             &mut browse::Candidates::new(&current.report),
@@ -375,6 +376,7 @@ impl Selection {
         proposal: Proposal,
         positions: HeadingPositions,
         effects: &Effects,
+        receipt: Option<&views::reorder::Receipt>,
     ) -> io::Result<ValidatedChange> {
         let dir = self.root.join(ARDENT_DIR);
         let request = proposal.request();
@@ -403,10 +405,6 @@ impl Selection {
         let provider = source.provider_revision(&offer.edit)?;
         let mut state = source.heading_inputs(request, &|| true)?;
         let mut observed = std::mem::take(&mut state.observed);
-        #[cfg(test)]
-        if let Some(hook) = super::BEFORE_HEADING_WRITE.take() {
-            hook()?;
-        }
         proposal
             .validate(
                 state.inputs(&provider),
@@ -418,15 +416,32 @@ impl Selection {
                         &mut observed,
                         &|| true,
                     )?;
-                    positions.verify(&dir)?;
+                    #[cfg(test)]
+                    if let Some(hook) = super::BEFORE_HEADING_WRITE.take() {
+                        hook()?;
+                    }
+                    let (_, tags, anchors) = source
+                        .project_tags
+                        .ok_or_else(|| io::Error::other("Missing rename project"))?;
+                    if let Some(changed) = Relocation::new(&edit.remapped, None, source.definitions)
+                        .verify_membership(tags, effects, &positions)?
+                    {
+                        for path in edit.remapped.keys() {
+                            changed.check_rule_inputs(anchors, path, source.definitions)?;
+                        }
+                        changed.observe_owners(&mut observed);
+                    }
+                    discovery::verify_provider(project, source.file, source.plugin)?;
                     observed.verify_values(&project.root, Some((source.file, source.bytes)))?;
                     source
                         .references
                         .ok_or_else(|| io::Error::other("Missing rename catalog"))?
                         .config
                         .verify(&dir)?;
-                    Relocation::new(&edit.remapped, None, source.definitions)
-                        .verify_membership(&dir, effects)
+                    if let Some(receipt) = receipt {
+                        receipt.check_original_files(&dir)?;
+                    }
+                    Ok(())
                 },
             )
             .map_err(io::Error::from)

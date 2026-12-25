@@ -30,7 +30,12 @@ pub(in crate::sync) struct ActionTags {
 pub(super) struct TagFile {
     pub(super) view: ViewFile,
     revision: Option<String>,
-    source: OnceCell<Option<Outline>>,
+    source: OnceCell<Option<OwnerSource>>,
+}
+
+struct OwnerSource {
+    outline: Outline,
+    disk: Option<(String, String)>,
 }
 
 impl TagFile {
@@ -42,19 +47,20 @@ impl TagFile {
     ) -> Option<&Outline> {
         self.source
             .get_or_init(|| {
-                let mut outline = tags.current_tag_source(path)?;
+                let mut source = tags.current_tag_source(path)?;
                 if definitions.has_required_children() {
                     super::children::compose_document(
                         Some(&self.view),
-                        &mut outline,
+                        &mut source.outline,
                         definitions,
                         &tags.conflicts,
                     )
                     .ok()?;
                 }
-                Some(outline)
+                Some(source)
             })
             .as_ref()
+            .map(|source| &source.outline)
     }
 }
 
@@ -127,7 +133,53 @@ impl ActionTags {
         Ok(current)
     }
 
-    fn current_tag_source(&self, tag_file: &Path) -> Option<Outline> {
+    /// Reuse the final view scan to check assignments that appeared after we checked the grants.
+    pub(super) fn changed_foreign(&self, current: &files::Files) -> Option<Self> {
+        let files = current
+            .iter()
+            .filter(|(path, stored)| {
+                **path != self.local
+                    && is_tag_file(path)
+                    && self
+                        .files
+                        .get(*path)
+                        .is_none_or(|old| old.revision != stored.digest)
+            })
+            .map(|(path, stored)| {
+                (
+                    path.clone(),
+                    TagFile {
+                        view: stored.view.clone(),
+                        revision: stored.digest.clone(),
+                        source: OnceCell::new(),
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        (!files.is_empty()).then(|| Self {
+            dir: self.dir.clone(),
+            catalog: self.catalog.clone(),
+            local: self.local.clone(),
+            disk_revision: self.disk_revision.clone(),
+            conflicts: self.conflicts.clone(),
+            files,
+        })
+    }
+
+    pub(in crate::sync) fn observe_owners(&self, observed: &mut ReviewedReferences) {
+        for (path, stored) in &self.files {
+            if let Some(Some(OwnerSource {
+                disk: Some((file, revision)),
+                ..
+            })) = stored.source.get()
+            {
+                observed.observe_file(file.clone(), revision);
+                observed.observe_tags(path, &stored.revision);
+            }
+        }
+    }
+
+    fn current_tag_source(&self, tag_file: &Path) -> Option<OwnerSource> {
         let file = tag_file.parent()?.strip_prefix("views").ok()?;
         let name = file.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
         let owner = match &self.catalog {
@@ -135,8 +187,12 @@ impl ActionTags {
             None => None,
         };
         let bytes = read_regular(self.dir.parent()?, file).ok()?;
-        cached_outline(&self.dir, &name, &bytes, owner)
-            .or_else(|| owner?.clone().outline(&name, &bytes).ok())
+        let outline = cached_outline(&self.dir, &name, &bytes, owner)
+            .or_else(|| owner?.clone().outline(&name, &bytes).ok())?;
+        Some(OwnerSource {
+            outline,
+            disk: Some((name, structure::content_hash(&bytes))),
+        })
     }
 
     /// A partially published file no longer matches its cache. Resolve its grants
@@ -166,7 +222,10 @@ impl ActionTags {
             );
         }
         if let Some(remote) = self.files.get_mut(&path) {
-            remote.source = OnceCell::from(Some(scan()?));
+            remote.source = OnceCell::from(Some(OwnerSource {
+                outline: scan()?,
+                disk: None,
+            }));
         }
         Ok(())
     }

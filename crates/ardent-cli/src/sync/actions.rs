@@ -949,11 +949,14 @@ impl Selection {
                         } = *heading;
                         let effects = prepared_effects.insert(effects);
                         return staged.publish_project_checked(&target, &self.bytes, || {
-                            let change = self
-                                .authorize_heading(project, &edit, proposal, positions, effects)?;
-                            if let Some(receipt) = &reordered {
-                                receipt.check_original_files(&project.root.join(ARDENT_DIR))?;
-                            }
+                            let change = self.authorize_heading(
+                                project,
+                                &edit,
+                                proposal,
+                                positions,
+                                effects,
+                                reordered.as_ref(),
+                            )?;
                             Ok(AuthorizedEdit(Authorization::Heading(change)))
                         });
                     }

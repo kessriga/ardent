@@ -24,6 +24,27 @@ summarize the other effects by owner and file. A preview or unfinished draft SHA
 - **AND** adding the assignment after preview invalidates the old approval
 - **AND** if the rename would bring a second assignment to that node, Ardent reports the conflict before writing
 
+#### Scenario: A tag supplies a child with a conflicting assignment
+
+- **GIVEN** a tag on `Plan` supplies the child `approval` with its own assignment
+- **AND** an orphaned assignment points to `notes.md#Design/approval`
+- **WHEN** a caller previews or directly requests the rename to `Design`
+- **THEN** Ardent reports both assignments would land on the same child and leaves the files unchanged
+
+#### Scenario: A destination assignment moves between views
+
+- **GIVEN** a tag view for another file holds an orphaned assignment for `notes.md#Design`
+- **WHEN** the caller previews renaming `Plan` to `Design`
+- **THEN** the review identifies both views and shows the errors the assignment causes on the renamed heading
+- **AND** creating or editing the destination view after preview invalidates approval
+
+#### Scenario: A reattached tag supplies a new child
+
+- **GIVEN** an assignment at the destination supplies a child that the original heading lacks
+- **AND** a stored value on that child violates an invariant
+- **WHEN** a caller previews the rename
+- **THEN** the review shows the child's resulting node path and the failed invariant
+
 #### Scenario: A retained entry refers to the heading
 
 - **GIVEN** a view entry on a deleted node still references the heading
@@ -97,6 +118,13 @@ usable if the same identities, effects and permissions still hold and all checks
 - **WHEN** a separate view gains a reference to `notes.md#Elsewhere/list.1/item.1`
 - **THEN** both the CLI and the terminal browser still accept the original approval
 
+#### Scenario: A reference becomes live at the destination
+
+- **GIVEN** a preview renames `Plan` to `Design`
+- **WHEN** an editor adds a reference to `notes.md#Design` in another view before publication
+- **THEN** Ardent preserves the view and refuses the stale rename
+- **AND** a fresh preview includes the reference update
+
 #### Scenario: Positions change without a change to the heading text
 
 - **GIVEN** a preview selects one of two identically named sections with distinct stored entries
@@ -116,6 +144,17 @@ authored files and leave no pending edit that sync could finish.
 - **WHEN** an editor changes a replacement file, adds an incoming reference or disables the edit during validation
 - **THEN** Ardent preserves the external change, leaves the heading in place and discards the pending receipt
 
+#### Scenario: Another assignment loses its owner during validation
+
+- **GIVEN** a tag assignment in another file has the same fingerprint as the heading
+- **WHEN** the owner disappears or a new view introduces the unowned assignment during validation
+- **THEN** Ardent stops before exchanging the source and discards the pending receipt
+
+#### Scenario: The source loses its format during validation
+
+- **WHEN** an ignore rule excludes the source or the installed format component disappears during the final checks
+- **THEN** Ardent rejects the rename before writing
+
 #### Scenario: Permission changes during preparation
 
 - **WHEN** the grant disappears, the provider ceases to support the edit or a restriction takes effect after the
@@ -133,6 +172,6 @@ authored files and leave no pending edit that sync could finish.
 
 #### Scenario: The time window closes after staging
 
-- **WHEN** a time precondition expires after Ardent stages the rename but before the first source write
+- **WHEN** a time precondition expires while Ardent checks the files for a staged rename
 - **THEN** Ardent rejects the action and removes its pending intent
 - **AND** running sync again leaves the heading, assignments, stored values and incoming references as they were

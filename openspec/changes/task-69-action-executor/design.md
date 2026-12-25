@@ -57,11 +57,14 @@ snapshot. Follow anchors, tag assignments, stored values, restrictions, referenc
 references. Preserve fixed strings and formula text. Resolve the proposed state with those changes overlaid on unchanged
 inputs. In a projected step, use the data and revisions supplied by earlier steps.
 
-Resolve existing anchors at the destination against the proposed outline. Include their original revisions in review and
-check for duplicate tag assignments with the same rule as sync. Keep the receipt limited to the path rewrites. Sync
-handles reattachment after the source changes. Retained entries on deleted nodes can contain references that need
-rewriting. They have no live owner to validate. Load stored view values for current and projected owners even when no
-action declares a precondition. Index each document once to find the affected nodes.
+Compose the proposed outline with the children that the remapped tag assignments supply. Resolve destination anchors and
+references against that outline. When an entry changes files, remove it from its old view and insert it into the
+destination before checking for duplicate assignments. Evaluate every affected node at its proposed path, including
+children that a reattached tag introduces. Bind both files to the review, including an absent destination. Keep the
+receipt limited to the path rewrites. Sync handles reattachment after the source changes. Retained entries on deleted
+nodes can contain references that need rewriting. They have no live owner to validate. Load stored view values for
+current and projected owners even when no action declares a precondition. Index each document once to find the affected
+nodes.
 
 Derive the review notes, proposed values and staged replacements from this proposal. The CLI and hosted review already
 carry notes. The terminal property preview in `ardent-tui` must display them alongside the diff. A summary can group
@@ -98,7 +101,7 @@ not count as reading them. A stale structure requires checking the current track
 | Source, view or configuration file to replace | Require the original revision of the entire file. A change to a different entry in it also conflicts. |
 | Incoming references and assignments | Recheck membership, including newly created files and previously absent views. Compare original owners and target identities, including unnumbered paths. |
 | Input used only for a rule | Reread changed data and rerun the rule. Keep approval if the same edit, identities and permissions still hold. |
-| Clock | Evaluate explicit preconditions with one fresh clock reading. |
+| Clock | Read the clock again after checking the files. Stop if a rule fails or now reads an unchecked input. |
 | Unrelated edit | Preserve it. Reading a directory to find references does not make every file a replacement target. |
 
 Keep all observations with the proposal. Bind the review digest to the request, invocation, identities, affected owners,
@@ -113,8 +116,11 @@ Stage the exact source, views and configuration from the proposal and verify the
 reorder receipt durable before replacing the source. Use the existing callback in `publish_project_checked` under the
 project and source locks for the final checks. Recheck observations, current support, grants, restrictions, arguments,
 structural evidence, command eligibility and preconditions. Bind numbered positions to the affected subtrees and the
-targets the rules read. After evaluating the rules, verify the inputs they used, repeat the search for incoming
-references and recheck the original files before the source exchange.
+targets the rules read. Use one scan for the final position and incoming reference checks. Recheck the selected file
+against current ignore rules and the installed format package. If a matching fingerprint required checking a foreign
+assignment, verify its source and tag view. Check new and changed tag views from that scan for assignments whose owners
+disappeared. After checking the original files and rule inputs, evaluate the preconditions with the current clock before
+the source exchange.
 
 Pass the validated change by value to storage for one publication. The existing private `ValidatedChange` in
 `source_insertion/replacement.rs` protects a single file exchange. Keep that safeguard below the action decision. On the

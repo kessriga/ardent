@@ -1226,11 +1226,13 @@ ardent action run --digest DIGEST 'notes.md#Plan' set-property name Design
 Check the source diff and the resulting node path, `notes.md#Design`. The notes show which assignments and stored values
 follow the heading, which entries will reattach at its new node path and which views and declarations need new
 references. Long values appear as counts. Approval covers their full contents. If two tag assignments would land on the
-same node, resolve the conflict before renaming it.
+same node, including a child supplied by a tag, resolve the conflict before renaming the heading.
 
 Discard the preview to cancel. Ask for a new preview if another editor changes a file the rename would replace or adds a
-reference to the heading. A reference to an unrelated list item in a separate view leaves approval valid. Ardent checks
-permissions and preconditions again before writing. A change to a value used only by a rule can still pass that check.
+reference to the old or new node path. When an entry moves between views, approval covers both files, even if the
+destination file does not exist yet. A reference to an unrelated list item in a separate view leaves approval valid.
+Ardent checks permissions and preconditions again before writing. A change to a value used only by a rule can still pass
+that check.
 
 A direct property edit stays available even if the heading or an owner of a reference has errors. You can repair one
 property at a time, with or without preview. A command that requests the rename requires a valid target and valid owners

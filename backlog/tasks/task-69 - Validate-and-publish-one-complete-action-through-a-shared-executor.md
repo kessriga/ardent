@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 14:44'
+updated_date: '2026-12-25 17:22'
 labels: []
 dependencies:
   - TASK-68
@@ -71,6 +71,10 @@ inputs, recovery and fresh sync in the fast gate.
 Address the seven PR review findings. Test changes during final validation, destination anchors, deleted references,
 view-backed rules and unrelated numbered paths. Bound preview text and index affected nodes once per document. Repeat
 the timed fast gate and verify the CLI with temporary projects.
+
+Reproduce the second review’s seven cases. Derive proposed children, view destinations and newly live references using
+sync rules. Bind both ends of a move, recheck foreign ownership and format support, and share the final view scan with
+numbered positions. Check the clock after slow reads. Run the timed fast gate and repeat the CLI cases.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -96,4 +100,16 @@ After the last review fix, just check-fast passed in 455.12 seconds, including a
 compile-fail tests and terminal preview coverage. No additional exclusions were necessary. The CLI preserved edits made
 during validation, reattached orphaned assignments, rejected duplicates and renamed a heading with 1,000 children. All
 21 OpenSpec checks passed. The full just check and the archive remain pending.
+
+The second review found seven issues. Check the proposed children and destination references, show both views when a tag
+assignment moves and bind both revisions to approval. Recheck foreign owners and new assignments, confirm that the
+selected format still tracks the source, then evaluate the preconditions again. The final view scan also verifies
+numbered positions. An initial fast run passed in 488.68 seconds. Additional CLI checks found a missing diagnostic on a
+newly supplied child and a foreign assignment that appeared during validation. Added regression coverage for both.
+
+After the last fix, just check-fast passed in 484.92 seconds. It ran all 28 heading tests, four compile-fail tests and
+the terminal preview test. The CLI showed the same child error before and after sync and rejected stale approvals.
+External changes to assignments, source ownership, ignore rules and the installed format stopped the staged rename. With
+1,800 other entries, the time window closed after staging. Ardent left the source unchanged and cleared the receipt.
+Strict OpenSpec validation passed all 21 items. The maintainer’s full just check and the archive remain pending.
 <!-- SECTION:NOTES:END -->

@@ -329,7 +329,7 @@ impl Selection {
                             .chain(
                                 heading
                                     .effects
-                                    .reattachments
+                                    .sync_views
                                     .keys()
                                     .filter(|path| !heading.effects.writes.contains_key(*path)),
                             )

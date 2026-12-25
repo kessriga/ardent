@@ -48,11 +48,20 @@ fn read_matching(
     }
     let views = sources::for_sources(root, files)?;
     let bytes = read_regular(root, Path::new(config::FILE_NAME))?;
-    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    from_views(root, &views, &bytes, include)
+}
+
+fn from_views(
+    root: &Path,
+    views: &Files,
+    bytes: &[u8],
+    include: impl Fn(&str) -> bool,
+) -> io::Result<BTreeMap<String, String>> {
+    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
     let config = settings::project(root, text, settings::Read::Browse).map_err(io::Error::other)?;
     let references = config_references::yaml::occurrences(text)?;
     Ok(matching_positions(
-        &views,
+        views,
         &references,
         &config.tag_definitions,
         include,
@@ -78,24 +87,27 @@ impl HeadingPositions {
                     .last()
                     .map(str::to_owned)
             })
-            .collect();
-        let hashes = Self::read(dir, &roots)?;
-        Ok(Self { roots, hashes })
-    }
-
-    fn read(dir: &Path, roots: &BTreeSet<String>) -> io::Result<BTreeMap<String, String>> {
+            .collect::<BTreeSet<_>>();
         let files = roots
             .iter()
             .map(|path| outline::source_file(path))
             .collect::<BTreeSet<_>>();
-        read_matching(dir, &files.iter().map(String::as_str).collect(), |path| {
-            std::iter::successors(Some(path), |node| outline::parent_path(node))
-                .any(|node| roots.contains(node))
-        })
+        let hashes = read_matching(dir, &files.iter().map(String::as_str).collect(), |path| {
+            Self::includes(&roots, path)
+        })?;
+        Ok(Self { roots, hashes })
     }
 
-    pub(in crate::sync) fn verify(&self, dir: &Path) -> io::Result<()> {
-        let current = Self::read(dir, &self.roots)?;
+    fn includes(roots: &BTreeSet<String>, path: &str) -> bool {
+        std::iter::successors(Some(path), |node| outline::parent_path(node))
+            .any(|node| roots.contains(node))
+    }
+
+    pub(super) fn verify(&self, dir: &Path, views: &Files, config: &[u8]) -> io::Result<()> {
+        if self.roots.is_empty() {
+            return Ok(());
+        }
+        let current = from_views(dir, views, config, |path| Self::includes(&self.roots, path))?;
         if let Some(file) = self
             .hashes
             .keys()

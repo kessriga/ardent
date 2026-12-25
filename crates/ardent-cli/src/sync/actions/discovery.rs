@@ -449,6 +449,30 @@ pub(in crate::sync) fn tag_references(
     Ok(choices)
 }
 
+pub(super) fn verify_provider(
+    project: &Project,
+    file: &str,
+    expected: &FormatPlugin,
+) -> io::Result<()> {
+    let (inputs, _) = catalog_snapshot(project, &|| true)?;
+    let walk = inputs
+        .patterns
+        .readable_walk(&project.root, Some(file), &|| true)?;
+    let selected = walk
+        .files
+        .iter()
+        .find(|f| f.path == file)
+        .ok_or_else(|| io::Error::other(format!("{file}: source is not tracked")))?;
+    if super::action_revision(&inputs.formats[selected.format], "")
+        != super::action_revision(expected, "")
+    {
+        return Err(io::Error::other(format!(
+            "{file}: format provider changed. Review the action again."
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn format(
     project: &Project,
     file: &str,
