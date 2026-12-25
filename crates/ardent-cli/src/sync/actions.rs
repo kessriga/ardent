@@ -56,7 +56,11 @@ use rules::Discovery;
 use source_edit::EditSource;
 
 #[cfg(test)]
+type BeforeHeadingWrite = Box<dyn FnOnce() -> io::Result<()>>;
+
+#[cfg(test)]
 thread_local! {
+    pub(crate) static BEFORE_HEADING_WRITE: std::cell::Cell<Option<BeforeHeadingWrite>> = const { std::cell::Cell::new(None) };
     pub(crate) static INTERRUPT_AFTER_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static REFERENCE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static PROPOSED_TARGET_MAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -570,7 +574,7 @@ impl Project {
     fn select_browser_action(
         &self,
         node: &str,
-        revision: &str,
+        revision: Option<&str>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<Selection> {
         let dir = self.root.join(ARDENT_DIR);
@@ -593,7 +597,7 @@ impl Project {
                 result => break result?,
             }
         };
-        self.select_locked(node, Some(revision), None, lock)
+        self.select_locked(node, revision, None, lock)
     }
 
     fn inspect_browser<T>(
@@ -939,16 +943,18 @@ impl Selection {
                     if let Some(heading) = heading {
                         let heading::Heading {
                             proposal,
-                            references,
+                            positions,
                             effects,
+                            ..
                         } = *heading;
                         let effects = prepared_effects.insert(effects);
                         return staged.publish_project_checked(&target, &self.bytes, || {
+                            let change = self
+                                .authorize_heading(project, &edit, proposal, positions, effects)?;
                             if let Some(receipt) = &reordered {
                                 receipt.check_original_files(&project.root.join(ARDENT_DIR))?;
                             }
-                            self.authorize_heading(project, &edit, proposal, references, effects)
-                                .map(|change| AuthorizedEdit(Authorization::Heading(change)))
+                            Ok(AuthorizedEdit(Authorization::Heading(change)))
                         });
                     }
                     let source = self.edit_source();
@@ -1068,7 +1074,7 @@ impl SourceActions for Project {
         if let Some(id) = request.workspace_id()? {
             return self.review_workspace_action(node, revision, id, &request.arguments, active);
         }
-        self.select_browser_action(node, revision, active)?
+        self.select_browser_action(node, Some(revision), active)?
             .public_preview(node, request, active)
     }
 

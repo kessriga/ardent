@@ -481,7 +481,7 @@ impl Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
         let lock = crate::sync::edit_lock(&self.root.join(ARDENT_DIR), active)?;
-        let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        let selection = self.select_locked(&target.node, None, None, lock)?;
         selection
             .commit(self, |selected| {
                 let index = selected
@@ -531,7 +531,7 @@ impl Project {
                     initialization: vec![],
                     scope: None,
                 };
-                selected.confirmed_action(&target.node, &request, digest, active)
+                selected.confirmed_browser_action(revision, &target.node, &request, digest, active)
             })
             .map(|(created, _, _)| created)
     }

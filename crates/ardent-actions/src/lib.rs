@@ -20,7 +20,7 @@
 //! }
 //! ```
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -82,6 +82,8 @@ pub struct Draft {
     pub paths: BTreeMap<String, String>,
     pub source: String,
     pub replacements: BTreeMap<PathBuf, (String, String)>,
+    /// Original revisions of views that sync will reattach at a new path.
+    pub reattachments: BTreeMap<PathBuf, String>,
     pub owners: BTreeSet<String>,
     pub declarations: BTreeSet<String>,
 }
@@ -127,6 +129,7 @@ impl Draft {
             &self.paths,
             &self.source,
             &self.replacements,
+            &self.reattachments,
             &identities,
             &self.declarations,
         ))?;
@@ -142,21 +145,10 @@ impl Draft {
         &self,
         inputs: &Inputs<'_, impl Environment>,
     ) -> Result<BTreeMap<String, String>, Error> {
-        let local = outline::source_file(&self.target);
         let mut identities = BTreeMap::new();
-        for owner in &self.owners {
-            let file = outline::source_file(owner);
-            let current = if file == local {
-                inputs.receiver
-            } else {
-                inputs
-                    .other_files
-                    .get(&file)
-                    .ok_or_else(|| Error::MissingOwner(owner.clone()))?
-            };
-            let index = current
-                .receiver_index(owner)
-                .map_err(|_| Error::MissingOwner(owner.clone()))?;
+        let documents = std::iter::once(inputs.receiver).chain(inputs.other_files.values());
+        for (current, index) in owner_slots(documents, &self.owners)? {
+            let owner = &current.outline.nodes[index].path;
             if let Origin::Command(command) = &self.origin
                 && let Some(error) = diagnostic_at(current, owner, index)
             {
@@ -214,12 +206,28 @@ impl Draft {
     }
 }
 
-/// Return an existing error on this receiver only. A preview may also use this on a projected document.
-pub fn diagnostic(doc: &ResolvedFile, path: &str) -> Result<Option<String>, Error> {
-    let index = doc
-        .receiver_index(path)
-        .map_err(|_| Error::MissingOwner(path.into()))?;
-    Ok(diagnostic_at(doc, path, index))
+// A single heading can displace thousands of descendants. Walk each outline once.
+fn owner_slots<'a>(
+    documents: impl Iterator<Item = &'a ResolvedFile>,
+    paths: &BTreeSet<String>,
+) -> Result<Vec<(&'a ResolvedFile, usize)>, Error> {
+    let mut slots = HashMap::with_capacity(paths.len());
+    for doc in documents {
+        for (index, node) in doc.outline.nodes.iter().enumerate() {
+            if paths.contains(&node.path) {
+                slots.insert(node.path.as_str(), (doc, index));
+            }
+        }
+    }
+    paths
+        .iter()
+        .map(|path| {
+            slots
+                .get(path.as_str())
+                .copied()
+                .ok_or_else(|| Error::MissingOwner(path.clone()))
+        })
+        .collect()
 }
 
 fn diagnostic_at(doc: &ResolvedFile, path: &str, index: usize) -> Option<String> {
@@ -233,12 +241,40 @@ fn diagnostic_at(doc: &ResolvedFile, path: &str, index: usize) -> Option<String>
         }
     }
     doc.invariant_failures
-        .iter()
-        .find(|((owner, _), _)| owner == path)
-        .map(|((_, rule), cause)| format!("{rule}: {cause}"))
+        .range((path.to_owned(), String::new())..)
+        .next()
+        .filter(|((owner, _), _)| owner == path)
+        .map(|(_, cause)| {
+            cause
+                .strip_prefix(&format!("{path}: "))
+                .unwrap_or(cause)
+                .to_owned()
+        })
 }
 
 impl Proposal {
+    /// Report the first failure on each affected owner at its resulting node path.
+    pub fn diagnostics(
+        &self,
+        projected: &BTreeMap<String, ResolvedFile>,
+    ) -> Result<Vec<(String, String)>, Error> {
+        let paths = self
+            .draft
+            .owners
+            .iter()
+            .map(|owner| {
+                outline::remap_path(&self.draft.paths, owner).unwrap_or_else(|| owner.clone())
+            })
+            .collect();
+        Ok(owner_slots(projected.values(), &paths)?
+            .into_iter()
+            .filter_map(|(doc, index)| {
+                let path = &doc.outline.nodes[index].path;
+                diagnostic_at(doc, path, index).map(|cause| (path.clone(), cause))
+            })
+            .collect())
+    }
+
     pub fn digest(&self) -> &str {
         &self.digest
     }
@@ -249,12 +285,13 @@ impl Proposal {
         self.reads.iter().map(AsRef::as_ref)
     }
 
-    /// Call under both locks with fresh inputs, after verifying the original files and membership.
+    /// Under both locks, evaluate fresh inputs and verify the resulting reads before authorizing publication.
     pub fn validate(
         self,
         inputs: Inputs<'_, impl Environment>,
         source: &[u8],
         writes: &BTreeMap<PathBuf, String>,
+        verify: impl FnOnce(&BTreeSet<Arc<str>>) -> io::Result<()>,
     ) -> Result<ValidatedChange, Error> {
         if structure::content_hash(source) != self.draft.source
             || writes.len() != self.draft.replacements.len()
@@ -269,7 +306,8 @@ impl Proposal {
         if self.draft.identities(&inputs)? != self.identities {
             return Err(Error::StaleOwner(self.draft.target));
         }
-        self.draft.check(inputs)?;
+        let reads = self.draft.check(inputs)?;
+        verify(&reads)?;
         Ok(ValidatedChange(self.draft.source))
     }
 }

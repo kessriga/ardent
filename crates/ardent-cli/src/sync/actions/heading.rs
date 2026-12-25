@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
-use ardent_actions::{self as actions, Draft, Inputs, NAME, Origin, Proposal, ValidatedChange};
+use ardent_actions::{Draft, Inputs, NAME, Origin, Proposal, ValidatedChange};
 use ardent_core::actions::PropertyEdit;
 use ardent_core::layout::ARDENT_DIR;
 use ardent_core::outline::{self, Outline};
@@ -18,13 +18,19 @@ use super::{
     properties, rules::RuleInputs, source, views,
 };
 use crate::browse;
-use views::identity::{self, PositionDependencies, ReviewedReferences};
+use views::identity::{HeadingPositions, ReviewedReferences};
 use views::reorder::{Effects, Relocation};
 
 pub(in crate::sync) struct Heading {
     pub(super) proposal: Proposal,
     pub(super) references: ReviewedReferences,
+    pub(super) positions: HeadingPositions,
     pub(super) effects: Effects,
+}
+
+enum OwnerInputs<'a> {
+    Current(&'a mut ReviewedReferences),
+    Proposed(&'a Rewritten),
 }
 
 impl EditSource<'_> {
@@ -79,7 +85,11 @@ impl EditSource<'_> {
                 views.insert(TAG_VIEW.into(), tags.clone());
             }
         }
-        let mut effects = Relocation::new(paths, None, self.definitions).prepare(&dir, &prior)?;
+        let mut effects = Relocation::new(paths, None, self.definitions).prepare(
+            &dir,
+            &prior,
+            Some((self.file, outline)),
+        )?;
         if prior
             .views
             .get(self.file)
@@ -113,41 +123,31 @@ impl EditSource<'_> {
             paths: paths.clone(),
             source: structure::content_hash(bytes),
             replacements,
+            reattachments: effects.reattachments.clone(),
             owners: effects.nodes.clone(),
             declarations: effects.declarations.clone(),
         };
         let mut state = self.heading_inputs(&draft, active)?;
         let provider = draft.provider.clone();
         let proposal = draft.prepare(state.inputs(&provider))?;
-        let mut observed = ReviewedReferences::default();
-        observed.observe_tags(&tags.local, &tags.disk_revision);
-        for path in proposal.reads() {
-            references
-                .load(
-                    &state.current.doc.tag_definitions,
-                    self.staged_sources,
-                    active,
-                )?
-                .observe(path, path, &mut observed)?;
-        }
-        let mut references = observed.bind(&dir, ())?.references;
-        references.positions.observe(PositionDependencies::local(
-            self.file,
-            identity::suffix(&dir, self.file)?,
-        ))?;
+        let mut observed = state.observed;
+        self.observe_rule_reads(proposal.reads(), &mut observed, active)?;
+        let references = observed.bind(&dir, ())?.references;
+        let positions = HeadingPositions::capture(
+            &dir,
+            proposal
+                .request()
+                .owners
+                .iter()
+                .map(String::as_str)
+                .chain(proposal.reads()),
+        )?;
         let result = &outline.nodes[index].path;
         effects.notes.insert(0, format!("{target} → {result}"));
         let projected =
             self.project_heading(&mut state.current.report, &effects, bytes, outline, active)?;
-        for owner in &proposal.request().owners {
-            let after = outline::remap_path(paths, owner).unwrap_or_else(|| owner.clone());
-            let file = outline::source_file(&after);
-            let doc = projected
-                .get(&file)
-                .ok_or_else(|| io::Error::other(format!("Missing projected owner {after}")))?;
-            if let Some(cause) = actions::diagnostic(doc, &after)? {
-                effects.notes.push(format!("{after} · {cause}"));
-            }
+        for (path, cause) in proposal.diagnostics(&projected)? {
+            effects.notes.push(format!("{path} · {cause}"));
         }
         if !effects.declarations.is_empty() {
             let report = &state.current.report;
@@ -161,8 +161,30 @@ impl EditSource<'_> {
         Ok(Heading {
             proposal,
             references,
+            positions,
             effects,
         })
+    }
+
+    fn observe_rule_reads<'a>(
+        &self,
+        reads: impl Iterator<Item = &'a str>,
+        observed: &mut ReviewedReferences,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<()> {
+        let references = self
+            .references
+            .ok_or_else(|| io::Error::other("Missing rename catalog"))?;
+        let (_, tags, _) = self
+            .project_tags
+            .ok_or_else(|| io::Error::other("Missing rename project"))?;
+        for path in reads {
+            references
+                .load(self.definitions, self.staged_sources, active)?
+                .observe(path, path, observed)?;
+            tags.observe_assignment(&outline::source_file(path), observed);
+        }
+        Ok(())
     }
 
     fn project_heading(
@@ -194,7 +216,10 @@ impl EditSource<'_> {
                     let mut staged = self.staged_sources.cloned().unwrap_or_default();
                     StagedSource::project(&mut staged, self.file, bytes.to_owned());
                     for (file, stage) in &mut staged {
-                        stage.apply_views(file, &effects.rewritten, None);
+                        let revision = (file == self.file)
+                            .then(|| tags.disk_revision.clone())
+                            .flatten();
+                        stage.apply_views(file, &effects.rewritten, revision);
                     }
                     self.references
                         .ok_or_else(|| "Missing reference catalog".to_owned())?
@@ -205,8 +230,12 @@ impl EditSource<'_> {
                 .clone()
         };
         let mut batch = browse::Candidates::new(report);
-        let mut projected =
-            self.other_owners(&effects.nodes, &mut batch, Some(&effects.rewritten), &load)?;
+        let mut projected = self.other_owners(
+            &effects.nodes,
+            &mut batch,
+            OwnerInputs::Proposed(&effects.rewritten),
+            &load,
+        )?;
         let selected = batch.source(
             Some(root),
             self.file,
@@ -238,20 +267,31 @@ impl EditSource<'_> {
                 .map(|catalog| catalog.targets.0.clone())
                 .map_err(|error| error.to_string())
         };
+        let mut observed = ReviewedReferences::default();
+        observed.observe_tags(&tags.local, &tags.disk_revision);
         let others = self.other_owners(
             &request.owners,
             &mut browse::Candidates::new(&current.report),
-            None,
+            OwnerInputs::Current(&mut observed),
             &load,
         )?;
-        Ok(State { current, others })
+        if matches!(request.origin, Origin::Command(_)) {
+            for file in others.keys() {
+                tags.observe_assignment(file, &mut observed);
+            }
+        }
+        Ok(State {
+            current,
+            others,
+            observed,
+        })
     }
 
     fn other_owners(
         &self,
         owners: &BTreeSet<String>,
         batch: &mut browse::Candidates,
-        proposed: Option<&Rewritten>,
+        mut inputs: OwnerInputs<'_>,
         load: &ReferenceLoader<'_>,
     ) -> io::Result<BTreeMap<String, ResolvedFile>> {
         let references = self
@@ -284,9 +324,13 @@ impl EditSource<'_> {
                 .rewritten
                 .apply(&file, &mut stored)
                 .or_else(|| stage?.tags.as_ref().map(|(_, view)| view));
-            let view = proposed
-                .and_then(|changes| changes.apply(&file, &mut stored))
-                .or(current);
+            let view = match &mut inputs {
+                OwnerInputs::Current(observed) => {
+                    observed.observe_file(file.clone(), &structure::content_hash(bytes));
+                    current
+                }
+                OwnerInputs::Proposed(changes) => changes.apply(&file, &mut stored).or(current),
+            };
             let doc = batch.source(
                 Some(root),
                 &file,
@@ -308,6 +352,7 @@ impl EditSource<'_> {
 struct State {
     current: RuleInputs,
     others: BTreeMap<String, ResolvedFile>,
+    observed: ReviewedReferences,
 }
 
 impl State {
@@ -328,11 +373,10 @@ impl Selection {
         project: &Project,
         edit: &PreparedEdit,
         proposal: Proposal,
-        references: ReviewedReferences,
+        positions: HeadingPositions,
         effects: &Effects,
     ) -> io::Result<ValidatedChange> {
         let dir = self.root.join(ARDENT_DIR);
-        references.positions.verify(&dir, None)?;
         let request = proposal.request();
         let target = &request.target;
         let (mut current, _) = project.action_snapshot(
@@ -357,11 +401,34 @@ impl Selection {
             properties::validate_source_property(&definition, NAME, &request.name)?;
         }
         let provider = source.provider_revision(&offer.edit)?;
-        Relocation::new(&request.paths, None, source.definitions)
-            .verify_membership(&dir, effects)?;
         let mut state = source.heading_inputs(request, &|| true)?;
+        let mut observed = std::mem::take(&mut state.observed);
+        #[cfg(test)]
+        if let Some(hook) = super::BEFORE_HEADING_WRITE.take() {
+            hook()?;
+        }
         proposal
-            .validate(state.inputs(&provider), &edit.bytes, &effects.writes)
+            .validate(
+                state.inputs(&provider),
+                &edit.bytes,
+                &effects.writes,
+                |reads| {
+                    source.observe_rule_reads(
+                        reads.iter().map(AsRef::as_ref),
+                        &mut observed,
+                        &|| true,
+                    )?;
+                    positions.verify(&dir)?;
+                    observed.verify_values(&project.root, Some((source.file, source.bytes)))?;
+                    source
+                        .references
+                        .ok_or_else(|| io::Error::other("Missing rename catalog"))?
+                        .config
+                        .verify(&dir)?;
+                    Relocation::new(&edit.remapped, None, source.definitions)
+                        .verify_membership(&dir, effects)
+                },
+            )
             .map_err(io::Error::from)
     }
 }

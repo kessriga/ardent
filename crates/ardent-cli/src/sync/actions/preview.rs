@@ -227,11 +227,13 @@ impl Selection {
     pub(crate) fn position_dependencies(
         &self,
         edit: Option<&PreparedEdit>,
-    ) -> identity::PositionDependencies {
-        match edit.and_then(PreparedEdit::references) {
-            Some(review) => review.positions.clone(),
-            None => identity::PositionDependencies::local(&self.file, self.positions.clone()),
+    ) -> io::Result<identity::PositionDependencies> {
+        let mut positions =
+            identity::PositionDependencies::local(&self.file, self.positions.clone());
+        if let Some(review) = edit.and_then(PreparedEdit::references) {
+            positions.observe(review.positions.clone())?;
         }
+        Ok(positions)
     }
 
     fn digest(
@@ -241,6 +243,18 @@ impl Selection {
         request: &PreviewRequest,
         edit: &PreparedEdit,
     ) -> io::Result<String> {
+        // The general source revision includes every numbered position in the file.
+        // Heading review binds only the positions involved in this rename.
+        let base;
+        let (revision, positions) = if let Some(heading) = &edit.heading {
+            base = self.revision();
+            (base.as_str(), serde_json::to_value(&heading.positions)?)
+        } else {
+            (
+                revision,
+                serde_json::to_value(edit.references().map(|review| &review.positions))?,
+            )
+        };
         let encoded = serde_json::to_vec(&(
             path,
             revision,
@@ -251,7 +265,7 @@ impl Selection {
             edit.creation
                 .as_ref()
                 .map(|creation| creation.destination().1),
-            edit.references().map(|review| &review.positions),
+            positions,
         ))?;
         Ok(structure::content_hash(&encoded))
     }
@@ -265,6 +279,32 @@ impl Selection {
         edit: &PreparedEdit,
     ) -> io::Result<String> {
         self.digest(&self.revision(), path, request, edit)
+    }
+
+    pub(super) fn confirmed_browser_action(
+        &mut self,
+        revision: &str,
+        path: &str,
+        request: &PreviewRequest,
+        digest: &str,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<PreparedEdit> {
+        let edit = self.confirmed_action(path, request, digest, active)?;
+        if revision != self.action_revision {
+            // The matching heading digest already checked its numbered positions.
+            let base = self.revision();
+            let same_source = revision == base
+                || revision
+                    .strip_prefix(&base)
+                    .and_then(|suffix| suffix.strip_prefix(':'))
+                    .is_some_and(|suffix| blake3::Hash::from_hex(suffix).is_ok());
+            if edit.heading.is_none() || !same_source {
+                return Err(io::Error::other(
+                    "Source changed. Review the action again on the current revision.",
+                ));
+            }
+        }
+        Ok(edit)
     }
 
     pub(crate) fn confirmed_action(
@@ -286,6 +326,13 @@ impl Selection {
                             .effects
                             .writes
                             .keys()
+                            .chain(
+                                heading
+                                    .effects
+                                    .reattachments
+                                    .keys()
+                                    .filter(|path| !heading.effects.writes.contains_key(*path)),
+                            )
                             .map(|path| path.display().to_string()),
                     )
                     .collect::<Vec<_>>()
@@ -368,7 +415,7 @@ impl Project {
         request: &PreviewRequest,
         digest: &str,
     ) -> io::Result<Created> {
-        let selected = self.select_browser_action(path, revision, &|| true)?;
+        let selected = self.select_browser_action(path, None, &|| true)?;
         let verb = match request.verb {
             ActionId::CreateNode => ActionVerb::CreateNode,
             ActionId::SetProperty => ActionVerb::SetProperty,
@@ -383,7 +430,7 @@ impl Project {
         call.execute(verb, || {
             selected
                 .commit(self, |selected| {
-                    selected.confirmed_action(path, request, digest, &|| true)
+                    selected.confirmed_browser_action(revision, path, request, digest, &|| true)
                 })
                 .map(|(created, _, _)| created)
         })

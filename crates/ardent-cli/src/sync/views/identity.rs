@@ -35,6 +35,14 @@ pub(crate) fn suffix(root: &Path, file: &str) -> io::Result<Option<String>> {
 }
 
 fn read(root: &Path, files: &BTreeSet<&str>) -> io::Result<BTreeMap<String, String>> {
+    read_matching(root, files, |_| true)
+}
+
+fn read_matching(
+    root: &Path,
+    files: &BTreeSet<&str>,
+    include: impl Fn(&str) -> bool,
+) -> io::Result<BTreeMap<String, String>> {
     if files.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -43,11 +51,61 @@ fn read(root: &Path, files: &BTreeSet<&str>) -> io::Result<BTreeMap<String, Stri
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
     let config = settings::project(root, text, settings::Read::Browse).map_err(io::Error::other)?;
     let references = config_references::yaml::occurrences(text)?;
-    Ok(position_hashes(
+    Ok(matching_positions(
         &views,
         &references,
         &config.tag_definitions,
+        include,
     ))
+}
+
+/// Evidence for the numbered subtrees that identify the receiver, owners and rule inputs.
+#[derive(Serialize)]
+pub(in crate::sync) struct HeadingPositions {
+    roots: BTreeSet<String>,
+    hashes: BTreeMap<String, String>,
+}
+
+impl HeadingPositions {
+    pub(in crate::sync) fn capture<'a>(
+        dir: &Path,
+        paths: impl Iterator<Item = &'a str>,
+    ) -> io::Result<Self> {
+        let roots = paths
+            .filter_map(|path| {
+                std::iter::successors(Some(path), |node| outline::parent_path(node))
+                    .take_while(|node| numbered(node))
+                    .last()
+                    .map(str::to_owned)
+            })
+            .collect();
+        let hashes = Self::read(dir, &roots)?;
+        Ok(Self { roots, hashes })
+    }
+
+    fn read(dir: &Path, roots: &BTreeSet<String>) -> io::Result<BTreeMap<String, String>> {
+        let files = roots
+            .iter()
+            .map(|path| outline::source_file(path))
+            .collect::<BTreeSet<_>>();
+        read_matching(dir, &files.iter().map(String::as_str).collect(), |path| {
+            std::iter::successors(Some(path), |node| outline::parent_path(node))
+                .any(|node| roots.contains(node))
+        })
+    }
+
+    pub(in crate::sync) fn verify(&self, dir: &Path) -> io::Result<()> {
+        let current = Self::read(dir, &self.roots)?;
+        if let Some(file) = self
+            .hashes
+            .keys()
+            .chain(current.keys())
+            .find(|file| self.hashes.get(*file) != current.get(*file))
+        {
+            return Err(changed(file));
+        }
+        Ok(())
+    }
 }
 
 /// The selected file contents belong to one candidate. A plan advances only the
@@ -65,6 +123,10 @@ impl ReviewedReferences {
         if numbered(path) {
             self.positions.0.insert(file.clone(), None);
         }
+        self.observe_file(file, revision);
+    }
+
+    pub(in crate::sync) fn observe_file(&mut self, file: String, revision: &str) {
         self.sources
             .entry(file)
             .or_insert_with(|| revision.to_owned());
@@ -103,8 +165,16 @@ impl ReviewedReferences {
         root: &Path,
         locked: Option<(&str, &[u8])>,
     ) -> io::Result<()> {
+        self.positions.verify(&root.join(ARDENT_DIR), None)?;
+        self.verify_values(root, locked)
+    }
+
+    pub(in crate::sync) fn verify_values(
+        &self,
+        root: &Path,
+        locked: Option<(&str, &[u8])>,
+    ) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
-        self.positions.verify(&dir, None)?;
         for (file, revision) in &self.sources {
             let current = match locked {
                 Some((local, bytes)) if local == file => structure::content_hash(bytes),
@@ -250,13 +320,22 @@ pub(super) fn position_hashes(
     references: &[String],
     definitions: &TagDefinitions,
 ) -> BTreeMap<String, String> {
+    matching_positions(views, references, definitions, |_| true)
+}
+
+fn matching_positions(
+    views: &Files,
+    references: &[String],
+    definitions: &TagDefinitions,
+    include: impl Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
     let mut hashes = BTreeMap::new();
     let fixed_strings = definitions.fixed_string_fields();
     for (view_path, stored) in views {
         let project = super::tags::is_tag_file(view_path).then_some(&fixed_strings);
         for (index, entry) in stored.view.entries.iter().enumerate() {
             entry.visit_node_paths(project, |path| {
-                if !numbered(path) {
+                if !numbered(path) || !include(path) {
                     return;
                 }
                 let digest = hashes
@@ -274,7 +353,10 @@ pub(super) fn position_hashes(
             });
         }
     }
-    for path in references.iter().filter(|path| numbered(path)) {
+    for path in references
+        .iter()
+        .filter(|path| numbered(path) && include(path))
+    {
         let digest = hashes
             .entry(actions::source_file(path))
             .or_insert_with(blake3::Hasher::new);

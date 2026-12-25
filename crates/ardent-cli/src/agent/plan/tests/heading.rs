@@ -820,3 +820,284 @@ fn an_exchange_of_identical_siblings_invalidates_the_original_positions() -> io:
     }
     Ok(())
 }
+
+fn review(project: &Project, path: &str) -> io::Result<(String, Vec<String>)> {
+    let mut selected = project.select(path, None, None)?;
+    let ActionPreview::Complete { digest, notes, .. } =
+        selected.public_preview(path, &request(), &|| true)?
+    else {
+        return Err(io::Error::other("missing heading review"));
+    };
+    selected.finish_review()?;
+    Ok((digest, notes))
+}
+
+#[test]
+fn edits_during_final_evaluation_stop_the_exchange_and_clear_the_receipt() -> io::Result<()> {
+    for (reviewed, file) in [
+        (true, ".ardent/views/other.md/more.yaml"),
+        (false, LINKS),
+        (true, TAGS),
+    ] {
+        let (dir, project) = if file == TAGS {
+            format_project("markdown", "notes.md", SOURCE)?
+        } else {
+            fixture()?
+        };
+        let root = dir.path();
+        resync(root)?;
+        let location = root.join(file);
+        fs::create_dir_all(location.parent().expect("view directory"))?;
+        let text = match file {
+            TAGS => format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{OLD}', fingerprint: '2bc74ace523e7329', status: confirmed}}\n  fields: {{disabled-actions: ['set-property system.root.name']}}\n"
+            ),
+            LINKS => fs::read_to_string(&location)? + "\n# another editor\n",
+            _ => fs::read_to_string(root.join(LINKS))?.replace("5k2m9qx7tb", "6k2m9qx7tb"),
+        };
+        let external = text.clone();
+        let result = attempt(&project, reviewed, |_| {
+            sync::actions::BEFORE_HEADING_WRITE
+                .set(Some(Box::new(move || fs::write(location, external))));
+            Ok(())
+        });
+        assert!(result.is_err(), "{file}");
+        assert_eq!(fs::read_to_string(root.join(file))?, text);
+        settled(root)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn destination_assignments_change_review_and_cannot_collide_with_a_moved_assignment()
+-> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", SOURCE)?;
+    let root = dir.path();
+    fs::write(
+        root.join(CONFIG),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: integer
+    invariants:
+      - {name: ready, formula: 'type(entity) == ardent.Tag || entity.properties.priority >= 3', message: Priority too low}
+"#,
+    )?;
+    resync(root)?;
+    let (original, _) = review(&project, OLD)?;
+    let view = root.join(TAGS);
+    fs::create_dir_all(view.parent().expect("view directory"))?;
+    let orphan = r#"schema: 1
+entries:
+- id: 5k2m9qx7tb
+  created: 2026-11-29T08:00:00Z
+  anchor: {path: 'notes.md#Design', fingerprint: '0000000000000000', status: orphan}
+  fields: {tags: [review], review.priority: 2}
+"#;
+    fs::write(&view, orphan)?;
+    resync(root)?;
+    let (current, notes) = review(&project, OLD)?;
+    assert_ne!(original, current);
+    for expected in ["reattach", "review.priority", "Priority too low"] {
+        assert!(
+            notes.iter().any(|note| note.contains(expected)),
+            "{notes:?}"
+        );
+    }
+    let failure = notes
+        .iter()
+        .find(|note| note.contains("Priority too low"))
+        .expect("invariant");
+    assert_eq!(failure.matches(NEW).count(), 1);
+    assert_eq!(failure.matches("#review.ready").count(), 1);
+    let stale = project
+        .select(OLD, None, None)?
+        .confirmed_action(OLD, &request(), &original, &|| true)
+        .err()
+        .expect("stale review");
+    assert!(stale.to_string().contains("@tags.yaml"), "{stale}");
+    let both = format!(
+        "{orphan}- id: 4k2m9qx7tb\n  created: 2026-11-29T08:00:00Z\n  anchor: {{path: '{OLD}', fingerprint: '2bc74ace523e7329', status: confirmed}}\n  fields: {{tags: [review], review.priority: 4}}\n"
+    );
+    fs::write(&view, &both)?;
+    let err = project
+        .set_property_at(OLD, None, "name", "Design")
+        .err()
+        .expect("conflicting assignment");
+    assert!(
+        err.to_string().contains("Multiple @tags.yaml entries"),
+        "{err}"
+    );
+    assert_eq!(fs::read_to_string(&view)?, both);
+    settled(root)?;
+    fs::write(&view, orphan)?;
+    project.set_property_at(OLD, None, "name", "Design")?;
+    resync(root)?;
+    assert!(fs::read_to_string(view)?.contains("status: confirmed"));
+    Ok(())
+}
+
+#[test]
+fn invariant_reads_the_stored_deadline_without_any_preconditions() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "a.md", b"# Plan\n\n- [ ] Task\n")?;
+    let root = dir.path();
+    super::install_deadline(&root.join(".ardent"), "a.md#Plan/list.1/item.1")?;
+    fs::write(
+        root.join(CONFIG),
+        r#"schema: 1
+formats: {markdown: {}}
+views: {markdown-task: {}}
+tag-extensions:
+  markdown.checkbox:
+    invariants:
+      - {name: ready, formula: 'has(node.properties.deadline)', message: Need a deadline}
+"#,
+    )?;
+    resync(root)?;
+    let path = "a.md#Plan";
+    let (_, notes) = review(&project, path)?;
+    assert!(
+        !notes.iter().any(|note| note.contains("Need a deadline")),
+        "{notes:?}"
+    );
+    project
+        .select(path, None, None)?
+        .test_heading_command(path, "Design")?;
+    Ok(())
+}
+
+#[test]
+fn retained_entries_rewrite_links_without_requiring_a_live_owner() -> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    resync(root)?;
+    project.delete_at("other.md#Index", None, None)?;
+    resync(root)?;
+    attempt(&project, true, |_| Ok(()))?;
+    resync(root)?;
+    let links = fs::read_to_string(root.join(LINKS))?;
+    assert!(
+        links.contains("#deleted/") && links.contains(NEW),
+        "{links}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_new_reference_to_an_unrelated_numbered_item_keeps_the_review_valid() -> io::Result<()> {
+    use ardent_core::actions::SourceActions;
+    let (dir, mut project) = fixture()?;
+    let root = dir.path();
+    let source = b"# Plan\n## Child\n# Elsewhere\n\n- a\n- b\n";
+    fs::write(root.join("notes.md"), source)?;
+    resync(root)?;
+    let (_, revision) = project.agent_outline("notes.md", source, &|| true)?;
+    let (digest, _) = review(&project, OLD)?;
+    let extra = fs::read_to_string(root.join(LINKS))?
+        .replace("5k2m9qx7tb", "6k2m9qx7tb")
+        .replace(OLD, "notes.md#Elsewhere/list.1/item.1");
+    fs::write(root.join(".ardent/views/other.md/extra.yaml"), extra)?;
+    resync(root)?;
+    assert_ne!(
+        revision,
+        project.agent_outline("notes.md", source, &|| true)?.1
+    );
+    assert_eq!(digest, review(&project, OLD)?.0);
+    project.execute_preview(OLD, &revision, &request(), &digest)?;
+    assert!(fs::read_to_string(root.join("notes.md"))?.starts_with("# Design"));
+    Ok(())
+}
+
+#[test]
+fn large_notes_are_summarized_but_the_whole_field_binds_approval() -> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    let view = root.join(".ardent/views/notes.md/comments.yaml");
+    let comment = |letter: &str| {
+        format!(
+            "schema: 1\nentries:\n- id: 6k2m9qx7tb\n  anchor: {{path: '{OLD}', fingerprint: '2bc74ace523e7329', status: confirmed}}\n  fields: {{note: '{}'}}\n",
+            letter.repeat(65536)
+        )
+    };
+    fs::write(&view, comment("x"))?;
+    let (digest, notes) = review(&project, OLD)?;
+    assert!(notes.iter().any(|note| note.contains("65536 characters")));
+    assert!(notes.iter().all(|note| note.len() < 500));
+    fs::write(view, comment("y"))?;
+    assert_ne!(digest, review(&project, OLD)?.0);
+    Ok(())
+}
+
+#[test]
+fn a_wide_subtree_keeps_the_last_descendants_error() -> io::Result<()> {
+    let mut source = String::from("# Plan\n");
+    for i in 1..=128 {
+        source.push_str(&format!("## Child{i}\n"));
+    }
+    let (dir, project) = format_project("markdown", "notes.md", source.as_bytes())?;
+    fs::write(
+        dir.path().join(CONFIG),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-extensions:
+  markdown.heading:
+    invariants:
+      - {name: title, formula: 'node.name != "Child128"', message: Change the title}
+"#,
+    )?;
+    let (_, notes) = review(&project, OLD)?;
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("Design/Child128") && note.contains("Change the title")),
+        "{notes:?}"
+    );
+    let mut selected = project.select(OLD, None, None)?;
+    let error = selected
+        .test_heading_command(OLD, "Design")
+        .err()
+        .expect("invalid last descendant");
+    assert!(error.to_string().contains("Plan/Child128"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn command_stops_if_a_reference_owner_gains_an_invalid_assignment_during_validation()
+-> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    let config = fs::read_to_string(root.join(CONFIG))?
+        + r#"  blocked:
+    invariants:
+      - {name: ready, formula: 'type(entity) == ardent.Tag', message: Owner is blocked}
+"#;
+    fs::write(root.join(CONFIG), config)?;
+    resync(root)?;
+    let path = root.join(".ardent/views/other.md/@tags.yaml");
+    let (outline, _) =
+        project.agent_outline("other.md", &fs::read(root.join("other.md"))?, &|| true)?;
+    let fingerprint = &outline.nodes[1].fingerprint;
+    let text = format!(
+        "schema: 1\nentries:\n- id: 6k2m9qx7tb\n  created: 2026-11-29T08:00:00Z\n  anchor: {{path: 'other.md#Index', fingerprint: '{fingerprint}', status: confirmed}}\n  fields: {{tags: [blocked]}}\n"
+    );
+    let before = snapshot(root)?;
+    let selected = project.select(OLD, None, None)?;
+    let result = selected.commit(&project, |selected| {
+        let edit = selected.test_heading_command(OLD, "Design")?;
+        sync::actions::BEFORE_HEADING_WRITE.set(Some(Box::new(move || fs::write(path, text))));
+        Ok(edit)
+    });
+    let failure = result.expect_err("late assignment must stop the command");
+    assert!(failure.to_string().contains("@tags.yaml"), "{failure}");
+    assert_eq!(snapshot(root)?, before);
+    settled(root)?;
+    let error = project
+        .select(OLD, None, None)?
+        .test_heading_command(OLD, "Design")
+        .err()
+        .expect("invalid reference owner");
+    assert!(error.to_string().contains("Owner is blocked"), "{error}");
+    Ok(())
+}

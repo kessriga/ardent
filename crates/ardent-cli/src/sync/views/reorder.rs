@@ -119,8 +119,11 @@ pub(in crate::sync) fn stage(
     let effects = match prepared {
         Some(effects) => effects,
         None => {
-            fresh = Relocation::new(paths, deleted, definitions)
-                .prepare(&dir, &Rewritten::default())?;
+            fresh = Relocation::new(paths, deleted, definitions).prepare(
+                &dir,
+                &Rewritten::default(),
+                None,
+            )?;
             &fresh
         }
     };

@@ -57,6 +57,12 @@ snapshot. Follow anchors, tag assignments, stored values, restrictions, referenc
 references. Preserve fixed strings and formula text. Resolve the proposed state with those changes overlaid on unchanged
 inputs. In a projected step, use the data and revisions supplied by earlier steps.
 
+Resolve existing anchors at the destination against the proposed outline. Include their original revisions in review and
+check for duplicate tag assignments with the same rule as sync. Keep the receipt limited to the path rewrites. Sync
+handles reattachment after the source changes. Retained entries on deleted nodes can contain references that need
+rewriting. They have no live owner to validate. Load stored view values for current and projected owners even when no
+action declares a precondition. Index each document once to find the affected nodes.
+
 Derive the review notes, proposed values and staged replacements from this proposal. The CLI and hosted review already
 carry notes. The terminal property preview in `ardent-tui` must display them alongside the diff. A summary can group
 references by owner and file. Approval still binds each individual effect.
@@ -106,7 +112,9 @@ proposal, stop. A reviewed caller needs fresh approval and a direct caller can s
 Stage the exact source, views and configuration from the proposal and verify the original bytes. Keep the existing
 reorder receipt durable before replacing the source. Use the existing callback in `publish_project_checked` under the
 project and source locks for the final checks. Recheck observations, current support, grants, restrictions, arguments,
-structural evidence, command eligibility and preconditions. Check the staged bytes against the proposed replacements.
+structural evidence, command eligibility and preconditions. Bind numbered positions to the affected subtrees and the
+targets the rules read. After evaluating the rules, verify the inputs they used, repeat the search for incoming
+references and recheck the original files before the source exchange.
 
 Pass the validated change by value to storage for one publication. The existing private `ValidatedChange` in
 `source_insertion/replacement.rs` protects a single file exchange. Keep that safeguard below the action decision. On the

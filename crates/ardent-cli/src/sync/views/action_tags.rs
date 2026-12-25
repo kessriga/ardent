@@ -14,7 +14,7 @@ use ardent_core::view::{AnchorIndex, Status, ViewFile};
 use ardent_format::FormatPlugin;
 
 use super::tags::{assignment, duplicate, is_tag_file};
-use super::{files, read_regular, view_path};
+use super::{files, identity::ReviewedReferences, read_regular, view_path};
 use crate::sync::{self, CacheNames, actions::discovery::SourceCatalog};
 
 /// Authored tag sidecars read once under the action request's project lock.
@@ -106,6 +106,19 @@ impl ActionTags {
     pub(in crate::sync) fn with_catalog(mut self, catalog: Rc<SourceCatalog>) -> Self {
         self.catalog = Some(catalog);
         self
+    }
+
+    pub(in crate::sync) fn observe_assignment(
+        &self,
+        file: &str,
+        observed: &mut ReviewedReferences,
+    ) {
+        let path = view_path(file, TAG_VIEW);
+        let revision = self
+            .files
+            .get(&path)
+            .and_then(|stored| stored.revision.clone());
+        observed.observe_tags(&path, &revision);
     }
 
     pub(in crate::sync) fn refresh(&self, file: &str) -> io::Result<Self> {

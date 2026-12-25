@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 13:55'
+updated_date: '2026-12-25 14:44'
 labels: []
 dependencies:
   - TASK-68
@@ -67,6 +67,10 @@ returning.
 Exercise direct and approved heading edits on the same fixtures. Prepare the relocation once, evaluate affected owners
 and project the result through ardent-eval. Bind review and the final lock check to the complete proposal. Test stale
 inputs, recovery and fresh sync in the fast gate.
+
+Address the seven PR review findings. Test changes during final validation, destination anchors, deleted references,
+view-backed rules and unrelated numbered paths. Bound preview text and index affected nodes once per document. Repeat
+the timed fast gate and verify the CLI with temporary projects.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -78,8 +82,18 @@ command exercises command eligibility. Direct name edits remain available for re
 1166.75 s. Grouped compatible packages to share compiler work and left the standalone Markdown checkbox round trip to
 the full gate. The terminal checkbox workflow remains in the fast gate.
 
-The final just check-fast run passed in 409.47 seconds. It covered all 15 heading tests, four compile-fail tests and the
-terminal preview. The heading tests compare direct and approved edits, change inputs before publication and check
+Before review, just check-fast passed in 409.47 seconds. It covered all 15 heading tests, four compile-fail tests and
+the terminal preview. The heading tests compare direct and approved edits, change inputs before publication and check
 recovery with a fresh sync. Strict OpenSpec validation passed all 21 items. The maintainer’s full just check and the
 OpenSpec archive remain open.
+
+Review fixes cover all seven findings. After evaluating the action under lock, recheck incoming references, assignments,
+owner and rule inputs, and the original files. Project reattached entries before publication and reject duplicate
+assignments. Keep references on deleted nodes, load stored views for invariants, scope heading approvals to affected
+numbered subtrees, summarize long fields and index affected nodes once per document.
+
+After the last review fix, just check-fast passed in 455.12 seconds, including all 23 heading tests, the four
+compile-fail tests and terminal preview coverage. No additional exclusions were necessary. The CLI preserved edits made
+during validation, reattached orphaned assignments, rejected duplicates and renamed a heading with 1,000 children. All
+21 OpenSpec checks passed. The full just check and the archive remain pending.
 <!-- SECTION:NOTES:END -->

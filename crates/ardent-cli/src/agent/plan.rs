@@ -252,7 +252,7 @@ impl Plan {
                 action.select_projected(project, &path, None, &mut staged, active)?;
             super::observe(revisions, &file, &disk_revision)?;
             if let Some(id) = action.request().workspace_id()? {
-                positions.observe(selected.position_dependencies(None))?;
+                positions.observe(selected.position_dependencies(None)?)?;
                 let review = selected
                     .prepare_workspace(project, &path, id, &action.arguments, &staged, active)
                     .map_err(|error| {
@@ -305,7 +305,7 @@ impl Plan {
                     }
                 }
             }
-            positions.observe(selected.position_dependencies(Some(&edit)))?;
+            positions.observe(selected.position_dependencies(Some(&edit))?)?;
             // The checked offer and its positions now belong to the plan.
             action.scope = None;
             if !active() {

@@ -4,6 +4,9 @@ use super::{
     config_references, conflict, files, io, outline, parse, structure, tags,
 };
 use crate::sync::views::view_path;
+use ardent_core::outline::Outline;
+use ardent_core::tags::TAG_VIEW;
+use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry};
 
 #[derive(Default)]
 pub(in crate::sync) struct Effects {
@@ -11,6 +14,8 @@ pub(in crate::sync) struct Effects {
     pub original: BTreeMap<PathBuf, String>,
     pub writes: BTreeMap<PathBuf, String>,
     pub nodes: BTreeSet<String>,
+    pub reattachments: BTreeMap<PathBuf, String>,
+    destinations: BTreeSet<String>,
     pub declarations: BTreeSet<String>,
     literals: BTreeSet<String>,
     pub notes: Vec<String>,
@@ -18,8 +23,56 @@ pub(in crate::sync) struct Effects {
     pub(super) used: BTreeSet<String>,
 }
 
+fn field_summary(fields: &Fields) -> io::Result<String> {
+    const LIMIT: usize = 80;
+    let mut parts = Vec::new();
+    for (name, value) in fields {
+        let summary = match value {
+            FieldValue::Text(text) if text.chars().count() > LIMIT => {
+                format!("{} characters", text.chars().count())
+            }
+            FieldValue::Texts(items)
+                if items.len() > 5
+                    || items.iter().map(|item| item.chars().count()).sum::<usize>() > LIMIT =>
+            {
+                format!("{} items", items.len())
+            }
+            FieldValue::Values(items) => format!("{} items", items.len()),
+            _ => serde_json::to_string(value)?,
+        };
+        parts.push(format!("{name} = {summary}"));
+    }
+    Ok(parts.join(", "))
+}
+
+impl Effects {
+    fn describe(&mut self, path: &Path, old: &ViewEntry, new: &ViewEntry) -> io::Result<()> {
+        let owner = &old.anchor.link.path;
+        if view::deleted_original_path(owner).is_none() {
+            self.nodes.insert(owner.clone());
+        }
+        let detail = if owner != &new.anchor.link.path {
+            format!(
+                "move entry to {} with {}",
+                new.anchor.link.path,
+                field_summary(&new.fields)?
+            )
+        } else {
+            "update references".to_owned()
+        };
+        self.notes
+            .push(format!("{} · {owner} · {detail}", path.display()));
+        Ok(())
+    }
+}
+
 impl Relocation<'_> {
-    pub(in crate::sync) fn prepare(&self, dir: &Path, prior: &Rewritten) -> io::Result<Effects> {
+    pub(in crate::sync) fn prepare(
+        &self,
+        dir: &Path,
+        prior: &Rewritten,
+        heading: Option<(&str, &Outline)>,
+    ) -> io::Result<Effects> {
         let (mut all, bytes) = Projection::default().load(dir)?;
         for (file, views) in &prior.views {
             for (name, view) in views {
@@ -34,6 +87,20 @@ impl Relocation<'_> {
             literals: self.literals.clone(),
             ..Effects::default()
         };
+        let index = heading.map(|source| AnchorIndex::new([source]));
+        if let Some((_, outline)) = heading {
+            let reverse: BTreeMap<_, _> = self
+                .paths
+                .iter()
+                .map(|(old, new)| (new.clone(), old.clone()))
+                .collect();
+            effects.destinations = outline
+                .nodes
+                .iter()
+                .filter(|node| outline::remap_path(&reverse, &node.path).is_some())
+                .map(|node| node.path.clone())
+                .collect();
+        }
         for (path, stored) in all {
             let before = stored.digest.ok_or_else(|| conflict(&path))?;
             effects.original.insert(path.clone(), before);
@@ -48,10 +115,8 @@ impl Relocation<'_> {
                 }
             }
             let mut view = stored.view.clone();
-            if !self.view(&path, &mut view) {
-                continue;
-            }
-            if let Some(fields) = project {
+            let changed = self.view(&path, &mut view);
+            if changed && let Some(fields) = project {
                 effects
                     .recorded_strings
                     .get_or_insert_with(BTreeSet::new)
@@ -63,29 +128,49 @@ impl Relocation<'_> {
                             .cloned(),
                     );
             }
-            for (old, new) in stored.view.entries.iter().zip(&view.entries) {
-                if old == new {
-                    continue;
-                }
-                let owner = &old.anchor.link.path;
-                effects.nodes.insert(owner.clone());
-                let detail = if owner != &new.anchor.link.path {
-                    format!(
-                        "move entry to {} with {}",
-                        new.anchor.link.path,
-                        serde_json::to_string(&new.fields)?
-                    )
-                } else {
-                    "update references".to_owned()
-                };
-                effects
-                    .notes
-                    .push(format!("{} · {owner} · {detail}", path.display()));
+            // The receipt replays only the path mapping. Sync resolves newly live anchors
+            // after publication, so project those resolutions without changing receipt bytes.
+            if changed {
+                let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
+                parse(encoded.as_bytes())?;
+                effects.writes.insert(path.clone(), encoded);
             }
-            let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
-            parse(encoded.as_bytes())?;
-            effects.rewritten.insert(&path, view)?;
-            effects.writes.insert(path, encoded);
+            if let Some(index) = &index {
+                for (old, new) in stored.view.entries.iter().zip(&mut view.entries) {
+                    let link = &mut new.anchor.link;
+                    if old.anchor.link.path == link.path
+                        && effects.destinations.contains(&link.path)
+                        && index.resolve_exact(link).is_some()
+                    {
+                        effects
+                            .reattachments
+                            .insert(path.clone(), effects.original[&path].clone());
+                        effects.notes.push(format!(
+                            "{} · reattach {} with {}",
+                            path.display(),
+                            link.path,
+                            field_summary(&new.fields)?
+                        ));
+                    } else if old != new {
+                        effects.describe(&path, old, new)?;
+                    }
+                }
+            }
+            if changed || effects.reattachments.contains_key(&path) {
+                effects.rewritten.insert(&path, view)?;
+            }
+        }
+        if let Some(index) = &index {
+            let entries = effects
+                .rewritten
+                .views
+                .values()
+                .filter_map(|views| views.get(TAG_VIEW))
+                .flat_map(|view| &view.entries)
+                .filter(|entry| effects.destinations.contains(&entry.anchor.link.path));
+            if let Some(path) = tags::duplicate_assignments(entries, index).first() {
+                return Err(io::Error::other(tags::duplicate(path)));
+            }
         }
         let text = prior
             .config
@@ -123,11 +208,27 @@ impl Relocation<'_> {
         prepared: &Effects,
     ) -> io::Result<()> {
         let (all, config) = Projection::default().load(dir)?;
-        for (path, stored) in all {
-            if prepared.original.get(&path) == stored.digest.as_ref()
-                && self.literals == prepared.literals
+        for path in prepared.writes.keys().chain(prepared.reattachments.keys()) {
+            if path != Path::new(config::FILE_NAME)
+                && all.get(path).and_then(|stored| stored.digest.as_ref())
+                    != prepared.original.get(path)
             {
+                return Err(conflict(path));
+            }
+        }
+        for (path, stored) in all {
+            let same = prepared.original.get(&path) == stored.digest.as_ref();
+            if same && self.literals == prepared.literals {
                 continue;
+            }
+            if !same
+                && stored
+                    .view
+                    .entries
+                    .iter()
+                    .any(|entry| prepared.destinations.contains(&entry.anchor.link.path))
+            {
+                return Err(conflict(&path));
             }
             let mut view = stored.view;
             let changed = self.view(&path, &mut view);

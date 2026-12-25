@@ -341,6 +341,10 @@ pub(super) fn precondition_views(defs: &TagDefinitions) -> BTreeSet<&str> {
     if !defs.has_preconditions() {
         return BTreeSet::new();
     }
+    receiver_views(defs)
+}
+
+fn receiver_views(defs: &TagDefinitions) -> BTreeSet<&str> {
     defs.tag_names()
         .filter_map(|id| match defs.tag_source(id) {
             Some(TagSource::View(name)) => Some(name),
@@ -350,7 +354,14 @@ pub(super) fn precondition_views(defs: &TagDefinitions) -> BTreeSet<&str> {
 }
 
 pub(in crate::sync) fn load_precondition_views(dir: &Path, report: &mut Report) -> io::Result<()> {
-    let names = precondition_views(&report.tag_definitions);
+    if !report.tag_definitions.has_preconditions() {
+        return Ok(());
+    }
+    load_receiver_views(dir, report)
+}
+
+pub(super) fn load_receiver_views(dir: &Path, report: &mut Report) -> io::Result<()> {
+    let names = receiver_views(&report.tag_definitions);
     if names.is_empty() {
         return Ok(());
     }
@@ -362,7 +373,7 @@ pub(in crate::sync) fn load_precondition_views(dir: &Path, report: &mut Report) 
         let view = packages
             .load_view(name)
             .map_err(io::Error::other)?
-            .ok_or_else(|| io::Error::other(format!("Missing precondition view {name}")))?;
+            .ok_or_else(|| io::Error::other(format!("Missing view {name}")))?;
         report.views.push(view);
     }
     Ok(())

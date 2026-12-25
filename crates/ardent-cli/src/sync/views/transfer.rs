@@ -576,7 +576,7 @@ impl Rewritten {
     }
 
     pub fn reorder(&self, dir: &Path, relocation: &Relocation<'_>) -> io::Result<Self> {
-        Ok(relocation.prepare(dir, self)?.rewritten)
+        Ok(relocation.prepare(dir, self, None)?.rewritten)
     }
 
     pub fn transfer(transfer: &Transfer) -> io::Result<Self> {

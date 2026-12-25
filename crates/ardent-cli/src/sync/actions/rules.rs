@@ -30,7 +30,7 @@ fn project_catalog(
     if let Some(definitions) = prior.definitions(&root.join(ARDENT_DIR), &report.tag_definitions)? {
         report.tag_definitions = definitions;
     }
-    discovery::load_precondition_views(&root.join(ARDENT_DIR), &mut report)?;
+    discovery::load_receiver_views(&root.join(ARDENT_DIR), &mut report)?;
     Ok(report)
 }
 

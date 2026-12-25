@@ -16,6 +16,33 @@ summarize the other effects by owner and file. A preview or unfinished draft SHA
 - **AND** they identify the retained assignment and priority, the incoming reference and the declaration rewrite
 - **AND** cancelling leaves the source, structure, configuration and views unchanged
 
+#### Scenario: Reattach an entry at the new node path
+
+- **GIVEN** an orphaned tag assignment at `notes.md#Design` supplies a priority that violates an invariant
+- **WHEN** a caller previews renaming `Plan` to `Design`
+- **THEN** the review identifies the assignment, its priority and the resulting error
+- **AND** adding the assignment after preview invalidates the old approval
+- **AND** if the rename would bring a second assignment to that node, Ardent reports the conflict before writing
+
+#### Scenario: A retained entry refers to the heading
+
+- **GIVEN** a view entry on a deleted node still references the heading
+- **WHEN** a reader changes the heading's name
+- **THEN** Ardent rewrites the reference and preserves the deleted anchor without requiring a live node for it
+
+#### Scenario: A large stored value moves with the heading
+
+- **WHEN** a caller previews a rename that moves a long comment
+- **THEN** the review identifies the field and shows its character count
+- **AND** replacing the comment with another of the same length invalidates the approval
+
+#### Scenario: A view supplies a required value without an action precondition
+
+- **GIVEN** a checkbox under the heading has a stored deadline and an invariant that requires one
+- **AND** the project declares no preconditions
+- **WHEN** Ardent checks the owners and previews the rename
+- **THEN** both checks use the stored deadline and agree with sync
+
 #### Scenario: Submit the same edit with and without review
 
 - **GIVEN** two identical projects with the same stored priority and incoming reference to `notes.md#Plan`
@@ -64,6 +91,12 @@ usable if the same identities, effects and permissions still hold and all checks
 - **WHEN** the owner instead disappears and the assignment could move to the heading
 - **THEN** Ardent reports the conflict and preserves both the heading and the assignment
 
+#### Scenario: Another section gains a reference
+
+- **GIVEN** a reader previews renaming `notes.md#Plan`
+- **WHEN** a separate view gains a reference to `notes.md#Elsewhere/list.1/item.1`
+- **THEN** both the CLI and the terminal browser still accept the original approval
+
 #### Scenario: Positions change without a change to the heading text
 
 - **GIVEN** a preview selects one of two identically named sections with distinct stored entries
@@ -76,6 +109,12 @@ Under the project and source locks Ardent SHALL recheck the selected node, typed
 ownership and support, grants, restrictions, input revisions and preconditions with the current clock. Only a complete
 change that passes these checks SHALL authorize one publication. A rejection before the first write SHALL preserve all
 authored files and leave no pending edit that sync could finish.
+
+#### Scenario: An editor changes a view during the final checks
+
+- **GIVEN** Ardent has staged a rename and loaded the current inputs
+- **WHEN** an editor changes a replacement file, adds an incoming reference or disables the edit during validation
+- **THEN** Ardent preserves the external change, leaves the heading in place and discards the pending receipt
 
 #### Scenario: Permission changes during preparation
 
