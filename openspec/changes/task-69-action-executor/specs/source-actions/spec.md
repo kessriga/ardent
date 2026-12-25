@@ -1,0 +1,99 @@
+## ADDED Requirements
+
+### Requirement: Review one complete Markdown heading rename
+
+For a project Markdown heading, Ardent SHALL prepare the same `set-property system.root.name` edit with or without
+review. The proposal SHALL include the source replacement, old and new node paths, affected tag assignments, stored
+fields, declarations, reference rewrites and the revisions of the inputs used. Preview SHALL show the source diff and
+summarize the other effects by owner and file. A preview or unfinished draft SHALL confer no write permission.
+
+#### Scenario: Review a rename with effects outside the source file
+
+- **GIVEN** `notes.md#Plan` has the tag `review` and stored `review.priority` of 3
+- **AND** a view entry on `other.md#Index` and a project declaration both reference `notes.md#Plan`
+- **WHEN** a caller previews `set-property name Design` on the heading
+- **THEN** the CLI and terminal reviews show the heading edit and the resulting node path `notes.md#Design`
+- **AND** they identify the retained assignment and priority, the incoming reference and the declaration rewrite
+- **AND** cancelling leaves the source, structure, configuration and views unchanged
+
+#### Scenario: Submit the same edit with and without review
+
+- **GIVEN** two identical projects with the same stored priority and incoming reference to `notes.md#Plan`
+- **WHEN** one caller runs the rename directly and another runs it with the digest from `action preview`
+- **THEN** both return the same resulting node path and publish the same authored changes
+- **AND** reusing the old approval after publication cannot apply another edit
+
+#### Scenario: A heading edit leaves a requirement unsatisfied
+
+- **GIVEN** a required calculation returns a value for `Plan` and returns `null` for `Design`
+- **WHEN** the reader saves the permitted name change
+- **THEN** Ardent keeps `notes.md#Design`, reports the missing value there and leaves the formula editable
+
+### Requirement: Detect changes to the complete rename before writing
+
+Ardent SHALL bind a heading rename to the identities and revisions of all files it will replace. It SHALL recheck
+recorded reads, including absence, original owners, numbered positions and the set of incoming references. A change to
+any replacement target or to the proposed effects SHALL invalidate the proposal. A change elsewhere SHALL leave it
+usable if the same identities, effects and permissions still hold and all checks pass.
+
+#### Scenario: An unrelated field changes in a view that needs rewriting
+
+- **GIVEN** the preview includes a reference rewrite in a view with several entries
+- **WHEN** another editor changes a different entry in the same view file after preview
+- **THEN** execution names the changed file, preserves the external edit and requires fresh review
+- **AND** the same edit to a separate view with no effect on the action leaves approval valid
+
+#### Scenario: A new incoming reference to an unnumbered heading appears
+
+- **GIVEN** the proposed rename includes every known reference to `notes.md#Plan`
+- **WHEN** another view gains its first reference to that heading after preparation, including in a newly created file
+- **THEN** the direct or approved request stops before writing and a fresh preview includes the new reference
+- **AND** removing a reviewed reference also invalidates the proposal
+
+#### Scenario: An absent tag view becomes relevant
+
+- **GIVEN** the heading has no tag view when Ardent prepares the rename
+- **WHEN** another editor adds an assignment that disables the name edit before publication
+- **THEN** Ardent refuses the rename and preserves the assignment and all source bytes
+
+#### Scenario: A possible assignment still has an owner
+
+- **GIVEN** another file has a tag assignment with the heading's fingerprint and a stale or missing structure
+- **WHEN** an unrelated edit leaves the original owner in that source
+- **THEN** the assignment stays with its owner and the rename can proceed
+- **WHEN** the owner instead disappears and the assignment could move to the heading
+- **THEN** Ardent reports the conflict and preserves both the heading and the assignment
+
+#### Scenario: Positions change without a change to the heading text
+
+- **GIVEN** a preview selects one of two identically named sections with distinct stored entries
+- **WHEN** another action exchanges their numbered positions while the source bytes remain identical
+- **THEN** Ardent rejects the old approval and preserves the new positions and entries
+
+### Requirement: Authorize a heading rename immediately before publication
+
+Under the project and source locks Ardent SHALL recheck the selected node, typed arguments, structural effect, format
+ownership and support, grants, restrictions, input revisions and preconditions with the current clock. Only a complete
+change that passes these checks SHALL authorize one publication. A rejection before the first write SHALL preserve all
+authored files and leave no pending edit that sync could finish.
+
+#### Scenario: Permission changes during preparation
+
+- **WHEN** the grant disappears, the provider ceases to support the edit or a restriction takes effect after the
+  candidate is ready
+- **THEN** both direct and reviewed execution refuse the rename before the first write
+- **AND** the diagnostic identifies the affected target and reason
+
+#### Scenario: A stored input changes in a file the rename will only read
+
+- **GIVEN** a precondition requires a stored priority of at least 3 and the current value is 3
+- **WHEN** the priority changes to 2 before publication with no source edit
+- **THEN** Ardent reports the failed rule, target and message and keeps the new priority
+- **WHEN** the priority instead changes to 4 and the same proposal still passes every check
+- **THEN** Ardent publishes the rename and keeps 4
+
+#### Scenario: The time window closes after staging
+
+- **WHEN** a time precondition expires after Ardent stages the rename but before the first source write
+- **THEN** Ardent rejects the action and removes its pending intent
+- **AND** running sync again leaves the heading, assignments, stored values and incoming references as they were

@@ -1,0 +1,285 @@
+//! Check a project heading edit with supplied inputs. The host verifies the provider's source
+//! range, holds the locks and stages the files. A review can outlive those locks. It cannot
+//! authorize publication. A failed final check leaves the staged files unpublished.
+//!
+//! ```compile_fail
+//! use ardent_actions::{Draft, ValidatedChange};
+//! fn publish(draft: Draft) -> ValidatedChange { draft }
+//! ```
+//! ```compile_fail
+//! use ardent_actions::{Proposal, ValidatedChange};
+//! fn publish(review: Proposal) -> ValidatedChange { review }
+//! ```
+//! ```compile_fail
+//! let change = ardent_actions::ValidatedChange(String::new());
+//! ```
+//! ```compile_fail
+//! fn twice(change: ardent_actions::ValidatedChange) {
+//!     change.consume();
+//!     change.consume();
+//! }
+//! ```
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ardent_core::commands::CommandId;
+use ardent_core::outline;
+use ardent_core::structure;
+use ardent_core::tags::ValueType;
+use ardent_core::view::FieldValue;
+use ardent_eval::predicates::{ActionContext, Invocation};
+use ardent_eval::{Environment, ResolvedFile, predicates};
+
+pub const NAME: &str = "system.root.name";
+
+/// The host can distinguish stale review evidence from a current denial.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Cannot establish owner {0}")]
+    MissingOwner(String),
+    #[error("{command} cannot change {owner}: {cause}")]
+    InvalidOwner {
+        command: CommandId,
+        owner: String,
+        cause: String,
+    },
+    #[error("{0} no longer permits set-property {NAME}")]
+    Denied(String),
+    #[error("Staged files differ from the proposed rename")]
+    StaleReplacement,
+    #[error("A rename owner changed. Review {0} again.")]
+    StaleOwner(String),
+    #[error(transparent)]
+    Evaluation(#[from] io::Error),
+    #[error(transparent)]
+    Review(#[from] serde_json::Error),
+}
+
+impl From<Error> for io::Error {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Evaluation(cause) => cause,
+            other => Self::other(other),
+        }
+    }
+}
+
+/// The dispatch path supplies the command identity. Approval has no bearing on it.
+pub enum Origin {
+    Property,
+    Command(CommandId),
+}
+
+/// The name is a string argument to set-property. Each replacement records both revisions.
+pub struct Draft {
+    pub origin: Origin,
+    pub target: String,
+    pub name: String,
+    pub provider: String,
+    pub paths: BTreeMap<String, String>,
+    pub source: String,
+    pub replacements: BTreeMap<PathBuf, (String, String)>,
+    pub owners: BTreeSet<String>,
+    pub declarations: BTreeSet<String>,
+}
+
+/// Current values supplied by the host, including original owners of incoming references.
+pub struct Inputs<'a, E: Environment> {
+    pub provider: &'a str,
+    pub receiver: &'a ResolvedFile,
+    pub context: &'a mut ActionContext,
+    pub other_files: &'a BTreeMap<String, ResolvedFile>,
+    pub catalog: &'a E,
+}
+
+/// A review binds the verified effects and original identities. Values used only by a
+/// precondition may change as long as the final check still permits the same edit.
+pub struct Proposal {
+    draft: Draft,
+    identities: BTreeMap<String, String>,
+    digest: String,
+    reads: BTreeSet<Arc<str>>,
+}
+
+impl Draft {
+    pub fn prepare(mut self, inputs: Inputs<'_, impl Environment>) -> Result<Proposal, Error> {
+        self.owners.insert(self.target.clone());
+        for node in &inputs.receiver.outline.nodes {
+            if outline::remap_path(&self.paths, &node.path).is_some() {
+                self.owners.insert(node.path.clone());
+            }
+        }
+        let identities = self.identities(&inputs)?;
+        let reads = self.check(inputs)?;
+        let command = match &self.origin {
+            Origin::Property => None,
+            Origin::Command(id) => Some(id.as_str()),
+        };
+        let bytes = serde_json::to_vec(&(
+            command,
+            &self.target,
+            NAME,
+            &self.name,
+            &self.provider,
+            &self.paths,
+            &self.source,
+            &self.replacements,
+            &identities,
+            &self.declarations,
+        ))?;
+        Ok(Proposal {
+            draft: self,
+            identities,
+            digest: structure::content_hash(&bytes),
+            reads,
+        })
+    }
+
+    fn identities(
+        &self,
+        inputs: &Inputs<'_, impl Environment>,
+    ) -> Result<BTreeMap<String, String>, Error> {
+        let local = outline::source_file(&self.target);
+        let mut identities = BTreeMap::new();
+        for owner in &self.owners {
+            let file = outline::source_file(owner);
+            let current = if file == local {
+                inputs.receiver
+            } else {
+                inputs
+                    .other_files
+                    .get(&file)
+                    .ok_or_else(|| Error::MissingOwner(owner.clone()))?
+            };
+            let index = current
+                .receiver_index(owner)
+                .map_err(|_| Error::MissingOwner(owner.clone()))?;
+            if let Origin::Command(command) = &self.origin
+                && let Some(error) = diagnostic_at(current, owner, index)
+            {
+                return Err(Error::InvalidOwner {
+                    command: command.clone(),
+                    owner: owner.clone(),
+                    cause: error,
+                });
+            }
+            identities.insert(
+                owner.clone(),
+                current.outline.nodes[index].fingerprint.clone(),
+            );
+        }
+        Ok(identities)
+    }
+
+    fn check(&self, inputs: Inputs<'_, impl Environment>) -> Result<BTreeSet<Arc<str>>, Error> {
+        let doc = inputs.receiver;
+        let index = doc
+            .receiver_index(&self.target)
+            .map_err(|_| Error::MissingOwner(self.target.clone()))?;
+        let node = &doc.outline.nodes[index];
+        let assigned = doc.tags.get(&index).map_or(&[][..], Vec::as_slice);
+        if inputs.provider != self.provider
+            || !doc
+                .tag_definitions
+                .grants_property(&node.type_tag, assigned, NAME)
+                .map_err(io::Error::other)?
+        {
+            return Err(Error::Denied(self.target.clone()));
+        }
+        if let Origin::Command(command) = &self.origin
+            && !self.declarations.is_empty()
+        {
+            let failures = predicates::tag_failures(&doc.tag_definitions, inputs.catalog)?;
+            for ((owner, key), cause) in failures {
+                if self.declarations.contains(&owner) {
+                    return Err(Error::InvalidOwner {
+                        command: command.clone(),
+                        owner: format!("#{owner} ({key})"),
+                        cause,
+                    });
+                }
+            }
+        }
+        let value = FieldValue::Text(self.name.clone());
+        predicates::check(
+            doc,
+            inputs.context,
+            &self.target,
+            Invocation::set_property(NAME, ValueType::String, &value),
+        )
+        .map_err(Error::Evaluation)
+    }
+}
+
+/// Return an existing error on this receiver only. A preview may also use this on a projected document.
+pub fn diagnostic(doc: &ResolvedFile, path: &str) -> Result<Option<String>, Error> {
+    let index = doc
+        .receiver_index(path)
+        .map_err(|_| Error::MissingOwner(path.into()))?;
+    Ok(diagnostic_at(doc, path, index))
+}
+
+fn diagnostic_at(doc: &ResolvedFile, path: &str, index: usize) -> Option<String> {
+    for (&slot, id) in doc.declarations.range((index, 0)..=(index, usize::MAX)) {
+        if let Some(error) = doc
+            .requirement_errors
+            .get(&slot)
+            .or_else(|| doc.at(slot)?.effective.as_ref().err())
+        {
+            return Some(format!("{}: {error}", doc.key(slot).unwrap_or(id)));
+        }
+    }
+    doc.invariant_failures
+        .iter()
+        .find(|((owner, _), _)| owner == path)
+        .map(|((_, rule), cause)| format!("{rule}: {cause}"))
+}
+
+impl Proposal {
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+    pub fn request(&self) -> &Draft {
+        &self.draft
+    }
+    pub fn reads(&self) -> impl Iterator<Item = &str> {
+        self.reads.iter().map(AsRef::as_ref)
+    }
+
+    /// Call under both locks with fresh inputs, after verifying the original files and membership.
+    pub fn validate(
+        self,
+        inputs: Inputs<'_, impl Environment>,
+        source: &[u8],
+        writes: &BTreeMap<PathBuf, String>,
+    ) -> Result<ValidatedChange, Error> {
+        if structure::content_hash(source) != self.draft.source
+            || writes.len() != self.draft.replacements.len()
+            || self.draft.replacements.iter().any(|(path, (_, after))| {
+                writes
+                    .get(path)
+                    .is_none_or(|text| structure::content_hash(text.as_bytes()) != *after)
+            })
+        {
+            return Err(Error::StaleReplacement);
+        }
+        if self.draft.identities(&inputs)? != self.identities {
+            return Err(Error::StaleOwner(self.draft.target));
+        }
+        self.draft.check(inputs)?;
+        Ok(ValidatedChange(self.draft.source))
+    }
+}
+
+/// A single authorization for the verified source exchange and its accompanying replacements.
+pub struct ValidatedChange(String);
+
+impl ValidatedChange {
+    #[must_use]
+    pub fn consume(self) -> String {
+        self.0
+    }
+}

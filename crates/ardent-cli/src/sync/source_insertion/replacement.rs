@@ -185,7 +185,7 @@ impl Replacement {
         let staged = self.digest;
         self.publish_project(target, original, || {
             let approved = authorize()?;
-            if blake3::hash(approved.bytes()) != staged {
+            if !approved.matches(staged) {
                 return Err(stale());
             }
             Ok(())

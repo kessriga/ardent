@@ -232,7 +232,7 @@ pub(in crate::sync) struct CreationChoices {
 
 impl CreationChoices {
     /// Record the original owner before insertion can give a numbered path to a different node.
-    pub(super) fn observe(
+    pub(in crate::sync) fn observe(
         &self,
         original: &str,
         selected: &str,

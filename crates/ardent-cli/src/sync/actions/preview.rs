@@ -49,6 +49,9 @@ impl Preview {
 
 impl PreparedEdit {
     pub(crate) fn review_notes(&self) -> io::Result<Vec<String>> {
+        if let Some(heading) = &self.heading {
+            return Ok(heading.effects.notes.clone());
+        }
         match self.stored() {
             Some(stored) => stored.review_notes(),
             None => Ok(Vec::new()),
@@ -275,9 +278,21 @@ impl Selection {
             .preview_action(path, request, active)?
             .require_complete()?;
         if self.digest(&self.action_revision, path, request, &edit)? != digest {
-            return Err(io::Error::other(
-                "The verified edit changed. Preview the action again.",
-            ));
+            let mut message = String::from("The verified edit changed. Preview the action again.");
+            if let Some(heading) = &edit.heading {
+                let files = std::iter::once(self.file.clone())
+                    .chain(
+                        heading
+                            .effects
+                            .writes
+                            .keys()
+                            .map(|path| path.display().to_string()),
+                    )
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                message.push_str(&format!(" Files in the current edit: {files}"));
+            }
+            return Err(io::Error::other(message));
         }
         Ok(edit)
     }
@@ -314,6 +329,7 @@ impl Selection {
                 let references = edit
                     .creation
                     .map(|creation| creation.into_references())
+                    .or_else(|| edit.heading.map(|heading| heading.references))
                     .unwrap_or_default();
                 Ok((preview, references))
             }

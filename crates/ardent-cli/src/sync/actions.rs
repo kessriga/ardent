@@ -24,6 +24,7 @@ mod choices;
 mod deletion;
 pub(in crate::sync) mod discovery;
 mod edit_structure;
+mod heading;
 pub(crate) mod lsp;
 mod lsp_session;
 pub(crate) mod move_worker;
@@ -56,6 +57,7 @@ use source_edit::EditSource;
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static INTERRUPT_AFTER_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static REFERENCE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static PROPOSED_TARGET_MAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -188,6 +190,7 @@ impl StagedSource {
 }
 
 pub(crate) struct PreparedEdit {
+    pub(super) heading: Option<Box<heading::Heading>>,
     pub(super) creation: Option<Box<PreparedCreation>>,
     pub(crate) bytes: Vec<u8>,
     pub(crate) path: String,
@@ -197,11 +200,19 @@ pub(crate) struct PreparedEdit {
 }
 
 /// Only the action that passed the checks under the source lock may supply the staged bytes.
-pub(in crate::sync) struct AuthorizedEdit<'a>(&'a PreparedEdit);
+pub(in crate::sync) struct AuthorizedEdit<'a>(Authorization<'a>);
+
+enum Authorization<'a> {
+    Source(&'a PreparedEdit),
+    Heading(ardent_actions::ValidatedChange),
+}
 
 impl AuthorizedEdit<'_> {
-    pub(in crate::sync) fn bytes(&self) -> &[u8] {
-        &self.0.bytes
+    pub(in crate::sync) fn matches(self, staged: blake3::Hash) -> bool {
+        match self.0 {
+            Authorization::Source(edit) => blake3::hash(&edit.bytes) == staged,
+            Authorization::Heading(change) => change.consume() == staged.to_hex().as_str(),
+        }
     }
 }
 
@@ -215,7 +226,10 @@ impl PreparedEdit {
     }
 
     pub(crate) fn references(&self) -> Option<&views::identity::ReviewedReferences> {
-        Some(self.creation.as_ref()?.references())
+        self.heading
+            .as_ref()
+            .map(|heading| &heading.references)
+            .or_else(|| self.creation.as_ref().map(|creation| creation.references()))
     }
 
     pub(crate) fn tag_dependency<'a>(
@@ -224,6 +238,13 @@ impl PreparedEdit {
     ) -> Option<(&'a Path, &'a Option<String>)> {
         if let Some(creation) = &self.creation {
             return Some(creation.destination());
+        }
+        if let Some(heading) = &self.heading {
+            return heading
+                .effects
+                .writes
+                .contains_key(&selection.tags.local)
+                .then(|| selection.tag_revision());
         }
         (self.deleted.is_some() || !self.remapped.is_empty()).then(|| selection.tag_revision())
     }
@@ -249,10 +270,13 @@ impl PreparedEdit {
             )?;
             authorization.recheck(source, &current)?;
         }
-        Ok(AuthorizedEdit(self))
+        Ok(AuthorizedEdit(Authorization::Source(self)))
     }
 
     pub(crate) fn candidate_digest(&self) -> String {
+        if let Some(heading) = &self.heading {
+            return heading.proposal.digest().to_owned();
+        }
         let mut source = structure::content_hash(&self.bytes);
         if let Some(creation) = &self.creation {
             source.push(':');
@@ -655,6 +679,19 @@ impl Project {
         views::reorder::require_settled(&self.root)?;
         let dir = self.root.join(ARDENT_DIR);
         views::backlinks::rebuild_missing(&dir)?;
+        self.action_snapshot(parent, revision, hosted, lock, preview, positions)
+    }
+
+    fn action_snapshot(
+        &self,
+        parent: &str,
+        revision: Option<&str>,
+        hosted: Option<&dyn Fn() -> bool>,
+        lock: File,
+        preview: Option<SourcePreview<'_>>,
+        positions: Option<String>,
+    ) -> io::Result<(Selection, String)> {
+        let dir = self.root.join(ARDENT_DIR);
         let file = source_file(parent);
         let (mut plugin, mut definitions, reference_sources) =
             discovery::format(self, &file, hosted)?;
@@ -858,7 +895,17 @@ impl Selection {
         }
         let file = Path::new(&self.file).to_owned();
         let target = source_insertion::Target::open(&project.root, &file, &self.bytes)?;
-        let edit = prepare(&mut self)?;
+        let mut edit = prepare(&mut self)?;
+        let heading = edit.heading.take();
+        if let Some(heading) = &heading
+            && (heading.proposal.request().source != structure::content_hash(&edit.bytes)
+                || heading.proposal.request().paths != edit.remapped
+                || edit.deleted.is_some())
+        {
+            return Err(io::Error::other(
+                "Staged files differ from the proposed rename",
+            ));
+        }
         let replacement = (edit.is_creation() || self.bytes != edit.bytes)
             .then(|| target.stage(&edit.bytes))
             .transpose()?;
@@ -868,9 +915,14 @@ impl Selection {
             &self.bytes,
             &edit.bytes,
             (&edit.remapped, edit.deleted.as_deref()),
-            (&revisions.tags, &self.definitions),
+            (
+                &revisions.tags,
+                &self.definitions,
+                heading.as_ref().map(|h| &h.effects),
+            ),
             (&target, replacement.as_ref()),
         )?;
+        let mut prepared_effects = None;
         let mut pending = None;
         let publish = (|| {
             if let Some(stored) = edit.stored() {
@@ -884,6 +936,21 @@ impl Selection {
             }
             match replacement {
                 Some(staged) => {
+                    if let Some(heading) = heading {
+                        let heading::Heading {
+                            proposal,
+                            references,
+                            effects,
+                        } = *heading;
+                        let effects = prepared_effects.insert(effects);
+                        return staged.publish_project_checked(&target, &self.bytes, || {
+                            if let Some(receipt) = &reordered {
+                                receipt.check_original_files(&project.root.join(ARDENT_DIR))?;
+                            }
+                            self.authorize_heading(project, &edit, proposal, references, effects)
+                                .map(|change| AuthorizedEdit(Authorization::Heading(change)))
+                        });
+                    }
                     let source = self.edit_source();
                     staged.publish_project_checked(&target, source.bytes, || {
                         edit.authorize_publication(source, reordered.as_ref())
@@ -912,8 +979,16 @@ impl Selection {
         }
         let base = action_revision(&self.plugin, &structure::content_hash(&edit.bytes));
         let refreshed = (|| {
+            #[cfg(test)]
+            if INTERRUPT_AFTER_SOURCE.replace(false) {
+                return Err(io::Error::other("Interrupted after source exchange"));
+            }
             if let Some(receipt) = reordered {
-                receipt.finish(&project.root)?;
+                if let Some(effects) = &prepared_effects {
+                    receipt.finish_prepared(&project.root, effects)?;
+                } else {
+                    receipt.finish(&project.root)?;
+                }
                 receipt.track(&mut revisions.tags);
             }
             if let Some(receipt) = pending {

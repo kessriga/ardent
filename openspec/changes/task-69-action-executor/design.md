@@ -1,0 +1,136 @@
+# Design
+
+## Context
+
+`Selection::commit_reviewed` already serves direct and reviewed source edits. For a heading rename, `prepare_property`
+verifies the format plugin's edit and maps the old node paths to the new ones. The approval digest covers the source and
+path mapping. The position check covers numbered paths. Neither captures a new reference to `notes.md#Plan` in another
+view.
+
+Hosted review can project changes through `Rewritten::reorder`. Storage discovers the files again in
+`views::reorder::stage`, then `Receipt::finish` reconstructs their replacements. Under the source lock,
+`PreparedEdit::authorize_publication` rechecks the receipt's original files. Only creation also rechecks the current
+rules. Extending the digest alone would leave that gap open.
+
+## Goals / Non-Goals
+
+Give one executor enough information to decide whether the action may start and exactly what storage may publish. Keep
+the decision testable with supplied data and a fixed clock. Follow phase 5 of Backlog DOC-3 and the action boundary in
+DOC-4. Keep the existing discovery, editing and review interfaces. Leave general writer migration and multi-step
+scheduling to TASK-70.
+
+## Decisions
+
+### Give the executor ownership of one proposal
+
+Start at the common preparation path in `ardent-cli`. Once both callers use it, extract the decision and its types into
+`ardent-actions`. Dependencies point from the consumer to the dependency.
+
+```text
+ardent-cli  -> ardent-actions -> ardent-eval -> ardent-core
+ardent-actions -> ardent-core
+ardent-cli  -> ardent-format
+ardent-tui  -> ardent-core
+```
+
+- `ardent-core` keeps the typed request, node paths, views, declarations and public preview. It needs no terminal or
+  plugin runtime.
+- `ardent-cli` supplies live inputs, provider offers and verified candidate bytes. Its project adapter owns locks, file
+  access, serialization, staging and recovery. `ardent-execution` continues to run callbacks and cancellation.
+- `ardent-actions` owns the proposal, its required observations, the decision and the single-use `ValidatedChange`. It
+  asks `ardent-eval` for current and projected values, rule results and diagnostics. Only the executor can create a
+  validated change. It has no public constructor, clone or deserialization path.
+
+Backlog decisions 1 and 10 define path, fingerprint and sibling identity. Decisions 2 and 4 govern sync and storage.
+Decisions 8 and 12 keep provider execution separate from the host's authority to publish. Decision 13 governs formula
+reads.
+
+### Prepare all effects together
+
+Bind the original receiver, qualified property, typed argument, action and granting declarations. Check the effective
+grant, instance restrictions, provider offer and explicit preconditions on the current receiver. Verify the requested
+source range and rescan the candidate. Keep the original and resulting identities of the heading, descendants and
+displaced siblings. A heading rename permits no deletion.
+
+Use the existing `Relocation` rules once per preparation to derive changed view entries and configuration from the same
+snapshot. Follow anchors, tag assignments, stored values, restrictions, reference fields, inline markers and declaration
+references. Preserve fixed strings and formula text. Resolve the proposed state with those changes overlaid on unchanged
+inputs. In a projected step, use the data and revisions supplied by earlier steps.
+
+Derive the review notes, proposed values and staged replacements from this proposal. The CLI and hosted review already
+carry notes. The terminal property preview in `ardent-tui` must display them alongside the diff. A summary can group
+references by owner and file. Approval still binds each individual effect.
+
+### Separate commands from direct property edits
+
+The host knows whether a command requested the action. Carry that identity from dispatch through review and execution.
+Bind it to the approval. A caller cannot turn a command into a direct edit by changing a request flag. In particular,
+`action run` with `set-property name` and an Inspector edit of `system.root.name` are both property edits. Supplying a
+digest changes the review path only. Markdown has no separate built-in rename command. Exercise the command case with a
+test command that submits the same action.
+
+For a command, check the current target and each existing owner identified by the proposed changes, including nodes
+whose paths change and owners of rewritten references. Resolve the owner of a view entry through its original anchor.
+Check each owner once per validation. An existing error on a reference owner blocks a command that rewrites the
+reference. An error on an untouched neighbor in the same file leaves it available. If Ardent cannot establish ownership
+safely, reject the action.
+
+Use current errors from `ardent-eval`. A project-wide error count would block unrelated work. A direct edit of any
+writable property can leave existing errors or introduce new ones. Requiring the edit to clear an error would prevent
+repairs that need several steps. Both paths enforce the underlying action's permissions, typed inputs and preconditions.
+Report missing requirements, failed calculations and invariant violations on the resulting entities after saving.
+
+### Distinguish an observed revision from a reason to require fresh review
+
+Extend the creation checks in `PreparedCreation` and `ReviewedReferences`. Record identity and revision at lookup,
+including absence, provider and catalog revisions, original reference owners and numbered positions. Retain the
+references that `predicates::check` reports for the actual invocation. Loading possible values or skipping a branch does
+not count as reading them. A stale structure requires checking the current tracked source for a matching owner.
+
+| Input | Check immediately before publication |
+| --- | --- |
+| Source, view or configuration file to replace | Require the original revision of the entire file. A change to a different entry in it also conflicts. |
+| Incoming references and assignments | Recheck membership, including newly created files and previously absent views. Compare original owners and target identities, including unnumbered paths. |
+| Input used only for a rule | Reread changed data and rerun the rule. Keep approval if the same edit, identities and permissions still hold. |
+| Clock | Evaluate explicit preconditions with one fresh clock reading. |
+| Unrelated edit | Preserve it. Reading a directory to find references does not make every file a replacement target. |
+
+Keep all observations with the proposal. Bind the review digest to the request, invocation, identities, affected owners,
+complete effects and original replacement revisions. Hashing the whole project would reject unrelated edits. Release
+locks during interaction. A later CLI process can prepare afresh and compare the digest without saving a preview to
+disk. The current attempt must use its own recorded reads through publication. If a changed read requires a different
+proposal, stop. A reviewed caller needs fresh approval and a direct caller can submit a new request.
+
+### Consume the checked change under lock
+
+Stage the exact source, views and configuration from the proposal and verify the original bytes. Keep the existing
+reorder receipt durable before replacing the source. Use the existing callback in `publish_project_checked` under the
+project and source locks for the final checks. Recheck observations, current support, grants, restrictions, arguments,
+structural evidence, command eligibility and preconditions. Check the staged bytes against the proposed replacements.
+
+Pass the validated change by value to storage for one publication. The existing private `ValidatedChange` in
+`source_insertion/replacement.rs` protects a single file exchange. Keep that safeguard below the action decision. On the
+normal path use the prepared view and configuration bytes. Reserve reconstruction from the receipt's paths and hashes
+for recovery.
+
+Before the first authored write, discard the attempt's pending intent on rejection. After the source lands, preserve the
+receipt until all matching replacements finish. Recovery checks the original and resulting revisions and preserves
+external conflicts. An expired window cannot undo an action that started. Report a later sync failure as a committed
+edit with a refresh error.
+
+## Risks / Trade-offs
+
+- **An incoming reference appears after the initial search.** Recheck the relevant matches under lock. A cached backlink
+  list alone cannot establish absence.
+- **An external editor ignores Ardent's locks.** Retain per-file revision and exchange checks. If a conflict occurs
+  after the first write, preserve the editor's bytes and recovery evidence. Several file replacements cannot become
+  visible simultaneously.
+- **Review and execution diverge.** Compare both paths with fresh sync on the same fixtures, including an invalid
+  reference owner, repeated names and a repaired calculation.
+
+## Migration Plan
+
+Exercise the new preparation path beside the existing one in tests without publishing twice. Switch the project heading
+edit and its review callers together. Require fresh preview for older digests. Keep the schema 1 recovery reader and
+test interrupted edits from before the change. To roll back, settle any pending publication with the existing recovery
+protocol and revert the heading integration and crate together.

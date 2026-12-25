@@ -47,6 +47,17 @@ impl StagedWorkspace {
         let stored = edit.creation.and_then(|creation| creation.stored);
         self.unprojected_views |=
             stored.is_some() || edit.deleted.is_some() || !edit.remapped.is_empty();
+        if let Some(heading) = edit.heading {
+            let mut stage = selected.stage(edit.bytes, stored, None);
+            stage.apply_views(
+                &selected.file,
+                &heading.effects.rewritten,
+                selected.tags.disk_revision.clone(),
+            );
+            Arc::make_mut(&mut self.rewritten).extend(&heading.effects.rewritten);
+            Arc::make_mut(&mut self.sources).insert(selected.file.clone(), stage);
+            return Ok(());
+        }
         let relocation = (edit.deleted.is_some() || !edit.remapped.is_empty()).then(|| {
             Relocation::new(
                 &edit.remapped,

@@ -64,7 +64,7 @@ fn interrupted_change(
             OLD,
             after,
             change,
-            (&BTreeMap::new(), &Default::default()),
+            (&BTreeMap::new(), &Default::default(), None),
             (&target, replacement.as_ref())
         )?
         .is_some()
@@ -114,7 +114,7 @@ fn recover_fixed_strings_from_the_journal_after_declarations_change() -> io::Res
             OLD,
             NEW,
             (&paths, None),
-            (&BTreeMap::new(), &project.tag_definitions),
+            (&BTreeMap::new(), &project.tag_definitions, None),
             (&target, Some(&replacement)),
         )?
         .expect("affected tag view");
@@ -272,7 +272,7 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
         ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 1)
             .map_err(io::Error::other)?;
     let error = receipt
-        .finish_with(root, |path| {
+        .finish_with(root, None, |path| {
             assert_eq!(path, metadata);
             Err(io::Error::other("directory flush failed"))
         })

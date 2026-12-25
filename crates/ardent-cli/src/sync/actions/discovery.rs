@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use ardent_core::actions::DraftProperty;
@@ -40,7 +40,7 @@ impl ProjectRevision {
         let text = sync::definition_edit::read_config(&path)?;
         if structure::content_hash(text.as_bytes()) != self.0 {
             return Err(io::Error::other(format!(
-                "{} changed during creation. Review the action again.",
+                "{} changed during preparation. Review the action again.",
                 path.display()
             )));
         }
@@ -49,7 +49,7 @@ impl ProjectRevision {
 }
 
 pub(in crate::sync) struct SourceCatalog {
-    root: PathBuf,
+    pub(super) project: Project,
     files: ReferenceFiles,
     formats: Vec<FormatPlugin>,
 }
@@ -63,7 +63,9 @@ impl SourceCatalog {
         match &self.files {
             ReferenceFiles::Listed(files) => Ok(Cow::Borrowed(files)),
             ReferenceFiles::Scoped(patterns) => Ok(Cow::Owned(
-                patterns.readable_walk(&self.root, scope, active)?.files,
+                patterns
+                    .readable_walk(&self.project.root, scope, active)?
+                    .files,
             )),
         }
     }
@@ -76,6 +78,24 @@ impl SourceCatalog {
 }
 
 impl ReferenceSources {
+    pub(super) fn choices(
+        &self,
+        definitions: &TagDefinitions,
+        staged: Option<&BTreeMap<String, super::StagedSource>>,
+        active: &dyn Fn() -> bool,
+    ) -> io::Result<CreationChoices> {
+        let catalog = &self.catalog;
+        let files = catalog.tracked(None, active)?;
+        live_choices(
+            &catalog.project.root,
+            &files,
+            &mut catalog.formats.clone(),
+            staged,
+            definitions,
+            active,
+        )
+    }
+
     pub(super) fn load(
         &self,
         definitions: &TagDefinitions,
@@ -83,18 +103,7 @@ impl ReferenceSources {
         active: &dyn Fn() -> bool,
     ) -> io::Result<&CreationChoices> {
         self.choices
-            .get_or_init(|| {
-                let catalog = &self.catalog;
-                let files = catalog.tracked(None, active)?;
-                live_choices(
-                    &catalog.root,
-                    &files,
-                    &mut catalog.formats.clone(),
-                    staged,
-                    definitions,
-                    active,
-                )
-            })
+            .get_or_init(|| self.choices(definitions, staged, active))
             .as_ref()
             .map_err(|error| io::Error::new(error.kind(), error.to_string()))
     }
@@ -491,7 +500,7 @@ pub(super) fn format(
         choices: OnceCell::new(),
         config: ProjectRevision(structure::content_hash(text.as_bytes())),
         catalog: Rc::new(SourceCatalog {
-            root: root.into(),
+            project: project.clone(),
             files: if scoped {
                 ReferenceFiles::Scoped(patterns)
             } else {

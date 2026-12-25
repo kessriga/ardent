@@ -10,6 +10,7 @@ use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
+use super::transfer::{Projection, Rewritten};
 use super::{files, parse, parse_view, read_regular, tags};
 use crate::staging::Stage;
 use crate::sync::settings;
@@ -18,6 +19,8 @@ use crate::sync::{actions, config_references, source, source_insertion};
 use ardent_core::tags::TagDefinitions;
 use ardent_core::view::ViewFile;
 
+mod effects;
+pub(in crate::sync) use effects::Effects;
 pub(in crate::sync) mod property;
 
 const RECORD: &str = ".pending-reorder.yaml";
@@ -105,67 +108,45 @@ pub(in crate::sync) fn stage(
     original: &[u8],
     candidate: &[u8],
     (paths, deleted): (&BTreeMap<String, String>, Option<&DeletedSubtree>),
-    (approved, definitions): (&actions::TagRevisions, &TagDefinitions),
+    (approved, definitions, prepared): (&actions::TagRevisions, &TagDefinitions, Option<&Effects>),
     (target, replacement): (&Target<'_>, Option<&Replacement>),
 ) -> io::Result<Option<Receipt>> {
     if paths.is_empty() && deleted.is_none() {
         return Ok(None);
     }
     let dir = root.join(ARDENT_DIR);
-    let mut errors = Vec::new();
-    let (all, unreadable) = files::discover(&dir, Default::default(), &mut errors)?;
-    if !unreadable.is_empty() {
-        return Err(io::Error::other(format!(
-            "Cannot check saved references: {}",
-            errors.join(", ")
-        )));
-    }
+    let fresh;
+    let effects = match prepared {
+        Some(effects) => effects,
+        None => {
+            fresh = Relocation::new(paths, deleted, definitions)
+                .prepare(&dir, &Rewritten::default())?;
+            &fresh
+        }
+    };
     let mut views = BTreeMap::new();
-    let mut used = BTreeSet::new();
-    let relocation = Relocation::new(paths, deleted, definitions);
-    let mut recorded_strings = None;
-    for (path, mut stored) in all {
-        let project = tags::is_tag_file(&path).then_some(&relocation.literals);
-        if let Some(deleted) = deleted {
-            for entry in &stored.view.entries {
-                entry.visit_node_paths(project, |p| {
-                    if deleted.fingerprints.contains_key(p) {
-                        used.insert(p.to_owned());
-                    }
-                });
-            }
-        }
-        if !relocation.view(&path, &mut stored.view) {
-            continue;
-        }
-        if let Some(project_fields) = project {
-            recorded_strings.get_or_insert_with(BTreeSet::new).extend(
-                stored
-                    .view
-                    .entries
-                    .iter()
-                    .flat_map(|entry| entry.fields.keys())
-                    .filter(|key| project_fields.contains(*key))
-                    .cloned(),
-            );
-        }
-        let encoded = files::serialize(&stored.view, MAX_SOURCE_BYTES)?;
-        parse(encoded.as_bytes())?;
-        let original_view = read_regular(&dir, &path)?;
-        let before = structure::content_hash(&original_view);
-        if Some(&before) != stored.digest.as_ref()
+    let mut config = None;
+    for (path, encoded) in &effects.writes {
+        let original = read_regular(&dir, path)?;
+        let before = structure::content_hash(&original);
+        if effects.original.get(path) != Some(&before)
             || approved
-                .get(&path)
-                .is_some_and(|expected| expected != &stored.digest)
+                .get(path)
+                .is_some_and(|expected| expected.as_ref() != Some(&before))
         {
-            return Err(conflict(&path));
+            return Err(conflict(path));
         }
-        let view_target = Target::open(&dir, &path, &original_view)?;
-        view_target.stage(encoded.as_bytes())?;
-        let after = structure::content_hash(encoded.as_bytes());
-        views.insert(path, Revisions { before, after });
+        Target::open(&dir, path, &original)?.stage(encoded.as_bytes())?;
+        let revisions = Revisions {
+            before,
+            after: structure::content_hash(encoded.as_bytes()),
+        };
+        if path == Path::new(config::FILE_NAME) {
+            config = Some(revisions);
+        } else {
+            views.insert(path.clone(), revisions);
+        }
     }
-    let config = stage_config(&dir, &relocation, &mut used)?;
     if views.is_empty() && config.is_none() {
         return Ok(None);
     }
@@ -193,8 +174,10 @@ pub(in crate::sync) fn stage(
         deleted: deleted.map(|original| DeletedSubtree {
             root: original.root.clone(),
             id: original.id.clone(),
-            fingerprints: used
-                .into_iter()
+            fingerprints: effects
+                .used
+                .iter()
+                .cloned()
                 .filter_map(|path| {
                     let fingerprint = original.fingerprints.get(&path)?.clone();
                     Some((path, fingerprint))
@@ -202,7 +185,7 @@ pub(in crate::sync) fn stage(
                 .collect(),
         }),
         config,
-        fixed_string_fields: recorded_strings,
+        fixed_string_fields: effects.recorded_strings.clone(),
         views,
     };
     receipt.validate()?;
@@ -224,35 +207,13 @@ pub(in crate::sync) fn stage(
         .map_err(|e| e.error)?;
     // For different source bytes, make recovery durable before allowing source replacement.
     // For identical bytes the rename already committed the move, so finish reports a flush error as committed.
-    if original != candidate {
-        layout::sync_dir(&dir)?;
+    if original != candidate
+        && let Err(error) = layout::sync_dir(&dir)
+    {
+        receipt.discard(root)?;
+        return Err(error);
     }
     Ok(Some(receipt))
-}
-
-fn stage_config(
-    dir: &Path,
-    relocation: &Relocation<'_>,
-    used: &mut BTreeSet<String>,
-) -> io::Result<Option<Revisions<String>>> {
-    let path = Path::new(config::FILE_NAME);
-    let bytes = read_regular(dir, path)?;
-    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let Some(updated) = relocation.config(text)? else {
-        return Ok(None);
-    };
-    if let Some(deleted) = relocation.deleted {
-        used.extend(
-            config_references::yaml::paths(text)?
-                .into_iter()
-                .filter(|path| deleted.fingerprints.contains_key(path)),
-        );
-    }
-    Target::open(dir, path, &bytes)?.stage(updated.as_bytes())?;
-    Ok(Some(Revisions {
-        before: structure::content_hash(&bytes),
-        after: structure::content_hash(updated.as_bytes()),
-    }))
 }
 
 fn conflict(path: &Path) -> io::Error {
@@ -364,12 +325,21 @@ impl Receipt {
     }
 
     pub(in crate::sync) fn finish(&self, root: &Path) -> io::Result<()> {
-        self.finish_with(root, layout::sync_dir)
+        self.finish_with(root, None, layout::sync_dir)
+    }
+
+    pub(in crate::sync) fn finish_prepared(
+        &self,
+        root: &Path,
+        effects: &Effects,
+    ) -> io::Result<()> {
+        self.finish_with(root, Some(effects), layout::sync_dir)
     }
 
     fn finish_with(
         &self,
         root: &Path,
+        prepared: Option<&Effects>,
         sync_record_directory: impl FnOnce(&Path) -> io::Result<()>,
     ) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
@@ -396,11 +366,17 @@ impl Receipt {
             if digest != rev.before {
                 return Err(conflict(path));
             }
-            let encoded = if path == Path::new(config::FILE_NAME) {
-                let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-                config_references::remap(text, &self.paths, self.deleted.as_ref())?
+            let reconstructed;
+            let encoded = if let Some(effects) = prepared {
+                effects.writes.get(path).ok_or_else(|| conflict(path))?
             } else {
-                self.remap_view(&dir, path, &bytes, &rev.after)?
+                reconstructed = if path == Path::new(config::FILE_NAME) {
+                    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+                    config_references::remap(text, &self.paths, self.deleted.as_ref())?
+                } else {
+                    self.remap_view(&dir, path, &bytes, &rev.after)?
+                };
+                &reconstructed
             };
             if structure::content_hash(encoded.as_bytes()) != rev.after {
                 return Err(conflict(path));

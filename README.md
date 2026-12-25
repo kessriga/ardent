@@ -1215,6 +1215,29 @@ a `create-node` action. To remove an eligible node and all its descendants, run
 `ardent action run --revision TOKEN NODE delete-node`. The command takes no action arguments and prints the surviving
 parent's node path. Ardent rejects the edit if the source, owning format, or installed component changed.
 
+To rename a Markdown heading in a project, edit its `name` in the Inspector or use `set-property`. To review the change
+first, use the digest from the preview.
+
+```sh
+ardent action preview 'notes.md#Plan' set-property name Design
+ardent action run --digest DIGEST 'notes.md#Plan' set-property name Design
+```
+
+Check the source diff and the resulting node path, `notes.md#Design`. The notes show which assignments and stored values
+follow the heading and which views and declarations need new references. You can cancel by discarding the preview. Ask
+for a new preview if another editor changes a file the rename would replace or adds a reference to the heading. Ardent
+checks permissions and preconditions again before writing. A change to a value used only by a rule can still pass that
+check.
+
+A direct property edit stays available even if the heading or an owner of a reference has errors. You can repair one
+property at a time, with or without preview. A command that requests the rename requires a valid target and valid owners
+of every entry and declaration it changes. Both paths can save an edit that introduces a new error. Check the error
+outline after saving.
+
+If the source changed but refresh failed, run `ardent sync` to finish the saved rename. Sync checks each pending view
+and declaration against its original and final revisions. It preserves conflicting external edits and reports the file.
+A rename rejected before the first write leaves nothing for sync to finish.
+
 To reorder a permitted subtree, choose a direction and sibling together from `ardent action list --with-revision NODE`.
 For example, in the examples project, use the revision printed for the second item in `notes.md`:
 
@@ -1983,7 +2006,8 @@ in memory. Run `cargo run -p ardent-model --example ticket` to try it without an
 `ardent-format` verifies packages and runs components in Wasmtime. [`ardent-eval`](crates/ardent-eval/README.md)
 resolves typed properties, requirements and rules for the Inspector, sync and action checks. Its callers supply the
 outline, declarations and provider inputs for each revision. Run `cargo run -p ardent-eval --example evaluate_ticket` to
-see how a formula changes the ticket's priority.
+see how a formula changes the ticket's priority. `ardent-actions` checks project Markdown heading edits and authorizes
+each verified change once. The CLI owns file access, locks and recovery.
 
 `ardent-cli` builds the `ardent` binary. `ardent-tui` handles keyboard navigation and draws the browser. A separate
 guest workspace builds the release packages. See the

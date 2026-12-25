@@ -1,0 +1,37 @@
+## ADDED Requirements
+
+### Requirement: Reproduce a published Markdown heading rename
+
+After a verified heading rename, a fresh sync without cached structures or diagnostics SHALL reproduce the checked node
+paths, tag assignments, view entry identities, effective values, reference targets, backlinks and diagnostics. Sync
+SHALL finish any outstanding authored updates for a committed rename exactly once and preserve conflicting external
+edits. Sync SHALL never publish a rejected rename.
+
+#### Scenario: Rebuild without cached structures
+
+- **GIVEN** a heading named `Plan` has a stored priority of 3, a tag assignment and a child
+- **AND** a view entry on `other.md#Index` references the heading and a project declaration references the child
+- **WHEN** Ardent renames the heading to `Design` and the reader rebuilds the cache with `ardent sync`
+- **THEN** the same view entry IDs and tag assignment follow the renamed nodes and the priority remains 3
+- **AND** the two references use the new node paths and the heading's backlink leads to the original entry
+- **AND** the same effective values and diagnostics appear after reopening the project
+
+#### Scenario: A sibling loses its numbered suffix
+
+- **GIVEN** `notes.md` contains two sibling headings named `Plan`
+- **WHEN** Ardent renames `notes.md#Plan.1` to `notes.md#Design` and the reader runs sync again
+- **THEN** the former `notes.md#Plan.2` keeps its own stored fields and restrictions at `notes.md#Plan`
+- **AND** incoming references to the two sections and their children still identify their original targets
+
+#### Scenario: The source reached disk before the views
+
+- **WHEN** publication stops after replacing the source and the action's time window closes before the next sync
+- **THEN** sync finishes the matching view and declaration updates without repeating the source edit
+- **AND** a second sync leaves the same entries and references in place
+- **WHEN** an external edit instead conflicts with a pending replacement
+- **THEN** sync names the file and keeps both the external edit and the recovery record
+
+#### Scenario: Publication never started
+
+- **WHEN** the action fails its last check after staging and the reader runs sync twice
+- **THEN** neither sync applies any part of the rejected rename or reports an outstanding rename to finish

@@ -70,13 +70,13 @@ impl ReviewedReferences {
             .or_insert_with(|| revision.to_owned());
     }
 
-    pub(super) fn observe_tags(&mut self, path: &Path, digest: &Option<String>) {
+    pub(in crate::sync) fn observe_tags(&mut self, path: &Path, digest: &Option<String>) {
         self.tag_views
             .entry(path.to_owned())
             .or_insert_with(|| digest.clone());
     }
 
-    pub(super) fn bind(
+    pub(in crate::sync) fn bind(
         mut self,
         root: &Path,
         candidate: impl Serialize,
@@ -140,9 +140,9 @@ fn source_hash(revision: &str) -> &str {
 }
 
 #[derive(Debug)]
-pub(super) struct ReviewedCandidate {
+pub(in crate::sync) struct ReviewedCandidate {
     pub(super) content_digest: String,
-    pub(super) references: ReviewedReferences,
+    pub(in crate::sync) references: ReviewedReferences,
 }
 
 impl ReviewedCandidate {
