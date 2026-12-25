@@ -58,17 +58,23 @@ references. Preserve fixed strings and formula text. Resolve the proposed state 
 inputs. In a projected step, use the data and revisions supplied by earlier steps.
 
 Recover local tag assignments by fingerprint and follow moved parents as sync does. Compose the proposed outline with
-the children those assignments supply. Resolve anchors and references against that outline. A changed node path can also
-move an entry between files. Merge arriving entries into the destination before checking for duplicate assignments. When
-the destination is empty and the entries are already in ID order, transfer them together.
+the children those assignments supply. Resolve anchors and references in the edited document by path and fingerprint. A
+changed node path can also move an entry between files. Merge arriving entries in ID order without reordering existing
+entries. Check for duplicate assignments after the merge.
+
+Sync saves the resolved source view before moving entries out. Check that intermediate view and the merged destination
+against the byte and YAML node limits. Reserve room for any missing IDs and creation times without allocating them
+during review. For a group of entries moving between the same two views, sync records each move with the existing
+receipt format. It saves the destination once, verifies it, then removes the group from the source in one write.
+Recovery can still reconcile each entry separately.
 
 Evaluate every affected node at its proposed path, including children that a reattached tag introduces. Bind the
 resulting node paths, both original file revisions and the projected view contents to review. Record an absent
-destination. Serialize and parse the merged views before approval to check the writer and reader limits. Keep the
-receipt limited to the path rewrites. Sync handles reattachment after the source changes. Retained entries on deleted
-nodes can contain references that need rewriting. They have no live owner to validate. Load stored view values for
-current and projected owners even when no action declares a precondition. Index each document once to find the affected
-nodes.
+destination. If the configuration or view inventory changes during validation, project the effects again from the
+current inputs. Require the same destinations, view contents and replacements. Keep the receipt limited to the path
+rewrites. Sync handles reattachment after the source changes. Retained entries on deleted nodes can contain references
+that need rewriting. They have no live owner to validate. Load stored view values for current and projected owners even
+when no action declares a precondition. Index each document once to find the affected nodes.
 
 Derive the review notes, proposed values and staged replacements from this proposal. The CLI and hosted review already
 carry notes. The terminal property preview in `ardent-tui` must display them alongside the diff. A summary can group
@@ -104,7 +110,7 @@ not count as reading them. A stale structure requires checking the current track
 | --- | --- |
 | Source, view or configuration file to replace | Require the original revision of the entire file. A change to a different entry in it also conflicts. |
 | Incoming references and assignments | Recheck membership, including newly created files and previously absent views. Compare original owners and target identities, including unnumbered paths. |
-| Input used only for a rule | Reread changed data and rerun the rule. Keep approval if the same edit, identities and permissions still hold. |
+| Input used only for a rule | Recheck tracking and the format package for each source the rule read. Reread changed data and rerun the rule. Keep approval if the same edit, identities and permissions still hold. |
 | Clock | Read the clock again after checking the files. Stop if a rule fails or now reads an unchecked input. |
 | Unrelated edit | Preserve it. Reading a directory to find references does not make every file a replacement target. |
 

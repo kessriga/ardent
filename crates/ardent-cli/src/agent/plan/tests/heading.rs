@@ -404,6 +404,17 @@ tag-extensions:
   markdown.heading: {tags: [review]}
 "#,
         )?;
+        let ignore = root.join(".gitignore");
+        let path = ignore.clone();
+        let error = attempt(&project, reviewed, |_| {
+            sync::actions::AFTER_HEADING_SCAN
+                .set(Some(Box::new(move || fs::write(path, "a.md\n"))));
+            Ok(())
+        })
+        .expect_err("a source used only by the precondition became untracked");
+        assert!(error.to_string().contains("a.md"), "{error}");
+        assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+        fs::write(&ignore, "")?;
         for changed in ["a.md", "unused.md"] {
             let result = attempt(&project, reviewed, |edit| {
                 let observed = edit
@@ -1329,8 +1340,10 @@ entries:
     )?;
     resync(root)?;
     let (original, _) = review(&project, OLD)?;
-    fs::write(root.join(CONFIG), config)?;
-    resync(root)?;
+    let error = attempt(&project, true, |_| fs::write(root.join(CONFIG), &config))
+        .expect_err("a child appeared after the approved edit was prepared");
+    assert!(error.to_string().contains("config.yaml"), "{error}");
+    settled(root)?;
     let (updated, notes) = review(&project, OLD)?;
     assert_ne!(original, updated);
     assert!(
@@ -1559,5 +1572,47 @@ fn sync_only_changes_are_guarded_on_both_sides_of_the_source_exchange() -> io::R
             .is_some_and(|error| error.contains("extra.yaml"))
     );
     assert_eq!(fs::read_to_string(extra)?, external);
+    Ok(())
+}
+
+#[test]
+fn review_follows_comments_and_incoming_links_after_an_external_rename() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", b"# OldPlan\n## Child\n")?;
+    let root = dir.path();
+    fs::write(root.join("other.md"), "# Index\n")?;
+    let comments = root.join(".ardent/views/notes.md/comments.yaml");
+    let links = root.join(LINKS);
+    for (file, anchor, note) in [
+        (&comments, "notes.md#OldPlan", "Old comment"),
+        (&links, "other.md#Index", "See @[notes.md#OldPlan]"),
+    ] {
+        fs::create_dir_all(file.parent().expect("view directory"))?;
+        fs::write(
+            file,
+            format!(
+                "schema: 1\nentries:\n- anchor: {{path: '{anchor}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{note: '{note}'}}\n"
+            ),
+        )?;
+    }
+    resync(root)?;
+    fs::write(root.join("notes.md"), SOURCE)?;
+    let (digest, notes) = review(&project, OLD)?;
+    for name in ["comments.yaml", "links.yaml"] {
+        assert!(notes.iter().any(|note| note.contains(name)), "{notes:?}");
+    }
+    let edited = fs::read_to_string(&comments)?.replace("Old comment", "New comment");
+    fs::write(&comments, &edited)?;
+    assert_ne!(digest, review(&project, OLD)?.0);
+    let error = attempt(&project, true, |_| {
+        fs::write(&links, fs::read_to_string(&links)? + "# external edit\n")
+    })
+    .expect_err("the incoming link changed");
+    assert!(error.to_string().contains("links.yaml"), "{error}");
+    assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+    assert_eq!(fs::read_to_string(&comments)?, edited);
+    attempt(&project, true, |_| Ok(()))?;
+    resync(root)?;
+    assert!(fs::read_to_string(&comments)?.contains(NEW));
+    assert!(fs::read_to_string(&links)?.contains("See @[notes.md#Design]"));
     Ok(())
 }

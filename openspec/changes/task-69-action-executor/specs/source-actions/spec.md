@@ -89,6 +89,13 @@ usable if the same identities, effects and permissions still hold and all checks
 - **GIVEN** approval covers an assignment that will reattach at the new node path
 - **WHEN** a change to the tag definition makes a child and its stored assignment appear there
 - **THEN** Ardent requires fresh approval even if the original views are unchanged
+- **AND** if the definition changes after staging, Ardent stops before it writes the heading
+
+#### Scenario: An external rename leaves old anchors and references
+
+- **GIVEN** another editor renamed a heading without running sync
+- **WHEN** a comment and an incoming reference follow the heading by fingerprint
+- **THEN** preview identifies both views and a later change to either view invalidates approval
 
 #### Scenario: A moved entry also changes its node path
 
@@ -104,7 +111,8 @@ usable if the same identities, effects and permissions still hold and all checks
 
 #### Scenario: The merged view exceeds a storage limit
 
-- **WHEN** the resulting view exceeds the writer's byte limit or the reader's YAML node limit
+- **WHEN** either the resolved source view before a move or the merged destination exceeds the writer's byte limit or
+  the reader's YAML node limit, including metadata that sync adds
 - **THEN** both direct execution and preview reject the rename before any authored file changes
 
 #### Scenario: An unrelated field changes in a view that needs rewriting
@@ -183,6 +191,12 @@ authored files and leave no pending edit that sync could finish.
 
 - **WHEN** the manifest adds a precondition without changing the format component
 - **THEN** Ardent rejects the staged edit and evaluates the new precondition on retry
+
+#### Scenario: A file read only by a precondition becomes unavailable
+
+- **GIVEN** a precondition reads a reference to a node in another file
+- **WHEN** an ignore rule excludes that file or its format changes during validation
+- **THEN** Ardent refuses the edit before it saves the heading
 
 #### Scenario: The clock changes the inputs a rule reads
 

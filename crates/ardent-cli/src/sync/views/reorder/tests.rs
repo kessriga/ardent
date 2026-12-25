@@ -356,6 +356,9 @@ fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
     use super::{Effects, files};
     use ardent_format::MAX_SOURCE_BYTES;
     let mut view = parse(b"schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: 'Plan note'}\n")?;
+    let incomplete = view.clone();
+    view.entries[0].id = Some("5k2m9qx7tb".into());
+    view.entries[0].created = Some("2026-11-29T08:00:00Z".into());
     let size = files::serialize(&view, MAX_SOURCE_BYTES)?.len();
     let check = |view, limit| {
         let mut all = files::Files::new();
@@ -364,6 +367,22 @@ fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
         effects.sync_views.entry(VIEW.into()).or_default();
         effects.finish_views(all, None, limit)
     };
+    check(incomplete.clone(), MAX_SOURCE_BYTES)?;
+    assert!(check(incomplete, size).is_err());
+    let mut before_move = view.clone();
+    before_move.entries.push(view.entries[0].clone());
+    let mut moves = BTreeMap::new();
+    let error = super::effects::split_moves(
+        Path::new(VIEW),
+        &mut before_move,
+        vec![None, Some(INCOMING.into())],
+        &mut moves,
+        size,
+    )
+    .expect_err("the two final views fit separately but the intermediate source is too large");
+    assert!(error.to_string().contains("exceeds"), "{error}");
+    assert!(moves.is_empty());
+    assert_eq!(before_move.entries.len(), 2);
     check(view.clone(), size + 1)?;
     check(view.clone(), size)?;
     let error = check(view.clone(), size - 1).expect_err("one byte over");

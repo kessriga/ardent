@@ -184,7 +184,15 @@ impl EditSource<'_> {
             references
                 .load(self.definitions, self.staged_sources, active)?
                 .observe(path, path, observed)?;
-            tags.observe_assignment(&outline::source_file(path), observed);
+            let file = outline::source_file(path);
+            tags.observe_assignment(&file, observed);
+            if !observed.providers.contains_key(&file) {
+                let owner = references
+                    .catalog
+                    .owner(&file)
+                    .ok_or_else(|| io::Error::other(format!("{file}: source is not tracked")))?;
+                observed.providers.insert(file, owner.revision_hash.clone());
+            }
         }
         Ok(())
     }
@@ -432,7 +440,17 @@ impl Selection {
                         .project_tags
                         .ok_or_else(|| io::Error::other("Missing rename project"))?;
                     if let Some(changed) = Relocation::new(&edit.remapped, None, source.definitions)
-                        .verify_membership(tags, effects, &positions)?
+                        .verify_membership(
+                            tags,
+                            effects,
+                            &positions,
+                            (source.file, source.definitions, || {
+                                source
+                                    .plugin
+                                    .outline(source.file, &edit.bytes)
+                                    .map_err(io::Error::other)
+                            }),
+                        )?
                     {
                         for path in edit.remapped.keys() {
                             changed.check_rule_inputs(anchors, path, source.definitions)?;

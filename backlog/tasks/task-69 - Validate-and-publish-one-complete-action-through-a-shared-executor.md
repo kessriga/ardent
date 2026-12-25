@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 17:49'
+updated_date: '2026-12-25 18:38'
 labels: []
 dependencies:
   - TASK-68
@@ -80,6 +80,11 @@ Address all nine findings in the third review. Verify format revisions and owner
 stale anchors before checking collisions. Include moves, newly supplied nodes and the resulting views in approval. Check
 writer and reader limits, preserve changes across the last scan and publication, and batch sorted moves. Test
 clock-dependent reads and replay each CLI case after the timed fast gate.
+
+Address the fourth review’s six cases. Track format ownership for precondition reads. Recheck projected children when
+definitions change. Share fingerprint recovery between preview and sync, and validate both intermediate and merged views
+including metadata. Batch compatible moves into existing views using the current recovery records. Exercise each case
+through tests and the CLI, then verify the documentation and timed fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -130,5 +135,22 @@ approvals. A fresh attempt succeeded after a time condition changed the inputs. 
 below saved and synced. One byte over the limit or a YAML parse beyond 250,000 nodes stopped the edit before
 publication. With 14,000 sorted entries the debug CLI took 2.97 seconds for a same-file preview and 2.96 seconds across
 files. The extra write and read checks cost time on same-file previews. Strict OpenSpec validation passed all 21 items.
+The maintainer’s full just check and the archive remain pending.
+
+The fourth review found six issues. Recheck format ownership for files a precondition reads and project the effects
+again if the configuration or view inventory changes. Follow stale comments and incoming references by fingerprint in
+the edited document. Check the resolved source before moving entries out. Check the merged destination with space for
+missing IDs and creation times. Merge entries in order and publish each group with one destination write and one source
+write. Keep the existing recovery record per entry.
+
+After the last fix, just check-fast passed in 538.98 seconds. It included 34 heading cases, four compile-fail tests,
+terminal preview and grouped recovery. No exclusions changed. Strict OpenSpec validation passed all 21 items. The CLI
+rejected both late input changes and stale approvals for recovered comments and references. It rejected a merge above
+250,000 YAML nodes after filling timestamps and an intermediate view one byte over 64 MiB. Both adjacent valid cases
+saved and synced. Interrupting a 32-entry move and syncing twice preserved each entry exactly once.
+
+With one existing destination entry, the debug CLI moved 300 entries in 3.30 seconds instead of 12.93 and 600 in 6.36
+seconds instead of 26.29. The empty destination still took 0.42 seconds for 300. Previewing 14,000 incoming entries took
+3.94 seconds for an empty destination and 3.89 for an existing one. Checking the intermediate source adds preview time.
 The maintainer’s full just check and the archive remain pending.
 <!-- SECTION:NOTES:END -->
