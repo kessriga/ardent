@@ -9,18 +9,22 @@ use std::sync::Arc;
 
 use ardent_core::tags::{TagDefinitions, ValueType};
 use ardent_core::view::ViewEntry;
-use ardent_format::{CelEngine, FormatPlugin, Formula, FunctionSignature, ValuePlugins};
+use ardent_format::{
+    CelEngine, CelError, FormatPlugin, Formula, FunctionSignature, RuntimeError, ValuePlugins,
+};
+use thiserror::Error;
 
 pub mod inherited;
 mod inputs;
 pub mod predicates;
+mod program;
+use program::Program;
 pub mod requirements;
 
 use inputs::Inputs;
-mod defaults;
 mod file;
 mod source_inputs;
-pub use defaults::{ChildDefault, Defaults};
+pub use ardent_core::tags::{ChildDefault, Defaults};
 pub use file::{ProviderFields, ResolvedFile};
 pub use source_inputs::{ProviderErrors, SourceInputs, StoredInputs};
 
@@ -87,30 +91,52 @@ impl Environment for TagDefinitions {
 // Divide each document load's fuel among its active formulas so a costly property cannot starve its peers.
 const DOCUMENT_FUEL: u64 = 240_000_000;
 
+#[derive(Clone, Debug, Error)]
+enum CompilationError {
+    #[error("{0}")]
+    Runtime(#[from] Arc<RuntimeError>),
+    #[error("{0}")]
+    Cel(#[from] Arc<CelError>),
+}
+
+type Programs = BTreeMap<Program, Result<Formula, CompilationError>>;
+
 #[derive(Default)]
 pub struct Rules {
     /// Consumed by the next file or tag resolution.
-    pub draft: requirements::DraftInputs,
     pub reference_targets: Arc<ReferenceTargets>,
     pub values: ValuePlugins,
-    programs: BTreeMap<String, Result<Formula, String>>,
+    programs: Programs,
     signatures: Vec<FunctionSignature>,
-    engine: Option<Result<CelEngine, String>>,
+    format_revision: Option<String>,
+    pending_formats: Vec<FormatPlugin>,
+    engine: Option<Result<CelEngine, Arc<RuntimeError>>>,
     cache_dir: Option<PathBuf>,
 }
 
 impl Rules {
-    fn compiled(&mut self, text: &str) -> Result<&mut Formula, String> {
-        let result = self.programs.entry(text.to_owned()).or_insert_with(|| {
-            let engine = self.engine.get_or_insert_with(|| {
-                CelEngine::new(self.cache_dir.as_deref()).map_err(|e| e.to_string())
-            });
+    fn bind_functions(&mut self, revision: Option<String>, signatures: Vec<FunctionSignature>) {
+        // A document supplies its own functions in place of the catalog's lazy declarations.
+        self.pending_formats.clear();
+        if self.signatures != signatures || self.format_revision != revision {
+            self.programs.clear();
+            self.format_revision = revision;
+            self.signatures = signatures;
+        }
+    }
+
+    fn compiled(&mut self, program: &Program) -> Result<&mut Formula, CompilationError> {
+        self.load_signatures().map_err(Arc::new)?;
+        let result = self.programs.entry(program.clone()).or_insert_with(|| {
+            let engine = self
+                .engine
+                .get_or_insert_with(|| CelEngine::new(self.cache_dir.as_deref()).map_err(Arc::new));
             engine
                 .as_ref()
                 .map_err(Clone::clone)?
                 .with_values(self.values.clone())
-                .compile_with_functions(text, &self.signatures)
-                .map_err(|e| e.to_string())
+                .check(&program.text, &self.signatures, Arc::clone(&program.scope))
+                .map_err(|error| CompilationError::Cel(Arc::new(error)))
         });
         result.as_mut().map_err(|error| error.clone())
     }
@@ -212,7 +238,7 @@ mod tests {
             }
             .for_outline(&outline);
             let evaluate = |program: &mut Formula| -> Result<String, String> {
-                let encoded = inputs.encode(0, program.inputs(), ardent_format::CEL_INPUT_BYTES);
+                let encoded = inputs.encode(ardent_format::CEL_INPUT_BYTES);
                 let mut budget = DOCUMENT_FUEL;
                 program
                     .evaluate_metered(encoded.read(&mut budget)?, &mut budget)
@@ -256,13 +282,46 @@ mod tests {
                 stored: &stored,
             }
             .for_outline(&outline);
-            let encoded = inputs.encode(0, matching.inputs(), ardent_format::CEL_INPUT_BYTES);
+            let encoded = inputs.encode(ardent_format::CEL_INPUT_BYTES);
             let mut remaining = DOCUMENT_FUEL;
             let error = matching
                 .evaluate_metered(encoded.read(&mut remaining)?, &mut remaining)
                 .expect_err("summary needs one direct match");
             assert!(error.to_string().contains(message), "{error}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn counting_nodes_does_not_read_their_labels() -> Result<(), Box<dyn std::error::Error>> {
+        let children: Vec<_> = (0..1000)
+            .map(|i| ScannedNode {
+                kind: "heading".into(),
+                label: format!("Child {i} {}", "x".repeat(1100)),
+                declared_name: true,
+                range: 0..1,
+                label_ranges: vec![],
+                children: vec![],
+            })
+            .collect();
+        let outline = Outline::build("markdown", "notes.md", b"x", &children);
+        let source = SourceInputs::default();
+        let stored = StoredInputs::default();
+        let inputs = Inputs {
+            properties: &source,
+            source_error: None,
+            stored: &stored,
+        }
+        .for_outline(&outline);
+        let mut formula = CelEngine::new(None)?.compile(
+            "size(children) == 1000 && size(children) == size(descendants) && children[999].label == descendants[999].label",
+        )?;
+        let encoded = inputs.encode(ardent_format::CEL_INPUT_BYTES);
+        let mut remaining = DOCUMENT_FUEL;
+        assert_eq!(
+            formula.evaluate_metered(encoded.read(&mut remaining)?, &mut remaining)?,
+            "true"
+        );
         Ok(())
     }
 
@@ -283,7 +342,7 @@ mod tests {
         let evaluate = |expression| {
             let mut remaining = DOCUMENT_FUEL;
             let mut formula = engine.compile(expression).map_err(|e| e.to_string())?;
-            let encoded = inputs.encode(0, formula.inputs(), inputs::byte_limit(remaining));
+            let encoded = inputs.encode(inputs::byte_limit(remaining));
             formula
                 .evaluate_metered(encoded.read(&mut remaining)?, &mut remaining)
                 .map_err(|e| e.to_string())
@@ -292,10 +351,16 @@ mod tests {
             evaluate("node.properties['source-range'].end")?,
             bytes.len().to_string()
         );
+        assert_eq!(evaluate("true ? 1 : size(node.properties)")?, "1");
+        assert_eq!(
+            evaluate("node.properties['source-' + 'range'].end")?,
+            bytes.len().to_string()
+        );
+        assert_eq!(evaluate("node.label in node.properties")?, "false");
         for expression in [
             "node.properties.content",
             "size(node.properties)",
-            "node.properties[node.label]",
+            "node.properties['con' + 'tent']",
         ] {
             assert!(
                 evaluate(expression).is_err_and(|error| error.contains("1 MiB")),

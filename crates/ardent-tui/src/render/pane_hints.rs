@@ -1,5 +1,6 @@
 //! Show shortcuts in the last content lines of the focused pane.
 use ardent_core::tags::TagSource;
+use crossterm::event::KeyCode;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -18,6 +19,9 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         return body;
     }
     let context = browser.context();
+    let errors = matches!(browser.screen(), Some(Screen::Outline(page)) if page.errors.is_some());
+    let property_hint = if errors { "inspect" } else { "property list" };
+    let error_hint = if errors { "return" } else { "errors" };
     let groups: &[(&[_], &str)] = match (context, browser.screen()) {
         (Context::Outline, Some(Screen::Unavailable { .. })) => &[(&[PageUp, PageDown], "page")],
         (Context::Outline, Some(Screen::Outline(open))) if open.tag_input.is_some() => return body,
@@ -36,14 +40,21 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
             (&[Delete], "delete"),
             (&[BrowseTags], "return"),
         ],
+        (Context::Outline, _) if errors => &[
+            (&[Next, Previous], "move"),
+            (&[Fold, Unfold], "fold"),
+            (&[ShowProperties], property_hint),
+            (&[BrowseErrors], error_hint),
+        ],
         (Context::Outline, Some(Screen::Outline(open))) if open.create.is_none() => &[
+            (&[BrowseErrors], error_hint),
             (&[BrowseTags], "browse tags"),
             (&[BrowseSettings], "settings"),
             (&[AssignTag], "assign tag"),
             (&[Next, Previous], "move"),
             (&[Fold, Unfold], "fold"),
             (&[ToggleProperties], "properties"),
-            (&[ShowProperties], "property list"),
+            (&[ShowProperties], property_hint),
             (&[MinimizeNeighbor], "resize"),
             (&[Edit], "edit"),
             (&[ShowActions], "actions"),
@@ -59,7 +70,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         (Context::Source, _) => &[
             (&[Left, Next, Previous, Right], "move"),
             (&[ToggleProperties], "properties"),
-            (&[ShowProperties], "property list"),
+            (&[ShowProperties], property_hint),
+            (&[BrowseErrors], error_hint),
             (&[MinimizeNeighbor], "resize"),
             (&[HalfPageUp, HalfPageDown], "half page"),
             (&[PageUp, PageDown], "page"),
@@ -94,6 +106,8 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
             || (context == Context::Outline && browser.actions.is_none())
             || (context == Context::Properties && browser.command_row().is_none()) => None,
         [BrowseCommands | SemanticRename] if browser.actions.is_none() => None,
+        [ToggleProperties] if errors => None,
+        [BrowseErrors] if !browser.can_browse_errors() => None,
         [BrowseSettings] if browser.open_settings.is_none() => None,
         [BrowseTags | AssignTag] if browser.tag_host.is_none() => None,
         [Edit | Delete] if matches!(browser.screen(), Some(Screen::Outline(open)) if open.document.is_tag_catalog() && open.catalog_tag().and_then(|id| open.document.tag_definitions.tag_source(id)) != Some(TagSource::Project)) => None,
@@ -103,11 +117,22 @@ pub(super) fn draw(frame: &mut Frame<'_>, body: Rect, browser: &Browser) -> Rect
         [AskAgent] if browser.agent.is_none() => None,
         _ => browser.keymap.hint(context, actions, label),
     });
-    let close: &[&str] = if context == Context::Properties
+    let close: &[&str] = if errors {
+        if browser
+            .keymap
+            .resolve(context, KeyCode::Enter.into())
+            .is_none()
+        {
+            &["Enter inspect", "q/Esc close"]
+        } else {
+            &["q/Esc close"]
+        }
+    } else if context == Context::Properties
         || matches!(
             browser.open_path(),
             Some(crate::TAG_CATALOG | crate::COMMAND_CATALOG)
-        ) {
+        )
+    {
         &["q/Esc close"]
     } else if browser.is_single_file() {
         &["Esc close file", "q quit"]

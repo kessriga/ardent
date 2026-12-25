@@ -8,6 +8,8 @@ use ardent_core::outline::{self, Outline};
 use ardent_core::view::DeletedSubtree;
 use ardent_format::RuntimeError;
 
+use ardent_eval::predicates::Invocation;
+
 use super::{PreparedEdit, Project, Selection};
 
 pub(super) struct VerifiedDeletion {
@@ -71,7 +73,7 @@ impl Selection {
             .deletion()?
             .ok_or_else(|| io::Error::other("The selected subtree cannot be deleted."))?;
         self.edit_source()
-            .check_call(&deletion.root, "delete-node", &[], &|| true)?;
+            .check_call(&deletion.root, Invocation::delete(), &|| true)?;
         let mut salt = [0; 16];
         getrandom::fill(&mut salt).map_err(io::Error::other)?;
         let prefix = format!("{}/", deletion.root);
@@ -82,10 +84,8 @@ impl Selection {
             .filter(|node| node.path == deletion.root || node.path.starts_with(&prefix))
             .map(|node| (node.path.clone(), node.fingerprint.clone()))
             .collect();
-        let mut edit = PreparedEdit {
-            rewritten: None,
-            creation_rules: None,
-            stored: None,
+        let edit = PreparedEdit {
+            creation: None,
             deleted: Some(Box::new(DeletedSubtree {
                 root: deletion.root,
                 id: format!("{:032x}", u128::from_be_bytes(salt)),
@@ -96,7 +96,6 @@ impl Selection {
             remapped: deletion.survivors.remapped,
             displaced: deletion.survivors.displaced,
         };
-        self.check_prepared(&mut edit)?;
         Ok(edit)
     }
 }

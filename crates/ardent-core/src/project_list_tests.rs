@@ -30,7 +30,7 @@ entries:
       tags: [review]
       review.steps: [3, 2, 3]
       review.label: 'x,y'
-      '@self.labels': ['x,y', '@[literal]', 'x,y']
+      'self.labels': ['x,y', '@[literal]', 'x,y']
 "#;
 
 #[test]
@@ -89,8 +89,8 @@ fn editing_an_inherited_list_detaches_that_branch_and_preserves_duplicate_order(
 }
 
 #[test]
-fn choice_and_required_checks_apply_to_tag_fields_and_named_child_defaults()
--> Result<(), Box<dyn Error>> {
+fn tag_fields_and_child_defaults_check_choices_and_allow_empty_lists() -> Result<(), Box<dyn Error>>
+{
     let mut defs = Config::from_yaml(PROJECT)?.tag_definitions;
     let key = "review.steps";
     assert_eq!(
@@ -98,7 +98,7 @@ fn choice_and_required_checks_apply_to_tag_fields_and_named_child_defaults()
         integers(&[3, 1, 3])
     );
     defs.set_child_default("review", "note", key, "[2,1,2]")?;
-    for bad in ["[2,4,2]", r#"[2,"1"]"#, "[]"] {
+    for bad in ["[2,4,2]", r#"[2,"1"]"#] {
         assert!(defs.set_tag_field("review", key, bad).is_err(), "{bad}");
         assert!(
             defs.set_child_default("review", "note", key, bad).is_err(),
@@ -114,12 +114,12 @@ fn choice_and_required_checks_apply_to_tag_fields_and_named_child_defaults()
         integers(&[2, 1, 2])
     );
     for fragment in ["[2, 1, 2]", "[3, 1, 3]"] {
-        for bad in ["[1, 4]", "[]"] {
-            assert!(
-                Config::from_yaml(&PROJECT.replace(fragment, bad)).is_err(),
-                "{fragment} ⇒ {bad}"
-            );
-        }
+        assert!(Config::from_yaml(&PROJECT.replace(fragment, "[]")).is_ok());
+        let bad = "[1, 4]";
+        assert!(
+            Config::from_yaml(&PROJECT.replace(fragment, bad)).is_err(),
+            "{fragment} ⇒ {bad}"
+        );
     }
     Ok(())
 }
@@ -136,24 +136,27 @@ fn view_round_trip_preserves_scalar_project_list_and_node_local_list_values()
     assert_eq!(entry.fields["review.label"], FieldValue::Text("x,y".into()));
     assert_eq!(entry.fields["review.steps"], integers(&[3, 2, 3]));
     let local = FieldValue::Texts(["x,y", "@[literal]", "x,y"].map(String::from).to_vec());
-    assert_eq!(entry.fields["@self.labels"], local);
+    assert_eq!(entry.fields["self.labels"], local);
     let assignment = defs.assignment_for_entry(None, entry)?;
     let row = assignment
         .properties
         .iter()
-        .find(|row| row.key == "@self.labels")
+        .find(|row| row.key == "self.labels")
         .ok_or("missing local list row")?;
     assert_eq!(row.kind, ValueType::StringList);
     let definition = defs
-        .entry_property_definition(entry, "@self.labels")
+        .entry_property_definition(entry, "self.labels")
         .ok_or("missing local declaration")?;
     assert_eq!(definition.parse(&row.value), Some(local));
     assert_eq!(definition.parse("[]"), Some(FieldValue::Texts(vec![])));
 
+    let mut empty = entry.clone();
+    empty.fields.insert("review.steps".into(), integers(&[]));
+    defs.assignment_for_entry(None, &empty)?;
     for (field, invalid) in [
-        ("@self.labels", FieldValue::Texts(vec!["unknown".into()])),
+        ("self.labels", FieldValue::Texts(vec!["unknown".into()])),
         ("review.steps", integers(&[1, 4])),
-        ("review.steps", FieldValue::Texts(vec![])),
+        ("review.steps", FieldValue::Texts(vec!["bad".into()])),
     ] {
         let mut edited = entry.clone();
         edited.fields.insert(field.into(), invalid);

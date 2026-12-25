@@ -1,12 +1,34 @@
-use super::{
-    AssignmentError, MemberDefinition, PropertyDefinition, PrototypeEdges, TagDefinitions, builtins,
-};
-use crate::view::ViewEntry;
-use cel::common::ast::{Expr, LiteralValue, operators};
-use cel::common::types::CelBool;
+use std::fmt;
+
 use indexmap::IndexMap;
-use std::collections::BTreeMap;
 use thiserror::Error;
+
+use super::{
+    AssignmentError, MemberDefinition, PropertyDefinition, PrototypeEdges, TagDefinitions,
+    builtins, local,
+};
+
+/// A failed read, with property names ordered from the immediate input to the original failure.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub struct DependencyError {
+    pub cause: String,
+    pub path: Vec<String>,
+}
+
+impl DependencyError {
+    pub fn via(&self) -> String {
+        format!("via {}", self.path.join(" → "))
+    }
+}
+
+impl fmt::Display for DependencyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Keep the property names with the cause, ahead of any source excerpt.
+        let end = self.cause.find(['\r', '\n']).unwrap_or(self.cause.len());
+        let (headline, details) = self.cause.split_at(end);
+        write!(f, "{headline} ({}){details}", self.via())
+    }
+}
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum RequiredValueError {
@@ -18,59 +40,29 @@ pub enum RequiredValueError {
     /// The executed branch needs a node fact that a tag cannot supply.
     #[error("{0}")]
     MissingNodeInput(String),
+    /// Retry after the named calculation on the current receiver completes.
+    #[error("Pending property: {0}")]
+    PendingProperty(String),
     #[error("{0}")]
     Invalid(String),
+    #[error(transparent)]
+    Dependency(#[from] DependencyError),
     /// The entry exists even though its typed value cannot be read.
     #[error("{0}")]
     InvalidStored(String),
 }
 
-#[derive(Debug, Error)]
-pub enum RequirementError {
-    #[error("#{receiver}: {source}")]
-    Resolution {
-        receiver: String,
-        source: AssignmentError,
-    },
-    #[error("#{receiver}: {}: {cause}", path.join(" → "))]
-    Dependency {
-        receiver: String,
-        path: Vec<String>,
-        cause: DependencyError,
-    },
-}
-
-#[derive(Debug, Error)]
-pub enum DependencyError {
-    #[error("cyclic required formula")]
-    Cycle,
-    #[error("property is not required")]
-    Optional,
-    #[error("required formula always returns null")]
-    Absent,
-    #[error("{0}")]
-    Expression(String),
-}
-
-fn always_absent(expr: &Expr) -> bool {
-    match expr {
-        Expr::Literal(LiteralValue::Null) => true,
-        Expr::Call(call) if call.func_name == operators::CONDITIONAL => {
-            let [condition, yes, no] = call.args.as_slice() else {
-                return false;
-            };
-            match &condition.expr {
-                Expr::Literal(LiteralValue::Boolean(value)) => {
-                    always_absent(if *value == CelBool::TRUE {
-                        &yes.expr
-                    } else {
-                        &no.expr
-                    })
-                }
-                _ => always_absent(&yes.expr) && always_absent(&no.expr),
+impl RequiredValueError {
+    pub fn through(&self, property: &str) -> DependencyError {
+        let mut path = vec![local::display(property).into_owned()];
+        let cause = match self {
+            Self::Dependency(error) => {
+                path.extend_from_slice(&error.path);
+                error.cause.clone()
             }
-        }
-        _ => false,
+            other => other.to_string(),
+        };
+        DependencyError { cause, path }
     }
 }
 
@@ -93,10 +85,6 @@ impl TagDefinitions {
 
     pub fn has_project_requirements(&self) -> bool {
         self.project_requirements().next().is_some()
-    }
-
-    pub fn has_requirement(&self, key: &str) -> bool {
-        self.project_requirements().any(|k| k == key)
     }
 
     pub fn requirements_in(&self, section: &str, owner: &str) -> &[String] {
@@ -170,114 +158,10 @@ impl TagDefinitions {
         Some(definition)
     }
 
-    pub fn required_on_entry(&self, base: Option<&str>, entry: &ViewEntry, key: &str) -> bool {
-        let tags = entry.assigned_tags();
-        entry.requires.iter().any(|k| k == key)
-            || self
-                .requirements(base.unwrap_or_default(), tags)
-                .is_ok_and(|set| set.contains_key(key))
-    }
-
-    /// Calculated results have no independent creation slot unless their formula reads local input.
+    /// Presentation fields have no independent creation slot.
     pub fn derived_property(&self, receiver: &str, tags: &[String], key: &str) -> bool {
         self.presentation_sources(receiver, tags)
             .is_ok_and(|sources| sources.contains(key))
-            || self
-                .property_definition(key)
-                .as_ref()
-                .and_then(|d| self.custom_formula(d))
-                .is_some_and(|text| {
-                    !super::Program::compile(text)
-                        .is_ok_and(|program| program.references().has_variable("this"))
-                })
-    }
-
-    /// Validate every branch and return the depth of each requirement for ordering draft questions.
-    pub fn check_required_formulas(
-        &self,
-        base: &str,
-        tags: &[String],
-        entry: Option<&ViewEntry>,
-        mut reads: impl FnMut(&str, &super::PropertyExpression) -> Result<Vec<String>, String>,
-    ) -> Result<BTreeMap<String, usize>, RequirementError> {
-        let receiver = std::iter::once(base)
-            .chain(tags.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join(" + #");
-        let resolution = |source| RequirementError::Resolution {
-            receiver: receiver.clone(),
-            source,
-        };
-        let mut required = self.requirements(base, tags).map_err(resolution)?;
-        if let Some(entry) = entry {
-            for key in &entry.requires {
-                required.entry(key.clone()).or_default();
-            }
-        }
-        let sources = self.presentation_sources(base, tags).map_err(resolution)?;
-        let mut depths = BTreeMap::new();
-        for key in required.keys() {
-            let mut pending = vec![(key.clone(), None::<Vec<String>>)];
-            let mut path = Vec::new();
-            while let Some((key, dependencies)) = pending.pop() {
-                if let Some(inputs) = dependencies {
-                    let depth = inputs
-                        .iter()
-                        .filter_map(|input| depths.get(input))
-                        .max()
-                        .copied()
-                        .unwrap_or(0);
-                    depths.insert(key, depth + 1);
-                    path.pop();
-                    continue;
-                }
-                if depths.contains_key(&key) {
-                    continue;
-                }
-                let cycle = path.contains(&key);
-                path.push(key.clone());
-                let diagnostic = |cause| RequirementError::Dependency {
-                    receiver: receiver.clone(),
-                    path: path.clone(),
-                    cause,
-                };
-                if cycle {
-                    return Err(diagnostic(DependencyError::Cycle));
-                }
-                if !required.contains_key(&key) {
-                    return Err(diagnostic(DependencyError::Optional));
-                }
-                let definition = match entry {
-                    Some(entry) => self.entry_property_definition(entry, &key),
-                    None => self.property_definition(&key),
-                };
-                let supplied = self.prototype_value(base, tags, &key);
-                let formula = sources.for_field(&key, supplied.as_deref()).or_else(|| {
-                    let text = self.custom_formula(definition.as_ref()?)?;
-                    Some((super::PropertyExpression::Formula(text.into()), None))
-                });
-                if let Some((expression, scope)) = formula {
-                    if let super::PropertyExpression::Formula(text) = &expression
-                        && text.contains("null")
-                        && super::Program::compile(text)
-                            .is_ok_and(|program| always_absent(&program.expression().expr))
-                    {
-                        return Err(diagnostic(DependencyError::Absent));
-                    }
-                    let owner = scope
-                        .or_else(|| key.rsplit_once('.').map(|(owner, _)| owner))
-                        .unwrap_or(base);
-                    let dependencies = reads(owner, &expression)
-                        .map_err(|reason| diagnostic(DependencyError::Expression(reason)))?;
-                    pending.push((key, Some(dependencies.clone())));
-                    pending.extend(dependencies.into_iter().rev().map(|name| (name, None)));
-                } else {
-                    depths.insert(key, 0);
-                    path.pop();
-                }
-            }
-        }
-        Ok(depths)
     }
 
     pub(super) fn validate_requirements(&self) -> Result<(), String> {
@@ -311,8 +195,22 @@ impl TagDefinitions {
 
 #[cfg(test)]
 mod tests {
+    use super::RequiredValueError;
     use crate::config::Config;
     use std::error::Error;
+
+    #[test]
+    fn dependent_diagnostics_keep_the_path_above_the_source_excerpt() {
+        let cause = "expected a number\r\n  value: bad\n         ^";
+        let first = RequiredValueError::Invalid(cause.into()).through("self:4k2m9qx7tb.count");
+        let failure = RequiredValueError::from(first).through("task.total");
+        assert_eq!(failure.cause, cause);
+        assert_eq!(failure.path, ["task.total", "self.count"]);
+        assert_eq!(
+            failure.to_string(),
+            "expected a number (via task.total → self.count)\r\n  value: bad\n         ^"
+        );
+    }
 
     const RULES: &str = r#"schema: 1
 tag-definitions:
@@ -372,20 +270,20 @@ tag-definitions:
 entries:
   - anchor: {path: notes.md, fingerprint: '0000000000000000', status: confirmed}
     properties: {rank: {type: integer, required: true}}
-    fields: {'@self.rank': 0}
+    fields: {'self.rank': 0}
 "#;
         let view = ViewFile::from_yaml(input)?;
         let saved = yaml::to_string(&view)?;
         assert!(!saved.contains("required:"));
-        assert_eq!(view.entries[0].requires, ["@self.rank"]);
+        assert_eq!(view.entries[0].requires, ["self.rank"]);
         assert_eq!(ViewFile::from_yaml(&saved)?, view);
-        assert!(ViewFile::from_yaml(&saved.replace("@self.rank", "issue.rank")).is_err());
+        assert!(ViewFile::from_yaml(&saved.replace("self.rank", "issue.rank")).is_err());
         let schema = "schema: 1\ntag-definitions:\n  issue: {properties: {rank: {type: integer, required: true}}, requires: [issue.rank]}\ntag-extensions:\n  issue: {properties: {points: {type: integer, required: true}}}\n";
         let defs = Config::from_yaml(schema)?.tag_definitions;
         let required = defs.requirements("issue", &[])?;
         assert_eq!(required["issue.rank"], ["issue"]);
         assert_eq!(required["issue.points"], ["issue"]);
-        assert!(!required.contains_key("@self.rank"));
+        assert!(!required.contains_key("self.rank"));
         Ok(())
     }
 
@@ -406,7 +304,7 @@ entries:
         assert!(
             defs.property_for("daily", &[], "task.date")
                 .and_then(|d| d.parse(""))
-                .is_none()
+                .is_some()
         );
         let key = "system.tag.requires";
         let definition = defs.property_definition(key).ok_or("missing requires")?;

@@ -32,13 +32,11 @@ fn create(
     if let Some(scope) = scope {
         args.extend(["--scope", scope]);
     }
-    for binding in bindings {
-        args.extend(["--initialize", binding]);
-    }
     if let Some(digest) = digest {
         args.extend(["--digest", digest]);
     }
     args.extend(["create-node", "rust.field"]);
+    args.extend_from_slice(bindings);
     action(project, &args)
 }
 
@@ -65,7 +63,74 @@ fn rejected(output: Output) -> String {
 }
 
 fn binding(declaration: &str, value: &str) -> String {
-    json!({"owner": ".", "declaration": declaration, "value": value}).to_string()
+    format!("--{declaration}={value}")
+}
+
+#[test]
+fn explicit_optional_fields_follow_existing_inputs_and_never_become_questions() -> TestResult {
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    properties: {note: string, priority: integer}
+    requires: [review.priority]
+tag-extensions:
+  rust.field: {tags: [review]}
+"#,
+    )?;
+    project.write(FILE, SOURCE)?;
+    let start = json_preview(create(&project, "preview", None, &[], None)?)?;
+    let scope = Some(start["scope"].as_str().ok_or("missing scope")?);
+    let properties = start["properties"].as_array().ok_or("missing properties")?;
+    assert_eq!(properties.len(), 2);
+    assert!(
+        properties
+            .iter()
+            .all(|p| p["stored"] == false && p["required"] == true)
+    );
+    let name = binding("name", "count");
+    let ty = binding("declared-type", "u32");
+    let note = binding("review.note", "kept");
+    let preview = json_preview(create(
+        &project,
+        "preview",
+        scope,
+        &[&name, &ty, &note],
+        None,
+    )?)?;
+    assert_eq!(preview["status"], "complete");
+    assert!(!project.path(SIDECAR).exists());
+    successful(action(
+        &project,
+        &[
+            "run",
+            PARENT,
+            "create-node",
+            "rust.field",
+            "--name",
+            "count",
+            "--declared-type",
+            "u32",
+            "--priority",
+            "3",
+            "--note",
+            "kept",
+        ],
+    )?)?;
+    project.sync()?.assert_success();
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    assert_eq!(
+        view.entries[0].fields["review.priority"],
+        FieldValue::Integer(3)
+    );
+    assert_eq!(
+        view.entries[0].fields["review.note"],
+        FieldValue::Text("kept".into())
+    );
+    Ok(())
 }
 
 #[test]
@@ -120,25 +185,18 @@ tag-extensions:
     let run = |bindings: &[&str], digest: Option<&str>| {
         create(&project, "run", Some(scope), bindings, digest)
     };
-    let name = binding("system.root.name", "count");
-    let ty = binding("rust.field.declared-type", "u32");
+    let name = binding("name", "count");
+    let ty = binding("declared-type", "u32");
     let priority = binding("review.priority", "2");
     let incomplete = [name.as_str(), ty.as_str()];
     let partial = json_preview(preview(Some(scope), &incomplete)?)?;
-    assert_eq!(partial["status"], "outstanding");
-    let missing = partial["properties"]
-        .as_array()
-        .ok_or("missing requirements")?;
-    assert_eq!(missing.len(), 1);
-    assert_eq!(missing[0]["owner"], ".");
-    assert_eq!(missing[0]["declaration"], "review.priority");
-    assert_eq!(missing[0]["value_type"], "integer");
-    assert_eq!(missing[0]["allowed_values"], json!([1, 2]));
-    assert_eq!(missing[0]["required"], true);
+    assert_eq!(partial["status"], "complete");
+    assert_eq!(partial["node_path"], FIELD);
+    assert!(partial.get("notes").is_none());
     unchanged(&original)?;
 
     let complete = [name.as_str(), ty.as_str(), priority.as_str()];
-    rejected(run(&incomplete, None)?);
+    rejected(run(&[&name], None)?);
     let invalid = binding("review.priority", "3");
     assert!(rejected(preview(Some(scope), &[&name, &ty, &invalid])?).contains("permitted"));
     assert!(rejected(preview(Some("different-scope"), &complete)?).contains("different preview"));
@@ -147,6 +205,16 @@ tag-extensions:
     let ready = json_preview(preview(Some(scope), &complete)?)?;
     assert_eq!(ready["status"], "complete");
     assert_eq!(ready["node_path"], FIELD);
+    assert_eq!(
+        ready["notes"],
+        json!([format!("store review.priority = 2 on {FIELD:?}")])
+    );
+    let other = json_preview(preview(Some(scope), &[&name, &ty, "--priority=1"])?)?;
+    assert_eq!(other["replacements"], ready["replacements"]);
+    assert_eq!(
+        other["notes"],
+        json!([format!("store review.priority = 1 on {FIELD:?}")])
+    );
     let digest = Some(ready["digest"].as_str().ok_or("missing digest")?);
     unchanged(&original)?;
     for changed in [
@@ -321,9 +389,13 @@ tag-extensions:
                 PARENT,
                 "create-node",
                 "rust.field",
+                "--name",
                 "count",
+                "--declared-type",
                 "usize",
+                "--related",
                 related,
+                "--category",
                 category,
             ],
         )
@@ -360,6 +432,9 @@ tag-definitions:
   counted:
     color: '#112233'
     children: [count]
+    properties:
+      total: {type: integer, formula: 'children[0].properties["review.priority"] + 1'}
+    requires: [counted.total]
   review:
     color: '#223344'
     properties:
@@ -377,20 +452,19 @@ tag-extensions:
         FILE,
         "create-node",
         "rust.union",
+        "--name",
         "U",
+        "--field-name",
         "count",
+        "--declared-type",
         "u32",
     ];
     let draft = json_preview(action(&project, &args)?)?;
-    assert_eq!(draft["status"], "outstanding");
-    let missing = draft["properties"].as_array().ok_or("missing fields")?;
-    assert_eq!(missing.len(), 1);
-    assert_eq!(missing[0]["owner"], "first-field");
-    assert_eq!(missing[0]["declaration"], "review.priority");
+    assert_eq!(draft["status"], "complete");
 
     let mut run = args.to_vec();
     run[0] = "run";
-    run.push("3");
+    run.extend(["--count/review.priority", "3"]);
     let path = successful(action(&project, &run)?)?;
     project.sync()?.assert_success();
     let stored = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
@@ -403,6 +477,85 @@ tag-extensions:
         stored.entries[0].fields["review.priority"],
         FieldValue::Integer(3)
     );
+    Ok(())
+}
+
+#[test]
+fn swapping_identical_remote_nodes_expires_only_creations_that_link_to_them() -> TestResult {
+    let project = Project::new()?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      note: string
+      person: reference
+      people: {type: list<reference>}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    project.write("notes.md", "# Notes\n")?;
+    project.write("b.md", "# Existing\n")?;
+    let create = ["create-node", "markdown.heading", "--name"];
+    successful(action(
+        &project,
+        &[
+            &["run", "b.md"][..],
+            &create,
+            &["Existing", "--note", "Alice"],
+        ]
+        .concat(),
+    )?)?;
+    let original = fs::read(project.path("b.md"))?;
+    let preview = |values: &[&str]| -> io::Result<String> {
+        let args = [&["preview", "notes.md"][..], &create, &["Author"], values].concat();
+        let result = json_preview(action(&project, &args)?)?;
+        result["digest"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| io::Error::other("missing digest"))
+    };
+    let inputs = [
+        ["--person", "@[b.md#Existing.2]"],
+        ["--note", "See @[b.md#Existing.2]"],
+        ["--people", r#"["@[b.md#Existing.1]","@[b.md#Existing.2]"]"#],
+    ];
+    let digests = inputs
+        .iter()
+        .map(|args| preview(args))
+        .collect::<io::Result<Vec<_>>>()?;
+    let plain = preview(&[])?;
+    successful(action(
+        &project,
+        &[
+            "run",
+            "b.md#Existing.2",
+            "move-node",
+            "before",
+            "b.md#Existing.1",
+        ],
+    )?)?;
+    assert_eq!(fs::read(project.path("b.md"))?, original);
+    let remote = fs::read_to_string(project.path(".ardent/views/b.md/@tags.yaml"))?;
+    assert!(remote.contains("b.md#Existing.1") && remote.contains("Alice"));
+    assert_eq!(preview(&[])?, plain);
+    for (values, digest) in inputs.iter().zip(digests) {
+        assert_ne!(preview(values)?, digest);
+        let args = [
+            &["run", "notes.md", "--digest", digest.as_str()][..],
+            &create,
+            &["Author"],
+            values,
+        ]
+        .concat();
+        let error = rejected(action(&project, &args)?);
+        assert!(error.contains("verified edit changed"), "{error}");
+    }
+    assert_eq!(fs::read_to_string(project.path("notes.md"))?, "# Notes\n");
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
     Ok(())
 }
 
@@ -429,14 +582,10 @@ tag-extensions:
     project.write("guide.md", guide)?;
     let start = json_preview(create(&project, "preview", None, &[], None)?)?;
     let scope = Some(start["scope"].as_str().ok_or("missing scope")?);
-    let name = binding("system.root.name", "count");
-    let ty = binding("rust.field.declared-type", "u32");
+    let name = binding("name", "count");
+    let ty = binding("declared-type", "u32");
     let partial = json_preview(create(&project, "preview", scope, &[&name, &ty], None)?)?;
-    assert_eq!(partial["properties"][0]["declaration"], "review.source");
-    assert_eq!(
-        partial["properties"][0]["allowed_values"],
-        json!(["@[guide.md]"])
-    );
+    assert_eq!(partial["status"], "complete");
     let invalid = binding("review.source", "@[state.rs]");
     rejected(create(
         &project,
@@ -479,11 +628,7 @@ tag-extensions:
         "fields: {review.source: '@[state.rs]'}",
     );
     let missing = preview_without_reference(&stale)?;
-    assert_eq!(missing["status"], "outstanding");
-    assert_eq!(
-        missing["properties"][0]["allowed_values"],
-        json!(["@[guide.md]"])
-    );
+    assert_eq!(missing["status"], "complete");
     assert_eq!(fs::read_to_string(project.path(settings))?, stale);
 
     project.write(settings, config)?;
@@ -518,6 +663,26 @@ tag-extensions:
     project.write(".ardent/config.yaml", config)?;
     project.write(FILE, SOURCE)?;
     project.sync()?.assert_success();
+    let offer = json_preview(create(&project, "preview", None, &[], None)?)?;
+    let scope = Some(offer["scope"].as_str().ok_or("missing scope")?);
+    let partial = |text| {
+        create(
+            &project,
+            "preview",
+            scope,
+            &[&binding("review.due", text)],
+            None,
+        )
+    };
+    assert_eq!(
+        json_preview(partial("2027-02-29")?)?["status"],
+        "outstanding"
+    );
+    let valid = json_preview(partial("2028-02-29")?)?;
+    assert_eq!(valid["status"], "outstanding");
+    assert_eq!(valid["scope"], offer["scope"]);
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
     let run = |date| {
         action(
             &project,
@@ -526,8 +691,11 @@ tag-extensions:
                 PARENT,
                 "create-node",
                 "rust.field",
+                "--name",
                 "count",
+                "--declared-type",
                 "usize",
+                "--due",
                 date,
             ],
         )
@@ -556,8 +724,12 @@ fn scoring_project(formula: &str) -> Result<Project, Box<dyn std::error::Error>>
 }
 
 fn set_formula(project: &Project, formula: &str) -> io::Result<()> {
+    configure_score(project, formula, "    requires: [review.score]\n")
+}
+
+fn configure_score(project: &Project, formula: &str, requirement: &str) -> io::Result<()> {
     project.write(".ardent/config.yaml", &format!(
-        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    properties:\n      score: {{type: integer, formula: '{formula}'}}\n    requires: [review.score]\ntag-extensions:\n  markdown.heading: {{tags: [review]}}\n"
+        "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    properties:\n      score: {{type: integer, formula: '{formula}'}}\n{requirement}tag-extensions:\n  markdown.heading: {{tags: [review]}}\n"
     ))
 }
 
@@ -583,38 +755,28 @@ tag-extensions:
         )
     };
     let create = |verb: &str, values: &[&str]| {
-        let mut args = vec![verb, "notes.md", "create-node", "markdown.heading", "New"];
+        let mut args = vec![
+            verb,
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+        ];
         args.extend_from_slice(values);
         action(&project, &args)
     };
     configure(r#"{type: reference, formula: 'this.value == null ? null : "@[other.md]"'}"#)?;
-    for (verb, values) in [("preview", &[][..]), ("run", &["@[notes.md]"][..])] {
-        let error = rejected(create(verb, values)?);
-        assert!(error.contains("review.link"), "{error}");
+    for values in [&[][..], &["--link", "@[notes.md]"][..]] {
+        assert_eq!(
+            json_preview(create("preview", values)?)?["status"],
+            "complete"
+        );
     }
-    configure(
-        r#"{type: reference, allowed-values: ["@[notes.md]", "@[other.md]"], formula: 'this.value == "@[other.md]" ? "@[notes.md]" : null'}"#,
-    )?;
-    assert!(rejected(create("preview", &[])?).contains("review.link"));
-    project.write("other.md", "")?;
-    assert_eq!(
-        json_preview(create("preview", &[])?)?["status"],
-        "outstanding"
-    );
-    assert_eq!(
-        json_preview(create("preview", &["@[other.md]"])?)?["status"],
-        "complete"
-    );
-    fs::remove_file(project.path("other.md"))?;
     configure(r#"{type: list<reference>, formula: '["@[notes.md]", "@[other.md]"]'}"#)?;
-    for verb in ["preview", "run"] {
-        let error = rejected(create(verb, &[])?);
-        assert!(error.contains("@[other.md]"), "{error}");
-    }
-    assert!(fs::read(project.path("notes.md"))?.is_empty());
-    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
-    project.write("other.md", "")?;
+    assert_eq!(json_preview(create("preview", &[])?)?["status"], "complete");
     successful(create("run", &[])?)?;
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
     let check = |missing: bool| -> TestResult {
         let result = project.sync()?;
         result.assert_success();
@@ -622,6 +784,8 @@ tag-extensions:
         assert_eq!(warnings.contains("@[other.md]"), missing, "{warnings}");
         Ok(())
     };
+    check(true)?;
+    project.write("other.md", "")?;
     check(false)?;
     fs::remove_file(project.path("other.md"))?;
     check(true)?;
@@ -664,6 +828,7 @@ tag-extensions:
                     "notes.md",
                     "create-node",
                     "markdown.heading",
+                    "--name",
                     "New",
                 ],
             )
@@ -673,7 +838,7 @@ tag-extensions:
         sync.assert_success();
         assert!(!sync.stderr().contains("review.link"), "{}", sync.stderr());
         fs::remove_file(project.path("other.md"))?;
-        assert!(rejected(preview()?).contains("@[other.md]"));
+        assert_eq!(json_preview(preview()?)?["status"], "complete");
         let sync = project.sync()?;
         sync.assert_success();
         assert!(sync.stderr().contains("@[other.md]"), "{}", sync.stderr());
@@ -706,20 +871,27 @@ tag-extensions:
         )
     };
     let create = |verb: &str, answers: &[&str]| {
-        let mut args = vec![verb, "notes.md", "create-node", "markdown.heading", "New"];
+        let mut args = vec![
+            verb,
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+        ];
         args.extend_from_slice(answers);
         action(&project, &args)
     };
     for kind in ["reference", "list<reference>"] {
         configure(kind, "this.value == null ? null : this.value")?;
-        assert!(rejected(create("preview", &[])?).contains("review.link"));
+        assert_eq!(json_preview(create("preview", &[])?)?["status"], "complete");
     }
     configure(
         "reference",
         r#"this.value == null ? "@[notes.md#New]" : this.value"#,
     )?;
     assert_eq!(json_preview(create("preview", &[])?)?["status"], "complete");
-    rejected(create("run", &["@[notes.md#New]"])?);
+    rejected(create("run", &["--link", "@[notes.md#New]"])?);
     assert!(fs::read(project.path("notes.md"))?.is_empty());
     successful(create("run", &[])?)?;
     assert!(fs::read_to_string(project.path("notes.md"))?.contains("# New"));
@@ -751,14 +923,66 @@ tag-extensions:
 "#))?;
     successful(action(
         &project,
-        &["run", "notes.md", "create-node", "markdown.heading", "New"],
+        &[
+            "run",
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+        ],
     )?)?;
     assert!(fs::read_to_string(project.path("notes.md"))?.contains("# New"));
     Ok(())
 }
 
 #[test]
-fn map_membership_requests_a_string_that_survives_creation() -> TestResult {
+fn repeated_map_size_checks_fit_the_creation_budget() -> TestResult {
+    use std::fmt::Write;
+
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    let mut properties = String::new();
+    let mut fields = String::new();
+    for i in 0..140 {
+        writeln!(properties, "      item{i:04}: integer")?;
+        writeln!(fields, "      review.item{i:04}: {i}")?;
+    }
+    project.write(
+        ".ardent/config.yaml",
+        &format!(
+            r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      answer:
+        type: boolean
+        formula: 'node.properties.all(k, size(k) < size(node.properties))'
+{properties}    fields:
+{fields}    requires: [review.answer]
+tag-extensions:
+  markdown.heading: {{tags: [review]}}
+"#
+        ),
+    )?;
+    let draft = json_preview(action(
+        &project,
+        &[
+            "preview",
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+        ],
+    )?)?;
+    assert_eq!(draft["status"], "complete");
+    Ok(())
+}
+
+#[test]
+fn explicit_string_survives_creation_and_map_membership() -> TestResult {
     let project = Project::new()?;
     project.write("notes.md", "")?;
     project.write(
@@ -775,17 +999,24 @@ tag-extensions:
 "#,
     )?;
     let create = |verb: &str, answers: &[&str]| {
-        let mut args = vec![verb, "notes.md", "create-node", "markdown.heading", "New"];
+        let mut args = vec![
+            verb,
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+        ];
         args.extend_from_slice(answers);
         action(&project, &args)
     };
     let pending = json_preview(create("preview", &[])?)?;
-    assert_eq!(pending["properties"][0]["declaration"], "review.color");
+    assert_eq!(pending["status"], "complete");
     assert_eq!(
-        json_preview(create("preview", &["green"])?)?["status"],
+        json_preview(create("preview", &["--color", "green"])?)?["status"],
         "complete"
     );
-    successful(create("run", &["yes"])?)?;
+    successful(create("run", &["--color", "yes"])?)?;
     let view = ViewFile::from_yaml(&fs::read_to_string(
         project.path(".ardent/views/notes.md/@tags.yaml"),
     )?)?;
@@ -797,96 +1028,768 @@ tag-extensions:
 }
 
 #[test]
-fn creation_reports_independent_failures_before_collecting_answers() -> TestResult {
+fn creation_accepts_a_short_name_supplied_by_another_tag() -> TestResult {
     let project = Project::new()?;
     project.write("notes.md", "")?;
-    let configure = |first: &str, second: &str| {
-        project.write(
-            ".ardent/config.yaml",
-            &format!(
-                r#"schema: 1
-formats: {{markdown: {{}}}}
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
 tag-definitions:
   review:
+    properties: {first: integer}
+    requires: [review.first]
+  other:
     properties:
-      first: {first}
-      width: {{type: integer, formula: 'size(node.name)'}}
-      second: {{type: integer, formula: '{second}'}}
-    requires: [review.first, review.width, review.second]
+      second: {type: integer, formula: 'node.properties.first * 2'}
+    requires: [other.second]
 tag-extensions:
-  markdown.heading: {{tags: [review]}}
-"#
-            ),
-        )
-    };
-    let preview = |values: &[&str]| {
-        let mut args = vec![
-            "preview",
-            "notes.md",
-            "create-node",
-            "markdown.heading",
-            "New",
-        ];
-        args.extend_from_slice(values);
-        action(&project, &args)
-    };
-    for first in ["{type: integer, formula: 'this.value'}", "integer"] {
-        for formula in [
-            "10 / (size(node.name) - 3)",
-            "10 / (node.properties.width - 3)",
-            r#"node.name == "New" ? 10 / 0 : node.properties.first"#,
-        ] {
-            configure(first, formula)?;
-            let error = rejected(preview(&[])?);
-            assert!(
-                error.contains("review.second") && error.contains("zero"),
-                "{error}"
-            );
-        }
-        configure(
-            first,
-            r#"node.name == "New" ? null : node.properties.first"#,
-        )?;
-        let error = rejected(preview(&[])?);
-        assert!(
-            error.contains("review.second") && error.contains("missing"),
-            "{error}"
-        );
-        configure(first, "node.properties.first * 2")?;
-        let pending = json_preview(preview(&[])?)?;
-        assert_eq!(pending["properties"][0]["declaration"], "review.first");
-        assert_eq!(json_preview(preview(&["3"])?)?["status"], "complete");
-
-        configure(
-            first,
-            "this.value == null ? null : node.properties.first * this.value",
-        )?;
-        for (answers, field) in [(&[][..], "review.first"), (&["3"][..], "review.second")] {
-            let pending = json_preview(preview(answers)?)?;
-            assert_eq!(pending["properties"][0]["declaration"], field);
-        }
-        assert_eq!(json_preview(preview(&["3", "4"])?)?["status"], "complete");
-    }
-    assert!(fs::read(project.path("notes.md"))?.is_empty());
-    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+  markdown.heading: {tags: [review, other]}
+"#,
+    )?;
+    let mut args = vec![
+        "preview",
+        "notes.md",
+        "create-node",
+        "markdown.heading",
+        "--name",
+        "New",
+    ];
+    let draft = json_preview(action(&project, &args)?)?;
+    assert_eq!(draft["status"], "complete");
+    args.extend(["--first", "3"]);
+    assert_eq!(
+        json_preview(action(&project, &args)?)?["status"],
+        "complete"
+    );
     Ok(())
 }
 
 #[test]
-fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> TestResult {
-    let project = scoring_project("this.value + 1")?;
+fn approval_includes_every_ancestor_contributing_to_a_list() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    let configure = |value: &str| {
+        project.write(
+            ".ardent/config.yaml",
+            &r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      labels: {type: list<integer>, formula: 'union(this).filter(n, n > 0)'}
+    fields: {review.labels: [VALUE]}
+  urgent:
+    tags: [review]
+    fields: {review.labels: [2]}
+tag-extensions:
+  markdown.heading: {tags: [urgent]}
+"#
+            .replace("VALUE", value),
+        )
+    };
     let preview = |values: &[&str]| {
         let mut args = vec!["preview", "notes.md", "create-node", "markdown.heading"];
         args.extend_from_slice(values);
         json_preview(action(&project, &args)?)
     };
-    let pending = preview(&["New"])?;
+    configure("1")?;
+    let pending = preview(&[])?;
+    let ready = preview(&["--name", "New", "--labels", "[3]"])?;
+    configure("7")?;
+    assert_ne!(pending["scope"], preview(&[])?["scope"]);
+    assert_ne!(
+        ready["digest"],
+        preview(&["--name", "New", "--labels", "[3]"])?["digest"]
+    );
+    rejected(action(
+        &project,
+        &[
+            "run",
+            "notes.md",
+            "--digest",
+            ready["digest"].as_str().ok_or("missing approval")?,
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+            "--labels",
+            "[3]",
+        ],
+    )?);
+    assert_eq!(fs::read(project.path("notes.md"))?, b"");
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    Ok(())
+}
+
+#[test]
+fn duplicate_heading_keeps_the_approved_target_and_its_tag_child_after_sync() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Existing\n")?;
+    let config = ".ardent/config.yaml";
+    let sidecar = ".ardent/views/notes.md/@tags.yaml";
+    project.write(
+        config,
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  approved: {children: [reviewer]}
+  review:
+    properties:
+      target: {type: reference, target-tag: approved}
+      choices: {type: list<reference>, allowed-values: ['@[notes.md#Existing]']}
+      person: reference
+      note: string
+      literal: {type: string, allowed-values: ['@[notes.md#Existing]']}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    project.write(
+        sidecar,
+        r#"schema: 1
+entries:
+  - anchor: {path: 'notes.md#Existing', fingerprint: '71c2da85dbcc1b10', status: confirmed}
+    fields: {tags: [approved]}
+"#,
+    )?;
+    project.sync()?.assert_success();
+    let original = "@[notes.md#Existing]";
+    let child = "@[notes.md#Existing/reviewer]";
+    let args = [
+        "create-node",
+        "markdown.heading",
+        "--name",
+        "Existing",
+        "--person",
+        child,
+        "--target",
+        original,
+        "--literal",
+        original,
+        "--choices",
+        r#"["@[notes.md#Existing]","@[notes.md#Existing]"]"#,
+        "--note",
+        "See @[notes.md#Existing/reviewer]",
+    ];
+    let before = fs::read(project.path(sidecar))?;
+    let preview = json_preview(action(
+        &project,
+        &[&["preview", "notes.md"][..], &args].concat(),
+    )?)?;
+    assert_eq!(preview["node_path"], "notes.md#Existing.2");
+    let notes = preview["notes"].to_string();
+    assert!(notes.contains("notes.md#Existing.1/reviewer"), "{notes}");
+    assert_eq!(fs::read(project.path(sidecar))?, before);
+    let digest = preview["digest"].as_str().ok_or("missing approval")?;
+    successful(action(
+        &project,
+        &[&["run", "notes.md", "--digest", digest][..], &args].concat(),
+    )?)?;
+    let read = || -> TestResult {
+        let view = ViewFile::from_yaml(&fs::read_to_string(project.path(sidecar))?)?;
+        assert_eq!(view.entries.len(), 2);
+        let entry = |path: &str| {
+            view.entries
+                .iter()
+                .find(|row| row.anchor.link.path == path)
+                .ok_or_else(|| format!("Missing entry at {path}"))
+        };
+        let first = entry("notes.md#Existing.1")?;
+        assert_eq!(first.assigned_tags(), ["approved"]);
+        let second = entry("notes.md#Existing.2")?;
+        let fields = &second.fields;
+        let relocated = "@[notes.md#Existing.1]";
+        assert_eq!(fields["review.target"], FieldValue::Text(relocated.into()));
+        assert_eq!(
+            fields["review.choices"],
+            FieldValue::Texts(vec![relocated.into(); 2])
+        );
+        assert_eq!(
+            fields["review.person"],
+            FieldValue::Text("@[notes.md#Existing.1/reviewer]".into())
+        );
+        assert_eq!(
+            fields["review.note"],
+            FieldValue::Text("See @[notes.md#Existing.1/reviewer]".into())
+        );
+        assert_eq!(fields["review.literal"], FieldValue::Text(original.into()));
+        assert_eq!(second.refs.len(), 2);
+        let text = fs::read_to_string(project.path(config))?;
+        assert!(text.contains(relocated), "{text}");
+        assert!(text.contains(original), "{text}");
+        Ok(())
+    };
+    read()?;
+    project.sync()?.assert_success();
+    read()?;
+    for (flag, value) in [
+        ("--target", "@[notes.md#Existing.2]"),
+        ("--choices", r#"["@[notes.md#Existing.2]"]"#),
+    ] {
+        rejected(action(
+            &project,
+            &[
+                "preview",
+                "notes.md",
+                "create-node",
+                "markdown.heading",
+                "--name",
+                "Other",
+                flag,
+                value,
+            ],
+        )?);
+    }
+    Ok(())
+}
+
+#[test]
+fn creating_a_duplicate_heading_relocates_markers_in_free_text_only() -> TestResult {
+    for links in [None, Some("[]")] {
+        let project = Project::new()?;
+        project.write("notes.md", "# Existing\n")?;
+        project.write(
+            ".ardent/config.yaml",
+            r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      fixed: {type: string, allowed-values: ['See @[notes.md#Existing]']}
+      note: string
+      targets: {type: list<reference>}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+        )?;
+        let text = "See @[notes.md#Existing]";
+        let mut args = vec![
+            "run",
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "Existing",
+            "--fixed",
+            text,
+            "--note",
+            text,
+        ];
+        if let Some(links) = links {
+            args.extend(["--targets", links]);
+        }
+        successful(action(&project, &args)?)?;
+        project.sync()?.assert_success();
+        let view = ViewFile::from_yaml(&fs::read_to_string(
+            project.path(".ardent/views/notes.md/@tags.yaml"),
+        )?)?;
+        let entry = &view.entries[0];
+        assert_eq!(entry.fields["review.fixed"], FieldValue::Text(text.into()));
+        assert_eq!(
+            entry.fields["review.note"],
+            FieldValue::Text("See @[notes.md#Existing.1]".into())
+        );
+        assert_eq!(entry.refs.len(), 1);
+        assert_eq!(entry.refs[0].path, "notes.md#Existing.1");
+        assert_eq!(
+            entry.fields.get("review.targets"),
+            links.map(|_| FieldValue::Texts(vec![])).as_ref()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn named_priority_preserves_an_inherited_estimate() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      estimate: {type: integer, required: true}
+      priority: {type: integer, required: true}
+    fields: {review.estimate: 5}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    let preview = |args: &[&str]| {
+        let mut command = vec!["preview", "notes.md"];
+        command.extend_from_slice(args);
+        json_preview(action(&project, &command)?)
+    };
+    let create = ["create-node", "markdown.heading"];
+    let draft = preview(&create)?;
+    let named = preview(&[
+        "--scope",
+        draft["scope"].as_str().ok_or("missing scope")?,
+        "create-node",
+        "markdown.heading",
+        &binding("name", "New"),
+        &binding("review.priority", "3"),
+    ])?;
+    let short_flags = preview(&[
+        "create-node",
+        "markdown.heading",
+        "--name",
+        "New",
+        "--priority",
+        "3",
+    ])?;
+    assert_eq!(short_flags["digest"], named["digest"]);
+    successful(action(
+        &project,
+        &[
+            "run",
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+            "--priority",
+            "3",
+        ],
+    )?)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(
+        project.path(".ardent/views/notes.md/@tags.yaml"),
+    )?)?;
+    let fields = &view.entries[0].fields;
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields["review.priority"], FieldValue::Integer(3));
+    Ok(())
+}
+
+#[test]
+fn a_changed_named_default_expires_both_scope_and_approval() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    let configure = |value: &str| {
+        project.write(
+            ".ardent/config.yaml",
+            &r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    properties:
+      priority: {type: list<integer>, required: true, formula: 'union(this)'}
+  planned:
+    children: [body]
+    child-defaults: {body: {review.priority: [VALUE]}}
+tag-extensions:
+  rust.fn: {tags: [planned]}
+  rust.body: {tags: [review]}
+"#
+            .replace("VALUE", value),
+        )
+    };
+    configure("5")?;
+    let draft = || {
+        json_preview(action(
+            &project,
+            &["preview", FILE, "create-node", "rust.fn"],
+        )?)
+    };
+    let initial = draft()?;
+    let scope = initial["scope"].as_str().ok_or("missing scope")?;
+    let name = binding("name", "answer");
+    let priority = binding("body/review.priority", "[2]");
+    let preview = |scope: &str| {
+        action(
+            &project,
+            &[
+                "preview",
+                FILE,
+                "--scope",
+                scope,
+                "create-node",
+                "rust.fn",
+                &name,
+                &priority,
+            ],
+        )
+    };
+    let ready = json_preview(preview(scope)?)?;
+    let digest = ready["digest"].as_str().ok_or("missing approval")?;
+    configure("9")?;
+    let next = draft()?;
+    let current = next["scope"].as_str().ok_or("missing new scope")?;
+    assert_ne!(scope, current);
+    rejected(preview(scope)?);
+    assert_ne!(json_preview(preview(current)?)?["digest"], digest);
+    rejected(action(
+        &project,
+        &[
+            "run",
+            FILE,
+            "--scope",
+            current,
+            "--digest",
+            digest,
+            "create-node",
+            "rust.fn",
+            &name,
+            &priority,
+        ],
+    )?);
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    Ok(())
+}
+
+fn parent_with_estimate(project: &Project, estimate: &str) -> io::Result<()> {
+    named_estimate(project, "rust.struct", "rust.field", "count", estimate)
+}
+
+fn named_estimate(
+    project: &Project,
+    parent: &str,
+    child: &str,
+    name: &str,
+    estimate: &str,
+) -> io::Result<()> {
+    project.write(
+        ".ardent/config.yaml",
+        &r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    properties:
+      estimate: {type: integer, required: true}
+      priority: {type: integer, required: true}
+  planned:
+    children: ['NAME']
+    child-defaults: {'NAME': {review.estimate: VALUE}}
+tag-extensions:
+  PARENT: {tags: [planned]}
+  CHILD: {tags: [review]}
+"#
+        .replace("PARENT", parent)
+        .replace("CHILD", child)
+        .replace("NAME", name)
+        .replace("VALUE", estimate),
+    )
+}
+
+#[test]
+fn a_nested_default_expires_the_scope_before_the_format_knows_the_field_name() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    let configure = |value| named_estimate(&project, "rust.union", "rust.field", "count", value);
+    let pending = |values: &[&str]| {
+        let mut args = vec!["preview", FILE, "create-node", "rust.union"];
+        args.extend_from_slice(values);
+        json_preview(action(&project, &args)?)
+    };
+    configure("5")?;
+    let start = pending(&[])?;
+    let scope = start["scope"].as_str().ok_or("missing scope")?;
+    assert_eq!(
+        pending(&["--name", "U", "--field-name", "count"])?["scope"],
+        scope
+    );
+    let complete = pending(&[
+        "--name",
+        "U",
+        "--field-name",
+        "count",
+        "--declared-type",
+        "u32",
+    ])?;
+    configure("8")?;
+    assert_ne!(
+        pending(&["--name", "U", "--field-name", "count"])?["scope"],
+        scope
+    );
+    assert_ne!(
+        pending(&[
+            "--name",
+            "U",
+            "--field-name",
+            "count",
+            "--declared-type",
+            "u32"
+        ])?["digest"],
+        complete["digest"]
+    );
+    let error = rejected(action(
+        &project,
+        &[
+            "run",
+            FILE,
+            "--scope",
+            scope,
+            "create-node",
+            "rust.union",
+            "--name",
+            "U",
+            "--field-name",
+            "count",
+            "--declared-type",
+            "u32",
+        ],
+    )?);
+    assert!(error.contains("different preview"), "{error}");
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    Ok(())
+}
+
+#[test]
+fn named_priority_uses_the_outline_name_of_each_written_owner() -> TestResult {
+    for (parent, ty, name, args) in [
+        (
+            "rust.union",
+            "rust.field",
+            "count",
+            &[
+                "rust.union",
+                "--name",
+                "U",
+                "--field-name",
+                "count",
+                "--declared-type",
+                "u32",
+                "--count/priority",
+                "3",
+            ][..],
+        ),
+        (
+            "rust.file",
+            "rust.fn",
+            "fn count",
+            &["rust.fn", "--name", "count", "--priority", "3"][..],
+        ),
+    ] {
+        let project = Project::new()?;
+        project.write(FILE, SOURCE)?;
+        named_estimate(&project, parent, ty, name, "5")?;
+        let mut create = vec!["run", FILE, "create-node"];
+        create.extend_from_slice(args);
+        successful(action(&project, &create)?)?;
+        let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+        assert_eq!(view.entries.len(), 1);
+        let entry = &view.entries[0];
+        assert!(entry.anchor.link.path.ends_with(name));
+        assert_eq!(entry.fields.len(), 1);
+        assert_eq!(entry.fields["review.priority"], FieldValue::Integer(3));
+        project.sync()?.assert_success();
+    }
+    Ok(())
+}
+
+#[test]
+fn an_existing_parent_supplies_the_estimate_with_short_or_qualified_flags() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    parent_with_estimate(&project, "5")?;
+    let pending = json_preview(create(&project, "preview", None, &[], None)?)?;
     let scope = pending["scope"].as_str().ok_or("missing scope")?;
-    let ready = preview(&["New", "2"])?;
+    let name = binding("name", "count");
+    let ty = binding("declared-type", "u32");
+    let priority = binding("review.priority", "3");
+    let named = json_preview(create(
+        &project,
+        "preview",
+        Some(scope),
+        &[&name, &ty, &priority],
+        None,
+    )?)?;
+    let short_flags = [
+        "preview",
+        PARENT,
+        "create-node",
+        "rust.field",
+        "--name",
+        "count",
+        "--declared-type",
+        "u32",
+        "--priority",
+        "3",
+    ];
+    let result = json_preview(action(&project, &short_flags)?)?;
+    assert_eq!(result["digest"], named["digest"]);
+    let mut run = short_flags;
+    run[0] = "run";
+    successful(action(&project, &run)?)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    let fields = &view.entries[0].fields;
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields["review.priority"], FieldValue::Integer(3));
+    Ok(())
+}
+
+#[test]
+fn approval_is_independent_of_flag_order_and_qualification() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    parent_with_estimate(&project, "5")?;
+    let pending = json_preview(create(&project, "preview", None, &[], None)?)?;
+    let scope = pending["scope"].as_str().ok_or("missing scope")?;
+    let preview = json_preview(action(
+        &project,
+        &[
+            "preview",
+            PARENT,
+            "create-node",
+            "rust.field",
+            "--name",
+            "count",
+            "--declared-type",
+            "u32",
+            "--priority",
+            "3",
+            "--estimate",
+            "8",
+        ],
+    )?)?;
+    let digest = preview["digest"].as_str().ok_or("missing digest")?;
+    successful(create(
+        &project,
+        "run",
+        Some(scope),
+        &[
+            &binding("name", "count"),
+            &binding("declared-type", "u32"),
+            &binding("review.priority", "3"),
+            &binding("review.estimate", "8"),
+        ],
+        Some(digest),
+    )?)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    let fields = &view.entries[0].fields;
+    assert_eq!(fields["review.priority"], FieldValue::Integer(3));
+    assert_eq!(fields["review.estimate"], FieldValue::Integer(8));
+    Ok(())
+}
+
+#[test]
+fn an_existing_parent_default_expires_a_partial_preview() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    let preview = || {
+        json_preview(action(
+            &project,
+            &[
+                "preview",
+                PARENT,
+                "create-node",
+                "rust.field",
+                "--name",
+                "count",
+            ],
+        )?)
+    };
+    parent_with_estimate(&project, "5")?;
+    let pending = preview()?;
+    let scope = pending["scope"].as_str().ok_or("missing scope")?;
+    parent_with_estimate(&project, "8")?;
+    assert_ne!(pending["scope"], preview()?["scope"]);
+    let name = binding("name", "count");
+    let ty = binding("declared-type", "u32");
+    rejected(create(&project, "run", Some(scope), &[&name, &ty], None)?);
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    Ok(())
+}
+
+#[test]
+fn approval_includes_only_the_default_for_the_written_child() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    let configure = |value: &str| {
+        project.write(
+            ".ardent/config.yaml",
+            &r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    properties: {score: {type: integer, required: true}}
+  planned:
+    children: [count]
+    child-defaults: {count: {review.score: VALUE}}
+tag-extensions:
+  rust.struct: {tags: [planned]}
+  rust.field: {tags: [review]}
+"#
+            .replace("VALUE", value),
+        )
+    };
+    let preview = |name: &str| {
+        json_preview(action(
+            &project,
+            &[
+                "preview",
+                PARENT,
+                "create-node",
+                "rust.field",
+                "--name",
+                name,
+                "--declared-type",
+                "u32",
+            ],
+        )?)
+    };
+    configure("5")?;
+    let count = preview("count")?;
+    let other = preview("other")?;
+    configure("8")?;
+    assert_eq!(other["digest"], preview("other")?["digest"]);
+    assert_ne!(count["digest"], preview("count")?["digest"]);
+    rejected(action(
+        &project,
+        &[
+            "run",
+            PARENT,
+            "--digest",
+            count["digest"].as_str().ok_or("missing approval")?,
+            "create-node",
+            "rust.field",
+            "--name",
+            "count",
+            "--declared-type",
+            "u32",
+        ],
+    )?);
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    Ok(())
+}
+
+#[test]
+fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> TestResult {
+    check_formula_revision("    requires: [review.score]\n")
+}
+
+#[test]
+fn changing_an_optional_formula_invalidates_creation_inputs_and_approval() -> TestResult {
+    check_formula_revision("")
+}
+
+fn check_formula_revision(requirement: &str) -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    let configure = |formula: &str| configure_score(&project, formula, requirement);
+    configure("this.value + 1")?;
+    let preview = |values: &[&str]| {
+        let mut args = vec!["preview", "notes.md", "create-node", "markdown.heading"];
+        args.extend_from_slice(values);
+        json_preview(action(&project, &args)?)
+    };
+    let pending = preview(&[])?;
+    let scope = pending["scope"].as_str().ok_or("missing scope")?;
+    let ready = preview(&["--name", "New", "--score", "2"])?;
     let digest = ready["digest"].as_str().ok_or("missing digest")?;
-    set_formula(&project, "this.value * 50")?;
-    assert_ne!(preview(&["New"])?["scope"], scope);
-    assert_ne!(preview(&["New", "2"])?["digest"], digest);
+    configure("this.value * 50")?;
+    assert_ne!(preview(&[])?["scope"], scope);
+    assert_ne!(
+        preview(&["--name", "New", "--score", "2"])?["digest"],
+        digest
+    );
     rejected(action(
         &project,
         &[
@@ -894,12 +1797,10 @@ fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> Tes
             "notes.md",
             "--scope",
             scope,
-            "--initialize",
-            &binding("system.root.name", "New"),
-            "--initialize",
-            &binding("review.score", "2"),
             "create-node",
             "markdown.heading",
+            &binding("name", "New"),
+            &binding("review.score", "2"),
         ],
     )?);
     rejected(action(
@@ -911,7 +1812,9 @@ fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> Tes
             digest,
             "create-node",
             "markdown.heading",
+            "--name",
             "New",
+            "--score",
             "2",
         ],
     )?);
@@ -921,22 +1824,34 @@ fn changing_a_required_formula_invalidates_creation_inputs_and_approval() -> Tes
 }
 
 #[test]
-fn rename_rejects_a_new_required_calculation_error_before_publication() -> TestResult {
+fn rename_reports_a_new_required_calculation_error_after_publication() -> TestResult {
     let project = scoring_project("10 / (size(node.properties.name) - 3)")?;
-    let original = "# Open\n\n# Bad\n";
-    project.write("notes.md", original)?;
-    for verb in ["preview", "run"] {
-        let message = rejected(action(
+    project.write("notes.md", "# Open\n\n# Bad\n")?;
+    for (before, after) in [("Open", "New"), ("New", "Good")] {
+        successful(action(
             &project,
-            &[verb, "notes.md#Open", "set-property", "name", "New"],
-        )?);
-        assert!(message.contains("review.score"), "{message}");
-        assert_eq!(fs::read_to_string(project.path("notes.md"))?, original);
+            &[
+                "run",
+                &format!("notes.md#{before}"),
+                "set-property",
+                "name",
+                after,
+            ],
+        )?)?;
+        let sync = project.sync()?;
+        sync.assert_success();
+        assert_eq!(
+            sync.stderr().contains("notes.md#New: review.score"),
+            after == "New",
+            "{}",
+            sync.stderr()
+        );
+        assert!(
+            sync.stderr().contains("notes.md#Bad: review.score"),
+            "{}",
+            sync.stderr()
+        );
     }
-    successful(action(
-        &project,
-        &["run", "notes.md#Open", "set-property", "name", "Good"],
-    )?)?;
     assert_eq!(
         fs::read_to_string(project.path("notes.md"))?,
         "# Good\n\n# Bad\n"
@@ -945,38 +1860,120 @@ fn rename_rejects_a_new_required_calculation_error_before_publication() -> TestR
 }
 
 #[test]
-fn a_required_result_without_a_writable_input_rejects_creation() -> TestResult {
-    let project = scoring_project("this.value")?;
-    for formula in [
-        r#"node.name == "New" ? null : this.value"#,
-        r#"this.value == null ? null : (node.name == "New" ? null : this.value)"#,
-        r#"node.name == "New" ? null : (this.value == null ? null : this.value)"#,
-        r#"this.value == null || node.name == "New" ? null : this.value"#,
-        r#"node.name == "New" || this.value == null ? null : this.value"#,
-        r#"[this.value, null][node.name == "New" ? 1 : 0]"#,
-        r#"this["union"] * 2"#,
-        r#"this[node.name == "New" ? "union" : "value"] * 2"#,
-    ] {
-        set_formula(&project, formula)?;
-        for verb in ["preview", "run"] {
-            let error = rejected(action(
-                &project,
-                &[verb, "notes.md", "create-node", "markdown.heading", "New"],
-            )?);
-            assert!(error.contains("review.score"), "{formula}: {error}");
-            assert!(
-                !error.contains("formula needs a value"),
-                "{formula}: {error}"
-            );
-        }
-        assert!(fs::read(project.path("notes.md"))?.is_empty());
-        assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+fn an_unsatisfiable_formula_allows_creation_reopen_and_repair() -> TestResult {
+    let project = scoring_project("node.name == \"New\" ? 1 / 0 : 7")?;
+    let args = [
+        "run",
+        "notes.md",
+        "create-node",
+        "markdown.heading",
+        "--name",
+        "New",
+    ];
+    successful(action(&project, &args)?)?;
+    assert!(fs::read_to_string(project.path("notes.md"))?.contains("# New"));
+    assert!(!project.path(".ardent/views/notes.md/@tags.yaml").exists());
+    for _ in 0..2 {
+        let report = project.sync()?;
+        report.assert_success();
+        assert!(
+            report.stderr().contains("notes.md#New: review.score"),
+            "{}",
+            report.stderr()
+        );
+        assert!(report.stderr().contains("zero"), "{}", report.stderr());
+    }
+    set_formula(&project, "7")?;
+    for _ in 0..2 {
+        let report = project.sync()?;
+        report.assert_success();
+        assert!(
+            !report.stderr().contains("review.score"),
+            "{}",
+            report.stderr()
+        );
     }
     Ok(())
 }
 
 #[test]
-fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
+fn creation_uses_only_the_selected_choice_and_executed_dependencies() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    let configure = |properties: &str| {
+        project.write(".ardent/config.yaml", &format!(
+            "schema: 1\nformats: {{markdown: {{}}}}\ntag-definitions:\n  review:\n    properties:\n{properties}\n    requires: [review.answer]\ntag-extensions:\n  markdown.heading: {{tags: [review]}}\n"
+        ))
+    };
+    let preview = |answers: &[&str]| {
+        let mut args = vec![
+            "preview",
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+        ];
+        args.extend_from_slice(answers);
+        action(&project, &args)
+    };
+    let check = || -> TestResult {
+        let draft = json_preview(preview(&[])?)?;
+        assert_eq!(draft["status"], "complete");
+        assert_eq!(
+            json_preview(preview(&["--answer", "2"])?)?["status"],
+            "complete"
+        );
+        Ok(())
+    };
+    for choices in ["1, 2", "2, 1"] {
+        configure(&format!(
+            "      answer: {{type: integer, allowed-values: [{choices}], formula: 'this.value == 1 ? node.properties.answer : this.value'}}"
+        ))?;
+        check()?;
+        assert_eq!(
+            json_preview(preview(&["--answer", "1"])?)?["status"],
+            "complete"
+        );
+    }
+    let answer = r#"      answer: {type: integer, formula: 'this.value == null ? null : node.properties["to" + "tal"] + this.value'}"#;
+    let total = r#"      total: {type: integer, formula: 'node.properties["se" + "ed"]'}"#;
+    for (first, second) in [(answer, total), (total, answer)] {
+        configure(&format!(
+            "{first}\n{second}\n      seed: {{type: integer, formula: '3'}}"
+        ))?;
+        check()?;
+    }
+    successful(action(
+        &project,
+        &[
+            "run",
+            "notes.md",
+            "create-node",
+            "markdown.heading",
+            "--name",
+            "New",
+            "--answer",
+            "2",
+        ],
+    )?)?;
+    let sync = project.sync()?;
+    sync.assert_success();
+    let warnings = sync.stderr();
+    assert!(
+        warnings.contains("README.md#Readme: review.answer: required value is missing"),
+        "{warnings}"
+    );
+    assert!(!warnings.contains("#review: review.answer"), "{warnings}");
+    assert!(
+        !warnings.contains("notes.md#New: review.answer"),
+        "{warnings}"
+    );
+    Ok(())
+}
+
+#[test]
+fn conditional_formulas_do_not_change_creation_questions() -> TestResult {
     let project = scoring_project("this.value > 0 ? this.value : -this.value")?;
     let preview = |formula: &str| {
         set_formula(&project, formula)?;
@@ -987,6 +1984,7 @@ fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
                 "notes.md",
                 "create-node",
                 "markdown.heading",
+                "--name",
                 "New",
             ],
         )?)
@@ -1002,11 +2000,7 @@ fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
         "replace(this) * 2",
         r#"this["value"] * 2"#,
     ] {
-        let pending = preview(formula)?;
-        assert_eq!(
-            pending["properties"][0]["declaration"], "review.score",
-            "{formula}"
-        );
+        assert_eq!(preview(formula)?["status"], "complete", "{formula}");
         successful(action(
             &project,
             &[
@@ -1014,7 +2008,9 @@ fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
                 "notes.md",
                 "create-node",
                 "markdown.heading",
+                "--name",
                 "New",
+                "--score",
                 "2",
             ],
         )?)?;
@@ -1025,5 +2021,488 @@ fn conditional_creation_requests_only_mandatory_local_inputs() -> TestResult {
     ] {
         assert_eq!(preview(formula)?["status"], "complete", "{formula}");
     }
+    Ok(())
+}
+
+#[test]
+fn stored_flags_use_the_actual_field_and_reject_duplicate_and_read_only_writes() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    let config = r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review:
+    properties:
+      estimate: {type: integer, required: true}
+      priority: {type: integer, required: true}
+  planned:
+    children: [count]
+    child-defaults: {count: {review.estimate: 5}}
+  calculated:
+    tags: [review]
+    computed: {review.priority: {formula: "5"}}
+tag-extensions:
+  rust.union: {tags: [planned]}
+  system.node: {tags: [review]}
+  rust.field: {tags: [calculated]}
+"#;
+    let settings = ".ardent/config.yaml";
+    project.write(settings, config)?;
+    let run = |values: &[&str]| {
+        let mut args = vec![
+            "run",
+            FILE,
+            "create-node",
+            "rust.union",
+            "--name",
+            "U",
+            "--field-name",
+            "count",
+            "--declared-type",
+            "u32",
+        ];
+        args.extend_from_slice(values);
+        action(&project, &args)
+    };
+    for (flag, reason) in [
+        ("--count/review.priority", "read-only"),
+        ("--first-field/review.priority", "unknown created node"),
+        ("--missing/priority", "unknown created node"),
+    ] {
+        let error = rejected(run(&[flag, "12"])?);
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+        assert!(!project.path(SIDECAR).exists());
+    }
+    project.write(
+        settings,
+        &config.replace("  rust.field: {tags: [calculated]}\n", ""),
+    )?;
+    for (root, child, path) in [
+        ("bad", "3", "state.rs#union U"),
+        ("3", "bad", "state.rs#union U/count"),
+    ] {
+        let error = rejected(run(&["--priority", root, "--count/priority", child])?);
+        assert!(
+            error.contains(&format!("review.priority on {path}:")),
+            "{error}"
+        );
+        assert!(error.contains("permitted Integer"), "{error}");
+        assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+        assert!(!project.path(SIDECAR).exists());
+    }
+    let error = rejected(run(&[
+        "--count/review.priority",
+        "12",
+        "--count/priority",
+        "13",
+    ])?);
+    assert!(error.contains("duplicate"), "{error}");
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    successful(run(&[
+        "--priority",
+        "11",
+        "--count/estimate",
+        "13",
+        "--estimate",
+        "10",
+        "--count/review.priority",
+        "12",
+    ])?)?;
+    project.sync()?.assert_success();
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    assert_eq!(view.entries.len(), 2);
+    for (path, estimate, priority) in [
+        ("state.rs#union U", 10, 11),
+        ("state.rs#union U/count", 13, 12),
+    ] {
+        let entry = view
+            .entries
+            .iter()
+            .find(|e| e.anchor.link.path == path)
+            .ok_or("missing stored node")?;
+        assert_eq!(entry.fields.len(), 2);
+        assert_eq!(
+            entry.fields["review.estimate"],
+            FieldValue::Integer(estimate)
+        );
+        assert_eq!(
+            entry.fields["review.priority"],
+            FieldValue::Integer(priority)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn escaped_equals_in_creation_paths_are_distinct_from_parent_assignments() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "")?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    children: ['note=ops']
+    properties: {note: string}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    let create_heading = |command: &str, digest: Option<&str>, flags: &[&str]| {
+        let mut args = vec![command, "notes.md"];
+        if let Some(digest) = digest {
+            args.extend(["--digest", digest]);
+        }
+        args.extend(["create-node", "markdown.heading", "--name", "Topic"]);
+        args.extend_from_slice(flags);
+        action(&project, &args)
+    };
+    let note = r"--note=a=b/c\=d";
+    let preview = json_preview(create_heading(
+        "preview",
+        None,
+        &[r"--note\=ops/system.root.show-when-empty=true", note],
+    )?)?;
+    assert_eq!(
+        preview["notes"],
+        json!([
+            r##"store review.note = "a=b/c\\=d" on "notes.md#Topic""##,
+            r##"store system.root.show-when-empty = true on "notes.md#Topic/note=ops""##,
+        ])
+    );
+    let digest = preview["digest"].as_str().ok_or("missing approval")?;
+    successful(create_heading(
+        "run",
+        Some(digest),
+        &[note, r"--note\=ops/system.root.show-when-empty", "true"],
+    )?)?;
+    project.sync()?.assert_success();
+    let view = ViewFile::from_yaml(&fs::read_to_string(
+        project.path(".ardent/views/notes.md/@tags.yaml"),
+    )?)?;
+    assert_eq!(view.entries.len(), 2);
+    for (path, property, value) in [
+        (
+            "notes.md#Topic",
+            "review.note",
+            FieldValue::Text(r"a=b/c\=d".into()),
+        ),
+        (
+            "notes.md#Topic/note=ops",
+            "system.root.show-when-empty",
+            FieldValue::Flag(true),
+        ),
+    ] {
+        let entry = view
+            .entries
+            .iter()
+            .find(|e| e.anchor.link.path == path)
+            .ok_or("missing node")?;
+        assert_eq!(entry.fields.len(), 1);
+        assert_eq!(entry.fields[property], value);
+    }
+    Ok(())
+}
+
+#[test]
+fn field_flags_are_named_unambiguous_and_order_independent() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  stats:
+    properties: {count: integer, note: string, priority: integer}
+  review:
+    properties: {priority: integer}
+tag-extensions:
+  rust.field: {tags: [review, stats]}
+"#,
+    )?;
+    let preview = |values: &[&str]| create(&project, "preview", None, values, None);
+    let partial = json_preview(preview(&["--count", "32"])?)?;
+    assert_eq!(partial["status"], "outstanding");
+    assert_eq!(partial["properties"][0]["input"], "name");
+    assert_eq!(partial["properties"][1]["input"], "declared-type");
+    for values in [
+        &["count", "u32"][..],
+        &["--name", "--declared-type", "u32"],
+        &[
+            "--name",
+            "count",
+            "--declared-type",
+            "u32",
+            "--unknown",
+            "1",
+        ],
+        &["--name", "count", "--system.root.name", "other"],
+        &[
+            "--name",
+            "count",
+            "--declared-type",
+            "u32",
+            "--count",
+            "1",
+            "--stats.count",
+            "2",
+        ],
+    ] {
+        rejected(preview(values)?);
+    }
+    let ambiguous = rejected(preview(&[
+        "--name",
+        "count",
+        "--declared-type",
+        "u32",
+        "--priority",
+        "3",
+    ])?);
+    assert!(
+        ambiguous.contains("review.priority") && ambiguous.contains("stats.priority"),
+        "{ambiguous}"
+    );
+    let ready = json_preview(preview(&[
+        "--count",
+        "32",
+        "--name",
+        "count",
+        "--declared-type",
+        "u32",
+        "--review.priority",
+        "3",
+        "--note=--literal",
+    ])?)?;
+    let digest = ready["digest"].as_str().ok_or("missing approval")?;
+    let flags = [
+        "--review.priority=3",
+        "--declared-type=u32",
+        "--name=count",
+        "--stats.note=--literal",
+        "--stats.count=32",
+    ];
+    let mut changed = flags;
+    changed[4] = "--count=33";
+    rejected(create(&project, "run", None, &changed, Some(digest))?);
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    assert!(!project.path(SIDECAR).exists());
+    successful(create(&project, "run", None, &flags, Some(digest))?)?;
+    project.sync()?.assert_success();
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    assert_eq!(
+        view.entries[0].fields["stats.count"],
+        FieldValue::Integer(32)
+    );
+    assert_eq!(
+        view.entries[0].fields["stats.note"],
+        FieldValue::Text("--literal".into())
+    );
+    Ok(())
+}
+
+#[test]
+fn a_source_only_creation_tracks_parent_membership_and_tag_view_edits() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    project.write(".ardent/config.yaml", "schema: 1\nformats: {rust: {}}\ntag-definitions:\n  review: {properties: {priority: integer}}\n")?;
+    project.sync()?.assert_success();
+    let partial = || {
+        json_preview(create(
+            &project,
+            "preview",
+            None,
+            &["--name", "count"],
+            None,
+        )?)
+    };
+    let initial = partial()?;
+    let old = initial["scope"].as_str().ok_or("missing scope")?;
+    let structure = Structure::from_yaml(&project.structure(FILE)?)?;
+    let node = structure
+        .outline
+        .nodes
+        .iter()
+        .find(|node| node.path == PARENT)
+        .ok_or("missing struct")?;
+    project.write(SIDECAR, &format!(
+        "schema: 1\nentries:\n- anchor: {{path: '{PARENT}', fingerprint: '{}', status: confirmed}}\n  fields: {{tags: [review]}}\n", node.fingerprint
+    ))?;
+    project.sync()?.assert_success();
+    let current = partial()?;
+    assert_ne!(initial["scope"], current["scope"]);
+    let flags = ["--name", "count", "--declared-type", "u32"];
+    let reason = rejected(create(&project, "run", Some(old), &flags, None)?);
+    assert!(reason.contains("different preview"), "{reason}");
+    let ready = json_preview(create(&project, "preview", None, &flags, None)?)?;
+    let digest = ready["digest"].as_str().ok_or("missing approval")?;
+    let changed = format!(
+        "# author note\n{}",
+        fs::read_to_string(project.path(SIDECAR))?
+    );
+    project.write(SIDECAR, &changed)?;
+    assert_eq!(current["scope"], partial()?["scope"]);
+    let error = rejected(create(&project, "run", None, &flags, Some(digest))?);
+    assert!(error.contains("verified edit changed"), "{error}");
+    assert_eq!(fs::read_to_string(project.path(SIDECAR))?, changed);
+    let stale = changed.replace(&node.fingerprint, "aaaaaaaaaaaaaaaa");
+    project.write(SIDECAR, &stale)?;
+    let actions = successful(action(&project, &["list", PARENT])?)?;
+    assert!(actions.contains("create-node rust.field"), "{actions}");
+    let error = rejected(create(&project, "run", None, &flags, None)?);
+    assert!(error.contains("stale or unconfirmed"), "{error}");
+    assert_eq!(fs::read_to_string(project.path(SIDECAR))?, stale);
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    Ok(())
+}
+
+#[test]
+fn optional_system_properties_are_writable_and_participate_in_short_name_resolution() -> TestResult
+{
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {properties: {description: string}}
+tag-extensions:
+  rust.fn:
+    tags: [review]
+    child-defaults: {body: {system.root.show-when-empty: false}}
+"#,
+    )?;
+    let run = |values: &[&str]| {
+        let mut args = vec!["run", FILE, "create-node", "rust.fn", "--name", "reset"];
+        args.extend_from_slice(values);
+        action(&project, &args)
+    };
+    let ambiguous = rejected(run(&["--description", "ambiguous"])?);
+    assert!(
+        ambiguous.contains("review.description") && ambiguous.contains("system.root.description"),
+        "{ambiguous}"
+    );
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    successful(run(&[
+        "--system.root.description",
+        "Summary",
+        "--review.description",
+        "Review",
+        "--body/system.root.show-when-empty",
+        "true",
+    ])?)?;
+    project.sync()?.assert_success();
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    let fields = |path: &str| {
+        view.entries
+            .iter()
+            .find(|e| e.anchor.link.path == path)
+            .map(|e| &e.fields)
+            .ok_or("missing stored node")
+    };
+    let root = fields("state.rs#fn reset")?;
+    assert_eq!(
+        root["system.root.description"],
+        FieldValue::Text("Summary".into())
+    );
+    assert_eq!(
+        root["review.description"],
+        FieldValue::Text("Review".into())
+    );
+    assert_eq!(
+        fields("state.rs#fn reset/body")?["system.root.show-when-empty"],
+        FieldValue::Flag(true)
+    );
+    Ok(())
+}
+
+#[test]
+fn missing_union_inputs_show_the_flags_that_complete_creation() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    let mut args = vec!["run", FILE, "create-node", "rust.union", "--name", "Bits"];
+    let error = rejected(action(&project, &args)?);
+    assert!(
+        error.contains("--field-name (system.root.name on first-field)")
+            && error.contains("--declared-type (rust.field.declared-type on first-field)")
+            && !error.contains("--name "),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    args.extend(["--field-name", "count", "--declared-type", "u32"]);
+    successful(action(&project, &args)?)?;
+    assert!(fs::read_to_string(project.path(FILE))?.contains("union Bits { count: u32 }"));
+    Ok(())
+}
+
+#[test]
+fn format_roles_are_not_relative_paths_or_alternate_input_names() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    for (flag, expected) in [
+        ("--first-field/system.root.name", "--field-name"),
+        ("--first-field/rust.field.declared-type", "--declared-type"),
+        ("--system.root.name", "--name"),
+    ] {
+        let error = rejected(action(
+            &project,
+            &["preview", FILE, "create-node", "rust.union", flag, "count"],
+        )?);
+        assert!(error.contains(expected), "{error}");
+    }
+    assert_eq!(fs::read_to_string(project.path(FILE))?, SOURCE);
+    Ok(())
+}
+
+#[test]
+fn help_is_a_property_only_after_the_child_type() -> TestResult {
+    let project = Project::new()?;
+    project.write(FILE, SOURCE)?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {properties: {help: string}}
+tag-extensions:
+  rust.field: {tags: [review]}
+"#,
+    )?;
+    let help = successful(action(&project, &["run", PARENT, "create-node", "--help"])?)?;
+    assert!(help.contains("Usage:"), "{help}");
+    let flags = [
+        "--help",
+        "docs",
+        "--name",
+        "count",
+        "--declared-type",
+        "u32",
+    ];
+    let preview = |values: &[&str]| json_preview(create(&project, "preview", None, values, None)?);
+    let ready = preview(&flags)?;
+    let digest = ready["digest"].as_str().ok_or("missing approval")?;
+    for other in [
+        &["--help=docs", "--name=count", "--declared-type=u32"][..],
+        &[
+            "--name",
+            "count",
+            "--declared-type",
+            "u32",
+            "--help",
+            "docs",
+        ],
+    ] {
+        assert_eq!(preview(other)?["digest"], digest);
+    }
+    successful(create(&project, "run", None, &flags, Some(digest))?)?;
+    let view = ViewFile::from_yaml(&fs::read_to_string(project.path(SIDECAR))?)?;
+    assert_eq!(
+        view.entries[0].fields["review.help"],
+        FieldValue::Text("docs".into())
+    );
     Ok(())
 }

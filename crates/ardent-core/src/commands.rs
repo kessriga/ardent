@@ -9,7 +9,7 @@ pub use interaction::{Interaction, Question, Response};
 
 use crate::actions::{
     ActionId, ActionParameter, ActionPreview, AvailableActions, CreateSignature, Created,
-    DraftProperty, PreviewRequest, SourceActions, WorkspaceActionOffer,
+    PreviewRequest, SourceActions, WorkspaceActionOffer,
 };
 use crate::outline::Node;
 use crate::properties::{EditKind, EditTarget};
@@ -83,6 +83,13 @@ impl Operation {
 
     pub(crate) fn implements(self, verb: ActionVerb) -> bool {
         self.verb == verb
+    }
+
+    /// Host verbs have their own identity even when no receiver grants the action.
+    pub fn host_actions() -> impl Iterator<Item = ActionVerb> {
+        Self::registered()
+            .map(|op| op.verb)
+            .filter(|verb| *verb != ActionVerb::Workspace)
     }
 
     pub fn function_names() -> Vec<String> {
@@ -296,7 +303,7 @@ impl Command {
 
     /// Bind typed arguments, preserving outstanding creation properties for the existing draft editor.
     pub fn request(&self, values: &[String]) -> Result<PreviewRequest, CommandError> {
-        let (verb, arguments, initialization, scope) = match &self.target {
+        let request = match &self.target {
             Target::Create { node, choices } if self.id.as_str() == CREATE => {
                 let (child, values) = values
                     .split_first()
@@ -305,26 +312,19 @@ impl Command {
                     .iter()
                     .find(|s| s.child_type == *child)
                     .ok_or(CommandError::Unavailable("Child type is unavailable"))?;
-                let bindings = signature
-                    .bind_positional(values)
-                    .map_err(CommandError::Arguments)?;
-                let scope = (!bindings.is_empty())
-                    .then(|| signature.scope(node, &self.revision))
-                    .transpose()?;
-                (ActionId::CreateNode, vec![child.clone()], bindings, scope)
+                signature.named_request(node, &self.revision, values)?
             }
-            Target::Workspace(offer) => (offer.id.clone(), values.to_vec(), vec![], None),
+            Target::Workspace(offer) => PreviewRequest {
+                verb: offer.id.clone(),
+                arguments: values.to_vec(),
+                initialization: Vec::new(),
+                scope: None,
+            },
             _ => {
                 return Err(CommandError::Unavailable(
                     "Command needs a different target",
                 ));
             }
-        };
-        let request = PreviewRequest {
-            verb,
-            arguments,
-            initialization,
-            scope,
         };
         self.node_command()?.validate(&request)?;
         Ok(request)
@@ -336,7 +336,6 @@ impl Command {
 pub struct NodeCommand<'a> {
     node: &'a str,
     command: &'a Command,
-    draft_fields: Option<&'a [DraftProperty]>,
 }
 
 impl Command {
@@ -351,18 +350,11 @@ impl Command {
         Ok(NodeCommand {
             node,
             command: self,
-            draft_fields: None,
         })
     }
 }
 
-impl<'a> NodeCommand<'a> {
-    /// Include fields returned by earlier creation previews. The host checks the candidate scope.
-    pub fn with_draft_fields(mut self, fields: &'a [DraftProperty]) -> Self {
-        self.draft_fields = Some(fields);
-        self
-    }
-
+impl NodeCommand<'_> {
     fn validate(self, request: &PreviewRequest) -> Result<(), CommandError> {
         match &self.command.target {
             Target::Create { choices, .. } if request.verb == ActionId::CreateNode => {
@@ -373,30 +365,12 @@ impl<'a> NodeCommand<'a> {
                     .iter()
                     .find(|s| s.child_type == *child)
                     .ok_or(CommandError::Unavailable("Child type is unavailable"))?;
-                let mut extended;
-                let signature = if let Some(scope) = &request.scope {
-                    let fields = match self.draft_fields {
-                        Some(fields) => fields,
-                        None if *scope == signature.scope(self.node, &self.command.revision)? => {
-                            &[]
-                        }
-                        None => return Err(CommandError::Interaction),
-                    };
-                    extended = signature.clone();
-                    for field in fields {
-                        if !signature.properties.iter().any(|original| {
-                            original.owner == field.owner
-                                && original.declaration == field.declaration
-                        }) {
-                            extended.properties.push(field.clone());
-                        }
-                    }
-                    &extended
-                } else {
-                    signature
-                };
+                let scope = signature.scope(self.node, &self.command.revision)?;
+                if !request.accepts_scope(&scope) {
+                    return Err(CommandError::Interaction);
+                }
                 signature
-                    .resolve_values(&request.initialization)
+                    .resolve_request(request)
                     .map_err(CommandError::Arguments)?;
             }
             Target::Workspace(offer) if request.verb == offer.id => {
@@ -438,6 +412,7 @@ impl<'a> NodeCommand<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actions::{DraftProperty, DraftRole};
     use crate::tags::{FormatTag, TagDefinitions};
     use std::collections::BTreeMap;
 
@@ -524,11 +499,11 @@ mod tests {
             node_path: node.into(),
             revision: "same-file".into(),
             create: vec![CreateSignature {
-                requirements_revision: String::new(),
+                context: Default::default(),
                 child_type: "rust.fn".into(),
                 nodes: vec![],
                 properties: vec![DraftProperty {
-                    stored: false,
+                    role: DraftRole::RequiredInput("name".into()),
                     owner: ".".into(),
                     declaration: "rust.fn.name".into(),
                     description: None,
@@ -537,7 +512,6 @@ mod tests {
                     constraint: None,
                     suggestion: None,
                     default_value: None,
-                    required: true,
                 }],
             }],
             ..Default::default()
@@ -554,7 +528,12 @@ mod tests {
             .remove(0);
         assert!(command.request(&[]).is_err());
         assert!(command.request(&["rust.struct".into()]).is_err());
-        let request = command.request(&["rust.fn".into(), "reset".into()])?;
+        assert!(
+            command
+                .request(&["rust.fn".into(), "reset".into()])
+                .is_err()
+        );
+        let request = command.request(&["rust.fn".into(), "--name".into(), "reset".into()])?;
         assert_eq!(request.verb, ActionId::CreateNode);
         assert_eq!(request.initialization[0].value, "reset");
         let signature = &available().create[0];
@@ -565,16 +544,14 @@ mod tests {
         let mut scoped = request.clone();
         scoped.scope = Some(signature.scope(node, "other-revision")?);
         assert!(run.validate(&scoped).is_err());
-        scoped.scope = Some("candidate".into());
-        let mut field = available().create[0].properties[0].clone();
-        field.owner = "child".into();
-        field.stored = true;
-        let mut binding = scoped.initialization[0].clone();
-        binding.owner = field.owner.clone();
-        scoped.initialization.push(binding);
+        scoped.scope = None;
         assert!(run.validate(&scoped).is_err());
-        assert!(run.with_draft_fields(&[]).validate(&scoped).is_err());
-        run.with_draft_fields(&[field]).validate(&scoped)?;
+        scoped.scope.clone_from(&request.scope);
+        let mut binding = scoped.initialization[0].clone();
+        binding.owner = "child".into();
+        scoped.initialization.push(binding);
+        // The host checks a descendant assignment only after scanning the source.
+        run.validate(&scoped)?;
         let mut altered = request;
         altered.initialization[0].value.clear();
         assert!(run.validate(&altered).is_err());

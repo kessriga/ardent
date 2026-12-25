@@ -47,14 +47,20 @@ fn call(kind: &str, op: Option<&str>, text: &str) -> Result<Value, String> {
 }
 
 pub(super) fn parse(input: &Json) -> Result<Value, ExecutionError> {
-    let invalid = |error| ExecutionError::function_error("properties", error);
+    let failed = |id: &str, cause: &str| {
+        let detail = serde_json::json!([cause, [id]]);
+        super::properties::dependency(&detail)
+    };
     match input.as_array().map(Vec::as_slice) {
-        Some([Json::String(id)]) => Err(invalid(format!("{id}: ambiguous property"))),
-        Some([Json::String(id), Json::String(reason)]) => Err(invalid(format!("{id}: {reason}"))),
+        Some([Json::String(id)]) => Err(failed(id, "ambiguous property")),
+        Some([Json::String(id), Json::String(reason)]) => Err(failed(id, reason)),
         Some([Json::String(id), Json::String(kind), Json::String(value)]) => {
-            call(kind, None, value).map_err(|error| invalid(format!("{id}: {error}")))
+            call(kind, None, value).map_err(|error| failed(id, &error))
         }
-        _ => Err(invalid("invalid typed input".to_owned())),
+        _ => Err(ExecutionError::function_error(
+            "properties",
+            "invalid typed input",
+        )),
     }
 }
 

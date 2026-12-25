@@ -9,20 +9,21 @@ use bindings::Guest;
 use bindings::ardent::computed::{
     functions,
     types::{
-        Evaluation, EvaluationError, InputMode, Inputs, ResultType, Scalar, ScalarType,
-        Signature as PluginSignature,
+        CheckedResult, Evaluation, EvaluationError, ResultType, Scalar, ScalarType, Scope,
+        Signature as PluginSignature, Usage,
     },
 };
 use cel::common::decls::Signature;
-use cel::common::types::{
-    BOOL_TYPE, CelBool, CelInt, CelNull, CelString, INT_TYPE, LIST_TYPE, MAP_TYPE, STRING_TYPE,
-};
+use cel::common::types::{CelBool, CelInt, CelNull, CelString, LIST_TYPE, MAP_TYPE};
 use cel::common::value::CowVal;
 use cel::objects::KeyRef;
 use cel::{Context, Env, ExecutionError, Program, RuntimeOptions, Value};
 use serde_json::Value as Json;
 
-mod inputs;
+mod check;
+mod entities;
+mod numbers;
+mod operations;
 mod properties;
 mod values;
 
@@ -34,7 +35,8 @@ bindings::export!(Formula with_types_in bindings);
 struct Compiled {
     env: Arc<Env>,
     program: Program,
-    reads_entity: bool,
+    is_rule: bool,
+    catalog: Arc<entities::Catalog>,
 }
 
 thread_local! {
@@ -43,61 +45,14 @@ thread_local! {
 
 fn environment(
     functions: &[PluginSignature],
+    usage: Option<&Usage>,
     operations: Vec<(String, String)>,
 ) -> Result<(Env, Vec<String>), String> {
-    let mut env = Env::stdlib();
+    let mut env = Env::stdlib().with_optional_support(false);
     env.set_options(RuntimeOptions::default().with_max_iterations(100_000));
     env.add_member_overload("only", "list.only()", LIST_TYPE, vec![], only)
-        .and_then(|()| {
-            env.add_overload(
-                "listPosition",
-                "listPosition(map)",
-                Signature::new(vec![MAP_TYPE]).returns(INT_TYPE),
-                list_position,
-            )
-        })
-        .and_then(|()| {
-            env.add_overload(
-                "sourceRange",
-                "sourceRange(map)",
-                Signature::new(vec![MAP_TYPE]),
-                source_range,
-            )
-        })
         .map_err(|e| e.to_string())?;
-    for name in ["replace", "union"] {
-        env.add_overload_with(
-            name,
-            &format!("{name}(map)"),
-            Signature::new(vec![MAP_TYPE]),
-            move |args| {
-                let [property] = args.as_slice() else {
-                    return Err(ExecutionError::invalid_argument_count(1, args.len()));
-                };
-                let value = property
-                    .as_indexer()
-                    .ok_or_else(|| ExecutionError::function_error(name, "expected this"))?
-                    .get(&CelString::from(name))?;
-                Ok(CowVal::Owned(value.into_owned()))
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    for function in functions {
-        let name = function.name.clone();
-        let kind = match function.returns {
-            ScalarType::Boolean => BOOL_TYPE,
-            ScalarType::Integer => INT_TYPE,
-            ScalarType::Text => STRING_TYPE,
-        };
-        env.add_overload_with(
-            &function.name,
-            &format!("{}(map)", function.name),
-            Signature::new(vec![MAP_TYPE]).returns(kind),
-            move |args| invoke(&name, args),
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    operations::register(&mut env, functions, usage)?;
     let conflicts = values::register(&mut env, operations)?;
     Ok((env, conflicts))
 }
@@ -106,10 +61,7 @@ fn invoke<'b, 'v>(name: &str, args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v
     let [node] = args.as_slice() else {
         return Err(ExecutionError::invalid_argument_count(1, args.len()));
     };
-    let index = node
-        .as_indexer()
-        .and_then(|map| map.get(&CelString::from("node_id")).ok())
-        .and_then(|v| u32::try_from(*v.downcast_ref::<CelInt>()?.inner()).ok())
+    let index = properties::node_id(node.as_ref())
         .ok_or_else(|| ExecutionError::function_error(name, "expected an outline node"))?;
     match functions::invoke(name, index).map_err(|e| ExecutionError::function_error(name, e))? {
         Scalar::Boolean(value) => Ok(CowVal::owned(CelBool::from(value))),
@@ -118,25 +70,43 @@ fn invoke<'b, 'v>(name: &str, args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v
     }
 }
 
+fn lookup<'a, T>(fields: &'a [(String, T)], name: &str) -> Option<&'a T> {
+    let index = fields
+        .binary_search_by(|(key, _)| key.as_str().cmp(name))
+        .ok()?;
+    Some(&fields[index].1)
+}
+
 impl Guest for Formula {
     fn compile(
         expression: String,
         functions: Vec<PluginSignature>,
         operations: Vec<(String, String)>,
         effects: Vec<String>,
-    ) -> Result<Inputs, String> {
+        schema: Option<Scope>,
+    ) -> Result<Option<CheckedResult>, String> {
         PROGRAM.with_borrow_mut(|slot| {
             *slot = None;
-            let (mut env, conflicts) = environment(&functions, operations)?;
-            let inputs = inputs::analyze_with_functions(&expression, &functions, &env)?;
-            if inputs.variables.iter().any(|name| name == "this")
-                || [&inputs.node, &inputs.children, &inputs.descendants]
-                    .into_iter()
-                    .flatten()
-                    .any(|facts| facts.properties.is_none())
-            {
-                properties::register_comparisons(&mut env)?;
-            }
+            let (mut env, conflicts) = environment(
+                &functions,
+                schema.as_ref().map(|s| &s.purpose),
+                operations.clone(),
+            )?;
+            let is_rule = schema.as_ref().is_some_and(|scope| {
+                matches!(scope.purpose, Usage::Invariant | Usage::Precondition(_))
+            });
+            let mut schema = schema;
+            let catalog = Arc::new(entities::Catalog::from_scope(schema.as_mut()));
+            catalog.register(&mut env)?;
+            let checked = check::check(
+                &expression,
+                &functions,
+                &operations,
+                schema,
+                &mut env,
+                &catalog,
+            )?;
+            properties::register_comparisons(&mut env)?;
             let env = Arc::new(env);
             let program = env.compile(&expression).map_err(|e| e.to_string())?;
             if !conflicts.is_empty() || !effects.is_empty() {
@@ -150,81 +120,98 @@ impl Guest for Formula {
                     ));
                 }
             }
-            let reads_entity = inputs.variables.iter().any(|name| name == "entity");
             *slot = Some(Compiled {
                 env,
                 program,
-                reads_entity,
+                is_rule,
+                catalog,
             });
-            Ok(inputs)
+            Ok(checked)
         })
     }
 
-    fn evaluate(
-        input: String,
-        expected: ResultType,
-        track_reads: bool,
-        mode: InputMode,
-    ) -> Evaluation {
-        let reads = track_reads.then(properties::Reads::default);
-        let value = run(&input, reads.as_ref(), mode, expected);
-        Evaluation {
-            value,
-            reads: reads.map(properties::collected).unwrap_or_default(),
-        }
+    fn evaluate(input: String, expected: ResultType) -> Evaluation {
+        PROGRAM.with_borrow(|slot| {
+            let maps = Arc::new(properties::MapReads {
+                is_rule: slot.as_ref().is_some_and(|compiled| compiled.is_rule),
+                failure: Default::default(),
+                contribution: Default::default(),
+            });
+            let value = slot
+                .as_ref()
+                .ok_or_else(|| EvaluationError::Failure("no compiled formula".into()))
+                .and_then(|compiled| run(compiled, &input, &maps, expected));
+            Evaluation {
+                value,
+                read_contribution: maps.contribution.get().is_some(),
+            }
+        })
     }
 }
 
 fn run(
+    compiled: &Compiled,
     input: &str,
-    reads: Option<&properties::Reads>,
-    mode: InputMode,
+    maps: &Arc<properties::MapReads>,
     expected: ResultType,
 ) -> Result<Option<String>, EvaluationError> {
-    let variables: HashMap<String, Json> =
+    let mut variables: HashMap<String, Json> =
         serde_json::from_str(input).map_err(|err| EvaluationError::Failure(err.to_string()))?;
-    PROGRAM.with_borrow(|slot| {
-        let pending = properties::Pending::default();
-        let compiled = slot
-            .as_ref()
-            .ok_or_else(|| EvaluationError::Failure("no compiled formula".into()))?;
-        let mut context = Context::with_env(Arc::clone(&compiled.env));
-        let alias_node = compiled.reads_entity && !variables.contains_key("entity");
-        for (name, value) in variables {
-            let track = reads.filter(|_| name == "node" || name == "entity");
-            let input = properties::variable(&name, value, &pending, track, &mode)
-                .map_err(|e| EvaluationError::Failure(e.to_string()))?;
-            // Both names refer to the same receiver. Transfer its fields only once.
-            if alias_node && name == "node" {
-                context.add_variable_as_val("entity", input.clone_as_boxed());
-            }
-            context.add_variable_as_val(name, input);
+    compiled
+        .catalog
+        .bind_declarations(variables.remove("\0ardent-declarations"))
+        .map_err(EvaluationError::Failure)?;
+    let index = variables
+        .remove("\0ardent-node")
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| EvaluationError::Failure(e.to_string()))?;
+    let resolver = properties::Environment::new(&compiled.catalog, maps, index);
+    let mut context = Context::with_env(Arc::clone(&compiled.env));
+    context.set_variable_resolver(&resolver);
+    let alias = !variables.contains_key("entity");
+    for (name, value) in variables {
+        let input = resolver
+            .inputs
+            .variable(&name, value, &compiled.catalog)
+            .map_err(|e| EvaluationError::Failure(e.to_string()))?;
+        if alias && name == "node" {
+            context.add_variable_as_val("entity", input.clone_as_boxed());
         }
-        let result = compiled.program.execute(&context);
-        if let Some(key) = pending.get() {
-            return Err(EvaluationError::Failure(format!("Pending property: {key}")));
-        }
-        let value = result.map_err(evaluation_error)?;
-        if matches!(mode, InputMode::Unknown) && properties::unknown(&value) {
-            return Err(EvaluationError::MissingInput);
-        }
-        result_text(value, expected)
-    })
+        context.add_variable_as_val(name, input);
+    }
+    let result = compiled.program.execute(&context);
+    if let Some(error) = maps.failure.get() {
+        return Err(evaluation_error(error.clone()));
+    }
+    result_text(result.map_err(evaluation_error)?, expected)
 }
 
 fn evaluation_error(error: ExecutionError) -> EvaluationError {
     match error {
         ExecutionError::UndeclaredReference(ref name)
             if matches!(
-                name.as_str(),
+                name.trim_start_matches('.'),
                 "node" | "entity" | "children" | "descendants"
             ) =>
         {
             EvaluationError::MissingNodeInput(error.to_string())
         }
         ExecutionError::IterationBudgetExceeded { .. } => EvaluationError::ExecutionLimit,
+        ExecutionError::FunctionError { function, message }
+            if function == properties::DEPENDENCY =>
+        {
+            serde_json::from_str(&message)
+                .map(EvaluationError::Dependency)
+                .unwrap_or_else(|error| EvaluationError::Failure(error.to_string()))
+        }
         ExecutionError::FunctionError { function, message } if function == properties::PENDING => {
-            EvaluationError::Failure(format!("Pending property: {message}"))
+            EvaluationError::PendingProperty(message)
+        }
+        ExecutionError::FunctionError { function, .. }
+            if function == properties::PENDING_ARGUMENT =>
+        {
+            EvaluationError::MissingInput
         }
         error if properties::needs_input(&error) => EvaluationError::MissingInput,
         error => EvaluationError::Failure(error.to_string()),
@@ -235,16 +222,21 @@ fn result_text(value: Value, expected: ResultType) -> Result<Option<String>, Eva
     if value == Value::Null || properties::absent(&value) {
         return Ok(None);
     }
-    let valid = match expected {
-        ResultType::Integer => matches!(value, Value::Int(_) | Value::UInt(_)),
-        ResultType::Number => matches!(value, Value::Int(_) | Value::UInt(_) | Value::Float(_)),
-        ResultType::Boolean => matches!(value, Value::Bool(_)),
-        ResultType::Text => matches!(value, Value::String(_)),
-        _ => true,
+    let mismatch = match expected {
+        ResultType::Integer if !matches!(value, Value::Int(_) | Value::UInt(_)) => Some("Integer"),
+        ResultType::Number
+            if !matches!(value, Value::Int(_) | Value::UInt(_) | Value::Float(_)) =>
+        {
+            Some("Number")
+        }
+        ResultType::Boolean if !matches!(value, Value::Bool(_)) => Some("Boolean"),
+        ResultType::Text if !matches!(value, Value::String(_)) => Some("String"),
+        _ => None,
     };
-    if !valid {
+    if let Some(kind) = mismatch {
         return Err(EvaluationError::Failure(format!(
-            "result does not satisfy {expected:?}"
+            "expected {kind}, got {}",
+            value.type_of()
         )));
     }
     if matches!(expected, ResultType::Items) {
@@ -310,15 +302,6 @@ fn source_range<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, Exe
     let map = node
         .as_indexer()
         .ok_or_else(|| ExecutionError::function_error("sourceRange", "expected an outline node"))?;
-    if !map
-        .get(&CelString::from("kind"))
-        .is_ok_and(|kind| kind.downcast_ref::<CelString>().is_some())
-    {
-        return Err(ExecutionError::function_error(
-            "sourceRange",
-            "expected an outline node",
-        ));
-    }
     match map.get(&CelString::from("source_range")) {
         Ok(span) => {
             if range_endpoints(&Value::try_from(span.as_ref())?).is_none() {
@@ -369,10 +352,19 @@ fn only<'b, 'v>(args: Vec<CowVal<'b, 'v>>) -> Result<CowVal<'b, 'v>, ExecutionEr
 
 #[cfg(test)]
 mod tests {
-    use super::{EvaluationError, Formula, Guest, InputMode, ResultType};
+    fn standalone(
+        text: String,
+        functions: Vec<super::PluginSignature>,
+        operations: Vec<(String, String)>,
+        effects: Vec<String>,
+    ) -> Result<Option<super::CheckedResult>, String> {
+        <super::Formula as super::Guest>::compile(text, functions, operations, effects, None)
+    }
+
+    use super::{EvaluationError, Formula, Guest, ResultType};
 
     fn evaluate(input: String, kind: ResultType) -> Result<Option<String>, String> {
-        Formula::evaluate(input, kind, false, InputMode::Actual)
+        Formula::evaluate(input, kind)
             .value
             .map_err(|error| format!("{error:?}"))
     }
@@ -385,10 +377,14 @@ mod tests {
             ("children.size()", true),
             ("entity.properties.score", true),
             ("descendants.size()", true),
+            (".node.name", true),
+            (".entity.properties.score", true),
+            (".children.size()", true),
+            (".descendants.size()", true),
+            (".other", false),
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
-            let result =
-                Formula::evaluate("{}".into(), ResultType::Scalar, false, InputMode::Actual);
+            standalone(expr.into(), vec![], vec![], vec![])?;
+            let result = Formula::evaluate("{}".into(), ResultType::Scalar);
             assert_eq!(
                 matches!(result.value, Err(EvaluationError::MissingNodeInput(_))),
                 missing,
@@ -399,27 +395,90 @@ mod tests {
     }
 
     #[test]
-    fn reads_follow_the_executed_branch_even_when_evaluation_fails() -> Result<(), String> {
-        let input = r#"{"node":{"name":"New","properties":{}}}"#;
+    fn record_only_executed_contribution_reads() -> Result<(), String> {
+        let input = r#"{"node":{"properties":{"score":7}},"this":{"value":null,"replace":null}}"#;
         for (expr, read) in [
-            (
-                r#"node.name == "New" ? 1 / 0 : node.properties.score"#,
-                false,
-            ),
-            (
-                r#"node.name == "New" ? null : node.properties.score"#,
-                false,
-            ),
-            ("node.properties.score * 2", true),
-            ("has(node.properties.score) ? 1 : null", true),
-            (r#""score" in node.properties ? 1 : null"#, true),
+            ("true ? null : this.value", false),
+            ("this.value == null ? null : node.properties.score", true),
+            ("replace(this)", true),
+            ("this['value']", true),
+            ("[this.value, null][1]", true),
+            ("this == {'value':null,'replace':null} ? null : 1", true),
+            ("this in [{'value':null,'replace':null}] ? null : 1", true),
+            ("size(this) == 2 ? null : this.value", false),
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
-            let result =
-                Formula::evaluate(input.into(), ResultType::Integer, true, InputMode::Actual);
+            standalone(expr.into(), vec![], vec![], vec![])?;
+            let result = Formula::evaluate(input.into(), ResultType::Integer);
+            assert_eq!(result.read_contribution, read, "{expr}");
+            assert!(
+                matches!(result.value, Ok(None)),
+                "{expr}: {:?}",
+                result.value
+            );
+        }
+        let input = input.replace(r#""value":null"#, r#""value":4"#);
+        standalone(
+            "this.value == null ? null : node.properties.score".into(),
+            vec![],
+            vec![],
+            vec![],
+        )?;
+        let result = Formula::evaluate(input, ResultType::Integer);
+        assert_eq!(
+            result.value.map_err(|e| format!("{e:?}"))?.as_deref(),
+            Some("7")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_union_is_a_read() -> Result<(), String> {
+        standalone("union(this)".into(), vec![], vec![], vec![])?;
+        let result = Formula::evaluate(r#"{"this":{"union":[]}}"#.into(), ResultType::Items);
+        assert!(result.read_contribution);
+        assert_eq!(
+            result.value.map_err(|e| format!("{e:?}"))?.as_deref(),
+            Some("[]")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn provider_index_is_not_a_cel_map_entry() -> Result<(), String> {
+        let input = r#"{"node":{"name":"A","node_id":4},"children":[{"name":"B","node_id":9}]}"#;
+        for expr in [
+            "type(node) == ardent.Node",
+            "node.name == 'A'",
+            "children.all(c, c.name == 'B')",
+        ] {
+            standalone(expr.into(), vec![], vec![], vec![])?;
             assert_eq!(
-                result.reads,
-                if read { vec!["score"] } else { vec![] },
+                evaluate(input.into(), ResultType::Boolean)?.as_deref(),
+                Some("true"),
+                "{expr}"
+            );
+        }
+        standalone("node['node_' + 'id']".into(), vec![], vec![], vec![])?;
+        assert!(evaluate(input.into(), ResultType::Integer).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn node_comparisons_ignore_fields_and_keep_distinct_siblings() -> Result<(), String> {
+        let input = r#"{"node":{"name":"Root"},
+            "children":[{"node_id":1,"name":"A"},{"node_id":2,"name":"A"}],
+            "descendants":[{"node_id":1,"name":"A","properties":{"content":"text"}}]}"#;
+        for expr in [
+            "node == entity",
+            "children[0] != children[1]",
+            "children[0] == descendants[0] && descendants[0] in children",
+            "[children[0]] == descendants && !(children[1] in descendants)",
+            "children[0].properties != descendants[0].properties",
+        ] {
+            standalone(expr.into(), vec![], vec![], vec![])?;
+            assert_eq!(
+                evaluate(input.into(), ResultType::Boolean)?.as_deref(),
+                Some("true"),
                 "{expr}"
             );
         }
@@ -427,147 +486,8 @@ mod tests {
     }
 
     #[test]
-    fn supplying_an_answer_can_reveal_a_prerequisite() -> Result<(), String> {
-        let input = r#"{"node":{"properties":{}},"this":{"value":null}}"#;
-        Formula::compile(
-            "this.value == null ? null : node.properties.score".into(),
-            vec![],
-            vec![],
-            vec![],
-        )?;
-        let result = Formula::evaluate(input.into(), ResultType::Integer, true, InputMode::Actual);
-        assert!(result.reads.is_empty());
-        let probe = Formula::evaluate(input.into(), ResultType::Integer, true, InputMode::Unknown);
-        assert_eq!(probe.reads, ["score"]);
-        Ok(())
-    }
-
-    #[test]
-    fn only_inputs_that_affect_the_result_can_explain_absence() -> Result<(), String> {
-        let input = r#"{"node":{"name":"New"},"this":{"value":null,"replace":null}}"#;
-        for (expr, dependent) in [
-            (r#"node.name == "New" ? null : this.value"#, false),
-            (r#"node.name == "New" ? "" : replace(this)"#, false),
-            ("this.value == null ? null : this.value", true),
-            (r#"this.value in {"green": 1} ? this.value : """#, true),
-            (r#"this.value in {} ? this.value : """#, false),
-            (
-                r#"this.value == null ? null : (node.name == "New" ? null : this.value)"#,
-                false,
-            ),
-            (
-                r#"node.name == "New" ? null : (this.value == null ? null : this.value)"#,
-                false,
-            ),
-            (
-                r#"type(this.value) == null_type ? null : (node.name == "New" ? "" : this.value)"#,
-                false,
-            ),
-            (
-                r#"this == {"value":null,"replace":null} ? null : this.value"#,
-                true,
-            ),
-            (
-                r#"this in [{"value":null,"replace":null}] ? null : this.value"#,
-                true,
-            ),
-            (
-                r#"this.value == null || node.name == "New" ? null : this.value"#,
-                false,
-            ),
-            (
-                r#"node.name == "New" || this.value == null ? null : this.value"#,
-                false,
-            ),
-            (
-                r#"this.value != null && node.name != "New" ? this.value : null"#,
-                false,
-            ),
-            ("[this.value, null][1]", false),
-            ("[this.value == null, null][1]", false),
-            ("[type(this.value), null][1]", false),
-            ("null in [this.value, null] ? null : this.value", false),
-            ("[this.value, null][0]", true),
-            (r#"this.value in [null] ? "" : this.value"#, true),
-            (r#"type(this.value) == null_type ? null : this.value"#, true),
-            (r#"this.value == "ok" ? this.value : null"#, true),
-            (r#"this == null ? this.value : null"#, false),
-            (r#"size(this) == 2 ? null : this.value"#, false),
-            (
-                r#"{"value": this.value, "name": node.name} == {"value": null, "name": "Old"} ? this.value : null"#,
-                false,
-            ),
-            ("replace(this)", true),
-            (r#"this["value"]"#, true),
-        ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
-            let result = evaluate(input.into(), ResultType::Text)?;
-            assert!(result.as_deref().is_none_or(str::is_empty));
-            let probe =
-                Formula::evaluate(input.into(), ResultType::Text, false, InputMode::Unknown);
-            match probe.value {
-                Ok(text) => assert!(
-                    !dependent && text.as_deref().is_none_or(str::is_empty),
-                    "{expr}"
-                ),
-                Err(EvaluationError::MissingInput) => assert!(dependent, "{expr}"),
-                Err(error) => return Err(format!("{expr}: {error:?}")),
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn probes_return_concrete_results_and_check_the_declared_type() -> Result<(), String> {
-        let input = r#"{"this":{"value":null}}"#;
-        Formula::compile(
-            r#"this.value == null ? null : "green""#.into(),
-            vec![],
-            vec![],
-            vec![],
-        )?;
-        let text = Formula::evaluate(input.into(), ResultType::Text, false, InputMode::Unknown);
-        assert_eq!(
-            text.value.map_err(|e| format!("{e:?}"))?.as_deref(),
-            Some("green")
-        );
-        let integer =
-            Formula::evaluate(input.into(), ResultType::Integer, false, InputMode::Unknown);
-        assert!(matches!(integer.value, Err(EvaluationError::Failure(_))));
-        Ok(())
-    }
-
-    #[test]
-    fn list_input_can_change_an_empty_union_but_not_a_discarded_one() -> Result<(), String> {
-        for (expr, dependent) in [
-            ("union(this)", true),
-            ("union(this).filter(x, x > 0)", true),
-            ("[union(this), []][1]", false),
-        ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
-            let input = r#"{"this":{"union":[]}}"#;
-            let result = evaluate(input.into(), ResultType::Items)?;
-            assert_eq!(result.as_deref(), Some("[]"));
-            let probe =
-                Formula::evaluate(input.into(), ResultType::Items, false, InputMode::Unknown);
-            if dependent {
-                assert!(
-                    matches!(probe.value, Err(EvaluationError::MissingInput)),
-                    "{expr}"
-                );
-            } else {
-                assert_eq!(
-                    probe.value.map_err(|e| format!("{e:?}"))?.as_deref(),
-                    Some("[]")
-                );
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
     fn node_rules_share_one_receiver() -> Result<(), Box<dyn std::error::Error>> {
-        Formula::compile("node.name == entity.name".into(), vec![], vec![], vec![])?;
+        standalone("node.name == entity.name".into(), vec![], vec![], vec![])?;
         assert_eq!(
             evaluate(r#"{"node":{"name":"review"}}"#.into(), ResultType::Boolean)
                 .map_err(|e| format!("{e:?}"))?
@@ -603,7 +523,7 @@ mod tests {
             ("null", ResultType::Plugin("date".into()), None),
             ("''", ResultType::Scalar, Some("")),
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
+            standalone(expr.into(), vec![], vec![], vec![])?;
             assert_eq!(evaluate(input.into(), kind)?.as_deref(), expected);
         }
         Ok(())
@@ -621,10 +541,8 @@ mod tests {
             "this.value == 1 ? 2 : this.value + 5",
             "this.value ? 1 : 2",
         ] {
-            Formula::compile(expression.into(), vec![], vec![], vec![])?;
-            let result =
-                Formula::evaluate(input.into(), ResultType::Integer, false, InputMode::Actual)
-                    .value;
+            standalone(expression.into(), vec![], vec![], vec![])?;
+            let result = Formula::evaluate(input.into(), ResultType::Integer).value;
             assert!(
                 matches!(result, Err(super::EvaluationError::MissingInput)),
                 "{expression}: {result:?}"
@@ -638,10 +556,8 @@ mod tests {
             "true ? null * 2 : this.value",
             "type(this.value) == null_type ? null * 2 : this.value",
         ] {
-            Formula::compile(expression.into(), vec![], vec![], vec![])?;
-            let result =
-                Formula::evaluate(input.into(), ResultType::Integer, false, InputMode::Actual)
-                    .value;
+            standalone(expression.into(), vec![], vec![], vec![])?;
+            let result = Formula::evaluate(input.into(), ResultType::Integer).value;
             assert!(
                 matches!(result, Err(super::EvaluationError::Failure(_))),
                 "{expression}: {result:?}"
@@ -654,9 +570,38 @@ mod tests {
             "this.value in [null] ? 7 : 0",
             "[null] == [this.value] ? 7 : 0",
         ] {
-            Formula::compile(expression.into(), vec![], vec![], vec![])?;
+            standalone(expression.into(), vec![], vec![], vec![])?;
             let value = evaluate(input.into(), ResultType::Integer)?;
             assert_eq!(value.as_deref(), Some("7"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dependency_errors_keep_their_cause_only_when_the_read_fails_the_formula()
+    -> Result<(), String> {
+        let input = r#"{"node":{"properties":{"x":{"\u0000ardent-value":{"dependency":["bad: value\nsource",["self.x","task.y"]]}}}}}"#;
+        for expr in ["node.properties.x", "'x' in node.properties"] {
+            standalone(expr.into(), vec![], vec![], vec![])?;
+            let result = Formula::evaluate(input.into(), ResultType::Scalar).value;
+            assert!(
+                matches!(&result,
+                    Err(super::EvaluationError::Dependency((cause, path)))
+                        if cause == "bad: value\nsource" && path == &["self.x", "task.y"]
+                ),
+                "{expr}: {result:?}"
+            );
+        }
+        for expr in [
+            "node.properties.x || true",
+            "true || node.properties.x",
+            "size(node.properties) == 0",
+        ] {
+            standalone(expr.into(), vec![], vec![], vec![])?;
+            assert_eq!(
+                evaluate(input.into(), ResultType::Boolean)?.as_deref(),
+                Some("true")
+            );
         }
         Ok(())
     }
@@ -668,6 +613,9 @@ mod tests {
             "node.name in node.properties",
             "has(node.properties.x)",
             "node.properties[node.name]",
+            "node.properties.x || true",
+            "node.properties.x && false",
+            "has(node.properties.x) || true",
             "node.properties.size()",
             "node.properties == {}",
             "{} == node.properties",
@@ -678,11 +626,10 @@ mod tests {
             "node.properties.map(k, k)",
             "node.properties.filter(k, k == 'x')",
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
-            let result =
-                Formula::evaluate(input.into(), ResultType::Scalar, false, InputMode::Actual).value;
+            standalone(expr.into(), vec![], vec![], vec![])?;
+            let result = Formula::evaluate(input.into(), ResultType::Scalar).value;
             assert!(
-                matches!(result, Err(super::EvaluationError::Failure(ref reason)) if reason == "Pending property: x"),
+                matches!(result, Err(super::EvaluationError::PendingProperty(ref key)) if key == "x"),
                 "{expr}: {result:?}"
             );
         }
@@ -691,6 +638,8 @@ mod tests {
         for expr in [
             "node.properties.ready == 7",
             "7 == node.properties['ready']",
+            "true || node.properties.x",
+            "!(false && node.properties.x)",
             "true || {} == node.properties",
             "'ready' in node.properties",
             "node.properties != null && null != node.properties",
@@ -705,16 +654,16 @@ mod tests {
             "!(node.properties in [])",
             "[1, {}] != [2, node.properties]",
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
+            standalone(expr.into(), vec![], vec![], vec![])?;
             let result = evaluate(selected.clone(), ResultType::Boolean);
             assert!(
                 matches!(&result, Ok(Some(n)) if n == "true"),
                 "{expr}: {result:?}"
             );
         }
-        Formula::compile("node.properties.size()".into(), vec![], vec![], vec![])?;
+        standalone("node.properties.size()".into(), vec![], vec![], vec![])?;
         assert!(matches!(evaluate(current, ResultType::Integer), Ok(Some(n)) if n == "0"));
-        Formula::compile(
+        standalone(
             "true ? 1 : node.properties.size()".into(),
             vec![],
             vec![],
@@ -740,7 +689,7 @@ mod tests {
             let expr = format!(
                 "node.properties == {literal} && {literal} == node.properties && !(node.properties != {literal}) && node.properties.size() == size({literal})"
             );
-            Formula::compile(expr, vec![], vec![], vec![])?;
+            standalone(expr, vec![], vec![], vec![])?;
             assert_eq!(
                 evaluate(input, ResultType::Boolean)?.as_deref(),
                 Some("true")
@@ -764,14 +713,14 @@ mod tests {
             ("node.properties == {'good':42, 'due':null}", "false"),
             ("{'good':42, 'due':null} == node.properties", "false"),
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
+            standalone(expr.into(), vec![], vec![], vec![])?;
             assert_eq!(
                 evaluate(input.into(), ResultType::Scalar)?.as_deref(),
                 Some(expected)
             );
         }
         for expr in ["node.properties.broken", "'broken' in node.properties"] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
+            standalone(expr.into(), vec![], vec![], vec![])?;
             let error = evaluate(input.into(), ResultType::Scalar).expect_err("failed read");
             assert!(error.contains("calculation failed"), "{error}");
         }
@@ -787,19 +736,23 @@ mod tests {
             ("children[1].properties.size()", "1"),
             ("children[1].properties == children[1].properties", "true"),
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
+            standalone(expr.into(), vec![], vec![], vec![])?;
             assert_eq!(
                 evaluate(input.into(), ResultType::Scalar)?.ok_or("missing value")?,
                 expected
             );
         }
-        Formula::compile("children[1].properties.due".into(), vec![], vec![], vec![])?;
-        let error = evaluate(input.into(), ResultType::Scalar).expect_err("ambiguous");
-        assert!(error.contains("issue.due: ambiguous property"), "{error}");
+        standalone("children[1].properties.due".into(), vec![], vec![], vec![])?;
+        assert!(matches!(
+            Formula::evaluate(input.into(), ResultType::Scalar).value,
+            Err(super::EvaluationError::Dependency((cause, path))) if cause == "ambiguous property" && path == ["issue.due"]
+        ));
         let invalid = r#"{"children":[{},{"properties":{"due":{"\u0000ardent-value":["issue.due","invalid date"]}}}]}"#;
-        let error = evaluate(invalid.into(), ResultType::Scalar).expect_err("invalid");
-        assert!(error.contains("issue.due: invalid date"));
-        Formula::compile(
+        assert!(matches!(
+            Formula::evaluate(invalid.into(), ResultType::Scalar).value,
+            Err(super::EvaluationError::Dependency((cause, path))) if cause == "invalid date" && path == ["issue.due"]
+        ));
+        standalone(
             "'due' in children[1].properties".into(),
             vec![],
             vec![],
@@ -812,7 +765,7 @@ mod tests {
 
         let raw =
             r#"{"node":{"views":{"test":[{"\u0000ardent-value":["issue.due"],"due":"raw"}]}}}"#;
-        Formula::compile("node.views.test[0].due".into(), vec![], vec![], vec![])?;
+        standalone("node.views.test[0].due".into(), vec![], vec![], vec![])?;
         assert_eq!(
             evaluate(raw.into(), ResultType::Scalar)?.ok_or("missing value")?,
             "raw"
@@ -821,54 +774,39 @@ mod tests {
     }
 
     #[test]
-    fn reports_unknown_calls_even_when_their_arguments_are_dynamic() -> Result<(), String> {
-        let inputs = Formula::compile(
+    fn standalone_calls_use_the_runtime_environment() -> Result<(), String> {
+        standalone(
             "badFunction(arguments.value) == 1".into(),
             vec![],
             vec![],
             vec![],
         )?;
-        assert_eq!(
-            inputs.call_error.as_deref(),
-            Some("unknown function badFunction")
-        );
-        let inputs = Formula::compile(
-            "children.all(c, c.name.startsWith('A')) && nextDate(arguments.value).date > today"
-                .into(),
-            vec![],
-            vec![("nextDate".into(), "datetime.DateTime".into())],
-            vec![],
-        )?;
-        assert_eq!(inputs.call_error, None);
+        assert!(evaluate(r#"{"arguments":{"value":1}}"#.into(), ResultType::Boolean).is_err());
         Ok(())
     }
 
     #[test]
     fn conflicting_operations_only_affect_formulas_using_them() -> Result<(), String> {
         let ops = vec![("size".into(), "test.Type".into())];
-        let error = Formula::compile("size(children)".into(), vec![], ops.clone(), vec![])
+        let error = standalone("size(children)".into(), vec![], ops.clone(), vec![])
             .expect_err("collision");
         assert!(
             error.contains("conflicts with CEL function size"),
             "{error}"
         );
-        Formula::compile("true".into(), vec![], ops, vec![])?;
+        standalone("true".into(), vec![], ops, vec![])?;
         Ok(())
     }
 
     #[test]
     fn list_position_reads_only_the_requested_nodes_position()
     -> Result<(), Box<dyn std::error::Error>> {
-        let inputs = Formula::compile(
+        standalone(
             "listPosition(children[1]) + 1".into(),
             vec![],
             vec![],
             vec![],
         )?;
-        let child = inputs.children.expect("child input");
-        assert!(child.list_position);
-        assert!(child.properties.is_some_and(|p| p.is_empty()));
-        assert!(child.views.is_some_and(|v| v.is_empty()));
         assert_eq!(
             evaluate(
                 r#"{"children":[{},{"list_position":2}]}"#.into(),
@@ -888,17 +826,14 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let input =
             r#"{"children":[{"kind":"file","source_range":{"start":0,"end":0}},{"kind":"node"}]}"#;
-        let inputs = Formula::compile("sourceRange(children[0])".into(), vec![], vec![], vec![])?;
-        let facts = inputs.children.expect("requested child facts");
-        assert!(facts.source_range);
-        assert!(facts.properties.is_some_and(|p| p.is_empty()));
+        standalone("sourceRange(children[0])".into(), vec![], vec![], vec![])?;
         assert_eq!(
             evaluate(input.into(), ResultType::Range)?.ok_or("missing value")?,
             "0..0"
         );
-        Formula::compile("sourceRange(children[1])".into(), vec![], vec![], vec![])?;
+        standalone("sourceRange(children[1])".into(), vec![], vec![], vec![])?;
         assert_eq!(evaluate(input.into(), ResultType::Range)?, None);
-        Formula::compile(
+        standalone(
             "sourceRange(children[1]) == null && sourceRange(children[0]).end == 0".into(),
             vec![],
             vec![],
@@ -912,7 +847,7 @@ mod tests {
             "sourceRange({}) == null",
             "sourceRange({'kind':'file', 'source_range':42}) + 1",
         ] {
-            Formula::compile(expr.into(), vec![], vec![], vec![])?;
+            standalone(expr.into(), vec![], vec![], vec![])?;
             assert!(evaluate("{}".into(), ResultType::Scalar).is_err());
         }
         for invalid in [
@@ -920,7 +855,7 @@ mod tests {
             "{'start':27,'end':12}",
             "{'start':12,'end':27,'extra':true}",
         ] {
-            Formula::compile(invalid.into(), vec![], vec![], vec![])?;
+            standalone(invalid.into(), vec![], vec![], vec![])?;
             assert!(evaluate("{}".into(), ResultType::Range).is_err());
         }
         Ok(())
@@ -930,7 +865,7 @@ mod tests {
     fn stored_integers_support_signed_and_unsigned_arithmetic()
     -> Result<(), Box<dyn std::error::Error>> {
         let input = r#"{"node":{"views":{"test":[{"signed":4,"unsigned":18446744073709551614}]}}}"#;
-        Formula::compile(
+        standalone(
             "node.views.test[0].signed + 1".into(),
             vec![],
             vec![],
@@ -940,7 +875,7 @@ mod tests {
             evaluate(input.into(), ResultType::Scalar)?.ok_or("missing value")?,
             "5"
         );
-        Formula::compile(
+        standalone(
             "node.views.test[0].unsigned + 1u".into(),
             vec![],
             vec![],

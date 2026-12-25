@@ -5,7 +5,8 @@ use std::ops::Range;
 use ardent_core::actions::ActionId;
 use ardent_core::outline::{Node, Outline};
 use ardent_core::properties::EditTarget;
-use ardent_core::tags::{PropertyDefinition, TagDefinitions};
+use ardent_core::tags::{PropertyDefinition, TagDefinitions, ValueType};
+use ardent_core::view::FieldValue;
 use ardent_format::{ContentEdit, SourceRows};
 use ardent_source as source;
 
@@ -15,8 +16,12 @@ use ardent_core::actions::{
 use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
+use ardent_eval::predicates::Invocation;
+
 use super::source_edit::EditSource;
-use super::{PreparedEdit, Project, Selection, edit_structure, placement};
+use super::{
+    CreationOffer, Discovery, PreparedEdit, Project, Selection, edit_structure, placement,
+};
 use ardent_core::layout::ARDENT_DIR;
 
 mod marker;
@@ -300,7 +305,7 @@ impl Project {
             |dir| super::project_lock(dir, revision),
             |selection| {
                 if selection.definitions.has_preconditions() {
-                    return Ok(selection.collect_offers(path, &|| true)?.set_property);
+                    return Ok(selection.listed_actions(path, &|| true)?.set_property);
                 }
                 selection.available_properties()
             },
@@ -324,7 +329,7 @@ impl Project {
                     super::project_lock(dir, revision)
                 }
             },
-            |selection| selection.collect_offers(path, active.unwrap_or(&|| true)),
+            |selection| selection.listed_actions(path, active.unwrap_or(&|| true)),
         )
     }
 }
@@ -334,7 +339,7 @@ impl Selection {
         self.edit_source().available_properties()
     }
 
-    pub(crate) fn collect_offers(
+    pub(crate) fn listed_actions(
         &mut self,
         path: &str,
         active: &dyn Fn() -> bool,
@@ -349,7 +354,9 @@ impl Selection {
     ) -> io::Result<AvailableActions> {
         let revision = self.action_revision.clone();
         let set_property = self.available_properties()?;
-        let creations = self.create_offers(None, active)?;
+        let creations = self.cached_creation_offers()?;
+        let create = creations.signatures.clone();
+        let rejected_creations = creations.rejected.clone();
         let mut offers = AvailableActions {
             node_path: path.to_owned(),
             revision,
@@ -357,11 +364,12 @@ impl Selection {
             set_property,
             moves: self.sibling_placements(active)?,
             delete: self.deletion()?.map(|_| path.to_owned()),
-            create: creations.signatures,
+            create,
             blocked: Default::default(),
-            rejected_creations: creations.rejected,
+            rejected_creations,
         };
-        self.edit_source().explain(&mut offers, active)?;
+        self.edit_source()
+            .explain(Discovery::Actions, &mut offers, active)?;
         Ok(offers)
     }
 }
@@ -379,10 +387,10 @@ impl Selection {
             return Ok(self.deletion()?.is_some());
         }
         if let Some(child) = key.strip_prefix("create-node ") {
-            return Ok(!self
-                .create_offers(Some(child), active)?
-                .signatures
-                .is_empty());
+            return Ok(matches!(
+                self.creation_offer(child)?,
+                CreationOffer::Enabled(_)
+            ));
         }
         if let Some(declaration) = key.strip_prefix("set-property ") {
             return Ok(self
@@ -544,19 +552,6 @@ impl Project {
 }
 
 impl EditSource<'_> {
-    fn source_definition(&self, index: usize, key: &str) -> io::Result<Option<PropertyDefinition>> {
-        let node = &self.outline.nodes[index];
-        let assigned = match self.project_tags {
-            Some((_, tags, outline)) if self.definitions.has_requirement(key) => tags
-                .lookup(self.file, outline)
-                .assigned(node, self.bytes, self.definitions)?,
-            _ => Vec::new(),
-        };
-        Ok(self
-            .definitions
-            .property_for(&node.type_tag, &assigned, key))
-    }
-
     pub(super) fn prepare_unset(
         &mut self,
         target: &EditTarget,
@@ -569,9 +564,7 @@ impl EditSource<'_> {
         if key != target.row_name
             || target.file != self.file
             || target.plugin != self.plugin.name
-            || self
-                .source_definition(index, key)?
-                .is_none_or(|d| d.required)
+            || self.definitions.property_definition(key).is_none()
         {
             return Err(stale());
         }
@@ -583,7 +576,7 @@ impl EditSource<'_> {
         if grants.next().is_some() {
             return Err(stale());
         }
-        self.check_call(&target.node, "unset-value", &[key.into()], active)?;
+        self.check_call(&target.node, Invocation::unset(key), active)?;
         let unset = self
             .plugin
             .property_unsets(self.bytes, self.outline)
@@ -620,14 +613,11 @@ impl EditSource<'_> {
             .plugin
             .source_properties(&bytes, &next)
             .map_err(io::Error::other)?;
-        let rewritten = self.check_result(&bytes, &next, &BTreeMap::new(), None, None, active)?;
         if property_value(&rows, node, key).is_some() || !active() {
             return Err(stale());
         }
         Ok(PreparedEdit {
-            rewritten,
-            creation_rules: None,
-            stored: None,
+            creation: None,
             deleted: None,
             remapped: Default::default(),
             bytes,
@@ -664,15 +654,27 @@ impl EditSource<'_> {
             )));
         }
         let key = grant.edit.key();
-        if let Some(definition) = self.source_definition(grant.target, &key)? {
-            validate_source_property(&definition, &key, value)?;
+        let definition = self.definitions.property_definition(&key);
+        let parsed = match &definition {
+            Some(definition) => validate_source_property(definition, &key, value)?,
+            None => None,
+        };
+        if self.definitions.has_preconditions() {
+            let kind = definition
+                .as_ref()
+                .and_then(PropertyDefinition::kind)
+                .unwrap_or(ValueType::String);
+            let proposed = parsed
+                .or_else(|| kind.parse(value))
+                .ok_or_else(|| io::Error::other(format!("value: expected {}", kind.type_name())))?;
+            self.check_call(
+                path,
+                Invocation::set_property(&key, kind, &proposed),
+                reviewed.map(|(_, active)| active).unwrap_or(&|| true),
+            )?;
+        } else {
+            self.check_assignment()?;
         }
-        self.check_call(
-            path,
-            "set-property",
-            &[key.clone(), value.to_owned()],
-            reviewed.map(|(_, active)| active).unwrap_or(&|| true),
-        )?;
         let (range, replacement) = self
             .plugin
             .prepare_property(self.bytes, grant.owner, &grant.edit.property, value)
@@ -779,19 +781,9 @@ impl EditSource<'_> {
         if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
-        let rewritten = self.check_result(
-            &candidate,
-            &outline,
-            &remapped,
-            None,
-            None,
-            reviewed.map(|(_, active)| active).unwrap_or(&|| true),
-        )?;
         let path = outline.nodes[index].path.clone();
         Ok(PreparedEdit {
-            rewritten,
-            creation_rules: None,
-            stored: None,
+            creation: None,
             deleted: None,
             remapped,
             bytes: candidate,
@@ -828,20 +820,16 @@ fn validate_source_property(
     definition: &PropertyDefinition,
     key: &str,
     value: &str,
-) -> io::Result<()> {
-    if definition.required && value.is_empty() {
-        return Err(io::Error::other(format!("{key} is required")));
-    }
+) -> io::Result<Option<FieldValue>> {
     let constrained = definition
         .kind()
         .is_some_and(|kind| kind != kind.unconfigured());
-    if (constrained || definition.choices.allowed().is_some()) && definition.parse(value).is_none()
-    {
-        return Err(io::Error::other(format!(
-            "{value:?} is not an allowed value of {key}"
-        )));
+    if constrained || definition.choices.allowed().is_some() {
+        return definition.parse(value).map(Some).ok_or_else(|| {
+            io::Error::other(format!("{value:?} is not an allowed value of {key}"))
+        });
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn property_value<'a>(rows: &'a SourceRows, index: usize, key: &str) -> Option<&'a str> {

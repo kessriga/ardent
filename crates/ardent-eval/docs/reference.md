@@ -20,8 +20,7 @@ Use the current node path and qualified key for a unique property. Keep the entr
 | `Rules::default()` | Start with empty provider inputs and no compiled programs. |
 | `Rules::from_environment(env)` | Initialize value plugins, reference targets and the compilation directory. The caller still supplies definitions for each revision. |
 | `set_values`, `set_cache_dir` | Update the value plugins or compilation directory. The evaluator discards affected compiled programs. |
-| `Rules::draft` | Unanswered writable fields for the next file or catalog evaluation. |
-| `resolve(file, receiver, restore)` | Evaluate one bound file in place. `restore` selects an optional slot for strict restore checks. Returns `Result<(), String>`. |
+| `resolve(file, receiver)` | Evaluate the bound file and collect diagnostics. |
 | `resolve_tags(defs)` | Evaluate tag formulas and return `TagResults`. Use `defs.resolve_tag_property` to read a result. |
 | `inherited::tag_results(defs, env)` | Evaluate a catalog with a fresh `Rules` instance. |
 
@@ -61,22 +60,16 @@ Use the current node path and qualified key for a unique property. Keep the entr
 `file.expressions` records evaluated expressions by slot. `file.provider_fields` holds parsed plugin fields by value
 type and text. `file.checked_references` flags calculations that can depend on project reference targets.
 
-## Requirements and drafts
+## Requirements and diagnostics
 
-[Declaration checks](../src/inherited.rs) · [Draft checks](../src/requirements.rs) · [Validation guide](validation.md)
+[Declaration checks](../src/inherited.rs) · [Effective values](../src/requirements.rs) ·
+[Validation guide](validation.md)
 
 | API | Meaning |
 | --- | --- |
 | `inherited::validate_requirements` | Run a catalog check with a fresh `RequirementValidator`. |
-| `inherited::RequirementValidator::catalog` | Validate rule declarations and required dependencies for the catalog. |
-| `RequirementValidator::check` | Check a base, ordered tags and optional view entry. Return dependency depth by declaration. |
-| `requirements::InputOrder` | Collect depths with `validate` and order a map of pending inputs with `ordered`. |
-| `requirements::calculated_input`, `has_required_calculations` | Identify a custom formula on a property or calculated requirements in the project. |
-| `requirements::DraftInputs::include`, `DraftInputs::creation` | Register one pending field or construct the set from draft owner paths and pending fields. |
-| `requirements::required_calculations` | Collect node path and property pairs to check for a newly scanned subtree. |
-| `ResolvedFile::needs_input` | Return whether a writable field still needs an answer, or explain why the result failed. |
-| `ResolvedFile::creation_inputs` | Return the first group of pending fields ready for answers after checking independent branches. |
-| `requirements::check_tag` | Check a proposed tag and retain outstanding questions in the supplied vector. |
+| `inherited::RequirementValidator::catalog` | Check all rules and property formulas during sync. |
+| `RequirementValidator::local_errors` | Collect formula errors for one view entry in its own scope. |
 
 ## Predicates
 
@@ -87,15 +80,15 @@ All names in this table belong to `ardent_eval::predicates`.
 | API | Meaning |
 | --- | --- |
 | `validate_declarations` | Check declared rule expressions, types and allowed inputs. |
-| `Failures` | Map from receiver and rule or requirement ID to a comparison value and a message. |
-| `validate_change(before, after, edited)` | Reject a new or changed failure, or any remaining failure on the edited receiver. |
-| `tag_failures`, `validate_catalog` | Collect tag failures or compare proposed catalog failures with the current environment. |
+| `Failures` | Map from receiver and rule or requirement ID to a diagnostic message. |
+| `tag_failures`, `check_tags` | Report tag diagnostics with fresh or already resolved tag results. |
 | `ActionContext` | The `ReceiverInputs` and `Rules` used for action checks. |
-| `Invocation`, `Phase` | Action ID and arguments, checked during `Discovery` or `Execution`. |
+| `Invocation::discover` | Bind the known selector and mark unanswered arguments as pending. |
+| `Invocation::set_property`, `unset`, `create`, `delete`, `placement`, `workspace` | Bind an action for execution with the values its writer accepted. |
 | `check`, `check_at` | Check preconditions with the host clock or a supplied `ZonedDateTime`. |
-| `move_checks` | Check shared move preconditions once and return a callable for each direction and target. |
-| `edit_actions`, `check_tag_edit` | Identify action IDs for a property edit or check preconditions for a tag edit. |
-| `check_property_rename` | Reject a rename when rule reads or argument checks may change. |
+| `move_checks` | Check every move precondition with the direction and target of each proposed placement. |
+| `edit_calls` | Bind the selected or proposed declaration and any accepted value to the applicable actions. |
+| `check_tag_edit` | Check preconditions for a tag edit against the current receiver. |
 
 ## Diagnose a missing value
 
@@ -106,7 +99,7 @@ rejects successful absence, empty text and empty lists.
 | [RequiredValueError](../../ardent-core/src/tags/requirements.rs) | What to inspect |
 | --- | --- |
 | `Missing` | The effective value is absent or empty when required. Check the formula result and any explicit clear. |
-| `MissingInput` | The calculation needs an absent property input. For a draft, check `needs_input`. |
+| `MissingInput` | The calculation needs an absent property input. |
 | `MissingNodeInput` | A formula on a tag reached a fact available only on a node. |
 | `InvalidStored` | A stored value failed provider validation. Inspect the provider's reason. |
 | `Invalid` | Inspect the reason for an invalid binding, ambiguous lookup, cycle or evaluation failure. |

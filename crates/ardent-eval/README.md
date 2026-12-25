@@ -2,10 +2,10 @@
 
 Use `ardent-eval` to calculate the effective properties of a node or tag and check the rules that apply to it. Supply
 the declarations, an outline and the facts for one revision. You can then ask what a formula returned, where the value
-came from and whether an edit would leave a required property empty.
+came from and which required properties have no value.
 
 [How evaluation works](docs/evaluation.md) · [Supply inputs](docs/inputs.md) ·
-[Check a draft or an edit](docs/validation.md) · [API reference](docs/reference.md)
+[Check action preconditions and report errors](docs/validation.md) · [API reference](docs/reference.md)
 
 ## Evaluate a ticket
 
@@ -59,7 +59,7 @@ satisfies the requirement. Remove the extra case when you finish.
 | --- | --- | --- |
 | Explain a value or trace a formula dependency | [How evaluation works](docs/evaluation.md) | [Property bindings](src/file.rs) and [evaluation](src/inherited.rs) |
 | Connect a scanner, a view plugin or a tag catalog | [Supply inputs](docs/inputs.md) | [Source and stored inputs](src/source_inputs.rs) |
-| Decide whether to ask for a value or reject an edit | [Check a draft or an edit](docs/validation.md) | [Requirements](src/requirements.rs) and [predicates](src/predicates.rs) |
+| Check action availability and inspect failures | [Check action preconditions and report errors](docs/validation.md) | [Requirements](src/requirements.rs) and [predicates](src/predicates.rs) |
 | Find a type, method or error | [API reference](docs/reference.md) | [Crate exports](src/lib.rs) |
 
 For the vocabulary, see the [Ardent Object Model](../../AOM.md). For an example that reads project files, follow

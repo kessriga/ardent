@@ -105,6 +105,5 @@ Use `Rules::default()` for the ticket. For project data, implement `Environment`
 call `Rules::from_environment(&snapshot)`. Include the current declarations, format plugins, value plugins, reference
 targets and optional compilation directory. See the [CLI implementation](../../ardent-cli/src/sync.rs).
 
-Call `rules.resolve(&mut file, &mut receiver, None)?` once after binding the rows. For a restore, pass the affected slot
-as the last argument after removing the local override from the proposed inputs. Inspect the result with
-`file.property(node, key)?` and [check the proposed revision](validation.md) before saving.
+Call `rules.resolve(&mut file, &mut receiver)?` once after binding the rows. Inspect the result with
+`file.property(node, key)?` and [report any errors](validation.md).

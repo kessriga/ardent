@@ -33,7 +33,7 @@ tag-definitions:
 "##;
 const REVIEW: &str = "review.state";
 const AUDIT: &str = "audit.state";
-const LOCAL: &str = "@self.state";
+const LOCAL: &str = "self.state";
 const MAIN_VIEW: &str = "views/notes.md/@tags.yaml";
 const OTHER_VIEW: &str = "views/other.md/@tags.yaml";
 
@@ -146,7 +146,7 @@ impl Fixture {
             file: "notes.md".into(),
             node: entry.anchor.link.path.clone(),
             plugin: TAG_VIEW.into(),
-            row_name: format!("@self:{id}.state"),
+            row_name: format!("self:{id}.state"),
             entry: id,
             field: "state".into(),
             original: String::new(),

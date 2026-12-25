@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 pub struct ResolvedProperty {
     pub local: Option<Contribution<FieldValue>>,
     pub calculation: Option<Calculation>,
-    /// An empty formula result depends on the property's writable input.
-    pub input_dependent: bool,
+    /// The successful formula read this property's local, replacement or union value.
+    pub read_contribution: bool,
     pub effective: ResultValue,
 }
 
@@ -117,7 +117,7 @@ impl TagDefinitions {
                 .map(|v| v.map_or(Contribution::Clear, Contribution::Set)),
             effective,
             calculation: None,
-            input_dependent: false,
+            read_contribution: false,
         }
     }
 
@@ -166,7 +166,7 @@ impl TagDefinitions {
         {
             return Err(invalid());
         }
-        if formula == Some(super::formula::UNION) {
+        if can_union && formula == Some(super::formula::UNION) {
             return Ok(self.union_value(base, tags, key, kind, contributions));
         }
         if let Some(value) = local.or(child) {
@@ -233,7 +233,7 @@ impl TagDefinitions {
                     .then(|| Contribution::Set(value.clone())),
                 effective: Ok(Some(value)),
                 calculation: None,
-                input_dependent: false,
+                read_contribution: false,
             };
         }
         let local = self
@@ -256,9 +256,7 @@ impl TagDefinitions {
                 key,
                 &PropertyBinding {
                     definition: definition.as_ref(),
-                    local: if definition.as_ref().and_then(|def| self.formula(def))
-                        == Some(super::formula::UNION)
-                    {
+                    local: if definition.as_ref().is_some_and(|def| self.uses_union(def)) {
                         None
                     } else {
                         local.clone()
@@ -271,7 +269,7 @@ impl TagDefinitions {
             local: local.map(|v| v.map_or(Contribution::Clear, Contribution::Set)),
             effective,
             calculation: None,
-            input_dependent: false,
+            read_contribution: false,
         }
     }
 
@@ -388,7 +386,7 @@ impl TagDefinitions {
         }
         let definition = self.declared_property_definition(key);
         let formula = definition.as_ref().and_then(|d| self.formula(d));
-        let union = formula == Some(super::formula::UNION);
+        let union = definition.as_ref().is_some_and(|def| self.uses_union(def));
         if !union {
             if let Some(local) = &property.local {
                 if matches!(local, Contribution::Set(_)) {
@@ -448,7 +446,7 @@ mod tests {
         ] {
             let property = ResolvedProperty {
                 calculation: None,
-                input_dependent: false,
+                read_contribution: false,
                 local: None,
                 effective: Ok(Some(value.clone())),
             };
@@ -460,7 +458,7 @@ mod tests {
         }
         let mut property = ResolvedProperty {
             calculation: None,
-            input_dependent: false,
+            read_contribution: false,
             local: None,
             effective: Ok(None),
         };
@@ -529,7 +527,7 @@ tag-definitions:
         let origin = |key, local, default| {
             let property = ResolvedProperty {
                 calculation: None,
-                input_dependent: false,
+                read_contribution: false,
                 local,
                 effective: Ok(None),
             };
@@ -574,12 +572,14 @@ tag-definitions:
             .sources,
             [Source::Entity("node")]
         );
-        let mut source = String::new();
-        let fields =
-            defs.child_defaults_with_sources("review", &[], |_, _, id| id.clone_into(&mut source))?;
-        assert_eq!(fields["note"]["base.priority"], FieldValue::Integer(3));
+        let fields = defs
+            .named_defaults("review", &[])?
+            .for_child(&defs, "note", "system.node", &tags)
+            .expect("applicable named defaults");
+        let default = fields.get("base.priority").expect("inherited priority");
+        assert_eq!(default.value, Some(FieldValue::Integer(3)));
         assert_eq!(
-            origin("base.priority", None, Some(&source)).sources,
+            origin("base.priority", None, Some(&default.owner)).sources,
             [Source::ChildDefault("base")]
         );
         let local = FieldValue::Texts(vec!["b".into(), "c".into()]);
@@ -615,7 +615,12 @@ tag-definitions:
             ]
         );
         assert_eq!(
-            origin("base.labels", Some(Contribution::Clear), Some(&source)).sources,
+            origin(
+                "base.labels",
+                Some(Contribution::Clear),
+                Some(&default.owner)
+            )
+            .sources,
             [
                 Source::Entity("base"),
                 Source::Entity("review"),

@@ -1,20 +1,12 @@
 use std::collections::BTreeMap;
 
-use ardent_core::outline::{self, Outline};
-use ardent_core::tags::{AssignmentError, TagDefinitions, ValueType};
-use ardent_core::view::{FieldValue, Fields};
-
-#[derive(Clone, Debug)]
-pub struct ChildDefault {
-    pub owner: String,
-    /// An empty Tag or Reference selection masks the prototype.
-    pub value: Option<FieldValue>,
-}
+use super::{AssignmentError, ChildContributions, ChildDefault, TagDefinitions};
+use crate::outline::{self, Outline};
 
 /// Defaults resolved on actual children of the tags present in this outline.
 pub struct Defaults<'a> {
     pub schema: &'a TagDefinitions,
-    children: BTreeMap<usize, BTreeMap<String, (String, ChildDefault)>>,
+    children: BTreeMap<usize, ChildContributions>,
     visibility: BTreeMap<usize, bool>,
 }
 
@@ -57,76 +49,35 @@ impl<'a> Defaults<'a> {
             let Some(indices) = direct.remove(node.path.as_str()) else {
                 continue;
             };
-            let mut sources = BTreeMap::<String, BTreeMap<String, String>>::new();
-            let Ok(rules) = schema.child_defaults_with_sources(
-                &node.type_tag,
-                assigned(parent),
-                |child, key, owner| {
-                    sources
-                        .entry(child.into())
-                        .or_default()
-                        .insert(key.into(), owner.into());
-                },
-            ) else {
+            let Ok(rules) = schema.named_defaults(&node.type_tag, assigned(parent)) else {
                 continue;
             };
             if rules.is_empty() {
                 continue;
             }
             for (name, children) in outline.named_children(parent, indices) {
-                let Some(fields) = rules.get(name) else {
-                    continue;
-                };
-                let Some(owners) = sources.get(name) else {
-                    continue;
-                };
                 for child in children {
-                    defaults.apply(
-                        child,
-                        &outline.nodes[child].type_tag,
-                        assigned(child),
-                        fields,
-                        owners,
-                    );
+                    let ty = &outline.nodes[child].type_tag;
+                    let values = rules.for_child(schema, name, ty, assigned(child));
+                    if let Some(values) = values {
+                        defaults.children.insert(child, values);
+                    }
                 }
             }
         }
         Ok(defaults)
     }
 
-    fn apply(
-        &mut self,
-        node: usize,
-        type_tag: &str,
-        tags: &[String],
-        fields: &Fields,
-        owners: &BTreeMap<String, String>,
-    ) {
-        for (key, value) in fields {
-            if let Ok(Some((kind, _))) = self.schema.writable_child_property(type_tag, tags, key)
-                && let Some(text) = kind.display_child_default(value)
-                && let Some(owner) = owners.get(key)
-            {
-                let cleared =
-                    text.is_empty() && matches!(kind, ValueType::Tag | ValueType::Reference);
-                let default = ChildDefault {
-                    owner: owner.clone(),
-                    value: (!cleared).then(|| value.clone()),
-                };
-                self.children
-                    .entry(node)
-                    .or_default()
-                    .insert(key.clone(), (text, default));
-            }
-        }
+    pub(in crate::tags) fn contributions(&self, node: usize) -> Option<&ChildContributions> {
+        self.children.get(&node)
     }
 
     pub fn child_default(&self, node: usize, key: &str) -> Option<&ChildDefault> {
-        Some(&self.children.get(&node)?.get(key)?.1)
+        self.contributions(node)?.get(key)
     }
 
     pub fn value(&self, node: usize, key: &str) -> Option<&str> {
-        Some(&self.children.get(&node)?.get(key)?.0)
+        self.contributions(node)?.text(key)
     }
 
     pub fn show_when_empty(&self, node: usize, type_tag: &str) -> bool {

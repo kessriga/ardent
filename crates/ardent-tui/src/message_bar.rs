@@ -16,7 +16,7 @@ use crate::keymap::Context;
 use crate::render::dropdown;
 use crate::value_choices::ValueChoices;
 use crate::{Browser, Document, Screen};
-use tokens::Tokens;
+use tokens::{CompletionTarget, Tokens};
 
 #[derive(PartialEq)]
 pub(super) struct Selection {
@@ -28,7 +28,7 @@ pub(super) struct Selection {
 pub(super) struct Bar {
     pub input: Arguments,
     deferred: Option<KeyCode>,
-    completing: usize,
+    completing: CompletionTarget,
     target: Option<Selection>,
     previous_commands: Option<Vec<Command>>,
     highlight: Option<String>,
@@ -39,7 +39,7 @@ impl Bar {
         Self {
             input: Arguments::text_field(),
             deferred: None,
-            completing: 0,
+            completing: CompletionTarget::Command,
             target: None,
             previous_commands: None,
             highlight: None,
@@ -50,39 +50,64 @@ impl Bar {
         Tokens::replace_arguments(&mut self.input, values);
     }
 
+    pub(super) fn append_input(&mut self, name: &str, value: &str) {
+        // Leave the caret on the original arguments so they can be corrected.
+        let text = &mut self.input.values[0];
+        text.push_str(" --");
+        text.push_str(name);
+        text.push(if value.starts_with("--") { '=' } else { ' ' });
+        text.push_str(&Tokens::encode(value));
+    }
+
     fn is_command(&self) -> bool {
         self.input.values[0].trim_start().starts_with('>')
     }
 }
 
 fn completions(
+    target: &CompletionTarget,
     tokens: &Tokens,
     commands: &[Command],
     tags: &TagDefinitions,
 ) -> Option<ValueChoices> {
-    let (index, _) = tokens.current();
-    if index == 0 {
+    if *target == CompletionTarget::Command {
         return Some(Menu::names(commands));
     }
     let command = tokens.command(commands).ok()?;
-    let parameters = match command.target() {
-        Target::Create { choices, .. } if index == 1 => {
+    let param = match (command.target(), target) {
+        (Target::Create { choices, .. }, CompletionTarget::Argument(0)) => {
             let children = choices.iter().map(|c| c.child_type.clone()).collect();
             return Some(ValueChoices::from_values(ValueType::Tag, children, ""));
         }
-        Target::Create { choices, .. } => {
+        (Target::Create { choices, .. }, CompletionTarget::Value(name)) => {
             let child = tokens.child()?;
             let signature = choices.iter().find(|c| c.child_type == child)?;
-            return ValueChoices::for_creation_field(
-                signature.properties.get(index - 2)?,
-                tags,
-                "",
-            );
+            let field = signature
+                .properties
+                .iter()
+                .find(|field| field.input() == Some(name.as_str()))?;
+            return ValueChoices::for_creation_field(field, tags, "");
         }
-        Target::Workspace(offer) => &offer.arguments,
-        Target::Property { arguments, .. } => arguments,
+        (Target::Create { choices, .. }, CompletionTarget::Flag { used }) => {
+            let child = tokens.child()?;
+            let signature = choices.iter().find(|c| c.child_type == child)?;
+            let flags = signature
+                .properties
+                .iter()
+                .filter_map(|field| field.input())
+                .filter(|name| !used.iter().any(|key| key == *name))
+                .map(|name| format!("--{name}"))
+                .collect();
+            return Some(ValueChoices::from_values(ValueType::String, flags, ""));
+        }
+        (Target::Workspace(offer), CompletionTarget::Argument(index)) => {
+            offer.arguments.get(*index)?
+        }
+        (Target::Property { arguments, .. }, CompletionTarget::Argument(index)) => {
+            arguments.get(*index)?
+        }
+        _ => return None,
     };
-    let param = parameters.get(index - 1)?;
     ValueChoices::new(
         param.value_type,
         param.allowed_values.as_deref(),
@@ -114,7 +139,7 @@ impl Browser {
         let target = self.bar_selection();
         if let Some(bar) = &mut self.bar {
             bar.target = target;
-            bar.completing = 0;
+            bar.completing = CompletionTarget::Command;
         }
         self.open_command_menu();
     }
@@ -188,7 +213,7 @@ impl Browser {
             Some(Menu::Loading(..)) => {}
             None => return,
         }
-        bar.completing = 0;
+        bar.completing = CompletionTarget::Command;
         bar.deferred = None;
         self.dismiss_menu();
         self.open_command_menu();
@@ -273,13 +298,18 @@ impl Browser {
             return;
         };
         let tokens = Tokens::parse(&bar.input);
-        let (index, query) = tokens.current();
-        // Only crossing a token boundary can change the set of choices.
-        if index != bar.completing {
-            bar.completing = index;
-            **choices = completions(&tokens, commands, &page.document.tag_definitions)
-                .unwrap_or_else(|| ValueChoices::from_values(ValueType::String, vec![], ""));
+        let completion = tokens.completion(&bar.input, commands);
+        if completion.target != bar.completing {
+            bar.completing = completion.target;
+            **choices = completions(
+                &bar.completing,
+                &tokens,
+                commands,
+                &page.document.tag_definitions,
+            )
+            .unwrap_or_else(|| ValueChoices::from_values(ValueType::String, vec![], ""));
         }
+        let query = completion.query;
         if choices.query() != query && !choices.values().is_empty() {
             choices.set_query(query);
             if query.is_empty() {
@@ -311,12 +341,13 @@ impl Browser {
             let Some(index) = choices.selected_value_index() else {
                 return;
             };
-            let value = if tokens.current().0 == 0 {
+            let completion = tokens.completion(&bar.input, commands);
+            let value = if completion.target == CompletionTarget::Command {
                 commands[index].id().as_str()
             } else {
                 &choices.values()[index]
             };
-            tokens.insert(&mut bar.input, value);
+            completion.insert(&mut bar.input, value);
             self.closed_draft_message = None;
             self.update_completions();
             return;
@@ -354,7 +385,11 @@ impl Browser {
             return;
         }
         let row = usize::from(area.height - 1);
-        if self.bar.as_ref().is_some_and(|bar| bar.completing == 0) {
+        if self
+            .bar
+            .as_ref()
+            .is_some_and(|bar| bar.completing == CompletionTarget::Command)
+        {
             menu.draw(frame, area, row, 1, self.dropdown_visible_rows);
             return;
         }

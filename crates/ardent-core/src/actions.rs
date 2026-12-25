@@ -14,6 +14,7 @@ pub const DELETE_NODE_DESCRIPTION: &str =
     "Deletes the node and its descendants from the source file.";
 
 mod choices;
+pub mod creation_flag;
 mod id;
 mod placement;
 mod preview;
@@ -22,10 +23,13 @@ pub use choices::ActionChoice;
 pub use id::ActionId;
 pub use placement::{MoveDirection, MoveTarget, SiblingPlacement};
 pub use preview::{
-    ActionPreview, CreateSignature, DraftNode, DraftProperty, Initialization, PreviewRequest,
-    PropertyBinding,
+    ActionPreview, CreateSignature, CreationInputs, DraftNode, DraftProperty, DraftRole,
+    Initialization, PreviewRequest, PropertyBinding,
 };
-pub use workspace::{ReplacementContent, ReviewedMove, ReviewedReplacement, WorkspaceActionOffer};
+pub use workspace::{
+    AuthorizedWorkspaceAction, ReplacementContent, ReviewedMove, ReviewedReplacement,
+    WorkspaceActionOffer,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -268,14 +272,6 @@ pub trait SourceActions {
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>>;
-
-    fn create(
-        &mut self,
-        parent: &str,
-        revision: &str,
-        child_type: &str,
-        arguments: &[String],
-    ) -> io::Result<Created>;
 
     /// Retry sync for an already committed child without issuing another edit.
     fn refresh(&mut self, node_path: &str) -> io::Result<()>;

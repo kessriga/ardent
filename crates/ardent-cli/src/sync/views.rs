@@ -13,7 +13,6 @@ use ardent_core::tags::TAG_VIEW;
 use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, Reference, ViewEntry, ViewFile};
 use ardent_eval::inherited::RequirementValidator;
 use ardent_eval::predicates;
-use ardent_eval::requirements::DraftInputs;
 use ardent_format::{RuntimeError, ViewPlugin};
 
 use super::source::read_relative as read_regular;
@@ -109,7 +108,7 @@ fn checked_repair(
     candidates: &mut Candidates,
     index: &AnchorIndex<'_>,
     unreadable: &mut HashSet<PathBuf>,
-    validator: &mut RequirementValidator,
+    validator: Option<&mut RequirementValidator>,
     repair: Option<Repair>,
     config_refs: &[Reference],
 ) -> (Option<Repair>, HashSet<PathBuf>) {
@@ -123,9 +122,12 @@ fn checked_repair(
         &report.values,
         &mut report.errors,
     );
-    // A bad formula blocks edits to its view. Its anchors remain available on every pass.
-    let (protected, invalid_receivers) =
-        requirements::check_candidates(definitions, report, candidates, index, validator);
+    // Only standalone sync treats a broken local declaration as a verification error.
+    let (protected, invalid_receivers) = validator
+        .map(|validator| {
+            requirements::check_candidates(definitions, report, candidates, index, validator)
+        })
+        .unwrap_or_default();
     for message in invalid_receivers {
         if !report.errors.contains(&message) {
             report.errors.push(message);
@@ -194,9 +196,10 @@ pub(super) fn sync(
             )));
         }
     }
-    let validate_values = matches!(mode, super::Run::Once)
-        && requirements::has_value_checks(&report.tag_definitions, &files);
-    let mut signature = context::signature(report, plugins, complete, &files, validate_values);
+    let strict = matches!(mode, super::Run::Once);
+    let validate_values = strict && requirements::has_value_checks(&report.tag_definitions, &files);
+    // Only sync checks the full catalog, even when there are no required values.
+    let mut signature = context::signature(report, plugins, complete, &files, strict);
     let mut previous = (complete && report.errors.is_empty() && unreadable.is_empty())
         .then(|| context::read(root))
         .flatten();
@@ -220,10 +223,16 @@ pub(super) fn sync(
         report.warnings.extend(record.warnings);
     }
     let mut validator = RequirementValidator::new(report);
-    if !verified && matches!(mode, super::Run::Once) {
-        validator
-            .catalog(&report.tag_definitions, report)
-            .map_err(io::Error::other)?;
+    let invalid_catalog = if !verified && strict {
+        let errors = validator.catalog_errors(&report.tag_definitions, report);
+        let invalid = !errors.is_empty();
+        report.errors.extend(errors.into_values());
+        invalid
+    } else {
+        false
+    };
+    if invalid_catalog && !requirements::has_local_formulas(&report.tag_definitions, &files) {
+        return Ok(());
     }
     let needs_targets = (browsing || validate_values)
         && ardent_eval::needs_reference_targets(
@@ -247,7 +256,7 @@ pub(super) fn sync(
         backlinks::save(root, &files)?;
         identity::remember(root, &files);
     }
-    if verified && matches!(mode, super::Run::Once) {
+    if verified && strict {
         return Ok(());
     }
     let mut context = Context::read(root, &report.files)?;
@@ -260,7 +269,10 @@ pub(super) fn sync(
         complete,
     )?;
     let index = context.index();
-    let mut repair = if !verified && let Some(original) = &report.config_reference_source {
+    let mut repair = if !verified
+        && !invalid_catalog
+        && let Some(original) = &report.config_reference_source
+    {
         Repair::prepare(
             root,
             original,
@@ -293,10 +305,14 @@ pub(super) fn sync(
                 &mut candidates,
                 &index,
                 &mut unreadable,
-                &mut validator,
+                strict.then_some(&mut validator),
                 repair.take(),
                 &config_refs,
             );
+            // Local errors need resolved anchors, but a broken catalog must never publish repairs.
+            if invalid_catalog {
+                return Ok(());
+            }
             if let Some(repair) = checked
                 && let Some(original) = &report.config_reference_source
             {
@@ -361,7 +377,7 @@ pub(super) fn sync(
             |path| preserve(path) || blocked(root, path, &protected),
             report,
         )?;
-        let next = context::signature(report, plugins, complete, &files, validate_values);
+        let next = context::signature(report, plugins, complete, &files, strict);
         if next == signature {
             unreadable.extend(invalid_tags);
             unreadable.extend(protected);
@@ -378,9 +394,7 @@ pub(super) fn sync(
             if validate_values {
                 report.views = plugins.to_vec();
                 let failures = predicates::tag_failures(&report.tag_definitions, report)?;
-                report
-                    .warnings
-                    .extend(failures.into_values().map(|(_, message)| message));
+                report.warnings.extend(failures.into_values());
                 let mut checks = context::Checks::new(
                     report,
                     complete
@@ -658,13 +672,6 @@ impl<'a> ViewSource<'a> {
             .get_or_init(|| AnchorIndex::new([(self.path, &self.structure.outline)]))
             .display_target(self.path, anchor)
     }
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct SourceViews {
-    pub draft: DraftInputs,
-    pub tags: ViewFile,
-    pub stored: BTreeMap<String, ViewFile>,
 }
 
 pub(in crate::sync) fn remap_stored<'a>(

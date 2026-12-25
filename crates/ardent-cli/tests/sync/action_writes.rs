@@ -16,7 +16,15 @@ fn competing_creates_preserve_both_inserts_in_source_and_structure() -> TestResu
     lock.lock()?;
     let spawn = |name| {
         common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
-            .args(["action", "run", parent, "create-node", "rust.fn", name])
+            .args([
+                "action",
+                "run",
+                parent,
+                "create-node",
+                "rust.fn",
+                "--name",
+                name,
+            ])
             .current_dir(project.root())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -73,6 +81,7 @@ fn create_preserves_binary_and_empty_source_extended_attributes() -> TestResult 
             "src/metadata.rs#impl Engine",
             "create-node",
             "rust.fn",
+            "--name",
             "start",
         ])
         .current_dir(project.root())
@@ -110,6 +119,7 @@ fn create_preserves_windows_named_stream_and_creation_time() -> TestResult {
             "src/metadata.rs#impl Engine",
             "create-node",
             "rust.fn",
+            "--name",
             "start",
         ])
         .current_dir(project.root())
@@ -145,6 +155,7 @@ fn create_obeys_a_write_acl_when_unix_write_bits_are_clear() -> TestResult {
                 "src/access.rs#impl Engine",
                 "create-node",
                 "rust.fn",
+                "--name",
                 "start",
             ])
             .current_dir(project.root())
@@ -189,7 +200,19 @@ fn inserting_before_an_annotated_node_preserves_the_anchor_and_reference() -> Te
         let read = || fs::read_to_string(project.path(&view));
         let before = ardent_core::view::ViewFile::from_yaml(&read()?)?;
         let output = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
-            .args(["action", "run", parent, "create-node", kind, "New"])
+            .args([
+                "action",
+                "run",
+                parent,
+                "create-node",
+                kind,
+                if kind == "markdown.code" {
+                    "--code"
+                } else {
+                    "--content"
+                },
+                "New",
+            ])
             .current_dir(project.root())
             .output()?;
         assert!(

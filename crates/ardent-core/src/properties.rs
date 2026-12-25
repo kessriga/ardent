@@ -131,24 +131,9 @@ pub struct ChoiceChanges {
     pub replacements: BTreeMap<usize, usize>,
 }
 
-/// A missing input discovered under the edit lock. Resume only against the same snapshot.
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
-#[error("Enter {key} for {count} affected node(s)", key=.field.declaration)]
-pub struct RequiredInput {
-    pub revision: String,
-    pub field: crate::actions::DraftProperty,
-    pub count: usize,
-    pub original: String,
-}
-
 /// Which definition receives the edited text.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditKind {
-    Initialize {
-        writer: Box<EditKind>,
-        question: Box<RequiredInput>,
-        answers: BTreeMap<String, String>,
-    },
     /// Verify a provider command against the live declaration inside the ordinary edit lock.
     Command {
         id: CommandId,
@@ -273,22 +258,9 @@ impl EditKind {
         )
     }
 
-    pub fn prompt(&mut self, input: RequiredInput) {
-        if let Self::Initialize { question, .. } = self {
-            **question = input;
-        } else {
-            *self = Self::Initialize {
-                writer: Box::new(self.clone()),
-                question: Box::new(input),
-                answers: BTreeMap::new(),
-            };
-        }
-    }
-
     pub fn writer(&self) -> &Self {
         match self {
-            Self::Initialize { writer, .. }
-            | Self::Command { writer, .. }
+            Self::Command { writer, .. }
             | Self::UnsetValue { writer, .. }
             | Self::RestoreValue { writer, .. } => writer,
             kind => kind,

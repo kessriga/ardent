@@ -99,12 +99,12 @@ fn a_tag_owning_an_empty_value_masks_ancestors_until_a_new_value_is_written()
 }
 
 #[test]
-fn project_rejects_an_owned_empty_required_property() {
+fn project_retains_an_owned_empty_required_property() {
     let project = PROJECT.replace(
         "priority: integer",
         "priority: {type: integer, required: true}",
     );
-    assert!(Config::from_yaml(&project).is_err());
+    assert!(Config::from_yaml(&project).is_ok());
 }
 
 #[test]

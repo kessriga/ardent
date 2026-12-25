@@ -11,10 +11,11 @@ use ardent_core::tags::TagDefinitions;
 use ardent_format::{FormatPlugin, InstalledPackages, MAX_SOURCE_BYTES, PackageKind, patterns};
 use ardent_tui::{Document, SingleFile};
 
-use super::{DocumentPlugins, predicates};
+use super::DocumentPlugins;
 use crate::sync::Report;
 use crate::sync::{actions, settings, source};
 use crate::{plugin, xdg};
+use ardent_eval::inherited;
 
 #[cfg(test)]
 mod tests;
@@ -176,7 +177,7 @@ fn read_document(
         structure,
         document_plugins,
         revision,
-        None,
+        Default::default(),
     )?;
     Ok((document.render(None, name, document_plugins), handle))
 }
@@ -204,13 +205,13 @@ impl Session {
             .parent()
             .and_then(|directory| settings::compilation_dir(directory, CompilationCache::User));
         let (document, handle) = read_document(&path, &mut plugin, &mut document_plugins)?;
-        if plugin.declares_rules() {
+        if plugin.declares_formulas() || plugin.uses_list_tags() {
             let mut report = Report::default();
             report.browse_formats.push(plugin.clone());
             report
                 .compilation_dir
                 .clone_from(&document_plugins.compilation_dir);
-            predicates::validate_declarations(&document.tag_definitions, &report)
+            inherited::validate_requirements(&document.tag_definitions, &report)
                 .map_err(io::Error::other)?;
         }
         Ok((

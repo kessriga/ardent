@@ -8,6 +8,8 @@ use ardent_core::outline::{self, Node, Outline};
 use ardent_core::tags::ActionVerb;
 use ardent_format::RuntimeError;
 
+use ardent_eval::predicates::Invocation;
+
 use super::{PreparedEdit, Selection};
 
 mod gaps;
@@ -116,17 +118,12 @@ impl Selection {
         let path = self.outline.nodes[siblings[from]].path.clone();
         self.edit_source().check_call(
             &path,
-            "move-node",
-            &[
-                placement.direction.as_str().into(),
-                placement.sibling.clone(),
-            ],
+            Invocation::placement(placement.direction.as_str(), &placement.sibling),
             &|| true,
         )?;
-        let mut edit = self
+        let edit = self
             .placement(&siblings, from, anchor, placement.direction, &mut None)?
             .ok_or_else(unavailable)?;
-        self.check_prepared(&mut edit)?;
         Ok(edit)
     }
 
@@ -185,9 +182,7 @@ impl Selection {
             return Ok(None);
         };
         Ok(Some(PreparedEdit {
-            rewritten: None,
-            creation_rules: None,
-            stored: None,
+            creation: None,
             deleted: None,
             displaced: remapped.keys().cloned().collect(),
             remapped,

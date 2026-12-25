@@ -225,9 +225,9 @@ entries:
   fields:
     tags: [review]
     review.label: '{literal}'
-    '@self.label': '@[{target}]'
-    '@self.reviewer': '@[{target}]'
-    '@self.note': 'Ask @[{target}]'
+    'self.label': '@[{target}]'
+    'self.reviewer': '@[{target}]'
+    'self.note': 'Ask @[{target}]'
   refs:
     - {{path: 'people.md#Team/Bea', fingerprint: '0000000000000000', status: confirmed}}
 "
@@ -244,7 +244,7 @@ entries:
         FieldValue::Text(literal.into())
     );
     assert_eq!(
-        entry.fields["@self.label"],
+        entry.fields["self.label"],
         FieldValue::Text(format!("@[{target}]"))
     );
     let [retired] = entry.refs.as_slice() else {
@@ -254,9 +254,9 @@ entries:
     assert_eq!(deleted_original_path(&retired.path), Some(target));
     let marker = format!("@[{}]", retired.path);
     assert_eq!(
-        entry.fields["@self.note"],
+        entry.fields["self.note"],
         FieldValue::Text(format!("Ask {marker}"))
     );
-    assert_eq!(entry.fields["@self.reviewer"], FieldValue::Text(marker));
+    assert_eq!(entry.fields["self.reviewer"], FieldValue::Text(marker));
     Ok(())
 }

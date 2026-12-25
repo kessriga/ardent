@@ -33,6 +33,7 @@ pub use commands::{COMMAND_CATALOG, CommandEntry};
 pub use property_commands::{CommandFuture, RunCommand};
 mod create;
 mod editor;
+mod errors;
 mod explorer;
 mod input;
 mod inspector;
@@ -146,10 +147,12 @@ pub struct Document {
     pub expressions: BTreeMap<(usize, usize), PropertyExpression>,
     /// Supplied String values whose text is empty, indexed by node and property row.
     pub empty_strings: BTreeSet<(usize, usize)>,
-    /// Failed checks keyed by node path and rule ID, with the input digest and diagnostic.
-    pub invariant_failures: BTreeMap<(String, String), (String, String)>,
-    /// Unsatisfied requirements by node and property row, independent of display diagnostics.
-    pub requirement_errors: BTreeMap<(usize, usize), RequiredValueError>,
+    /// Project errors have no node path, even when the owner has no instances.
+    pub declaration_errors: Vec<String>,
+    /// Failed checks keyed by node path and rule ID.
+    pub invariant_failures: BTreeMap<(String, String), String>,
+    /// One cause per invalid value or unsatisfied requirement, keyed by node and property row.
+    pub property_errors: BTreeMap<(usize, usize), RequiredValueError>,
     pub tag_results: ardent_core::project_tags::TagResults,
     /// Local input by row. An explicit clear occupies a slot with no value.
     pub local_values: BTreeMap<(usize, usize), Option<ardent_core::view::FieldValue>>,
@@ -206,8 +209,9 @@ impl Document {
             highlights: Default::default(),
             properties: Default::default(),
             expressions: Default::default(),
+            declaration_errors: Vec::new(),
             invariant_failures: Default::default(),
-            requirement_errors: Default::default(),
+            property_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
             empty_strings: Default::default(),
@@ -252,6 +256,7 @@ struct SavedSelection {
 struct Page {
     document: Document,
     source_only: bool,
+    errors: Option<errors::ErrorOutline>,
     tree: Tree,
     inspected_actions: instance_actions::Cache,
     cursor: Option<PropertyCursor>,
@@ -271,6 +276,7 @@ impl Page {
         Ok(Self {
             document,
             source_only: false,
+            errors: None,
             tree,
             inspected_actions: Default::default(),
             cursor: None,
@@ -346,7 +352,12 @@ impl Page {
             &previous.tree,
             &previous.document.outline,
         );
-        self.restore_reading(&mut previous);
+        if let Some(old) = previous.errors.take() {
+            self.errors = errors::ErrorOutline::new(self, Some(old));
+            self.reset_reading();
+        } else {
+            self.restore_reading(&mut previous);
+        }
         if self.restore_missing_catalog_property(&mut previous) {
             return;
         }
@@ -1034,8 +1045,9 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            declaration_errors: Vec::new(),
             invariant_failures: Default::default(),
-            requirement_errors: Default::default(),
+            property_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
             empty_strings: Default::default(),

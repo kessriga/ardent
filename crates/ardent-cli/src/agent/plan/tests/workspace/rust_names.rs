@@ -1,4 +1,4 @@
-use ardent_core::actions::ReviewedMove;
+use ardent_core::actions::{PropertyBinding, ReviewedMove};
 
 use super::*;
 
@@ -177,7 +177,12 @@ fn review_after_a_directory_move_checks_targets_siblings_and_reference_arguments
         let sibling = step("move-node", &["before", &path])?;
         assert!(sibling.check_moved_paths("a.rs", &moves).is_err());
         let reference = format!("@[{path}]");
-        let create = step("create-node", &["rust.field", &reference])?;
+        let mut create = step("create-node", &["rust.field"])?;
+        create.initialization.push(PropertyBinding {
+            owner: ".".into(),
+            declaration: "review.source".into(),
+            value: reference,
+        });
         assert!(create.check_moved_paths("a.rs", &moves).is_err());
     }
     independent.check_moved_paths("older/child.rs#fn sample", &moves)?;

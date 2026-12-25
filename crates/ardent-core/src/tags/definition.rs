@@ -114,21 +114,9 @@ impl PropertyDefinition {
         }
     }
 
-    /// Read an editor value using the same type and membership checks as an action argument.
+    /// A stored contribution must match the type and choices. Requirements apply to its effective value.
     pub fn parse(&self, draft: &str) -> Option<crate::view::FieldValue> {
-        let kind = self.kind()?;
-        if self.required && draft.is_empty() && !matches!(kind, ValueType::Plugin(_)) {
-            return None;
-        }
-        let value = kind.parse_allowed(draft, self.choices.allowed())?;
-        if self.required
-            && kind
-                .list_items(&value)
-                .is_some_and(|items| items.is_empty())
-        {
-            return None;
-        }
-        Some(value)
+        self.kind()?.parse_allowed(draft, self.choices.allowed())
     }
 
     pub fn kind(&self) -> Option<ValueType> {
@@ -155,7 +143,7 @@ impl PropertyDefinition {
     }
 }
 
-fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
+pub(crate) fn literal_reference_markers(kind: ValueType, has_fixed_options: bool) -> bool {
     kind == ValueType::StringList
         || matches!(
             kind.choice_kind(),

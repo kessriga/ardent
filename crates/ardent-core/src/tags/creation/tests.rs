@@ -1,10 +1,11 @@
 use std::error::Error;
 
 use super::*;
+use crate::actions::{DraftRole, Initialization};
 use crate::{
     config::Config,
     tags::{FormatTag, ValueType},
-    view::FieldValue,
+    view::{FieldValue, Fields},
 };
 
 const CONFIG: &str = r##"schema: 1
@@ -43,7 +44,7 @@ fn schema() -> Result<TagDefinitions, String> {
 
 fn signature(ty: &str) -> CreateSignature {
     CreateSignature {
-        requirements_revision: String::new(),
+        context: Default::default(),
         child_type: ty.into(),
         nodes: vec![DraftNode {
             owner: ".".into(),
@@ -59,8 +60,7 @@ fn field(owner: &str, declaration: &str) -> DraftProperty {
         owner: owner.into(),
         declaration: declaration.into(),
         value_type: ValueType::String,
-        required: false,
-        stored: false,
+        role: DraftRole::OptionalInput(declaration.into()),
         allowed_values: None,
         description: None,
         constraint: None,
@@ -111,14 +111,19 @@ fn configured_integer_reaches_creation_and_preserves_choice_intersection()
     offered.value_type = ValueType::Integer;
     offered.allowed_values = Some(vec![FieldValue::Integer(1), FieldValue::Integer(2)]);
     draft.properties.push(offered);
-    defs.resolve_creation(&mut draft)?;
+    let draft = defs.resolve_creation(&CreationContext::default(), &draft)?;
     let resolved = &draft.properties[0];
     assert_eq!(resolved.allowed_values, Some(vec![FieldValue::Integer(2)]));
     assert!(resolved.parse_value("1").is_none());
     assert_eq!(resolved.parse_value("2"), Some(FieldValue::Integer(2)));
-    let mut stored = signature("demo.part");
-    defs.resolve_creation(&mut stored)?;
-    assert!(stored.properties[0].parse_value("1").is_none());
+    let stored = defs.resolve_creation(&CreationContext::default(), &signature("demo.part"))?;
+    assert!(stored.properties.is_empty());
+    assert!(
+        defs.creation_declarations("demo.part")?
+            .writable("review.priority")?
+            .parse_value("1")
+            .is_none()
+    );
     let mut definition = defs
         .property_definition("review.priority")
         .ok_or("missing property")?;
@@ -153,32 +158,36 @@ fn creation_accepts_inherited_node_content_as_a_source_binding() -> Result<(), S
     let defs = schema()?;
     let mut draft = signature("demo.other");
     draft.properties.push(field(".", "system.node.content"));
-    defs.resolve_creation(&mut draft)?;
+    let draft = defs.resolve_creation(&CreationContext::default(), &draft)?;
     assert_eq!(draft.properties.len(), 1);
-    assert!(!draft.properties[0].stored);
-    assert!(!draft.properties[0].required);
+    assert!(!draft.properties[0].stored());
+    assert!(!draft.properties[0].required());
     let mut supplied = signature("demo.other");
     supplied.nodes[0]
         .supplied
         .push("system.node.content".into());
-    defs.resolve_creation(&mut supplied)?;
+    let supplied = defs.resolve_creation(&CreationContext::default(), &supplied)?;
     assert!(supplied.properties.is_empty());
     let mut non_node = signature("system.property");
     non_node.properties.push(field(".", "system.node.content"));
-    assert!(defs.resolve_creation(&mut non_node).is_err());
+    assert!(
+        defs.resolve_creation(&CreationContext::default(), &non_node)
+            .is_err()
+    );
     Ok(())
 }
 
 #[test]
-fn recursively_resolves_a_fixed_child_and_its_required_application() -> Result<(), String> {
+fn fixed_children_and_stored_members_are_absent_from_construction_inputs() -> Result<(), String> {
     let defs = schema()?;
-    let mut section = signature("demo.section");
-    defs.resolve_creation(&mut section)?;
-    assert_eq!(section.nodes[1].owner, "slot");
-    assert_eq!(section.nodes[1].node_type, "demo.part");
+    let section = defs.resolve_creation(&CreationContext::default(), &signature("demo.section"))?;
+    assert_eq!(section.nodes.len(), 1);
     assert!(section.properties.is_empty());
+    assert!(
+        matches!(section.resolve_values(&[])?, Initialization::Complete(values) if values.is_empty())
+    );
     let first = section.clone();
-    defs.resolve_creation(&mut section)?;
+    let section = defs.resolve_creation(&CreationContext::default(), &section)?;
     assert_eq!(section, first);
     assert_eq!(
         defs.required_children("demo.section", &[])
@@ -193,16 +202,18 @@ fn recursively_resolves_a_fixed_child_and_its_required_application() -> Result<(
         defs.inspect_tag("system.tag")
             .is_some_and(|tag| { tag.properties.iter().any(|p| p == "system.tag.requires") })
     );
-    let mut part = signature("demo.part");
-    defs.resolve_creation(&mut part)?;
-    assert_eq!(part.properties.len(), 1);
-    assert!(part.properties[0].stored);
-    assert_eq!(part.properties[0].declaration, "review.priority");
+    let part = defs.resolve_creation(&CreationContext::default(), &signature("demo.part"))?;
+    assert!(part.properties.is_empty());
+    assert!(
+        defs.creation_declarations("demo.part")?
+            .writable("review.priority")
+            .is_ok()
+    );
     let first = part.clone();
-    defs.resolve_creation(&mut part)?;
+    let part = defs.resolve_creation(&CreationContext::default(), &part)?;
     assert_eq!(part, first);
-    defs.resolve_creation(&mut signature("demo.other"))?;
-    defs.resolve_creation(&mut signature("optional"))?;
+    defs.resolve_creation(&CreationContext::default(), &signature("demo.other"))?;
+    defs.resolve_creation(&CreationContext::default(), &signature("optional"))?;
     assert_eq!(defs.tag_applications("optional").len(), 1);
     assert!(!defs.tag_applications("optional")[0].required);
     assert!(
@@ -234,13 +245,13 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
         field(".", "system.root.name"),
         field("variable", "system.root.name"),
     ];
-    defs.resolve_creation(&mut draft)?;
-    assert!(draft.properties.iter().all(|field| field.required));
-    assert!(draft.properties[2].stored);
-    assert_eq!(draft.properties[2].owner, "variable");
-    assert_eq!(draft.properties[2].declaration, "review.priority");
+    let draft = defs.resolve_creation(&CreationContext::default(), &draft)?;
+    assert!(draft.properties.iter().all(|field| !field.required()));
+    assert_eq!(draft.properties.len(), 2);
     assert_eq!(
-        draft.properties[2].allowed_values,
+        defs.creation_declarations("demo.part")?
+            .writable("priority")?
+            .allowed_values,
         Some(vec![
             FieldValue::Text("low".into()),
             FieldValue::Text("high".into())
@@ -254,7 +265,10 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
     ] {
         let mut bad = draft.clone();
         bad.properties.push(field(owner, key));
-        assert!(defs.resolve_creation(&mut bad).is_err());
+        assert!(
+            defs.resolve_creation(&CreationContext::default(), &bad)
+                .is_err()
+        );
     }
     let mut wrong = signature("demo.section");
     wrong.nodes.push(DraftNode {
@@ -262,7 +276,12 @@ fn the_same_required_declaration_is_resolved_separately_on_each_owner() -> Resul
         node_type: "demo.other".into(),
         supplied: vec!["system.root.name".into()],
     });
-    assert!(defs.resolve_creation(&mut wrong).is_err());
+    // The plugin describes its outputs. Named defaults never override those types.
+    assert_eq!(
+        defs.resolve_creation(&CreationContext::default(), &wrong)?
+            .nodes,
+        wrong.nodes
+    );
     Ok(())
 }
 
@@ -286,19 +305,27 @@ tag-extensions:
     assert!(field.is_final);
     assert_eq!(field.tags, ["review", "label"]);
     assert_eq!(defs.required_tags("rust.field")?, ["review"]);
-    let mut draft = signature("rust.field");
-    defs.resolve_creation(&mut draft)?;
-    assert_eq!(draft.properties.len(), 1);
-    assert_eq!(draft.properties[0].declaration, "review.priority");
-    assert_eq!(draft.properties[0].default_value, None);
-    assert_eq!(draft.properties[0].suggestion.as_deref(), Some("5"));
+    let draft = defs.resolve_creation(
+        &defs.creation_parent("rust.field", &[])?.context,
+        &signature("rust.field"),
+    )?;
+    assert!(draft.properties.is_empty());
+    assert!(
+        defs.creation_declarations("rust.field")?
+            .writable("review.priority")?
+            .suggestion
+            .is_none()
+    );
     let mut updated = Config::from_yaml(&yaml.replace("default: 5", "default: 7"))?.tag_definitions;
     updated.resolve_with_metadata(&defs)?;
-    let mut next = signature("rust.field");
-    updated.resolve_creation(&mut next)?;
-    assert_eq!(next.properties[0].suggestion.as_deref(), Some("7"));
+    let next = updated.resolve_creation(
+        &updated.creation_parent("rust.field", &[])?.context,
+        &signature("rust.field"),
+    )?;
+    assert!(next.properties.is_empty());
+    assert_ne!(draft.context, next.context);
     assert!(
-        matches!(draft.resolve_values(&[])?,crate::actions::Initialization::Outstanding(fields) if fields.len()==1)
+        matches!(draft.resolve_values(&[])?, Initialization::Complete(values) if values.is_empty())
     );
     Ok(())
 }
@@ -375,10 +402,17 @@ tag-extensions:
         node_type: "demo.part".into(),
         supplied: vec!["system.root.name".into()],
     });
-    defs.resolve_creation(&mut draft)?;
-    assert!(draft.properties.is_empty());
+    let draft = defs.resolve_creation(&CreationContext::default(), &draft)?;
+    let explicit = [crate::actions::PropertyBinding {
+        owner: "slot".into(),
+        declaration: "review.priority".into(),
+        value: "high".into(),
+    }];
+    assert_eq!(explicit[0].owner, "slot");
+    assert_eq!(explicit[0].declaration, "review.priority");
+    assert!(draft.resolve_values(&explicit).is_ok());
     assert!(
-        matches!(draft.resolve_values(&[])?, crate::actions::Initialization::Complete(values) if values.is_empty())
+        matches!(draft.resolve_values(&[])?, Initialization::Complete(values) if values.is_empty())
     );
     assert_eq!(
         defs.effective_child_defaults("demo.section", &[])
@@ -428,32 +462,27 @@ fn stored_requirements_respect_each_owner_and_never_replace_a_native_binding() -
         node_type: "demo.part".into(),
         supplied: vec!["system.root.name".into()],
     });
-    defs.resolve_creation(&mut draft)?;
-    assert_eq!(
-        draft
-            .properties
-            .iter()
-            .map(|p| (p.owner.as_str(), p.declaration.as_str(), p.stored))
-            .collect::<Vec<_>>(),
-        [
-            (".", "review.priority", true),
-            ("nested", "review.priority", true)
-        ]
+    let draft = defs.resolve_creation(&CreationContext::default(), &draft)?;
+    assert!(draft.properties.is_empty());
+    assert!(
+        defs.creation_declarations("demo.part")?
+            .writable("priority")
+            .is_ok()
     );
     let resolved = draft.clone();
-    defs.resolve_creation(&mut draft)?;
+    let draft = defs.resolve_creation(&CreationContext::default(), &draft)?;
     assert_eq!(draft, resolved);
     let outstanding = draft.resolve_values(&[])?;
-    assert!(
-        matches!(outstanding, crate::actions::Initialization::Outstanding(fields) if fields == draft.properties)
-    );
+    assert!(matches!(outstanding, Initialization::Complete(values) if values.is_empty()));
 
     let mut unbound = signature("demo.part");
     unbound.nodes[0].supplied.clear();
+    let unbound = defs.resolve_creation(&CreationContext::default(), &unbound)?;
     assert!(
-        defs.resolve_creation(&mut unbound)
-            .expect_err("missing native name")
-            .contains("system.root.name")
+        unbound
+            .properties
+            .iter()
+            .all(|field| field.declaration != "system.root.name")
     );
     for spoof in [false, true] {
         let mut invalid = signature("demo.part");
@@ -462,7 +491,10 @@ fn stored_requirements_respect_each_owner_and_never_replace_a_native_binding() -
         } else {
             invalid.properties.push(field(".", "review.priority"));
         }
-        assert!(defs.resolve_creation(&mut invalid).is_err());
+        assert!(
+            defs.resolve_creation(&CreationContext::default(), &invalid)
+                .is_err()
+        );
     }
     Ok(())
 }
@@ -482,7 +514,7 @@ fn tag_applications_accept_only_assignable_custom_tags() {
 }
 
 #[test]
-fn oversized_required_layouts_fail_without_mutating_the_proposal() {
+fn draft_limit_counts_only_format_outputs_before_scanning() {
     let mut defs = TagDefinitions::default();
     let tag = FormatTag {
         children: (0..MAX_DRAFT_NODES).map(|i| format!("child-{i}")).collect(),
@@ -490,32 +522,41 @@ fn oversized_required_layouts_fail_without_mutating_the_proposal() {
     };
     defs.extend_format_metadata(BTreeMap::from([("demo.wide".into(), tag)]));
     let mut draft = signature("demo.wide");
+    assert_eq!(
+        defs.resolve_creation(&CreationContext::default(), &draft)
+            .expect("format inputs only")
+            .nodes
+            .len(),
+        1
+    );
+    draft
+        .nodes
+        .resize(MAX_DRAFT_NODES + 1, draft.nodes[0].clone());
     let original = draft.clone();
     assert_eq!(
-        defs.resolve_creation(&mut draft),
-        Err("creation exceeds the draft node limit".into())
+        defs.resolve_creation(&CreationContext::default(), &draft)
+            .expect_err("oversized creation"),
+        "creation exceeds the draft node limit"
     );
     assert_eq!(draft, original);
 }
 
 #[test]
-fn project_named_children_keep_distinct_owners_even_for_reserved_characters() -> Result<(), String>
-{
+fn project_named_children_do_not_introduce_draft_names() -> Result<(), String> {
     let mut defs = TagDefinitions::default();
     let tag = FormatTag {
         children: [".", "a/b", "a%2Fb"].map(String::from).to_vec(),
         ..Default::default()
     };
     defs.extend_format_metadata(BTreeMap::from([("demo.named".into(), tag)]));
-    let mut draft = signature("demo.named");
-    defs.resolve_creation(&mut draft)?;
+    let draft = defs.resolve_creation(&CreationContext::default(), &signature("demo.named"))?;
     assert_eq!(
         draft
             .nodes
             .iter()
             .map(|n| n.owner.as_str())
             .collect::<Vec<_>>(),
-        [".", "%2E", "a%2Fb", "a%252Fb"]
+        ["."]
     );
     Ok(())
 }
@@ -590,29 +631,35 @@ fn tag_references_resolve_after_loading_formats_and_validate_assignments_and_cre
             "{key}: {value}"
         );
     }
-    let mut section = signature("demo.section");
-    defs.resolve_creation(&mut section)?;
+    let section = defs.resolve_creation(&CreationContext::default(), &signature("demo.section"))?;
     assert!(
-        section.properties.is_empty(),
+        matches!(section.resolve_values(&[])?, Initialization::Complete(values) if values.is_empty()),
         "the named child inherits demo.other"
     );
-    let mut part = signature("demo.part");
-    defs.resolve_creation(&mut part)?;
+    assert!(
+        section
+            .properties
+            .iter()
+            .all(|field| field.stored() && !field.required())
+    );
+    let part = defs.creation_declarations("demo.part")?;
     for (tag, accepted) in [
         ("review", true),
         ("demo.other", true),
         ("system.root", false),
         ("demo.unknown", false),
     ] {
-        let bindings = part.bind_positional(&[tag.into()])?;
-        assert_eq!(part.resolve_values(&bindings).is_ok(), accepted, "{tag}");
+        assert_eq!(
+            part.writable("priority")?.parse_value(tag).is_some(),
+            accepted,
+            "{tag}"
+        );
     }
     Ok(())
 }
 
 #[test]
-fn required_members_use_inheritable_prototype_values_and_named_child_defaults() -> Result<(), String>
-{
+fn stored_bindings_leave_prototype_values_inherited() -> Result<(), String> {
     let source = r##"schema: 1
 formats: {demo: {}}
 tag-definitions:
@@ -633,22 +680,24 @@ tag-extensions:
         BTreeMap::from([("demo.part".into(), FormatTag::default())]),
         BTreeSet::new(),
     )?;
-    let mut draft = signature("demo.part");
-    definitions.resolve_creation(&mut draft)?;
-    assert_eq!(draft.properties[0].default_value.as_deref(), Some("2"));
-    assert_eq!(draft.properties[1].default_value, None);
-    let crate::actions::Initialization::Outstanding(missing) = draft.resolve_values(&[])? else {
-        return Err("expected the private note to require input".into());
-    };
-    assert_eq!(missing.len(), 1);
-    assert_eq!(missing[0].declaration, "review.note");
-    let scanned = definitions.scanned_creation_fields(
-        "demo.part",
-        ".",
-        |key| (key == "system.root.name").then_some("parse"),
-        |key| (key == "review.priority").then_some("3"),
-    )?;
-    assert_eq!(scanned[0].default_value.as_deref(), Some("3"));
-    assert_eq!(scanned[1].default_value, None);
+    let draft =
+        definitions.resolve_creation(&CreationContext::default(), &signature("demo.part"))?;
+    assert!(draft.properties.is_empty());
+    assert_eq!(
+        definitions
+            .prototype_value("demo.part", &[], "review.priority")
+            .as_deref(),
+        Some("2")
+    );
+    assert!(
+        definitions
+            .creation_declarations("demo.part")?
+            .stored
+            .values()
+            .all(|field| field.default_value.is_none())
+    );
+    assert!(
+        matches!(draft.resolve_values(&[])?, Initialization::Complete(values) if values.is_empty())
+    );
     Ok(())
 }

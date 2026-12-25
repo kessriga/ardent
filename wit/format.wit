@@ -187,6 +187,21 @@ world source-actions {
     export source-creation;
 }
 
+interface creation-slots {
+    use source-creation.{insertion};
+    /// One slot per signature input. Only none means the caller omitted a value.
+    prepare: func(source: list<u8>, parent: option<u32>, child-type: string, arguments: list<option<string>>) -> result<insertion, string>;
+}
+
+world source-creation-slots {
+    export creation-slots;
+}
+
+world source-actions-with-slots {
+    include source-actions;
+    export creation-slots;
+}
+
 interface source-property-edits {
     record grant { owner: string, property: string }
     record property-edit {

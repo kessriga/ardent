@@ -585,7 +585,7 @@ mod tests {
 
             revision: "r1".into(),
             create: vec![CreateSignature {
-                requirements_revision: String::new(),
+                context: Default::default(),
                 child_type: "rust.fn".into(),
                 properties: vec![],
                 nodes: vec![],

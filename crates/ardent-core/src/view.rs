@@ -3,6 +3,7 @@
 mod deleted;
 mod resolve;
 
+use crate::tags::local;
 use std::collections::{BTreeSet, HashSet};
 
 use indexmap::IndexMap;
@@ -83,12 +84,9 @@ impl ViewFile {
             entry.properties.migrate_formulas(|_| false);
             entry
                 .properties
-                .migrate_requirements("@self", &mut entry.requires);
+                .migrate_requirements(local::OWNER, &mut entry.requires);
             for key in &entry.requires {
-                if !key
-                    .strip_prefix("@self.")
-                    .is_some_and(|name| entry.properties.contains_key(name))
-                {
+                if !local::name(key).is_some_and(|name| entry.properties.contains_key(name)) {
                     return Err(ReadError::Invalid(format!(
                         "invalid node-local requirement {key}"
                     )));
@@ -859,11 +857,11 @@ mod tests {
         let after = outline(&[(renamed, "0000000000000001"), (other, "0000000000000002")]);
         AnchorIndex::new([("notes.md", &after)]).resolve_refs(entry, None);
         assert_eq!(entry.properties["next"], choices(&[renamed, other]));
-        assert!(!entry.fields.contains_key("@self.next"));
+        assert!(!entry.fields.contains_key("self.next"));
 
         entry
             .fields
-            .insert("@self.next".into(), FieldValue::Text(format!("@[{other}]")));
+            .insert("self.next".into(), FieldValue::Text(format!("@[{other}]")));
         assert!(entry.remap_node_paths(
             &BTreeMap::from([(other.into(), moved.into())]),
             None,
@@ -872,7 +870,7 @@ mod tests {
         assert_eq!(entry.properties["next"], choices(&[renamed, moved]));
         assert_eq!(entry.properties["peers"], defaults(renamed, moved));
         assert_eq!(
-            entry.fields["@self.next"],
+            entry.fields["self.next"],
             FieldValue::Text(format!("@[{moved}]"))
         );
         assert!(entry.refs.iter().any(|r| r.path == moved));

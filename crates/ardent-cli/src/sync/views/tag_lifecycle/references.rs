@@ -149,17 +149,13 @@ impl Edit<'_> {
         }
         let kind = definition.as_ref().and_then(PropertyDefinition::kind);
         if key == "tags" || kind == Some(ValueType::TagList) {
-            let had_items = value.as_array().is_some_and(|items| !items.is_empty());
             self.tags(value);
-            return !(had_items
-                && definition.is_some_and(|d| d.required)
-                && value.as_array().is_some_and(Vec::is_empty));
+            return true;
         } else if kind == Some(ValueType::ActionList)
             && let Some(items) = value.as_array_mut()
         {
-            let had_items = !items.is_empty();
             items.retain_mut(|item| self.typed_reference(ValueType::Action, item));
-            return !(had_items && items.is_empty() && definition.is_some_and(|d| d.required));
+            return true;
         }
         kind.is_none_or(|k| self.typed_reference(k, value))
     }

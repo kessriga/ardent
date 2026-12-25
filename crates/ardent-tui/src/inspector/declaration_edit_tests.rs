@@ -741,7 +741,7 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
                 .get_mut(&1)
                 .expect("fields");
             doc.declarations
-                .insert((1, rows.len()), "@self:abc.priority".into());
+                .insert((1, rows.len()), "self:abc.priority".into());
             rows.push(Property {
                 name: "priority".into(),
                 value: String::new(),
@@ -810,7 +810,7 @@ fn add_a_node_property_from_an_inherited_row_and_focus_its_saved_declaration() {
     });
     retry_directory_sync(&mut browser, &load);
     let cursor = browser.property_cursor().expect("viewer");
-    assert_eq!(cursor.folds.selected, ["@self:abc.priority"]);
+    assert_eq!(cursor.folds.selected, ["self:abc.priority"]);
     let after = snapshot(&browser, 110, 50).0.join("\n");
     assert!(
         after.find("priority: 7").expect("inherited")
@@ -1165,7 +1165,7 @@ fn node_property_title_uses_its_owners_current_name() -> io::Result<()> {
             .expect("fields");
         for (key, name, value) in [
             ("system.root.name", "name", owner.get()),
-            ("@self:abc.review-note", "review-note", ""),
+            ("self:abc.review-note", "review-note", ""),
         ] {
             doc.declarations.insert((1, rows.len()), key.into());
             rows.push(Property {
@@ -1180,7 +1180,7 @@ fn node_property_title_uses_its_owners_current_name() -> io::Result<()> {
     browser.enter(&load);
     browser.key(Down, 5, false, &load);
     browser.key(Char('p'), 5, false, &load);
-    browser.select_inspector_path(&["@self:abc.review-note"], &load);
+    browser.select_inspector_path(&["self:abc.review-note"], &load);
     browser.key(Char('p'), 5, false, &load);
     let screen = |browser: &Browser| snapshot(browser, 90, 32).0.join("\n");
     assert!(screen(&browser).contains("⁘parse.review-note properties"));
@@ -1430,17 +1430,17 @@ tag-definitions:
 fn integer_and_list_item_bounds_use_the_declarations_writer() -> io::Result<()> {
     for (key, kind) in [
         ("review.limit", ValueType::Integer),
-        ("@self:entry.limit", ValueType::Integer),
-        ("@self:entry.limit", ValueType::IntegerList),
+        ("self:entry.limit", ValueType::Integer),
+        ("self:entry.limit", ValueType::IntegerList),
     ] {
-        let local = key.starts_with("@self:");
+        let local = key.starts_with("self:");
         let min = kind.setting_fields()[0];
         let configured = kind.with_setting(min, "-5").map_err(io::Error::other)?;
         let saved_kind = Cell::new(configured);
         let load = |_: &str| {
             let member = MemberDefinition::Type(saved_kind.get());
             let mut doc = document(false)?;
-            let field = if local { "@self.limit" } else { key };
+            let field = if local { "self.limit" } else { key };
             let node = &doc.outline.nodes[1];
             doc.edits.insert(
                 (1, 2),
@@ -1603,7 +1603,7 @@ fn edit_inheritance_and_constraints_on_project_and_node_properties() {
     for local in [false, true] {
         let lookups = Arc::new(AtomicUsize::new(0));
         let key = if local {
-            "@self:entry.owner"
+            "self:entry.owner"
         } else {
             "review.owner"
         };
@@ -1842,7 +1842,7 @@ fn append_edit_and_remove_fixed_choices_directly_in_the_property_tree() {
 #[test]
 fn rename_a_project_or_local_declaration_from_its_name_row() {
     for local in [false, true] {
-        let owner = if local { "@self:entry" } else { "review" };
+        let owner = if local { "self:entry" } else { "review" };
         let original_key = format!("{owner}.state");
         let saved = Cell::new(false);
         let load = |_: &str| {
@@ -1877,6 +1877,13 @@ fn rename_a_project_or_local_declaration_from_its_name_row() {
         press(&mut browser, Char('p'));
         browser.select_inspector_path(&[&original_key], &load);
         press(&mut browser, Char('p'));
+        if local {
+            let screen = snapshot(&browser, 110, 50).0.join("\n");
+            assert!(
+                screen.contains("self.state") && !screen.contains("self:"),
+                "{screen}"
+            );
+        }
         browser.select_inspector_path(&["system.root.name"], &load);
         press(&mut browser, Char('e'));
         assert!(browser.typing());
@@ -1970,7 +1977,7 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
         if !deleted.get() {
             let member = MemberDefinition::Type(ValueType::StringList);
             let name = "words";
-            let key = "@self:entry.words";
+            let key = "self:entry.words";
             doc.local_members.insert(
                 "entry".into(),
                 (1, [(name.into(), member.clone())].into_iter().collect()),
@@ -2056,7 +2063,7 @@ fn delete_the_node_local_list_header_inline_after_confirmation() {
                 &*target.row_name,
                 &*target.original
             ),
-            ("entry", "words", "@self:entry.words", "words")
+            ("entry", "words", "self:entry.words", "words")
         );
         deleted.set(true);
         let (sender, pending) = mpsc::channel();

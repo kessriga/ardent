@@ -183,14 +183,29 @@ declarations SHALL retain the ordinary visibility default.
 
 ### Requirement: Optional support for source creation
 
-A format plugin MAY declare create permissions on its own tags. It MAY advertise the child types it can insert under a
-source parent and describe their prospective structure. To prepare an insertion the plugin SHALL receive the source
-snapshot, parent identity, child type and resolved initialization values. It SHALL validate those values and return one
-byte offset and the bytes to insert, or a diagnostic. The host SHALL retain exclusive control of the source write.
+A format plugin MAY declare create grants on its tags, supported child types for a parent and owners of named inputs.
+The plugin SHALL receive the source snapshot, parent identity, child type and only its format inputs in signature order.
+It SHALL validate those inputs and return one byte offset and the bytes to insert or a diagnostic. The host alone SHALL
+write source. It SHALL preserve each binding and distinguish omitted inputs from empty strings.
+
+#### Scenario: Omit an input before another supplied value
+
+- **GIVEN** a format exports `creation-slots` and declares a name, an optional Boolean, an optional note and a rank
+- **WHEN** a caller supplies `--name x --note= --rank 4`
+- **THEN** the plugin receives `some("x")`, `none`, `some("")` and `some("4")` in order
+- **AND** the host validates only the supplied values
+
+#### Scenario: Preserve the earlier ordered interface
+
+- **GIVEN** a format exports only the original ordered creation interface
+- **WHEN** a caller omits trailing optional inputs
+- **THEN** the plugin receives the supplied prefix in signature order
+- **WHEN** a caller skips an input before a later supplied value
+- **THEN** Ardent explains the limitation and leaves the source unchanged
 
 #### Scenario: Forward arguments without interactive input
 
-- **WHEN** a caller requests `create-node rust.fn reset` on an eligible Rust node
+- **WHEN** a caller requests `create-node rust.fn --name reset` on an eligible Rust node
 - **THEN** the Rust plugin receives `rust.fn` and the function's name `reset` and can prepare an insertion using only
   those inputs, the parent and the source bytes
 
@@ -434,14 +449,15 @@ this capability SHALL retain its existing operations.
 ### Requirement: Supply rules on a format type
 
 A format plugin SHALL be able to declare invariants and action preconditions on local types in its manifest's `tags` map
-using the project rule syntax. Ardent SHALL qualify owners in the plugin namespace, validate the declarations and
-enforce the rules in project and single-file browsing. A package without rules SHALL retain its current behavior.
+using the project rule syntax. Ardent SHALL qualify owners in the plugin namespace, validate the declarations and check
+preconditions before edits and report invariant failures after edits in project and single-file browsing. A package
+without rules SHALL retain its current behavior.
 
 #### Scenario: Edit the same file through two entry points
 
-- **GIVEN** a format plugin declares a rule that requires a section to keep at least one child
-- **WHEN** a proposed source edit would empty that section in a project or a single-file browser
-- **THEN** both entry points report the same qualified rule and section and preserve the source
+- **GIVEN** a format plugin declares an invariant that requires a section to keep at least one child
+- **WHEN** a reader removes its last child in a project or a single-file browser
+- **THEN** both entry points save the edit and report the same qualified rule and section
 
 #### Scenario: Load a malformed plugin rule
 

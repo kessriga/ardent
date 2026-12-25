@@ -6,14 +6,11 @@ use std::path::{Path, PathBuf};
 use ardent_core::config::{self, Config};
 use ardent_core::properties::{ChoiceUses, EditKind, EditTarget};
 use ardent_core::structure;
-use ardent_core::tags::{ChoiceEdit, MemberDefinition, TAG_VIEW, ValueType};
+use ardent_core::tags::{ChoiceEdit, MemberDefinition, TAG_VIEW, ValueType, local};
 use ardent_core::view::{FieldValue, Status, ViewEntry};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{
-    Context, children, files, read_regular, reference_choices, reorder, requirements, tags,
-    view_path,
-};
+use super::{Context, children, files, read_regular, reference_choices, reorder, tags, view_path};
 use crate::sync::{CacheNames, Report, definition_edit, settings};
 
 fn stale() -> io::Error {
@@ -31,7 +28,7 @@ struct Snapshot {
 
 fn field(target: &EditTarget) -> String {
     if target.plugin == TAG_VIEW {
-        format!("@self.{}", target.field)
+        local::key(&target.field)
     } else {
         target.field.clone()
     }
@@ -342,14 +339,6 @@ pub(in crate::sync) fn commit(
             );
         }
     }
-    requirements::Revision::prepare(
-        root,
-        sources,
-        &snapshot.files,
-        defs,
-        report.outlines_complete,
-    )?
-    .check(report, &snapshot.files, Default::default())?;
     reorder::property::publish(root, writes, active, || {
         if uses(root, target, &report.files)? != changes.uses {
             return Err(stale());

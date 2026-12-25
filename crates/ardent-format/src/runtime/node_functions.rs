@@ -132,6 +132,11 @@ impl NodeFunctions {
         Ok(entries)
     }
 
+    /// A provider revision can change the meaning of an otherwise identical signature.
+    pub fn revision(&self) -> &str {
+        &self.plugin.revision_hash
+    }
+
     pub fn signatures(&self) -> Vec<Signature> {
         self.entries.values().map(|f| f.signature.clone()).collect()
     }

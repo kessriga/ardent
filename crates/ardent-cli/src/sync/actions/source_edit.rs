@@ -10,7 +10,7 @@ use ardent_core::tags::TagDefinitions;
 use ardent_core::view::ViewFile;
 use ardent_format::FormatPlugin;
 
-use super::{PreparedEdit, ReferenceSources, Selection, StagedSource};
+use super::{Discovery, PreparedEdit, ReferenceSources, Selection, StagedSource};
 use crate::sync::{tag_definitions, views};
 
 pub(super) struct EditSource<'a> {
@@ -68,7 +68,7 @@ pub(crate) fn inspect_single(
             set_property: properties,
             ..Default::default()
         };
-        source.explain(&mut offers, &|| true)?;
+        source.explain(Discovery::Actions, &mut offers, &|| true)?;
         Ok(offers)
     })
 }

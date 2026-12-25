@@ -302,7 +302,7 @@ entries:
     fields:
       tags: [example]
       example.target: root
-      '@self.sample': node.content # keep this comment
+      'self.sample': node.content # keep this comment
       disabled-actions: ['set-property node.content']
     owned-empty: [root.description]
 "#;
@@ -338,7 +338,7 @@ entries:
         assert!(view.contains("# keep this comment"));
         let entry = &read(&view)?["entries"][0];
         assert_eq!(entry["fields"]["example.target"], "system.root");
-        assert_eq!(entry["fields"]["@self.sample"], "node.content");
+        assert_eq!(entry["fields"]["self.sample"], "node.content");
         assert_eq!(
             entry["fields"]["disabled-actions"],
             json!(["set-property system.node.content"])

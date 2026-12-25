@@ -1,12 +1,12 @@
 //! Project tag drafts shared by outline and hosted-agent clients.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use serde::{Deserialize, Serialize};
 
 use crate::actions::DraftProperty;
 use crate::properties::{DeclarationField, EditTarget};
-use crate::tags::{ResolvedProperty, Rule, TAG, TagDefinitions, ValueType};
+use crate::tags::{ResolvedProperty, Rule, TAG, TagDefinitions};
 use crate::view::FieldValue;
 
 /// Successful absence stays distinct from a property with no calculation.
@@ -52,8 +52,7 @@ impl TagDraft {
         }
     }
 
-    /// Include answered inputs for validation even if a later tag choice supplies a default.
-    pub fn required_fields(&self, defs: &TagDefinitions) -> io::Result<Vec<DraftProperty>> {
+    pub fn check_identity(&self, defs: &TagDefinitions) -> io::Result<()> {
         if !defs.can_create_tag(&self.name) {
             return Err(io::Error::other(format!(
                 "Invalid, reserved or already used tag name: {}",
@@ -66,98 +65,78 @@ impl TagDraft {
                 self.type_tag
             )));
         }
-        let tags = match self.fields.get("system.root.tags") {
-            Some(text) => {
-                let Some(FieldValue::Texts(tags)) = ValueType::TagList.parse(text) else {
+        Ok(())
+    }
+
+    /// Parse each explicit contribution once, then check its owner against the proposed tags.
+    pub fn resolve(&self, defs: &TagDefinitions) -> io::Result<TagInputs<'_>> {
+        self.check_identity(defs)?;
+        let mut fields = Vec::with_capacity(self.fields.len());
+        let mut tags = Vec::new();
+        for (key, text) in &self.fields {
+            let def = defs
+                .property_definition(key)
+                .ok_or_else(|| io::Error::other(format!("Unknown property {key}")))?;
+            let field = DraftProperty::stored_binding(key, def).map_err(io::Error::other)?;
+            let value = field
+                .parse_value(text)
+                .ok_or_else(|| io::Error::other(format!("Invalid value for {key}")))?;
+            if key == "system.root.tags" {
+                let FieldValue::Texts(ids) = &value else {
                     return Err(io::Error::other("Invalid value for system.root.tags"));
                 };
-                tags
+                tags.clone_from(ids);
             }
-            None => Vec::new(),
-        };
-        let proposed = defs.with_draft_tag(&self.name, &self.type_tag, tags);
-        let mut fields = Vec::new();
-        for key in proposed
-            .requirements(&self.name, &[])
-            .map_err(io::Error::other)?
-            .into_keys()
-        {
-            let def = defs
-                .property_definition(&key)
-                .ok_or_else(|| io::Error::other(format!("Unknown property {key}")))?;
-            if proposed.derived_property(&self.name, &[], &key)
-                || declaration_key(&key).is_none()
-                    && proposed.tag_field_kind(&self.name, &key).is_none()
-                || !self.fields.contains_key(&key)
-                    && proposed.custom_formula(&def).is_none()
-                    && proposed
-                        .resolve_tag_property(&TagResults::new(), &self.name, &key)
-                        .required()
-                        .is_ok()
-            {
-                continue;
-            }
-            let suggestion = defs.suggestion(&key, &def);
-            let mut field = DraftProperty::required_stored(&key, def).map_err(io::Error::other)?;
-            field.suggestion = suggestion.filter(|value| field.parse_value(value).is_some());
-            fields.push(field);
+            fields.push((field, value));
         }
-        Ok(fields)
-    }
-
-    pub fn values(&self, defs: &TagDefinitions) -> io::Result<BTreeMap<String, FieldValue>> {
-        let fields = self.required_fields(defs)?;
-        for field in &fields {
-            let key = field.declaration.as_str();
-            if !self.fields.contains_key(key)
-                && defs
-                    .property_definition(key)
-                    .is_none_or(|def| defs.custom_formula(&def).is_none())
-            {
-                return Err(io::Error::other(format!("{key} is required")));
-            }
-        }
-        self.supplied_values(defs, fields)
-    }
-
-    fn supplied_values(
-        &self,
-        defs: &TagDefinitions,
-        fields: Vec<DraftProperty>,
-    ) -> io::Result<BTreeMap<String, FieldValue>> {
-        let mut values = BTreeMap::new();
-        for field in fields {
-            let key = field.declaration.as_str();
-            let Some(input) = self.fields.get(key) else {
-                continue;
-            };
-            let value = field
-                .parse_value(input)
-                .ok_or_else(|| io::Error::other(format!("Invalid value for {key}")))?;
-            if field.value_type.choice_kind() == ValueType::Tag {
-                let items = field
-                    .value_type
-                    .list_items(&value)
-                    .unwrap_or_else(|| vec![value.clone()]);
-                if items
-                    .iter()
-                    .any(|item| !matches!(item, FieldValue::Text(id) if defs.contains_tag(id)))
+        if !fields.is_empty() {
+            let proposed = defs.with_draft_tag(&self.name, &self.type_tag, tags);
+            let keys = proposed
+                .creation_property_keys(&self.name)
+                .map_err(io::Error::other)?
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            for (field, _) in &fields {
+                let key = &field.declaration;
+                if !keys.contains(key)
+                    || proposed.derived_property(&self.name, &[], key)
+                    || declaration_key(key).is_none()
+                        && proposed.tag_field_kind(&self.name, key).is_none()
                 {
-                    return Err(io::Error::other(format!("Unknown tag for {key}")));
+                    return Err(io::Error::other(format!(
+                        "Unexpected tag creation field {key}"
+                    )));
                 }
             }
-            values.insert(field.declaration, value);
         }
-        if values.len() != self.fields.len() {
-            return Err(io::Error::other("Unexpected tag creation field"));
-        }
-        Ok(values)
+        Ok(TagInputs {
+            name: &self.name,
+            base: &self.type_tag,
+            fields,
+        })
+    }
+}
+
+pub struct TagInputs<'a> {
+    name: &'a str,
+    base: &'a str,
+    fields: Vec<(DraftProperty, FieldValue)>,
+}
+
+impl<'a> TagInputs<'a> {
+    pub fn name(&self) -> &'a str {
+        self.name
     }
 
-    /// Encode supplied fields for evaluation. The caller must check outstanding requirements before saving.
-    pub fn proposed_declaration(&self, defs: &TagDefinitions) -> io::Result<serde_json::Value> {
-        let mut entry = serde_json::json!({"base": self.type_tag});
-        for (key, value) in self.supplied_values(defs, self.required_fields(defs)?)? {
+    pub fn fields(&self) -> &[(DraftProperty, FieldValue)] {
+        &self.fields
+    }
+
+    /// Encode the same contributions that the host checked.
+    pub fn into_declaration(self) -> io::Result<serde_json::Value> {
+        let mut entry = serde_json::json!({"base": self.base});
+        for (field, value) in self.fields {
+            let key = field.declaration;
             match declaration_key(&key) {
                 Some("invariants") => {
                     let FieldValue::Texts(items) = value else {
@@ -178,18 +157,43 @@ impl TagDraft {
     }
 }
 
+/// A draft and the host's approval of its exact proposed write travel together.
+#[derive(Debug)]
+pub struct TagReview {
+    draft: TagDraft,
+    catalog_revision: String,
+    digest: String,
+}
+
+impl TagReview {
+    pub fn new(draft: TagDraft, catalog_revision: String, digest: String) -> Self {
+        Self {
+            draft,
+            catalog_revision,
+            digest,
+        }
+    }
+
+    pub fn draft(&self) -> &TagDraft {
+        &self.draft
+    }
+
+    pub fn catalog_revision(&self) -> &str {
+        &self.catalog_revision
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+}
+
 /// All mutations recheck the reviewed state while holding the project lock.
 pub trait TagHost {
     fn catalog(&self, active: &dyn Fn() -> bool) -> io::Result<TagCatalog>;
-    fn preview_tag(
-        &self,
-        draft: &TagDraft,
-        active: &dyn Fn() -> bool,
-    ) -> io::Result<(String, Vec<DraftProperty>)>;
+    fn preview_tag(&self, draft: &TagDraft, active: &dyn Fn() -> bool) -> io::Result<TagReview>;
     fn create_tag(
         &self,
-        draft: &TagDraft,
-        revision: &str,
+        review: &TagReview,
         assign: Option<&EditTarget>,
         active: &dyn Fn() -> bool,
     ) -> io::Result<()>;
@@ -241,6 +245,7 @@ mod tests {
             .parse_with_namespaces(text, &namespace)?
             .tag_definitions;
         for id in [
+            "self",
             "system.root",
             "system.mine.nested",
             "markdown.new",
@@ -250,10 +255,7 @@ mod tests {
             "bad..name",
         ] {
             assert!(!defs.can_create_tag(id), "{id}");
-            assert!(
-                TagDraft::new(id.into()).required_fields(&defs).is_err(),
-                "{id}"
-            );
+            assert!(TagDraft::new(id.into()).resolve(&defs).is_err(), "{id}");
             let candidate = format!("{text}tag-definitions: {{{id}: {{}}}}\n");
             assert!(
                 ConfigScope::Project
@@ -262,9 +264,15 @@ mod tests {
                 "{id}"
             );
         }
-        for id in ["markdown", "parser.new", "mine.deep.new"] {
+        for id in [
+            "self.review",
+            "selfish",
+            "markdown",
+            "parser.new",
+            "mine.deep.new",
+        ] {
             let draft = TagDraft::new(id.into());
-            assert!(draft.values(&defs)?.is_empty(), "{id}");
+            assert!(draft.resolve(&defs)?.fields().is_empty(), "{id}");
             let candidate = format!("{text}tag-definitions: {{{id}: {{}}}}\n");
             assert!(
                 ConfigScope::Project

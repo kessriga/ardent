@@ -19,7 +19,7 @@ const GREEN: Color = Color::Rgb(0, 255, 0);
 fn copied_color_properties_preview_their_local_value() -> io::Result<()> {
     use ardent_core::tags::PropertyDefinition;
 
-    let key = "@self:entry.color";
+    let key = "self:entry.color";
     let load = |_: &str| {
         let mut doc = document(Rgb(0, 0, 255));
         let properties = Arc::make_mut(&mut doc.properties).entry(0).or_default();

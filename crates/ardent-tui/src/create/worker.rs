@@ -5,27 +5,15 @@ use std::{io, slice};
 
 use ardent_core::actions::ActionId;
 use ardent_core::actions::{
-    ActionPreview, CreateSignature, Created, DraftProperty, PreviewRequest, SiblingPlacement,
-    SourceActions,
+    ActionPreview, CreateSignature, Created, PreviewRequest, SiblingPlacement, SourceActions,
 };
-use ardent_core::commands::{Command, CommandError, NodeCommand, NodeCommands, Target};
+use ardent_core::commands::{Command, NodeCommands, Target};
 use ardent_core::properties::SaveError;
 use crossterm::event::KeyEvent;
 
 use super::Pick;
 use crate::message_bar::Bar;
 use crate::tree::OpenRows;
-
-pub(super) struct DraftCommand {
-    pub command: Arc<Command>,
-    pub fields: Vec<DraftProperty>,
-}
-
-impl DraftCommand {
-    fn bound(&self) -> Result<NodeCommand<'_>, CommandError> {
-        Ok(self.command.node_command()?.with_draft_fields(&self.fields))
-    }
-}
 
 pub(super) enum Operation {
     List(NodeCommands),
@@ -35,9 +23,9 @@ pub(super) enum Operation {
     Refresh {
         selected: Option<String>,
     },
-    Preview(PreviewRequest, Option<DraftCommand>),
+    Preview(PreviewRequest, Option<Arc<Command>>),
     Create {
-        command: Option<DraftCommand>,
+        command: Option<Arc<Command>>,
         request: PreviewRequest,
         digest: String,
     },
@@ -200,7 +188,7 @@ impl Pending {
                 Operation::Preview(request, command) => {
                     let result = match command {
                         Some(cmd) => {
-                            cmd.bound()?
+                            cmd.node_command()?
                                 .preview(&mut *service, &request, &still_active)?
                         }
                         None => service.preview(&target, &hash, &request, &still_active)?,
@@ -213,7 +201,10 @@ impl Pending {
                     digest,
                 } => {
                     let created = match command {
-                        Some(cmd) => cmd.bound()?.approve(&mut *service, &request, &digest)?,
+                        Some(cmd) => {
+                            cmd.node_command()?
+                                .approve(&mut *service, &request, &digest)?
+                        }
                         None => service.execute_preview(&target, &hash, &request, &digest)?,
                     };
                     Ok(Response::Created(created, None))

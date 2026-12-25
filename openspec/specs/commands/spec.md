@@ -30,8 +30,8 @@ cancellation or a diagnostic.
 
 #### Scenario: Create a permitted child
 
-- **WHEN** a caller runs the create command on a Rust impl that permits `rust.fn` and supplies the name `reset`
-- **THEN** Ardent prepares the existing create-node action and collects any outstanding required values
+- **WHEN** a caller runs `>create rust.fn --name reset` on a Rust impl that permits `rust.fn`
+- **THEN** Ardent prepares the existing create-node action and collects any missing construction inputs
 - **AND** after confirmation the result identifies the new function by its node path after sync
 
 #### Scenario: Request a denied action directly
@@ -84,8 +84,8 @@ plugin SHALL have no direct write access through the command interface.
 ### Requirement: Enforce rules after command interaction
 
 A command SHALL submit each underlying action for the same checks as a direct request. Ardent SHALL bind the action to
-the original target and use the actual action arguments. Returning from a prompt or approving a review SHALL preserve
-the requirement to check current preconditions and proposed invariants before writing.
+the original target and use the actual action arguments. After a prompt or approval, Ardent SHALL recheck permissions
+and preconditions before writing. It SHALL report failed invariants on the resulting entity.
 
 #### Scenario: An action becomes unavailable during a prompt
 
@@ -96,4 +96,4 @@ the requirement to check current preconditions and proposed invariants before wr
 #### Scenario: A command proposes an invalid property change
 
 - **WHEN** a plugin command returns a value that violates an invariant and the reader approves the proposal
-- **THEN** the host reports the same failure as a direct edit and leaves the property unchanged
+- **THEN** the host saves the value and reports the same invariant failure as a direct edit

@@ -250,6 +250,7 @@ pub(in crate::sync) fn publish(
     journal.write_all(text.as_bytes())?;
     journal.as_file().sync_all()?;
     let parent = layout::PublishedDirectory::capture(dir)?;
+    restrict_if_cancelled(active)?;
     receipt.originals(dir)?;
     validate_inputs()?;
     restrict_if_cancelled(active)?;

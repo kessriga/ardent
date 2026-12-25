@@ -12,9 +12,7 @@ use ardent_core::tags::{DISABLED_ACTIONS, NODE, TagDefinitions, TagSource};
 use ardent_core::view::{Status, ViewEntry};
 use ardent_format::{FormatPlugin, MAX_SOURCE_BYTES};
 
-use super::{Context, files, read_regular, rename, reorder, requirements, resolve};
-use crate::sync::actions::discovery;
-use crate::sync::validation::{Proposal, RequiredValues};
+use super::{Context, children, files, read_regular, rename, reorder, resolve};
 use crate::sync::{self, Report, definition_edit, hash_part};
 use references::Edit;
 
@@ -87,7 +85,7 @@ impl Snapshot {
             }
         }
         // A missing anchor can move into a tracked source with no tag view of its own.
-        if moved || requirements::has_value_checks(&report.tag_definitions, &files) {
+        if moved {
             for (file, format) in tracked {
                 if outlines.contains_key(file) {
                     continue;
@@ -128,7 +126,6 @@ impl Snapshot {
         dir: &Path,
         report: &mut Report,
         edit: &Edit<'_>,
-        validate: impl FnOnce(&Report, &TagDefinitions, Context, &files::Files) -> io::Result<()>,
     ) -> io::Result<(Writes, usize)> {
         let defs = &report.tag_definitions;
         let (updated, next, mut uses) = config::change(dir, &self.config, defs, edit)?;
@@ -137,18 +134,15 @@ impl Snapshot {
             writes.insert(FILE_NAME.into(), (Some(self.config), updated));
         }
         let literals = next.fixed_string_fields();
-        let current = requirements::Revision::prepare(
+        children::project(
             dir,
-            Context {
-                outlines: self.context.outlines.clone(),
-                ..Default::default()
-            },
+            &mut self.context,
             &self.files,
+            &Default::default(),
             defs,
             self.complete,
         )?;
-        report.reference_targets = current.targets.unwrap_or_default();
-        let index = current.context.index();
+        let index = self.context.index();
         for (path, stored) in &mut self.files {
             let mut changed = false;
             for entry in &mut stored.view.entries {
@@ -191,7 +185,6 @@ impl Snapshot {
                 );
             }
         }
-        validate(report, &next, self.context, &self.files)?;
         Ok((writes, uses))
     }
 }
@@ -343,7 +336,6 @@ pub(crate) fn preview(dir: &Path, report: &mut Report, name: &str) -> io::Result
             old: name,
             new: None,
         },
-        |_, _, _, _| Ok(()),
     )?;
     Ok((count, revision))
 }
@@ -360,35 +352,12 @@ pub(crate) fn commit(
     if snapshot.revision != revision {
         return Err(stale());
     }
-    if replacement.is_none()
-        || report.tag_definitions.has_invariants()
-        || report.tag_definitions.has_project_requirements()
-    {
-        discovery::load_required_views(dir, report)?;
-    }
-    let complete = snapshot.complete;
     let (writes, _) = snapshot.change(
         dir,
         report,
         &Edit {
             old: name,
             new: replacement,
-        },
-        |report, candidate, sources, files| {
-            let proposed =
-                requirements::Revision::prepare(dir, sources, files, candidate, complete)?;
-            proposed.check(
-                report,
-                files,
-                Proposal {
-                    values: if replacement.is_none() {
-                        RequiredValues::All
-                    } else {
-                        RequiredValues::Calculated
-                    },
-                    ..Default::default()
-                },
-            )
         },
     )?;
     reorder::property::publish(dir, writes, active, || {

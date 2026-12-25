@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::{MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions};
+use ardent_core::tags::{MemberDefinition, PropertyDefinition, TAG_VIEW, TagDefinitions, local};
 use ardent_core::theme::Rgb;
 
 #[cfg(test)]
@@ -82,10 +82,9 @@ impl InspectionSubject {
     fn title(&self, doc: &Document, row: &folds::Row<'_>) -> String {
         match self {
             Self::Property { key, .. }
-                if let Some(local) = key
-                    .strip_prefix("@self:")
-                    .and_then(|s| s.split_once('.').map(|(_, name)| name))
-                    .or_else(|| key.strip_prefix("@self.")) =>
+                if let Some(local) = local::parts(key)
+                    .map(|(_, name)| name)
+                    .or_else(|| local::name(key)) =>
             {
                 row.node_property
                     .and_then(|(node, _)| doc.property_owner_name(node))
@@ -131,6 +130,7 @@ pub(super) struct Inspection {
     pub title: String,
     pub subject: InspectionSubject,
     origin: InspectionOrigin,
+    pub node_property: Option<(usize, usize)>,
     pub folds: Folds,
     fields: Vec<folds::Field>,
     pub row: usize,
@@ -189,7 +189,7 @@ impl PropertyCursor {
 
 impl Document {
     fn local_declaration(&self, key: &str) -> Option<(usize, &MemberDefinition)> {
-        let (entry, name) = key.strip_prefix("@self:")?.split_once('.')?;
+        let (entry, name) = local::parts(key)?;
         let (node, members) = self.local_members.get(entry)?;
         Some((*node, members.get(name)?))
     }
@@ -251,7 +251,7 @@ impl Document {
         let mut definition = self
             .definition(key)
             .unwrap_or_else(|| PropertyDefinition::new("String", property.inline));
-        if !key.starts_with("@self.")
+        if local::name(key).is_none()
             && let Some(receiver) = self.outline.nodes.get(node)
             && self
                 .tag_definitions
@@ -301,6 +301,7 @@ impl Page {
                 title: id.to_owned(),
                 subject,
                 origin: InspectionOrigin::Fold(vec![id.into()]),
+                node_property: None,
                 folds: Folds::default(),
                 fields,
                 row: 0,
@@ -378,6 +379,7 @@ impl Page {
             title: subject.title(&self.document, row),
             subject,
             origin,
+            node_property: row.node_property,
             folds: Folds::default(),
             fields,
             row: 0,
@@ -457,6 +459,7 @@ impl Page {
                 break;
             }
             inspection.title = current.title;
+            inspection.node_property = current.node_property;
             inspection.fields = current.fields;
             let metadata = inspection.subject.source(&inspection.fields);
             let rows = self.fold_rows(cursor.list, Some(metadata), &inspection.folds);

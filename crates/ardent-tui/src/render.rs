@@ -403,6 +403,12 @@ fn document(frame: &mut Frame<'_>, area: Rect, browser: &Browser) -> Paging {
         return Paging::default();
     }
     let title = match browser.settings_scope {
+        _ if matches!(browser.screen(), Some(Screen::Outline(page)) if page.errors.is_some()) => {
+            format!(
+                "Errors  {}",
+                printable(browser.open_path().unwrap_or_default())
+            )
+        }
         Some(crate::SettingsScope::Project) => "Project Settings".to_owned(),
         Some(crate::SettingsScope::User) => "User Settings".to_owned(),
         None => browser.open_path().map_or_else(
@@ -530,6 +536,31 @@ fn outline_rows(
     dropdown_visible_rows: u16,
     menu: Option<&Menu>,
 ) {
+    let height = usize::from(nodes.height);
+    if let Some(errors) = &open.errors {
+        let tree = &errors.tree;
+        let position = tree
+            .visible()
+            .take_while(|&row| row != tree.selected)
+            .count();
+        let start = position.saturating_sub(height.saturating_sub(1));
+        let lines = tree.visible().skip(start).take(height).map(|row| {
+            let (depth, marker) = tree.row_prefix(row);
+            let entry = &errors.rows[row];
+            let marker = if entry.is_property() {
+                PROPERTY_MARKER
+            } else {
+                marker
+            };
+            let guides = Guides::new(
+                tree.siblings(row, None),
+                outline_indent(depth, nodes.width.into()),
+            );
+            guides.line(Line::raw(format!("{marker} {}", printable(&entry.text))), 0)
+        });
+        selected_list(frame, nodes, lines, position - start);
+        return;
+    }
     let selected = open.tree.selected;
     let inline = open
         .cursor
@@ -628,7 +659,6 @@ fn outline_rows(
         outline_line(open, index, field, nodes.width, theme, focused_row)
     };
     let node_position = rows().take_while(|(index, _)| *index != selected).count();
-    let height = usize::from(nodes.height);
     if let Some(input) = open.tag_input.as_ref().filter(|input| !input.deleting()) {
         if nodes.is_empty() {
             return;
@@ -1249,8 +1279,9 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            declaration_errors: Vec::new(),
             invariant_failures: Default::default(),
-            requirement_errors: Default::default(),
+            property_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
             empty_strings: Default::default(),
@@ -1696,8 +1727,9 @@ mod tests {
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
                 expressions: Default::default(),
+                declaration_errors: Vec::new(),
                 invariant_failures: Default::default(),
-                requirement_errors: Default::default(),
+                property_errors: Default::default(),
                 tag_results: Default::default(),
                 local_values: Default::default(),
                 empty_strings: Default::default(),
@@ -1755,8 +1787,9 @@ mod tests {
                 tag_definitions: Default::default(),
                 view_declarations: Default::default(),
                 expressions: Default::default(),
+                declaration_errors: Vec::new(),
                 invariant_failures: Default::default(),
-                requirement_errors: Default::default(),
+                property_errors: Default::default(),
                 tag_results: Default::default(),
                 local_values: Default::default(),
                 empty_strings: Default::default(),
@@ -1813,8 +1846,9 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            declaration_errors: Vec::new(),
             invariant_failures: Default::default(),
-            requirement_errors: Default::default(),
+            property_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
             empty_strings: Default::default(),

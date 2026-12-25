@@ -13,6 +13,7 @@ browser:
       show_tags: T
       show_settings: S
       show_commands: C
+      show_errors: E
       previous: k
       next: j
       left: []
@@ -28,6 +29,7 @@ browser:
       show_tags: T
       show_settings: S
       show_commands: C
+      show_errors: E
       assign_tag: t
       previous: [k, Up]
       next: [j, Down]
@@ -57,6 +59,7 @@ browser:
       page_up: PageUp
       page_down: PageDown
     source:
+      show_errors: E
       show_properties: p
       toggle_properties: Tab
       previous: k

@@ -150,28 +150,11 @@ impl TagDefinitions {
         if old.is_none() && !tag.owned_empty.remove(key) {
             return Err(format!("{owner}: no local {key}"));
         }
-        if self
-            .property_for(owner, &[], key)
-            .is_some_and(|d| d.required && self.custom_formula(&d).is_none())
-            && self.tag_property_value(owner, key).is_none()
-        {
-            let tag = self.tag_fields_mut(owner).ok_or("Missing tag")?;
-            if let Some(value) = old {
-                tag.fields.insert(key.into(), value);
-            } else {
-                tag.owned_empty.insert(key.into());
-            }
-            return Err(format!("{key} is required"));
-        }
         Ok(())
     }
 
     pub fn unset_tag_field(&mut self, owner: &str, key: &str) -> Result<(), String> {
-        if self.tag_field_kind(owner, key).is_none()
-            || self
-                .property_for(owner, &[], key)
-                .is_none_or(|definition| definition.required)
-        {
+        if self.tag_field_kind(owner, key).is_none() || self.property_definition(key).is_none() {
             return Err(format!("{owner}: cannot unset {key}"));
         }
         let tag = self
@@ -193,10 +176,10 @@ impl TagDefinitions {
             return Err(format!("{owner} has no writable property {key:?}"));
         }
         let value = self
-            .property_for(owner, &[], key)
+            .property_definition(key)
             .and_then(|definition| definition.parse(draft))
             .ok_or_else(|| format!("{owner}: invalid value for {key}"))?;
-        self.set_typed_tag_field(owner, key, value.clone())?;
+        self.store_tag_field(owner, key, value.clone())?;
         Ok(Some(value))
     }
 
@@ -210,7 +193,7 @@ impl TagDefinitions {
             .tag_field_kind(owner, key)
             .ok_or_else(|| format!("{owner} has no writable property {key:?}"))?;
         let definition = self
-            .property_for(owner, &[], key)
+            .property_definition(key)
             .ok_or_else(|| format!("unknown property {key}"))?;
         if kind
             .display(&value)
@@ -219,6 +202,10 @@ impl TagDefinitions {
         {
             return Err(format!("{owner}: invalid value for {key}"));
         }
+        self.store_tag_field(owner, key, value)
+    }
+
+    fn store_tag_field(&mut self, owner: &str, key: &str, value: FieldValue) -> Result<(), String> {
         let tag = self
             .tag_fields_mut(owner)
             .ok_or("expected a project tag or extension")?;
@@ -263,9 +250,7 @@ impl TagDefinitions {
                     || (complete && key != "system.node.label" && !owners.contains(owner))
                     || (!deferred(key)
                         && (self.tag_value_member(id, key).is_none()
-                            || self
-                                .property_for(id, &[], key)
-                                .is_none_or(|definition| definition.required)))
+                            || self.property_definition(key).is_none()))
                 {
                     return Err(format!("{id}: cannot mark {key:?} owned-empty"));
                 }
@@ -287,10 +272,7 @@ impl TagDefinitions {
                     ));
                 }
                 let kind = member.settings().0;
-                let mut definition = member.property_definition();
-                definition.required |= self
-                    .requirements(id, &[])
-                    .is_ok_and(|set| set.contains_key(key));
+                let definition = member.property_definition();
                 if kind
                     .display(&value.value())
                     .and_then(|text| definition.parse(&text))

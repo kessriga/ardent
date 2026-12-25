@@ -16,7 +16,7 @@ use super::{Plan, Step};
 use crate::sync::{self, Project};
 
 fn create() -> Value {
-    json!({"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","reset"]})
+    json!({"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn"],"initialization":[{"owner":".","declaration":"system.root.name","value":"reset"}]})
 }
 
 fn set_property(step: usize, property: &str) -> Value {
@@ -24,9 +24,19 @@ fn set_property(step: usize, property: &str) -> Value {
 }
 
 #[test]
-fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::Result<()> {
+fn chained_properties_can_repair_a_violation_on_the_created_function() -> io::Result<()> {
     let source = b"impl Engine {}\n";
     let (dir, project) = rust_project(source)?;
+    fs::write(
+        dir.path().join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {rust: {}}
+tag-extensions:
+  rust.fn:
+    invariants:
+      - {name: naming, formula: 'node.name != "reset"', message: Choose a different name}
+"#,
+    )?;
     let plan = serde_json::from_value::<Plan>(json!({"steps":[create(),
         {"reason":"User request","verb":"set-property","target":{"step":1},"arguments":["return-type","u32"]},
         {"reason":"User request","verb":"set-property","target":{"step":2},"arguments":["name","clear"]},
@@ -42,6 +52,16 @@ fn chained_properties_follow_the_function_created_by_the_approved_plan() -> io::
         fs::read_to_string(dir.path().join("a.rs"))?,
         "impl Engine {\n    pub fn clear() -> u32 {}\n}\n"
     );
+    let report = sync::run(dir.path()).map_err(|error| io::Error::other(error.to_string()))?;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert!(
+        !report
+            .warnings
+            .iter()
+            .any(|m| m.contains("Choose a different name")),
+        "{:?}",
+        report.warnings
+    );
     Ok(())
 }
 
@@ -52,8 +72,8 @@ fn review_and_apply_a_complete_function_implementation() -> io::Result<()> {
     let file = dir.path().join("a.rs");
     let body = "\n    (1..=n).try_fold(1_u64, |acc, i| acc.checked_mul(i))\n";
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
-        {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.fn","factorial"]},
-        {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#fn factorial/params"},"arguments":["rust.parameter","n","u64"]},
+        {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs"},"arguments":["rust.fn"],"initialization":[{"owner":".","declaration":"system.root.name","value":"factorial"}]},
+        {"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#fn factorial/params"},"arguments":["rust.parameter"],"initialization":[{"owner":".","declaration":"system.root.name","value":"n"}, {"owner":".","declaration":"rust.parameter.declared-type","value":"u64"}]},
         {"reason":"Return None when multiplication overflows.","verb":"set-property","target":{"step":1},"arguments":["return-type","Option<u64>"]},
         {"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#fn factorial/body"},"arguments":["system.node.content",body]}
     ]}))?;
@@ -126,21 +146,21 @@ fn previews_the_properties_of_the_created_field_before_writing() -> io::Result<(
     let config = fs::read(metadata.join("config.yaml"))?;
     let propose = |parent, args, property, value| -> io::Result<Plan> {
         Ok(serde_json::from_value(json!({"steps":[
-            {"reason":"User request","verb":"create-node","target":{"node_path":parent},"arguments":args},
+            {"reason":"User request","verb":"create-node","target":{"node_path":parent},"arguments":["rust.field"],"initialization":args},
             {"reason":"User request","verb":"set-property","target":{"step":1},"arguments":[property,value]}
         ]}))?)
     };
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let tuple = propose(
         "a.rs#struct Tuple",
-        json!(["rust.field", "u32"]),
+        json!([{"owner":".","declaration":"rust.field.declared-type","value":"u32"}]),
         "system.root.name",
         "count",
     )?;
     assert!(tuple.review(&project, &mut revisions, &|| true).is_err());
     let named = propose(
         "a.rs#struct Counters",
-        json!(["rust.field", "count", "u32"]),
+        json!([{"owner":".","declaration":"system.root.name","value":"count"}, {"owner":".","declaration":"rust.field.declared-type","value":"u32"}]),
         "declared-type",
         "u64",
     )?;
@@ -239,7 +259,9 @@ fn a_union_preview_keeps_owner_qualified_values_and_commits_only_the_reviewed_re
             .is_err()
     );
     invalid.initialization.pop();
-    invalid.initialization[0].owner = "foreign".into();
+    invalid
+        .initialization
+        .push(bind("foreign", "review.note", "value"));
     assert!(
         project
             .preview(file, &revision, &invalid, &|| true)
@@ -289,7 +311,7 @@ fn a_previewed_checkbox_exposes_its_qualified_boolean_property() -> io::Result<(
         .path
         .as_str();
     let proposal = json!({"steps":[
-        {"reason":"User request","verb":"create-node","target":{"node_path":list},"arguments":["markdown.checkbox","review"]},
+        {"reason":"User request","verb":"create-node","target":{"node_path":list},"arguments":["markdown.checkbox"],"initialization":[{"owner":".","declaration":"system.node.content","value":"review"}]},
         {"reason":"User request","verb":"set-property","target":{"step":1},"arguments":["markdown.checkbox.checked","true"]}
     ]});
     let mut revisions = BTreeMap::from([("a.md".into(), revision)]);
@@ -602,7 +624,7 @@ fn reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals() -> io::
         };
         assert!(matches!(
             project.preview_agent_action(target, &revisions["a.rs"], request, &|| true)?,
-            ActionPreview::Complete { .. }
+            (ActionPreview::Complete { .. }, _)
         ));
         let plan: Plan = serde_json::from_value(json!({"steps":[{
             "reason":"Implement the requested body","verb":"set-property",
@@ -622,6 +644,23 @@ fn reviewed_rust_body_uses_the_enclosing_layout_and_preserves_literals() -> io::
 
 fn rust_project(source: &[u8]) -> io::Result<(tempfile::TempDir, Project)> {
     format_project("rust", "a.rs", source)
+}
+
+fn install_deadline(metadata: &Path, node: &str) -> io::Result<()> {
+    let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    for (name, wasm) in [("markdown-task", "view.wasm"), ("datetime", "value.wasm")] {
+        let installed = metadata.join("plugins").join(name);
+        fs::create_dir_all(&installed)?;
+        for file in ["plugin.yaml", wasm] {
+            fs::copy(release.join(name).join(file), installed.join(file))?;
+        }
+    }
+    let views = metadata.join("views/a.md");
+    fs::create_dir_all(&views)?;
+    let view = include_str!("../../../../../examples/.ardent/views/notes.md/markdown-task.yaml")
+        .replace("notes.md#list.1/item.2", node);
+    fs::write(views.join("markdown-task.yaml"), view)?;
+    Ok(())
 }
 
 fn format_project(
@@ -711,8 +750,10 @@ fn approved_plan_rejects_a_different_declaration_with_the_same_local_name() -> i
     step.bind_property(&offers.set_property, path)?;
     let plan = super::ReviewedPlan {
         tag_revisions: Default::default(),
+        positions: Default::default(),
         steps: vec![super::ReviewedStep {
             replacements: Vec::new(),
+            notes: Vec::new(),
             workspace: None,
             replaces_body: false,
             target_path: path.into(),
@@ -874,7 +915,7 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
         scope: None,
         initialization: vec![],
     };
-    let ActionPreview::Outstanding { properties, .. } =
+    let (ActionPreview::Outstanding { properties, .. }, _) =
         project.preview_agent_action(&node.path, &revision, request, &|| true)?
     else {
         return Err(io::Error::other("missing function name"));
@@ -882,7 +923,7 @@ fn grouped_create_choice_preserves_every_grantor_and_argument() -> io::Result<()
     let name = &properties[0];
     assert_eq!(name.owner, ".");
     assert_eq!(name.declaration, "system.root.name");
-    assert!(name.required);
+    assert!(name.required());
     assert_eq!(
         name.description.as_deref(),
         Some("The name of the function")
@@ -969,11 +1010,15 @@ fn source_free_children_list_their_grants_but_cannot_execute_them() -> io::Resul
             assert_eq!(choice.node_path, child.path);
             assert_eq!(choice.declaration.granted_by, [grantor]);
         }
-        assert!(
-            project
-                .execute(&child.path, Some(&revision), "rust.fn", &["example".into()])
-                .is_err()
-        );
+        let error = project
+            .execute(
+                &child.path,
+                Some(&revision),
+                "rust.fn",
+                &["--name".into(), "example".into()],
+            )
+            .expect_err("a project child has no source insertion point");
+        assert!(error.to_string().contains("not permitted"), "{error}");
         assert_eq!(fs::read(dir.path().join(file))?, source);
     }
     Ok(())
@@ -1031,7 +1076,7 @@ fn approved_actions_require_readable_ignore_rules_at_execution() -> io::Result<(
     let (dir, project) = rust_project(source)?;
     let mut plans = Vec::new();
     for step in [
-        json!({"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn","fresh"]}),
+        json!({"reason":"User request","verb":"create-node","target":{"node_path":"a.rs#impl Engine"},"arguments":["rust.fn"],"initialization":[{"owner":".","declaration":"system.root.name","value":"fresh"}]}),
         json!({"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":["visibility","pub"]}),
         json!({"reason":"User request","verb":"set-property","target":{"node_path":"a.rs#impl Engine/fn reset/body"},"arguments":["system.node.content"," 1 "]}),
         json!({"reason":"User request","verb":"delete-node","target":{"node_path":"a.rs#impl Engine/fn reset"},"arguments":[]}),
@@ -1068,7 +1113,7 @@ fn approved_deletion_returns_the_parent_to_the_next_step() -> io::Result<()> {
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(source))]);
     let plan = serde_json::from_value::<Plan>(json!({"steps":[
         {"reason":"User request","verb":"delete-node","target":{"node_path":target},"arguments":[]},
-        {"reason":"User request","verb":"create-node","target":{"step":1},"arguments":["rust.fn","fresh"]}
+        {"reason":"User request","verb":"create-node","target":{"step":1},"arguments":["rust.fn"],"initialization":[{"owner":".","declaration":"system.root.name","value":"fresh"}]}
     ]}))?;
     let plan = plan.review(&project, &mut revisions, &|| true)?;
     let review = plan.review_steps();
@@ -1299,7 +1344,7 @@ fn hosted_discovery_and_approval_preserve_the_restricted_tuple_field() -> io::Re
         initialization: vec![],
         scope: None,
     };
-    let preview = project.preview_agent_action(second, &revision, request, &|| true)?;
+    let (preview, _) = project.preview_agent_action(second, &revision, request, &|| true)?;
     let public = serde_json::to_value(preview)?;
     assert_eq!(public["status"], "complete");
     assert_eq!(public["node_path"], first);
@@ -1455,17 +1500,14 @@ tag-extensions:
     preconditions:
       create-node:
         - name: locked
-          formula: arguments["child-type"] != "markdown.heading"
+          formula: arguments["child-type"] != tag("markdown.heading")
           message: Cannot create headings
 "#,
     )?;
     let (_, revision) = project.agent_outline("a.md", source, &|| true)?;
-    assert!(
-        project
-            .list(parent, &revision)?
-            .iter()
-            .all(|c| c.child_type != child)
-    );
+    let choices = project.list(parent, &revision)?;
+    assert!(choices.iter().all(|c| c.child_type != child));
+    assert!(choices.iter().any(|c| c.child_type == "markdown.paragraph"));
     let request = PreviewRequest {
         verb: ActionId::CreateNode,
         arguments: vec![child.into()],
@@ -1503,7 +1545,7 @@ tag-extensions:
     let path = "a.md#A";
     assert!(project.discover(path, None)?.is_empty());
     let mut selected = project.select(path, None, Some(&|| true))?;
-    let offers = selected.collect_offers(path, &|| true)?;
+    let offers = selected.listed_actions(path, &|| true)?;
     assert!(offers.delete.is_none());
     assert!(offers.blocked[path]["delete-node"].contains("Keep heading"));
     assert!(!offers.set_property.is_empty());
@@ -1693,8 +1735,37 @@ tag-extensions:
       - {name: top, formula: 'markdown.headingLevel(node) == 1', message: Top level only}
 "#,
     )?;
-    project.execute("a.md#First", None, "markdown.paragraph", &["body".into()])?;
+    project.execute(
+        "a.md#First",
+        None,
+        "markdown.paragraph",
+        &["--content".into(), "body".into()],
+    )?;
     project.delete_at("a.md#First", None, None)?;
     assert_eq!(fs::read(dir.path().join("a.md"))?, b"# Second\n## Bad\n");
+    Ok(())
+}
+
+#[test]
+fn approved_plan_rejects_tag_view_changes_even_without_stored_inputs() -> io::Result<()> {
+    let source = b"impl Engine {}\n";
+    let (dir, project) = rust_project(source)?;
+    let (_, revision) = project.agent_outline("a.rs", source, &|| true)?;
+    let mut revisions = BTreeMap::from([("a.rs".into(), revision)]);
+    let plan = serde_json::from_value::<Plan>(json!({"steps":[create()]}))?.review(
+        &project,
+        &mut revisions,
+        &|| true,
+    )?;
+    let view = dir.path().join(".ardent/views/a.rs/@tags.yaml");
+    fs::create_dir_all(dir.path().join(".ardent/views/a.rs"))?;
+    let changed = "# new view\nschema: 1\nentries: []\n";
+    fs::write(&view, changed)?;
+    let error = plan
+        .execute(&project, revisions, &|| true, &|_, _| {})
+        .expect_err("view appeared after approval");
+    assert!(error.to_string().contains("tag view changed"), "{error}");
+    assert_eq!(fs::read_to_string(view)?, changed);
+    assert_eq!(fs::read(dir.path().join("a.rs"))?, source);
     Ok(())
 }

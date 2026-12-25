@@ -66,6 +66,60 @@ Declare commands on the provider's prototype through `⁘system.root.commands`. 
 from action grants (`@`). Recheck the underlying action before writing. Use `Formula` for pure CEL and `Operation` for a
 single action call. See [the guest guide](guests/README.md) for the interaction contract.
 
+Give each domain decision one owning module. Express its result as a type that only the owner can construct. Consumers
+may select, format and present that result. They must preserve its identity and meaning and never reconstruct the
+decision from lower-level inputs. Keep declarations separate from live data. Load live data only for an operation that
+needs it.
+
+**Ardent supplies the environment. CEL evaluates the expression. Ardent observes the execution.** No Ardent-specific
+analysis of expression structure may determine which runtime values are available. Let CEL select the variables and map
+keys it uses. Schedule calculations from actual reads. Preserve CEL text on rename, validate the proposed project and
+report newly reached errors. Verify that deferred reads give the same result or error as complete maps within the
+execution limits.
+
+Preserve a failed calculation as an error on the property. Keep its formula editable and keep independent results
+available. Preparing, transferring or caching a value never counts as reading it. Only the operation that CEL executes
+determines which data to load and observe. Every executed read, including a collection operation, must preserve the
+identity of each dependency and report provider failures that affect the read. Every failed effective value retains its
+identity and cause across evaluation, rule checks and presentation, regardless of how the value was supplied. Keep the
+original cause separate from the path of properties that led to it. Show the cause first in the Inspector. Keep the
+document's error count visible in every message bar mode when space permits.
+
+Define each Ardent operation's accepted inputs, result type and behavior in one contract. Use that contract for checking
+and execution, regardless of the number of operands. Preserve runtime identity through indexing, aliases and
+collections. Keep internal entry IDs out of CEL map keys. A local property's short name and `self`-qualified name must
+identify the same dependency when both resolve to that property. Node functions require a node. Only the current
+property's contribution can supply `replace` or `union`. Matching field names never establish identity.
+
+Each logical input has one owner and one accounting state per evaluation. A completed map owns its values and dependency
+metadata. Transfer each value once per key and record the map's full set of dependencies once. For the same executed
+reads, changing the order of membership checks, lookups and whole-map reads must preserve results, errors, dependencies
+and input cost. Charge execution fuel for every transfer and operation.
+
+Save authorized changes that the writer can represent safely. Report failed invariants and missing or invalid effective
+values on the resulting entities. Ask only for inputs an action or format needs to construct the result. Never infer
+questions from a formula or fill existing nodes when a requirement changes. Check permissions and preconditions against
+current inputs. A broken precondition prevents its action.
+
+Bind partial creation previews to the source, format, catalog and parent tags. Check supplied format inputs before
+asking for missing ones. Resolve stored flags against the scanned nodes and their writable declarations, including
+optional properties. Use the checked values for publication. Keep live reference choices out of the revision for stored
+properties. Look up targets when listing choices or checking a supplied reference. Bind every creation approval to the
+tag view revision, even when the caller supplied only format inputs.
+
+Record each input that can affect publication when the action reads it. Carry its identity and revision, including
+absence, in the prepared change. Review and execution must use those observations directly. Recheck them under lock
+before the first write. The publisher consumes a validated change once. A stale outline alone cannot establish that a
+tag assignment lost its owner. Check the current source.
+
+Bind `self` to the current node in a declaration lookup. Resolve a map key such as `self.priority` on the node that
+supplies that map, including a child or descendant. Keep the proposed property separate from the receiver’s existing
+values. Parse action inputs at the boundary. Pass each accepted value and its type to the rule and the writer. Preserve
+entity identity through CEL evaluation. Passing a reference through a collection preserves its identity. Only the
+operation that uses the reference determines which fields to request. Compare named declarations by type and qualified
+name alone for equality and list membership, even in lists that mix declaration kinds. These comparisons must neither
+request nor read the declarations' property values. Never infer the type again from display text.
+
 ## Verification gate
 
 Choose checks from the full task diff, including uncommitted changes. This rule also applies to older Backlog tasks
@@ -74,6 +128,10 @@ whose checklists list Cargo commands unconditionally.
 - During implementation and review, run only `just check-fast` after a code change or a change to build, runtime, or
   test inputs. This includes the last fix in a review round. Inputs include manifests, lockfiles, plugin packages,
   fixtures, and examples that tests read.
+- Time every `just check-fast` run from start to finish, including compilation. Keep it under 10 minutes. If a run takes
+  10 minutes or longer, use the timings to choose which slow, overlapping cases to leave to `just check`. Keep
+  regressions for the current task and representative checks for each affected workflow. Update the fast recipe, rerun
+  it, and report the elapsed time and what you excluded. Keep the full gate intact.
 - Reserve the full gate (`just check`) for task finalization, after implementation and review are complete. The
   maintainer runs it unless they delegate the run. A delegated run also waits for finalization. Leave the verification
   item in the Definition of Done unchecked until the final changes pass. Record the result in the task’s final summary.

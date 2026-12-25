@@ -5,7 +5,9 @@ mod catalog;
 use ardent_core::config::{self, PropertyEditor};
 use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
 use ardent_core::tags::PropertyChoice;
-use ardent_core::tags::{DeclarationValue, DeclaredType, MemberDefinition, TAG_VIEW, ValueType};
+use ardent_core::tags::{
+    DeclarationValue, DeclaredType, MemberDefinition, TAG_VIEW, ValueType, local,
+};
 use crossterm::event::{KeyCode, KeyEvent};
 use std::{collections::BTreeMap, io, sync::mpsc};
 
@@ -171,7 +173,7 @@ impl Page {
                 .iter()
                 .position(|n| n.path == target.node)
                 .and_then(|i| self.document.tag_entries.get(&i))
-                .map(|entry| format!("@self:{entry}.{}", target.field)),
+                .map(|entry| local::identity(entry, &target.field)),
             _ => None,
         };
         if let Some(key) = request {

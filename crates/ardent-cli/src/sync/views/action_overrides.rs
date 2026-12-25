@@ -125,7 +125,7 @@ impl action_tags::ActionTags {
                     && stored.path != link.path
                     && !pending_move
                     && file_tags
-                        .current_outline(&self.dir, path, definitions, &self.conflicts)
+                        .current_outline(self, path, definitions)
                         .is_some_and(|old| old.nodes.iter().any(|n| n.path == stored.path))
                 {
                     continue;

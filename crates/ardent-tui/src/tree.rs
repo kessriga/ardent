@@ -63,6 +63,33 @@ impl Tree {
         Self::from_order(outline, hidden_empty_nodes, order, 0)
     }
 
+    /// Each section starts with a folded heading. Lengths include the heading itself.
+    pub(super) fn sections(lengths: impl Iterator<Item = usize>) -> Option<Self> {
+        let mut rows = Vec::new();
+        for len in lengths {
+            let start = rows.len();
+            for node in start..start + len {
+                let heading = node == start;
+                rows.push(Row {
+                    node,
+                    depth: usize::from(!heading),
+                    parent: (!heading).then_some(start),
+                    end: if heading { start + len } else { node + 1 },
+                    shown: true,
+                    expanded: false,
+                    properties_open: false,
+                });
+            }
+        }
+        (!rows.is_empty()).then_some(Self {
+            rows,
+            first_row: 0,
+            projection: None,
+            selected: 0,
+            revealed_parent: None,
+        })
+    }
+
     /// Build a navigation tree in provider order, retaining the file's own child relationships for inspection.
     pub(super) fn grouped<'a>(
         &self,
@@ -198,7 +225,10 @@ impl Tree {
 
     fn next_sibling(&self, index: usize) -> Option<usize> {
         let row = &self.rows[index];
-        self.shown_from(row.end, self.rows[row.parent?].end)
+        self.shown_from(
+            row.end,
+            row.parent.map_or(self.rows.len(), |i| self.rows[i].end),
+        )
     }
 
     /// Walk from the row to its displayed root, including a draft appended to a tag group.

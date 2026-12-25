@@ -1,3 +1,5 @@
+mod location;
+
 use super::{
     Contribution, DeclarationValue, PROPERTY, Program, PropertyDefinition, PropertyReceiver,
     ResolvedProperty, TagDefinitions, ValueType,
@@ -5,13 +7,42 @@ use super::{
 use crate::commands::Operation;
 use crate::view::FieldValue;
 use ardent_model as model;
+use location::Reference;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashSet;
+use std::fmt::Display;
 
 pub const REPLACE: &str = "replace(this)";
 pub const UNION: &str = "union(this)";
 const FORMULA: &str = "system.property.formula";
+
+/// Preserve prototype order and provenance even when a nearer value wins replacement.
+#[derive(Serialize)]
+struct ListContributions<'a>(Vec<(&'a str, &'a DeclarationValue)>);
+
+impl ListContributions<'_> {
+    fn union(
+        &self,
+        kind: ValueType,
+        extra: impl IntoIterator<Item = FieldValue>,
+    ) -> Option<FieldValue> {
+        let values = self.0.iter().map(|(_, value)| value.value()).chain(extra);
+        union_lists(kind, values.collect())
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct PrototypeContributions<'a> {
+    effective: Option<FieldValue>,
+    lists: Option<ListContributions<'a>>,
+}
+
+impl PrototypeContributions<'_> {
+    pub(super) fn effective(&self) -> Option<&FieldValue> {
+        self.effective.as_ref()
+    }
+}
 
 /// Typed inputs for a caller evaluating a property formula on a tag or node.
 pub struct PropertyInputs<'a> {
@@ -43,16 +74,60 @@ impl PropertyInputs<'_> {
     }
 }
 
+pub(super) fn diagnostic(prefix: &str, reason: impl Display) -> String {
+    let line = prefix.matches('\n').count() + 1;
+    let column = prefix
+        .rsplit('\n')
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .count()
+        + 1;
+    format!("line {line}, column {column}: {reason}")
+}
+
 pub(super) fn compile(text: &str) -> Result<Program, String> {
-    let program = Program::compile(text).map_err(|error| error.to_string())?;
+    let program = Program::compile(text).map_err(|errors| match errors.errors.first() {
+        Some(error) => format!(
+            "line {}, column {}: {}",
+            error.pos.0, error.pos.1, error.msg
+        ),
+        None => errors.to_string(),
+    })?;
+    check_purity(&program)?;
+    Ok(program)
+}
+
+pub(super) fn validate_expression(key: &str, text: &str) -> Result<(), String> {
+    if let Ok(program) = Program::compile(text) {
+        check_purity(&program).map_err(|reason| format!("{key}: {reason}"))?;
+    }
+    Ok(())
+}
+
+fn check_purity(program: &Program) -> Result<(), String> {
     let references = program.references();
     if let Some(name) = Operation::function_names()
         .iter()
         .find(|name| references.has_function(name))
     {
-        return Err(format!("Action call {name} is unavailable in formulas"));
+        let reason = format!("Action call {name} is unavailable in formulas");
+        return Err(Reference::Call(name).diagnostic(program, &reason));
     }
-    Ok(program)
+    Ok(())
+}
+
+pub(super) fn check_invariant_inputs(program: &Program) -> Result<(), String> {
+    let references = program.references();
+    if let Some(name) = ["arguments", "today", "now"]
+        .into_iter()
+        .find(|key| references.has_variable(key))
+    {
+        return Err(
+            Reference::Input(name).diagnostic(program, "invariants cannot read arguments or time")
+        );
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -76,7 +151,7 @@ impl FormulaSetting {
 
     pub fn expression(&self) -> Option<&str> {
         match self {
-            Self::Expression(text) => Some(text.trim()),
+            Self::Expression(text) => Some(text),
             Self::Inherit => Some(REPLACE),
             Self::Cleared | Self::LegacyCleared => None,
         }
@@ -166,21 +241,27 @@ impl TagDefinitions {
         }
     }
 
-    pub fn custom_formula<'a>(&'a self, definition: &'a PropertyDefinition) -> Option<&'a str> {
-        self.formula(definition)
-            .filter(|text| !matches!(*text, REPLACE | UNION))
+    /// Only list properties can use the built-in union without CEL validation.
+    pub fn uses_union(&self, definition: &PropertyDefinition) -> bool {
+        definition.supports_union() && self.formula(definition) == Some(UNION)
     }
 
-    /// Only project declarations with custom expressions need the component evaluator.
-    pub fn project_formulas(
+    pub fn custom_formula<'a>(&'a self, definition: &'a PropertyDefinition) -> Option<&'a str> {
+        self.formula(definition)
+            .filter(|text| *text != REPLACE && (*text != UNION || !definition.supports_union()))
+    }
+
+    /// Include inline formulas from enabled plugins even when no receiver uses the tag.
+    pub fn declared_formulas(
         &self,
     ) -> impl Iterator<Item = (&str, String, PropertyDefinition, String)> {
-        self.project_members().flat_map(move |(owner, members)| {
-            members.iter().filter_map(move |(name, member)| {
-                let def = member.property_definition();
-                let text = self.custom_formula(&def)?.to_owned();
-                Some((owner, format!("{owner}.{name}"), def, text))
-            })
+        self.tag_names().flat_map(move |owner| {
+            self.declared_members(owner)
+                .filter_map(move |(name, member)| {
+                    let def = member.property_definition();
+                    let text = self.custom_formula(&def)?.to_owned();
+                    Some((owner, format!("{owner}.{name}"), def, text))
+                })
         })
     }
 
@@ -205,6 +286,17 @@ impl TagDefinitions {
         if key == "system.root.commands" {
             return self.command_union(base, tags).0;
         }
+        self.list_contributions(base, tags, key)
+            .ok()?
+            .union(kind, contributions.into_iter().cloned())
+    }
+
+    fn list_contributions<'a>(
+        &'a self,
+        base: &'a str,
+        tags: &'a [String],
+        key: &str,
+    ) -> Result<ListContributions<'a>, super::AssignmentError> {
         let mut values = Vec::new();
         let roots = Some(base)
             .filter(|id| self.contains_tag(id))
@@ -215,12 +307,27 @@ impl TagDefinitions {
                 .local_tag_field_value(owner, key)
                 .or_else(|| self.formats.get(owner)?.fields.get(key))
             {
-                values.push(value.value());
+                values.push((owner, value));
             }
+        })?;
+        Ok(ListContributions(values))
+    }
+
+    pub(super) fn prototype_contributions<'a>(
+        &'a self,
+        base: &'a str,
+        key: &str,
+        definition: &PropertyDefinition,
+    ) -> Result<PrototypeContributions<'a>, super::AssignmentError> {
+        let lists = definition
+            .kind()
+            .and_then(ValueType::item_type)
+            .map(|_| self.list_contributions(base, &[], key))
+            .transpose()?;
+        Ok(PrototypeContributions {
+            effective: self.prototype_field_value(base, &[], key),
+            lists,
         })
-        .ok()?;
-        values.extend(contributions.into_iter().cloned());
-        union_lists(kind, values)
     }
 
     pub(super) fn prototype_formula(&self, base: &str) -> FormulaSetting {
@@ -232,10 +339,16 @@ impl TagDefinitions {
     }
 
     pub fn formula<'a>(&'a self, definition: &'a PropertyDefinition) -> Option<&'a str> {
-        if definition.formula != FormulaSetting::Inherit {
-            return definition.formula.expression();
-        }
-        self.inherited_expression(self.property_base(definition.kind()))
+        let text = if definition.formula == FormulaSetting::Inherit {
+            self.inherited_expression(self.property_base(definition.kind()))
+        } else {
+            definition.formula.expression()
+        }?;
+        Some(match text.trim() {
+            REPLACE => REPLACE,
+            UNION if definition.supports_union() => UNION,
+            _ => text,
+        })
     }
 
     pub(super) fn inherited_expression(&self, base: &str) -> Option<&str> {
@@ -260,29 +373,33 @@ impl TagDefinitions {
         .ok()?;
         result
     }
+
+    pub(super) fn validate_saved_formula(
+        &self,
+        key: &str,
+        definition: &PropertyDefinition,
+    ) -> Result<(), String> {
+        // The evaluator reports saved syntax and type errors on the property for repair.
+        if let Some(text) = self.formula(definition).filter(|text| *text != REPLACE)
+            && let Ok(program) = Program::compile(text)
+        {
+            check_purity(&program).map_err(|reason| format!("{key}: {reason}"))?;
+            // An inherited formula belongs to the type provider, outside the property editor.
+            if definition.formula == FormulaSetting::Inherit {
+                definition.check_union(key, &program)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl PropertyDefinition {
-    pub(super) fn validate_formula(
-        &self,
-        key: &str,
-        expression: Option<&str>,
-    ) -> Result<(), String> {
-        let Some(text) = expression.filter(|text| *text != REPLACE) else {
-            return Ok(());
-        };
-        if ValueType::Formula.parse(text).is_none() {
-            return Err(format!("{key}: invalid or impure formula"));
-        }
-        self.validate_union(key, text)
+    fn supports_union(&self) -> bool {
+        self.kind().and_then(ValueType::item_type).is_some()
     }
 
-    pub(super) fn validate_union(&self, key: &str, text: &str) -> Result<(), String> {
-        if text.contains("union")
-            && self.kind().and_then(ValueType::item_type).is_none()
-            && Program::compile(text)
-                .is_ok_and(|program| program.references().has_function("union"))
-        {
+    pub(super) fn check_union(&self, key: &str, program: &Program) -> Result<(), String> {
+        if !self.supports_union() && program.references().has_function("union") {
             return Err(format!("{key}: union requires a list"));
         }
         Ok(())
@@ -323,7 +440,7 @@ mod tests {
         let property = ResolvedProperty {
             local: None,
             calculation: None,
-            input_dependent: false,
+            read_contribution: false,
             effective: Ok(defs.prototype_field_value("demo.a", &tags, key)),
         };
         assert_eq!(
@@ -378,13 +495,12 @@ mod tests {
             assert_eq!(member, &parsed);
         }
         let base = "schema: 1\ntag-definitions:\n  review:\n    properties:\n      priority: {type: integer, formula: 'union(this)'}\n";
-        let error = Config::from_yaml(base)
-            .expect_err("scalar union")
-            .to_string();
-        assert!(
-            error.contains("review.priority") && error.contains("union"),
-            "{error}"
-        );
+        let defs = Config::from_yaml(base)?.tag_definitions;
+        let def = defs
+            .declared_property_definition("review.priority")
+            .ok_or("priority")?;
+        assert_eq!(defs.custom_formula(&def), Some(UNION));
+        assert!(!defs.uses_union(&def));
         assert!(
             Config::from_yaml(&base.replace("formula: 'union(this)'", "inherit-value: null"))
                 .is_err()
@@ -401,8 +517,34 @@ mod tests {
     }
 
     #[test]
-    fn legacy_computation_survives_migration_and_checks_the_result_kind()
-    -> Result<(), Box<dyn Error>> {
+    fn only_valid_built_ins_ignore_surrounding_whitespace() -> Result<(), Box<dyn Error>> {
+        let defs = Config::from_yaml(
+            r#"schema: 1
+tag-definitions:
+  review:
+    properties:
+      labels: {type: list<string>, formula: "\n  union(this) "}
+      count: {type: integer, formula: " replace(this) "}
+      invalid: {type: integer, formula: "\n  union(this) "}
+"#,
+        )?
+        .tag_definitions;
+        for (name, effective, custom) in [
+            ("labels", UNION, None),
+            ("count", REPLACE, None),
+            ("invalid", "\n  union(this) ", Some("\n  union(this) ")),
+        ] {
+            let def = defs
+                .declared_property_definition(&format!("review.{name}"))
+                .ok_or("property")?;
+            assert_eq!(defs.formula(&def), Some(effective));
+            assert_eq!(defs.custom_formula(&def), custom);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_computation_survives_migration_for_validation() -> Result<(), Box<dyn Error>> {
         let config = "schema: 1
 tag-definitions:
   review:
@@ -415,11 +557,10 @@ tag-definitions:
         assert!(
             Config::from_yaml(&config.replace("inherit-value: false", "formula: null")).is_err()
         );
-        let error =
-            Config::from_yaml(&config.replace("'1'", "'union(this)'")).expect_err("scalar union");
-        assert!(
-            error.to_string().contains("union requires a list"),
-            "{error}"
+        let saved = Config::from_yaml(&config.replace("'1'", "'union(this)'"))?;
+        assert_eq!(
+            saved.tag_definitions.authored_formula("review.score"),
+            Some(UNION)
         );
         Ok(())
     }

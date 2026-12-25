@@ -49,14 +49,10 @@ impl Arguments {
         true
     }
 
-    pub fn submit(
-        &mut self,
-        properties: &[DraftProperty],
-        include: impl Fn(&DraftProperty) -> bool,
-    ) -> Result<Vec<PropertyBinding>, String> {
+    pub fn submit(&mut self, properties: &[DraftProperty]) -> Result<Vec<PropertyBinding>, String> {
         let mut bindings = Vec::new();
         for (index, (property, value)) in properties.iter().zip(&self.values).enumerate() {
-            if value.is_empty() || !include(property) {
+            if value.is_empty() {
                 continue;
             }
             if property.parse_value(value).is_none() {
@@ -65,23 +61,19 @@ impl Arguments {
                 self.selected = true;
                 return Err(format!(
                     "{} expects a permitted {} value",
-                    property.label(),
+                    property.prompt(),
                     property.value_type
                 ));
             }
-            bindings.push(PropertyBinding {
-                owner: property.owner.clone(),
-                declaration: property.declaration.clone(),
-                value: value.clone(),
-            });
+            bindings.push(property.binding(value));
         }
         if bindings.is_empty()
-            && let Some(index) = properties.iter().position(|p| p.required && include(p))
+            && let Some(index) = properties.iter().position(DraftProperty::required)
         {
             self.focus = index;
             self.caret = 0;
             self.selected = false;
-            return Err(format!("{} is required", properties[index].label()));
+            return Err(format!("Enter {}", properties[index].prompt()));
         }
         Ok(bindings)
     }

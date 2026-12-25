@@ -340,7 +340,7 @@ fn unavailable_cached_owner_blocks_discovery_and_create() -> TestResult {
     let parent = "engine.md#impl Engine";
     for args in [
         vec!["list", parent],
-        vec!["run", parent, "create-node", "rust.fn", "reset"],
+        vec!["run", parent, "create-node", "rust.fn", "--name", "reset"],
     ] {
         let output = super::common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
             .arg("action")
@@ -390,10 +390,24 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
     ] {
         assert!(output.lines().any(|line| line == expected), "{output}");
     }
-    let clash = action(&["run", parent, "create-node", "rust.fn", "EAST_LADDER"])?;
+    let clash = action(&[
+        "run",
+        parent,
+        "create-node",
+        "rust.fn",
+        "--name",
+        "EAST_LADDER",
+    ])?;
     assert!(!clash.status.success());
     assert_eq!(std::fs::read_to_string(project.path(file))?, source);
-    let created = action(&["run", parent, "create-node", "rust.fn", "calibrate"])?;
+    let created = action(&[
+        "run",
+        parent,
+        "create-node",
+        "rust.fn",
+        "--name",
+        "calibrate",
+    ])?;
     assert!(
         created.status.success(),
         "{}",
@@ -426,9 +440,16 @@ fn create_a_free_function_in_an_example_module() -> TestResult {
         assert!(output.lines().any(|line| line == expected), "{output}");
     }
     assert!(
-        !action(&["run", parent, "create-node", "rust.fn", "calibrate"])?
-            .status
-            .success()
+        !action(&[
+            "run",
+            parent,
+            "create-node",
+            "rust.fn",
+            "--name",
+            "calibrate"
+        ])?
+        .status
+        .success()
     );
     assert_eq!(std::fs::read_to_string(project.path(file))?, "mod gauge;\n");
     Ok(())
@@ -484,7 +505,7 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
         "{output}"
     );
     for (node, trailing, expected) in [
-        (other, vec!["reset"], "not permitted"),
+        (other, vec!["--name", "reset"], "not permitted"),
         (parent, vec![], "name"),
     ] {
         let mut args = vec!["run", node, "create-node", "rust.fn"];
@@ -494,7 +515,7 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
         assert!(String::from_utf8_lossy(&rejected.stderr).contains(expected));
         assert_eq!(std::fs::read(project.path(file))?, original.as_bytes());
     }
-    let create = ["run", parent, "create-node", "rust.fn", "reset"];
+    let create = ["run", parent, "create-node", "rust.fn", "--name", "reset"];
     let result = action(&create)?;
     assert!(
         result.status.success(),
@@ -519,7 +540,7 @@ fn create_a_named_function_without_a_terminal() -> TestResult {
     assert!(!action(&create)?.status.success());
     assert_eq!(std::fs::read(project.path(file))?, written);
     project.write("src/unrelated.rs", "fn (")?;
-    let result = action(&["run", parent, "create-node", "rust.fn", "start"])?;
+    let result = action(&["run", parent, "create-node", "rust.fn", "--name", "start"])?;
     let diagnostic = String::from_utf8(result.stderr)?;
     assert!(!result.status.success());
     assert!(
@@ -974,10 +995,12 @@ tag-definitions:
         ".ardent/config.yaml",
         &config.replace("'1'", "'node.properties.rank'"),
     )?;
+    project.sync()?.assert_success();
+    project.write(".ardent/config.yaml", &config.replace("'1'", "'node.name'"))?;
     let invalid = project.sync()?;
     assert_eq!(invalid.code(), Some(1));
     assert!(
-        invalid.stderr().contains("review.score → review.rank"),
+        invalid.stderr().contains("review.score") && invalid.stderr().contains("String"),
         "{}",
         invalid.stderr()
     );
@@ -985,7 +1008,7 @@ tag-definitions:
 }
 
 #[test]
-fn sync_rejects_invalid_local_and_combined_formulas_before_rewriting_entries() -> TestResult {
+fn sync_checks_actual_local_and_combined_values_and_preserves_a_bad_declaration() -> TestResult {
     use ardent_core::structure::Structure;
     use std::fs;
 
@@ -1011,55 +1034,63 @@ tag-definitions:
         "schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{}', status: confirmed}}\n",
         structure.outline.nodes[0].fingerprint
     );
-    let local = "  properties: {start: integer, due: {type: integer, formula: 'node.properties.start + 1'}}\n  requires: ['@self.due']\n  fields: {'@self.start': 4}\n";
-    for (fields, reason) in [
-        (local, "@self.due → @self.start"),
-        (
-            "  properties: {points: {type: integer, required: true}}\n  fields: {tags: [recurring, calculated], '@self.points': 4}\n",
-            "task.due → task.start",
-        ),
+    let local = "  properties: {start: integer, due: {type: integer, formula: 'node.properties.start + 1'}}\n  requires: ['self.due']\n  fields: {'self.start': 4}\n";
+    for fields in [
+        local,
+        "  properties: {points: {type: integer, required: true}}\n  fields: {tags: [recurring, calculated], 'self.points': 4}\n",
     ] {
-        let original = format!("{anchor}{fields}");
-        project.write(path, &original)?;
-        let failed = project.sync()?;
-        assert_eq!(failed.code(), Some(1), "{}", failed.stderr());
-        assert!(failed.stderr().contains(reason), "{}", failed.stderr());
-        assert_eq!(fs::read_to_string(project.path(path))?, original);
+        project.write(path, &format!("{anchor}{fields}"))?;
+        let valid = project.sync()?;
+        valid.assert_success();
+        assert!(!valid.stderr().contains("due:"), "{}", valid.stderr());
     }
+    let invalid = format!(
+        "{anchor}{}",
+        local.replace("node.properties.start + 1", "node.name")
+    );
+    project.write(path, &invalid)?;
+    let failed = project.sync()?;
+    assert_eq!(failed.code(), Some(1), "{}", failed.stderr());
+    assert!(
+        failed.stderr().contains("self.due") && failed.stderr().contains("String"),
+        "{}",
+        failed.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path(path))?, invalid);
     project.write(
         path,
         &format!(
             "{anchor}{}",
-            local.replace("['@self.due']", "['@self.due', '@self.start']")
+            local.replace("['self.due']", "['self.due', 'self.start']")
         ),
     )?;
     let valid = project.sync()?;
     valid.assert_success();
-    assert!(!valid.stderr().contains("@self.due"), "{}", valid.stderr());
+    assert!(!valid.stderr().contains("self.due"), "{}", valid.stderr());
     for (tags, input) in [
-        ("", r#"node.properties["@self.start"]"#),
+        ("", r#"node.properties["self.start"]"#),
         ("tags: [task], task.start: 12, ", "node.properties.start"),
     ] {
         let local = format!(
             r#"{anchor}  properties:
     due: {{type: integer, formula: '{input} == 8 ? 9 : null'}}
     start: {{type: integer, formula: 'this.value * 2'}}
-  requires: ['@self.due', '@self.start']
-  fields: {{{tags}'@self.start': 4}}
+  requires: ['self.due', 'self.start']
+  fields: {{{tags}'self.start': 4}}
 "#
         );
         project.write(path, &local)?;
         let valid = project.sync()?;
         valid.assert_success();
-        assert!(!valid.stderr().contains("@self."), "{}", valid.stderr());
+        assert!(!valid.stderr().contains("self."), "{}", valid.stderr());
     }
     let inherited = local
         .replace("start: integer, ", "")
-        .replace("'@self.start': 4", "tags: [scheduled], task.start: 4");
+        .replace("'self.start': 4", "tags: [scheduled], task.start: 4");
     project.write(path, &format!("{anchor}{inherited}"))?;
     let valid = project.sync()?;
     valid.assert_success();
-    assert!(!valid.stderr().contains("@self.due"), "{}", valid.stderr());
+    assert!(!valid.stderr().contains("self.due"), "{}", valid.stderr());
     Ok(())
 }
 
@@ -1107,8 +1138,8 @@ fn sync_checks_new_requirements_without_creating_tag_views() -> TestResult {
 }
 
 #[test]
-fn sync_distinguishes_absent_empty_and_cleared_values_after_an_external_requirement_edit()
--> TestResult {
+fn sync_preserves_absent_empty_and_cleared_values_after_an_external_requirement_edit() -> TestResult
+{
     use ardent_core::structure::Structure;
     use std::fs;
 
@@ -1119,22 +1150,10 @@ fn sync_distinguishes_absent_empty_and_cleared_values_after_an_external_requirem
     let structure = Structure::from_yaml(&project.structure("README.md")?)?;
     let fingerprint = &structure.outline.nodes[0].fingerprint;
     let path = ".ardent/views/README.md/@tags.yaml";
-    for (fields, code, message) in [
-        (
-            "fields: {tags: [issue]}",
-            0,
-            "warning: README.md: issue.note: required value is missing",
-        ),
-        (
-            "fields: {tags: [issue], issue.note: ''}",
-            1,
-            "issue.note: invalid required value",
-        ),
-        (
-            "fields: {tags: [issue]}\n  owned-empty: [issue.note]",
-            1,
-            "issue.note cannot be unset",
-        ),
+    for fields in [
+        "fields: {tags: [issue]}",
+        "fields: {tags: [issue], issue.note: ''}",
+        "fields: {tags: [issue]}\n  owned-empty: [issue.note]",
     ] {
         project.write(".ardent/config.yaml", config)?;
         project.write(path, &format!("schema: 1\nentries:\n- anchor: {{path: README.md, fingerprint: '{fingerprint}', status: confirmed}}\n  {fields}\n"))?;
@@ -1144,9 +1163,16 @@ fn sync_distinguishes_absent_empty_and_cleared_values_after_an_external_requirem
             ".ardent/config.yaml",
             &config.replace("properties:", "requires: [issue.note], properties:"),
         )?;
-        let result = project.sync()?;
-        assert_eq!(result.code(), Some(code), "{}", result.stderr());
-        assert!(result.stderr().contains(message), "{}", result.stderr());
+        for result in [project.sync()?, project.sync()?] {
+            result.assert_success();
+            assert!(
+                result
+                    .stderr()
+                    .contains("warning: README.md: issue.note: required value is missing"),
+                "{fields}: {}",
+                result.stderr()
+            );
+        }
         assert_eq!(fs::read(project.path(path))?, before);
     }
     Ok(())
@@ -1486,7 +1512,7 @@ fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     let original = ".ardent/views/notes.md/@tags.yaml";
     let moved = ".ardent/views/plan.md/@tags.yaml";
     let tags = include_str!("../../../../examples/.ardent/views/notes.md/@tags.yaml")
-        .replace("    fields:", "    properties: {priority: integer, review-note: string}\n    fields:\n      audit.rank: 7\n      system.tag.final: true\n      '@self.priority': 2");
+        .replace("    fields:", "    properties: {priority: integer, review-note: string}\n    fields:\n      audit.rank: 7\n      system.tag.final: true\n      'self.priority': 2");
     let config = include_str!("../../../../examples/.ardent/config.yaml").replace(
         "tag-definitions:",
         "tag-extensions:\n  markdown.checkbox: {tags: [audit]}\ntag-definitions:\n  audit: {color: '#888888', properties: {rank: integer}}",
@@ -1526,7 +1552,7 @@ fn authored_tags_follow_the_anchor_and_survive_cache_loss() -> TestResult {
     );
     assert_eq!(after_move.entries[0].fields, first.entries[0].fields);
     assert_eq!(
-        after_move.entries[0].fields["@self.priority"],
+        after_move.entries[0].fields["self.priority"],
         FieldValue::Integer(2)
     );
     assert!(after_move.entries[0].properties.contains_key("review-note"));
@@ -2248,6 +2274,43 @@ fn sync_and_actions_rebuild_the_stored_backlink_index() -> TestResult {
 }
 
 #[test]
+fn shared_scanner_namespace_checks_each_file_formula() -> TestResult {
+    use std::fs;
+    let project = Project::new()?;
+    project.install_probe()?;
+    let probe = ".ardent/plugins/probe/plugin.yaml";
+    let markdown = ".ardent/plugins/markdown/plugin.yaml";
+    let original = fs::read_to_string(project.path(markdown))?;
+    let label = "  file:\n    computed:\n      system.node.label: {formula: 'node.name'}\n";
+    project.write(
+        probe,
+        &(fs::read_to_string(project.path(probe))? + "\nnamespace: markdown\ntags:\n" + label),
+    )?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}, probe: {}}\n",
+    )?;
+    let valid = original.replacen("tags:\n", &format!("tags:\n{label}"), 1);
+    project.write(markdown, &valid)?;
+    project.sync()?.assert_success();
+    project.write(markdown, &valid.replace("'node.name'", "'node.name + 1'"))?;
+    for _ in 0..2 {
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        assert!(
+            result
+                .stderr()
+                .contains("#markdown.file: system.node.label:"),
+            "{}",
+            result.stderr()
+        );
+    }
+    project.write(markdown, &valid)?;
+    project.sync()?.assert_success();
+    Ok(())
+}
+
+#[test]
 fn shared_scanner_namespace_keeps_each_file_roots_rules() -> TestResult {
     use std::fs;
     let project = Project::new()?;
@@ -2277,6 +2340,35 @@ fn shared_scanner_namespace_keeps_each_file_roots_rules() -> TestResult {
         );
         assert!(!result.stderr().contains("a.probe: #markdown.file.must"));
     }
+    let root = r#"tags:
+  file:
+    tags: [utils.check-counter]
+    invariants:
+      - {name: counted, formula: "node.properties['item-count']", message: Check count}
+"#;
+    project.write(manifest, &original.replacen("tags:\n", root, 1))?;
+    for _ in 0..2 {
+        let result = project.sync()?;
+        result.assert_success();
+        for path in ["README.md", "docs/spec.md"] {
+            let warning =
+                format!("{path}: #markdown.file.counted: Check count (expected Boolean, got int)");
+            assert_eq!(
+                result.stderr().matches(&warning).count(),
+                1,
+                "{}",
+                result.stderr()
+            );
+        }
+        assert!(!result.stderr().contains("a.probe: #markdown.file.counted"));
+    }
+    project.write(
+        manifest,
+        &original.replacen("tags:\n", &root.replace("']", "'] >= 0"), 1),
+    )?;
+    let repaired = project.sync()?;
+    repaired.assert_success();
+    assert!(!repaired.stderr().contains("#markdown.file.counted"));
     Ok(())
 }
 
@@ -2313,6 +2405,106 @@ tag-extensions:
     let repaired = project.sync()?;
     repaired.assert_success();
     assert!(!repaired.stderr().contains(warning));
+    Ok(())
+}
+
+#[test]
+fn repeated_child_maps_fit_the_budget_with_markdown_declarations() -> TestResult {
+    let project = Project::new()?;
+    project.write("README.md", "# Parent\n## Child\n")?;
+    let sum = ["children.map(c,c.in_section?1:2)[0]"; 24].join("+");
+    project.write(
+        ".ardent/config.yaml",
+        &format!(
+            r#"schema: 1
+formats: {{markdown: {{}}}}
+tag-definitions:
+  review:
+    properties:
+      total: {{type: integer, formula: "{sum}"}}
+tag-extensions:
+  markdown.file: {{tags: [review]}}
+"#
+        ),
+    )?;
+    let result = project.sync()?;
+    result.assert_success();
+    assert!(result.stderr().is_empty(), "{}", result.stderr());
+    Ok(())
+}
+
+#[test]
+fn large_catalog_checks_sums_at_both_ends_with_full_declarations() -> TestResult {
+    use std::fmt::Write;
+
+    let project = Project::new()?;
+    project.write("README.md", "# One\n")?;
+    let mut config = String::from(
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  source:\n    properties:\n",
+    );
+    for i in 0..1200 {
+        writeln!(config, "      item{i:04}: integer")?;
+    }
+    for start in [0, 1170] {
+        let sum = (start..start + 30)
+            .map(|i| format!("node.properties['source.item{i:04}']"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        writeln!(
+            config,
+            "      total{start}: {{type: integer, formula: \"{sum}\"}}"
+        )?;
+    }
+    project.write(".ardent/config.yaml", &config)?;
+    project.sync()?.assert_success();
+    Ok(())
+}
+
+#[test]
+fn unreadable_views_fail_only_when_read() -> TestResult {
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write("docs/spec.md", "")?;
+    project.write(".ardent/config.yaml", r#"schema: 1
+formats: {markdown: {}}
+views: {markdown-task: {}}
+tag-definitions:
+  review:
+    properties:
+      skipped: {type: integer, formula: 'true ? 7 : size(node.views["markdown-task"])'}
+      guarded: {type: integer, formula: 'node.name == "One" ? 7 : size(node.views["markdown-task"])'}
+      direct: {type: integer, formula: 'size(node.views["markdown-task"])'}
+      member: {type: boolean, formula: '"markdown-task" in node.views'}
+      count: {type: integer, formula: 'size(node.views)'}
+      iterate: {type: boolean, formula: 'node.views.all(v, true)'}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#)?;
+    project.write("README.md", "# One\n")?;
+    project.write(
+        ".ardent/views/README.md/markdown-task.yaml",
+        "schema: [broken",
+    )?;
+    let failed = project.sync()?;
+    assert_eq!(failed.code(), Some(1));
+    let warnings = failed.stderr();
+    for name in [
+        "review.direct",
+        "review.member",
+        "review.count",
+        "review.iterate",
+    ] {
+        assert!(
+            warnings
+                .lines()
+                .any(|line| line.contains(name) && line.contains("stored view fields unavailable")),
+            "{warnings}"
+        );
+    }
+    assert!(
+        !warnings.contains("review.skipped") && !warnings.contains("review.guarded"),
+        "{warnings}"
+    );
     Ok(())
 }
 
@@ -2443,11 +2635,11 @@ tag-extensions:
             "  fields: {tags: [review]}",
             r#"  properties:
     start: integer
-    due: {type: integer, formula: 'node.properties.start + 1'}
-  requires: ['@self.due']
-  fields: {'@self.start': 4}"#,
+    due: {type: integer, formula: 'node.name'}
+  requires: ['self.due']
+  fields: {'self.start': 4}"#,
         ),
-        "property is not required",
+        "expected Integer, got String",
     )?;
     project.write(view, "schema: 1\nentries: []\n")?;
     project.write("docs/spec.md", "No heading\n")?;
@@ -2517,7 +2709,7 @@ tag-definitions:
     properties:
       score:
         type: boolean
-        formula: 'node.name != "Slow" || {items:?}.all(i,{items:?}.all(j,{items:?}.all(k,i+j+k>0)))'
+        formula: 'node.name != "Slow" ? true : {items:?}.all(i,{items:?}.all(j,{items:?}.all(k,i+j+k>0)))'
 tag-extensions:
   markdown.heading:
     tags: [review]
@@ -2534,7 +2726,9 @@ tag-extensions:
     let initial = project.sync()?;
     initial.assert_success();
     assert!(
-        initial.stderr().contains("CEL execution limit exceeded"),
+        initial
+            .stderr()
+            .contains("README.md#Slow: review.score: CEL execution limit exceeded"),
         "{}",
         initial.stderr()
     );
@@ -2683,6 +2877,159 @@ tag-definitions:
         assert_eq!(full.code(), result.code());
         assert_eq!(full.stderr(), result.stderr());
         assert_eq!(authored(), original);
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_reports_all_invalid_rule_and_property_declarations_together() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Topic\n")?;
+    project.write(
+        ".ardent/config.yaml",
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties: {score: {type: integer, formula: "node.name"}}
+    invariants:
+      - {name: first, formula: "1", message: One}
+      - {name: second, formula: "2", message: Two}
+    preconditions:
+      delete-node:
+        - {name: pass, formula: "3", message: Rule}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    for _ in 0..2 {
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        for key in [
+            "#review.first",
+            "#review.second",
+            "#review.@delete-node.pass",
+            "review.score",
+        ] {
+            assert_eq!(
+                result.stderr().matches(key).count(),
+                1,
+                "{}",
+                result.stderr()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn sync_rechecks_optional_formulas_until_repaired() -> TestResult {
+    use ardent_core::structure::Structure;
+    use std::fs;
+    let project = Project::new()?;
+    let file = ".ardent/config.yaml";
+    let bad = "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  issue:\n    properties:\n      count: {type: integer, formula: 'node.name'}\n";
+    project.write(file, bad)?;
+    project.write("README.md", "# First\n# Second\n")?;
+    for _ in 0..2 {
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        for part in ["issue.count", "Integer", "String", "node.name"] {
+            assert!(result.stderr().contains(part), "{}", result.stderr());
+        }
+        assert_eq!(fs::read_to_string(project.path(file))?, bad);
+    }
+    project.write(file, &bad.replace("node.name", "node.name.size()"))?;
+    project.sync()?.assert_success();
+    let structure = Structure::from_yaml(&project.structure("README.md")?)?;
+    let view = ".ardent/views/README.md/@tags.yaml";
+    let mut text = "schema: 1\nentries:\n".to_string();
+    for (index, formula) in [(1, "node.name.size()"), (2, "node.name")] {
+        let node = &structure.outline.nodes[index];
+        text.push_str(&format!(
+            "- anchor: {{path: '{}', fingerprint: '{}', status: confirmed}}
+  properties: {{count: {{type: integer, formula: '{formula}'}}}}
+  fields: {{}}
+",
+            node.path, node.fingerprint
+        ));
+    }
+    project.write(view, &text)?;
+    project.write(file, bad)?;
+    let mixed = project.sync()?;
+    assert_eq!(mixed.code(), Some(1), "{}", mixed.stderr());
+    for part in ["issue.count", "README.md#Second", "self.count"] {
+        assert!(mixed.stderr().contains(part), "{}", mixed.stderr());
+    }
+    assert_eq!(fs::read_to_string(project.path(view))?, text);
+    assert_eq!(fs::read_to_string(project.path(file))?, bad);
+    project.write(file, &bad.replace("node.name", "node.name.size()"))?;
+    for _ in 0..2 {
+        let result = project.sync()?;
+        assert_eq!(result.code(), Some(1), "{}", result.stderr());
+        assert!(
+            result.stderr().contains("README.md#Second") && result.stderr().contains("self.count"),
+            "{}",
+            result.stderr()
+        );
+        assert_eq!(fs::read_to_string(project.path(view))?, text);
+    }
+    project.write(view, &text.replace("'node.name'", "'1 / 0'"))?;
+    let failed = project.sync()?;
+    let warnings = failed.stderr();
+    assert!(
+        warnings.contains("self.count:") && !warnings.contains("self:"),
+        "{warnings}"
+    );
+    project.write(view, &text.replace("'node.name'", "'node.name.size()'"))?;
+    project.sync()?.assert_success();
+    project.sync()?.assert_success();
+    Ok(())
+}
+
+#[test]
+fn sync_rechecks_plugin_declarations_without_rules_or_receivers() -> TestResult {
+    use std::fs;
+
+    let project = Project::new()?;
+    install_task(&project)?;
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\nviews: {markdown-task: {}}\n",
+    )?;
+    project.write("README.md", "plain text\n")?;
+    project.sync()?.assert_success();
+    for (plugin, key, original, broken) in [
+        (
+            "markdown",
+            "markdown.heading.level",
+            "markdown.headingLevel(node)",
+            "node.name + 1",
+        ),
+        (
+            "markdown-task",
+            "markdown.task.deadline",
+            r#""inline": true"#,
+            r#""inline": true
+        "formula": "node.name + 1""#,
+        ),
+    ] {
+        let path = format!(".ardent/plugins/{plugin}/plugin.yaml");
+        let text = fs::read_to_string(project.path(&path))?;
+        let invalid = text.replace(original, broken);
+        project.write(&path, &invalid)?;
+        for _ in 0..2 {
+            let result = project.sync()?;
+            assert_eq!(result.code(), Some(1), "{}", result.stderr());
+            assert!(
+                result.stderr().contains(key) && result.stderr().contains("node.name + 1"),
+                "{}",
+                result.stderr()
+            );
+            assert_eq!(fs::read_to_string(project.path(&path))?, invalid);
+        }
+        project.write(&path, &text)?;
+        project.sync()?.assert_success();
     }
     Ok(())
 }

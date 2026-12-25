@@ -31,7 +31,7 @@ impl Document {
 
 impl Page {
     pub(crate) fn preview_indent(&self) -> usize {
-        let node = &self.document.outline.nodes[self.tree.selected];
+        let node = &self.document.outline.nodes[self.source_node()];
         if self.body_preview.is_some() {
             return 0;
         }
@@ -70,7 +70,7 @@ impl Page {
 
     pub(crate) fn reset_reading(&mut self) {
         self.scroll = 0;
-        self.body_preview = self.document.body_text(self.tree.selected);
+        self.body_preview = self.document.body_text(self.source_node());
         self.reading = ReadingCursor::with_indent(self.preview_indent());
     }
 }
@@ -83,7 +83,7 @@ fn passage_text<'a>(bytes: &'a [u8], body: Option<&'a BodyText>) -> Cow<'a, str>
 }
 
 pub(crate) fn remember_top(open: &mut Page, width: usize) {
-    let node = &open.document.outline.nodes[open.tree.selected];
+    let node = &open.document.outline.nodes[open.source_node()];
     if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
         let text = passage_text(bytes, open.body_preview.as_ref());
         open.reading.seek_row(&text, width, open.scroll);
@@ -94,7 +94,7 @@ pub(crate) fn navigate(open: &mut Page, width: usize, height: usize, motion: Mot
     if height == 0 {
         return;
     }
-    let node = &open.document.outline.nodes[open.tree.selected];
+    let node = &open.document.outline.nodes[open.source_node()];
     if let Some(bytes) = open.document.bytes.get(node.range.clone()) {
         let text = passage_text(bytes, open.body_preview.as_ref());
         open.reading
@@ -109,7 +109,7 @@ pub(super) fn draw(
     theme: &Theme,
     focused: bool,
 ) -> Paging {
-    let node = &open.document.outline.nodes[open.tree.selected];
+    let node = &open.document.outline.nodes[open.source_node()];
     let Some(range) = node.source_range() else {
         return page(frame, area, std::iter::empty());
     };
@@ -232,8 +232,9 @@ mod tests {
             tag_definitions: Default::default(),
             view_declarations: Default::default(),
             expressions: Default::default(),
+            declaration_errors: Vec::new(),
             invariant_failures: Default::default(),
-            requirement_errors: Default::default(),
+            property_errors: Default::default(),
             tag_results: Default::default(),
             local_values: Default::default(),
             empty_strings: Default::default(),

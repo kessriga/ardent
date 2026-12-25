@@ -619,10 +619,19 @@ fn edits_property_flags_on_the_declaring_owner_and_rejects_stale_saves() -> io::
                     definition_edit::edit(&explicit, &reopened, initial, &formats)?,
                     explicit
                 );
+                let broken = definition_edit::edit(CONFIG, &target, "(", &formats)?;
+                let reopened = open_target(&broken, &formats, key, field)?;
+                assert_eq!(reopened.original, "(");
+                assert!(definition_edit::edit(&broken, &target, changed, &formats).is_err());
+                let repaired = definition_edit::edit(&broken, &reopened, changed, &formats)?;
+                assert_eq!(
+                    open_target(&repaired, &formats, key, field)?.original,
+                    changed
+                );
             } else {
                 assert_eq!(explicit, CONFIG);
+                assert!(definition_edit::edit(CONFIG, &target, "(", &formats).is_err());
             }
-            assert!(definition_edit::edit(CONFIG, &target, "(", &formats).is_err());
             let saved = definition_edit::edit(CONFIG, &target, changed, &formats)?;
             assert_eq!(open_target(&saved, &formats, key, field)?.original, changed);
             assert!(saved.contains("# scale of 1 to 5"));

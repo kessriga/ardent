@@ -59,22 +59,24 @@ pub(in crate::sync::views) fn remember(root: &Path, views: &Files) {
     }
 }
 
-pub(super) fn for_source(root: &Path, target: &str) -> io::Result<Files> {
+pub(super) fn for_sources(root: &Path, targets: &BTreeSet<&str>) -> io::Result<Files> {
     let sources = load(root);
-    let literal = target
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"./-_".contains(&b));
+    let literal = targets.iter().all(|target| {
+        target
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"./-_".contains(&b))
+    });
     let mut views = Files::new();
     files::visit(root, Default::default(), &mut Vec::new(), |path| {
         let bytes = read_regular(root, path)?;
         if let Some(files) = sources.get(&structure::content_hash(&bytes)) {
-            if !files.contains(target) {
+            if !files.iter().any(|file| targets.contains(file.as_str())) {
                 return Ok(());
             }
         } else if literal
             && let Ok(text) = std::str::from_utf8(&bytes)
             && !text.contains(['\\', '!'])
-            && !text.contains(target)
+            && !targets.iter().any(|target| text.contains(*target))
         {
             // Without escapes or explicit YAML tags, a path containing this filename spells it literally.
             return Ok(());

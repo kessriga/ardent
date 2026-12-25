@@ -282,12 +282,10 @@ SHALL own its arguments.
 - **THEN** the only row is `child-type`, a required `#system.argument` with value type Tag
 - **AND** its allowed values include the existing `#rust.fn` tag reference
 
-### Requirement: Resolve required declarations on a prospective node
+### Requirement: Resolve stored inputs on the proposed outline
 
-Completed nodes SHALL satisfy each effective property requirement, required tag application and required descendant
-recursively. Tag applications retain their contextual Boolean `required`. Valid local, intrinsic, inherited, named child
-and derived values SHALL count. A suggested property or type default alone SHALL leave a missing input outstanding.
-Requirements SHALL grant no permission to edit or create.
+Creation SHALL require the child type and the format inputs needed to build the node. Ardent SHALL evaluate domain
+property requirements on the resulting nodes and report missing values as diagnostics.
 
 #### Scenario: Inherit a required name
 
@@ -298,8 +296,7 @@ Requirements SHALL grant no permission to edit or create.
 #### Scenario: Require a tag in a particular context
 
 - **WHEN** one declaration requires an applied tag whose property lacks a required value
-- **THEN** preview includes that property on the affected draft node
-- **AND** a different declaration can use the same tag optionally
+- **THEN** Ardent applies the tag and reports the missing property on the instance
 
 ### Requirement: Restrict an argument or property to typed values
 
@@ -645,7 +642,8 @@ A project tag SHALL have one base. The reader MAY choose any existing tag as its
 #### Scenario: Create a project hierarchy
 
 - **WHEN** a reader creates `#bug` with base `#issue`, which declares a required `severity` with no default
-- **THEN** creation requests that value, the reader can inspect it after reopening, and the base link opens `#issue`
+- **THEN** creation completes without requesting severity and the base link opens `#issue` after reopening
+- **AND** a node that inherits the requirement without a value shows the missing severity in the error outline
 - **AND** a different new tag may choose a structural base such as `#markdown.checkbox` or the built-in `#system.root`
 
 ### Requirement: Reserve the system tag namespace
@@ -932,28 +930,26 @@ SHALL no longer expose `⁘system.property.required`.
 #### Scenario: Combine provider and project requirements
 
 - **WHEN** a project extends `#rust.field` with a required local review property
-- **THEN** field creation still requires the built-in name and the format plugin's declared type alongside the review
-  property
+- **THEN** the format still asks for the field name and declared type. Ardent reports a missing review value after
+  creation
 - **AND** action arguments, tag applications and composite fields retain their own required flags
 
 ### Requirement: Preserve values as requirements change
 
-A required property SHALL have a valid effective value. Absence, empty Strings and empty Lists SHALL fail the existing
-required checks. Valid zero and false SHALL count. Ardent SHALL prevent clearing a required value and allow a restore
-only if the resulting value satisfies the requirement. Removing the last requirement SHALL preserve the current value
-and allow ordinary clearing where writable.
+Adding a requirement SHALL preserve existing values and ownership. Readers SHALL be able to clear required values and
+restore inheritance.
 
 #### Scenario: Restore a required value
 
 - **WHEN** restoring an override would reveal a valid inherited priority of zero
 - **THEN** the restore succeeds and the priority follows its provider
 - **WHEN** restoring a different required property would leave it absent
-- **THEN** Ardent refuses that restore and preserves the override
+- **THEN** Ardent restores inheritance and reports the missing value
 
 #### Scenario: Lift the last requirement
 
 - **WHEN** a node keeps the task tag and loses the last requirement for its due date
-- **THEN** the date survives sync and reopen and the reader can now clear it
+- **THEN** the date and its ownership survive sync and reopen
 
 ### Requirement: Declare rules as entities
 
@@ -972,7 +968,8 @@ precondition the owner includes the action on which the rule is declared. The in
 
 `⁘system.tag.invariants` and `⁘system.action.preconditions` SHALL each have type `List<Rule>` and the fixed, read-only
 formula `union(this)`. Ardent SHALL combine contributions through `base` and every entry in `tags` in prototype order.
-Each distinct rule SHALL apply once. All applicable rules must pass.
+Each distinct rule SHALL apply once. Every applicable precondition SHALL pass before its action can run. Each failed
+invariant SHALL produce a diagnostic on its receiver.
 
 #### Scenario: Reach a shared ancestor twice
 
@@ -990,29 +987,88 @@ Each distinct rule SHALL apply once. All applicable rules must pass.
 
 ### Requirement: Validate the complete result of an edit
 
-Before saving a creation, assignment or edit, Ardent SHALL check every effective invariant on each affected entity
-against the final proposed values. This includes inheritors and receivers whose inputs change through formulas, children
-or descendants. A failed check SHALL preserve the previous data and identify the rule, target and reason.
+Ardent SHALL report failed invariants on each affected receiver after saving an authorized edit.
 
 #### Scenario: Change a shared frequency
 
 - **GIVEN** an active task has completed two of three repetitions and inherits its frequency
 - **WHEN** a reader lowers the provider's frequency to two
-- **THEN** Ardent names the failing task and rule and leaves the provider and all inheritors unchanged
-- **AND** a local edit to two on that task fails with the same explanation
+- **THEN** the change persists and the active task reports its invariant failure
 
 #### Scenario: Change several fields in one action
 
 - **WHEN** one granted action sets the count to three and marks the task complete
-- **THEN** a rule requiring the count to stay below the frequency while active accepts the complete result
-- **AND** a rejected result saves neither field
+- **THEN** Ardent saves both fields together and evaluates the invariant on the completed task
 
 #### Scenario: Create or assign with required inputs
 
 - **WHEN** the reader completes a draft with individually valid values that together violate a rule
-- **THEN** the reader can correct the draft and no creation, tag assignment or supplied value has been saved
+- **THEN** Ardent saves the contributions and reports the failed invariant on the resulting entity
 
 #### Scenario: Change a descendant read by a rule
 
 - **WHEN** moving a child would violate a rule on the former parent or an ancestor of the destination
-- **THEN** Ardent identifies the affected parent or ancestor and preserves both subtrees and their view entries
+- **THEN** Ardent moves the child and reports the failure on each affected ancestor
+
+### Requirement: Reserve the local property owner
+
+Ardent SHALL reserve the tag ID `self` for the current node. A local declaration and a property inherited from a tag
+with the same member name SHALL remain distinct.
+
+#### Scenario: Reject a conflicting owner
+
+- **WHEN** a reader loads or creates a tag named `self`
+- **THEN** Ardent rejects the reserved name before writing any project data
+
+#### Scenario: Resolve a local declaration on the current node
+
+- **GIVEN** a node declares `priority` and inherits `review.priority`
+- **WHEN** a property formula or rule evaluates `property(self.priority)` or `property('self.priority')`
+- **THEN** both lookups identify the node's declaration and `property(review.priority)` identifies the inherited one
+- **AND** a missing local declaration fails only when the lookup runs on that node
+
+#### Scenario: Keep view entry IDs private
+
+- **GIVEN** the view entry `4k2m9qx7tb` declares `priority` on the current node
+- **WHEN** a rule calls `property()` with the literal or computed string `self:4k2m9qx7tb.priority`
+- **THEN** the lookup reports an unknown declaration
+
+### Requirement: Bind edit arguments to the property being edited
+
+An edit precondition SHALL receive the selected or proposed property as a native declaration. The receiver SHALL show
+its values before the edit.
+
+#### Scenario: Add a property
+
+- **WHEN** a reader proposes an `estimate` property on a node or tag
+- **THEN** `arguments.property.name` is `estimate` even though the declaration has no stored value yet
+- **AND** a failed precondition leaves the declaration absent
+
+#### Scenario: Repair a local formula
+
+- **WHEN** a reader changes the formula of the node's own Integer property `priority`
+- **THEN** `arguments.property` equals `property(self.priority)` and `arguments.value` holds the formula text
+
+### Requirement: Validate a property rename against the proposed project
+
+Ardent SHALL keep CEL text unchanged when renaming a project or node-local property. It SHALL apply the usual edit
+checks to the proposed project. It SHALL NOT reject a rename based on a prediction of which keys a rule might use.
+
+#### Scenario: An invariant fails on a proposed rename
+
+- **GIVEN** a rule requires a property key to be present
+- **WHEN** a rename removes the key and the invariant fails on the proposed receiver
+- **THEN** Ardent saves the rename and reports the failure on the affected receiver
+
+#### Scenario: A rule reaches a lookup later
+
+- **GIVEN** a precondition calls `property('task.count')` in a branch the rename never invokes
+- **WHEN** a reader renames `task.count` to `task.total` and validation succeeds
+- **THEN** Ardent saves the declaration and its values under the new name and keeps the precondition unchanged
+- **WHEN** a later action reaches the old lookup
+- **THEN** Ardent reports the missing declaration and refuses that action
+
+#### Scenario: A collection carries an unrelated property
+
+- **WHEN** a rule compares a tag from a map that also contains a Boolean or reads a key selected at runtime
+- **THEN** the rename succeeds if the proposed project passes validation

@@ -69,15 +69,15 @@ fn common_inputs(
     report: &Report,
     plugins: &[ViewPlugin],
     complete: bool,
-    validate_values: bool,
+    strict: bool,
 ) -> blake3::Hasher {
     let mut hash = blake3::Hasher::new();
     let mut tag_hash = DefaultHasher::new();
     report.tag_definitions.hash(&mut tag_hash);
     hash.update(&tag_hash.finish().to_le_bytes());
     // A format can change the functions available to required formulas without changing a source.
-    hash.update(b"entity-resolution-v17");
-    hash.update(&[u8::from(validate_values)]);
+    hash.update(b"entity-resolution-v51");
+    hash.update(&[u8::from(strict)]);
     for format in &report.browse_formats {
         hash_part(&mut hash, format.name.as_bytes());
         hash_part(&mut hash, format.revision_hash.as_bytes());
@@ -105,9 +105,9 @@ pub(super) fn signature(
     plugins: &[ViewPlugin],
     complete: bool,
     files: &Files,
-    validate_values: bool,
+    strict: bool,
 ) -> String {
-    let mut hash = common_inputs(report, plugins, complete, validate_values);
+    let mut hash = common_inputs(report, plugins, complete, strict);
     hash.update(&(report.structure_inputs.len() as u64).to_le_bytes());
     for (path, digest) in &report.structure_inputs {
         hash_part(&mut hash, path.as_bytes());

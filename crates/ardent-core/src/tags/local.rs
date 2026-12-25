@@ -4,6 +4,37 @@ use super::{
 };
 use crate::config::valid_property_name;
 use crate::view::ViewEntry;
+use std::borrow::Cow;
+
+pub(crate) const OWNER: &str = "self";
+
+/// The local key in one view entry, independent of its anchor and ID.
+pub fn key(name: &str) -> String {
+    format!("{OWNER}.{name}")
+}
+
+/// Match the complete owner. A tag such as `self.review` can also declare properties.
+pub fn name(key: &str) -> Option<&str> {
+    let (owner, name) = key.rsplit_once('.')?;
+    (owner == OWNER).then_some(name)
+}
+
+/// Distinguish same-name declarations when several entries share one document.
+pub fn identity(entry: &str, name: &str) -> String {
+    format!("{OWNER}:{entry}.{name}")
+}
+
+pub fn parts(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix("self:")?.split_once('.')
+}
+
+/// Show the authored name while keeping entry identities distinct for resolution.
+pub fn display(id: &str) -> Cow<'_, str> {
+    match parts(id) {
+        Some((_, name)) => Cow::Owned(key(name)),
+        None => Cow::Borrowed(id),
+    }
+}
 
 impl TagDefinitions {
     pub fn matches_tag(&self, type_tag: &str, tags: &[String], required: &str) -> bool {
@@ -26,6 +57,9 @@ impl TagDefinitions {
     ) -> Result<(), DeclarationError> {
         self.validate_member(name, member)?;
         let definition = member.property_definition();
+        if let Some(text) = definition.formula.local().filter(|text| !text.is_empty()) {
+            super::formula::validate_expression(name, text)?;
+        }
         if let Some(choices) = definition.choices.allowed() {
             let kind = member.settings().0.choice_kind();
             if kind.distinct_choices(choices)?.len() != choices.len() {
@@ -53,7 +87,7 @@ impl TagDefinitions {
         member: &MemberDefinition,
     ) -> Result<(), DeclarationError> {
         let definition = member.property_definition();
-        definition.validate_formula(key, self.formula(&definition))?;
+        self.validate_saved_formula(key, &definition)?;
         if let Some(tag) = definition.value_type.target_tag()
             && !self.contains_tag(tag)
         {
@@ -137,7 +171,7 @@ impl TagDefinitions {
         members: &Members,
         key: &str,
     ) -> Option<PropertyDefinition> {
-        if let Some(name) = key.strip_prefix("@self.") {
+        if let Some(name) = name(key) {
             return Some(self.resolve_member_choices(members.get(name)?.property_definition()));
         }
         self.property_definition(key)

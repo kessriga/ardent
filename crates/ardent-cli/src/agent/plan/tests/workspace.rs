@@ -856,7 +856,7 @@ fn check_projected_reference(suffix: &str) -> io::Result<()> {
         Ok(serde_json::from_value(json!({"steps":[rename(), {
             "reason":"Link the field to its method", "verb":"create-node",
             "target":{"node_path":"b.rs#struct State"},
-            "arguments":["rust.field", "counter", "u32", format!("@[{reference}]")]
+            "arguments":["rust.field"], "initialization":[{"owner":".","declaration":"system.root.name","value":"counter"}, {"owner":".","declaration":"rust.field.declared-type","value":"u32"}, {"owner":".","declaration":"review.source","value":format!("@[{reference}]")}]
         }]}))?)
     };
     let mut revisions = BTreeMap::from([
@@ -1045,7 +1045,7 @@ fn simultaneous_approvals_publish_only_one_reviewed_revision() -> io::Result<()>
 }
 
 #[test]
-fn rename_checks_calculated_links_in_unchanged_sources() -> io::Result<()> {
+fn rename_reports_calculated_links_in_unchanged_sources_after_publication() -> io::Result<()> {
     use crate::browse::CANDIDATE_SESSIONS;
     let (dir, project, _) = project()?;
     for i in 0..5 {
@@ -1070,23 +1070,25 @@ tag-extensions:
     let plan: Plan = serde_json::from_value(json!({"steps":[rename()]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(SOURCE))]);
     CANDIDATE_SESSIONS.set(0);
-    let error = plan
-        .review(&project, &mut revisions, &|| true)
-        .expect_err("broken link");
-    assert_eq!(CANDIDATE_SESSIONS.get(), 2, "one session per revision");
-    let message = error.to_string();
+    let review = plan.review(&project, &mut revisions, &|| true)?;
+    assert_eq!(CANDIDATE_SESSIONS.get(), 0);
+    review.execute(&project, revisions, &|| true, &|_, _| {})?;
+    let report = sync::run(dir.path()).map_err(|e| io::Error::other(e.to_string()))?;
     assert!(
-        message.contains("b.rs#struct Referrer") && message.contains("review.link"),
-        "{message}"
+        report
+            .warnings
+            .iter()
+            .any(|message| message.contains("b.rs#struct Referrer")
+                && message.contains("review.link")),
+        "{:?}",
+        report.warnings
     );
-    assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
-    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
     assert!(!dir.path().join(RECEIPT).exists());
     Ok(())
 }
 
 #[test]
-fn reject_workspace_result_before_creating_a_receipt() -> io::Result<()> {
+fn workspace_rename_can_break_an_invariant() -> io::Result<()> {
     let (dir, project, _) = project()?;
     let path = dir.path().join(".ardent/config.yaml");
     let config = fs::read_to_string(&path)?.replace(
@@ -1099,15 +1101,19 @@ fn reject_workspace_result_before_creating_a_receipt() -> io::Result<()> {
     fs::write(path, config)?;
     let plan: Plan = serde_json::from_value(json!({"steps":[rename()]}))?;
     let mut revisions = BTreeMap::from([("a.rs".into(), structure::content_hash(SOURCE))]);
-    let error = plan
-        .review(&project, &mut revisions, &|| true)
-        .expect_err("invalid workspace result");
+    plan.review(&project, &mut revisions, &|| true)?.execute(
+        &project,
+        revisions,
+        &|| true,
+        &|_, _| {},
+    )?;
+    let report = sync::run(dir.path()).map_err(|e| io::Error::other(e.to_string()))?;
     assert!(
-        error.to_string().contains("Keep the method name"),
-        "{error}"
+        report
+            .warnings
+            .iter()
+            .any(|message| message.contains("Keep the method name"))
     );
-    assert_eq!(fs::read(dir.path().join("a.rs"))?, SOURCE);
-    assert_eq!(fs::read_to_string(dir.path().join("caller.txt"))?, CALLER);
     assert!(!dir.path().join(RECEIPT).exists());
     Ok(())
 }

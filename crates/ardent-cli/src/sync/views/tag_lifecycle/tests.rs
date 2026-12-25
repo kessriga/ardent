@@ -56,7 +56,7 @@ const VIEW: &str = r#"schema: 1
 entries:
   - id: '0000000000'
     anchor: {path: a.md, fingerprint: '0000000000000000', status: confirmed}
-    fields: {tags: [issue, reviewer], issue.priority: 3, issue.other.priority: 9, '@self.label': issue}
+    fields: {tags: [issue, reviewer], issue.priority: 3, issue.other.priority: 9, 'self.label': issue}
     properties: {label: string}
   - id: '0000000001'
     anchor: {path: 'a.md#Gone', fingerprint: '0000000000000001', status: orphan}
@@ -205,19 +205,20 @@ tag-definitions:
 }
 
 #[test]
-fn deletion_cannot_check_required_values_after_incomplete_discovery() -> Result<(), Box<dyn Error>>
-{
+fn deletion_preserves_unambiguous_ownership_during_incomplete_discovery()
+-> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
     fs::write(dir.path().join(FILE_NAME), CONFIG)?;
     layout::write_atomic(dir.path(), TAGS, VIEW.as_bytes())?;
     let mut report = report(&Config::from_yaml(CONFIG)?.tag_definitions);
     report.outlines_complete = false;
     let revision = super::revision(dir.path(), &mut report, "issue")?;
-    let error = super::commit(dir.path(), &mut report, "issue", None, &revision, &|| true)
-        .expect_err("cannot check every receiver");
-    assert!(error.to_string().contains("affected nodes"), "{error}");
-    assert_eq!(fs::read_to_string(dir.path().join(FILE_NAME))?, CONFIG);
-    assert_eq!(fs::read_to_string(dir.path().join(TAGS))?, VIEW);
+    super::commit(dir.path(), &mut report, "issue", None, &revision, &|| true)?;
+    assert!(
+        !Config::from_yaml(&fs::read_to_string(dir.path().join(FILE_NAME))?)?
+            .tag_definitions
+            .contains_tag("issue")
+    );
     Ok(())
 }
 
@@ -247,7 +248,7 @@ fn delete_retires_declarations_and_rechecks_the_reviewed_inventory() -> Result<(
     assert_eq!(tags["defect"]["base"], "bug");
     assert_eq!(
         tags["reviewer"]["fields"],
-        json!({"reviewer.memo":"issue","reviewer.route":["reviewer"]})
+        json!({"reviewer.memo":"issue","reviewer.route":["reviewer"],"reviewer.handoff":[]})
     );
     for path in [TAGS, "views/b.md/@tags.yaml"] {
         let view = ViewFile::from_yaml(&fs::read_to_string(dir.path().join(path))?)?;

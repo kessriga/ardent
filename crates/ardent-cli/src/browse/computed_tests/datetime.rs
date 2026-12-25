@@ -2,6 +2,7 @@ use super::*;
 
 use ardent_core::commands::{Interaction, Target};
 use ardent_core::properties::{EditKind, EditTarget};
+use ardent_core::tags::RequiredValueError;
 use std::task::{Context, Poll, Waker};
 
 fn prepare_date(doc: &Document, field: &str, id: &str) -> TestResult<(EditTarget, String)> {
@@ -77,6 +78,65 @@ fn assert_date_property(document: &Document, key: &str) {
         let value = definitions.tag_property_value(id, field).expect("metadata");
         assert!(names.iter().all(|name| value.contains(name)), "{value}");
     }
+}
+
+#[test]
+fn whole_map_rules_check_the_stored_deadline_even_after_key_membership() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let dir = root.join(ARDENT_DIR);
+    install(&dir, "markdown", "format.wasm")?;
+    install(&dir, "datetime", "value.wasm")?;
+    install(&dir, "markdown-task", "view.wasm")?;
+    fs::write(
+        root.join(FILE),
+        include_bytes!("../../../../../examples/notes.md"),
+    )?;
+    fs::write(
+        dir.join("config.yaml"),
+        r#"schema: 1
+views: {markdown-task: {}}
+tag-definitions:
+  schedule:
+    tags: [markdown.task]
+    invariants:
+      - {name: key, formula: '"deadline" in node.properties', message: Expected key}
+      - {name: count, formula: '"deadline" in node.properties && size(node.properties) > 0', message: Count}
+      - {name: compare, formula: 'node.properties != {}', message: Compare}
+      - {name: iterate, formula: 'node.properties.exists(k, k == "deadline")', message: Iterate}
+"#,
+    )?;
+    layout::write_atomic(
+        &dir,
+        "views/notes.md/@tags.yaml",
+        b"schema: 1
+entries:
+  - anchor: {path: 'notes.md#list.1/item.2', fingerprint: '9b9ce72d777f1219', status: confirmed}
+    fields: {tags: [schedule]}
+",
+    )?;
+    let stored = include_str!("../../../../../examples/.ardent/views/notes.md/markdown-task.yaml");
+    for (date, failures) in [("next Friday", 3), ("2026-12-01", 0)] {
+        layout::write_atomic(
+            &dir,
+            "views/notes.md/markdown-task.yaml",
+            stored.replace("2026-12-01", date).as_bytes(),
+        )?;
+        let doc = synced(root, FILE)?;
+        assert_eq!(
+            doc.invariant_failures.len(),
+            failures,
+            "{date}: {:?}",
+            doc.diagnostics
+        );
+        for message in doc.invariant_failures.values() {
+            assert!(
+                message.contains("markdown.task.deadline") && !message.contains("Expected key"),
+                "{message}"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -166,10 +226,11 @@ tag-definitions:
     assert!(
         ["schedule.short", "schedule.tomorrow", "schedule.copied"]
             .iter()
-            .all(|field| ambiguous
-                .diagnostics
-                .iter()
-                .any(|e| e.contains(field) && e.contains("markdown.task.deadline: ambiguous"))),
+            .all(
+                |field| ambiguous.diagnostics.iter().any(|e| e.contains(field)
+                    && e.contains("markdown.task.deadline")
+                    && e.contains("ambiguous"))
+            ),
         "{:?}",
         ambiguous.diagnostics
     );
@@ -186,10 +247,26 @@ tag-definitions:
         ("2028-02-29", "2028-03-01"),
         ("", ""),
         ("next Friday", ""),
+        ("2026-12-01", "2026-12-02"),
     ] {
         let bytes = stored.replace("2026-12-01", date);
         layout::write_atomic(&dir, view, bytes.as_bytes())?;
         let document = open()?;
+        let (&slot, edit) = document
+            .edits
+            .iter()
+            .find(|(_, edit)| edit.node == "notes.md#list.1/item.2" && edit.field == "deadline")
+            .ok_or("missing deadline editor")?;
+        assert_eq!(edit.original, date);
+        assert_eq!(
+            matches!(
+                document.property_errors.get(&slot),
+                Some(RequiredValueError::InvalidStored(reason)) if !reason.is_empty()
+            ),
+            next.is_empty(),
+            "{date:?}: {:?}",
+            document.property_errors
+        );
         let rows = document
             .properties
             .values()
@@ -441,32 +518,29 @@ tag-extensions:
     fs::write(&file, config.replace("02-28", "02-27"))?;
     assert!(save_edit(&project, &target, &leap, &|| true).is_err());
     assert_eq!(prepare()?.0.original, "2028-02-27");
-    for (rule, reason) in [
-        (
-            "invariants:\n      - {name: range, formula: 'entity.properties.due.date != \"2028-02-29\"', message: Outside range}",
-            "Outside range",
-        ),
-        (
-            "preconditions:\n      set-property:\n        - {name: wait, formula: 'arguments.value.date != \"2028-02-29\"', message: Not yet}",
-            "Not yet",
-        ),
-    ] {
-        fs::write(&file, config)?;
-        let (target, leap) = prepare()?;
-        let restricted = config.replace("  issue:", &format!("  issue:\n    {rule}"));
-        fs::write(&file, &restricted)?;
-        let error = save_edit(&project, &target, &leap, &|| true)
-            .expect_err("invalid command")
-            .to_string();
-        assert!(error.contains(reason), "{error}");
-        assert_eq!(fs::read_to_string(&file)?, restricted);
-        assert!(!dir.join("views/lib.rs/@tags.yaml").exists());
-    }
     fs::write(&file, config)?;
     let (target, leap) = prepare()?;
+    let restricted = config.replace("  issue:", "  issue:\n    preconditions:\n      set-property:\n        - {name: wait, formula: 'arguments.value.date != \"2028-02-29\"', message: Not yet}");
+    fs::write(&file, &restricted)?;
+    let error = save_edit(&project, &target, &leap, &|| true)
+        .expect_err("precondition blocks this command")
+        .to_string();
+    assert!(error.contains("Not yet"), "{error}");
+    assert_eq!(fs::read_to_string(&file)?, restricted);
+    assert!(!dir.join("views/lib.rs/@tags.yaml").exists());
+
+    let checked = config.replace("  issue:", "  issue:\n    invariants:\n      - {name: range, formula: 'entity.properties.due.date != \"2028-02-29\"', message: Outside range}");
+    fs::write(&file, &checked)?;
     save_edit(&project, &target, &leap, &|| true)?;
+    let reopened = synced(root, "lib.rs")?;
+    assert!(
+        reopened
+            .invariant_failures
+            .values()
+            .any(|message| message.contains("Outside range"))
+    );
     assert_eq!(prepare()?.0.original, leap);
-    assert_eq!(fs::read_to_string(file)?, config);
+    assert_eq!(fs::read_to_string(file)?, checked);
     Ok(())
 }
 

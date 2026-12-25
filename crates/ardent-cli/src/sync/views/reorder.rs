@@ -16,6 +16,7 @@ use crate::sync::settings;
 use crate::sync::source_insertion::{FileIdentity, Replacement, Target};
 use crate::sync::{actions, config_references, source, source_insertion};
 use ardent_core::tags::TagDefinitions;
+use ardent_core::view::ViewFile;
 
 pub(in crate::sync) mod property;
 
@@ -48,6 +49,44 @@ pub(in crate::sync) struct Receipt {
     )]
     fixed_string_fields: Option<BTreeSet<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
+}
+
+/// Apply a verified change of node paths once to each original document.
+pub(in crate::sync) struct Relocation<'a> {
+    paths: &'a BTreeMap<String, String>,
+    deleted: Option<&'a DeletedSubtree>,
+    literals: BTreeSet<String>,
+}
+
+impl<'a> Relocation<'a> {
+    pub(in crate::sync) fn new(
+        paths: &'a BTreeMap<String, String>,
+        deleted: Option<&'a DeletedSubtree>,
+        definitions: &TagDefinitions,
+    ) -> Self {
+        Self {
+            paths,
+            deleted,
+            literals: definitions.fixed_string_fields(),
+        }
+    }
+
+    pub(in crate::sync) fn tags(&self, view: &mut ViewFile) -> bool {
+        view.remap_after_deletion(self.paths, self.deleted, Some(&self.literals))
+    }
+
+    pub(super) fn view(&self, path: &Path, view: &mut ViewFile) -> bool {
+        if tags::is_tag_file(path) {
+            self.tags(view)
+        } else {
+            view.remap_after_deletion(self.paths, self.deleted, None)
+        }
+    }
+
+    pub(super) fn config(&self, text: &str) -> io::Result<Option<String>> {
+        let updated = config_references::remap(text, self.paths, self.deleted)?;
+        Ok((updated != text).then_some(updated))
+    }
 }
 
 pub(in crate::sync) fn require_settled(root: &Path) -> io::Result<()> {
@@ -83,10 +122,10 @@ pub(in crate::sync) fn stage(
     }
     let mut views = BTreeMap::new();
     let mut used = BTreeSet::new();
-    let fixed_strings = definitions.fixed_string_fields();
+    let relocation = Relocation::new(paths, deleted, definitions);
     let mut recorded_strings = None;
     for (path, mut stored) in all {
-        let project = tags::is_tag_file(&path).then_some(&fixed_strings);
+        let project = tags::is_tag_file(&path).then_some(&relocation.literals);
         if let Some(deleted) = deleted {
             for entry in &stored.view.entries {
                 entry.visit_node_paths(project, |p| {
@@ -96,7 +135,7 @@ pub(in crate::sync) fn stage(
                 });
             }
         }
-        if !stored.view.remap_after_deletion(paths, deleted, project) {
+        if !relocation.view(&path, &mut stored.view) {
             continue;
         }
         if let Some(project_fields) = project {
@@ -126,7 +165,7 @@ pub(in crate::sync) fn stage(
         let after = structure::content_hash(encoded.as_bytes());
         views.insert(path, Revisions { before, after });
     }
-    let config = stage_config(&dir, paths, deleted, &mut used)?;
+    let config = stage_config(&dir, &relocation, &mut used)?;
     if views.is_empty() && config.is_none() {
         return Ok(None);
     }
@@ -193,18 +232,16 @@ pub(in crate::sync) fn stage(
 
 fn stage_config(
     dir: &Path,
-    paths: &BTreeMap<String, String>,
-    deleted: Option<&DeletedSubtree>,
+    relocation: &Relocation<'_>,
     used: &mut BTreeSet<String>,
 ) -> io::Result<Option<Revisions<String>>> {
     let path = Path::new(config::FILE_NAME);
     let bytes = read_regular(dir, path)?;
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    let updated = config_references::remap(text, paths, deleted)?;
-    if text == updated {
+    let Some(updated) = relocation.config(text)? else {
         return Ok(None);
-    }
-    if let Some(deleted) = deleted {
+    };
+    if let Some(deleted) = relocation.deleted {
         used.extend(
             config_references::yaml::paths(text)?
                 .into_iter()
@@ -298,7 +335,7 @@ impl Receipt {
         Ok(Some(text))
     }
 
-    fn check_original_files(&self, dir: &Path) -> io::Result<()> {
+    pub(in crate::sync) fn check_original_files(&self, dir: &Path) -> io::Result<()> {
         for (path, rev) in self.files() {
             let bytes = read_regular(dir, path)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;

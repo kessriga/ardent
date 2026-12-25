@@ -211,6 +211,21 @@ fn clean_parents(
     Ok(())
 }
 
+pub(super) fn check_revision(root: &Path, path: &Path, expected: Option<&str>) -> io::Result<()> {
+    let actual = match read_regular(root, path) {
+        Ok(bytes) => Some(structure::content_hash(&bytes)),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err),
+    };
+    if actual.as_deref() != expected {
+        return Err(io::Error::other(format!(
+            "{} changed during sync",
+            root.join(path).display()
+        )));
+    }
+    Ok(())
+}
+
 impl Stored {
     /// Editors do not take Ardent's lock, so recheck their input before replacing it.
     pub fn save(&mut self, root: &Path, path: &Path, view: ViewFile) -> io::Result<()> {
@@ -218,18 +233,7 @@ impl Stored {
     }
 
     fn check_revision(&self, root: &Path, path: &Path) -> io::Result<()> {
-        let actual = match read_regular(root, path) {
-            Ok(bytes) => Some(structure::content_hash(&bytes)),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-            Err(err) => return Err(err),
-        };
-        if actual != self.digest {
-            return Err(io::Error::other(format!(
-                "{} changed during sync",
-                root.join(path).display()
-            )));
-        }
-        Ok(())
+        check_revision(root, path, self.digest.as_deref())
     }
 
     pub(super) fn save_checked(

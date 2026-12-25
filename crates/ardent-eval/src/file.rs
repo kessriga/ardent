@@ -3,7 +3,7 @@ use crate::predicates::Failures;
 use ardent_core::outline::Outline;
 use ardent_core::tags::{
     Calculation, Members, Origin, PropertyBinding, PropertyDefinition, PropertyExpression,
-    PropertyReceiver, RequiredValueError, ResolvedProperty, TagDefinitions, ValueType,
+    PropertyReceiver, RequiredValueError, ResolvedProperty, TagDefinitions, ValueType, local,
 };
 use ardent_core::view::FieldValue;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub type Slot = (usize, usize);
 pub type ProviderFields = BTreeMap<String, BTreeMap<String, BTreeMap<String, String>>>;
 pub type Values = BTreeMap<Slot, ResolvedProperty>;
+
+pub(crate) type ReferenceReads = BTreeMap<Slot, BTreeSet<Arc<str>>>;
 
 /// A revision of an outline and its qualified bindings. Slots preserve the identity of repeated entries.
 /// Bind supplied facts, then call [`crate::Rules::resolve`] once for this revision.
@@ -26,8 +28,8 @@ pub struct ResolvedFile {
     pub expressions: BTreeMap<Slot, PropertyExpression>,
     /// A target in another file can change a calculation without changing this file.
     pub checked_references: bool,
+    pub(crate) reference_reads: ReferenceReads,
     pub requirement_errors: BTreeMap<Slot, RequiredValueError>,
-    pub(crate) draft_reads: BTreeMap<Slot, BTreeSet<String>>,
     pub(crate) requirements: Vec<Arc<BTreeSet<String>>>,
     pub invariant_failures: Failures,
     pub diagnostics: Vec<String>,
@@ -53,9 +55,9 @@ impl ResolvedFile {
             property_definitions: BTreeMap::new(),
             expressions: BTreeMap::new(),
             checked_references: false,
+            reference_reads: ReferenceReads::new(),
             requirement_errors: BTreeMap::new(),
             requirements: Vec::new(),
-            draft_reads: BTreeMap::new(),
             invariant_failures: BTreeMap::new(),
             diagnostics: Vec::new(),
             provider_fields: BTreeMap::new(),
@@ -86,7 +88,7 @@ impl ResolvedFile {
             .get(slot.0)
             .map_or("", |node| node.type_tag.as_str());
         let assigned = self.tags.get(&slot.0);
-        if definition.and_then(|def| self.tag_definitions.formula(def)) == Some("union(this)") {
+        if definition.is_some_and(|def| self.tag_definitions.uses_union(def)) {
             self.unions.push(slot);
         }
         let mut property = self.tag_definitions.resolve_property(
@@ -142,6 +144,22 @@ impl ResolvedFile {
             .and_then(|slot| self.at(slot)))
     }
 
+    // Extend the author's short names only with explicit self references for this receiver.
+    pub(super) fn receiver_scope(
+        &self,
+        index: usize,
+        mut scope: Arc<BTreeMap<String, String>>,
+    ) -> Arc<BTreeMap<String, String>> {
+        for (_, id) in self.declarations.range((index, 0)..=(index, usize::MAX)) {
+            if let Some((_, name)) = local::parts(id) {
+                Arc::make_mut(&mut scope).insert(local::key(name), id.clone());
+            } else if local::name(id).is_some() {
+                Arc::make_mut(&mut scope).insert(id.clone(), id.clone());
+            }
+        }
+        scope
+    }
+
     pub fn property_slot(
         &self,
         node: usize,
@@ -152,11 +170,8 @@ impl ResolvedFile {
             .range((node, 0)..=(node, usize::MAX))
             .filter_map(|(&slot, id)| {
                 let declared = self.key(slot)?;
-                let local = key.strip_prefix("@self.").is_some_and(|name| {
-                    declared
-                        .strip_prefix("@self:")
-                        .and_then(|k| k.split_once('.'))
-                        .is_some_and(|(_, field)| field == name)
+                let local = local::name(key).is_some_and(|name| {
+                    local::parts(declared).is_some_and(|(_, field)| field == name)
                 });
                 (declared == key || id == key || local).then_some(slot)
             });
@@ -231,8 +246,7 @@ tag-definitions:
         .tag_definitions;
         let mut draft = TagDraft::new("newitem".into());
         draft.type_tag = "review".into();
-        assert!(draft.required_fields(&defs)?.is_empty());
-        assert!(draft.values(&defs)?.is_empty());
+        assert!(draft.resolve(&defs)?.fields().is_empty());
         let mut outline = Outline::build("test", "notes", b"", &[]);
         outline.nodes[0].type_tag = draft.type_tag;
         let mut file = ResolvedFile::new(outline, defs.clone(), BTreeMap::new());
@@ -277,8 +291,13 @@ tag-definitions:
                 defs,
                 BTreeMap::new(),
             );
-            programs.resolve(&mut file, &mut ReceiverInputs::default(), None)?;
-            assert!(!programs.programs.contains_key(&score.to_string()));
+            programs.resolve(&mut file, &mut ReceiverInputs::default())?;
+            assert!(
+                !programs
+                    .programs
+                    .keys()
+                    .any(|key| key.text == score.to_string())
+            );
             let tags = programs.resolve_tags(&file.tag_definitions);
             assert_eq!(
                 tags["review"]["review.score"].required()?,
@@ -319,7 +338,7 @@ tag-definitions:
                 for (row, name) in order.into_iter().chain(["input"]).enumerate() {
                     file.bind((0, row + 1), format!("review.{name}"), None, None);
                 }
-                rules.resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+                rules.resolve(&mut file, &mut ReceiverInputs::default())?;
                 let seen = file.property(0, "review.seen")?.ok_or("missing seen")?;
                 if pick == "seen" {
                     assert!(
@@ -374,7 +393,7 @@ tag-definitions:
             for (row, key) in order.into_iter().enumerate() {
                 file.bind((0, row), format!("review.{key}"), None, None);
             }
-            rules.resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+            rules.resolve(&mut file, &mut ReceiverInputs::default())?;
             let same = file.property(0, "review.same")?.ok_or("missing result")?;
             assert_eq!(same.required()?, &FieldValue::Flag(true), "{order:?}");
         }
@@ -405,7 +424,7 @@ tag-definitions:
             for (row, name) in order.into_iter().chain(["good"]).enumerate() {
                 file.bind((0, row), format!("review.{name}"), None, None);
             }
-            rules.resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+            rules.resolve(&mut file, &mut ReceiverInputs::default())?;
             for key in ["review.broken", "review.other"] {
                 let failure = file
                     .property(0, key)?
@@ -417,6 +436,115 @@ tag-definitions:
             let seen = file.property(0, "review.seen")?.ok_or("missing seen")?;
             assert_eq!(seen.required()?, &FieldValue::Flag(true));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn invariant_diagnostics_track_the_receiver_and_clear_after_repair()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let defs = Config::from_yaml(
+            r#"schema: 1
+tag-definitions:
+  review:
+    properties: {score: integer}
+    invariants:
+      - {name: valid, formula: 'node.properties.score > 0', message: Expected a positive score}
+"#,
+        )?
+        .tag_definitions;
+        let mut rules = Rules::default();
+        let mut failures = |index, score| -> Result<_, String> {
+            let mut outline = Outline::build("test", "notes", b"", &[]);
+            if index == 1 {
+                outline.nodes.push(outline.nodes[0].clone());
+                outline.nodes[0].path = "other".into();
+            }
+            let mut file = ResolvedFile::new(
+                outline,
+                defs.clone(),
+                [(index, vec!["review".into()])].into(),
+            );
+            file.bind(
+                (index, 0),
+                "review.score".into(),
+                Some(Some(FieldValue::Integer(score))),
+                None,
+            );
+            rules.resolve(&mut file, &mut ReceiverInputs::default())?;
+            Ok(file.invariant_failures)
+        };
+        let original = failures(1, -1)?;
+        assert_eq!(original.len(), 1);
+        assert_eq!(original, failures(0, -1)?);
+        assert_eq!(original, failures(0, -2)?);
+        assert!(failures(0, 1)?.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn typed_and_indexed_integer_reads_agree_across_the_signed_boundary()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let defs = Config::from_yaml(
+            r#"schema: 1
+tag-definitions:
+  review:
+    properties:
+      x: integer
+      typed: {type: boolean, formula: "node.properties.x >= 9223372036854775808u"}
+      indexed: {type: boolean, formula: "node.properties['x'] >= 9223372036854775808u"}
+      reverse: {type: boolean, formula: "9223372036854775808.0 <= node.properties.x"}
+"#,
+        )?
+        .tag_definitions;
+        let mut rules = Rules::default();
+        let boundary = 1u64 << 63;
+        for n in [boundary - 1, boundary, boundary + 1] {
+            let mut file = ResolvedFile::new(
+                Outline::build("test", "notes", b"", &[]),
+                defs.clone(),
+                BTreeMap::from([(0, vec!["review".into()])]),
+            );
+            file.bind((0, 0), "review.x".into(), None, Some(&n.to_string()));
+            for (i, key) in ["typed", "indexed", "reverse"].iter().enumerate() {
+                file.bind((0, i + 1), format!("review.{key}"), None, None);
+            }
+            rules.resolve(&mut file, &mut ReceiverInputs::default())?;
+            for row in 1..=3 {
+                let result = file.at((0, row)).ok_or("missing calculation")?.required()?;
+                assert_eq!(result, &FieldValue::Flag(n >= boundary), "{n}, row {row}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn comparing_the_whole_contribution_sees_the_same_fields_on_tags_and_nodes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let defs = Config::from_yaml(
+            r#"schema: 1
+tag-definitions:
+  review:
+    properties:
+      score: {type: integer, formula: "this == {} ? 1 : 2"}
+    fields: {review.score: 7}
+"#,
+        )?
+        .tag_definitions;
+        let mut rules = Rules::default();
+        let tags = rules.resolve_tags(&defs);
+        assert_eq!(
+            defs.resolve_tag_property(&tags, "review", "review.score")
+                .required()?,
+            &FieldValue::Integer(2)
+        );
+        let mut file = ResolvedFile::new(
+            Outline::build("test", "notes", b"", &[]),
+            defs,
+            BTreeMap::from([(0, vec!["review".into()])]),
+        );
+        file.bind((0, 0), "review.score".into(), None, None);
+        rules.resolve(&mut file, &mut ReceiverInputs::default())?;
+        assert_eq!(file.text((0, 0)).as_deref(), Some("2"));
         Ok(())
     }
 
@@ -453,7 +581,7 @@ tag-definitions:
             Some(Some(FieldValue::Text(large))),
             None,
         );
-        rules.resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+        rules.resolve(&mut file, &mut ReceiverInputs::default())?;
         assert_eq!(
             file.at((0, 0)).ok_or("missing note")?.required()?,
             &expected
@@ -482,7 +610,7 @@ tag-definitions:
             let text = "x".repeat(550_000);
             file.bind((0, i), key.into(), Some(Some(FieldValue::Text(text))), None);
         }
-        Rules::default().resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+        Rules::default().resolve(&mut file, &mut ReceiverInputs::default())?;
         assert_eq!(
             file.at((0, 1)).ok_or("missing summary")?.required()?,
             &FieldValue::Text("set".into())
@@ -492,6 +620,46 @@ tag-definitions:
             "{:?}",
             file.invariant_failures
         );
+        Ok(())
+    }
+
+    #[test]
+    fn one_rule_receives_a_native_tag_or_node_with_effective_values()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let defs = Config::from_yaml(
+            r#"schema: 1
+tag-definitions:
+  review:
+    properties:
+      score: {type: integer, formula: "this.value * 2"}
+    fields: {review.score: 5}
+    invariants:
+      - name: receiver
+        formula: >-
+          type(entity) == ardent.Tag ?
+          entity.qualified_name == "review" && entity.name == "review" && entity.properties.score == 10 :
+          type(entity) == ardent.Node && entity.name == node.name && entity.properties.score == 8
+        message: Wrong receiver
+"#,
+        )?
+        .tag_definitions;
+        let mut rules = Rules::default();
+        let tags = rules.resolve_tags(&defs);
+        let failures = predicates::check_tags(&defs, &tags, &mut rules)?;
+        assert!(failures.is_empty(), "{failures:?}");
+        let mut file = ResolvedFile::new(
+            Outline::build("test", "notes", b"", &[]),
+            defs,
+            [(0, vec!["review".into()])].into(),
+        );
+        file.bind(
+            (0, 0),
+            "review.score".into(),
+            Some(Some(FieldValue::Integer(4))),
+            None,
+        );
+        rules.resolve(&mut file, &mut ReceiverInputs::default())?;
+        assert!(file.invariant_failures.is_empty(), "{:?}", file.diagnostics);
         Ok(())
     }
 
@@ -533,7 +701,7 @@ tag-definitions:
                 let local = (*name == "priority").then_some(Some(FieldValue::Integer(4)));
                 file.bind((0, index), key, local, (*name == "priority").then_some("4"));
             }
-            Rules::default().resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+            Rules::default().resolve(&mut file, &mut ReceiverInputs::default())?;
             let tag = defs.resolve_tag_property(&tags, "review", "review.priority");
             assert_eq!(tag.required()?, &FieldValue::Integer(10));
             assert_eq!(tag.calculation, Some(Calculation::Formula));
@@ -581,7 +749,7 @@ tag-definitions:
             BTreeMap::from([(0, vec!["rated".into()]), (1, vec!["review".into()])]),
         );
         file.property_definitions.insert(
-            "@self:entry.local".into(),
+            "self:entry.local".into(),
             PropertyDefinition {
                 required: true,
                 ..PropertyDefinition::new(ValueType::String, false)
@@ -590,8 +758,8 @@ tag-definitions:
         for node in 0..2 {
             file.bind((node, 0), "review.score".into(), None, None);
         }
-        file.bind((1, 1), "@self:entry.local".into(), None, None);
-        Rules::default().resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+        file.bind((1, 1), "self:entry.local".into(), None, None);
+        Rules::default().resolve(&mut file, &mut ReceiverInputs::default())?;
         assert!(
             file.required_keys(0)
                 .ok_or("rated")?
@@ -643,7 +811,7 @@ tag-definitions:
                 defs.clone(),
                 BTreeMap::from([(0, vec!["review".into()])]),
             );
-            rules.resolve(&mut file, &mut receiver, None)?;
+            rules.resolve(&mut file, &mut receiver)?;
             assert_eq!(
                 file.invariant_failures.len(),
                 children.len(),
@@ -705,7 +873,7 @@ tag-definitions:
                     );
                 }
                 file.bind(slot, "system.node.label".into(), local.clone(), supplied);
-                Rules::default().resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+                Rules::default().resolve(&mut file, &mut ReceiverInputs::default())?;
                 assert_eq!(
                     file.text(slot).as_deref(),
                     Some(expected),
@@ -790,7 +958,7 @@ tag-definitions:
         ] {
             file.bind((0, row), key.into(), None, None);
         }
-        Rules::default().resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+        Rules::default().resolve(&mut file, &mut ReceiverInputs::default())?;
         assert!(
             file.property_definitions["review.route"]
                 .choices
@@ -877,7 +1045,7 @@ tag-definitions:
             bind(score, FieldValue::Integer(3), None),
             Err(RequiredValueError::Invalid(_))
         ));
-        Rules::default().resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+        Rules::default().resolve(&mut file, &mut ReceiverInputs::default())?;
         assert_eq!(
             file.diagnostics,
             ["notes: review.score: expected a permitted Integer value"]
@@ -916,7 +1084,7 @@ tag-definitions:
                 file.bind((0, row), format!("review.{name}"), local.clone(), supplied);
             }
             file.bind((0, 3), "review.next".into(), None, None);
-            rules.resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+            rules.resolve(&mut file, &mut ReceiverInputs::default())?;
             for row in 0..2 {
                 let property = file.at((0, row)).ok_or("missing value")?;
                 assert_eq!(property.contribution(), local);
@@ -986,11 +1154,18 @@ tag-definitions:
             source_error: Some("scanner failed".into()),
             ..Default::default()
         };
-        Rules::default().resolve(&mut file, &mut receiver, None)?;
+        Rules::default().resolve(&mut file, &mut receiver)?;
         assert_eq!(file.text((0, 2)).as_deref(), Some("5"));
         assert_eq!(file.text((0, 3)).as_deref(), Some("true"));
         assert!(file.invariant_failures.is_empty());
-        for row in 4..=7 {
+        let guard = file.at((0, 5)).ok_or("missing guard")?.required();
+        assert!(
+            matches!(&guard, Err(RequiredValueError::Dependency(error))
+                if error.cause == "source properties unavailable: scanner failed"
+                    && error.path == ["demo.item.rate"]),
+            "{guard:?}"
+        );
+        for row in [4, 6, 7] {
             let result = file.at((0, row)).ok_or("missing property")?.required();
             assert!(
                 matches!(&result, Err(RequiredValueError::Invalid(reason)) if reason.contains("scanner failed")),
@@ -1028,7 +1203,7 @@ tag-definitions:
             );
             file.bind((0, 0), "review.score".into(), local.clone(), text);
             file.bind((0, 1), "review.note".into(), None, Some("valid"));
-            Rules::default().resolve(&mut file, &mut ReceiverInputs::default(), None)?;
+            Rules::default().resolve(&mut file, &mut ReceiverInputs::default())?;
             let score = file.at((0, 0)).ok_or("missing score")?;
             assert_eq!(score.contribution(), local);
             assert!(matches!(

@@ -27,10 +27,10 @@ ordinary comment above the first annotation stays in the file.
 ## Create a function
 
 Select an inline module such as `mod engine { ... }` or an inherent implementation such as `impl Engine`.
-`create-node rust.fn reset` inserts `fn reset() {}` before its closing brace. The name must be a Rust identifier and can
-use a raw spelling such as `r#type`. The plugin checks for an existing function or constant with that name in the block.
-In a module it also checks local statics and tuple or unit struct constructors. A declaration such as `mod engine;` has
-no body in the current file.
+`create-node rust.fn --name reset` inserts `fn reset() {}` before its closing brace. The name must be a Rust identifier
+and can use a raw spelling such as `r#type`. The plugin checks for an existing function or constant with that name in
+the block. In a module it also checks local statics and tuple or unit struct constructors. A declaration such as
+`mod engine;` has no body in the current file.
 
 An inherent implementation has type `rust.inherent-impl`. A trait implementation such as `impl Default for Engine` has
 type `rust.trait-impl` and offers no function creation. Both types derive from `rust.impl` and share the structural kind
@@ -42,13 +42,13 @@ Select a file, inline module or written function body to add an item. Select an 
 block to see the items it accepts. A trait method starts as a signature. A function in a module starts with an empty
 body.
 
-Select a braced struct, union or braced variant to add a named field. For example, `create-node rust.field count u32`
-adds `count: u32`. Select a tuple struct or tuple variant to add a field by type alone, such as
-`create-node rust.field u32`. Select an enum to add a variant.
+Select a braced struct, union or braced variant to add a named field. For example,
+`create-node rust.field --name count --declared-type u32` adds `count: u32`. Select a tuple struct or tuple variant to
+add a field by type alone, such as `create-node rust.field --declared-type u32`. Select an enum to add a variant.
 
-To create a union, enter the union’s name, then the name and declared type of its first field. For example,
-`create-node rust.union Bits word u32` creates `union Bits { word: u32 }`. Preview identifies each `system.root.name` by
-its owner.
+Create a union with `create-node rust.union --name Bits --field-name word --declared-type u32`. This inserts
+`union Bits { word: u32 }`. To set a saved property on the field, use its name in the path, such as
+`--word/review.priority 3`.
 
 Use the function’s `params`, `generic-params` and `where` parts to add an input, generic parameter or predicate. A
 method with no receiver also offers `rust.receiver`. Select a declaration to attach an outer attribute or doc comment.

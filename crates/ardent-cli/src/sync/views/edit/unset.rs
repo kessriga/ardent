@@ -4,9 +4,10 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::properties::{EditKind, EditTarget, PropertyOwner};
-use ardent_core::tags::{TAG_VIEW, ValueType};
+use ardent_core::tags::{TAG_VIEW, ValueType, local};
 use ardent_core::view::{self, Anchor, FieldValue, Fields, Status, ViewEntry};
 use ardent_core::{outline, structure};
+use ardent_eval::predicates;
 
 use super::{Context, Report, files, resolve, stale, tags, view_path};
 use crate::sync::views::Defaults;
@@ -109,37 +110,25 @@ pub(in crate::sync::views) fn candidate(
         .find(|e| e.id.as_deref() == Some(&id))
         .ok_or_else(stale)?;
     apply_to_entry(root, report, context, target, draft, entry)?;
-    if matches!(target.kind.writer(), EditKind::AssignedTags { .. }) {
-        let (candidate, required) =
-            super::super::requirements::assign(root, report, context, files, target, view)?;
-        let updated = candidate
-            .entries
-            .iter()
-            .find(|e| e.id.as_deref() == Some(&id))
-            .ok_or_else(stale)?;
-        tags::assignment(&report.tag_definitions, Some(&item.type_tag), updated)
-            .map_err(io::Error::other)?;
-        let tags = serde_json::to_string(&updated.assigned_tags())?;
-        crate::sync::validation::check_view(
-            root,
-            report,
-            target,
-            &candidate,
-            ("system.root.tags", &tags),
-            required,
-        )?;
-        return Ok(candidate);
-    }
     tags::assignment(&report.tag_definitions, Some(&item.type_tag), entry)
         .map_err(io::Error::other)?;
-    crate::sync::validation::check_view(
-        root,
-        report,
-        target,
-        &view,
-        (&target.field, draft),
-        Default::default(),
-    )?;
+    let empty = FieldValue::Texts(Vec::new());
+    let value = match target.kind.writer() {
+        EditKind::AssignedTags { .. } => Some((
+            ValueType::TagList,
+            entry.fields.get("tags").unwrap_or(&empty),
+        )),
+        EditKind::UnsetTag { declaration, .. } => {
+            entry.fields.get(&target.field).map(|v| (*declaration, v))
+        }
+        _ => None,
+    };
+    let field = match target.kind.writer() {
+        EditKind::AssignedTags { .. } => "system.root.tags",
+        _ => &target.field,
+    };
+    let calls = predicates::edit_calls(target, field, value)?;
+    crate::sync::validation::check_view(root, report, target, calls)?;
     Ok(view)
 }
 
@@ -179,9 +168,7 @@ fn apply_to_entry(
                 .properties
                 .insert(target.field.clone(), member.clone());
             if let Some(value) = member.initial_list_value() {
-                entry
-                    .fields
-                    .insert(format!("@self.{}", target.field), value);
+                entry.fields.insert(local::key(&target.field), value);
             }
             if definition.kind().map(ValueType::choice_kind) == Some(ValueType::Reference)
                 && (definition.default.is_some() || definition.choices.allowed().is_some())
@@ -192,14 +179,9 @@ fn apply_to_entry(
             }
         }
         EditKind::UnsetTag { .. } => {
-            let mut definition = definitions
+            let definition = definitions
                 .entry_property_definition(entry, &target.field)
                 .ok_or_else(stale)?;
-            definition.required |= definitions.required_on_entry(
-                context.index().node_type(&target.node),
-                entry,
-                &target.field,
-            );
             if let EditKind::RestoreValue { formula, .. } = &target.kind {
                 if definitions.formula(&definition) != formula.as_deref() {
                     return Err(stale());
@@ -210,13 +192,12 @@ fn apply_to_entry(
                 return Ok(());
             }
             if let Some(key) = target.kind.unset_declaration() {
-                if key != target.field || definition.required {
+                if key != target.field {
                     return Err(stale());
                 }
                 entry.owned_empty.insert(key.into());
                 return Ok(());
             }
-            definition.required &= definitions.custom_formula(&definition).is_none();
             let value = definition.parse(draft).ok_or_else(|| {
                 io::Error::other(format!(
                     "{}: expected a permitted {} value",
@@ -322,7 +303,7 @@ pub(super) fn validate(
         return Err(stale());
     }
     let assigned = labels.get(&node).map(Vec::as_slice).unwrap_or_default();
-    let kind = if target.field.starts_with("@self.") {
+    let kind = if local::name(&target.field).is_some() {
         local
             .and_then(|entry| schema.entry_property_definition(entry, &target.field))
             .and_then(|def| def.kind())

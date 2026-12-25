@@ -515,7 +515,7 @@ tag-extensions:
         ],
         &[],
     )?;
-    session.keys(b">create rust.fn reset\r")?;
+    session.keys(b">create rust.fn --name reset\r")?;
     session.wait_for("Agent: Literal received")?;
     session.keys(b"\x1b")?;
     session.wait_screen(&["> ▸ due: 2028-02-28"], &["Ask agent:"])?;
@@ -580,6 +580,116 @@ fn outline_shortcuts_move_an_expanded_module_past_one_sibling_per_press() -> io:
 }
 
 #[test]
+fn message_bar_overflow_keeps_the_selected_formula_error_in_the_inspector() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    fs::write(root.join("notes.md"), "# Parent\n")?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      a: {type: boolean, formula: "node.name +\n' ' +\nnode.name"}
+      b: {type: boolean, formula: "node.name +\n' ' +\nnode.name"}
+      score: {type: integer, formula: "node.name +\n' ' +\nnode.name"}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    let (master, slave) = pty::open_terminal(24)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.wait_for("E: 6")?;
+    for (keys, help) in [
+        ("o", "type to filter"),
+        ("\r", "@create-node"),
+        (">", "Filter:"),
+    ] {
+        session.keys(keys.as_bytes())?;
+        session.wait_until(
+            &format!("keep the red error count beside {help}"),
+            |screen| {
+                let width = screen.size().1.get();
+                screen.contents().contains(help)
+                    && screen.rows(0, width).enumerate().any(|(row, text)| {
+                        text.ends_with("Errors: 6")
+                            && screen
+                                .cell(row as u16, width - 1)
+                                .is_some_and(|cell| cell.fgcolor() == vt100::Color::Idx(1))
+                    })
+            },
+        )?;
+        if keys != "o" {
+            session.keys(b"\x1b")?;
+            session.wait_screen(&["E: 6"], &[help])?;
+        }
+    }
+    session.keys(b"Eljjj\r")?;
+    session.wait_until("show the type error under the score title", |screen| {
+        screen
+            .contents()
+            .lines()
+            .skip_while(|line| !line.contains("review.score properties"))
+            .skip(1)
+            .take(2)
+            .any(|line| line.contains("expected Integer, got String"))
+    })?;
+    Ok(())
+}
+
+#[test]
+fn message_bar_overflow_keeps_the_cause_and_path_of_a_failed_dependency() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["markdown"])?;
+    fs::write(root.join("notes.md"), "# Parent\n")?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      a: {type: boolean, formula: "node.name +\n' ' +\nnode.name"}
+      b: {type: boolean, formula: "node.name +\n' ' +\nnode.name"}
+      first: {type: integer, formula: '2 / 0'}
+      second: {type: integer, formula: 'node.properties.first'}
+      third: {type: integer, formula: 'node.properties.second'}
+      total: {type: integer, formula: 'node.properties.third'}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    let (master, slave) = pty::open_terminal(24)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.wait_for("notes.md")?;
+    session.open_selected_file()?;
+    session.wait_for("E: 9")?;
+    session.keys(b"Eljjjjjj\r")?;
+    session.wait_until(
+        "show the original cause and the dependency path",
+        |screen| {
+            let contents = screen.contents();
+            let mut lines = contents
+                .lines()
+                .skip_while(|line| !line.contains("review.total properties"))
+                .skip(1);
+            lines
+                .next()
+                .is_some_and(|line| line.contains("Division by zero of Int(2)"))
+                && lines.next().is_some_and(|line| {
+                    line.contains("via review.third → review.second → review.first")
+                })
+        },
+    )?;
+    Ok(())
+}
+
+#[test]
 fn message_bar_previews_creation_with_numbered_view_anchors() -> io::Result<()> {
     let project = common::temp_dir()?;
     let root = project.path();
@@ -601,11 +711,59 @@ fn message_bar_previews_creation_with_numbered_view_anchors() -> io::Result<()> 
     session.resize(&slave, 42, 120)?;
     session.wait_for("notes.md")?;
     session.open_selected_file()?;
-    session.keys(b"j:>create markdown.checkbox review\r")?;
+    session.keys(b"j:>create markdown.checkbox --content review\r")?;
     session.wait_for("Apply reviewed edit?")?;
     assert_eq!(fs::read_to_string(root.join("notes.md"))?, notes);
     session.keys(b"\x1b")?;
     session.wait_screen(&["Inventory"], &["Apply reviewed edit?"])?;
+    session.keys(b"q")?;
+    session.wait_restored()?;
+    assert!(session.child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+fn message_bar_restores_stored_flags_and_new_answers_after_delayed_validation() -> io::Result<()> {
+    let project = common::temp_dir()?;
+    let root = project.path();
+    common::create_project(root, &["rust"])?;
+    fs::write(
+        root.join(".ardent/config.yaml"),
+        r#"schema: 1
+formats: {rust: {}}
+tag-definitions:
+  review: {properties: {priority: integer}}
+tag-extensions:
+  rust.field: {tags: [review]}
+"#,
+    )?;
+    let path = root.join("state.rs");
+    let source = "struct State {}\n";
+    fs::write(&path, source)?;
+    let sidecar = root.join(".ardent/views/state.rs/@tags.yaml");
+    let (master, slave) = pty::open_terminal(42)?;
+    let mut session = Session::open(root, &slave, master)?;
+    session.resize(&slave, 42, 140)?;
+    session.wait_for("state.rs")?;
+    session.open_selected_file()?;
+    session.keys(b"j:>create rust.field --name items --priority bad\r")?;
+    session.wait_for("declared-type:")?;
+    session.keys(b"u32\r")?;
+    session.wait_screen(
+        &[
+            ">create rust.field --name items --priority bad --declared-type u32",
+            "review.priority",
+        ],
+        &["Apply reviewed edit?"],
+    )?;
+    session.keys(b"\x7f\x7f\x7f3\r")?;
+    session.wait_for("Apply reviewed edit?")?;
+    assert_eq!(fs::read_to_string(&path)?, source);
+    assert!(!sidecar.exists());
+    session.keys(b"y")?;
+    session.wait_screen(&["Created ", "items"], &["Apply reviewed edit?"])?;
+    assert!(fs::read_to_string(path)?.contains("items: u32"));
+    assert!(fs::read_to_string(sidecar)?.contains("review.priority: 3"));
     session.keys(b"q")?;
     session.wait_restored()?;
     assert!(session.child.wait()?.success());
@@ -625,7 +783,7 @@ fn message_bar_creates_a_rust_function_only_after_approval() -> io::Result<()> {
     session.resize(&slave, 42, 110)?;
     session.wait_for("engine.rs")?;
     session.open_selected_file()?;
-    session.keys(b"j:>create rust.fn reset\r")?;
+    session.keys(b"j:>create rust.fn --name reset\r")?;
     session.wait_screen(
         &["Actions:", "▸ 1 @create-node", "Apply reviewed edit?"],
         &["Enter create ·"],
@@ -649,7 +807,7 @@ fn message_bar_creates_a_rust_function_only_after_approval() -> io::Result<()> {
     session.keys(b"n")?;
     session.wait_screen(&["impl Engine"], &["Actions:", "Apply reviewed edit?"])?;
     assert_eq!(fs::read_to_string(&path)?, source);
-    session.keys(b":>system.create rust.fn reset\r")?;
+    session.keys(b":>system.create rust.fn --name reset\r")?;
     session.wait_for("Apply reviewed edit?")?;
     assert_eq!(fs::read_to_string(&path)?, source);
     session.keys(b"y")?;
@@ -853,8 +1011,7 @@ fn picker_creates_and_edits_a_rust_field_and_markdown_checkbox() -> io::Result<(
 }
 
 #[test]
-fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() -> io::Result<()> {
-    use ardent_core::view::{FieldValue, ViewFile};
+fn picker_preserves_multiline_markdown_without_asking_for_a_domain_value() -> io::Result<()> {
     for (child, argument, text, block) in [
         (
             "markdown.code",
@@ -895,27 +1052,20 @@ fn picker_preserves_multiline_markdown_and_project_strings_until_confirmation() 
             &[],
         )?;
         session.keys(text)?;
-        session.keys(b"\rreview\x1b\rnotes\r")?;
+        session.keys(b"\r")?;
         session.wait_for("Apply reviewed edit?")?;
-        session.keys(b"ljjjljjv")?;
-        session.wait_screen(&["View review.note", "review", "notes"], &[])?;
-        session.keys(b"\x1b")?;
-        session.wait_screen(
-            &["v view", "Y/N", "review.note (2 lines)"],
-            &["View review.note"],
-        )?;
         assert_eq!(fs::read_to_string(&path)?, before);
         assert!(!sidecar.exists());
         session.keys(b"y")?;
         session.wait_for("Created ")?;
         let source = fs::read_to_string(&path)?;
         assert!(source.contains(block), "{source}");
-        let view = ViewFile::from_yaml(&fs::read_to_string(&sidecar)?).map_err(io::Error::other)?;
-        assert_eq!(view.entries.len(), 1);
-        assert_eq!(
-            view.entries[0].fields["review.note"],
-            FieldValue::Text("review\nnotes".into())
-        );
+        assert!(!sidecar.exists());
+        session.wait_for("E: 1")?;
+        session.keys(b"El")?;
+        session.wait_screen(&["Errors  note.md", "review.note"], &[])?;
+        session.keys(b"q")?;
+        session.wait_screen(&["Outline  note.md"], &["Errors  note.md"])?;
         session.keys(b"q")?;
         session.wait_restored()?;
         assert!(session.child.wait()?.success());
@@ -1705,6 +1855,7 @@ fn open_generic_params_default(session: &mut Session) -> io::Result<()> {
 
 #[test]
 fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
+    use ardent_core::layout;
     use vt100::Color::{Idx, Rgb};
 
     let project = common::temp_dir()?;
@@ -1712,9 +1863,11 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     let root = project.path();
     common::create_project(root, &["markdown"])?;
     fs::write(root.join("notes.md"), "# One\n\n# Two\n")?;
-    let config = root.join(".ardent/config.yaml");
-    let original = fs::read_to_string(&config)?;
-    fs::write(&config, format!("{original}\ntheme: catppuccin\n"))?;
+    let dir = root.join(layout::ARDENT_DIR);
+    let original = fs::read_to_string(dir.join("config.yaml"))?;
+    // The watcher treats an empty file between truncation and write as a missing schema.
+    let write_config = |text: &str| layout::write_atomic(&dir, "config.yaml", text.as_bytes());
+    write_config(&format!("{original}\ntheme: catppuccin\n"))?;
     let user = home.path().join("ardent");
     let themes = user.join("themes");
     fs::create_dir_all(&themes)?;
@@ -1754,7 +1907,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
         .open(root.join(".ardent/cache/lock"))?;
     lock.lock()?;
     for selector in ["theme:", "theme: [daylight]"] {
-        fs::write(&config, format!("{original}\n{selector}\n"))?;
+        write_config(&format!("{original}\n{selector}\n"))?;
         session.keys(b"\x1b[Z")?;
         session.wait_for("config.yaml")?;
         fs::write(themes.join("catppuccin.yaml"), "schema: 1\n")?;
@@ -1762,7 +1915,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
         session.keys(b"\x1b[Z")?;
         session.wait_source_color("> └─  Two", 6, Rgb(0x80, 0xbb, 0xff))?;
         fs::write(themes.join("catppuccin.yaml"), example)?;
-        fs::write(&config, format!("{original}\ntheme: catppuccin\n"))?;
+        write_config(&format!("{original}\ntheme: catppuccin\n"))?;
         session.keys(b"\x1b[Z")?;
         session.wait_screen(&["notes.md"], &["config.yaml"])?;
         session.keys(b"\x1b[Z")?;
@@ -1770,7 +1923,7 @@ fn switches_global_themes_and_recovers_while_reading() -> io::Result<()> {
     }
 
     // Only the checkout has daylight. Keep showing the previous colors until it is installed globally.
-    fs::write(&config, original)?;
+    write_config(&original)?;
     session.keys(b"\x1b[Z")?;
     session.wait_for("daylight.yaml")?;
     session.keys(b"\x1b[Z")?;

@@ -3,11 +3,11 @@
 use std::{io, path::Path};
 
 use ardent_core::properties::{DeclarationField, EditKind, EditTarget};
-use ardent_core::tags::TAG_VIEW;
+use ardent_core::tags::{TAG_VIEW, local};
 use ardent_core::view::{AnchorIndex, Status, ViewEntry};
 
 use super::{Report, stale, tags};
-use crate::sync::views::{reference_choices, requirements};
+use crate::sync::views::reference_choices;
 
 pub(super) fn replace(
     root: &Path,
@@ -22,7 +22,7 @@ pub(super) fn replace(
     };
     let link = &entry.anchor.link;
     if target.plugin != TAG_VIEW
-        || target.row_name != format!("@self:{}.{}", target.entry, target.field)
+        || target.row_name != local::identity(&target.entry, &target.field)
         || link.path != target.node
         || link.status != Status::Confirmed
         || index
@@ -70,13 +70,8 @@ pub(super) fn replace(
     tags::assignment(definitions, index.node_type(&target.node), entry)
         .map_err(io::Error::other)?;
 
-    if !entry.requires.is_empty() {
-        let base = index.node_type(&target.node).ok_or_else(stale)?;
-        requirements::check_entry(report, base, entry)?;
-    }
-
     if field.is_reference_target() {
-        let key = format!("@self.{}", target.field);
+        let key = local::key(&target.field);
         let definition = definitions
             .entry_property_definition(entry, &key)
             .ok_or_else(stale)?;
