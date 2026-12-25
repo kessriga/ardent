@@ -209,14 +209,21 @@ pub(in crate::sync) struct AuthorizedEdit<'a>(Authorization<'a>);
 
 enum Authorization<'a> {
     Source(&'a PreparedEdit),
-    Heading(ardent_actions::ValidatedChange),
+    Heading(Box<ardent_actions::ValidatedChange<heading::Publication>>),
 }
 
 impl AuthorizedEdit<'_> {
-    pub(in crate::sync) fn matches(self, staged: blake3::Hash) -> bool {
+    pub(in crate::sync) fn consume(
+        self,
+        staged: blake3::Hash,
+    ) -> io::Result<Option<Box<views::reorder::Effects>>> {
         match self.0 {
-            Authorization::Source(edit) => blake3::hash(&edit.bytes) == staged,
-            Authorization::Heading(change) => change.consume() == staged.to_hex().as_str(),
+            Authorization::Source(edit) if blake3::hash(&edit.bytes) == staged => Ok(None),
+            Authorization::Source(_) => Err(io::Error::other("Staged source changed")),
+            Authorization::Heading(change) => {
+                let publication = change.consume(staged.to_hex().as_str())?;
+                Ok(Some(Box::new(publication.effects)))
+            }
         }
     }
 }
@@ -233,7 +240,7 @@ impl PreparedEdit {
     pub(crate) fn references(&self) -> Option<&views::identity::ReviewedReferences> {
         self.heading
             .as_ref()
-            .map(|heading| &heading.references)
+            .map(|heading| &heading.publication().references)
             .or_else(|| self.creation.as_ref().map(|creation| creation.references()))
     }
 
@@ -246,6 +253,7 @@ impl PreparedEdit {
         }
         if let Some(heading) = &self.heading {
             return heading
+                .publication()
                 .effects
                 .writes
                 .contains_key(&selection.tags.local)
@@ -280,7 +288,7 @@ impl PreparedEdit {
 
     pub(crate) fn candidate_digest(&self) -> String {
         if let Some(heading) = &self.heading {
-            return heading.proposal.digest().to_owned();
+            return heading.review().digest().to_owned();
         }
         let mut source = structure::content_hash(&self.bytes);
         if let Some(creation) = &self.creation {
@@ -440,6 +448,7 @@ fn refresh(
     file: &str,
     lock: File,
     track_tags: &TagRevisions,
+    plan: Option<views::ViewPlan>,
 ) -> io::Result<Report> {
     super::run_with_lock(
         project,
@@ -447,6 +456,7 @@ fn refresh(
         Some(lock),
         None,
         track_tags,
+        plan,
     )
     .map_err(|error| io::Error::other(error.to_string()))
 }
@@ -506,18 +516,19 @@ fn refresh_after_edit(
     file: &str,
     lock: File,
     approved: &mut PlanRevisions,
-    heading: Option<&views::reorder::Effects>,
+    heading: Option<Box<views::reorder::Effects>>,
 ) -> io::Result<Option<String>> {
     let mut report = if let Some(effects) = heading {
         let mut expected = approved.tags.clone();
         effects.guard_refresh(&mut expected);
-        let mut report = refresh(project, file, lock, &expected)?;
+        let plan = effects.finish_config(&project.root.join(ARDENT_DIR))?;
+        let mut report = refresh(project, file, lock, &expected, Some(plan))?;
         report
             .reviewed_tags
             .retain(|path, _| approved.tags.contains_key(path));
         report
     } else {
-        refresh(project, file, lock, &approved.tags)?
+        refresh(project, file, lock, &approved.tags, None)?
     };
     tracked(&report, file)?;
     for (path, error) in report.files {
@@ -914,8 +925,8 @@ impl Selection {
         let mut edit = prepare(&mut self)?;
         let heading = edit.heading.take();
         if let Some(heading) = &heading
-            && (heading.proposal.request().source != structure::content_hash(&edit.bytes)
-                || heading.proposal.request().paths != edit.remapped
+            && (heading.review().request().source != structure::content_hash(&edit.bytes)
+                || heading.review().request().paths != edit.remapped
                 || edit.deleted.is_some())
         {
             return Err(io::Error::other(
@@ -934,11 +945,10 @@ impl Selection {
             (
                 &revisions.tags,
                 &self.definitions,
-                heading.as_ref().map(|h| &h.effects),
+                heading.as_ref().map(|h| &h.publication().effects),
             ),
             (&target, replacement.as_ref()),
         )?;
-        let mut prepared_effects = None;
         let mut pending = None;
         let publish = (|| {
             if let Some(stored) = edit.stored() {
@@ -953,23 +963,14 @@ impl Selection {
             match replacement {
                 Some(staged) => {
                     if let Some(heading) = heading {
-                        let heading::Heading {
-                            proposal,
-                            positions,
-                            effects,
-                            ..
-                        } = *heading;
-                        let effects = prepared_effects.insert(effects);
                         return staged.publish_project_checked(&target, &self.bytes, || {
                             let change = self.authorize_heading(
                                 project,
                                 &edit,
-                                proposal,
-                                positions,
-                                effects,
+                                *heading,
                                 reordered.as_ref(),
                             )?;
-                            Ok(AuthorizedEdit(Authorization::Heading(change)))
+                            Ok(AuthorizedEdit(Authorization::Heading(Box::new(change))))
                         });
                     }
                     let source = self.edit_source();
@@ -977,27 +978,30 @@ impl Selection {
                         edit.authorize_publication(source, reordered.as_ref())
                     })
                 }
-                None if reordered.is_none() => target.verify(&self.bytes),
+                None if reordered.is_none() => target.verify(&self.bytes).map(|()| None),
                 // The record commits a byte-identical reorder with authored updates.
-                None => Ok(()),
+                None => Ok(None),
             }
         })();
-        if let Err(error) = publish {
-            // Sync needs the receipts if the candidate is still at the destination.
-            if error
-                .get_ref()
-                .is_some_and(|cause| cause.is::<source_insertion::RecoveryRequired>())
-            {
+        let prepared_effects = match publish {
+            Ok(effects) => effects,
+            Err(error) => {
+                // Sync needs the receipts if the candidate is still at the destination.
+                if error
+                    .get_ref()
+                    .is_some_and(|cause| cause.is::<source_insertion::RecoveryRequired>())
+                {
+                    return Err(error);
+                }
+                if let Some(receipt) = &pending {
+                    receipt.discard(&project.root)?;
+                }
+                if let Some(receipt) = &reordered {
+                    receipt.discard(&project.root)?;
+                }
                 return Err(error);
             }
-            if let Some(receipt) = &pending {
-                receipt.discard(&project.root)?;
-            }
-            if let Some(receipt) = &reordered {
-                receipt.discard(&project.root)?;
-            }
-            return Err(error);
-        }
+        };
         let base = action_revision(&self.plugin, &structure::content_hash(&edit.bytes));
         let refreshed = (|| {
             #[cfg(test)]
@@ -1023,13 +1027,7 @@ impl Selection {
                     *expected = Some(receipt.view_after);
                 }
             }
-            refresh_after_edit(
-                project,
-                &self.file,
-                self.lock,
-                revisions,
-                prepared_effects.as_ref(),
-            )
+            refresh_after_edit(project, &self.file, self.lock, revisions, prepared_effects)
         })();
         let (revision, refresh_error) = match refreshed {
             Ok(suffix) => (views::identity::with_suffix(base, suffix), None),

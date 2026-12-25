@@ -62,19 +62,22 @@ the children those assignments supply. Resolve anchors and references in the edi
 changed node path can also move an entry between files. Merge arriving entries in ID order without reordering existing
 entries. Check for duplicate assignments after the merge.
 
-Sync saves the resolved source view before moving entries out. Check that intermediate view and the merged destination
-against the byte and YAML node limits. Reserve room for any missing IDs and creation times without allocating them
-during review. For a group of entries moving between the same two views, sync records each move with the existing
-receipt format. It saves the destination once, verifies it, then removes the group from the source in one write.
-Recovery can still reconcile each entry separately.
+Use the same entry resolver and reconciliation planner for heading changes and normal sync. The planner assigns missing
+IDs and creation times, checks each intermediate view and merged destination, and orders the writes. Approval covers the
+original entries and the operation that fills missing metadata. The generated values belong to the current attempt, so
+another process can review the same logical change. The publisher uses this plan directly. A successful rename refreshes
+derived data without a second pass that chooses authored edits. For a group of entries moving between the same two
+views, sync records each move with the existing receipt format. It saves the destination once, verifies it, then removes
+the group from the source in one write. Recovery can still reconcile each entry separately.
 
 Evaluate every affected node at its proposed path, including children that a reattached tag introduces. Bind the
 resulting node paths, both original file revisions and the projected view contents to review. Record an absent
 destination. If the configuration or view inventory changes during validation, project the effects again from the
 current inputs. Require the same destinations, view contents and replacements. Keep the receipt limited to the path
-rewrites. Sync handles reattachment after the source changes. Retained entries on deleted nodes can contain references
-that need rewriting. They have no live owner to validate. Load stored view values for current and projected owners even
-when no action declares a precondition. Index each document once to find the affected nodes.
+rewrites. On success, apply the prepared reattachments and configuration metadata. After an interruption, sync resolves
+the remaining entries from the committed source. Retained entries on deleted nodes can contain references that need
+rewriting. They have no live owner to validate. Load stored view values for current and projected owners even when no
+action declares a precondition. Index each document once to find the affected nodes.
 
 Derive the review notes, proposed values and staged replacements from this proposal. The CLI and hosted review already
 carry notes. The terminal property preview in `ardent-tui` must display them alongside the diff. A summary can group
@@ -134,7 +137,12 @@ preconditions with the current clock before the source exchange. Recheck the vie
 receipt's original files. Pass the expected revisions to the immediate refresh. For each file that the receipt replaces,
 refresh expects the revision after the path rewrite. For other views, it expects the original revision or absence.
 
-Pass the validated change by value to storage for one publication. The existing private `ValidatedChange` in
+Bind source and tag revisions, format ownership and absence where the host looks up each input. A reference read selects
+the evidence saved with that target. The caller must not look up a second provider to describe an earlier read.
+
+The proposal owns the resolved changes and observations. Pass that payload through the validated change by value to
+storage for one publication. The staged source must match before storage receives the remaining writes. A source hash
+alone cannot authorize an independent set of view changes. The existing private `ValidatedChange` in
 `source_insertion/replacement.rs` protects a single file exchange. Keep that safeguard below the action decision. On the
 normal path use the prepared view and configuration bytes. Reserve reconstruction from the receipt's paths and hashes
 for recovery.

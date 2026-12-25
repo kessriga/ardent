@@ -353,36 +353,54 @@ fn an_external_in_place_edit_cannot_commit_a_staged_reorder() -> io::Result<()> 
 
 #[test]
 fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
-    use super::{Effects, files};
+    use crate::sync::views::{Candidate, ViewPlan, files};
+    use ardent_core::view::ViewFile;
     use ardent_format::MAX_SOURCE_BYTES;
     let mut view = parse(b"schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: 'Plan note'}\n")?;
     let incomplete = view.clone();
     view.entries[0].id = Some("5k2m9qx7tb".into());
     view.entries[0].created = Some("2026-11-29T08:00:00Z".into());
     let size = files::serialize(&view, MAX_SOURCE_BYTES)?.len();
-    let check = |view, limit| {
+    let prepare = |view: ViewFile| {
         let mut all = files::Files::new();
-        all.entry(VIEW.into()).or_default().view = view;
-        let mut effects = Effects::default();
-        effects.sync_views.entry(VIEW.into()).or_default();
-        effects.finish_views(all, None, limit)
+        let original = &mut all.entry(VIEW.into()).or_default().view;
+        original.clone_from(&view);
+        original.entries[0].anchor.link.status = Status::Orphan;
+        let entries = view
+            .entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, entry)| Candidate {
+                entry,
+                destination: if i == 0 { VIEW.into() } else { INCOMING.into() },
+                valid: true,
+            })
+            .collect();
+        ViewPlan::prepare(
+            Path::new("."),
+            &all,
+            &Default::default(),
+            vec![(VIEW.into(), entries)],
+            |_| false,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )
     };
-    check(incomplete.clone(), MAX_SOURCE_BYTES)?;
-    assert!(check(incomplete, size).is_err());
+    let check = |view, limit| prepare(view)?.checked_results(limit).map(|_| ());
+    let plan = prepare(incomplete)?;
+    let results = plan.checked_results(MAX_SOURCE_BYTES)?;
+    let generated = results[Path::new(VIEW)];
+    assert!(generated.entries[0].id.is_some() && generated.entries[0].created.is_some());
+    let generated_size = files::serialize(generated, MAX_SOURCE_BYTES)?.len();
+    plan.checked_results(generated_size)?;
+    assert!(plan.checked_results(generated_size - 1).is_err());
     let mut before_move = view.clone();
-    before_move.entries.push(view.entries[0].clone());
-    let mut moves = BTreeMap::new();
-    let error = super::effects::split_moves(
-        Path::new(VIEW),
-        &mut before_move,
-        vec![None, Some(INCOMING.into())],
-        &mut moves,
-        size,
-    )
-    .expect_err("the two final views fit separately but the intermediate source is too large");
+    let mut second = view.entries[0].clone();
+    second.id = Some("6k2m9qx7tb".into());
+    before_move.entries.push(second);
+    let error = check(before_move, size)
+        .expect_err("the two final views fit separately but the intermediate source is too large");
     assert!(error.to_string().contains("exceeds"), "{error}");
-    assert!(moves.is_empty());
-    assert_eq!(before_move.entries.len(), 2);
     check(view.clone(), size + 1)?;
     check(view.clone(), size)?;
     let error = check(view.clone(), size - 1).expect_err("one byte over");

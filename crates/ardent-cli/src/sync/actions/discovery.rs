@@ -14,7 +14,8 @@ use ardent_core::tags::{PropertyChoice, TagDefinitions, TagSource, ValueType};
 use ardent_core::view::FieldValue;
 use ardent_format::{FormatPlugin, InstalledPackages, ValuePlugins};
 
-use crate::sync::views::reference_choices::{self, CreationChoices, Targets};
+use crate::sync::views::identity::ReviewedReferences;
+use crate::sync::views::reference_choices::{self, CreationChoices, SourceRevision, Targets};
 use crate::sync::{self, Project, Report, settings, source, tag_definitions};
 use crate::tracked::{Patterns, TrackedFile};
 use crate::{tracked, update, xdg};
@@ -96,6 +97,23 @@ impl ReferenceSources {
         )
     }
 
+    /// Select evidence from the very catalog the evaluator read, without discovering owners again.
+    pub(super) fn observe_reads<'a>(
+        &self,
+        reads: impl Iterator<Item = &'a str>,
+        observed: &mut ReviewedReferences,
+    ) -> io::Result<()> {
+        for path in reads {
+            let Some(Ok(choices)) = self.choices.get() else {
+                return Err(io::Error::other(format!(
+                    "Missing catalog observation for {path}"
+                )));
+            };
+            choices.observe_rule_read(path, observed)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn load(
         &self,
         definitions: &TagDefinitions,
@@ -131,8 +149,11 @@ pub(in crate::sync) fn live_choices(
         if let Ok(bytes) = bytes
             && let Ok(outline) = formats[entry.format].outline(&entry.path, &bytes)
         {
-            let revision =
-                super::action_revision(&formats[entry.format], &structure::content_hash(&bytes));
+            let provider = &formats[entry.format];
+            let revision = SourceRevision {
+                action: super::action_revision(provider, &structure::content_hash(&bytes)),
+                provider: provider.revision_hash.clone(),
+            };
             outlines.insert(entry.path.clone(), (outline, revision));
         }
     }
@@ -449,7 +470,7 @@ pub(in crate::sync) fn tag_references(
     Ok(choices)
 }
 
-pub(super) fn verify_providers(
+pub(in crate::sync) fn verify_providers(
     project: &Project,
     mut expected: BTreeMap<String, String>,
 ) -> io::Result<()> {

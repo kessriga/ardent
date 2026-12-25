@@ -1616,3 +1616,42 @@ fn review_follows_comments_and_incoming_links_after_an_external_rename() -> io::
     assert!(fs::read_to_string(&links)?.contains("See @[notes.md#Design]"));
     Ok(())
 }
+
+#[test]
+fn heading_refresh_preserves_unrelated_views_and_checks_the_actual_quote() -> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    resync(root)?;
+    let comments = root.join(".ardent/views/notes.md/comments.yaml");
+    fs::write(
+        &comments,
+        r#"schema: 1
+entries:
+- anchor: {path: 'notes.md#Plan', fingerprint: '2bc74ace523e7329', status: confirmed, quote: 'Plan', lines: 0..1}
+  fields: {note: 'Plan note'}
+"#,
+    )?;
+    let unrelated = root.join(".ardent/views/other.md/extra.yaml");
+    let untouched = r#"schema: 1
+entries:
+- anchor: {path: 'other.md#Index', fingerprint: '0000000000000000', status: confirmed}
+  fields: {note: 'unrelated'}
+"#;
+    fs::write(&unrelated, untouched)?;
+    let digest = review(&project, OLD)?.0;
+    assert_eq!(review(&project, OLD)?.0, digest);
+    attempt(&project, true, |_| Ok(()))?;
+    assert_eq!(fs::read_to_string(unrelated)?, untouched);
+    let saved = fs::read_to_string(&comments)?;
+    assert!(
+        saved.contains(NEW) && saved.contains("status: unconfirmed"),
+        "{saved}"
+    );
+    assert!(
+        saved.contains("id:") && saved.contains("created:") && !saved.contains("lines:"),
+        "{saved}"
+    );
+    resync(root)?;
+    assert_eq!(fs::read_to_string(comments)?, saved);
+    Ok(())
+}

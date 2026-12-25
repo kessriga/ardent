@@ -20,7 +20,7 @@ use ardent_core::tags::TagDefinitions;
 use ardent_core::view::ViewFile;
 
 mod effects;
-pub(in crate::sync) use effects::Effects;
+pub(in crate::sync) use effects::{Document, Effects};
 pub(in crate::sync) mod property;
 
 const RECORD: &str = ".pending-reorder.yaml";

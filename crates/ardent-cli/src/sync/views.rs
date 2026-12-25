@@ -71,7 +71,9 @@ struct Candidate {
 
 type Candidates = Vec<(PathBuf, Vec<Candidate>)>;
 
+mod reconcile;
 mod resolve;
+pub(in crate::sync) use reconcile::Plan as ViewPlan;
 
 fn blocked(root: &Path, path: &Path, unreadable: &HashSet<PathBuf>) -> bool {
     if unreadable.is_empty() {
@@ -169,6 +171,44 @@ fn checked_repair(
     (repair, protected)
 }
 
+fn reviewed_files(
+    root: &Path,
+    tracked: &[TrackedFile],
+    report: &mut Report,
+) -> io::Result<(Files, HashSet<PathBuf>)> {
+    let (files, unreadable) =
+        files::discover(root, CacheNames::from_files(tracked), &mut report.errors)?;
+    for (path, expected) in &report.reviewed_tags {
+        if files.get(path).and_then(|f| f.digest.as_ref()) != expected.as_ref() {
+            return Err(io::Error::other(format!(
+                "{} changed before refreshing the reviewed plan",
+                path.display()
+            )));
+        }
+    }
+    Ok((files, unreadable))
+}
+
+/// Apply only the reviewed transitions. A later standalone sync owns any unrelated repairs.
+pub(super) fn refresh_prepared(
+    root: &Path,
+    tracked: &[TrackedFile],
+    plan: ViewPlan,
+    report: &mut Report,
+) -> io::Result<()> {
+    let (mut files, mut unreadable) = reviewed_files(root, tracked, report)?;
+    plan.publish(root, &mut files, &mut unreadable, &mut report.errors);
+    identity::remember(root, &files);
+    report.positions = identity::positions(root, &files, &report.tag_definitions)?;
+    if report.errors.is_empty() {
+        backlinks::save(root, &files)?;
+        for (path, after) in &mut report.reviewed_tags {
+            *after = files.get(path).and_then(|f| f.digest.clone());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn sync(
     root: &Path,
     tracked: &[TrackedFile],
@@ -185,17 +225,8 @@ pub(super) fn sync(
             .is_some_and(|name| invalid_views.contains(name))
     };
     let pending = files::recover(root, &mut report.errors, preserve)?;
-    let (mut files, mut unreadable) =
-        files::discover(root, CacheNames::from_files(tracked), &mut report.errors)?;
+    let (mut files, mut unreadable) = reviewed_files(root, tracked, report)?;
     unreadable.extend(pending);
-    for (path, expected) in &report.reviewed_tags {
-        if files.get(path).and_then(|f| f.digest.as_ref()) != expected.as_ref() {
-            return Err(io::Error::other(format!(
-                "{} changed before refreshing the reviewed plan",
-                path.display()
-            )));
-        }
-    }
     let strict = matches!(mode, super::Run::Once);
     let validate_values = strict && requirements::has_value_checks(&report.tag_definitions, &files);
     // Only sync checks the full catalog, even when there are no required values.
@@ -295,7 +326,7 @@ pub(super) fn sync(
             &files,
             &context,
             (&index, &report.tag_definitions),
-            complete,
+            resolve::Scope::Project { complete },
             &mut unreadable,
             &mut report.errors,
         )?;
@@ -369,14 +400,16 @@ pub(super) fn sync(
             }
             return context::install(&context, &candidates, plugins, &mut report.errors);
         }
-        let invalid_tags = reconcile(
+        let plan = ViewPlan::prepare(
             root,
-            &mut files,
-            &mut unreadable,
+            &files,
+            &unreadable,
             candidates,
             |path| preserve(path) || blocked(root, path, &protected),
-            report,
+            &mut report.errors,
+            &mut report.warnings,
         )?;
+        let invalid_tags = plan.publish(root, &mut files, &mut unreadable, &mut report.errors);
         let next = context::signature(report, plugins, complete, &files, strict);
         if next == signature {
             unreadable.extend(invalid_tags);
@@ -437,148 +470,6 @@ pub(super) fn sync(
     Err(io::Error::other(
         "stored view fields did not stabilize after moving entries",
     ))
-}
-
-fn reconcile(
-    root: &Path,
-    files: &mut Files,
-    unreadable: &mut HashSet<PathBuf>,
-    candidates: Candidates,
-    preserve: impl Fn(&Path) -> bool,
-    report: &mut Report,
-) -> io::Result<HashSet<PathBuf>> {
-    let mut used = files
-        .values()
-        .flat_map(|file| file.view.entries.iter().filter_map(|e| e.id.clone()))
-        .collect::<HashSet<_>>();
-    // Entries that cannot be rewritten keep their IDs regardless of file order.
-    let mut owners = BTreeMap::new();
-    let mut reserve = |path: &Path, id: &str| {
-        if let Some(first) = owners.insert(id.to_owned(), path.to_owned()) {
-            let message = format!(
-                "duplicate entry {id} in {} and {} cannot be repaired while both entries are preserved",
-                root.join(first).display(),
-                root.join(path).display()
-            );
-            if !report.errors.contains(&message) {
-                report.errors.push(message);
-            }
-        }
-    };
-    for (path, file) in files
-        .iter()
-        .filter(|(path, _)| preserve(path) || blocked(root, path, unreadable))
-    {
-        for entry in &file.view.entries {
-            if let Some(id) = &entry.id {
-                reserve(path, id);
-            }
-        }
-    }
-    for (path, entries) in &candidates {
-        if preserve(path) || blocked(root, path, unreadable) {
-            continue;
-        }
-        for id in entries
-            .iter()
-            .filter(|candidate| !candidate.valid)
-            .filter_map(|candidate| candidate.entry.id.as_ref())
-        {
-            reserve(path, id);
-        }
-    }
-    let mut invalid_tags = HashSet::new();
-    let mut moves = Vec::new();
-    let created = view::creation_time();
-    for (path, entries) in candidates {
-        if preserve(&path) || blocked(root, &path, unreadable) {
-            continue;
-        }
-        let stored = files
-            .get_mut(&path)
-            .ok_or_else(|| io::Error::other("missing source view"))?;
-        let mut next = ViewFile::default();
-        let mut insert = Vec::new();
-        for (old, candidate) in stored.view.entries.iter().zip(entries) {
-            if !candidate.valid {
-                if tags::is_tag_file(&path) {
-                    invalid_tags.extend([path.clone(), candidate.destination]);
-                }
-                next.entries.push(old.clone());
-                continue;
-            }
-            let duplicate = old
-                .id
-                .as_ref()
-                .and_then(|id| match owners.entry(id.clone()) {
-                    Entry::Occupied(first) => Some(first.get().clone()),
-                    Entry::Vacant(slot) => {
-                        slot.insert(path.clone());
-                        None
-                    }
-                });
-            let mut entry = candidate.entry;
-            let new_id = entry.id.is_none() || duplicate.is_some();
-            if new_id {
-                if let Some(first) = duplicate {
-                    report.warnings.push(format!(
-                        "duplicate entry {} in {} and {}; assigned a new ID in the latter",
-                        entry.id.as_deref().unwrap_or_default(),
-                        root.join(first).display(),
-                        root.join(&path).display()
-                    ));
-                }
-                entry.id = Some(view::fresh_id(&mut used));
-            }
-            entry.created.get_or_insert_with(|| created.clone());
-            if candidate.destination != path
-                && !preserve(&candidate.destination)
-                && !blocked(root, &candidate.destination, unreadable)
-            {
-                moves.push((path.clone(), candidate.destination, entry.clone()));
-            }
-            if new_id {
-                insert.push(entry);
-            } else {
-                next.entries.push(entry);
-            }
-        }
-        for entry in insert {
-            next.insert_by_id(entry);
-        }
-        if (next != stored.view || next.entries.is_empty())
-            && let Err(err) = stored.save(root, &path, next)
-        {
-            report
-                .errors
-                .push(format!("{}: {err}", root.join(&path).display()));
-            unreadable.insert(path);
-        }
-    }
-    // Persist each destination before removing its source, including when files exchange entries.
-    for group in moves.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
-        let (path, destination, _) = &group[0];
-        if blocked(root, path, unreadable) || blocked(root, destination, unreadable) {
-            continue;
-        }
-        let result =
-            files::move_whole_view(root, files, path, destination, group.len()).and_then(|moved| {
-                if !moved {
-                    let entries: Vec<_> = group.iter().map(|(_, _, entry)| entry).collect();
-                    files::move_entries(root, files, path, destination, &entries)?;
-                }
-                Ok(())
-            });
-        if let Err(err) = result {
-            report.errors.push(format!(
-                "move from {} to {}: {err}",
-                path.display(),
-                destination.display()
-            ));
-            unreadable.extend([path.clone(), destination.clone()]);
-        }
-    }
-    Ok(invalid_tags)
 }
 
 fn parse(bytes: &[u8]) -> io::Result<ViewFile> {

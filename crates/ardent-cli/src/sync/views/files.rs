@@ -400,9 +400,9 @@ pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
 }
 
 mod moves;
+pub(super) use moves::{Batch, pending_endpoints, recover};
 #[cfg(test)]
-use moves::{Move, finish};
-pub(super) use moves::{move_entries, move_whole_view, pending_endpoints, recover};
+use moves::{Move, finish, move_entries, move_whole_view};
 
 #[cfg(test)]
 mod tests;

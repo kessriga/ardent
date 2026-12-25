@@ -4,17 +4,18 @@ use super::{
     config_references, conflict, files, io, outline, parse, structure, tags,
 };
 use crate::sync::views::{
-    ActionTags, Context, children, identity::HeadingPositions, parse_view, plugin_name, resolve,
-    view_path,
+    ActionTags, Context, ViewPlan, children, identity::HeadingPositions, resolve, view_path,
 };
 use ardent_core::outline::Outline;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::{self, AnchorIndex, FieldValue, Fields, ViewEntry, ViewFile};
+use ardent_core::view::{self, FieldValue, Fields, ViewEntry, ViewFile};
 use std::sync::Arc;
 
 #[derive(Default)]
 pub(in crate::sync) struct Effects {
     pub rewritten: Rewritten,
+    plan: ViewPlan,
+    repair: Option<config_references::Repair>,
     pub original: BTreeMap<PathBuf, String>,
     pub writes: BTreeMap<PathBuf, String>,
     pub nodes: BTreeSet<String>,
@@ -49,57 +50,12 @@ fn field_summary(fields: &Fields) -> io::Result<String> {
     Ok(parts.join(", "))
 }
 
-fn missing_metadata(view: &ViewFile) -> bool {
-    view.entries
-        .iter()
-        .any(|entry| entry.id.is_none() || entry.created.is_none())
-}
-
-fn checked_view(path: &Path, view: &ViewFile, limit: usize) -> io::Result<String> {
-    let mut populated;
-    let view = if missing_metadata(view) {
-        // Reserve the widest serialized ID and timestamp. Only sync assigns their real values.
-        populated = view.clone();
-        for entry in &mut populated.entries {
-            entry.id.get_or_insert_with(|| "0000000000".into());
-            entry
-                .created
-                .get_or_insert_with(|| "2000-01-01T00:00:00.123456789Z".into());
-        }
-        &populated
-    } else {
-        view
-    };
-    let text = files::serialize(view, limit)
-        .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
-    parse_view(path, text.as_bytes())
-        .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
-    Ok(text)
-}
-
-pub(super) fn split_moves(
-    path: &Path,
-    view: &mut ViewFile,
-    destinations: Vec<Option<PathBuf>>,
-    moves: &mut BTreeMap<PathBuf, Vec<ViewEntry>>,
-    limit: usize,
-) -> io::Result<()> {
-    if !destinations.iter().any(Option::is_some) {
-        return Ok(());
-    }
-    // Sync saves the resolved source before it moves any entries out.
-    checked_view(path, view, limit)?;
-    for (entry, destination) in std::mem::take(&mut view.entries)
-        .into_iter()
-        .zip(destinations)
-    {
-        if let Some(dest) = destination {
-            moves.entry(dest).or_default().push(entry);
-        } else {
-            view.entries.push(entry);
-        }
-    }
-    Ok(())
+#[derive(Clone, Copy)]
+pub(in crate::sync) struct Document<'a> {
+    pub file: &'a str,
+    pub bytes: &'a [u8],
+    pub outline: &'a Outline,
+    pub definitions: &'a TagDefinitions,
 }
 
 impl Effects {
@@ -130,93 +86,127 @@ impl Effects {
         }
     }
 
-    fn project_entry(
-        &mut self,
-        path: &Path,
-        old: &ViewEntry,
-        new: &mut ViewEntry,
-        file: &str,
-        index: &AnchorIndex<'_>,
-    ) -> io::Result<Option<PathBuf>> {
-        let project = tags::is_tag_file(path).then_some(&self.literals);
-        let recover_ref = new.refs.iter().any(|reference| {
-            if index.node_type(&reference.path).is_some()
-                || outline::source_file(&reference.path) != file
-            {
-                return false;
-            }
-            let mut link = reference.clone();
-            index.resolve(&mut link).is_some() && self.destinations.contains(&link.path)
-        });
-        if recover_ref || self.touches_destination(new, project) {
-            let refs = new.refs.clone();
-            index.resolve_file_refs(new, project, file);
-            if new.refs != refs {
-                self.sync_views.entry(path.to_owned()).or_default();
-            }
+    pub(in crate::sync) fn finish_config(self, dir: &Path) -> io::Result<ViewPlan> {
+        if let Some(repair) = self.repair {
+            let path = Path::new(config::FILE_NAME);
+            let original = self.writes.get(path).ok_or_else(|| conflict(path))?;
+            repair.publish(dir, original)?;
         }
+        Ok(self.plan)
+    }
 
-        let remapped = old.anchor.link.path != new.anchor.link.path;
-        let mut link = new.anchor.link.clone();
-        let recover = outline::source_file(&link.path) == file;
-        if let Some(owner) = resolve::anchor(index, &mut link, recover)
-            && self.destinations.contains(&link.path)
-        {
-            let destination = view_path(owner, plugin_name(path)?);
-            if !remapped || link != new.anchor.link || destination != path {
-                new.anchor.link = link;
-                self.sync_views.entry(path.to_owned()).or_default();
-                self.sync_views.entry(destination.clone()).or_default();
-                if remapped {
+    fn resolve_views(
+        &mut self,
+        dir: &Path,
+        all: &files::Files,
+        before: &BTreeMap<PathBuf, ViewFile>,
+        context: &Context,
+        document: Document<'_>,
+    ) -> io::Result<()> {
+        let index = context.index();
+        let mut errors = Vec::new();
+        let mut unreadable = Default::default();
+        let mut candidates = resolve::entries(
+            dir,
+            all,
+            context,
+            (&index, document.definitions),
+            resolve::Scope::Document {
+                file: document.file,
+                bytes: document.bytes,
+            },
+            &mut unreadable,
+            &mut errors,
+        )?;
+        let mut affected: BTreeSet<_> = before.keys().cloned().collect();
+        for (path, entries) in &mut candidates {
+            let raw = &all[path].view;
+            let original = before.get(path).unwrap_or(raw);
+            for ((old, input), candidate) in original.entries.iter().zip(&raw.entries).zip(entries)
+            {
+                let new = &candidate.entry;
+                let project = tags::is_tag_file(path).then_some(&self.literals);
+                if old == input
+                    && !self.touches_destination(input, project)
+                    && !self.touches_destination(new, project)
+                {
+                    if new != input {
+                        candidate.entry.clone_from(input);
+                    }
+                    candidate.destination.clone_from(path);
+                    continue;
+                }
+                let moved = candidate.destination != *path;
+                if new == old && !moved {
+                    continue;
+                }
+                let reattached = self.destinations.contains(&new.anchor.link.path)
+                    && (moved
+                        || old.anchor.link.path == input.anchor.link.path
+                            && input.anchor != new.anchor);
+                if old != input || !reattached && old != new {
                     self.describe(path, old, new)?;
                 }
-                if !remapped || destination != path {
+                if reattached {
                     self.notes.push(format!(
                         "{} · reattach {} in {} with {}",
                         path.display(),
                         new.anchor.link.path,
-                        destination.display(),
+                        candidate.destination.display(),
                         field_summary(&new.fields)?
                     ));
                 }
-                return Ok((destination != path).then_some(destination));
+                affected.insert(path.clone());
+                affected.insert(candidate.destination.clone());
             }
         }
-        if old != new {
-            self.describe(path, old, new)?;
+        candidates.retain(|(path, _)| affected.contains(path));
+        // Bind the resolved intent before sync allocates IDs and timestamps for new entries.
+        for path in &affected {
+            self.sync_views.insert(
+                path.clone(),
+                (self.original.get(path).cloned(), String::new()),
+            );
         }
-        Ok(None)
-    }
-
-    pub(super) fn finish_views(
-        &mut self,
-        all: files::Files,
-        index: Option<&AnchorIndex<'_>>,
-        limit: usize,
-    ) -> io::Result<()> {
-        for (path, stored) in all {
-            if let Some(revisions) = self.sync_views.get_mut(&path) {
-                let text = checked_view(&path, &stored.view, limit)?;
-                *revisions = (
-                    self.original.get(&path).cloned(),
-                    structure::content_hash(text.as_bytes()),
-                );
-            } else if !self.writes.contains_key(&path) {
-                continue;
+        for (path, entries) in &candidates {
+            let mut digest = blake3::Hasher::new();
+            for candidate in entries {
+                serde_json::to_writer(&mut digest, &(&candidate.entry, &candidate.destination))?;
             }
-            self.rewritten.insert(&path, stored.view)?;
+            if let Some((_, after)) = self.sync_views.get_mut(path) {
+                *after = digest.finalize().to_hex().to_string();
+            }
         }
-        if let Some(index) = index {
-            let entries = self
-                .rewritten
-                .views
-                .values()
-                .filter_map(|views| views.get(TAG_VIEW))
-                .flat_map(|view| &view.entries)
-                .filter(|entry| self.destinations.contains(&entry.anchor.link.path));
-            if let Some(path) = tags::duplicate_assignments(entries, index).first() {
-                return Err(io::Error::other(tags::duplicate(path)));
-            }
+        self.plan = ViewPlan::prepare(
+            dir,
+            all,
+            &unreadable,
+            candidates,
+            |path| !affected.contains(path),
+            &mut errors,
+            &mut Vec::new(),
+        )?;
+        if !errors.is_empty() {
+            return Err(io::Error::other(errors.join("\n")));
+        }
+        let results = self.plan.checked_results(MAX_SOURCE_BYTES)?;
+        for path in affected {
+            let view = results
+                .get(path.as_path())
+                .copied()
+                .or_else(|| all.get(&path).map(|stored| &stored.view))
+                .ok_or_else(|| conflict(&path))?;
+            self.rewritten.insert(&path, view.clone())?;
+        }
+        let entries = self
+            .rewritten
+            .views
+            .values()
+            .filter_map(|views| views.get(TAG_VIEW))
+            .flat_map(|view| &view.entries)
+            .filter(|entry| self.destinations.contains(&entry.anchor.link.path));
+        if let Some(path) = tags::duplicate_assignments(entries, &index).first() {
+            return Err(io::Error::other(tags::duplicate(path)));
         }
         Ok(())
     }
@@ -246,7 +236,12 @@ impl Relocation<'_> {
         &self,
         dir: &Path,
         all: &files::Files,
-        (file, outline, definitions): (&str, &Outline, &TagDefinitions),
+        Document {
+            file,
+            outline,
+            definitions,
+            ..
+        }: Document<'_>,
     ) -> io::Result<Context> {
         let mut context = Context::default();
         Arc::make_mut(&mut context.outlines).insert(file.to_owned(), outline.clone());
@@ -280,7 +275,7 @@ impl Relocation<'_> {
         &self,
         dir: &Path,
         prior: &Rewritten,
-        heading: Option<(&str, &Outline, &TagDefinitions)>,
+        heading: Option<Document<'_>>,
     ) -> io::Result<Effects> {
         self.project(dir, prior, heading, Projection::default().load(dir)?)
     }
@@ -289,7 +284,7 @@ impl Relocation<'_> {
         &self,
         dir: &Path,
         prior: &Rewritten,
-        heading: Option<(&str, &Outline, &TagDefinitions)>,
+        heading: Option<Document<'_>>,
         (mut all, bytes): (files::Files, Vec<u8>),
     ) -> io::Result<Effects> {
         for (file, views) in &prior.views {
@@ -321,7 +316,7 @@ impl Relocation<'_> {
                 .map(|node| node.path.clone())
                 .collect();
         }
-        let mut moves: BTreeMap<PathBuf, Vec<ViewEntry>> = BTreeMap::new();
+        let mut originals = BTreeMap::new();
         for (path, stored) in &mut all {
             let before = stored.digest.take().ok_or_else(|| conflict(path))?;
             effects.original.insert(path.clone(), before);
@@ -349,32 +344,20 @@ impl Relocation<'_> {
                             .cloned(),
                     );
             }
-            // The receipt replays only the path mapping. Sync resolves newly live anchors
-            // after publication, so project those resolutions without changing receipt bytes.
             if changed {
                 let encoded = files::serialize(&view, MAX_SOURCE_BYTES)?;
                 parse(encoded.as_bytes())?;
                 effects.writes.insert(path.clone(), encoded);
-            }
-            if let (Some((file, _, _)), Some(index)) = (heading, &index) {
-                let outgoing = stored
-                    .view
-                    .entries
-                    .iter()
-                    .zip(&mut view.entries)
-                    .map(|(old, new)| effects.project_entry(path, old, new, file, index))
-                    .collect::<io::Result<Vec<_>>>()?;
-                if changed && missing_metadata(&view) {
-                    effects.sync_views.entry(path.clone()).or_default();
+                if heading.is_some() {
+                    originals.insert(path.clone(), std::mem::replace(&mut stored.view, view));
+                } else {
+                    effects.rewritten.insert(path, view)?;
                 }
-                split_moves(path, &mut view, outgoing, &mut moves, MAX_SOURCE_BYTES)?;
             }
-            stored.view = view;
         }
-        for (destination, entries) in moves {
-            files::merge_entries(&mut all.entry(destination).or_default().view, entries);
+        if let (Some(document), Some(context)) = (heading, &context) {
+            effects.resolve_views(dir, &all, &originals, context, document)?;
         }
-        effects.finish_views(all, index.as_ref(), MAX_SOURCE_BYTES)?;
         let text = prior
             .config
             .as_deref()
@@ -398,7 +381,24 @@ impl Relocation<'_> {
                     config.display()
                 ));
             }
-            effects.rewritten.config = Some(updated.clone());
+            // The schema 1 receipt replays path rewrites. Prepare the metadata update separately.
+            if let (Some(document), Some(index)) = (heading, &index) {
+                effects.repair = config_references::Repair::prepare(
+                    dir,
+                    &updated,
+                    document.definitions,
+                    index,
+                    false,
+                    std::iter::empty(),
+                )?;
+            }
+            effects.rewritten.config = Some(
+                effects
+                    .repair
+                    .as_ref()
+                    .map_or(&updated, |r| &r.text)
+                    .clone(),
+            );
             effects.writes.insert(config, updated);
         }
         Ok(effects)
@@ -410,7 +410,12 @@ impl Relocation<'_> {
         assignments: &ActionTags,
         prepared: &Effects,
         positions: &HeadingPositions,
-        (file, definitions, scan): (&str, &TagDefinitions, impl FnOnce() -> io::Result<Outline>),
+        (file, bytes, definitions, scan): (
+            &str,
+            &[u8],
+            &TagDefinitions,
+            impl FnOnce() -> io::Result<Outline>,
+        ),
     ) -> io::Result<Option<ActionTags>> {
         let dir = &assignments.dir;
         let (all, config) = Projection::default().load(dir)?;
@@ -439,7 +444,12 @@ impl Relocation<'_> {
             let current = self.project(
                 dir,
                 &Rewritten::default(),
-                Some((file, &outline, definitions)),
+                Some(Document {
+                    file,
+                    bytes,
+                    outline: &outline,
+                    definitions,
+                }),
                 (all, config),
             )?;
             if current.destinations != prepared.destinations

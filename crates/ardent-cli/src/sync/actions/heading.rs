@@ -2,7 +2,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ardent_actions::{Draft, Inputs, NAME, Origin, Proposal, ValidatedChange};
 use ardent_core::actions::PropertyEdit;
@@ -14,18 +14,25 @@ use ardent_eval::{ResolvedFile, inherited::ReferenceLoader, predicates};
 use views::transfer::Rewritten;
 
 use super::{
-    EditSource, PreparedEdit, Project, Report, Selection, StagedSource, action_revision, discovery,
+    EditSource, PreparedEdit, Project, Report, Selection, StagedSource, action_revision,
     properties, rules::RuleInputs, source, views,
 };
 use crate::browse;
 use views::identity::{HeadingPositions, ReviewedReferences};
 use views::reorder::{Effects, Relocation};
 
-pub(in crate::sync) struct Heading {
-    pub(super) proposal: Proposal,
+pub(in crate::sync) type Heading = Proposal<Publication>;
+
+pub(in crate::sync) struct Publication {
     pub(super) references: ReviewedReferences,
     pub(super) positions: HeadingPositions,
     pub(super) effects: Effects,
+}
+
+impl ardent_actions::Publication for Publication {
+    fn replacements(&self) -> &BTreeMap<PathBuf, String> {
+        &self.effects.writes
+    }
 }
 
 enum OwnerInputs<'a> {
@@ -89,7 +96,12 @@ impl EditSource<'_> {
         let mut effects = Relocation::new(paths, None, self.definitions).prepare(
             &dir,
             &prior,
-            Some((self.file, outline, self.definitions)),
+            Some(views::reorder::Document {
+                file: self.file,
+                bytes,
+                outline,
+                definitions: self.definitions,
+            }),
         )?;
         if prior
             .views
@@ -133,7 +145,7 @@ impl EditSource<'_> {
         let provider = draft.provider.clone();
         let proposal = draft.prepare(state.inputs(&provider))?;
         let mut observed = state.observed;
-        self.observe_rule_reads(proposal.reads(), &mut observed, active)?;
+        references.observe_reads(proposal.reads(), &mut observed)?;
         let references = observed.bind(&dir, ())?.references;
         let positions = HeadingPositions::capture(
             &dir,
@@ -160,41 +172,11 @@ impl EditSource<'_> {
                 }
             }
         }
-        Ok(Heading {
-            proposal,
+        Ok(proposal.bind(Publication {
             references,
             positions,
             effects,
-        })
-    }
-
-    fn observe_rule_reads<'a>(
-        &self,
-        reads: impl Iterator<Item = &'a str>,
-        observed: &mut ReviewedReferences,
-        active: &dyn Fn() -> bool,
-    ) -> io::Result<()> {
-        let references = self
-            .references
-            .ok_or_else(|| io::Error::other("Missing rename catalog"))?;
-        let (_, tags, _) = self
-            .project_tags
-            .ok_or_else(|| io::Error::other("Missing rename project"))?;
-        for path in reads {
-            references
-                .load(self.definitions, self.staged_sources, active)?
-                .observe(path, path, observed)?;
-            let file = outline::source_file(path);
-            tags.observe_assignment(&file, observed);
-            if !observed.providers.contains_key(&file) {
-                let owner = references
-                    .catalog
-                    .owner(&file)
-                    .ok_or_else(|| io::Error::other(format!("{file}: source is not tracked")))?;
-                observed.providers.insert(file, owner.revision_hash.clone());
-            }
-        }
-        Ok(())
+        })?)
     }
 
     fn project_heading(
@@ -278,9 +260,7 @@ impl EditSource<'_> {
                 .map_err(|error| error.to_string())
         };
         let mut observed = ReviewedReferences::default();
-        observed
-            .providers
-            .insert(self.file.to_owned(), self.plugin.revision_hash.clone());
+        observed.observe_provider(self.file, &self.plugin.revision_hash);
         observed.observe_tags(&tags.local, &tags.disk_revision);
         tags.observe_owners(&mut observed);
         let others = self.other_owners(
@@ -340,10 +320,11 @@ impl EditSource<'_> {
                 .or_else(|| stage?.tags.as_ref().map(|(_, view)| view));
             let view = match &mut inputs {
                 OwnerInputs::Current(observed) => {
-                    observed.observe_file(file.clone(), &structure::content_hash(bytes));
-                    observed
-                        .providers
-                        .insert(file.clone(), plugin.revision_hash.clone());
+                    observed.observe_owner(
+                        file.clone(),
+                        &structure::content_hash(bytes),
+                        Some(&plugin.revision_hash),
+                    );
                     current
                 }
                 OwnerInputs::Proposed(changes) => changes.apply(&file, &mut stored).or(current),
@@ -389,13 +370,11 @@ impl Selection {
         &self,
         project: &Project,
         edit: &PreparedEdit,
-        proposal: Proposal,
-        positions: HeadingPositions,
-        effects: &Effects,
+        proposal: Heading,
         receipt: Option<&views::reorder::Receipt>,
-    ) -> io::Result<ValidatedChange> {
+    ) -> io::Result<ValidatedChange<Publication>> {
         let dir = self.root.join(ARDENT_DIR);
-        let request = proposal.request();
+        let request = proposal.review().request();
         let target = &request.target;
         let (mut current, _) = project.action_snapshot(
             target,
@@ -422,58 +401,48 @@ impl Selection {
         let mut state = source.heading_inputs(request, &|| true)?;
         let mut observed = std::mem::take(&mut state.observed);
         proposal
-            .validate(
-                state.inputs(&provider),
-                &edit.bytes,
-                &effects.writes,
-                |reads| {
-                    source.observe_rule_reads(
-                        reads.iter().map(AsRef::as_ref),
-                        &mut observed,
-                        &|| true,
-                    )?;
-                    #[cfg(test)]
-                    if let Some(hook) = super::BEFORE_HEADING_WRITE.take() {
-                        hook()?;
+            .validate(state.inputs(&provider), |publication, reads| {
+                let effects = &publication.effects;
+                let references = source
+                    .references
+                    .ok_or_else(|| io::Error::other("Missing rename catalog"))?;
+                references.observe_reads(reads.iter().map(AsRef::as_ref), &mut observed)?;
+                #[cfg(test)]
+                if let Some(hook) = super::BEFORE_HEADING_WRITE.take() {
+                    hook()?;
+                }
+                let (_, tags, anchors) = source
+                    .project_tags
+                    .ok_or_else(|| io::Error::other("Missing rename project"))?;
+                if let Some(changed) = Relocation::new(&edit.remapped, None, source.definitions)
+                    .verify_membership(
+                        tags,
+                        effects,
+                        &publication.positions,
+                        (source.file, &edit.bytes, source.definitions, || {
+                            source
+                                .plugin
+                                .outline(source.file, &edit.bytes)
+                                .map_err(io::Error::other)
+                        }),
+                    )?
+                {
+                    for path in edit.remapped.keys() {
+                        changed.check_rule_inputs(anchors, path, source.definitions)?;
                     }
-                    let (_, tags, anchors) = source
-                        .project_tags
-                        .ok_or_else(|| io::Error::other("Missing rename project"))?;
-                    if let Some(changed) = Relocation::new(&edit.remapped, None, source.definitions)
-                        .verify_membership(
-                            tags,
-                            effects,
-                            &positions,
-                            (source.file, source.definitions, || {
-                                source
-                                    .plugin
-                                    .outline(source.file, &edit.bytes)
-                                    .map_err(io::Error::other)
-                            }),
-                        )?
-                    {
-                        for path in edit.remapped.keys() {
-                            changed.check_rule_inputs(anchors, path, source.definitions)?;
-                        }
-                        changed.observe_owners(&mut observed);
-                    }
-                    #[cfg(test)]
-                    if let Some(hook) = super::AFTER_HEADING_SCAN.take() {
-                        hook()?;
-                    }
-                    discovery::verify_providers(project, std::mem::take(&mut observed.providers))?;
-                    observed.verify_values(&project.root, Some((source.file, source.bytes)))?;
-                    source
-                        .references
-                        .ok_or_else(|| io::Error::other("Missing rename catalog"))?
-                        .config
-                        .verify(&dir)?;
-                    if let Some(receipt) = receipt {
-                        receipt.check_original_files(&dir)?;
-                    }
-                    effects.check_sync_views(&dir)
-                },
-            )
+                    changed.observe_owners(&mut observed);
+                }
+                #[cfg(test)]
+                if let Some(hook) = super::AFTER_HEADING_SCAN.take() {
+                    hook()?;
+                }
+                observed.verify_heading(project, (source.file, source.bytes))?;
+                references.config.verify(&dir)?;
+                if let Some(receipt) = receipt {
+                    receipt.check_original_files(&dir)?;
+                }
+                effects.check_sync_views(&dir)
+            })
             .map_err(io::Error::from)
     }
 }

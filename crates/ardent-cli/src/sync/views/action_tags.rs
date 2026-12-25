@@ -175,10 +175,7 @@ impl ActionTags {
                 ..
             })) = stored.source.get()
             {
-                observed.observe_file(file.clone(), revision);
-                if let Some(provider) = provider {
-                    observed.providers.insert(file.clone(), provider.clone());
-                }
+                observed.observe_owner(file.clone(), revision, provider.as_deref());
                 observed.observe_tags(path, &stored.revision);
             }
         }

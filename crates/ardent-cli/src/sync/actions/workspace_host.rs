@@ -48,6 +48,7 @@ impl StagedWorkspace {
         self.unprojected_views |=
             stored.is_some() || edit.deleted.is_some() || !edit.remapped.is_empty();
         if let Some(heading) = edit.heading {
+            let heading = heading.publication();
             let mut stage = selected.stage(edit.bytes, stored, None);
             stage.apply_views(
                 &selected.file,

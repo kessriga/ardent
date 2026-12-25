@@ -447,7 +447,7 @@ pub(super) fn snapshot(
         &files,
         &context,
         (&index, &report.tag_definitions),
-        false,
+        resolve::Scope::Project { complete: false },
         &mut unreadable,
         &mut errors,
     )?;

@@ -4,19 +4,19 @@
 //!
 //! ```compile_fail
 //! use ardent_actions::{Draft, ValidatedChange};
-//! fn publish(draft: Draft) -> ValidatedChange { draft }
+//! fn publish(draft: Draft) -> ValidatedChange<()> { draft }
 //! ```
 //! ```compile_fail
 //! use ardent_actions::{Proposal, ValidatedChange};
-//! fn publish(review: Proposal) -> ValidatedChange { review }
+//! fn publish(review: Proposal<()>) -> ValidatedChange<()> { review }
 //! ```
 //! ```compile_fail
-//! let change = ardent_actions::ValidatedChange(String::new());
+//! let change = ardent_actions::ValidatedChange { source: String::new(), publication: () };
 //! ```
 //! ```compile_fail
-//! fn twice(change: ardent_actions::ValidatedChange) {
-//!     change.consume();
-//!     change.consume();
+//! fn twice(change: ardent_actions::ValidatedChange<()>) {
+//!     let _ = change.consume("staged");
+//!     let _ = change.consume("staged");
 //! }
 //! ```
 
@@ -102,7 +102,7 @@ pub struct Inputs<'a, E: Environment> {
 
 /// A review binds the verified effects and original identities. Values used only by a
 /// precondition may change as long as the final check still permits the same edit.
-pub struct Proposal {
+pub struct Review {
     draft: Draft,
     identities: BTreeMap<String, String>,
     digest: String,
@@ -110,7 +110,7 @@ pub struct Proposal {
 }
 
 impl Draft {
-    pub fn prepare(mut self, mut inputs: Inputs<'_, impl Environment>) -> Result<Proposal, Error> {
+    pub fn prepare(mut self, mut inputs: Inputs<'_, impl Environment>) -> Result<Review, Error> {
         self.owners.insert(self.target.clone());
         for node in &inputs.receiver.outline.nodes {
             if outline::remap_path(&self.paths, &node.path).is_some() {
@@ -137,7 +137,7 @@ impl Draft {
             &identities,
             &self.declarations,
         ))?;
-        Ok(Proposal {
+        Ok(Review {
             draft: self,
             identities,
             digest: structure::content_hash(&bytes),
@@ -266,7 +266,7 @@ fn diagnostic_at(doc: &ResolvedFile, path: &str, index: usize) -> Option<String>
         })
 }
 
-impl Proposal {
+impl Review {
     /// Include newly supplied children that had no owner before the rename.
     pub fn diagnostics(
         &self,
@@ -300,16 +300,10 @@ impl Proposal {
         self.reads.iter().map(AsRef::as_ref)
     }
 
-    /// Under both locks, evaluate fresh inputs and verify the resulting reads before authorizing publication.
-    pub fn validate(
-        self,
-        mut inputs: Inputs<'_, impl Environment>,
-        source: &[u8],
-        writes: &BTreeMap<PathBuf, String>,
-        verify: impl FnOnce(&BTreeSet<Arc<str>>) -> io::Result<()>,
-    ) -> Result<ValidatedChange, Error> {
-        if structure::content_hash(source) != self.draft.source
-            || writes.len() != self.draft.replacements.len()
+    /// Attach the host's immutable plan before staging any replacements.
+    pub fn bind<P: Publication>(self, publication: P) -> Result<Proposal<P>, Error> {
+        let writes = publication.replacements();
+        if writes.len() != self.draft.replacements.len()
             || self.draft.replacements.iter().any(|(path, (_, after))| {
                 writes
                     .get(path)
@@ -318,27 +312,92 @@ impl Proposal {
         {
             return Err(Error::StaleReplacement);
         }
-        if self.draft.identities(&inputs)? != self.identities {
-            return Err(Error::StaleOwner(self.draft.target));
+        Ok(Proposal {
+            review: self,
+            publication,
+        })
+    }
+}
+
+/// A host supplies the exact authored replacements and retains its prepared storage operations.
+pub trait Publication {
+    fn replacements(&self) -> &BTreeMap<PathBuf, String>;
+}
+
+pub struct Proposal<P> {
+    review: Review,
+    publication: P,
+}
+
+impl<P> Proposal<P> {
+    pub fn review(&self) -> &Review {
+        &self.review
+    }
+
+    pub fn publication(&self) -> &P {
+        &self.publication
+    }
+
+    /// Under both locks, evaluate fresh inputs and verify the resulting reads before authorizing publication.
+    pub fn validate(
+        self,
+        mut inputs: Inputs<'_, impl Environment>,
+        verify: impl FnOnce(&P, &BTreeSet<Arc<str>>) -> io::Result<()>,
+    ) -> Result<ValidatedChange<P>, Error> {
+        let Review {
+            draft, identities, ..
+        } = self.review;
+        if draft.identities(&inputs)? != identities {
+            return Err(Error::StaleOwner(draft.target));
         }
-        let reads = self.draft.check(&mut inputs)?;
-        verify(&reads)?;
+        let reads = draft.check(&mut inputs)?;
+        verify(&self.publication, &reads)?;
         // Verification can outlast a time window or change which branch the rule takes.
         if inputs.receiver.tag_definitions.has_preconditions()
-            && !self.draft.preconditions(&mut inputs)?.is_subset(&reads)
+            && !draft.preconditions(&mut inputs)?.is_subset(&reads)
         {
             return Err(Error::StaleInputs);
         }
-        Ok(ValidatedChange(self.draft.source))
+        Ok(ValidatedChange {
+            source: draft.source,
+            publication: self.publication,
+        })
     }
 }
 
 /// A single authorization for the verified source exchange and its accompanying replacements.
-pub struct ValidatedChange(String);
+pub struct ValidatedChange<P> {
+    source: String,
+    publication: P,
+}
 
-impl ValidatedChange {
-    #[must_use]
-    pub fn consume(self) -> String {
-        self.0
+impl<P> ValidatedChange<P> {
+    /// Release the plan only to the matching staged source.
+    pub fn consume(self, staged: &str) -> Result<P, Error> {
+        if staged != self.source {
+            return Err(Error::StaleReplacement);
+        }
+        Ok(self.publication)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, ValidatedChange};
+
+    #[test]
+    fn only_a_matching_exchange_releases_the_prepared_plan() {
+        let change = || ValidatedChange {
+            source: "expected".into(),
+            publication: vec![1, 2],
+        };
+        assert!(matches!(
+            change().consume("other"),
+            Err(Error::StaleReplacement)
+        ));
+        assert_eq!(
+            change().consume("expected").expect("matching bytes"),
+            [1, 2]
+        );
     }
 }

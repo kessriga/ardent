@@ -37,12 +37,17 @@ impl Quotes<'_> {
     }
 }
 
+pub(super) enum Scope<'a> {
+    Project { complete: bool },
+    Document { file: &'a str, bytes: &'a [u8] },
+}
+
 pub(super) fn entries(
     root: &Path,
     files: &Files,
     context: &Context,
     resolution: (&AnchorIndex<'_>, &TagDefinitions),
-    complete: bool,
+    scope: Scope<'_>,
     unreadable: &mut HashSet<PathBuf>,
     errors: &mut Vec<String>,
 ) -> io::Result<Candidates> {
@@ -65,7 +70,16 @@ pub(super) fn entries(
         let mut entries = Vec::new();
         for original in &file.view.entries {
             let mut entry = original.clone();
-            resolve_refs(index, &mut entry, complete, project);
+            let complete = match scope {
+                Scope::Project { complete } => {
+                    resolve_refs(index, &mut entry, complete, project);
+                    complete
+                }
+                Scope::Document { file, .. } => {
+                    index.resolve_file_refs(&mut entry, project, file);
+                    ardent_core::outline::source_file(&entry.anchor.link.path) == file
+                }
+            };
             let target = anchor(index, &mut entry.anchor.link, complete);
             if plugin == TAG_VIEW {
                 super::action_overrides::record_candidates(index, original, &mut entry, complete);
@@ -74,7 +88,11 @@ pub(super) fn entries(
             if let Some(source) = target {
                 destination = view_path(source, plugin);
                 if entry.anchor.has_quote() {
-                    let bytes = quotes.source(source).and_then(|source| {
+                    let bytes = match scope {
+                        Scope::Document { bytes, .. } => Ok(bytes),
+                        Scope::Project { .. } => quotes.source(source),
+                    }
+                    .and_then(|source| {
                         index
                             .node_range(&entry.anchor.link.path)
                             .and_then(|range| source.get(range))

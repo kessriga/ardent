@@ -140,7 +140,7 @@ pub(in crate::sync) fn remap(
 }
 
 pub(super) struct Repair {
-    text: String,
+    pub(super) text: String,
     pub(super) config: Config,
     pub(super) recovers_existing: bool,
 }

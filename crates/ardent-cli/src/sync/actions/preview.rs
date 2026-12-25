@@ -50,7 +50,7 @@ impl Preview {
 impl PreparedEdit {
     pub(crate) fn review_notes(&self) -> io::Result<Vec<String>> {
         if let Some(heading) = &self.heading {
-            return Ok(heading.effects.notes.clone());
+            return Ok(heading.publication().effects.notes.clone());
         }
         match self.stored() {
             Some(stored) => stored.review_notes(),
@@ -248,7 +248,10 @@ impl Selection {
         let base;
         let (revision, positions) = if let Some(heading) = &edit.heading {
             base = self.revision();
-            (base.as_str(), serde_json::to_value(&heading.positions)?)
+            (
+                base.as_str(),
+                serde_json::to_value(&heading.publication().positions)?,
+            )
         } else {
             (
                 revision,
@@ -320,6 +323,7 @@ impl Selection {
         if self.digest(&self.action_revision, path, request, &edit)? != digest {
             let mut message = String::from("The verified edit changed. Preview the action again.");
             if let Some(heading) = &edit.heading {
+                let heading = heading.publication();
                 let files = std::iter::once(self.file.clone())
                     .chain(
                         heading
@@ -376,7 +380,10 @@ impl Selection {
                 let references = edit
                     .creation
                     .map(|creation| creation.into_references())
-                    .or_else(|| edit.heading.map(|heading| heading.references))
+                    .or_else(|| {
+                        edit.heading
+                            .map(|heading| heading.publication().references.clone())
+                    })
                     .unwrap_or_default();
                 Ok((preview, references))
             }

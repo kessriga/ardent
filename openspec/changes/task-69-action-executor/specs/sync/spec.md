@@ -16,6 +16,16 @@ edits. Sync SHALL never publish a rejected rename.
 - **AND** the two references use the new node paths and the heading's backlink leads to the original entry
 - **AND** the same effective values and diagnostics appear after reopening the project
 
+#### Scenario: A quote disappears and the entry needs an ID
+
+- **GIVEN** a view entry quotes the old heading title and lacks an ID and creation time
+- **AND** an unrelated view also lacks entry metadata
+- **WHEN** Ardent saves the rename and refreshes the outline
+- **THEN** it uses the checked entry with its new ID and creation time, marks the quote unconfirmed and clears its line
+  range
+- **AND** it leaves the unrelated view unchanged
+- **AND** a later sync keeps the same ID, creation time and quote status
+
 #### Scenario: A sibling loses its numbered suffix
 
 - **GIVEN** `notes.md` contains two sibling headings named `Plan`

@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use ardent_core::view::ViewEntry;
+use ardent_core::view::{ViewEntry, ViewFile};
 use ardent_core::{layout, structure, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
@@ -122,7 +122,87 @@ pub(in crate::sync::views) fn move_whole_view(
     Ok(true)
 }
 
-pub(in crate::sync::views) fn move_entries(
+pub(in crate::sync::views) struct Batch {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    pub remaining: ViewFile,
+    pub merged: ViewFile,
+    entries: Vec<ViewEntry>,
+}
+
+impl Batch {
+    pub(in crate::sync::views) fn prepare(
+        source: &Path,
+        destination: &Path,
+        original: Option<&ViewFile>,
+        target: Option<&ViewFile>,
+        entries: Vec<ViewEntry>,
+    ) -> io::Result<Self> {
+        let original = original.ok_or_else(|| io::Error::other("missing source view"))?;
+        let remaining = without_entries(original, &entries.iter().collect::<Vec<_>>())?;
+        let mut merged = target.cloned().unwrap_or_default();
+        super::merge_entries(&mut merged, entries.clone());
+        Ok(Self {
+            source: source.into(),
+            destination: destination.into(),
+            remaining,
+            merged,
+            entries,
+        })
+    }
+
+    pub(in crate::sync::views) fn publish(self, root: &Path, files: &mut Files) -> io::Result<()> {
+        if move_whole_view(
+            root,
+            files,
+            &self.source,
+            &self.destination,
+            self.entries.len(),
+        )? {
+            return Ok(());
+        }
+        self.publish_files(root, files, MAX_SOURCE_BYTES)
+    }
+
+    fn publish_files(self, root: &Path, files: &mut Files, limit: usize) -> io::Result<()> {
+        let Self {
+            source,
+            destination,
+            remaining,
+            merged: view,
+            entries,
+        } = self;
+        let (source, destination) = (source.as_path(), destination.as_path());
+        let target = files.entry(destination.to_owned()).or_default();
+        let entries = &entries;
+        let text = serialize(&view, limit)?;
+        parse_view(destination, text.as_bytes())?;
+        target.check_revision(root, destination)?;
+        // Each existing receipt can recover its own entry if either grouped write is interrupted.
+        let mut receipts = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let movement = Move {
+                schema: 1,
+                source: source.to_owned(),
+                destination: destination.to_owned(),
+                entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
+            };
+            receipts.push(movement.record(root)?);
+        }
+        target.publish(root, destination, view, source, &text, || Ok(()))?;
+        target.check_revision(root, destination)?;
+        files
+            .get_mut(source)
+            .ok_or_else(|| io::Error::other("missing source view"))?
+            .save(root, source, remaining)?;
+        for receipt in receipts {
+            fs::remove_file(root.join(receipt))?;
+        }
+        layout::sync_dir(&root.join(RECEIPTS))
+    }
+}
+#[cfg(test)]
+pub(super) fn move_entries(
     root: &Path,
     files: &mut Files,
     source: &Path,
@@ -132,6 +212,7 @@ pub(in crate::sync::views) fn move_entries(
     move_with_limit(root, files, source, destination, entries, MAX_SOURCE_BYTES)
 }
 
+#[cfg(test)]
 pub(super) fn move_with_limit(
     root: &Path,
     files: &mut Files,
@@ -140,43 +221,19 @@ pub(super) fn move_with_limit(
     entries: &[&ViewEntry],
     limit: usize,
 ) -> io::Result<()> {
-    let target = files.entry(destination.to_owned()).or_default();
-    let mut view = target.view.clone();
-    super::merge_entries(&mut view, entries.iter().copied().cloned().collect());
-    let text = serialize(&view, limit)?;
-    parse_view(destination, text.as_bytes())?;
-    target.check_revision(root, destination)?;
-    // Each existing receipt can recover its own entry if either grouped write is interrupted.
-    let mut receipts = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let movement = Move {
-            schema: 1,
-            source: source.to_owned(),
-            destination: destination.to_owned(),
-            entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
-        };
-        receipts.push(movement.record(root)?);
-    }
-    target.publish(root, destination, view, source, &text, || Ok(()))?;
-    target.check_revision(root, destination)?;
-    remove_entries(root, files, source, entries)?;
-    for receipt in receipts {
-        fs::remove_file(root.join(receipt))?;
-    }
-    layout::sync_dir(&root.join(RECEIPTS))
+    Batch::prepare(
+        source,
+        destination,
+        files.get(source).map(|s| &s.view),
+        files.get(destination).map(|s| &s.view),
+        entries.iter().copied().cloned().collect(),
+    )?
+    .publish_files(root, files, limit)
 }
 
-fn remove_entries(
-    root: &Path,
-    files: &mut Files,
-    source: &Path,
-    entries: &[&ViewEntry],
-) -> io::Result<()> {
-    let stored = files
-        .get_mut(source)
-        .ok_or_else(|| io::Error::other("source view is missing"))?;
+fn without_entries(original: &ViewFile, entries: &[&ViewEntry]) -> io::Result<ViewFile> {
     let mut pending: BTreeMap<_, _> = entries.iter().map(|&entry| (&entry.id, entry)).collect();
-    let mut view = stored.view.clone();
+    let mut view = original.clone();
     view.entries.retain(|entry| {
         if pending.get(&entry.id) == Some(&entry) {
             pending.remove(&entry.id);
@@ -187,7 +244,7 @@ fn remove_entries(
     if !pending.is_empty() {
         return Err(io::Error::other("source entry changed during move"));
     }
-    stored.save(root, source, view)
+    Ok(view)
 }
 
 fn remove_receipt(root: &Path, receipt: &Path) -> io::Result<()> {
@@ -319,8 +376,11 @@ pub(super) fn finish(root: &Path, files: &mut Files, pending: &Move) -> io::Resu
             if structure::content_hash(yaml::to_string(entry)?.as_bytes()) == pending.entry
                 && target.view.entries.contains(entry)
             {
-                let entry = entry.clone();
-                remove_entries(root, files, &pending.source, &[&entry])?;
+                let next = without_entries(&source.view, &[entry])?;
+                files
+                    .get_mut(&pending.source)
+                    .ok_or_else(|| io::Error::other("missing source view"))?
+                    .save(root, &pending.source, next)?;
                 break;
             }
         }

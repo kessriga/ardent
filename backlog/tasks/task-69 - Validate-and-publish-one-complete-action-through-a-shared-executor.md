@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 18:38'
+updated_date: '2026-12-25 19:18'
 labels: []
 dependencies:
   - TASK-68
@@ -85,6 +85,12 @@ Address the fourth review’s six cases. Track format ownership for precondition
 definitions change. Share fingerprint recovery between preview and sync, and validate both intermediate and merged views
 including metadata. Batch compatible moves into existing views using the current recovery records. Exercise each case
 through tests and the CLI, then verify the documentation and timed fast gate.
+
+Reopen the architectural work before TASK-70. Extract one view reconciliation plan for heading changes and normal sync.
+Resolve entry destinations and metadata once and use the exact planned writes, moves and results. Carry observations
+from source, assignment and reference lookups. Make validation transfer ownership of the complete publication to
+storage. Preserve the existing recovery formats and direct repair policy. Retain the regression suite, compare planned
+views and fresh sync, and test that validation and refresh cannot silently substitute other changes.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -153,4 +159,15 @@ With one existing destination entry, the debug CLI moved 300 entries in 3.30 sec
 seconds instead of 26.29. The empty destination still took 0.42 seconds for 300. Previewing 14,000 incoming entries took
 3.94 seconds for an empty destination and 3.89 for an existing one. Checking the intermediate source adds preview time.
 The maintainer’s full just check and the archive remain pending.
+
+Heading edits and standalone sync now share entry resolution and one planner for IDs, creation times, ordering and
+moves. The proposal owns the plan. Storage consumes it once after matching the staged source. A reference read selects
+the source, provider and assignment revisions captured by that lookup. A successful rename refreshes derived data
+without repairing unrelated views. The schema 1 recovery path stays compatible.
+
+The timed just check-fast passed in 546.37 seconds with all 35 heading tests and four compile-fail checks. No exclusions
+changed. The new quote case kept the saved ID and creation time through sync and preserved an unrelated view. In
+temporary projects the CLI preserved concurrent edits, rejected stale owners and handled both sides of the YAML and
+intermediate 64 MiB limits. Two syncs after an interrupted 32-entry move kept one copy per entry. The maintainer’s full
+just check and the OpenSpec archive remain pending.
 <!-- SECTION:NOTES:END -->

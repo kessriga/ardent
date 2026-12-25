@@ -13,7 +13,7 @@ use super::{
 };
 
 mod sources;
-use crate::sync::{actions, config_references, settings, source, source_insertion};
+use crate::sync::{Project, actions, config_references, settings, source, source_insertion};
 pub(super) use sources::remember;
 
 #[derive(Clone, Default)]
@@ -122,24 +122,38 @@ impl HeadingPositions {
 
 /// The selected file contents belong to one candidate. A plan advances only the
 /// authored positions, since its earlier steps may have published new links.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ReviewedReferences {
-    pub(in crate::sync) providers: BTreeMap<String, String>,
+    providers: BTreeMap<String, String>,
     sources: BTreeMap<String, String>,
     tag_views: actions::TagRevisions,
     pub(in crate::sync) positions: PositionDependencies,
 }
 
 impl ReviewedReferences {
-    pub(super) fn observe_source(&mut self, path: &str, revision: &str) {
+    pub(super) fn observe_source(&mut self, path: &str, revision: &str, provider: &str) {
         let file = actions::source_file(path);
         if numbered(path) {
             self.positions.0.insert(file.clone(), None);
         }
-        self.observe_file(file, revision);
+        self.observe_owner(file, revision, Some(provider));
     }
 
-    pub(in crate::sync) fn observe_file(&mut self, file: String, revision: &str) {
+    pub(in crate::sync) fn observe_provider(&mut self, file: &str, provider: &str) {
+        self.providers
+            .entry(file.to_owned())
+            .or_insert_with(|| provider.to_owned());
+    }
+
+    pub(in crate::sync) fn observe_owner(
+        &mut self,
+        file: String,
+        revision: &str,
+        provider: Option<&str>,
+    ) {
+        if let Some(provider) = provider {
+            self.observe_provider(&file, provider);
+        }
         self.sources
             .entry(file)
             .or_insert_with(|| revision.to_owned());
@@ -182,11 +196,16 @@ impl ReviewedReferences {
         self.verify_values(root, locked)
     }
 
-    pub(in crate::sync) fn verify_values(
-        &self,
-        root: &Path,
-        locked: Option<(&str, &[u8])>,
+    pub(in crate::sync) fn verify_heading(
+        self,
+        project: &Project,
+        locked: (&str, &[u8]),
     ) -> io::Result<()> {
+        self.verify_values(&project.root, Some(locked))?;
+        actions::discovery::verify_providers(project, self.providers)
+    }
+
+    fn verify_values(&self, root: &Path, locked: Option<(&str, &[u8])>) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
         for (file, revision) in &self.sources {
             let current = match locked {

@@ -10,7 +10,7 @@ use ardent_core::layout::{self, RecoveryRequired};
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Directory, FileIdentity, Stage, Target, source, stale};
-use crate::sync::actions::AuthorizedEdit;
+use crate::sync::{actions::AuthorizedEdit, views::reorder::Effects};
 
 const CANDIDATE: &str = "candidate";
 
@@ -181,15 +181,14 @@ impl Replacement {
         target: &Target<'_>,
         original: &[u8],
         authorize: impl FnOnce() -> io::Result<AuthorizedEdit<'a>>,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<Box<Effects>>> {
         let staged = self.digest;
+        let mut effects = None;
         self.publish_project(target, original, || {
-            let approved = authorize()?;
-            if !approved.matches(staged) {
-                return Err(stale());
-            }
+            effects = authorize()?.consume(staged)?;
             Ok(())
-        })
+        })?;
+        Ok(effects)
     }
 
     fn publish_project(
