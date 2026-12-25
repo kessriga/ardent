@@ -128,7 +128,12 @@ impl Effects {
                         || old.anchor.link.path == input.anchor.link.path
                             && input.anchor != new.anchor);
                 if old != input || !reattached && old != new {
-                    self.describe(path, old, new)?;
+                    self.describe(
+                        path,
+                        old,
+                        new,
+                        (moved && !reattached).then_some(candidate.destination.as_path()),
+                    )?;
                 }
                 if reattached {
                     self.notes.push(format!(
@@ -162,7 +167,13 @@ impl Effects {
         Ok(())
     }
 
-    fn describe(&mut self, path: &Path, old: &ViewEntry, new: &ViewEntry) -> io::Result<()> {
+    fn describe(
+        &mut self,
+        path: &Path,
+        old: &ViewEntry,
+        new: &ViewEntry,
+        destination: Option<&Path>,
+    ) -> io::Result<()> {
         let owner = &old.anchor.link.path;
         if view::deleted_original_path(owner).is_none() {
             self.nodes.insert(owner.clone());
@@ -173,10 +184,19 @@ impl Effects {
                 new.anchor.link.path,
                 field_summary(&new.fields)?
             )
-        } else if old.refs == new.refs && old.fields != new.fields {
-            format!("update stored fields with {}", field_summary(&new.fields)?)
+        } else if !old.fields.iter().eq(new.fields.iter()) {
+            let prefix = if old.refs == new.refs {
+                "update stored fields"
+            } else {
+                "update references and stored fields"
+            };
+            format!("{prefix} with {}", field_summary(&new.fields)?)
         } else {
             "update references".to_owned()
+        };
+        let detail = match destination {
+            Some(target) => format!("move to {} and {detail}", target.display()),
+            None => detail,
         };
         self.notes
             .push(format!("{} · {owner} · {detail}", path.display()));
@@ -295,7 +315,7 @@ impl Relocation<'_> {
         };
         let mut originals = BTreeMap::new();
         for (path, stored) in &mut all {
-            let before = stored.digest.take().ok_or_else(|| conflict(path))?;
+            let before = stored.digest.clone().ok_or_else(|| conflict(path))?;
             effects.original.insert(path.clone(), before);
             let project = tags::is_tag_file(path).then_some(&self.literals);
             if let Some(deleted) = self.deleted {
@@ -395,7 +415,6 @@ impl Relocation<'_> {
                 effects.repair = Some((raw.to_owned(), repair));
                 effects.rewritten.config = Some(updated);
             }
-            effects.apply_resolution(&all, &originals, resolved)?;
             let config_revision = effects.rewritten.config.as_ref().map(|updated| {
                 (
                     effects.original.get(&config),
@@ -403,9 +422,10 @@ impl Relocation<'_> {
                 )
             });
             effects.reconciliation = structure::content_hash(&serde_json::to_vec(&(
-                plugins.revisions(),
+                plugins.revisions(&resolved.contributors),
                 config_revision,
             ))?);
+            effects.apply_resolution(&all, &originals, resolved)?;
         }
         for owner in &effects.declarations {
             effects.notes.push(format!(

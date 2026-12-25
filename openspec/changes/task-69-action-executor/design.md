@@ -71,12 +71,20 @@ repairs to standalone sync.
 Keep the original file and position of each entry when deciding ID ownership. Reserve IDs on preserved entries first.
 Use the schema's file order to decide which entry keeps a duplicate ID. Bind the repair and the owner to approval. Reuse
 generated IDs and creation times across reconciliation rounds and across review, preflight and execution of a hosted
-plan. Independent previews may allocate fresh metadata.
+plan. A separate CLI process can replay an ID repair from the original view path, file revision and entry position. Use
+them to seed the ID generator and reserve each result against all existing IDs. This keeps the order of arrivals stable
+between preview and execution. Independent previews can still allocate fresh creation times.
 
 Build the plugin snapshot from the proposed contents of each view after all moves and ID assignments. A move can change
 which backlink appears first. A preserved view still supplies its resolved references. For entries outside the edited
 paths, compare the plugin's result on the same input in the original and proposed projects. Include indirect changes in
-review. Leave stale fields alone when both results agree.
+review. Preserve the resolved destination until that comparison finishes. Use the original entry and location for
+entries outside the edit. Leave stale fields alone when both results agree.
+
+Record which backlink lists the host supplies to each field check and summary call. Follow these reads from the affected
+entries through any summaries they use. Bind the contributing plugin revisions to approval. Report new summary failures
+and any failure on that path. An unchanged failure outside it stays visible to standalone sync. Loading a plugin to
+check an unrelated entry does not bind it to the rename.
 
 If a plugin changes a field or an entry's validity, plan again from the original slots with those results. Stop when the
 fields and validity agree with that layout. Fail after 32 rounds without publishing a partial result. Review and storage

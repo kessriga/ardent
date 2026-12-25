@@ -1083,6 +1083,14 @@ impl ViewPlugin {
         self.host = host;
     }
 
+    /// Take the nonempty backlink lists supplied to the last call on this instance.
+    pub fn take_backlink_reads(&mut self) -> BTreeSet<String> {
+        match &mut self.runtime {
+            Loaded::Active(runtime) => runtime.take_backlink_reads(),
+            Loaded::Verified(..) => BTreeSet::new(),
+        }
+    }
+
     /// Returns the text that identifies this entry when it appears as a backlink.
     pub fn summary(&mut self, fields: &Fields) -> Result<String, RuntimeError> {
         self.runtime.with_runtime(ViewRuntime::compile, |runtime| {

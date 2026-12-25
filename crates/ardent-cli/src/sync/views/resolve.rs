@@ -201,6 +201,7 @@ pub(super) fn normalize(
     candidates: &mut Candidates,
     plugins: &mut [ViewPlugin],
     previous: &mut [ViewPlugin],
+    reads: &mut BTreeSet<String>,
     errors: &mut Vec<String>,
 ) -> io::Result<bool> {
     let mut changed = false;
@@ -223,6 +224,7 @@ pub(super) fn normalize(
                 }
                 candidate.selected = true;
             }
+            reads.extend(plugin.take_backlink_reads());
             match fields {
                 Ok(fields) if !entry.fields.iter().eq(fields.iter()) => {
                     let previous = entry.clone();

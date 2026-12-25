@@ -1,6 +1,6 @@
-use super::super::{Project, TestResult, common};
+use super::super::{Project, Run, TestResult, common};
 use ardent_core::view::{FieldValue, ViewFile};
-use std::fs;
+use std::{fs, io};
 
 fn assert_result(project: &Project, stdout: Vec<u8>, target: &str) -> TestResult {
     let offered = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
@@ -39,6 +39,35 @@ fn install_test_view(project: &Project) -> TestResult {
     Ok(())
 }
 
+fn heading_action(project: &Project, args: &[&str]) -> io::Result<Run> {
+    common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .current_dir(project.root())
+        .arg("action")
+        .args(args)
+        .args(["notes.md#Plan", "set-property", "name", "Design"])
+        .output()
+        .map(Run)
+}
+
+fn heading_review(project: &Project) -> io::Result<serde_json::Value> {
+    let preview = heading_action(project, &["preview"])?;
+    Ok(serde_json::from_str(&preview.assert_success().stdout())?)
+}
+
+fn publish_heading(project: &Project, review: &serde_json::Value) -> TestResult {
+    let digest = review["digest"].as_str().ok_or("missing approval")?;
+    heading_action(project, &["run", "--digest", digest])?.assert_success();
+    Ok(())
+}
+
+fn view(file: &str) -> String {
+    format!(".ardent/views/{file}.md/test-view.yaml")
+}
+
+fn write_view(project: &Project, file: &str, anchor: &str, fields: &str) -> io::Result<()> {
+    project.write(&view(file), &format!("schema: 1\nentries:\n- anchor: {{path: '{anchor}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{{fields}}}\n"))
+}
+
 #[test]
 fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
     for approved in [false, true] {
@@ -48,7 +77,6 @@ fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
         project.write("b.md", "# B\n")?;
         project.write("y.md", "# Y\n")?;
         project.write("z.md", "# Z\n")?;
-        let view = |file: &str| format!(".ardent/views/{file}.md/test-view.yaml");
         for (file, anchor, fields) in [
             (
                 "a",
@@ -63,7 +91,7 @@ fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
                 "target: 'README.md#Readme', link: '@[notes.md#Plan]'",
             ),
         ] {
-            project.write(&view(file), &format!("schema: 1\nentries:\n- anchor: {{path: '{anchor}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{{fields}}}\n"))?;
+            write_view(&project, file, anchor, fields)?;
         }
         project.sync()?.assert_success();
         let unrelated = "schema: 1\nentries:\n- anchor: {path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}\n  fields: {file: b.md}\n";
@@ -73,45 +101,23 @@ fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
         assert!(fs::read_to_string(&indirect)?.contains("link-summary: First"));
         let before = fs::read_to_string(&observer)?;
         assert!(before.contains("link-summary: First"), "{before}");
-        let args = ["notes.md#Plan", "set-property", "name", "Design"];
-        let command = || {
-            let mut cmd = common::ardent_command(env!("CARGO_BIN_EXE_ardent"));
-            cmd.current_dir(project.root()).arg("action");
-            cmd
-        };
-        let mut run = command();
-        run.arg("run");
         if approved {
-            let preview = command().arg("preview").args(args).output()?;
-            assert!(
-                preview.status.success(),
-                "{}",
-                String::from_utf8_lossy(&preview.stderr)
-            );
-            let review: serde_json::Value = serde_json::from_slice(&preview.stdout)?;
-            assert!(
-                review["notes"]
-                    .as_array()
-                    .ok_or("missing notes")?
-                    .iter()
-                    .any(|note| note
+            let review = heading_review(&project)?;
+            let notes = review["notes"].as_array().ok_or("missing notes")?;
+            for owner in ["y.md#Y", "z.md#Z"] {
+                assert!(
+                    notes.iter().any(|note| note
                         .as_str()
-                        .is_some_and(|text| text.contains("y.md#Y") && text.contains("Second"))),
-                "{review}"
-            );
-            run.args([
-                "--digest",
-                review["digest"].as_str().ok_or("missing approval")?,
-            ]);
+                        .is_some_and(|text| text.contains(owner) && text.contains("Second"))),
+                    "{review}"
+                );
+            }
             assert_eq!(fs::read_to_string(&observer)?, before);
             assert!(project.path(&view("a")).exists());
+            publish_heading(&project, &review)?;
+        } else {
+            heading_action(&project, &["run"])?.assert_success();
         }
-        let result = run.args(args).output()?;
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
-        );
         assert!(!project.path(&view("a")).exists());
         let published = fs::read_to_string(&observer)?;
         assert!(
@@ -131,6 +137,158 @@ fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
         assert_eq!(fs::read_to_string(&indirect)?, updated);
         assert_eq!(fs::read(project.path(&view("notes")))?, moved);
     }
+    Ok(())
+}
+
+#[test]
+fn indirect_outline_read_keeps_the_resolved_move() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("b.md", "# B\n")?;
+    project.write("z.md", "# Z\n")?;
+    write_view(
+        &project,
+        "z",
+        "z.md#Z",
+        "file: notes.md, text: First, link: '@[README.md#Readme]'",
+    )?;
+    write_view(
+        &project,
+        "b",
+        "b.md#B",
+        "text: Second, link: '@[README.md#Readme]'",
+    )?;
+    write_view(
+        &project,
+        "README",
+        "README.md#Readme",
+        "file: notes.md, target: 'README.md#Readme'",
+    )?;
+    project.sync()?.assert_success();
+    let moved = project.path(&view("z"));
+    let misplaced = project.path(&view("a"));
+    fs::create_dir_all(project.path(".ardent/views/a.md"))?;
+    fs::rename(&moved, &misplaced)?;
+    let review = heading_review(&project)?;
+    let notes = review["notes"].to_string();
+    assert!(
+        notes.contains("Second") && notes.contains("views/z.md/test-view.yaml"),
+        "{review}"
+    );
+    publish_heading(&project, &review)?;
+    assert!(!misplaced.exists());
+    let saved = fs::read_to_string(&moved)?;
+    assert!(saved.contains("last-label: Design"), "{saved}");
+    let observer = project.path(&view("README"));
+    let expected = fs::read_to_string(&observer)?;
+    assert!(expected.contains("link-summary: Second"), "{expected}");
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(observer)?, expected);
+    assert_eq!(fs::read_to_string(moved)?, saved);
+    Ok(())
+}
+
+#[test]
+fn repaired_ids_keep_the_approved_backlink_order() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.sync()?.assert_success();
+    for (file, label) in [("a", "First"), ("b", "Second"), ("c", "Third")] {
+        write_view(
+            &project,
+            file,
+            "notes.md#Design",
+            &format!("text: {label}, link: '@[README.md#Readme]'"),
+        )?;
+    }
+    write_view(
+        &project,
+        "README",
+        "README.md#Readme",
+        "target: 'README.md#Readme', link: '@[notes.md#Plan]'",
+    )?;
+    let review = heading_review(&project)?;
+    for _ in 0..3 {
+        assert_eq!(heading_review(&project)?, review);
+    }
+    publish_heading(&project, &review)?;
+    let observer = project.path(&view("README"));
+    let expected = fs::read_to_string(&observer)?;
+    assert!(expected.contains("link-summary:"), "{expected}");
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(observer)?, expected);
+    Ok(())
+}
+
+#[test]
+fn unrelated_plugin_activation_and_summary_failure_keep_approval() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n")?;
+    project.sync()?.assert_success();
+    let review = heading_review(&project)?;
+    write_view(&project, "a", "a.md#A", "text: Plain")?;
+    assert_eq!(heading_review(&project)?, review);
+    write_view(
+        &project,
+        "a",
+        "a.md#A",
+        "text: Cycle, link: '@[README.md#Readme]', summary-target: 'README.md#Readme'",
+    )?;
+    let error = project.sync()?.stderr();
+    assert!(
+        error.contains("backlink summaries did not converge"),
+        "{error}"
+    );
+    let unrelated = project.path(&view("a"));
+    let saved = fs::read(&unrelated)?;
+    assert_eq!(heading_review(&project)?, review);
+    publish_heading(&project, &review)?;
+    assert_eq!(fs::read(unrelated)?, saved);
+    Ok(())
+}
+
+#[test]
+fn affected_entry_cannot_read_a_failed_summary_through_another_summary() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n")?;
+    project.write("b.md", "# B\n")?;
+    project.write("c.md", "# C\n")?;
+    write_view(
+        &project,
+        "a",
+        "a.md#A",
+        "text: Broken, link: '@[README.md#Readme]', summary-error: fail",
+    )?;
+    write_view(
+        &project,
+        "b",
+        "b.md#B",
+        "text: Middle, link: '@[a.md#A]', summary-target: 'README.md#Readme'",
+    )?;
+    write_view(
+        &project,
+        "c",
+        "c.md#C",
+        "target: 'a.md#A', link: '@[notes.md#Plan]'",
+    )?;
+    assert!(project.sync()?.stderr().contains("summary:"));
+    for command in ["preview", "run"] {
+        let result = heading_action(&project, &[command])?;
+        assert_ne!(result.code(), Some(0));
+        assert!(
+            result.stderr().contains("views/a.md/test-view.yaml"),
+            "{}",
+            result.stderr()
+        );
+    }
+    assert_eq!(fs::read_to_string(project.path("notes.md"))?, "# Plan\n");
     Ok(())
 }
 

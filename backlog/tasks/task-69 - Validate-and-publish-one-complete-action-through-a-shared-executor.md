@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 21:04'
+updated_date: '2026-12-25 21:59'
 labels: []
 dependencies:
   - TASK-68
@@ -101,6 +101,11 @@ Reproduce the backlink change after a heading move with direct and approved acti
 of view resolution, validation, normalization, ID assignment, moves and convergence. Pass its final state to review and
 publish only prepared writes. Preserve the existing recovery protocol and sync error isolation. Compare saved views to a
 fresh sync and run the timed fast gate.
+
+Keep resolved destinations for indirect edits. Reproduce ID ordering during approval, limit plugin failures and
+revisions to the relevant effects, and show field changes alongside references. Add CLI regressions for all five review
+findings. Check approval, fresh sync, storage limits and recovery, then run the timed fast gate and documentation
+checks.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -203,4 +208,18 @@ followed the rename and changing the contributing entry invalidated approval. Th
 edit, manifest, YAML and 64 MiB limit checks. After interruptions during moves of 32 and 64 entries, two syncs left one
 copy of each entry. Previewing 320 source files took 0.36 seconds and peaked at 123 MiB in the debug CLI. The
 maintainer’s full gate and OpenSpec archive remain open.
+
+The rename now keeps the destination of an indirectly affected entry and lists the destination and changed fields in
+review. Replaying a missing or duplicate ID repair preserves backlink order. Approval follows the plugin calls that
+supply the result, including summaries read through other summaries. A failed summary outside the edit still appears in
+sync.
+
+All five review regressions passed. The first just check-fast took 609.07 seconds. The terminal group took 28.79
+seconds. The two remaining cross-file Rust rename cases finished last. Moved rust_lsp_rename_across_files and
+rust_lsp_renames_the_example_observe_method_across_modules_and_files to the full gate only. The timed rerun took 537.72
+seconds with all 41 heading cases and 159 sync cases. Comparing both test lists confirmed only those two exclusions.
+
+All 47 CLI checks passed, including ten identical previews, plugin revision changes, concurrent edits and size limits.
+Interrupted moves of 32 and 64 entries recovered without duplicates. The maintainer’s full just check and the OpenSpec
+archive remain open.
 <!-- SECTION:NOTES:END -->

@@ -116,6 +116,25 @@ usable if the same identities, effects and permissions still hold and all checks
 - **THEN** Ardent includes the normalized value in the change it checks and saves
 - **AND** an invalid manifest that protects an affected view stops the rename even when the plugin is disabled
 
+#### Scenario: A field and a reference change on the same entry
+
+- **WHEN** a heading rename rewrites a link and changes the first backlink's summary in the same view entry
+- **THEN** review describes the reference update and shows the new stored summary
+
+#### Scenario: An unrelated view starts using a plugin
+
+- **GIVEN** a reader has approved a heading edit
+- **WHEN** another reader adds the first stored entry for an enabled plugin
+- **AND** the entry leaves the proposed changes, permissions and owners unchanged
+- **THEN** execution accepts the original approval
+
+#### Scenario: A backlink summary already fails
+
+- **WHEN** an existing summary fails in an unrelated view
+- **THEN** sync reports it and an unrelated heading edit remains available
+- **BUT** if the edit needs that summary directly or through another summary, preview and execution report the failure
+  before writing
+
 #### Scenario: An affected entry shares its ID with another view
 
 - **WHEN** the planner decides which entry keeps the ID

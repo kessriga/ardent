@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::outline::Outline;
@@ -224,6 +224,8 @@ struct Incoming<'a> {
     targets: Vec<&'a str>,
     plugin: Option<usize>,
     summary: String,
+    reads: BTreeSet<String>,
+    failure: Option<String>,
 }
 
 impl Incoming<'_> {
@@ -272,6 +274,8 @@ fn incoming<'a>(
                 targets,
                 plugin,
                 summary: String::new(),
+                reads: BTreeSet::new(),
+                failure: None,
             });
         }
     }
@@ -317,7 +321,74 @@ pub(super) fn install(
         }),
         plugins,
         errors,
+        None,
     )
+}
+
+#[derive(Default)]
+pub(super) struct Summaries {
+    targets: BTreeMap<String, Vec<usize>>,
+    rows: Vec<Summary>,
+}
+
+struct Summary {
+    file: PathBuf,
+    reads: BTreeSet<String>,
+    failure: Option<String>,
+}
+
+impl Summaries {
+    fn record(&mut self, row: Incoming<'_>) {
+        for target in row.targets {
+            self.targets
+                .entry(target.to_owned())
+                .or_default()
+                .push(self.rows.len());
+        }
+        self.rows.push(Summary {
+            file: row.file.to_owned(),
+            reads: row.reads,
+            failure: row.failure,
+        });
+    }
+
+    /// Keep a pre-existing summary failure local unless the edit writes it or reads it transitively.
+    pub fn contributors(
+        mut self,
+        affected: &BTreeSet<PathBuf>,
+        mut reads: BTreeSet<String>,
+        previous: &[String],
+        errors: &mut Vec<String>,
+    ) -> io::Result<BTreeSet<String>> {
+        let mut files = affected.clone();
+        let mut reached = vec![false; self.rows.len()];
+        for (i, row) in self.rows.iter_mut().enumerate() {
+            if affected.contains(&row.file) {
+                reached[i] = true;
+                reads.extend(std::mem::take(&mut row.reads));
+            }
+        }
+        while let Some(target) = reads.pop_first() {
+            for i in self.targets.remove(&target).into_iter().flatten() {
+                if !reached[i] {
+                    reached[i] = true;
+                    reads.extend(std::mem::take(&mut self.rows[i].reads));
+                    files.insert(self.rows[i].file.clone());
+                }
+            }
+        }
+        for (row, used) in self.rows.into_iter().zip(reached) {
+            if let Some(message) = row.failure
+                && (used || !previous.contains(&message))
+            {
+                errors.push(message);
+            }
+        }
+        files
+            .iter()
+            .map(|file| plugin_name(file).map(str::to_owned))
+            .collect()
+    }
 }
 
 pub(super) fn install_entries<'a>(
@@ -325,6 +396,7 @@ pub(super) fn install_entries<'a>(
     entries: impl IntoIterator<Item = (&'a Path, &'a ViewEntry)>,
     plugins: &mut [ViewPlugin],
     errors: &mut Vec<String>,
+    mut summaries: Option<&mut Summaries>,
 ) -> io::Result<()> {
     const MAX_ROUNDS: usize = 32;
     if plugins.is_empty() {
@@ -333,14 +405,18 @@ pub(super) fn install_entries<'a>(
     let (mut rows, room) = incoming(entries, plugins, errors)?;
     // An acyclic chain of n summaries settles in at most n updates and one comparison.
     let rounds = (rows.len() + 1).min(MAX_ROUNDS);
-    for _ in 0..2 {
+    'settle: for _ in 0..2 {
         for round in 0..rounds {
             set_snapshot(context, &rows, plugins);
             let mut remaining = room;
             let mut changed = false;
             for row in &mut rows {
                 let Some(index) = row.plugin else { continue };
-                let next = match plugins[index].summary(&row.entry.fields) {
+                let result = plugins[index].summary(&row.entry.fields);
+                if summaries.is_some() {
+                    row.reads = plugins[index].take_backlink_reads();
+                }
+                let next = match result {
                     Ok(text) => {
                         if let Some(rest) =
                             remaining.checked_sub(text.len().saturating_mul(row.targets.len()))
@@ -348,14 +424,14 @@ pub(super) fn install_entries<'a>(
                             remaining = rest;
                             text
                         } else {
-                            errors
-                                .push(row.diagnostic("result exceeds the project snapshot limit"));
+                            row.failure =
+                                Some(row.diagnostic("result exceeds the project snapshot limit"));
                             row.plugin = None;
                             String::new()
                         }
                     }
                     Err(err) => {
-                        errors.push(row.diagnostic(err));
+                        row.failure = Some(row.diagnostic(err));
                         row.plugin = None;
                         String::new()
                     }
@@ -363,7 +439,7 @@ pub(super) fn install_entries<'a>(
                 if next != row.summary {
                     changed = true;
                     if round + 1 == rounds && row.plugin.is_some() {
-                        errors.push(row.diagnostic("backlink summaries did not converge"));
+                        row.failure = Some(row.diagnostic("backlink summaries did not converge"));
                         row.plugin = None;
                         row.summary.clear();
                     } else {
@@ -372,12 +448,19 @@ pub(super) fn install_entries<'a>(
                 }
             }
             if !changed {
-                return Ok(());
+                break 'settle;
             }
         }
         // With unstable summaries suppressed, recompute the entries that depended on them.
+        set_snapshot(context, &rows, plugins);
     }
-    set_snapshot(context, &rows, plugins);
+    for row in rows {
+        if let Some(trace) = &mut summaries {
+            trace.record(row);
+        } else if let Some(message) = row.failure {
+            errors.push(message);
+        }
+    }
     Ok(())
 }
 

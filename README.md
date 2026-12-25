@@ -1239,12 +1239,16 @@ preview includes declaration references that follow the heading. If several node
 as unconfirmed and keeps the previous path. View plugins check the proposed values using the backlink order after the
 move. If a plugin stores the first backlink's summary, the rename saves the new summary even when the entry has no
 direct link to the heading. To find these changes, Ardent may read all tracked outlines when a stored view uses an
-enabled plugin. Review includes the changed fields. Unrelated repairs wait for sync. If an affected view has a broken
-plugin manifest, fix it before retrying the rename.
+enabled plugin. Review shows field changes alongside reference updates.
+
+Adding an unrelated view leaves approval valid. Sync still reports a broken backlink summary. If the rename needs that
+summary, even through another summary, fix it before retrying. An existing summary error elsewhere can wait. A broken
+plugin manifest also blocks the rename when it protects an affected view.
 
 Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. If an ID
-occurs more than once, the preview shows which entry gets a new ID. Later steps in an approved plan use the same IDs and
-creation times. Unrelated views wait for the next sync.
+occurs more than once, the preview shows which entry gets a new ID. Repeating the preview with unchanged inputs gives
+the same entries the same IDs, so approval preserves the order of backlinks. Later steps in an approved plan use the
+same IDs and creation times. Unrelated views wait for the next sync.
 
 Ardent checks permissions, format ownership and preconditions again before writing. If an ignore rule hides a file a
 precondition reads, Ardent stops the rename. A change to a value used only by a rule can still pass that check. If a

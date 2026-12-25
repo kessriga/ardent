@@ -52,6 +52,7 @@ pub(in crate::sync::views) struct Resolution {
     pub repair: Option<Repair>,
     pub protected: HashSet<PathBuf>,
     pub metadata: EntryMetadata,
+    pub contributors: BTreeSet<String>,
     pub revisions: BTreeMap<PathBuf, (Option<String>, String)>,
     pub declarations: BTreeSet<String>,
     pub warnings: Vec<String>,
@@ -74,8 +75,6 @@ impl Heading<'_> {
             {
                 if old == input && !touches(input) && !touches(&candidate.entry) {
                     candidate.selected = false;
-                    candidate.entry.clone_from(input);
-                    candidate.destination.clone_from(path);
                 }
             }
         }
@@ -200,7 +199,7 @@ impl Engine<'_> {
                 }
                 let entries = result
                     .plan
-                    .entries(&result.candidates)
+                    .entries(self.files, &result.candidates)
                     .filter(|(path, entry)| {
                         tags::is_tag_file(path)
                             && edit.destinations.contains(&entry.anchor.link.path)
@@ -218,7 +217,7 @@ impl Engine<'_> {
         &self,
         edit: &Heading<'_>,
         candidates: &Candidates,
-    ) -> io::Result<Vec<ViewPlugin>> {
+    ) -> io::Result<(Vec<ViewPlugin>, Vec<String>)> {
         let mut plugins = self.plugins.to_vec();
         let mut context = Context {
             outlines: Arc::clone(&self.context.outlines),
@@ -235,8 +234,9 @@ impl Engine<'_> {
                 .iter()
                 .map(move |entry| (path.as_path(), entry))
         });
-        context::install_entries(&context, entries, &mut plugins, &mut Vec::new())?;
-        Ok(plugins)
+        let mut errors = Vec::new();
+        context::install_entries(&context, entries, &mut plugins, &mut errors, None)?;
+        Ok((plugins, errors))
     }
 
     /// Keep original slots stable for ID ownership and approval. Only the projected layout
@@ -247,7 +247,7 @@ impl Engine<'_> {
         complete: bool,
         heading: Option<&Heading<'_>>,
     ) -> io::Result<()> {
-        let mut previous = match heading {
+        let (mut previous, earlier_errors) = match heading {
             Some(edit)
                 if !self.plugins.is_empty()
                     && result
@@ -257,7 +257,7 @@ impl Engine<'_> {
             {
                 self.original_plugins(edit, &result.candidates)?
             }
-            _ => Vec::new(),
+            _ => Default::default(),
         };
         let invalid = |path: &Path| {
             path.file_stem()
@@ -281,12 +281,15 @@ impl Engine<'_> {
                 &mut result.metadata,
                 selected.as_mut(),
             )?;
+            let mut summaries = context::Summaries::default();
+            let mut reads = BTreeSet::new();
             if !self.plugins.is_empty() {
                 context::install_entries(
                     self.context,
-                    plan.entries(&result.candidates),
+                    plan.entries(self.files, &result.candidates),
                     self.plugins,
                     &mut errors,
+                    heading.map(|_| &mut summaries),
                 )?;
                 if resolve::normalize(
                     self.index,
@@ -294,6 +297,7 @@ impl Engine<'_> {
                     &mut result.candidates,
                     self.plugins,
                     &mut previous,
+                    &mut reads,
                     &mut errors,
                 )? {
                     continue;
@@ -306,6 +310,12 @@ impl Engine<'_> {
                         path.display()
                     )));
                 }
+                result.contributors = summaries.contributors(
+                    &selected.affected,
+                    reads,
+                    &earlier_errors,
+                    &mut errors,
+                )?;
                 result.revisions = selected.revisions;
             }
             result.errors.extend(errors);

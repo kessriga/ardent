@@ -82,6 +82,7 @@ fn backlinks(
             .iter()
             .map(|b| mem::size_of::<Backlink>() + b.view.len() + b.anchor.len() + b.summary.len()),
     )?;
+    store.data_mut().backlink_reads.insert(target);
     Ok((links.clone(),))
 }
 

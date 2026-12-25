@@ -1,5 +1,6 @@
 //! Decide entry identities, ordering and file transitions before any view is written.
 use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ impl EntryMetadata {
         &mut self,
         path: &Path,
         slot: usize,
+        revision: Option<&str>,
         used: &mut HashSet<String>,
     ) -> io::Result<String> {
         let ids = self.ids.entry(path.to_owned()).or_default();
@@ -34,7 +36,14 @@ impl EntryMetadata {
             }
             return Ok(id.clone());
         }
-        let id = view::fresh_id(used);
+        // The ID determines merge order, so a separate CLI process must replay it.
+        let id = if let Some(revision) = revision {
+            let mut seed = DefaultHasher::new();
+            (path, revision, slot).hash(&mut seed);
+            view::seeded_id(used, seed.finish())
+        } else {
+            view::fresh_id(used)
+        };
         ids.insert(slot, id.clone());
         Ok(id)
     }
@@ -158,8 +167,11 @@ impl HeadingViews {
         {
             let mut digest = blake3::Hasher::new();
             serde_json::to_writer(&mut digest, &repairs.get(path))?;
-            for candidate in entries {
-                serde_json::to_writer(&mut digest, &(&candidate.entry, &candidate.destination))?;
+            for (slot, candidate) in entries.iter().enumerate().filter(|(_, c)| c.selected) {
+                serde_json::to_writer(
+                    &mut digest,
+                    &(slot, &candidate.entry, &candidate.destination),
+                )?;
             }
             self.revisions
                 .insert(path.clone(), (None, digest.finalize().to_hex().to_string()));
@@ -230,13 +242,19 @@ impl Plan {
                     next.entries.push(old.clone());
                     continue;
                 }
-                let mut entry = candidate.entry.clone();
+                let (input, destination) = if candidate.selected {
+                    (&candidate.entry, &candidate.destination)
+                } else {
+                    (old, path)
+                };
+                let mut entry = input.clone();
                 let new_id = entry.id.is_none()
                     || repairs
                         .get(path)
                         .is_some_and(|slots| slots.contains_key(&slot));
                 if new_id {
-                    entry.id = Some(metadata.allocate(path, slot, &mut used)?);
+                    let revision = heading.as_ref().and(stored.digest.as_deref());
+                    entry.id = Some(metadata.allocate(path, slot, revision, &mut used)?);
                 }
                 entry.created.get_or_insert_with(|| {
                     metadata
@@ -244,9 +262,9 @@ impl Plan {
                         .get_or_insert_with(view::creation_time)
                         .clone()
                 });
-                if candidate.destination != *path && !protected(&candidate.destination) {
+                if destination != path && !protected(destination) {
                     moves
-                        .entry(candidate.destination.clone())
+                        .entry(destination.clone())
                         .or_default()
                         .push((path.clone(), entry.clone()));
                 }
@@ -279,12 +297,23 @@ impl Plan {
     /// Overlay the planned writes in publication order, including both ends of a move.
     fn entries<'a>(
         &'a self,
+        files: &'a Files,
         candidates: &'a Candidates,
     ) -> impl Iterator<Item = (&'a Path, &'a ViewEntry)> {
         // Preserved files still contribute their resolved references to the plugin snapshot.
         let mut layout = BTreeMap::new();
         for (path, entries) in candidates {
-            let entries: Vec<_> = entries.iter().map(|candidate| &candidate.entry).collect();
+            let entries: Vec<_> = entries
+                .iter()
+                .zip(&files[path].view.entries)
+                .map(|(candidate, old)| {
+                    if candidate.selected {
+                        &candidate.entry
+                    } else {
+                        old
+                    }
+                })
+                .collect();
             layout.insert(path.as_path(), entries);
         }
         for (path, view) in self.writes() {

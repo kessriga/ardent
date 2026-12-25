@@ -69,9 +69,10 @@ impl ViewPlugins {
         Ok(plugins)
     }
 
-    pub fn revisions(&self) -> BTreeMap<&str, &str> {
+    pub fn revisions(&self, contributors: &BTreeSet<String>) -> BTreeMap<&str, &str> {
         self.loaded
             .iter()
+            .filter(|plugin| contributors.contains(&plugin.name))
             .map(|view| (view.name.as_str(), view.revision_hash.as_str()))
             .collect()
     }

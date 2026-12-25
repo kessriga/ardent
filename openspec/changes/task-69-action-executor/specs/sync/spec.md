@@ -38,6 +38,20 @@ edits. Sync SHALL never publish a rejected rename.
 - **AND** the rename leaves an unrelated stale field unchanged
 - **AND** a fresh sync without cached structures leaves the moved entry and both updated entries unchanged
 
+#### Scenario: A plugin changes an entry stored under the wrong source file
+
+- **GIVEN** an entry stored under `a.md` belongs to `z.md` and reads the outline of `notes.md` by filename
+- **WHEN** renaming a heading in `notes.md` changes the entry's stored fields
+- **THEN** the rename moves the entry to `z.md` and uses its destination to determine backlink order
+- **AND** a fresh sync preserves both the location and the summaries
+
+#### Scenario: Incoming entries have no IDs
+
+- **GIVEN** several entries without IDs will move into the same view and a plugin stores the first backlink's summary
+- **WHEN** a reader repeats the preview and executes the original approval without editing any files
+- **THEN** the previews agree and the saved summary matches the approved order
+- **AND** a fresh sync preserves that order
+
 #### Scenario: A sibling loses its numbered suffix
 
 - **GIVEN** `notes.md` contains two sibling headings named `Plan`
