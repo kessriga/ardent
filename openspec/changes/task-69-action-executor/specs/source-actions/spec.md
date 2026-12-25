@@ -84,6 +84,29 @@ recorded reads, including absence, original owners, numbered positions and the s
 any replacement target or to the proposed effects SHALL invalidate the proposal. A change elsewhere SHALL leave it
 usable if the same identities, effects and permissions still hold and all checks pass.
 
+#### Scenario: A tag changes the result after preview
+
+- **GIVEN** approval covers an assignment that will reattach at the new node path
+- **WHEN** a change to the tag definition makes a child and its stored assignment appear there
+- **THEN** Ardent requires fresh approval even if the original views are unchanged
+
+#### Scenario: A moved entry also changes its node path
+
+- **GIVEN** a view for another file holds an entry anchored to the heading's original node path
+- **WHEN** the rename changes the path and moves the entry to the heading's view
+- **THEN** approval covers both views, including a destination created after preview
+
+#### Scenario: A stale assignment would collide after sync
+
+- **GIVEN** another editor renamed a heading without updating its tag assignment
+- **WHEN** the assignment follows the heading by fingerprint and conflicts with a destination assignment
+- **THEN** Ardent reports the duplicate before it saves the heading
+
+#### Scenario: The merged view exceeds a storage limit
+
+- **WHEN** the resulting view exceeds the writer's byte limit or the reader's YAML node limit
+- **THEN** both direct execution and preview reject the rename before any authored file changes
+
 #### Scenario: An unrelated field changes in a view that needs rewriting
 
 - **GIVEN** the preview includes a reference rewrite in a view with several entries
@@ -147,13 +170,24 @@ authored files and leave no pending edit that sync could finish.
 #### Scenario: Another assignment loses its owner during validation
 
 - **GIVEN** a tag assignment in another file has the same fingerprint as the heading
-- **WHEN** the owner disappears or a new view introduces the unowned assignment during validation
+- **WHEN** the owner disappears, an ignore rule excludes it or a new view introduces the unowned assignment during
+  validation
 - **THEN** Ardent stops before exchanging the source and discards the pending receipt
 
 #### Scenario: The source loses its format during validation
 
 - **WHEN** an ignore rule excludes the source or the installed format component disappears during the final checks
 - **THEN** Ardent rejects the rename before writing
+
+#### Scenario: The format manifest changes during validation
+
+- **WHEN** the manifest adds a precondition without changing the format component
+- **THEN** Ardent rejects the staged edit and evaluates the new precondition on retry
+
+#### Scenario: The clock changes the inputs a rule reads
+
+- **WHEN** the final check of a time condition succeeds by reading a previously unchecked reference
+- **THEN** Ardent requests a retry and leaves the source unchanged
 
 #### Scenario: Permission changes during preparation
 

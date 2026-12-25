@@ -124,6 +124,7 @@ impl HeadingPositions {
 /// authored positions, since its earlier steps may have published new links.
 #[derive(Debug, Default)]
 pub(crate) struct ReviewedReferences {
+    pub(in crate::sync) providers: BTreeMap<String, String>,
     sources: BTreeMap<String, String>,
     tag_views: actions::TagRevisions,
     pub(in crate::sync) positions: PositionDependencies,

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 17:22'
+updated_date: '2026-12-25 17:49'
 labels: []
 dependencies:
   - TASK-68
@@ -75,6 +75,11 @@ the timed fast gate and verify the CLI with temporary projects.
 Reproduce the second review’s seven cases. Derive proposed children, view destinations and newly live references using
 sync rules. Bind both ends of a move, recheck foreign ownership and format support, and share the final view scan with
 numbered positions. Check the clock after slow reads. Run the timed fast gate and repeat the CLI cases.
+
+Address all nine findings in the third review. Verify format revisions and ownership of foreign assignments. Resolve
+stale anchors before checking collisions. Include moves, newly supplied nodes and the resulting views in approval. Check
+writer and reader limits, preserve changes across the last scan and publication, and batch sorted moves. Test
+clock-dependent reads and replay each CLI case after the timed fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -112,4 +117,18 @@ the terminal preview test. The CLI showed the same child error before and after 
 External changes to assignments, source ownership, ignore rules and the installed format stopped the staged rename. With
 1,800 other entries, the time window closed after staging. Ardent left the source unchanged and cleared the receipt.
 Strict OpenSpec validation passed all 21 items. The maintainer’s full just check and the archive remain pending.
+
+The third review found nine issues. Ardent now rechecks format package revisions and tracking for foreign owners.
+Approval covers resulting views, supplied children and both files when an anchor changes path and file together. Resolve
+stale anchors before checking duplicate assignments. Check view revisions before the source write and during refresh.
+Check the merged view against the writer and reader limits. Reject a newly reached input if a time condition changes
+during validation. Batch sorted entries moving into empty views.
+
+After the last fix, just check-fast passed in 504.94 seconds, including all 33 heading tests, four compile-fail tests
+and terminal preview coverage. No new exclusions were needed. The CLI preserved a concurrent edit and rejected stale
+approvals. A fresh attempt succeeded after a time condition changed the inputs. Merged views at 64 MiB and one byte
+below saved and synced. One byte over the limit or a YAML parse beyond 250,000 nodes stopped the edit before
+publication. With 14,000 sorted entries the debug CLI took 2.97 seconds for a same-file preview and 2.96 seconds across
+files. The extra write and read checks cost time on same-file previews. Strict OpenSpec validation passed all 21 items.
+The maintainer’s full just check and the archive remain pending.
 <!-- SECTION:NOTES:END -->

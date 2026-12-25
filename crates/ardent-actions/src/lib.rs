@@ -84,8 +84,9 @@ pub struct Draft {
     pub paths: BTreeMap<String, String>,
     pub source: String,
     pub replacements: BTreeMap<PathBuf, (String, String)>,
-    /// Original revisions, including absence, of views that sync will update.
-    pub sync_views: BTreeMap<PathBuf, Option<String>>,
+    /// Original revisions, including absence, and projected contents of views updated by sync.
+    pub sync_views: BTreeMap<PathBuf, (Option<String>, String)>,
+    pub destinations: BTreeSet<String>,
     pub owners: BTreeSet<String>,
     pub declarations: BTreeSet<String>,
 }
@@ -132,6 +133,7 @@ impl Draft {
             &self.source,
             &self.replacements,
             &self.sync_views,
+            &self.destinations,
             &identities,
             &self.declarations,
         ))?;
@@ -269,7 +271,6 @@ impl Proposal {
     pub fn diagnostics(
         &self,
         projected: &BTreeMap<String, ResolvedFile>,
-        destinations: &BTreeSet<String>,
     ) -> Result<Vec<(String, String)>, Error> {
         let paths = self
             .draft
@@ -278,7 +279,7 @@ impl Proposal {
             .map(|owner| {
                 outline::remap_path(&self.draft.paths, owner).unwrap_or_else(|| owner.clone())
             })
-            .chain(destinations.iter().cloned())
+            .chain(self.draft.destinations.iter().cloned())
             .collect();
         Ok(owner_slots(projected.values(), &paths)?
             .into_iter()

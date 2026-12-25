@@ -1230,9 +1230,13 @@ same node, including a child supplied by a tag, resolve the conflict before rena
 
 Discard the preview to cancel. Ask for a new preview if another editor changes a file the rename would replace or adds a
 reference to the old or new node path. When an entry moves between views, approval covers both files, even if the
-destination file does not exist yet. A reference to an unrelated list item in a separate view leaves approval valid.
-Ardent checks permissions and preconditions again before writing. A change to a value used only by a rule can still pass
-that check.
+destination file does not exist yet. A change to the resulting children or assignments also requires a new preview.
+Ardent checks that it can save and reopen the merged view before it writes the heading. A reference to an unrelated list
+item in a separate view leaves approval valid.
+
+Ardent checks permissions, format ownership and preconditions again before writing. A change to a value used only by a
+rule can still pass that check. If a time condition makes the rule read a new input during the final checks, retry the
+edit so Ardent can verify that input.
 
 A direct property edit stays available even if the heading or an owner of a reference has errors. You can repair one
 property at a time, with or without preview. A command that requests the rename requires a valid target and valid owners

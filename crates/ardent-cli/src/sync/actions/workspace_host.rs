@@ -448,7 +448,7 @@ impl Selection {
         }
         let refreshed = request
             .finish_authored(project, &mut revisions.tags, &approval, active)
-            .and_then(|()| refresh_after_edit(project, &result_file, self.lock, revisions));
+            .and_then(|()| refresh_after_edit(project, &result_file, self.lock, revisions, None));
         let (revision, refresh_error) = match refreshed {
             Ok(suffix) => (views::identity::with_suffix(base, suffix), None),
             Err(error) => (

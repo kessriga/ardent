@@ -31,6 +31,14 @@ edits. Sync SHALL never publish a rejected rename.
 - **WHEN** an external edit instead conflicts with a pending replacement
 - **THEN** sync names the file and keeps both the external edit and the recovery record
 
+#### Scenario: A view changes between the last scan and refresh
+
+- **GIVEN** the new node path will make a reference in the view live
+- **WHEN** another editor saves the view after the scan but before the last revision check
+- **THEN** Ardent preserves the view and stops before writing the source
+- **WHEN** the editor saves the view after the source exchange but before refresh
+- **THEN** Ardent reports a refresh conflict and preserves both the renamed heading and the editor's view
+
 #### Scenario: Publication never started
 
 - **WHEN** the action fails its last check after staging and the reader runs sync twice

@@ -449,26 +449,31 @@ pub(in crate::sync) fn tag_references(
     Ok(choices)
 }
 
-pub(super) fn verify_provider(
+pub(super) fn verify_providers(
     project: &Project,
-    file: &str,
-    expected: &FormatPlugin,
+    mut expected: BTreeMap<String, String>,
 ) -> io::Result<()> {
     let (inputs, _) = catalog_snapshot(project, &|| true)?;
+    let scope = if expected.len() == 1 {
+        expected.keys().next().map(String::as_str)
+    } else {
+        None
+    };
     let walk = inputs
         .patterns
-        .readable_walk(&project.root, Some(file), &|| true)?;
-    let selected = walk
-        .files
-        .iter()
-        .find(|f| f.path == file)
-        .ok_or_else(|| io::Error::other(format!("{file}: source is not tracked")))?;
-    if super::action_revision(&inputs.formats[selected.format], "")
-        != super::action_revision(expected, "")
-    {
-        return Err(io::Error::other(format!(
-            "{file}: format provider changed. Review the action again."
-        )));
+        .readable_walk(&project.root, scope, &|| true)?;
+    for file in walk.files {
+        if let Some(revision) = expected.remove(&file.path)
+            && inputs.formats[file.format].revision_hash != revision
+        {
+            return Err(io::Error::other(format!(
+                "{}: format provider changed. Review the action again.",
+                file.path
+            )));
+        }
+    }
+    if let Some(file) = expected.keys().next() {
+        return Err(io::Error::other(format!("{file}: source is not tracked")));
     }
     Ok(())
 }

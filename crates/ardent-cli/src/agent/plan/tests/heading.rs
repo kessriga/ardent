@@ -602,7 +602,9 @@ fn sync_finishes_a_committed_rename_once_after_expiry_and_preserves_a_new_confli
             let edit = selected
                 .preview_action(OLD, &request(), &|| true)?
                 .require_complete()?;
-            sync::actions::INTERRUPT_AFTER_SOURCE.set(true);
+            sync::actions::AFTER_HEADING_SOURCE.set(Some(Box::new(|| {
+                Err(io::Error::other("Interrupted after source exchange"))
+            })));
             Ok(edit)
         });
         TEST_CLOCK.set(None);
@@ -1236,6 +1238,16 @@ entries:
     sync::creation_store::require_settled(root)?;
     fs::write(&owner, "# Existing\n## Child\n")?;
     resync(root)?;
+    let ignore = root.join(".gitignore");
+    let result = attempt(&project, true, |_| {
+        sync::actions::BEFORE_HEADING_WRITE
+            .set(Some(Box::new(move || fs::write(ignore, "foreign.md\n"))));
+        Ok(())
+    });
+    let error = result.expect_err("the other owner stopped being tracked");
+    assert!(error.to_string().contains("foreign.md"), "{error}");
+    fs::write(root.join(".gitignore"), "")?;
+    settled(root)?;
     let result = attempt(&project, true, |_| {
         sync::actions::BEFORE_HEADING_WRITE.set(Some(Box::new(move || {
             fs::write(owner, "# Gone\n\nchanged\n")
@@ -1310,8 +1322,23 @@ entries:
   fields: {tags: [priority], priority.score: 2}
 "#,
     )?;
+    let config = fs::read_to_string(root.join(CONFIG))?;
+    fs::write(
+        root.join(CONFIG),
+        config.replace("review: {children: [approval]}", "review: {}"),
+    )?;
     resync(root)?;
-    let (_, notes) = review(&project, OLD)?;
+    let (original, _) = review(&project, OLD)?;
+    fs::write(root.join(CONFIG), config)?;
+    resync(root)?;
+    let (updated, notes) = review(&project, OLD)?;
+    assert_ne!(original, updated);
+    assert!(
+        project
+            .select(OLD, None, None)?
+            .confirmed_action(OLD, &request(), &original, &|| true)
+            .is_err()
+    );
     assert!(
         notes
             .iter()
@@ -1320,5 +1347,217 @@ entries:
         "{notes:?}"
     );
     assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+    Ok(())
+}
+
+#[test]
+fn a_manifest_only_change_cannot_bypass_a_new_precondition() -> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    resync(root)?;
+    let manifest = root.join(".ardent/plugins/markdown/plugin.yaml");
+    let text = fs::read_to_string(&manifest)?.replace(
+        r#"  "heading":"#,
+        r#"  "heading":
+    preconditions:
+      set-property:
+        - {name: locked, formula: 'false', message: Provider forbids edits}"#,
+    );
+    let error = attempt(&project, true, |_| {
+        sync::actions::AFTER_HEADING_SCAN.set(Some(Box::new(move || fs::write(manifest, text))));
+        Ok(())
+    })
+    .expect_err("the format changed");
+    assert!(
+        error.to_string().contains("format provider changed"),
+        "{error}"
+    );
+    let denied = review(&project, OLD).expect_err("the new rule must apply");
+    assert!(
+        denied.to_string().contains("Provider forbids edits"),
+        "{denied}"
+    );
+    settled(root)
+}
+
+#[test]
+fn a_time_branch_cannot_authorize_a_new_unverified_read() -> io::Result<()> {
+    use ardent_eval::predicates::TEST_CLOCK;
+    let (dir, project) = format_project("markdown", "notes.md", SOURCE)?;
+    let root = dir.path();
+    fs::write(root.join("other.md"), "# Index\n")?;
+    fs::write(
+        root.join(CONFIG),
+        r#"schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties:
+      link: {type: reference, formula: '"@[other.md#Index]"'}
+    preconditions:
+      set-property:
+        - {name: window, formula: 'now < "2026-12-18T00:00:00+00:00" || has(entity.properties.link)', message: No target}
+tag-extensions:
+  markdown.heading: {tags: [review]}
+"#,
+    )?;
+    resync(root)?;
+    TEST_CLOCK.set(Some(
+        "2026-12-17T23:59:59+00:00[UTC]".parse().expect("before"),
+    ));
+    let result = attempt(&project, true, |_| {
+        sync::actions::AFTER_HEADING_SCAN.set(Some(Box::new(|| {
+            TEST_CLOCK.set(Some(
+                "2026-12-18T00:00:00+00:00[UTC]".parse().expect("deadline"),
+            ));
+            Ok(())
+        })));
+        Ok(())
+    });
+    TEST_CLOCK.set(None);
+    let error = result.expect_err("the second evaluation reached a new reference");
+    assert!(
+        error.to_string().contains("reads different inputs"),
+        "{error}"
+    );
+    settled(root)
+}
+
+#[test]
+fn an_external_rename_cannot_hide_a_duplicate_assignment() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", b"# OldPlan\n## Child\n")?;
+    let root = dir.path();
+    fs::write(
+        root.join(CONFIG),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review: {properties: {priority: integer}}\n",
+    )?;
+    fs::create_dir_all(root.join(".ardent/views/notes.md"))?;
+    fs::write(
+        root.join(TAGS),
+        r#"schema: 1
+entries:
+- id: 5k2m9qx7tb
+  created: 2026-11-29T08:00:00Z
+  anchor: {path: 'notes.md#Design', fingerprint: '0000000000000000', status: orphan}
+  fields: {tags: [review], review.priority: 2}
+- id: 6k2m9qx7tb
+  created: 2026-11-29T08:00:00Z
+  anchor: {path: 'notes.md#OldPlan', fingerprint: '2bc74ace523e7329', status: confirmed}
+  fields: {tags: [review], review.priority: 4}
+"#,
+    )?;
+    resync(root)?;
+    fs::write(root.join("notes.md"), SOURCE)?;
+    let before = fs::read(root.join(TAGS))?;
+    for reviewed in [false, true] {
+        let error = attempt(&project, reviewed, |_| Ok(())).expect_err("duplicate assignment");
+        assert!(
+            error.to_string().contains("Multiple @tags.yaml entries"),
+            "{error}"
+        );
+        assert_eq!(fs::read(root.join(TAGS))?, before);
+    }
+    settled(root)
+}
+
+#[test]
+fn a_path_rewrite_can_also_move_between_views() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", SOURCE)?;
+    let root = dir.path();
+    fs::write(root.join("other.md"), "# Index\n")?;
+    resync(root)?;
+    fs::create_dir_all(root.join(".ardent/views/other.md"))?;
+    fs::create_dir_all(root.join(".ardent/views/notes.md"))?;
+    fs::write(
+        root.join(LINKS),
+        r#"schema: 1
+entries:
+- id: 5k2m9qx7tb
+  created: 2026-11-29T08:00:00Z
+  anchor: {path: 'notes.md#Plan', fingerprint: '2bc74ace523e7329', status: confirmed}
+  fields: {note: 'Plan note'}
+- id: 6k2m9qx7tb
+  created: 2026-11-29T08:00:00Z
+  anchor: {path: 'notes.md#Plan/Child', fingerprint: '0000000000000000', status: confirmed}
+  fields: {note: 'Child note'}
+"#,
+    )?;
+    let (digest, notes) = review(&project, OLD)?;
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("views/notes.md/links.yaml")),
+        "{notes:?}"
+    );
+    let destination = root.join(".ardent/views/notes.md/links.yaml");
+    let external = "schema: 1\nentries: []\n# external edit\n";
+    fs::write(&destination, external)?;
+    assert!(
+        project
+            .select(OLD, None, None)?
+            .confirmed_action(OLD, &request(), &digest, &|| true)
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(&destination)?, external);
+    assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+    attempt(&project, true, |_| Ok(()))?;
+    let moved = fs::read_to_string(destination)?;
+    assert!(
+        moved.contains(NEW) && moved.contains("notes.md#Design/Child"),
+        "{moved}"
+    );
+    assert!(!root.join(LINKS).exists());
+    resync(root)
+}
+
+#[test]
+fn sync_only_changes_are_guarded_on_both_sides_of_the_source_exchange() -> io::Result<()> {
+    let (dir, project) = fixture()?;
+    let root = dir.path();
+    let extra = root.join(".ardent/views/other.md/extra.yaml");
+    fs::write(
+        &extra,
+        fs::read_to_string(root.join(LINKS))?
+            .replace(OLD, NEW)
+            .replace("5k2m9qx7tb", "6k2m9qx7tb"),
+    )?;
+    resync(root)?;
+    let original = fs::read_to_string(&extra)?;
+    let external = format!("{original}\n# external edit\n");
+    let change = || {
+        let path = extra.clone();
+        let data = external.clone();
+        move || fs::write(path, data)
+    };
+    let result = attempt(&project, true, |_| {
+        sync::actions::AFTER_HEADING_SCAN.set(Some(Box::new(change())));
+        Ok(())
+    });
+    assert!(
+        result
+            .expect_err("edit after final scan")
+            .to_string()
+            .contains("extra.yaml")
+    );
+    assert_eq!(fs::read_to_string(&extra)?, external);
+    assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+    sync::creation_store::require_settled(root)?;
+    fs::write(&extra, original)?;
+    let (created, _, _) = project
+        .select(OLD, None, None)?
+        .commit(&project, |selected| {
+            let edit = selected
+                .preview_action(OLD, &request(), &|| true)?
+                .require_complete()?;
+            sync::actions::AFTER_HEADING_SOURCE.set(Some(Box::new(change())));
+            Ok(edit)
+        })?;
+    assert_eq!(created.node_path, NEW);
+    assert!(
+        created
+            .refresh_error
+            .is_some_and(|error| error.contains("extra.yaml"))
+    );
+    assert_eq!(fs::read_to_string(extra)?, external);
     Ok(())
 }

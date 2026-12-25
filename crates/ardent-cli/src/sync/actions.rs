@@ -56,12 +56,13 @@ use rules::Discovery;
 use source_edit::EditSource;
 
 #[cfg(test)]
-type BeforeHeadingWrite = Box<dyn FnOnce() -> io::Result<()>>;
+type HeadingHook = Box<dyn FnOnce() -> io::Result<()>>;
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static BEFORE_HEADING_WRITE: std::cell::Cell<Option<BeforeHeadingWrite>> = const { std::cell::Cell::new(None) };
-    pub(crate) static INTERRUPT_AFTER_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static BEFORE_HEADING_WRITE: std::cell::Cell<Option<HeadingHook>> = const { std::cell::Cell::new(None) };
+    pub(crate) static AFTER_HEADING_SCAN: std::cell::Cell<Option<HeadingHook>> = const { std::cell::Cell::new(None) };
+    pub(crate) static AFTER_HEADING_SOURCE: std::cell::Cell<Option<HeadingHook>> = const { std::cell::Cell::new(None) };
     pub(crate) static REFERENCE_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static PROPOSED_TARGET_MAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -505,8 +506,19 @@ fn refresh_after_edit(
     file: &str,
     lock: File,
     approved: &mut PlanRevisions,
+    heading: Option<&views::reorder::Effects>,
 ) -> io::Result<Option<String>> {
-    let mut report = refresh(project, file, lock, &approved.tags)?;
+    let mut report = if let Some(effects) = heading {
+        let mut expected = approved.tags.clone();
+        effects.guard_refresh(&mut expected);
+        let mut report = refresh(project, file, lock, &expected)?;
+        report
+            .reviewed_tags
+            .retain(|path, _| approved.tags.contains_key(path));
+        report
+    } else {
+        refresh(project, file, lock, &approved.tags)?
+    };
     tracked(&report, file)?;
     for (path, error) in report.files {
         if let Some(error) = error {
@@ -989,8 +1001,8 @@ impl Selection {
         let base = action_revision(&self.plugin, &structure::content_hash(&edit.bytes));
         let refreshed = (|| {
             #[cfg(test)]
-            if INTERRUPT_AFTER_SOURCE.replace(false) {
-                return Err(io::Error::other("Interrupted after source exchange"));
+            if let Some(hook) = AFTER_HEADING_SOURCE.take() {
+                hook()?;
             }
             if let Some(receipt) = reordered {
                 if let Some(effects) = &prepared_effects {
@@ -1011,7 +1023,13 @@ impl Selection {
                     *expected = Some(receipt.view_after);
                 }
             }
-            refresh_after_edit(project, &self.file, self.lock, revisions)
+            refresh_after_edit(
+                project,
+                &self.file,
+                self.lock,
+                revisions,
+                prepared_effects.as_ref(),
+            )
         })();
         let (revision, refresh_error) = match refreshed {
             Ok(suffix) => (views::identity::with_suffix(base, suffix), None),
@@ -1150,7 +1168,7 @@ impl SourceActions for Project {
     fn refresh(&mut self, node_path: &str) -> io::Result<()> {
         let file = source_file(node_path);
         let lock = try_project_lock(&self.root.join(ARDENT_DIR))?;
-        refresh_after_edit(self, &file, lock, &mut PlanRevisions::default()).map(|_| ())
+        refresh_after_edit(self, &file, lock, &mut PlanRevisions::default(), None).map(|_| ())
     }
 
     fn list(&mut self, parent: &str, revision: &str) -> io::Result<Vec<CreateSignature>> {

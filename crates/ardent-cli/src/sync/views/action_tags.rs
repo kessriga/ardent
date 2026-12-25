@@ -36,6 +36,7 @@ pub(super) struct TagFile {
 struct OwnerSource {
     outline: Outline,
     disk: Option<(String, String)>,
+    provider: Option<String>,
 }
 
 impl TagFile {
@@ -170,10 +171,14 @@ impl ActionTags {
         for (path, stored) in &self.files {
             if let Some(Some(OwnerSource {
                 disk: Some((file, revision)),
+                provider,
                 ..
             })) = stored.source.get()
             {
                 observed.observe_file(file.clone(), revision);
+                if let Some(provider) = provider {
+                    observed.providers.insert(file.clone(), provider.clone());
+                }
                 observed.observe_tags(path, &stored.revision);
             }
         }
@@ -192,6 +197,7 @@ impl ActionTags {
         Some(OwnerSource {
             outline,
             disk: Some((name, structure::content_hash(&bytes))),
+            provider: owner.map(|plugin| plugin.revision_hash.clone()),
         })
     }
 
@@ -225,6 +231,7 @@ impl ActionTags {
             remote.source = OnceCell::from(Some(OwnerSource {
                 outline: scan()?,
                 disk: None,
+                provider: None,
             }));
         }
         Ok(())

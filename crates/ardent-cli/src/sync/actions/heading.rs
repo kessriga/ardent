@@ -48,6 +48,7 @@ impl EditSource<'_> {
             .ok_or_else(|| io::Error::other(format!("Missing name grant on {}", node.path)))?;
         let binding = serde_json::to_vec(&(
             grant.granted_by,
+            &self.plugin.revision_hash,
             action_revision(self.plugin, &structure::content_hash(self.bytes)),
             &offer.property,
             &offer.target_type,
@@ -124,6 +125,7 @@ impl EditSource<'_> {
             source: structure::content_hash(bytes),
             replacements,
             sync_views: effects.sync_views.clone(),
+            destinations: effects.destinations.clone(),
             owners: effects.nodes.clone(),
             declarations: effects.declarations.clone(),
         };
@@ -146,7 +148,7 @@ impl EditSource<'_> {
         effects.notes.insert(0, format!("{target} → {result}"));
         let projected =
             self.project_heading(&mut state.current.report, &effects, bytes, outline, active)?;
-        for (path, cause) in proposal.diagnostics(&projected, &effects.destinations)? {
+        for (path, cause) in proposal.diagnostics(&projected)? {
             effects.notes.push(format!("{path} · {cause}"));
         }
         if !effects.declarations.is_empty() {
@@ -268,6 +270,9 @@ impl EditSource<'_> {
                 .map_err(|error| error.to_string())
         };
         let mut observed = ReviewedReferences::default();
+        observed
+            .providers
+            .insert(self.file.to_owned(), self.plugin.revision_hash.clone());
         observed.observe_tags(&tags.local, &tags.disk_revision);
         tags.observe_owners(&mut observed);
         let others = self.other_owners(
@@ -328,6 +333,9 @@ impl EditSource<'_> {
             let view = match &mut inputs {
                 OwnerInputs::Current(observed) => {
                     observed.observe_file(file.clone(), &structure::content_hash(bytes));
+                    observed
+                        .providers
+                        .insert(file.clone(), plugin.revision_hash.clone());
                     current
                 }
                 OwnerInputs::Proposed(changes) => changes.apply(&file, &mut stored).or(current),
@@ -431,7 +439,11 @@ impl Selection {
                         }
                         changed.observe_owners(&mut observed);
                     }
-                    discovery::verify_provider(project, source.file, source.plugin)?;
+                    #[cfg(test)]
+                    if let Some(hook) = super::AFTER_HEADING_SCAN.take() {
+                        hook()?;
+                    }
+                    discovery::verify_providers(project, std::mem::take(&mut observed.providers))?;
                     observed.verify_values(&project.root, Some((source.file, source.bytes)))?;
                     source
                         .references
@@ -441,7 +453,7 @@ impl Selection {
                     if let Some(receipt) = receipt {
                         receipt.check_original_files(&dir)?;
                     }
-                    Ok(())
+                    effects.check_sync_views(&dir)
                 },
             )
             .map_err(io::Error::from)

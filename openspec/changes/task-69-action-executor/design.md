@@ -57,10 +57,14 @@ snapshot. Follow anchors, tag assignments, stored values, restrictions, referenc
 references. Preserve fixed strings and formula text. Resolve the proposed state with those changes overlaid on unchanged
 inputs. In a projected step, use the data and revisions supplied by earlier steps.
 
-Compose the proposed outline with the children that the remapped tag assignments supply. Resolve destination anchors and
-references against that outline. When an entry changes files, remove it from its old view and insert it into the
-destination before checking for duplicate assignments. Evaluate every affected node at its proposed path, including
-children that a reattached tag introduces. Bind both files to the review, including an absent destination. Keep the
+Recover local tag assignments by fingerprint and follow moved parents as sync does. Compose the proposed outline with
+the children those assignments supply. Resolve anchors and references against that outline. A changed node path can also
+move an entry between files. Merge arriving entries into the destination before checking for duplicate assignments. When
+the destination is empty and the entries are already in ID order, transfer them together.
+
+Evaluate every affected node at its proposed path, including children that a reattached tag introduces. Bind the
+resulting node paths, both original file revisions and the projected view contents to review. Record an absent
+destination. Serialize and parse the merged views before approval to check the writer and reader limits. Keep the
 receipt limited to the path rewrites. Sync handles reattachment after the source changes. Retained entries on deleted
 nodes can contain references that need rewriting. They have no live owner to validate. Load stored view values for
 current and projected owners even when no action declares a precondition. Index each document once to find the affected
@@ -116,11 +120,13 @@ Stage the exact source, views and configuration from the proposal and verify the
 reorder receipt durable before replacing the source. Use the existing callback in `publish_project_checked` under the
 project and source locks for the final checks. Recheck observations, current support, grants, restrictions, arguments,
 structural evidence, command eligibility and preconditions. Bind numbered positions to the affected subtrees and the
-targets the rules read. Use one scan for the final position and incoming reference checks. Recheck the selected file
-against current ignore rules and the installed format package. If a matching fingerprint required checking a foreign
-assignment, verify its source and tag view. Check new and changed tag views from that scan for assignments whose owners
-disappeared. After checking the original files and rule inputs, evaluate the preconditions with the current clock before
-the source exchange.
+targets the rules read. Use one scan for the final position and incoming reference checks. Recheck the selected file and
+foreign owners against current ignore rules and the format package revisions, including their manifests. If a matching
+fingerprint required checking a foreign assignment, verify its source and tag view. Check new and changed tag views from
+that scan for assignments whose owners disappeared. After checking the original files and rule inputs, evaluate the
+preconditions with the current clock before the source exchange. Recheck the views that sync will update alongside the
+receipt's original files. Pass the expected revisions to the immediate refresh. For each file that the receipt replaces,
+refresh expects the revision after the path rewrite. For other views, it expects the original revision or absence.
 
 Pass the validated change by value to storage for one publication. The existing private `ValidatedChange` in
 `source_insertion/replacement.rs` protects a single file exchange. Keep that safeguard below the action decision. On the

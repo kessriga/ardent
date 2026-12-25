@@ -350,3 +350,29 @@ fn an_external_in_place_edit_cannot_commit_a_staged_reorder() -> io::Result<()> 
     assert!(require_settled(root).is_err());
     Ok(())
 }
+
+#[test]
+fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
+    use super::{Effects, files};
+    use ardent_format::MAX_SOURCE_BYTES;
+    let mut view = parse(b"schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: 'Plan note'}\n")?;
+    let size = files::serialize(&view, MAX_SOURCE_BYTES)?.len();
+    let check = |view, limit| {
+        let mut all = files::Files::new();
+        all.entry(VIEW.into()).or_default().view = view;
+        let mut effects = Effects::default();
+        effects.sync_views.entry(VIEW.into()).or_default();
+        effects.finish_views(all, None, limit)
+    };
+    check(view.clone(), size + 1)?;
+    check(view.clone(), size)?;
+    let error = check(view.clone(), size - 1).expect_err("one byte over");
+    assert!(error.to_string().contains("stored view exceeds"), "{error}");
+    view.entries[0].fields.insert(
+        "note".into(),
+        FieldValue::Texts(vec![String::from("a"); 250_001]),
+    );
+    let error = check(view, MAX_SOURCE_BYTES).expect_err("too many YAML nodes");
+    assert!(error.to_string().contains("budget breached"), "{error}");
+    Ok(())
+}

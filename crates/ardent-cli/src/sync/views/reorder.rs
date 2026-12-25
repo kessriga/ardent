@@ -127,6 +127,14 @@ pub(in crate::sync) fn stage(
             &fresh
         }
     };
+    for (path, (before, _)) in &effects.sync_views {
+        if approved
+            .get(path)
+            .is_some_and(|expected| expected != before)
+        {
+            return Err(conflict(path));
+        }
+    }
     let mut views = BTreeMap::new();
     let mut config = None;
     for (path, encoded) in &effects.writes {
@@ -150,16 +158,19 @@ pub(in crate::sync) fn stage(
             views.insert(path.clone(), revisions);
         }
     }
-    if views.is_empty() && config.is_none() {
+    if views.is_empty() && config.is_none() && effects.sync_views.is_empty() {
         return Ok(None);
     }
     if files::pending_endpoints(&dir)?
         .iter()
-        .any(|path| views.contains_key(path))
+        .any(|path| views.contains_key(path) || effects.sync_views.contains_key(path))
     {
         return Err(io::Error::other(
             "Run ardent sync to finish the pending view move before reordering.",
         ));
+    }
+    if views.is_empty() && config.is_none() {
+        return Ok(None);
     }
     let before = target.identity()?;
     let receipt = Receipt {
