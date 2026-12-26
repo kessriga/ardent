@@ -52,6 +52,21 @@ edits. Sync SHALL never publish a rejected rename.
 - **THEN** preview and publication use the final order in the destination
 - **AND** a fresh sync preserves both views and the stored summary
 
+#### Scenario: A backlink target changed names outside Ardent
+
+- **GIVEN** another editor renamed a heading in a separate file and a saved reference still uses its old name
+- **WHEN** a heading edit reads backlinks to the new name and the fingerprint identifies the same heading
+- **THEN** direct and approved execution recover the reference and store the summary from the resulting order
+- **AND** rebuilding the cache preserves the reference and summary
+
+#### Scenario: A plugin adds a link while normalizing a field
+
+- **GIVEN** a plugin reads another outline and its updated field now links to a node
+- **WHEN** a heading edit reads that node's backlinks
+- **THEN** the edit includes the new link, its reference and the resulting summary
+- **AND** unrelated field repairs wait for standalone sync
+- **AND** a fresh sync preserves the contributing entries and the stored summary
+
 #### Scenario: A second move restores the original backlink order
 
 - **GIVEN** a plugin stores the first backlink's summary in two other entries and one has a stale summary

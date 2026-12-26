@@ -63,10 +63,18 @@ in the proposed outline, check all tracked outlines for competing matches. Inclu
 check. Give enabled view plugins the proposed outlines and backlinks when they normalize fields. Preserve views with
 invalid manifests and reject a rename that would change one.
 
-Give one in-memory engine ownership of view reconciliation. Standalone sync supplies the project. A heading edit
-supplies the proposed document, the earlier steps and the affected node paths. The engine resolves entries and
-declaration references, checks which entries must stay in place and plans the writes. A heading edit leaves unrelated
-repairs to standalone sync.
+Use one in-memory engine to resolve the project before deciding what a heading edit will publish. When all outlines are
+available, a rename uses the same fingerprint matches as sync for anchors and references in every file. With only the
+edited outline, limit fingerprint recovery to that document. Use staged source bytes for quotes in either case.
+
+When view plugins run, resolve all entries, including their destinations, IDs, field values and references. A plugin can
+create the first link to a target when it normalizes a field. Selecting entries any earlier can hide that link.
+Standalone sync can publish the resulting project plan. A heading edit uses the resolved entries to prepare a smaller
+set of writes. Only ID assignments and creation times in those writes carry over to later hosted steps.
+
+Keep the stored anchor for review. If the proposed rename remaps that anchor, check its owner at the pre-edit node path.
+If an external edit already moved the owner, check the current node that fingerprint recovery found. Show the old and
+recovered node paths together in review.
 
 A reference can become live at the destination with no change to its stored path, status or fingerprint. Include that
 effect and its owner in review. Plan a file replacement only when storage needs one. Check the revision of the view
@@ -87,12 +95,11 @@ plan. A separate CLI process can replay an ID repair from the original view path
 them to seed the ID generator and reserve each result against all existing IDs. This keeps the order of arrivals stable
 between preview and execution. Independent previews can still allocate fresh creation times.
 
-Build the plugin snapshot from the proposed contents of each view after all moves and ID assignments. A move can change
-which backlink appears first. For entries outside the edited paths, compare the plugin's result on the same input in the
-original and proposed projects. Include indirect changes in review. Preserve the resolved destination until that
-comparison finishes. Use the original entry and location for entries outside the edit. Recheck indirect changes against
-their original input in every round. A temporary change in backlink order can disappear after another move. Restore the
-original entry if the two projects once again give the same result. Leave stale fields for standalone sync.
+For a heading edit, overlay the planned writes on the stored views and give the plugins that snapshot. Compare each
+plugin's result on the same input in the original and proposed projects. Include indirect changes in review. Recheck
+each contributor's resolved fields against the entries that will reach disk. Follow reads from both field checks and
+summaries. If the required entries change, select again from the resolved project. A temporary change in backlink order
+can disappear after another move. Leave unrelated stale fields and locations for standalone sync.
 
 The reconciliation engine decides which entries change, which summaries they read and which files publication will
 replace. Key each affected entry by original file and position. Track why it participates, its destination and its
@@ -112,9 +119,9 @@ unrelated entry does not bind it to the rename.
 When attaching the publication plan to the review, the executor checks the staged replacements and the engine's
 approval. Identical path rewrites can lead to different final view contents.
 
-If a plugin changes a field or an entry's validity, plan again from the original slots with those results. Stop when the
-fields, validity and contributing entries agree with that layout. Fail after 32 rounds without publishing a partial
-result. Review and storage consume the settled plan. Storage never decides whether to run another round.
+If a plugin changes a field or an entry's validity, plan again from the original slots with those results. Allow up to
+32 rounds to resolve the project and up to 32 rounds to settle the dependencies of a heading edit. Reject a plan that
+fails to settle or cannot reproduce the resolved fields. Review and storage consume the settled plan.
 
 Group moves that share a source or destination. Merge arriving entries in ID order without reordering existing entries.
 Check each intermediate view, each final view and the resulting assignments before publication. Keep one merged view per

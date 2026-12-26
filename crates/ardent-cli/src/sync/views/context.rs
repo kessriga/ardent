@@ -444,7 +444,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use super::super::{Candidate, Participation};
+    use super::super::Candidate;
     use super::*;
     use ardent_core::view::{FieldValue, Fields, ViewFile};
     use ardent_format::InstalledPackages;
@@ -500,7 +500,6 @@ entries:
                     entry,
                     destination: file.clone(),
                     valid: true,
-                    participation: Participation::Direct,
                 });
             }
         }

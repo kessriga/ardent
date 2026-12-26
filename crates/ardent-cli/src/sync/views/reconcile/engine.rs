@@ -160,8 +160,10 @@ impl Engine<'_> {
             &mut result.declarations,
         )?;
         result.metadata = edit.metadata.cloned().unwrap_or_default();
-        edit.select(self.files, &mut result.candidates);
-        self.settle(&mut result, true, Some(&edit))?;
+        if !self.plugins.is_empty() {
+            self.settle(&mut result, edit.document.outlines_complete, Some(&edit))?;
+        }
+        self.plan_heading(&mut result, &edit)?;
         if !result.errors.is_empty() {
             return Err(io::Error::other(result.errors.join("\n")));
         }
@@ -219,96 +221,138 @@ impl Engine<'_> {
         Ok((plugins, failures))
     }
 
-    /// Keep original slots stable for ID ownership and approval. Only the projected layout
-    /// determines the order of backlinks that a plugin observes.
+    fn invalid(&self, path: &Path) -> bool {
+        path.file_stem()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| self.invalid_views.contains(n))
+    }
+
+    fn plan(
+        &self,
+        result: &mut Resolution,
+        heading: Option<&Heading<'_>>,
+        selected: Option<&mut HeadingViews>,
+        diagnostics: (&mut Vec<String>, &mut Vec<String>),
+    ) -> io::Result<Plan> {
+        Plan::prepare(
+            self.root,
+            Originals {
+                files: self.files,
+                before: heading.map(|edit| edit.before),
+            },
+            &result.candidates,
+            |path| {
+                self.invalid(path)
+                    || blocked(self.root, path, self.unreadable)
+                    || blocked(self.root, path, &result.protected)
+            },
+            diagnostics,
+            &mut result.metadata,
+            selected,
+        )
+    }
+
+    /// Resolve the entire plugin snapshot before deciding which repairs a heading edit needs.
     fn settle(
         &mut self,
         result: &mut Resolution,
         complete: bool,
         heading: Option<&Heading<'_>>,
     ) -> io::Result<()> {
-        let (mut previous, earlier_errors) = match heading {
-            Some(edit) if !self.plugins.is_empty() => {
-                self.original_plugins(edit, &result.candidates)?
-            }
-            _ => Default::default(),
-        };
-        let invalid = |path: &Path| {
-            path.file_stem()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| self.invalid_views.contains(n))
-        };
-        let protected = |path: &Path| {
-            invalid(path)
-                || blocked(self.root, path, self.unreadable)
-                || blocked(self.root, path, &result.protected)
-        };
-        let mut targets = BTreeSet::new();
         for _ in 0..32 {
-            let mut selected =
-                heading.map(|edit| edit.changes(self.files, &result.candidates, &targets));
             let (mut errors, mut warnings) = (Vec::new(), Vec::new());
-            let plan = Plan::prepare(
-                self.root,
-                Originals {
-                    files: self.files,
-                    before: heading.map(|edit| edit.before),
-                },
-                &result.candidates,
-                protected,
-                (&mut errors, &mut warnings),
-                &mut result.metadata,
-                selected.as_mut(),
-            )?;
-            let mut summaries = context::Summaries::default();
+            let plan = self.plan(result, heading, None, (&mut errors, &mut warnings))?;
             if !self.plugins.is_empty() {
                 context::install_entries(
                     self.context,
-                    plan.entries(heading.map(|_| self.files), &result.candidates),
+                    plan.entries(None, &result.candidates),
                     self.plugins,
                     &mut errors,
-                    heading.map(|_| &mut summaries),
+                    None,
                 )?;
-                if scope::normalize(
+                if resolve::normalize(
                     self.index,
                     complete,
                     &mut result.candidates,
                     self.plugins,
-                    &mut previous,
-                    selected.as_mut(),
                     &mut errors,
                 )? {
                     continue;
                 }
             }
-            if let Some(mut selected) = selected {
-                if let Some(path) = selected.affected_paths().find(|path| invalid(path)) {
-                    return Err(io::Error::other(format!(
-                        "{}: fix the invalid view plugin or finish its update before renaming",
-                        path.display()
-                    )));
-                }
-                let observed = selected.validate(
-                    &plan,
-                    self.files,
-                    summaries,
-                    &earlier_errors,
+            if heading.is_none() {
+                result.errors.extend(errors);
+                result.warnings = warnings;
+                result.plan = plan;
+            }
+            return Ok(());
+        }
+        Err(io::Error::other(
+            "stored view fields did not converge during validation",
+        ))
+    }
+
+    fn plan_heading(&mut self, result: &mut Resolution, edit: &Heading<'_>) -> io::Result<()> {
+        let (mut previous, earlier_errors) = if self.plugins.is_empty() {
+            Default::default()
+        } else {
+            self.original_plugins(edit, &result.candidates)?
+        };
+        let mut dependencies = scope::Dependencies::default();
+        for _ in 0..32 {
+            let mut selected = edit.changes(self.files, &result.candidates, &dependencies);
+            let (mut errors, mut warnings) = (Vec::new(), Vec::new());
+            let plan = self.plan(
+                result,
+                Some(edit),
+                Some(&mut selected),
+                (&mut errors, &mut warnings),
+            )?;
+            let mut summaries = context::Summaries::default();
+            if !self.plugins.is_empty() {
+                context::install_entries(
+                    self.context,
+                    plan.entries(Some(self.files), &result.candidates),
                     self.plugins,
                     &mut errors,
+                    Some(&mut summaries),
                 )?;
-                if observed != targets {
-                    targets = observed;
-                    continue;
-                }
-                result.scope = selected;
             }
+            let indirect = selected.check_fields(
+                self.index,
+                self.files,
+                &result.candidates,
+                self.plugins,
+                &mut previous,
+                &mut errors,
+            )?;
+            let targets = selected.validate(
+                &plan,
+                self.files,
+                summaries,
+                &earlier_errors,
+                self.plugins,
+                &mut errors,
+            )?;
+            let observed = scope::Dependencies { indirect, targets };
+            if observed != dependencies {
+                dependencies = observed;
+                continue;
+            }
+            if let Some(path) = selected.affected_paths().find(|path| self.invalid(path)) {
+                return Err(io::Error::other(format!(
+                    "{}: fix the invalid view plugin or finish its update before renaming",
+                    path.display()
+                )));
+            }
+            result.scope = selected;
             result.errors.extend(errors);
             result.warnings = warnings;
             result.plan = plan;
             return Ok(());
         }
         Err(io::Error::other(
-            "stored view fields did not converge during validation",
+            "heading view dependencies did not converge during validation",
         ))
     }
 }

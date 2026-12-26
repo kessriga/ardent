@@ -5,12 +5,10 @@ use std::path::{Path, PathBuf};
 use ardent_core::outline::Outline;
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
-use ardent_format::MAX_SOURCE_BYTES;
+use ardent_core::view::{AnchorIndex, Fields, Reference, ViewEntry};
+use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
-use super::{
-    Candidate, Candidates, Context, Files, Participation, blocked, plugin_name, view_path,
-};
+use super::{Candidate, Candidates, Context, Files, blocked, plugin_name, view_path};
 
 use crate::sync::{actions::StagedSource, source};
 
@@ -46,6 +44,7 @@ pub(super) struct Document<'a> {
     pub bytes: &'a [u8],
     pub staged: Option<&'a BTreeMap<String, StagedSource>>,
     pub original: &'a Outline,
+    pub outlines_complete: bool,
 }
 
 pub(super) enum Scope<'a> {
@@ -82,13 +81,21 @@ pub(super) fn entries(
         for original in &file.view.entries {
             let mut entry = original.clone();
             let complete = match scope {
-                Scope::Project { complete } => {
-                    resolve_refs(index, &mut entry, complete, project);
-                    complete
-                }
-                Scope::Document(Document { file, .. }) => {
+                Scope::Document(Document {
+                    file,
+                    outlines_complete: false,
+                    ..
+                }) => {
                     index.resolve_file_refs(&mut entry, project, file);
                     ardent_core::outline::source_file(&entry.anchor.link.path) == file
+                }
+                Scope::Project { complete }
+                | Scope::Document(Document {
+                    outlines_complete: complete,
+                    ..
+                }) => {
+                    resolve_refs(index, &mut entry, complete, project);
+                    complete
                 }
             };
             let target = anchor(index, &mut entry.anchor.link, complete);
@@ -129,7 +136,6 @@ pub(super) fn entries(
                 entry,
                 destination,
                 valid: true,
-                participation: Participation::Direct,
             });
         }
         if !blocked(root, path, unreadable) {
@@ -167,7 +173,7 @@ pub(super) fn anchor<'a>(
     }
 }
 
-pub(super) fn resolve_refs(
+fn resolve_refs(
     index: &AnchorIndex<'_>,
     entry: &mut ViewEntry,
     complete: bool,
@@ -178,4 +184,55 @@ pub(super) fn resolve_refs(
     } else {
         index.resolve_exact_refs(entry, project);
     }
+}
+
+pub(super) fn field_update(
+    index: &AnchorIndex<'_>,
+    entry: &ViewEntry,
+    fields: Fields,
+    complete: bool,
+) -> Option<ViewEntry> {
+    if entry.fields.iter().eq(fields.iter()) {
+        return None;
+    }
+    let mut next = entry.clone();
+    next.fields = fields;
+    resolve_refs(index, &mut next, complete, None);
+    (next != *entry).then_some(next)
+}
+
+pub(super) fn normalize(
+    index: &AnchorIndex<'_>,
+    complete: bool,
+    candidates: &mut Candidates,
+    plugins: &mut [ViewPlugin],
+    errors: &mut Vec<String>,
+) -> io::Result<bool> {
+    let mut changed = false;
+    for (path, entries) in candidates {
+        let name = plugin_name(path)?;
+        let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
+            continue;
+        };
+        for candidate in entries {
+            let entry = &mut candidate.entry;
+            let fields = plugin.check(&entry.fields);
+            changed |= candidate.valid != fields.is_ok();
+            candidate.valid = fields.is_ok();
+            match fields {
+                Ok(fields) => {
+                    if let Some(next) = field_update(index, entry, fields, complete) {
+                        *entry = next;
+                        changed = true;
+                    }
+                }
+                Err(err) => errors.push(format!(
+                    "{}: entry {}: {err}",
+                    path.display(),
+                    entry.id.as_deref().unwrap_or("(without id)")
+                )),
+            }
+        }
+    }
+    Ok(changed)
 }

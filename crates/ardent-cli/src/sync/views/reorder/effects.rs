@@ -92,7 +92,7 @@ impl Effects {
                 .push(format!("{path} · {}{suffix}", new.anchor.link.path));
         }
         if let Some(edit) = change.edit {
-            let owner = &edit.owner;
+            let original = &edit.original_anchor;
             let detail = match edit.detail {
                 Detail::Anchor => format!(
                     "move entry to {} with {}",
@@ -114,7 +114,7 @@ impl Effects {
                 None => detail,
             };
             self.notes
-                .push(format!("{path} · {owner} · {detail}{suffix}"));
+                .push(format!("{path} · {original} · {detail}{suffix}"));
         }
         if let Some(target) = change.reattach {
             self.notes.push(format!(
@@ -359,6 +359,7 @@ impl Relocation<'_> {
                     bytes: document.bytes,
                     staged: document.staged,
                     original: document.original,
+                    outlines_complete: project,
                 },
                 definitions: document.definitions,
                 config: raw,

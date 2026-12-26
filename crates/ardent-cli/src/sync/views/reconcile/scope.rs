@@ -5,12 +5,10 @@ use std::path::{Path, PathBuf};
 
 use ardent_core::structure;
 use ardent_core::view::{self, AnchorIndex, Fields, ViewEntry, ViewFile};
-use ardent_format::{MAX_SOURCE_BYTES, RuntimeError, ViewPlugin};
+use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 use serde::Serialize;
 
-use super::super::{
-    Candidate, Candidates, Files, Participation, context, plugin_name, resolve, tags,
-};
+use super::super::{Candidates, Files, context, plugin_name, resolve, tags};
 use super::{EntryMetadata, Heading, Plan, Repairs, Resolution, Slot};
 use crate::sync::{actions::TagRevisions, config_references::Repair};
 
@@ -67,7 +65,8 @@ pub(in crate::sync::views) struct Change {
 
 #[derive(Serialize)]
 pub(in crate::sync::views) struct Edit {
-    pub owner: String,
+    owner: String,
+    pub original_anchor: String,
     pub detail: Detail,
     pub moved_to: Option<PathBuf>,
 }
@@ -96,10 +95,16 @@ struct Affected {
     position: usize,
 }
 
+#[derive(Default, PartialEq)]
+pub(super) struct Dependencies {
+    pub(super) indirect: BTreeSet<Slot>,
+    pub(super) targets: BTreeSet<String>,
+}
+
 #[derive(Default)]
 pub(super) struct HeadingViews {
     pub(super) files: TagRevisions,
-    reads: BTreeSet<String>,
+    reads: BTreeMap<Slot, BTreeSet<String>>,
     affected: BTreeMap<PathBuf, BTreeMap<usize, Affected>>,
     origins: BTreeMap<PathBuf, BTreeMap<Option<String>, VecDeque<Slot>>>,
     pub(super) affected_ids: BTreeSet<String>,
@@ -108,8 +113,17 @@ pub(super) struct HeadingViews {
 }
 
 impl Heading<'_> {
-    pub(super) fn select(&self, files: &Files, candidates: &mut Candidates) {
+    pub(super) fn changes(
+        &self,
+        files: &Files,
+        candidates: &Candidates,
+        dependencies: &Dependencies,
+    ) -> HeadingViews {
         let literals = self.definitions.fixed_string_fields();
+        let mut scope = HeadingViews::default();
+        for path in self.before.keys() {
+            scope.include(files, path);
+        }
         for (path, entries) in candidates {
             let raw = &files[path].view;
             let original = self.before.get(path).unwrap_or(raw);
@@ -119,42 +133,20 @@ impl Heading<'_> {
                 entry.visit_node_paths(project, |p| found |= self.destinations.contains(p));
                 found
             };
-            for ((old, input), candidate) in original.entries.iter().zip(&raw.entries).zip(entries)
-            {
-                if old == input && !touches(input) && !touches(&candidate.entry) {
-                    candidate.participation = Participation::Preserved;
-                }
-            }
-        }
-    }
-
-    pub(super) fn changes(
-        &self,
-        files: &Files,
-        candidates: &Candidates,
-        targets: &BTreeSet<String>,
-    ) -> HeadingViews {
-        let mut scope = HeadingViews::default();
-        for path in self.before.keys() {
-            scope.include(files, path);
-        }
-        for (path, entries) in candidates {
-            let raw = &files[path].view;
-            let original = self.before.get(path).unwrap_or(raw);
             for (slot, candidate) in entries.iter().enumerate() {
                 let input = &raw.entries[slot];
                 let new = &candidate.entry;
                 let changed = original.entries[slot] != *new || candidate.destination != *path;
-                let reason = if matches!(candidate.participation, Participation::Direct)
-                    || (candidate.selected() && changed)
+                let reason = if original.entries[slot] != *input
+                    || touches(input)
+                    || touches(new)
+                    || ((changed || !candidate.valid)
+                        && dependencies.indirect.contains(&(path.clone(), slot)))
                 {
                     Reason::Edit
-                } else if input
-                    .refs
-                    .iter()
-                    .chain(&new.refs)
-                    .any(|link| !link.status.is_orphan() && targets.contains(&link.path))
-                {
+                } else if input.refs.iter().chain(&new.refs).any(|link| {
+                    !link.status.is_orphan() && dependencies.targets.contains(&link.path)
+                }) {
                     // A read can reach a missing backlink or retire a stale one.
                     Reason::Backlink
                 } else {
@@ -199,13 +191,20 @@ impl Heading<'_> {
             .get(path)
             .map_or(input, |view| &view.entries[slot]);
         let moved = affected.destination != path;
+        let remapped = old.anchor.link.path != input.anchor.link.path;
         let reattached = affected.reason == Reason::Edit
             && self.destinations.contains(&entry.anchor.link.path)
-            && (moved || old.anchor.link.path == input.anchor.link.path);
+            && (moved || !remapped);
         let edit = ((affected.reason == Reason::Edit || affected.content_changed)
-            && (!reattached || old.anchor.link.path != input.anchor.link.path))
+            && (!reattached || remapped))
             .then(|| Edit {
-                owner: old.anchor.link.path.clone(),
+                // A rename checks its pre-edit owner. A recovered anchor already moved on disk.
+                owner: if remapped {
+                    old.anchor.link.path.clone()
+                } else {
+                    entry.anchor.link.path.clone()
+                },
+                original_anchor: old.anchor.link.path.clone(),
                 detail: if !affected.content_changed {
                     Detail::LiveReferences
                 } else if old.anchor.link.path != entry.anchor.link.path {
@@ -353,18 +352,25 @@ impl HeadingViews {
         plugins: &[ViewPlugin],
         errors: &mut Vec<String>,
     ) -> io::Result<BTreeSet<String>> {
-        let mut reads = std::mem::take(&mut self.reads);
         let mut slots = self.projected_slots(plan, files)?;
+        let mut reads = BTreeSet::new();
         let mut reached = vec![false; summaries.rows.len()];
         for (i, row) in summaries.rows.iter_mut().enumerate() {
             if let Some((path, slot)) = slots.remove(&(row.file.clone(), row.slot)) {
                 row.file = path;
                 row.slot = slot;
             }
+            if let Some(mut checks) = self.reads.remove(&(row.file.clone(), row.slot)) {
+                row.reads.append(&mut checks);
+            }
             if self.changed(&row.file, row.slot) {
                 reached[i] = true;
                 reads.append(&mut row.reads);
             }
+        }
+        // An entry can check backlinks without contributing a summary itself.
+        for (_, mut checks) in std::mem::take(&mut self.reads) {
+            reads.append(&mut checks);
         }
         let mut targets = BTreeSet::new();
         while let Some(target) = reads.pop_first() {
@@ -416,6 +422,7 @@ impl Resolution {
             views.insert(path.clone(), view.clone());
         }
         let mut changes = Vec::new();
+        let mut metadata = EntryMetadata::default();
         let mut owners = BTreeSet::new();
         for (path, entries) in &self.scope.affected {
             for (&slot, affected) in entries {
@@ -431,6 +438,17 @@ impl Resolution {
                     input
                 };
                 let change = heading.describe(path, slot, affected, input, entry);
+                // Only allocations that survive publication belong to a later hosted step.
+                if let Some(id) = &change.assigned_id {
+                    metadata
+                        .ids
+                        .entry(path.clone())
+                        .or_default()
+                        .insert(slot, id.clone());
+                }
+                if change.added_creation_time {
+                    metadata.created.clone_from(&entry.created);
+                }
                 if let Some(edit) = &change.edit
                     && view::deleted_original_path(&edit.owner).is_none()
                 {
@@ -474,7 +492,7 @@ impl Resolution {
             publication: Reconciliation {
                 guarded,
                 approval,
-                metadata: self.metadata,
+                metadata,
                 plan: self.plan,
             },
         })
@@ -497,91 +515,67 @@ fn affected_by_snapshot(
     }
 }
 
-impl Candidate {
-    fn check_fields(
+impl HeadingViews {
+    // Compare the scoped writes with the original snapshot to find indirect edits.
+    // Rechecking a contributor's resolved fields also traces the reads needed to reproduce them.
+    pub(super) fn check_fields(
         &mut self,
-        plugin: &mut ViewPlugin,
-        previous: Option<&mut ViewPlugin>,
-        reads: Option<&mut BTreeSet<String>>,
-    ) -> Result<Fields, RuntimeError> {
-        // An intermediate move can change the first backlink for only one round.
-        let original = match &self.participation {
-            Participation::Direct => return plugin.check(&self.entry.fields),
-            Participation::Preserved => &self.entry,
-            Participation::Indirect(original) => original,
-        };
-        let proposed = plugin.check(&original.fields);
-        if !previous.is_some_and(|prior| {
-            affected_by_snapshot(prior, &original.fields, proposed.as_ref().ok())
-        }) {
-            if let Participation::Indirect(original) =
-                std::mem::replace(&mut self.participation, Participation::Preserved)
-            {
-                self.entry = *original;
-            }
-            return proposed;
-        }
-        if matches!(self.participation, Participation::Preserved) {
-            self.participation = Participation::Indirect(Box::new(self.entry.clone()));
-            return proposed;
-        }
-        proposed?;
-        if let Some(reads) = reads {
-            reads.extend(plugin.take_backlink_reads());
-        }
-        plugin.check(&self.entry.fields)
-    }
-}
-
-/// Check one snapshot. A validity change can change the layout even if no field changes.
-pub(super) fn normalize(
-    index: &AnchorIndex<'_>,
-    complete: bool,
-    candidates: &mut Candidates,
-    plugins: &mut [ViewPlugin],
-    previous: &mut [ViewPlugin],
-    mut scope: Option<&mut HeadingViews>,
-    errors: &mut Vec<String>,
-) -> io::Result<bool> {
-    let mut changed = false;
-    for (path, entries) in candidates {
-        let name = plugin_name(path)?;
-        let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
-            continue;
-        };
-        let mut previous = previous.iter_mut().find(|p| p.name == name);
-        for (slot, candidate) in entries.iter_mut().enumerate() {
-            let mut reads = scope
-                .as_deref_mut()
-                .filter(|s| s.changed(path, slot))
-                .map(|s| &mut s.reads);
-            let selected = candidate.selected();
-            let fields =
-                candidate.check_fields(plugin, previous.as_deref_mut(), reads.as_deref_mut());
-            changed |= selected != candidate.selected() || candidate.valid != fields.is_ok();
-            candidate.valid = fields.is_ok();
-            if !candidate.selected() {
+        index: &AnchorIndex<'_>,
+        files: &Files,
+        candidates: &Candidates,
+        plugins: &mut [ViewPlugin],
+        previous: &mut [ViewPlugin],
+        errors: &mut Vec<String>,
+    ) -> io::Result<BTreeSet<Slot>> {
+        let mut indirect = BTreeSet::new();
+        for (path, entries) in candidates {
+            let name = plugin_name(path)?;
+            let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
                 continue;
-            }
-            if let Some(reads) = reads {
-                reads.extend(plugin.take_backlink_reads());
-            }
-            let entry = &mut candidate.entry;
-            match fields {
-                Ok(fields) if !entry.fields.iter().eq(fields.iter()) => {
-                    let previous = entry.clone();
-                    entry.fields = fields;
-                    resolve::resolve_refs(index, entry, complete, None);
-                    changed |= *entry != previous;
+            };
+            let mut previous = previous.iter_mut().find(|p| p.name == name);
+            for (slot, candidate) in entries.iter().enumerate() {
+                let input = &files[path].view.entries[slot].fields;
+                let proposed = plugin.check(input);
+                if let Some(prior) = previous.as_deref_mut()
+                    && affected_by_snapshot(prior, input, proposed.as_ref().ok())
+                {
+                    indirect.insert((path.clone(), slot));
                 }
-                Ok(_) => {}
-                Err(err) => errors.push(format!(
-                    "{}: entry {}: {err}",
+                if !self.participates(path, slot) || (!candidate.valid && !self.changed(path, slot))
+                {
+                    continue;
+                }
+                let entry = &candidate.entry;
+                let mut reads = plugin.take_backlink_reads();
+                let checked = if input.iter().eq(entry.fields.iter()) {
+                    proposed
+                } else {
+                    let checked = plugin.check(&entry.fields);
+                    reads.extend(plugin.take_backlink_reads());
+                    checked
+                };
+                if !reads.is_empty() {
+                    self.reads.insert((path.clone(), slot), reads);
+                }
+                let reason = match checked {
+                    Ok(fields) => {
+                        if candidate.valid
+                            && resolve::field_update(index, entry, fields, true).is_none()
+                        {
+                            continue;
+                        }
+                        "the planned view does not reproduce the resolved fields".to_owned()
+                    }
+                    Err(error) => error.to_string(),
+                };
+                errors.push(format!(
+                    "{}: entry {}: {reason}",
                     path.display(),
                     entry.id.as_deref().unwrap_or("(without id)")
-                )),
+                ));
             }
         }
+        Ok(indirect)
     }
-    Ok(changed)
 }

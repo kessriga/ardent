@@ -63,23 +63,10 @@ fn plugin_name(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| io::Error::other(format!("invalid view name {}", path.display())))
 }
 
-enum Participation {
-    Direct,
-    Preserved,
-    Indirect(Box<ViewEntry>),
-}
-
 struct Candidate {
     entry: ViewEntry,
     destination: PathBuf,
     valid: bool,
-    participation: Participation,
-}
-
-impl Candidate {
-    fn selected(&self) -> bool {
-        !matches!(self.participation, Participation::Preserved)
-    }
 }
 
 type Candidates = Vec<(PathBuf, Vec<Candidate>)>;

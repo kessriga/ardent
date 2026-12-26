@@ -121,6 +121,15 @@ usable if the same identities, effects and permissions still hold and all checks
 - **WHEN** a heading rename rewrites a link and changes the first backlink's summary in the same view entry
 - **THEN** review describes the reference update and shows the new stored summary
 
+#### Scenario: A contributing entry moves after approval
+
+- **GIVEN** a reader approves a rename that stores the first backlink's summary
+- **WHEN** another editor moves the first backlink's anchor to a different file and changes the order
+- **THEN** Ardent rejects the old approval before writing
+- **AND** a new preview shows the old anchor, the recovered node path and the new summary
+- **AND** Ardent checks the current owner at the recovered node path
+- **AND** applying the new approval leaves unrelated stale views unchanged
+
 #### Scenario: An unrelated view starts using a plugin
 
 - **GIVEN** a reader has approved a heading edit

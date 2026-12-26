@@ -515,6 +515,158 @@ fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
 }
 
 #[test]
+fn heading_reconciliation_follows_external_changes_before_selecting_backlinks() -> TestResult {
+    #[derive(Clone, Copy)]
+    enum Change {
+        MovedAnchor,
+        RenamedTarget,
+        DerivedLink,
+    }
+
+    for change in [
+        Change::MovedAnchor,
+        Change::RenamedTarget,
+        Change::DerivedLink,
+    ] {
+        for approved in [false, true] {
+            let project = Project::new()?;
+            install_test_view(&project)?;
+            project.write("notes.md", "# Plan\n")?;
+            project.write("a.md", "# A\n")?;
+            project.write(
+                "b.md",
+                "# Spare\n\nunique spare body\n# Secondary\n\nunique secondary\n",
+            )?;
+            project.write("z.md", "# Z\n")?;
+            project.write("unrelated.md", "# Unrelated\n")?;
+            let index = "# Index\n\nunique index body\n";
+            let initial = match change {
+                Change::RenamedTarget => "# Old\n\nunique index body\n",
+                _ => index,
+            };
+            project.write("other.md", initial)?;
+            write_view(
+                &project,
+                "a",
+                "a.md#A",
+                "link: '@[notes.md#Plan]', target: 'other.md#Index'",
+            )?;
+            let first = match change {
+                Change::MovedAnchor => "link: '@[other.md#Index]'",
+                Change::RenamedTarget => "link: '@[other.md#Old]'",
+                Change::DerivedLink => "file: z.md",
+            };
+            project.write(
+                &view("b"),
+                &format!(
+                    "schema: 1
+entries:
+- id: zzzzzzzzzz
+  anchor: {{path: 'b.md#Spare', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{text: First, {first}}}
+- id: yyyyyyyyyy
+  anchor: {{path: 'b.md#Secondary', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{text: Second, link: '@[other.md#Index]'}}
+"
+                ),
+            )?;
+            project.sync()?.assert_success();
+            write_view(
+                &project,
+                "unrelated",
+                "unrelated.md#Unrelated",
+                "file: b.md",
+            )?;
+            let unrelated = project.path(&view("unrelated"));
+            let untouched = fs::read(&unrelated)?;
+            let previous = heading_review(&project)?;
+            let expected = match change {
+                Change::MovedAnchor => {
+                    project.write("b.md", "# Secondary\n\nunique secondary\n")?;
+                    project.write("z.md", "# Spare\n\nunique spare body\n")?;
+                    "Second"
+                }
+                Change::RenamedTarget => {
+                    project.write("other.md", index)?;
+                    "First"
+                }
+                Change::DerivedLink => {
+                    project.write("z.md", "# @[other.md#Index]\n")?;
+                    "First"
+                }
+            };
+            let observer = project.path(&view("a"));
+            let providers = project.path(&view("b"));
+            let destination = project.path(&view("z"));
+            let before = fs::read(&providers)?;
+            let review = heading_review(&project)?;
+            assert_ne!(previous["digest"], review["digest"]);
+            let notes = review["notes"].as_array().ok_or("missing notes")?;
+            if matches!(change, Change::MovedAnchor) {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|note| note.as_str().is_some_and(
+                            |text| text.contains("b.md#Spare") && text.contains("z.md#Spare")
+                        )),
+                    "{review}"
+                );
+            }
+            let detail = format!("link-summary = \"{expected}\"");
+            assert!(
+                notes
+                    .iter()
+                    .any(|note| note.as_str().is_some_and(|text| text.contains(&detail))),
+                "{review}"
+            );
+            assert!(
+                !review["notes"].to_string().contains("unrelated"),
+                "{review}"
+            );
+            if approved {
+                assert_stale_heading(&project, &previous)?;
+                assert_eq!(fs::read(&providers)?, before);
+                assert!(!destination.exists());
+                publish_heading(&project, &review)?;
+            } else {
+                heading_action(&project, &["run"])?.assert_success();
+            }
+            assert_eq!(fs::read(&unrelated)?, untouched);
+            let saved = fs::read_to_string(&observer)?;
+            assert!(
+                saved.contains(&format!("link-summary: {expected}")),
+                "{saved}"
+            );
+            let published = fs::read_to_string(&providers)?;
+            let moved = match change {
+                Change::MovedAnchor => {
+                    let entry = fs::read_to_string(&destination)?;
+                    assert!(entry.contains("z.md#Spare") && !published.contains("text: First"));
+                    Some(entry)
+                }
+                _ => {
+                    assert_eq!(
+                        published.matches("path: other.md#Index").count(),
+                        2,
+                        "{published}"
+                    );
+                    None
+                }
+            };
+            fs::remove_dir_all(project.path(".ardent/cache"))?;
+            project.sync()?.assert_success();
+            assert_eq!(fs::read_to_string(observer)?, saved);
+            assert_eq!(fs::read_to_string(providers)?, published);
+            if let Some(entry) = moved {
+                assert_eq!(fs::read_to_string(destination)?, entry);
+            }
+            assert_ne!(fs::read(unrelated)?, untouched);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn temporary_backlink_order_leaves_unaffected_entries_alone() -> TestResult {
     let project = Project::new()?;
     install_test_view(&project)?;

@@ -1252,8 +1252,10 @@ Ardent fills in missing entry IDs and creation times and checks that it can save
 checks duplicate IDs on entries it changes and on entries that supply the backlink summaries it reads. Unrelated
 duplicates wait for the next sync, even if they share a file with an affected entry.
 
-If a plugin reads backlinks, Ardent checks the links in the entries' fields even when their saved references are missing
-or out of date. It moves contributing entries to the correct views before deciding which summary comes first.
+If a plugin reads backlinks, Ardent checks which entries supply them even when their saved references are missing or out
+of date. A heading you moved in another editor can change which backlink comes first. So can a link that a plugin adds
+to a field. Ardent uses the same outlines and matching rules as sync to find these entries. The preview includes the
+changes needed to save the resulting summary. Unrelated repairs wait for sync.
 
 The preview identifies each entry that gets an ID, gains a creation time or changes position. It shows the file, anchor
 and original position (counting from 1), including entries that shift when a neighbor gets an ID. Saving a view rewrites

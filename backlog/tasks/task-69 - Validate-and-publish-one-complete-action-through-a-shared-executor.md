@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 10:21'
+updated_date: '2026-12-26 11:00'
 labels: []
 dependencies:
   - TASK-68
@@ -125,6 +125,11 @@ Represent each affected entry once using its original location, resolved destina
 those records to reconcile observed backlinks, describe metadata writes and bind all preserved ID owners to approval.
 Cover stale references, misplaced entries, missing metadata and competing preserved owners across preview, publication
 and fresh sync.
+
+Resolve candidate anchors, references and plugin fields against the same available outlines as sync. Use the resulting
+entries and the actual backlink reads to select the rename's publication scope. Verify direct and approved renames with
+external moves, retargeted references, plugin-derived links, changed approvals, unrelated stale entries and a cache-free
+sync.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -286,4 +291,15 @@ compile-fail checks. All 96 temporary CLI cases passed, including missing and or
 competing preserved owners and both sides of the view size limits. After interrupted moves of 32 and 64 entries, two
 syncs left one copy of each entry. A debug preview of 320 moves took 0.37 seconds and peaked at 125 MiB. All 21 OpenSpec
 checks passed. The full gate and archive remain open.
+
+Heading edits and standalone sync now resolve anchors, references and plugin fields against the same available outlines.
+The engine selects writes from the resolved entries and checks the result against the view files it will publish. It
+follows reads through field checks and summaries. Review retains the stored anchor while validation checks the current
+owner after an external move. Unrelated repairs wait for sync.
+
+The timed just check-fast run passed in 590.75 seconds with 42 hosted heading tests, 169 sync tests and four
+compile-fail checks. All 109 temporary CLI cases passed. Direct and approved edits of externally moved anchors, renamed
+targets and plugin-derived links agreed with cache-free sync. An old approval failed before writing when its contributor
+moved. Interrupted moves of 32 and 64 entries recovered without duplicates. The debug preview of 320 moves took 0.37
+seconds and peaked at 125 MiB. All 21 OpenSpec checks passed. The full gate and archive remain open.
 <!-- SECTION:NOTES:END -->

@@ -295,7 +295,7 @@ impl Plan {
                         .get(path)
                         .is_some_and(|slots| slots.contains(&slot));
                 if new_id {
-                    let revision = heading.as_ref().and(stored.digest.as_deref());
+                    let revision = originals.before.and(stored.digest.as_deref());
                     entry.id = Some(metadata.allocate(path, slot, revision, &mut used)?);
                 }
                 entry.created.get_or_insert_with(|| {
