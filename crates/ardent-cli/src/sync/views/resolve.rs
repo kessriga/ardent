@@ -1,15 +1,16 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ardent_core::outline::Outline;
 use ardent_core::structure;
 use ardent_core::tags::{TAG_VIEW, TagDefinitions};
-use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
+use ardent_core::view::{AnchorIndex, Fields, Reference, ViewEntry};
 use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
 
-use super::{Candidate, Candidates, Context, Files, blocked, context, plugin_name, view_path};
+use super::{Candidate, Candidates, Context, Files, blocked, plugin_name, view_path};
 
-use crate::sync::source;
+use crate::sync::{actions::StagedSource, source};
 
 struct Quotes<'a> {
     project: &'a Path,
@@ -37,12 +38,26 @@ impl Quotes<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Document<'a> {
+    pub file: &'a str,
+    pub bytes: &'a [u8],
+    pub staged: Option<&'a BTreeMap<String, StagedSource>>,
+    pub original: &'a Outline,
+    pub outlines_complete: bool,
+}
+
+pub(super) enum Scope<'a> {
+    Project { complete: bool },
+    Document(Document<'a>),
+}
+
 pub(super) fn entries(
     root: &Path,
     files: &Files,
     context: &Context,
     resolution: (&AnchorIndex<'_>, &TagDefinitions),
-    complete: bool,
+    scope: Scope<'_>,
     unreadable: &mut HashSet<PathBuf>,
     errors: &mut Vec<String>,
 ) -> io::Result<Candidates> {
@@ -65,7 +80,24 @@ pub(super) fn entries(
         let mut entries = Vec::new();
         for original in &file.view.entries {
             let mut entry = original.clone();
-            resolve_refs(index, &mut entry, complete, project);
+            let complete = match scope {
+                Scope::Document(Document {
+                    file,
+                    outlines_complete: false,
+                    ..
+                }) => {
+                    index.resolve_file_refs(&mut entry, project, file);
+                    ardent_core::outline::source_file(&entry.anchor.link.path) == file
+                }
+                Scope::Project { complete }
+                | Scope::Document(Document {
+                    outlines_complete: complete,
+                    ..
+                }) => {
+                    resolve_refs(index, &mut entry, complete, project);
+                    complete
+                }
+            };
             let target = anchor(index, &mut entry.anchor.link, complete);
             if plugin == TAG_VIEW {
                 super::action_overrides::record_candidates(index, original, &mut entry, complete);
@@ -74,7 +106,15 @@ pub(super) fn entries(
             if let Some(source) = target {
                 destination = view_path(source, plugin);
                 if entry.anchor.has_quote() {
-                    let bytes = quotes.source(source).and_then(|source| {
+                    let bytes = match scope {
+                        Scope::Document(doc) if doc.file == source => Ok(doc.bytes),
+                        Scope::Document(Document {
+                            staged: Some(staged),
+                            ..
+                        }) if staged.contains_key(source) => Ok(staged[source].bytes.as_slice()),
+                        _ => quotes.source(source),
+                    }
+                    .and_then(|source| {
                         index
                             .node_range(&entry.anchor.link.path)
                             .and_then(|range| source.get(range))
@@ -103,20 +143,22 @@ pub(super) fn entries(
         }
     }
     // The schema orders files by their slash-separated bytes, not Path's component ordering.
-    candidates.sort_by_cached_key(|(path, _)| {
-        path.as_os_str()
-            .as_encoded_bytes()
-            .iter()
-            .map(|&c| {
-                if c == std::path::MAIN_SEPARATOR as u8 {
-                    b'/'
-                } else {
-                    c
-                }
-            })
-            .collect::<Vec<_>>()
-    });
+    candidates.sort_by_cached_key(|(path, _)| file_order(path));
     Ok(candidates)
+}
+
+pub(super) fn file_order(path: &Path) -> Vec<u8> {
+    path.as_os_str()
+        .as_encoded_bytes()
+        .iter()
+        .map(|&c| {
+            if c == std::path::MAIN_SEPARATOR as u8 {
+                b'/'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 pub(super) fn anchor<'a>(
@@ -144,61 +186,53 @@ fn resolve_refs(
     }
 }
 
-/// A plugin can normalize a reference using a backlink summary. Resolve its output and
-/// rebuild the shared snapshot until validation sees the same inputs that will be saved.
+pub(super) fn field_update(
+    index: &AnchorIndex<'_>,
+    entry: &ViewEntry,
+    fields: Fields,
+    complete: bool,
+) -> Option<ViewEntry> {
+    if entry.fields.iter().eq(fields.iter()) {
+        return None;
+    }
+    let mut next = entry.clone();
+    next.fields = fields;
+    resolve_refs(index, &mut next, complete, None);
+    (next != *entry).then_some(next)
+}
+
 pub(super) fn normalize(
-    context: &Context,
     index: &AnchorIndex<'_>,
     complete: bool,
     candidates: &mut Candidates,
     plugins: &mut [ViewPlugin],
     errors: &mut Vec<String>,
-) -> io::Result<()> {
-    if plugins.is_empty() {
-        return Ok(());
-    }
-    for _ in 0..32 {
-        let mut diagnostics = Vec::new();
-        context::install(context, candidates, plugins, &mut diagnostics)?;
-        let mut changed = false;
-        for (path, entries) in candidates.iter_mut() {
-            let name = plugin_name(path)?;
-            let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
-                continue;
-            };
-            for candidate in entries {
-                let entry = &mut candidate.entry;
-                match plugin.check(&entry.fields) {
-                    Ok(fields) => {
-                        candidate.valid = true;
-                        if !entry.fields.iter().eq(fields.iter()) {
-                            let previous = entry.clone();
-                            entry.fields = fields;
-                            resolve_refs(index, entry, complete, None);
-                            changed |= *entry != previous;
-                        }
-                    }
-                    Err(err) => {
-                        candidate.valid = false;
-                        diagnostics.push(format!(
-                            "{}: entry {}: {err}",
-                            path.display(),
-                            entry.id.as_deref().unwrap_or("(without id)")
-                        ));
+) -> io::Result<bool> {
+    let mut changed = false;
+    for (path, entries) in candidates {
+        let name = plugin_name(path)?;
+        let Some(plugin) = plugins.iter_mut().find(|p| p.name == name) else {
+            continue;
+        };
+        for candidate in entries {
+            let entry = &mut candidate.entry;
+            let fields = plugin.check(&entry.fields);
+            changed |= candidate.valid != fields.is_ok();
+            candidate.valid = fields.is_ok();
+            match fields {
+                Ok(fields) => {
+                    if let Some(next) = field_update(index, entry, fields, complete) {
+                        *entry = next;
+                        changed = true;
                     }
                 }
+                Err(err) => errors.push(format!(
+                    "{}: entry {}: {err}",
+                    path.display(),
+                    entry.id.as_deref().unwrap_or("(without id)")
+                )),
             }
-        }
-        if !changed {
-            for message in diagnostics {
-                if !errors.contains(&message) {
-                    errors.push(message);
-                }
-            }
-            return Ok(());
         }
     }
-    Err(io::Error::other(
-        "stored view fields did not converge during validation",
-    ))
+    Ok(changed)
 }

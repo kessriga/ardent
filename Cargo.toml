@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+ardent-actions = { path = "crates/ardent-actions" }
 ardent-execution = { path = "crates/ardent-execution" }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time"] }
 ardent-core = { path = "crates/ardent-core" }

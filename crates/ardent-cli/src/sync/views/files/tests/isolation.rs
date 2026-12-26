@@ -195,7 +195,7 @@ fn oversized_merge_keeps_both_views_and_creates_no_pending_move() -> TestResult 
         &mut files,
         Path::new(SOURCE),
         Path::new(DESTINATION),
-        &entry,
+        &[&entry],
         limit,
     )
     .expect_err("both entries together exceed the limit");

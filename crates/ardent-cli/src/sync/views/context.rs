@@ -1,7 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ardent_core::outline::Outline;
@@ -218,12 +218,15 @@ impl Checks {
 }
 
 struct Incoming<'a> {
+    slot: usize,
     file: &'a Path,
     view: &'a str,
     entry: &'a ViewEntry,
     targets: Vec<&'a str>,
     plugin: Option<usize>,
     summary: String,
+    reads: BTreeSet<String>,
+    failure: Option<String>,
 }
 
 impl Incoming<'_> {
@@ -237,47 +240,45 @@ impl Incoming<'_> {
 }
 
 fn incoming<'a>(
-    candidates: &'a Candidates,
+    entries: impl IntoIterator<Item = (&'a Path, usize, &'a ViewEntry)>,
     plugins: &[ViewPlugin],
     errors: &mut Vec<String>,
 ) -> io::Result<(Vec<Incoming<'a>>, usize)> {
     let mut rows = Vec::new();
     let mut room = MAX_SOURCE_BYTES;
-    for (file, entries) in candidates {
+    for (file, slot, entry) in entries {
         let view = plugin_name(file)?;
         let plugin = plugins.iter().position(|p| p.name == view);
-        for candidate in entries {
-            let entry = &candidate.entry;
-            let mut targets = Vec::new();
-            let mut remaining = room;
-            for link in entry.refs.iter().filter(|r| !r.status.is_orphan()) {
-                let size = size_of::<Backlink>()
-                    + link.path.len()
-                    + entry.anchor.link.path.len()
-                    + view.len();
-                let Some(rest) = remaining.checked_sub(size) else {
-                    errors.push(format!(
-                        "{}: entry {} backlinks exceed the project snapshot limit",
-                        file.display(),
-                        entry.id.as_deref().unwrap_or("(without id)")
-                    ));
-                    targets.clear();
-                    break;
-                };
-                remaining = rest;
-                targets.push(link.path.as_str());
-            }
-            if !targets.is_empty() {
-                room = remaining;
-                rows.push(Incoming {
-                    file,
-                    view,
-                    entry,
-                    targets,
-                    plugin,
-                    summary: String::new(),
-                });
-            }
+        let mut targets = Vec::new();
+        let mut remaining = room;
+        for link in entry.refs.iter().filter(|r| !r.status.is_orphan()) {
+            let size =
+                size_of::<Backlink>() + link.path.len() + entry.anchor.link.path.len() + view.len();
+            let Some(rest) = remaining.checked_sub(size) else {
+                errors.push(format!(
+                    "{}: entry {} backlinks exceed the project snapshot limit",
+                    file.display(),
+                    entry.id.as_deref().unwrap_or("(without id)")
+                ));
+                targets.clear();
+                break;
+            };
+            remaining = rest;
+            targets.push(link.path.as_str());
+        }
+        if !targets.is_empty() {
+            room = remaining;
+            rows.push(Incoming {
+                slot,
+                file,
+                view,
+                entry,
+                targets,
+                plugin,
+                summary: String::new(),
+                reads: BTreeSet::new(),
+                failure: None,
+            });
         }
     }
     Ok((rows, room))
@@ -313,21 +314,85 @@ pub(super) fn install(
     plugins: &mut [ViewPlugin],
     errors: &mut Vec<String>,
 ) -> io::Result<()> {
+    install_entries(
+        context,
+        candidates.iter().flat_map(|(path, entries)| {
+            entries
+                .iter()
+                .enumerate()
+                .map(move |(slot, candidate)| (path.as_path(), slot, &candidate.entry))
+        }),
+        plugins,
+        errors,
+        None,
+    )
+}
+
+#[derive(Default)]
+pub(super) struct Summaries {
+    pub targets: BTreeMap<String, Vec<usize>>,
+    pub rows: Vec<Summary>,
+}
+
+pub(super) struct Summary {
+    pub file: PathBuf,
+    pub slot: usize,
+    pub reads: BTreeSet<String>,
+    pub failure: Option<SummaryFailure>,
+}
+
+pub(super) struct SummaryFailure {
+    pub reason: String,
+    pub message: String,
+}
+
+impl Summaries {
+    fn record(&mut self, row: Incoming<'_>) {
+        let failure = row.failure.as_ref().map(|reason| SummaryFailure {
+            message: row.diagnostic(reason),
+            reason: reason.clone(),
+        });
+        for target in row.targets {
+            self.targets
+                .entry(target.to_owned())
+                .or_default()
+                .push(self.rows.len());
+        }
+        self.rows.push(Summary {
+            file: row.file.to_owned(),
+            slot: row.slot,
+            reads: row.reads,
+            failure,
+        });
+    }
+}
+
+pub(super) fn install_entries<'a>(
+    context: &Context,
+    entries: impl IntoIterator<Item = (&'a Path, usize, &'a ViewEntry)>,
+    plugins: &mut [ViewPlugin],
+    errors: &mut Vec<String>,
+    mut summaries: Option<&mut Summaries>,
+) -> io::Result<()> {
     const MAX_ROUNDS: usize = 32;
     if plugins.is_empty() {
         return Ok(());
     }
-    let (mut rows, room) = incoming(candidates, plugins, errors)?;
+    let (mut rows, room) = incoming(entries, plugins, errors)?;
     // An acyclic chain of n summaries settles in at most n updates and one comparison.
     let rounds = (rows.len() + 1).min(MAX_ROUNDS);
-    for _ in 0..2 {
+    'settle: for _ in 0..2 {
         for round in 0..rounds {
             set_snapshot(context, &rows, plugins);
             let mut remaining = room;
             let mut changed = false;
             for row in &mut rows {
                 let Some(index) = row.plugin else { continue };
-                let next = match plugins[index].summary(&row.entry.fields) {
+                let result = plugins[index].summary(&row.entry.fields);
+                if summaries.is_some() {
+                    row.reads = plugins[index].take_backlink_reads();
+                }
+                let next = match result {
                     Ok(text) => {
                         if let Some(rest) =
                             remaining.checked_sub(text.len().saturating_mul(row.targets.len()))
@@ -335,14 +400,13 @@ pub(super) fn install(
                             remaining = rest;
                             text
                         } else {
-                            errors
-                                .push(row.diagnostic("result exceeds the project snapshot limit"));
+                            row.failure = Some("result exceeds the project snapshot limit".into());
                             row.plugin = None;
                             String::new()
                         }
                     }
                     Err(err) => {
-                        errors.push(row.diagnostic(err));
+                        row.failure = Some(err.to_string());
                         row.plugin = None;
                         String::new()
                     }
@@ -350,7 +414,7 @@ pub(super) fn install(
                 if next != row.summary {
                     changed = true;
                     if round + 1 == rounds && row.plugin.is_some() {
-                        errors.push(row.diagnostic("backlink summaries did not converge"));
+                        row.failure = Some("backlink summaries did not converge".into());
                         row.plugin = None;
                         row.summary.clear();
                     } else {
@@ -359,12 +423,19 @@ pub(super) fn install(
                 }
             }
             if !changed {
-                return Ok(());
+                break 'settle;
             }
         }
         // With unstable summaries suppressed, recompute the entries that depended on them.
+        set_snapshot(context, &rows, plugins);
     }
-    set_snapshot(context, &rows, plugins);
+    for row in rows {
+        if let Some(trace) = &mut summaries {
+            trace.record(row);
+        } else if let Some(reason) = &row.failure {
+            errors.push(row.diagnostic(reason));
+        }
+    }
     Ok(())
 }
 

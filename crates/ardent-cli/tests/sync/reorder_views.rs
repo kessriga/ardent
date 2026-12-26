@@ -1,6 +1,7 @@
-use super::super::{Project, TestResult, common};
-use ardent_core::view::{FieldValue, ViewFile};
-use std::fs;
+use super::super::{Project, Run, TestResult, common};
+use ardent_core::view::{FieldValue, Status, ViewFile};
+use ardent_core::yaml;
+use std::{fs, io};
 
 fn assert_result(project: &Project, stdout: Vec<u8>, target: &str) -> TestResult {
     let offered = common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
@@ -22,6 +23,934 @@ fn assert_result(project: &Project, stdout: Vec<u8>, target: &str) -> TestResult
     Ok(())
 }
 
+fn install_test_view(project: &Project) -> TestResult {
+    project.write(
+        ".ardent/config.yaml",
+        "schema: 1\nformats: {markdown: {}}\nviews: {test-view: {}}\n",
+    )?;
+    project.write(
+        ".ardent/plugins/test-view/plugin.yaml",
+        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
+    )?;
+    fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../ardent-format/tests/components/test-view.wasm"),
+        project.path(".ardent/plugins/test-view/view.wasm"),
+    )?;
+    Ok(())
+}
+
+fn heading_action(project: &Project, args: &[&str]) -> io::Result<Run> {
+    common::ardent_command(env!("CARGO_BIN_EXE_ardent"))
+        .current_dir(project.root())
+        .arg("action")
+        .args(args)
+        .args(["notes.md#Plan", "set-property", "name", "Design"])
+        .output()
+        .map(Run)
+}
+
+fn heading_review(project: &Project) -> io::Result<serde_json::Value> {
+    let preview = heading_action(project, &["preview"])?;
+    Ok(serde_json::from_str(&preview.assert_success().stdout())?)
+}
+
+fn publish_heading(project: &Project, review: &serde_json::Value) -> TestResult {
+    let digest = review["digest"].as_str().ok_or("missing approval")?;
+    heading_action(project, &["run", "--digest", digest])?.assert_success();
+    Ok(())
+}
+
+fn view(file: &str) -> String {
+    format!(".ardent/views/{file}.md/test-view.yaml")
+}
+
+fn write_view(project: &Project, file: &str, anchor: &str, fields: &str) -> io::Result<()> {
+    project.write(&view(file), &format!("schema: 1\nentries:\n- anchor: {{path: '{anchor}', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{{fields}}}\n"))
+}
+
+fn assert_stale_heading(project: &Project, review: &serde_json::Value) -> TestResult {
+    let digest = review["digest"].as_str().ok_or("missing approval")?;
+    let result = heading_action(project, &["run", "--digest", digest])?;
+    assert_ne!(result.code(), Some(0));
+    assert!(
+        result.stderr().contains("Preview the action again"),
+        "{}",
+        result.stderr()
+    );
+    assert_eq!(fs::read_to_string(project.path("notes.md"))?, "# Plan\n");
+    Ok(())
+}
+
+#[test]
+fn restored_confirmed_reference_becomes_live_without_a_view_write() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Design\n")?;
+    project.write("other.md", "# Index\n")?;
+    write_view(
+        &project,
+        "other",
+        "other.md#Index",
+        "note: 'See @[notes.md#Design]'",
+    )?;
+    project.sync()?.assert_success();
+    let path = project.path(&view("other"));
+    let saved = fs::read(&path)?;
+    fs::remove_file(&path)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.sync()?.assert_success();
+    let review = heading_review(&project)?;
+    fs::write(&path, &saved)?;
+    assert_stale_heading(&project, &review)?;
+    let actual = heading_review(&project)?;
+    assert!(
+        actual["notes"].to_string().contains("other.md#Index"),
+        "{actual}"
+    );
+    publish_heading(&project, &actual)?;
+    assert_eq!(fs::read(path)?, saved);
+    Ok(())
+}
+
+#[test]
+fn approval_covers_generated_metadata_and_final_entry_order() -> TestResult {
+    for existing_id in ["", "id: 4k2m9qx7tb\n  "] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n# Spare\n")?;
+        project.write("b.md", "# B\n")?;
+        project.sync()?.assert_success();
+        let original = format!(
+            "schema: 1
+entries:
+- id: zzzzzzzzzz
+  created: 2026-11-29T08:00:00Z
+  anchor: {{path: 'a.md#A', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{link: '@[notes.md#Plan]'}}
+- {existing_id}anchor: {{path: 'a.md#Spare', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{file: b.md, expect-label: B}}
+"
+        );
+        project.write(&view("a"), &original)?;
+        let review = heading_review(&project)?;
+        project.write("b.md", "# Replacement\n")?;
+        assert_stale_heading(&project, &review)?;
+        let path = project.path(&view("a"));
+        assert_eq!(fs::read_to_string(&path)?, original);
+        project.write("b.md", "# B\n")?;
+        publish_heading(&project, &review)?;
+        let saved = ViewFile::from_yaml(&fs::read_to_string(path)?)?;
+        assert!(
+            saved
+                .entries
+                .iter()
+                .all(|entry| entry.id.is_some() && entry.created.is_some())
+        );
+        assert_eq!(
+            saved.entries[0].anchor.link.path == "a.md#Spare",
+            existing_id.is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unchanged_neighbor_does_not_trigger_a_foreign_id_repair() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n# Spare\n")?;
+    project.write("b.md", "# B\n")?;
+    project.sync()?.assert_success();
+    project.write(
+        &view("a"),
+        "schema: 1
+entries:
+- id: 2k2m9qx7tb
+  anchor: {path: 'a.md#A', fingerprint: '0000000000000000', status: confirmed}
+  fields: {link: '@[notes.md#Plan]'}
+- id: 4k2m9qx7tb
+  anchor: {path: 'a.md#Spare', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: Spare}
+",
+    )?;
+    let review = heading_review(&project)?;
+    let foreign = "schema: 1
+entries:
+- id: 4k2m9qx7tb
+  anchor: {path: 'b.md#B', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: Other}
+";
+    project.write(&view("b"), foreign)?;
+    assert_eq!(heading_review(&project)?, review);
+    publish_heading(&project, &review)?;
+    let path = project.path(&view("b"));
+    assert_eq!(fs::read_to_string(&path)?, foreign);
+    project.sync()?.assert_success();
+    assert!(!fs::read_to_string(path)?.contains("4k2m9qx7tb"));
+    Ok(())
+}
+
+#[test]
+fn duplicate_backlink_ids_settle_before_the_rename_is_approved() -> TestResult {
+    for (approved, cached) in [
+        (false, Some(Status::Confirmed)),
+        (true, Some(Status::Orphan)),
+        (true, None),
+    ] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n# Spare\n# Secondary\n")?;
+        project.write(
+            &view("a"),
+            "schema: 1
+entries:
+- id: 2k2m9qx7tb
+  anchor: {path: 'a.md#A', fingerprint: '0000000000000000', status: confirmed}
+  fields: {link: '@[notes.md#Plan]', target: 'README.md#Readme'}
+- id: zzzzzzzzzz
+  anchor: {path: 'a.md#Spare', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: First, link: '@[README.md#Readme]'}
+- id: yyyyyyyyyy
+  anchor: {path: 'a.md#Secondary', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: Second, link: '@[README.md#Readme]'}
+",
+        )?;
+        project.sync()?.assert_success();
+        let path = project.path(&view("a"));
+        let original = fs::read_to_string(&path)?;
+        assert!(original.contains("link-summary: First"));
+        let mut stored = ViewFile::from_yaml(&original)?;
+        stored.entries[2].id = stored.entries[1].id.clone();
+        if let Some(status) = cached {
+            stored.entries[2].refs[0].status = status;
+        } else {
+            // The first lookup returns no backlinks at all.
+            stored.entries[1].refs.clear();
+            stored.entries[2].refs.clear();
+        }
+        let input = yaml::to_string(&stored)?;
+        fs::write(&path, &input)?;
+        let review = heading_review(&project)?;
+        let notes = review["notes"]
+            .as_array()
+            .ok_or("missing notes")?
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(fs::read_to_string(&path)?, input);
+        assert!(
+            notes.contains("link-summary = \"Second\"")
+                && notes.contains("entry 2 (a.md#Spare)")
+                && notes.contains("entry 3 (a.md#Secondary)"),
+            "{notes}"
+        );
+        if approved {
+            publish_heading(&project, &review)?;
+        } else {
+            heading_action(&project, &["run"])?.assert_success();
+        }
+        let saved = fs::read_to_string(&path)?;
+        assert_eq!(saved.matches("id: zzzzzzzzzz").count(), 1);
+        assert!(saved.contains("link-summary: Second"), "{saved}");
+        fs::remove_dir_all(project.path(".ardent/cache"))?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(&path)?, saved);
+    }
+    Ok(())
+}
+
+#[test]
+fn review_follows_backlinks_to_their_final_file_and_position() -> TestResult {
+    for misplaced in [false, true] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n")?;
+        project.write("b.md", "# First\n# Second\n")?;
+        write_view(
+            &project,
+            "a",
+            "a.md#A",
+            "link: '@[notes.md#Plan]', target: 'README.md#Readme'",
+        )?;
+        project.write(
+            &view("b"),
+            "schema: 1
+entries:
+- id: zzzzzzzzzz
+  anchor: {path: 'b.md#First', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: First, link: '@[README.md#Readme]'}
+- id: yyyyyyyyyy
+  anchor: {path: 'b.md#Second', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: Second, link: '@[README.md#Readme]'}
+",
+        )?;
+        project.sync()?.assert_success();
+        let observer = project.path(&view("a"));
+        let providers = project.path(&view("b"));
+        let mut a = ViewFile::from_yaml(&fs::read_to_string(&observer)?)?;
+        let mut b = ViewFile::from_yaml(&fs::read_to_string(&providers)?)?;
+        if misplaced {
+            let mut second = b.entries.remove(1);
+            second.id = b.entries[0].id.clone();
+            a.entries.push(second);
+            fs::write(&observer, yaml::to_string(&a)?)?;
+        } else {
+            b.entries[1].id = None;
+            b.entries[1].created = None;
+        }
+        let before = yaml::to_string(&b)?;
+        fs::write(&providers, &before)?;
+        let review = heading_review(&project)?;
+        let notes = review["notes"].to_string();
+        assert_eq!(fs::read_to_string(&providers)?, before);
+        assert!(
+            notes.contains("views/b.md/test-view.yaml") && notes.contains("b.md#Second"),
+            "{notes}"
+        );
+        if misplaced {
+            assert!(
+                notes.contains("move to views/b.md/test-view.yaml"),
+                "{notes}"
+            );
+        } else {
+            for detail in [
+                "add creation time",
+                "b.md#First",
+                "move to position 1",
+                "move to position 2",
+            ] {
+                assert!(notes.contains(detail), "{notes}");
+            }
+        }
+        publish_heading(&project, &review)?;
+        let saved = fs::read_to_string(&observer)?;
+        let stored = fs::read_to_string(&providers)?;
+        let expected = if misplaced { "First" } else { "Second" };
+        assert!(
+            saved.contains(&format!("link-summary: {expected}")),
+            "{saved}"
+        );
+        assert_eq!(ViewFile::from_yaml(&saved)?.entries.len(), 1);
+        let entries = ViewFile::from_yaml(&stored)?.entries;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].anchor.link.path, format!("b.md#{expected}"));
+        let assigned = entries[0].id.as_deref().ok_or("missing ID")?;
+        assert!(notes.contains(&format!("assign ID {assigned}")), "{notes}");
+        assert!(entries[0].created.is_some());
+        fs::remove_dir_all(project.path(".ardent/cache"))?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(&observer)?, saved);
+        assert_eq!(fs::read_to_string(&providers)?, stored);
+    }
+    Ok(())
+}
+
+#[test]
+fn approval_binds_every_preserved_owner_of_an_affected_id() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n")?;
+    project.write("b.md", "# B\n")?;
+    project.sync()?.assert_success();
+    let entry = |anchor: &str, fields: &str| {
+        format!(
+            "schema: 1
+entries:
+- id: 5k2m9qx7tb
+  anchor: {{path: '{anchor}', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{{fields}}}
+"
+        )
+    };
+    let active = entry("notes.md#Plan", "text: Active");
+    let a = entry("a.md#A", "file: a.md, expect-label: Wrong");
+    let b = entry("b.md#B", "file: b.md, expect-label: Wrong");
+    project.write(&view("notes"), &active)?;
+    project.write(&view("b"), &b)?;
+    let single = heading_review(&project)?;
+    project.write(&view("a"), &a)?;
+    assert_stale_heading(&project, &single)?;
+    assert_eq!(fs::read_to_string(project.path(&view("notes")))?, active);
+    let both = heading_review(&project)?;
+    let notes = both["notes"].to_string();
+    for detail in ["cannot be repaired", "entry 1 (a.md#A)", "entry 1 (b.md#B)"] {
+        assert!(notes.contains(detail), "{notes}");
+    }
+    project.write(&view("a"), &a.replace("a.md#A", "a.md#Other"))?;
+    assert_stale_heading(&project, &both)?;
+    project.write(&view("a"), &a)?;
+    publish_heading(&project, &both)?;
+    assert_eq!(fs::read_to_string(project.path(&view("a")))?, a);
+    assert_eq!(fs::read_to_string(project.path(&view("b")))?, b);
+    assert!(!fs::read_to_string(project.path(&view("notes")))?.contains("5k2m9qx7tb"));
+    let error = project.sync()?.stderr();
+    assert!(
+        error.contains("cannot be repaired")
+            && error.contains("a.md#A")
+            && error.contains("b.md#B"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn approval_tracks_the_entry_that_keeps_a_duplicate_id() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n# Another\n")?;
+    project.sync()?.assert_success();
+    let entry = |id: &str, owner: &str| {
+        format!(
+            "- id: {id}
+  anchor: {{path: '{owner}', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{text: Note}}
+"
+        )
+    };
+    let header = "schema: 1\nentries:\n";
+    project.write(
+        &view("notes"),
+        &format!("{header}{}", entry("5k2m9qx7tb", "notes.md#Plan")),
+    )?;
+    let first = entry("5k2m9qx7tb", "a.md#A");
+    let second = entry("4k2m9qx7tb", "a.md#Another");
+    let original = format!("{header}{first}{second}");
+    project.write(&view("a"), &original)?;
+    let review = heading_review(&project)?;
+    for change in [
+        format!("{header}{second}{first}"),
+        format!("{header}{}{second}", entry("5k2m9qx7tb", "a.md#Another")),
+        format!(
+            "{header}{}{}",
+            entry("4k2m9qx7tb", "a.md#A"),
+            entry("5k2m9qx7tb", "a.md#Another")
+        ),
+    ] {
+        project.write(&view("a"), &change)?;
+        assert_stale_heading(&project, &review)?;
+        assert_eq!(fs::read_to_string(project.path(&view("a")))?, change);
+    }
+    let unrelated = format!("{header}{first}{}", second.replace("Note", "Later"));
+    project.write(&view("a"), &unrelated)?;
+    publish_heading(&project, &review)?;
+    assert_eq!(fs::read_to_string(project.path(&view("a")))?, unrelated);
+    Ok(())
+}
+
+#[test]
+fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
+    for approved in [false, true] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("b.md", "# B\n")?;
+        project.write("y.md", "# Y\n")?;
+        project.write("z.md", "# Z\n")?;
+        for (file, anchor, fields) in [
+            (
+                "a",
+                "notes.md#Design",
+                "text: First, link: '@[README.md#Readme]'",
+            ),
+            ("b", "b.md#B", "text: Second, link: '@[README.md#Readme]'"),
+            ("y", "y.md#Y", "target: 'README.md#Readme'"),
+            (
+                "z",
+                "z.md#Z",
+                "target: 'README.md#Readme', link: '@[notes.md#Plan]'",
+            ),
+        ] {
+            write_view(&project, file, anchor, fields)?;
+        }
+        project.sync()?.assert_success();
+        let unrelated = "schema: 1\nentries:\n- anchor: {path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}\n  fields: {file: b.md}\n";
+        project.write(&view("docs/spec"), unrelated)?;
+        let observer = project.path(&view("z"));
+        let indirect = project.path(&view("y"));
+        assert!(fs::read_to_string(&indirect)?.contains("link-summary: First"));
+        let before = fs::read_to_string(&observer)?;
+        assert!(before.contains("link-summary: First"), "{before}");
+        if approved {
+            let review = heading_review(&project)?;
+            let notes = review["notes"].as_array().ok_or("missing notes")?;
+            for owner in ["y.md#Y", "z.md#Z"] {
+                assert!(
+                    notes.iter().any(|note| note
+                        .as_str()
+                        .is_some_and(|text| text.contains(owner) && text.contains("Second"))),
+                    "{review}"
+                );
+            }
+            assert_eq!(fs::read_to_string(&observer)?, before);
+            assert!(project.path(&view("a")).exists());
+            publish_heading(&project, &review)?;
+        } else {
+            heading_action(&project, &["run"])?.assert_success();
+        }
+        assert!(!project.path(&view("a")).exists());
+        let published = fs::read_to_string(&observer)?;
+        assert!(
+            published.contains("link-summary: Second") && published.contains("@[notes.md#Design]"),
+            "{published}"
+        );
+        assert_eq!(
+            fs::read_to_string(project.path(&view("docs/spec")))?,
+            unrelated
+        );
+        let updated = fs::read_to_string(&indirect)?;
+        assert!(updated.contains("link-summary: Second"), "{updated}");
+        let moved = fs::read(project.path(&view("notes")))?;
+        fs::remove_dir_all(project.path(".ardent/cache"))?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(&observer)?, published);
+        assert_eq!(fs::read_to_string(&indirect)?, updated);
+        assert_eq!(fs::read(project.path(&view("notes")))?, moved);
+    }
+    Ok(())
+}
+
+#[test]
+fn heading_reconciliation_follows_external_changes_before_selecting_backlinks() -> TestResult {
+    #[derive(Clone, Copy)]
+    enum Change {
+        MovedAnchor,
+        RenamedTarget,
+        DerivedLink,
+    }
+
+    for change in [
+        Change::MovedAnchor,
+        Change::RenamedTarget,
+        Change::DerivedLink,
+    ] {
+        for approved in [false, true] {
+            let project = Project::new()?;
+            install_test_view(&project)?;
+            project.write("notes.md", "# Plan\n")?;
+            project.write("a.md", "# A\n")?;
+            project.write(
+                "b.md",
+                "# Spare\n\nunique spare body\n# Secondary\n\nunique secondary\n",
+            )?;
+            project.write("z.md", "# Z\n")?;
+            project.write("unrelated.md", "# Unrelated\n")?;
+            let index = "# Index\n\nunique index body\n";
+            let initial = match change {
+                Change::RenamedTarget => "# Old\n\nunique index body\n",
+                _ => index,
+            };
+            project.write("other.md", initial)?;
+            write_view(
+                &project,
+                "a",
+                "a.md#A",
+                "link: '@[notes.md#Plan]', target: 'other.md#Index'",
+            )?;
+            let first = match change {
+                Change::MovedAnchor => "link: '@[other.md#Index]'",
+                Change::RenamedTarget => "link: '@[other.md#Old]'",
+                Change::DerivedLink => "file: z.md",
+            };
+            project.write(
+                &view("b"),
+                &format!(
+                    "schema: 1
+entries:
+- id: zzzzzzzzzz
+  anchor: {{path: 'b.md#Spare', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{text: First, {first}}}
+- id: yyyyyyyyyy
+  anchor: {{path: 'b.md#Secondary', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{text: Second, link: '@[other.md#Index]'}}
+"
+                ),
+            )?;
+            project.sync()?.assert_success();
+            write_view(
+                &project,
+                "unrelated",
+                "unrelated.md#Unrelated",
+                "file: b.md",
+            )?;
+            let unrelated = project.path(&view("unrelated"));
+            let untouched = fs::read(&unrelated)?;
+            let previous = heading_review(&project)?;
+            let expected = match change {
+                Change::MovedAnchor => {
+                    project.write("b.md", "# Secondary\n\nunique secondary\n")?;
+                    project.write("z.md", "# Spare\n\nunique spare body\n")?;
+                    "Second"
+                }
+                Change::RenamedTarget => {
+                    project.write("other.md", index)?;
+                    "First"
+                }
+                Change::DerivedLink => {
+                    project.write("z.md", "# @[other.md#Index]\n")?;
+                    "First"
+                }
+            };
+            let observer = project.path(&view("a"));
+            let providers = project.path(&view("b"));
+            let destination = project.path(&view("z"));
+            let before = fs::read(&providers)?;
+            let review = heading_review(&project)?;
+            assert_ne!(previous["digest"], review["digest"]);
+            let notes = review["notes"].as_array().ok_or("missing notes")?;
+            if matches!(change, Change::MovedAnchor) {
+                assert!(
+                    notes
+                        .iter()
+                        .any(|note| note.as_str().is_some_and(
+                            |text| text.contains("b.md#Spare") && text.contains("z.md#Spare")
+                        )),
+                    "{review}"
+                );
+            }
+            let detail = format!("link-summary = \"{expected}\"");
+            assert!(
+                notes
+                    .iter()
+                    .any(|note| note.as_str().is_some_and(|text| text.contains(&detail))),
+                "{review}"
+            );
+            assert!(
+                !review["notes"].to_string().contains("unrelated"),
+                "{review}"
+            );
+            if approved {
+                assert_stale_heading(&project, &previous)?;
+                assert_eq!(fs::read(&providers)?, before);
+                assert!(!destination.exists());
+                publish_heading(&project, &review)?;
+            } else {
+                heading_action(&project, &["run"])?.assert_success();
+            }
+            assert_eq!(fs::read(&unrelated)?, untouched);
+            let saved = fs::read_to_string(&observer)?;
+            assert!(
+                saved.contains(&format!("link-summary: {expected}")),
+                "{saved}"
+            );
+            let published = fs::read_to_string(&providers)?;
+            let moved = match change {
+                Change::MovedAnchor => {
+                    let entry = fs::read_to_string(&destination)?;
+                    assert!(entry.contains("z.md#Spare") && !published.contains("text: First"));
+                    Some(entry)
+                }
+                _ => {
+                    assert_eq!(
+                        published.matches("path: other.md#Index").count(),
+                        2,
+                        "{published}"
+                    );
+                    None
+                }
+            };
+            fs::remove_dir_all(project.path(".ardent/cache"))?;
+            project.sync()?.assert_success();
+            assert_eq!(fs::read_to_string(observer)?, saved);
+            assert_eq!(fs::read_to_string(providers)?, published);
+            if let Some(entry) = moved {
+                assert_eq!(fs::read_to_string(destination)?, entry);
+            }
+            assert_ne!(fs::read(unrelated)?, untouched);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn temporary_backlink_order_leaves_unaffected_entries_alone() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    for (file, title) in [
+        ("notes", "Plan"),
+        ("b", "B"),
+        ("x", "X"),
+        ("y", "Y"),
+        ("z", "Z"),
+    ] {
+        project.write(&format!("{file}.md"), &format!("# {title}\n"))?;
+    }
+    write_view(
+        &project,
+        "a",
+        "notes.md#Design",
+        "text: First, link: '@[README.md#Readme]'",
+    )?;
+    write_view(
+        &project,
+        "z",
+        "z.md#Z",
+        "text: Second, link: '@[README.md#Readme]', file: notes.md",
+    )?;
+    for (file, anchor) in [("x", "x.md#X"), ("y", "y.md#Y")] {
+        write_view(&project, file, anchor, "target: 'README.md#Readme'")?;
+    }
+    project.sync()?.assert_success();
+
+    // Moving a to notes briefly puts b first. The outline read then moves b back to z.
+    let z = project.path(&view("z"));
+    project.write(&view("b"), &fs::read_to_string(&z)?)?;
+    fs::remove_file(&z)?;
+    let x = project.path(&view("x"));
+    let y = project.path(&view("y"));
+    let current = fs::read_to_string(&x)?;
+    let stale = fs::read_to_string(&y)?.replace("link-summary: First", "link-summary: Stale");
+    assert!(current.contains("link-summary: First") && stale.contains("link-summary: Stale"));
+    fs::write(&y, &stale)?;
+    let review = heading_review(&project)?;
+    let notes = review["notes"].to_string();
+    assert!(
+        !notes.contains("x.md#X") && !notes.contains("y.md#Y"),
+        "{notes}"
+    );
+    publish_heading(&project, &review)?;
+    assert!(fs::read_to_string(z)?.contains("last-label: Design"));
+    assert_eq!(fs::read_to_string(x)?, current);
+    assert_eq!(fs::read_to_string(&y)?, stale);
+    project.sync()?.assert_success();
+    assert!(fs::read_to_string(y)?.contains("link-summary: First"));
+    Ok(())
+}
+
+#[test]
+fn indirect_outline_read_keeps_the_resolved_move() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("b.md", "# B\n")?;
+    project.write("z.md", "# Z\n")?;
+    write_view(
+        &project,
+        "z",
+        "z.md#Z",
+        "file: notes.md, text: First, link: '@[README.md#Readme]'",
+    )?;
+    write_view(
+        &project,
+        "b",
+        "b.md#B",
+        "text: Second, link: '@[README.md#Readme]'",
+    )?;
+    write_view(
+        &project,
+        "README",
+        "README.md#Readme",
+        "file: notes.md, target: 'README.md#Readme'",
+    )?;
+    project.sync()?.assert_success();
+    let moved = project.path(&view("z"));
+    let misplaced = project.path(&view("a"));
+    fs::create_dir_all(project.path(".ardent/views/a.md"))?;
+    fs::rename(&moved, &misplaced)?;
+    let review = heading_review(&project)?;
+    let notes = review["notes"].to_string();
+    assert!(
+        notes.contains("Second") && notes.contains("views/z.md/test-view.yaml"),
+        "{review}"
+    );
+    publish_heading(&project, &review)?;
+    assert!(!misplaced.exists());
+    let saved = fs::read_to_string(&moved)?;
+    assert!(saved.contains("last-label: Design"), "{saved}");
+    let observer = project.path(&view("README"));
+    let expected = fs::read_to_string(&observer)?;
+    assert!(expected.contains("link-summary: Second"), "{expected}");
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(observer)?, expected);
+    assert_eq!(fs::read_to_string(moved)?, saved);
+    Ok(())
+}
+
+#[test]
+fn repaired_ids_keep_the_approved_backlink_order() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.sync()?.assert_success();
+    for (file, label) in [("a", "First"), ("b", "Second"), ("c", "Third")] {
+        write_view(
+            &project,
+            file,
+            "notes.md#Design",
+            &format!("text: {label}, link: '@[README.md#Readme]'"),
+        )?;
+    }
+    write_view(
+        &project,
+        "README",
+        "README.md#Readme",
+        "target: 'README.md#Readme', link: '@[notes.md#Plan]'",
+    )?;
+    let review = heading_review(&project)?;
+    for _ in 0..3 {
+        assert_eq!(heading_review(&project)?, review);
+    }
+    publish_heading(&project, &review)?;
+    let observer = project.path(&view("README"));
+    let expected = fs::read_to_string(&observer)?;
+    assert!(expected.contains("link-summary:"), "{expected}");
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(observer)?, expected);
+    Ok(())
+}
+
+#[test]
+fn unrelated_plugin_activation_and_summary_failure_keep_approval() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n")?;
+    project.sync()?.assert_success();
+    let review = heading_review(&project)?;
+    write_view(&project, "a", "a.md#A", "text: Plain")?;
+    assert_eq!(heading_review(&project)?, review);
+    write_view(
+        &project,
+        "a",
+        "a.md#A",
+        "text: Cycle, link: '@[README.md#Readme]', summary-target: 'README.md#Readme'",
+    )?;
+    let error = project.sync()?.stderr();
+    assert!(
+        error.contains("backlink summaries did not converge"),
+        "{error}"
+    );
+    let unrelated = project.path(&view("a"));
+    let saved = fs::read(&unrelated)?;
+    assert_eq!(heading_review(&project)?, review);
+    publish_heading(&project, &review)?;
+    assert_eq!(fs::read(unrelated)?, saved);
+    Ok(())
+}
+
+#[test]
+fn an_unrelated_summary_failure_is_local_even_in_a_rewritten_view() -> TestResult {
+    for (spare, approved) in [("a", false), ("b", false), ("a", true), ("b", true)] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n# Spare\n")?;
+        project.write("b.md", "# Spare\n")?;
+        write_view(
+            &project,
+            "a",
+            "a.md#A",
+            "text: Active, link: '@[notes.md#Plan]'",
+        )?;
+        let path = project.path(&view(spare));
+        let header = if spare == "a" {
+            fs::read_to_string(&path)?
+        } else {
+            "schema: 1\nentries:\n".into()
+        };
+        project.write(&view(spare), &format!("{header}- anchor: {{path: '{spare}.md#Spare', fingerprint: '0000000000000000', status: confirmed}}\n  fields: {{text: Loop, link: '@[README.md#Readme]', summary-target: 'README.md#Readme'}}\n"))?;
+        let error = project.sync()?.stderr();
+        assert!(
+            error.contains("backlink summaries did not converge"),
+            "{error}"
+        );
+        if spare == "a" && approved {
+            // Force the failing entry to get a new ID and move ahead of the changed entry.
+            let mut shared = ViewFile::from_yaml(&fs::read_to_string(&path)?)?;
+            shared
+                .entries
+                .sort_by_key(|entry| entry.anchor.link.path.clone());
+            shared.entries[0].id = Some("zzzzzzzzzz".into());
+            shared.entries[1].id = None;
+            fs::write(&path, yaml::to_string(&shared)?)?;
+        }
+        let saved = fs::read_to_string(&path)?;
+        if approved {
+            let mut review = heading_review(&project)?;
+            let notes = review["notes"].to_string();
+            assert_eq!(notes.contains("Spare"), spare == "a", "{review}");
+            assert!(!notes.contains("Loop"), "{review}");
+            if spare == "a" {
+                assert!(
+                    notes.contains("assign ID") && notes.contains("move to position 1"),
+                    "{review}"
+                );
+            }
+            let edited = saved.replace("Loop", "Updated");
+            fs::write(&path, &edited)?;
+            if spare == "a" {
+                assert_stale_heading(&project, &review)?;
+                assert_eq!(fs::read_to_string(&path)?, edited);
+                review = heading_review(&project)?;
+            }
+            publish_heading(&project, &review)?;
+            let published = fs::read_to_string(&path)?;
+            if spare == "a" {
+                let shared = ViewFile::from_yaml(&published)?;
+                assert_eq!(shared.entries[0].anchor.link.path, "a.md#Spare");
+                assert!(shared.entries[0].id.is_some());
+                assert!(published.contains("Updated"));
+            } else {
+                assert_eq!(published, edited);
+            }
+        } else {
+            heading_action(&project, &["run"])?.assert_success();
+            let published = fs::read_to_string(&path)?;
+            assert!(published.contains("Loop"));
+            if spare == "b" {
+                assert_eq!(published, saved);
+            }
+        }
+        assert!(fs::read_to_string(project.path(&view("a")))?.contains("@[notes.md#Design]"));
+    }
+    Ok(())
+}
+
+#[test]
+fn affected_entry_cannot_read_a_failed_summary_through_another_summary() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n")?;
+    project.write("b.md", "# B\n")?;
+    project.write("c.md", "# C\n")?;
+    write_view(
+        &project,
+        "a",
+        "a.md#A",
+        "text: Broken, link: '@[README.md#Readme]', summary-error: fail",
+    )?;
+    write_view(
+        &project,
+        "b",
+        "b.md#B",
+        "text: Middle, link: '@[a.md#A]', summary-target: 'README.md#Readme'",
+    )?;
+    write_view(
+        &project,
+        "c",
+        "c.md#C",
+        "target: 'a.md#A', link: '@[notes.md#Plan]'",
+    )?;
+    assert!(project.sync()?.stderr().contains("summary:"));
+    for command in ["preview", "run"] {
+        let result = heading_action(&project, &[command])?;
+        assert_ne!(result.code(), Some(0));
+        assert!(
+            result.stderr().contains("views/a.md/test-view.yaml"),
+            "{}",
+            result.stderr()
+        );
+    }
+    assert_eq!(fs::read_to_string(project.path("notes.md"))?, "# Plan\n");
+    Ok(())
+}
+
 #[test]
 fn a_checkbox_swap_keeps_both_deadlines_and_an_incoming_reference() -> TestResult {
     swap_checkboxes("- [x] Hang shelf")?;
@@ -37,19 +966,7 @@ fn swap_checkboxes(second: &str) -> TestResult {
     let two = "notes.md#list.1/item.2";
     project.write(file, &format!("- [ ] Buy paint\n{second}\n"))?;
     let observer = ".ardent/views/docs/spec.md/test-view.yaml";
-    project.write(
-        ".ardent/config.yaml",
-        "schema: 1\nformats: {markdown: {}}\nviews: {test-view: {}}\n",
-    )?;
-    project.write(
-        ".ardent/plugins/test-view/plugin.yaml",
-        "schema: 1\nname: test-view\nversion: 0.1.0\nkind: view\ncomponent: view.wasm\n",
-    )?;
-    fs::copy(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../ardent-format/tests/components/test-view.wasm"),
-        project.path(".ardent/plugins/test-view/view.wasm"),
-    )?;
+    install_test_view(&project)?;
     project.write(observer, &format!("schema: 1\nentries:\n  - anchor: {{path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{target: '{one}'}}\n  - anchor: {{path: 'docs/spec.md', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{target: '{two}'}}\n"))?;
     project.write(view, &format!(
         "schema: 1\nentries:\n  - id: 4k2m9qx7tb\n    anchor: {{path: '{one}', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{deadline: '2027-01-03'}}\n  - id: m3tz8e5kdp\n    anchor: {{path: '{two}', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{deadline: '2027-02-14'}}\n"
@@ -279,7 +1196,7 @@ fn action_revision_detects_new_incoming_references_in_an_unrelated_view() -> Tes
 
 #[test]
 fn recover_an_older_reorder_that_treated_a_fixed_string_as_a_reference() -> TestResult {
-    use ardent_core::{structure, yaml};
+    use ardent_core::structure;
 
     let project = Project::new()?;
     let first = "list.md#list.1/item.1";

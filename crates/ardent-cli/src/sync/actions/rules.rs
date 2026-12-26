@@ -1,7 +1,6 @@
 //! Use the selected source and projected tag entries, including earlier steps of a hosted plan.
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::Path;
 use std::sync::Arc;
 
 use ardent_core::actions::{ActionId, AvailableActions, CreateSignature};
@@ -20,17 +19,18 @@ pub(super) enum Discovery {
 }
 
 fn project_catalog(
-    root: &Path,
+    project: &Project,
     prior: &Rewritten,
     tags: &ActionTags,
     active: &dyn Fn() -> bool,
 ) -> io::Result<Report> {
-    let mut report = discovery::full_catalog(&Project::new(root), active)?;
+    let root = &project.root;
+    let mut report = discovery::full_catalog(project, active)?;
     report.conflicting_tag_nodes.clone_from(&tags.conflicts);
     if let Some(definitions) = prior.definitions(&root.join(ARDENT_DIR), &report.tag_definitions)? {
         report.tag_definitions = definitions;
     }
-    discovery::load_precondition_views(&root.join(ARDENT_DIR), &mut report)?;
+    discovery::load_receiver_views(&root.join(ARDENT_DIR), &mut report)?;
     Ok(report)
 }
 
@@ -43,10 +43,17 @@ impl EditSource<'_> {
                 ..Default::default()
             });
         };
-        project_catalog(root, self.rewritten, tags, active)
+        let local;
+        let project = if let Some(references) = self.references {
+            &references.catalog.project
+        } else {
+            local = Project::new(root);
+            &local
+        };
+        project_catalog(project, self.rewritten, tags, active)
     }
 
-    fn current(&self, active: &dyn Fn() -> bool) -> io::Result<RuleInputs> {
+    pub(super) fn current(&self, active: &dyn Fn() -> bool) -> io::Result<RuleInputs> {
         let report = self.catalog(active)?;
         let empty = ViewFile::default();
         let view = self
@@ -76,6 +83,7 @@ impl EditSource<'_> {
         Ok(RuleInputs {
             doc,
             context: batch.into_context(),
+            report,
         })
     }
 
@@ -199,9 +207,10 @@ impl EditSource<'_> {
     }
 }
 
-struct RuleInputs {
-    doc: ResolvedFile,
-    context: predicates::ActionContext,
+pub(super) struct RuleInputs {
+    pub(super) doc: ResolvedFile,
+    pub(super) context: predicates::ActionContext,
+    pub(super) report: Report,
 }
 
 /// A prepared creation always depends on the original parent, even without a CEL rule.

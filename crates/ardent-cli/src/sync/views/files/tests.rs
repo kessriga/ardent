@@ -29,12 +29,12 @@ fn interrupt_entry(root: &Path, source: &str, destination: &str, yaml: &str) -> 
     let entry = files[Path::new(source)].view.entries[0].clone();
     fs::write(root.join(source), format!("{yaml}\n# edited during sync\n"))?;
     assert!(
-        move_entry(
+        move_entries(
             root,
             &mut files,
             Path::new(source),
             Path::new(destination),
-            &entry
+            &[&entry]
         )
         .is_err()
     );
@@ -179,12 +179,12 @@ fn rewriting_a_private_view_preserves_its_access_mode() -> TestResult {
         0o600
     );
     let entry = stored.view.entries[0].clone();
-    move_entry(
+    move_entries(
         root,
         &mut files,
         Path::new(SOURCE),
         Path::new(DESTINATION),
-        &entry,
+        &[&entry],
     )?;
     assert_eq!(
         fs::metadata(root.join(DESTINATION))?.permissions().mode() & 0o777,
@@ -227,5 +227,100 @@ fn whole_view_rename_requires_an_empty_destination_and_all_entries() -> TestResu
     assert!(move_whole_view(root, &mut files, source, destination, 2)?);
     assert_eq!(fs::read_to_string(root.join(destination))?, text);
     assert!(!root.join(source).exists());
+    Ok(())
+}
+
+#[test]
+fn grouped_moves_preserve_existing_order_and_recover_each_entry() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let source = Path::new(SOURCE);
+    let destination = Path::new(DESTINATION);
+    let make = |digits: &str| -> io::Result<ViewFile> {
+        let mut view = parse(ENTRY.as_bytes())?;
+        let template = view.entries.remove(0);
+        view.entries = digits
+            .chars()
+            .map(|digit| {
+                let mut entry = template.clone();
+                entry.id = Some(format!("{digit}k2m9qx7tb"));
+                entry
+            })
+            .collect();
+        Ok(view)
+    };
+    let incoming = make("624")?;
+    let existing = make("531")?;
+    let mut expected = existing.clone();
+    for entry in &incoming.entries {
+        expected.insert_by_id(entry.clone());
+    }
+    layout::write_atomic(root, source, yaml::to_string(&incoming)?.as_bytes())?;
+    layout::write_atomic(root, destination, yaml::to_string(&existing)?.as_bytes())?;
+    let mut files = scan(root)?;
+    let entries: Vec<_> = incoming.entries.iter().collect();
+    fs::write(
+        root.join(source),
+        yaml::to_string(&incoming)? + "# changed\n",
+    )?;
+    assert!(move_entries(root, &mut files, source, destination, &entries).is_err());
+    assert_eq!(scan(root)?[destination].view, expected);
+    assert_eq!(scan(root)?[source].view, incoming);
+    for _ in 0..2 {
+        recover_clean(root)?;
+        assert!(pending_endpoints(root)?.is_empty());
+        assert_eq!(scan(root)?[destination].view, expected);
+        assert!(!root.join(source).exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn grouped_moves_keep_one_merge_and_one_remainder_per_file() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let third = "views/third.md/markdown-task.yaml";
+    let paths = [SOURCE, DESTINATION, third];
+    for (i, path) in paths.iter().enumerate() {
+        let mut view = parse_view(Path::new(path), ENTRY.as_bytes())?;
+        let mut entry = view.entries[0].clone();
+        view.entries[0].id = Some(format!("4k2m9qx7t{i}"));
+        entry.id = Some(format!("5k2m9qx7t{i}"));
+        view.entries.push(entry);
+        layout::write_atomic(root, path, serialize(&view, MAX_SOURCE_BYTES)?.as_bytes())?;
+    }
+    let mut files = scan(root)?;
+    let mut arrivals = BTreeMap::<PathBuf, Vec<_>>::new();
+    for (i, path) in paths.iter().enumerate() {
+        for (j, entry) in files[Path::new(path)].view.entries.iter().enumerate() {
+            let dest = paths[(i + j + 1) % paths.len()];
+            arrivals
+                .entry(dest.into())
+                .or_default()
+                .push((PathBuf::from(path), entry.clone()));
+        }
+    }
+    let mut batches = Batch::prepare(&files, &BTreeMap::new(), arrivals)?;
+    assert_eq!(batches.len(), 1);
+    let batch = batches.pop().expect("connected moves");
+    assert_eq!(batch.writes().count(), 2 * paths.len());
+    batch.publish(root, &mut files, MAX_SOURCE_BYTES)?;
+    let published = scan(root)?;
+    for (i, path) in paths.iter().enumerate() {
+        let ids = published[Path::new(path)]
+            .view
+            .entries
+            .iter()
+            .map(|e| e.id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                Some(format!("4k2m9qx7t{}", (i + 2) % 3)),
+                Some(format!("5k2m9qx7t{}", (i + 1) % 3))
+            ]
+        );
+    }
+    assert!(fs::read_dir(root.join(".view-moves"))?.next().is_none());
     Ok(())
 }

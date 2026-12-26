@@ -248,6 +248,23 @@ impl<'a> AnchorIndex<'a> {
         self.rebuild_refs(entry, project, Self::resolve_exact);
     }
 
+    /// Recover references in the proposed document without matching a different file's
+    /// fingerprints against this partial index.
+    pub fn resolve_file_refs(
+        &self,
+        entry: &mut ViewEntry,
+        project: Option<&BTreeSet<String>>,
+        file: &str,
+    ) {
+        self.rebuild_refs(entry, project, |index, link| {
+            if outline::source_file(&link.path) == file {
+                index.resolve(link)
+            } else {
+                index.resolve_exact(link)
+            }
+        });
+    }
+
     /// Rebuild the list after a field edit, retaining the metadata of references still present.
     pub fn update_refs_after_edit(
         &self,
@@ -261,7 +278,7 @@ impl<'a> AnchorIndex<'a> {
         &self,
         entry: &mut ViewEntry,
         project: Option<&BTreeSet<String>>,
-        resolve: fn(&Self, &mut Reference) -> Option<&'a str>,
+        resolve: impl Fn(&Self, &mut Reference) -> Option<&'a str>,
     ) {
         let previous: HashMap<_, _> = std::mem::take(&mut entry.refs)
             .into_iter()

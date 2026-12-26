@@ -60,9 +60,20 @@ tag-definitions:
     let definitions = Config::from_yaml(config)
         .map_err(io::Error::other)?
         .tag_definitions;
+    use crate::sync::views::reference_choices::SourceRevision;
     let current = CreationChoices::from_outlines(
         dir,
-        [("a.md".into(), (before, structure::content_hash(b"onetwo")))].into(),
+        [(
+            "a.md".into(),
+            (
+                before,
+                SourceRevision {
+                    action: structure::content_hash(b"onetwo"),
+                    provider: "test".into(),
+                },
+            ),
+        )]
+        .into(),
         &definitions,
         std::iter::empty(),
     )?;

@@ -230,9 +230,15 @@ const ALPHABET: &[u8] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 /// Allocate and reserve a project-unique ten-character Crockford base32 entry ID.
 pub fn fresh_id(used: &mut HashSet<String>) -> String {
+    seeded_id(used, fastrand::u64(..))
+}
+
+/// Reserve a pseudorandom ID from a repeatable seed when replaying a reviewed repair.
+pub fn seeded_id(used: &mut HashSet<String>, seed: u64) -> String {
+    let mut random = fastrand::Rng::with_seed(seed);
     loop {
         let id: String = (0..10)
-            .map(|_| char::from(ALPHABET[fastrand::usize(..ALPHABET.len())]))
+            .map(|_| char::from(ALPHABET[random.usize(..ALPHABET.len())]))
             .collect();
         if used.insert(id.clone()) {
             return id;

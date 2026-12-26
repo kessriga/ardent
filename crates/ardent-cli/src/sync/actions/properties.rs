@@ -16,6 +16,7 @@ use ardent_core::actions::{
 use ardent_core::outline;
 use ardent_format::MAX_SOURCE_BYTES;
 
+use ardent_actions::{self as actions, Origin};
 use ardent_eval::predicates::Invocation;
 
 use super::source_edit::EditSource;
@@ -226,7 +227,7 @@ impl Selection {
 }
 
 impl EditSource<'_> {
-    fn property_grants(&mut self) -> io::Result<Vec<Granted>> {
+    pub(super) fn property_grants(&mut self) -> io::Result<Vec<Granted>> {
         let Some(selected) = self.index else {
             return Ok(Vec::new());
         };
@@ -480,7 +481,7 @@ impl Project {
         active: &dyn Fn() -> bool,
     ) -> io::Result<Created> {
         let lock = crate::sync::edit_lock(&self.root.join(ARDENT_DIR), active)?;
-        let selection = self.select_locked(&target.node, Some(revision), None, lock)?;
+        let selection = self.select_locked(&target.node, None, None, lock)?;
         selection
             .commit(self, |selected| {
                 let index = selected
@@ -530,7 +531,7 @@ impl Project {
                     initialization: vec![],
                     scope: None,
                 };
-                selected.confirmed_action(&target.node, &request, digest, active)
+                selected.confirmed_browser_action(revision, &target.node, &request, digest, active)
             })
             .map(|(created, _, _)| created)
     }
@@ -617,6 +618,7 @@ impl EditSource<'_> {
             return Err(stale());
         }
         Ok(PreparedEdit {
+            heading: None,
             creation: None,
             deleted: None,
             remapped: Default::default(),
@@ -632,6 +634,17 @@ impl EditSource<'_> {
         property: &str,
         value: &str,
         reviewed: Option<(&str, &dyn Fn() -> bool)>,
+    ) -> io::Result<PreparedEdit> {
+        self.prepare_from(path, property, value, reviewed, Origin::Property)
+    }
+
+    pub(super) fn prepare_from(
+        &mut self,
+        path: &str,
+        property: &str,
+        value: &str,
+        reviewed: Option<(&str, &dyn Fn() -> bool)>,
+        origin: Origin,
     ) -> io::Result<PreparedEdit> {
         let mut matches = self.property_grants()?.into_iter().filter(|grant| {
             Some(grant.target) == self.index
@@ -659,7 +672,15 @@ impl EditSource<'_> {
             Some(definition) => validate_source_property(definition, &key, value)?,
             None => None,
         };
-        if self.definitions.has_preconditions() {
+        let heading = self.project_tags.is_some()
+            && key == actions::NAME
+            && super::bundled_declaration(
+                self.plugin,
+                &self.outline.nodes[grant.target].type_tag,
+                "markdown",
+                "heading",
+            );
+        if !heading && self.definitions.has_preconditions() {
             let kind = definition
                 .as_ref()
                 .and_then(PropertyDefinition::kind)
@@ -672,7 +693,7 @@ impl EditSource<'_> {
                 Invocation::set_property(&key, kind, &proposed),
                 reviewed.map(|(_, active)| active).unwrap_or(&|| true),
             )?;
-        } else {
+        } else if !heading {
             self.check_assignment()?;
         }
         let (range, replacement) = self
@@ -781,8 +802,20 @@ impl EditSource<'_> {
         if reviewed.is_some_and(|(_, active)| !active()) {
             return Err(io::Error::other("Source edit cancelled"));
         }
+        let heading = if heading {
+            Some(Box::new(self.prepare_heading(
+                origin,
+                &grant.edit,
+                value,
+                (&candidate, &outline, &remapped),
+                reviewed.map(|(_, active)| active).unwrap_or(&|| true),
+            )?))
+        } else {
+            None
+        };
         let path = outline.nodes[index].path.clone();
         Ok(PreparedEdit {
+            heading,
             creation: None,
             deleted: None,
             remapped,
@@ -816,7 +849,7 @@ fn matches_property_edit(
     original.is_empty() && (payload == value || payload.strip_suffix(b" ") == Some(value))
 }
 
-fn validate_source_property(
+pub(super) fn validate_source_property(
     definition: &PropertyDefinition,
     key: &str,
     value: &str,

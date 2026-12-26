@@ -64,7 +64,7 @@ fn interrupted_change(
             OLD,
             after,
             change,
-            (&BTreeMap::new(), &Default::default()),
+            (&BTreeMap::new(), &Default::default(), None),
             (&target, replacement.as_ref())
         )?
         .is_some()
@@ -114,7 +114,7 @@ fn recover_fixed_strings_from_the_journal_after_declarations_change() -> io::Res
             OLD,
             NEW,
             (&paths, None),
-            (&BTreeMap::new(), &project.tag_definitions),
+            (&BTreeMap::new(), &project.tag_definitions, None),
             (&target, Some(&replacement)),
         )?
         .expect("affected tag view");
@@ -272,7 +272,7 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
         ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 1)
             .map_err(io::Error::other)?;
     let error = receipt
-        .finish_with(root, |path| {
+        .finish_with(root, None, |path| {
             assert_eq!(path, metadata);
             Err(io::Error::other("directory flush failed"))
         })
@@ -348,5 +348,60 @@ fn an_external_in_place_edit_cannot_commit_a_staged_reorder() -> io::Result<()> 
     assert!(recover(root).is_err());
     assert_eq!(fs::read(root.join(ARDENT_DIR).join(VIEW))?, before);
     assert!(require_settled(root).is_err());
+    Ok(())
+}
+
+#[test]
+fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
+    use crate::sync::views::{Candidate, ViewPlan, files};
+    use ardent_core::view::ViewFile;
+    use ardent_format::MAX_SOURCE_BYTES;
+    let mut view = parse(b"schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: 'Plan note'}\n")?;
+    let incomplete = view.clone();
+    view.entries[0].id = Some("5k2m9qx7tb".into());
+    view.entries[0].created = Some("2026-11-29T08:00:00Z".into());
+    let size = files::serialize(&view, MAX_SOURCE_BYTES)?.len();
+    let prepare = |view: ViewFile| {
+        let mut all = files::Files::new();
+        let original = &mut all.entry(VIEW.into()).or_default().view;
+        original.clone_from(&view);
+        original.entries[0].anchor.link.status = Status::Orphan;
+        let entries = view
+            .entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, entry)| Candidate {
+                entry,
+                destination: if i == 0 { VIEW.into() } else { INCOMING.into() },
+                valid: true,
+            })
+            .collect();
+        ViewPlan::from_candidates(&all, vec![(VIEW.into(), entries)])
+    };
+    let check = |view, limit| prepare(view)?.checked_results(limit).map(|_| ());
+    let plan = prepare(incomplete)?;
+    let results = plan.checked_results(MAX_SOURCE_BYTES)?;
+    let generated = results[Path::new(VIEW)];
+    assert!(generated.entries[0].id.is_some() && generated.entries[0].created.is_some());
+    let generated_size = files::serialize(generated, MAX_SOURCE_BYTES)?.len();
+    plan.checked_results(generated_size)?;
+    assert!(plan.checked_results(generated_size - 1).is_err());
+    let mut before_move = view.clone();
+    let mut second = view.entries[0].clone();
+    second.id = Some("6k2m9qx7tb".into());
+    before_move.entries.push(second);
+    let error = check(before_move, size)
+        .expect_err("the two final views fit separately but the intermediate source is too large");
+    assert!(error.to_string().contains("exceeds"), "{error}");
+    check(view.clone(), size + 1)?;
+    check(view.clone(), size)?;
+    let error = check(view.clone(), size - 1).expect_err("one byte over");
+    assert!(error.to_string().contains("stored view exceeds"), "{error}");
+    view.entries[0].fields.insert(
+        "note".into(),
+        FieldValue::Texts(vec![String::from("a"); 250_001]),
+    );
+    let error = check(view, MAX_SOURCE_BYTES).expect_err("too many YAML nodes");
+    assert!(error.to_string().contains("budget breached"), "{error}");
     Ok(())
 }

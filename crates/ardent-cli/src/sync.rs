@@ -215,7 +215,7 @@ pub(crate) fn run_at(project: &Project, mode: Run) -> Result<Report, SyncError> 
         Run::Edit(edit) => Some(edit_lock(&ardent_dir, edit.active)?),
         _ => None,
     };
-    run_with_lock(project, mode, edit_lock, None, &BTreeMap::new())
+    run_with_lock(project, mode, edit_lock, None, &BTreeMap::new(), None)
 }
 
 /// Publish progress for verification and scanning before the initial file list is available.
@@ -229,6 +229,7 @@ pub(crate) fn initial_browse(
         None,
         Some(status),
         &BTreeMap::new(),
+        None,
     )
 }
 
@@ -245,6 +246,7 @@ fn run_with_lock(
     held_lock: Option<File>,
     startup_status: Option<&dyn Fn(StartupEvent<'_>)>,
     track_tags: &actions::TagRevisions,
+    prepared: Option<views::ViewPlan>,
 ) -> Result<Report, SyncError> {
     let root = project.root.as_path();
     let ardent_dir = root.join(ARDENT_DIR);
@@ -471,15 +473,20 @@ fn run_with_lock(
             .map_err(|error| SyncError::Edit(error.into()))?;
         return Ok(report);
     }
-    if let Err(err) = views::sync(
-        &ardent_dir,
-        &walk.files,
-        &mut views,
-        &invalid_views,
-        &config.refs,
-        &mode,
-        &mut report,
-    ) {
+    let result = if let Some(plan) = prepared {
+        views::refresh_prepared(&ardent_dir, &walk.files, plan, &mut report)
+    } else {
+        views::sync(
+            &ardent_dir,
+            &walk.files,
+            &mut views,
+            &invalid_views,
+            &config.refs,
+            &mode,
+            &mut report,
+        )
+    };
+    if let Err(err) = result {
         report.errors.push(err.to_string());
     }
     if matches!(mode, Run::Browse { .. }) {

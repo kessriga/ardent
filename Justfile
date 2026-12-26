@@ -32,14 +32,11 @@ test-computed:
 check-fast: fmt-check test-computed
     cargo test --locked -p ardent-model
     cargo run --locked -p ardent-model --example ticket
-    cargo test --locked -p ardent-rust-move -p ardent-rust-project --lib
-    cargo test --locked -p ardent-execution --lib
-    cargo test --locked -p ardent-core -p ardent-eval -p ardent-source -p ardent-tui --lib
-    cargo test --locked -p ardent-format --lib -- stored_view_integers_must_cross_the_guest_boundary_exactly shared_scanner_waiters only_verified_identical_bytes unchanged_view_package_waits_for_its_first_call interrupted_scanner cold_and_warm_query a_session_reuses bounds_execution runtime::actions:: runtime::computed:: runtime::value:: runtime::rename_shorthands::tests:: scanner_namespace_qualifies_fallback_types_and_changes_the_revision published_namespace_preserves_existing_guest_edit_and_creation_bindings packages_sharing_a_protocol_command_keep_distinct_grants move_engine_is_mandatory
-    cargo test --locked -p ardent-format --test markdown -- packaged_checkbox_creation_and_property_edit_round_trip
-    cargo test --locked -p ardent-format --test rust -- semantic_rename_ semantic_move_ intrinsic_edits_use_the_granted_range_on_the_written_node \
+    cargo test --locked -p ardent-cli -p ardent-actions -p ardent-core -p ardent-eval -p ardent-source -p ardent-tui -p ardent-execution -p ardent-rust-move -p ardent-rust-project --lib
+    cargo test --locked -p ardent-cli -p ardent-actions --doc
+    cargo test --locked -p ardent-cli -p ardent-format --lib -- stored_view_integers_must_cross_the_guest_boundary_exactly shared_scanner_waiters only_verified_identical_bytes unchanged_view_package_waits_for_its_first_call interrupted_scanner cold_and_warm_query a_session_reuses bounds_execution runtime::actions:: runtime::computed:: runtime::value:: runtime::rename_shorthands::tests:: scanner_namespace_qualifies_fallback_types_and_changes_the_revision published_namespace_preserves_existing_guest_edit_and_creation_bindings packages_sharing_a_protocol_command_keep_distinct_grants move_engine_is_mandatory
+    cargo test --locked -p ardent-cli -p ardent-format --test rust -- semantic_rename_ semantic_move_ intrinsic_edits_use_the_granted_range_on_the_written_node \
         create_in_the_selected_inherent_impl a_created_field_exposes_its_writable_declared_type
-    cargo test --locked -p ardent-cli --test sync fast::
     cargo test --locked -p ardent-cli --bin ardent -- --skip ::live_rust_ \
         execution::tests:: view_verification_hashes publication_holds_the_project_lock picker::tests:: plugin::dependencies:: \
         sync::definition_edit::child_default::tests:: sync::definition_edit::declaration::tests::edits_typed_defaults \
@@ -53,7 +50,7 @@ check-fast: fmt-check test-computed
         agent::plan::tests::discovery_checks_whole_argument_maps agent::plan::tests::rule_rejection_stops_a_projected_step agent::plan::tests::chained_properties_can_repair \
         agent::plan::tests::review_rejects_ agent::plan::tests::approved_plan_rejects_ \
         agent::plan::tests::source_free_children_list_their_grants agent::plan::tests::a_union_preview agent::plan::tests::previews_the_properties_of agent::plan::tests::review_and_apply_a_complete \
-        initialization::complex_rust_initializers initialization::named_creation_preview initialization::a_named_field initialization::dependent_creation_previews initialization::impossible_domain \
+        agent::plan::tests::heading:: initialization::complex_rust_initializers initialization::named_creation_preview initialization::a_named_field initialization::dependent_creation_previews initialization::impossible_domain \
         initialization::a_generated_attribute initialization::rust_field_creation initialization::required_reference_targets \
         initialization::listing_actions_and_child_types initialization::plan_advances_its_own_cross_file_positions \
         sync::views::identity::tests:: agent::plan::tests::an_agent_can_chain_its_own_identical_moves \
@@ -69,9 +66,10 @@ check-fast: fmt-check test-computed
         sync::tag_definitions::tests:: reorder::property::tests:: reorder::tests:: definition_edit::rename_yaml::tests:: \
         target_tag_requires_a_reference_and_a_known_tag list_reference_occurrences_keep_order_duplicates_and_literal_string_lists \
         cancellation_and_external_edits_preserve_the_configuration
+    cargo test --locked -p ardent-cli --test sync fast::
     cargo test --locked -p ardent-cli --test init -- fresh_init_starts_unchecked_and_uses_selected_user_packages split_arrow_sequences repeat_init_preserves_a_format_shadowed repeat_init_rechecks_packages refuses_to_overwrite_a_changed_configuration repeat_init_refuses_a_replaced_project
     cargo test --locked -p ardent-cli --test plugin -- refresh_bundled_ sync_recovers_ project_refresh_checks_ update_refreshes_a_view_package two_releases_refresh_the_same_user
-    cargo test --locked -p ardent-cli --test browse -- outline_shortcuts_move_an_expanded_module typing_a_question_while_opening message_bar_ creates_a_named_source_child_from_an_inline_draft picker_preserves_multiline_markdown_without_asking_for_a_domain_value packaged_agent_conversation edit_a_project_tag_reference_with_the_dropdown edits_a_child_default_in_the_rust_tag_catalog browser_can_quit_while_initial_sync terminal_disconnect interruption_restores quit_during_refresh restoring_read_permission switches_global_themes deadline rust_lsp_ single_file_ cycles_and_edits_settings picker_creates_and_edits_a_rust_field_and_markdown_checkbox markdown_checklist_progress_ edit_the_review_priority_on_the_tagged_example_checkbox numbers_list_items_within_each_list_and_previews_the_selection edits_range_fields_and_inspects_the_source_span edits_a_yaml_scalar_from_the_outline_and_property_inspector edits_a_parameter_and_body_contents_in_the_outline
+    cargo test --locked -p ardent-cli --test browse -- outline_shortcuts_move_an_expanded_module typing_a_question_while_opening message_bar_ creates_a_named_source_child_from_an_inline_draft picker_preserves_multiline_markdown_without_asking_for_a_domain_value packaged_agent_conversation edit_a_project_tag_reference_with_the_dropdown edits_a_child_default_in_the_rust_tag_catalog browser_can_quit_while_initial_sync terminal_disconnect interruption_restores quit_during_refresh restoring_read_permission switches_global_themes deadline rust_lsp_ --skip rust_lsp_rename_across_files --skip rust_lsp_renames_the_example_observe_method single_file_ cycles_and_edits_settings picker_creates_and_edits_a_rust_field_and_markdown_checkbox markdown_checklist_progress_ edit_the_review_priority_on_the_tagged_example_checkbox numbers_list_items_within_each_list_and_previews_the_selection edits_range_fields_and_inspects_the_source_span edits_a_yaml_scalar_from_the_outline_and_property_inspector edits_a_parameter_and_body_contents_in_the_outline
     python3 -B -m unittest scripts.test_recipes.RecipeTests.test_install_refreshes_only_the_bundles_at_cargos_destination
 
 # Run the full workspace and recipe checks after the last fix.

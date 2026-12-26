@@ -9,6 +9,7 @@ name = "ardent"
 path = "src/main.rs"
 
 [dependencies]
+ardent-actions.workspace = true
 ardent-execution.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
 tempfile.workspace = true

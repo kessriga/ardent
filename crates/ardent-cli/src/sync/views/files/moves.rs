@@ -1,11 +1,12 @@
 //! A receipt survives cache deletion between destination publication and source removal.
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use ardent_core::view::ViewEntry;
+use ardent_core::view::{ViewEntry, ViewFile};
 use ardent_core::{layout, structure, yaml};
+#[cfg(test)]
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 
@@ -122,59 +123,201 @@ pub(in crate::sync::views) fn move_whole_view(
     Ok(true)
 }
 
-pub(in crate::sync::views) fn move_entry(
+type Arrivals = BTreeMap<PathBuf, Vec<(PathBuf, ViewEntry)>>;
+
+#[derive(Default)]
+pub(in crate::sync::views) struct Batch {
+    arrivals: Arrivals,
+    merged: BTreeMap<PathBuf, ViewFile>,
+    remaining: BTreeMap<PathBuf, ViewFile>,
+}
+
+impl Batch {
+    // Independent sets can still finish if a different move encounters a conflict.
+    pub(in crate::sync::views) fn prepare(
+        files: &Files,
+        updates: &BTreeMap<PathBuf, ViewFile>,
+        mut arrivals: Arrivals,
+    ) -> io::Result<Vec<Self>> {
+        let mut neighbors = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
+        for (destination, entries) in &arrivals {
+            for (source, _) in entries {
+                neighbors
+                    .entry(source.clone())
+                    .or_default()
+                    .push(destination.clone());
+                neighbors
+                    .entry(destination.clone())
+                    .or_default()
+                    .push(source.clone());
+            }
+        }
+        let mut groups = Vec::new();
+        while let Some(first) = neighbors.keys().next().cloned() {
+            let mut queue = vec![first];
+            let mut batch = Self::default();
+            while let Some(path) = queue.pop() {
+                if let Some(paths) = neighbors.remove(&path) {
+                    queue.extend(paths);
+                    if let Some(entries) = arrivals.remove(&path) {
+                        batch.arrivals.insert(path, entries);
+                    }
+                }
+            }
+            batch.resolve(files, updates)?;
+            groups.push(batch);
+        }
+        Ok(groups)
+    }
+
+    fn resolve(&mut self, files: &Files, updates: &BTreeMap<PathBuf, ViewFile>) -> io::Result<()> {
+        let current = |path: &Path| {
+            updates
+                .get(path)
+                .or_else(|| files.get(path).map(|stored| &stored.view))
+        };
+        let mut outgoing = BTreeMap::<&Path, Vec<&ViewEntry>>::new();
+        for (path, entries) in &self.arrivals {
+            let mut merged = current(path).cloned().unwrap_or_default();
+            for (source, entry) in entries {
+                outgoing.entry(source).or_default().push(entry);
+            }
+            super::merge_entries(
+                &mut merged,
+                entries.iter().map(|(_, entry)| entry.clone()).collect(),
+            );
+            self.merged.insert(path.clone(), merged);
+        }
+        for (source, entries) in outgoing {
+            let original = self
+                .merged
+                .get(source)
+                .or_else(|| current(source))
+                .ok_or_else(|| io::Error::other("missing source view"))?;
+            self.remaining
+                .insert(source.to_owned(), without_entries(original, &entries)?);
+        }
+        Ok(())
+    }
+
+    pub(in crate::sync::views) fn writes(&self) -> impl Iterator<Item = (&Path, &ViewFile)> {
+        self.merged
+            .iter()
+            .chain(&self.remaining)
+            .map(|(path, view)| (path.as_path(), view))
+    }
+
+    pub(in crate::sync::views) fn publish(
+        self,
+        root: &Path,
+        files: &mut Files,
+        limit: usize,
+    ) -> io::Result<()> {
+        if self.arrivals.len() == 1
+            && self.remaining.len() == 1
+            && let Some((destination, entries)) = self.arrivals.first_key_value()
+            && let Some((source, _)) = self.remaining.first_key_value()
+            && move_whole_view(root, files, source, destination, entries.len())?
+        {
+            return Ok(());
+        }
+        // A file can be both a source and a destination. Save every arrival before removing originals.
+        let mut receipts = Vec::new();
+        let mut targets = BTreeMap::<&Path, HashSet<&Path>>::new();
+        for (destination, view) in self.merged {
+            let (path, entries) = self
+                .arrivals
+                .get_key_value(&destination)
+                .ok_or_else(|| io::Error::other("missing incoming entries"))?;
+            let (first, _) = entries
+                .first()
+                .ok_or_else(|| io::Error::other("empty move"))?;
+            let text = serialize(&view, limit)?;
+            parse_view(path, text.as_bytes())?;
+            let target = files.entry(destination).or_default();
+            target.check_revision(root, path)?;
+            for (source, entry) in entries {
+                targets.entry(source).or_default().insert(path);
+                let movement = Move {
+                    schema: 1,
+                    source: source.clone(),
+                    destination: path.clone(),
+                    entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
+                };
+                receipts.push(movement.record(root)?);
+            }
+            target.publish(root, path, view, first, &text, || Ok(()))?;
+        }
+        for (source, remaining) in self.remaining {
+            for destination in targets
+                .get(source.as_path())
+                .ok_or_else(|| io::Error::other("missing move destinations"))?
+            {
+                files
+                    .get(*destination)
+                    .ok_or_else(|| io::Error::other("missing destination view"))?
+                    .check_revision(root, destination)?;
+            }
+            files
+                .get_mut(&source)
+                .ok_or_else(|| io::Error::other("missing source view"))?
+                .save(root, &source, remaining)?;
+        }
+        for receipt in receipts {
+            fs::remove_file(root.join(receipt))?;
+        }
+        layout::sync_dir(&root.join(RECEIPTS))
+    }
+}
+
+#[cfg(test)]
+pub(super) fn move_entries(
     root: &Path,
     files: &mut Files,
     source: &Path,
     destination: &Path,
-    entry: &ViewEntry,
+    entries: &[&ViewEntry],
 ) -> io::Result<()> {
-    move_with_limit(root, files, source, destination, entry, MAX_SOURCE_BYTES)
+    move_with_limit(root, files, source, destination, entries, MAX_SOURCE_BYTES)
 }
 
+#[cfg(test)]
 pub(super) fn move_with_limit(
     root: &Path,
     files: &mut Files,
     source: &Path,
     destination: &Path,
-    entry: &ViewEntry,
+    entries: &[&ViewEntry],
     limit: usize,
 ) -> io::Result<()> {
-    let movement = Move {
-        schema: 1,
-        source: source.to_owned(),
-        destination: destination.to_owned(),
-        entry: structure::content_hash(yaml::to_string(entry)?.as_bytes()),
-    };
-    let target = files.entry(destination.to_owned()).or_default();
-    let mut view = target.view.clone();
-    view.insert_by_id(entry.clone());
-    let text = serialize(&view, limit)?;
-    target.check_revision(root, destination)?;
-    let receipt = movement.record(root)?;
-    target.publish(root, destination, view, source, &text, || Ok(()))?;
-    target.check_revision(root, destination)?;
-    remove_entry(root, files, source, entry)?;
-    remove_receipt(root, &receipt)
+    let arrivals = [(
+        destination.to_owned(),
+        entries
+            .iter()
+            .map(|&entry| (source.to_owned(), entry.clone()))
+            .collect(),
+    )]
+    .into();
+    for batch in Batch::prepare(files, &BTreeMap::new(), arrivals)? {
+        batch.publish(root, files, limit)?;
+    }
+    Ok(())
 }
 
-fn remove_entry(
-    root: &Path,
-    files: &mut Files,
-    source: &Path,
-    entry: &ViewEntry,
-) -> io::Result<()> {
-    let stored = files
-        .get_mut(source)
-        .ok_or_else(|| io::Error::other("source view is missing"))?;
-    let mut view = stored.view.clone();
-    let index = view
-        .entries
-        .iter()
-        .position(|e| e == entry)
-        .ok_or_else(|| io::Error::other("source entry changed during move"))?;
-    view.entries.remove(index);
-    stored.save(root, source, view)
+fn without_entries(original: &ViewFile, entries: &[&ViewEntry]) -> io::Result<ViewFile> {
+    let mut pending: BTreeMap<_, _> = entries.iter().map(|&entry| (&entry.id, entry)).collect();
+    let mut view = original.clone();
+    view.entries.retain(|entry| {
+        if pending.get(&entry.id) == Some(&entry) {
+            pending.remove(&entry.id);
+            return false;
+        }
+        true
+    });
+    if !pending.is_empty() {
+        return Err(io::Error::other("source entry changed during move"));
+    }
+    Ok(view)
 }
 
 fn remove_receipt(root: &Path, receipt: &Path) -> io::Result<()> {
@@ -306,8 +449,11 @@ pub(super) fn finish(root: &Path, files: &mut Files, pending: &Move) -> io::Resu
             if structure::content_hash(yaml::to_string(entry)?.as_bytes()) == pending.entry
                 && target.view.entries.contains(entry)
             {
-                let entry = entry.clone();
-                remove_entry(root, files, &pending.source, &entry)?;
+                let next = without_entries(&source.view, &[entry])?;
+                files
+                    .get_mut(&pending.source)
+                    .ok_or_else(|| io::Error::other("missing source view"))?
+                    .save(root, &pending.source, next)?;
                 break;
             }
         }

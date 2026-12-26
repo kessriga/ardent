@@ -1,0 +1,124 @@
+## ADDED Requirements
+
+### Requirement: Reproduce a published Markdown heading rename
+
+After a verified heading rename, a fresh sync without cached structures or diagnostics SHALL reproduce the checked node
+paths, tag assignments, view entry identities, effective values, reference targets, backlinks and diagnostics. Sync
+SHALL finish any outstanding authored updates for a committed rename exactly once and preserve conflicting external
+edits. Sync SHALL never publish a rejected rename.
+
+#### Scenario: Rebuild without cached structures
+
+- **GIVEN** a heading named `Plan` has a stored priority of 3, a tag assignment and a child
+- **AND** a view entry on `other.md#Index` references the heading and a project declaration references the child
+- **WHEN** Ardent renames the heading to `Design` and the reader rebuilds the cache with `ardent sync`
+- **THEN** the same view entry IDs and tag assignment follow the renamed nodes and the priority remains 3
+- **AND** the two references use the new node paths and the heading's backlink leads to the original entry
+- **AND** the same effective values and diagnostics appear after reopening the project
+
+#### Scenario: A quote disappears and the entry needs an ID
+
+- **GIVEN** a view entry quotes the old heading title and lacks an ID and creation time
+- **AND** an unrelated view also lacks entry metadata
+- **WHEN** Ardent saves the rename and refreshes the outline
+- **THEN** it uses the checked entry with its new ID and creation time, marks the quote unconfirmed and clears its line
+  range
+- **AND** it leaves the unrelated view unchanged
+- **AND** a later sync keeps the same ID, creation time and quote status
+
+#### Scenario: Moving an entry changes which backlink a plugin sees first
+
+- **GIVEN** two view entries reference the same node and a plugin stores the first backlink's summary in two other
+  entries
+- **AND** a heading rename moves the first entry after the second
+- **AND** only one of the entries that store the summary links directly to the heading
+- **WHEN** a caller saves the rename directly or with approval
+- **THEN** both entries already contain the second entry's summary when the action finishes
+- **AND** a preview shows the indirect change before approval
+- **AND** the rename leaves an unrelated stale field unchanged
+- **AND** a fresh sync without cached structures leaves the moved entry and both updated entries unchanged
+
+#### Scenario: Stored references omit a contributing entry
+
+- **GIVEN** a changed entry reads a backlink list and a contributing entry has missing or orphaned references
+- **WHEN** a caller saves a heading rename directly or with approval
+- **THEN** the rename rebuilds the contributing references from the fields even when the initial lookup was empty
+- **AND** a fresh sync leaves the references, order and stored summary unchanged
+
+#### Scenario: A backlink comes from the wrong view
+
+- **GIVEN** a changed entry reads a summary from a backlink stored in the wrong file
+- **WHEN** the rename moves that contributor to its own view and assigns IDs
+- **THEN** preview and publication use the final order in the destination
+- **AND** a fresh sync preserves both views and the stored summary
+
+#### Scenario: A backlink target changed names outside Ardent
+
+- **GIVEN** another editor renamed a heading in a separate file and a saved reference still uses its old name
+- **WHEN** a heading edit reads backlinks to the new name and the fingerprint identifies the same heading
+- **THEN** direct and approved execution recover the reference and store the summary from the resulting order
+- **AND** rebuilding the cache preserves the reference and summary
+
+#### Scenario: A plugin adds a link while normalizing a field
+
+- **GIVEN** a plugin reads another outline and its updated field now links to a node
+- **WHEN** a heading edit reads that node's backlinks
+- **THEN** the edit includes the new link, its reference and the resulting summary
+- **AND** unrelated field repairs wait for standalone sync
+- **AND** a fresh sync preserves the contributing entries and the stored summary
+
+#### Scenario: A second move restores the original backlink order
+
+- **GIVEN** a plugin stores the first backlink's summary in two other entries and one has a stale summary
+- **WHEN** a heading rename moves two entries and the second move restores the original first backlink
+- **THEN** the preview omits both entries that store the summary and the rename leaves their contents unchanged
+- **AND** standalone sync updates the stale summary
+
+#### Scenario: A plugin changes an entry stored under the wrong source file
+
+- **GIVEN** an entry stored under `a.md` belongs to `z.md` and reads the outline of `notes.md` by filename
+- **WHEN** renaming a heading in `notes.md` changes the entry's stored fields
+- **THEN** the rename moves the entry to `z.md` and uses its destination to determine backlink order
+- **AND** a fresh sync preserves both the location and the summaries
+
+#### Scenario: Incoming entries have no IDs
+
+- **GIVEN** several entries without IDs will move into the same view and a plugin stores the first backlink's summary
+- **WHEN** a reader repeats the preview and executes the original approval without editing any files
+- **THEN** the previews agree and the saved summary matches the approved order
+- **AND** a fresh sync preserves that order
+
+#### Scenario: A sibling loses its numbered suffix
+
+- **GIVEN** `notes.md` contains two sibling headings named `Plan`
+- **WHEN** Ardent renames `notes.md#Plan.1` to `notes.md#Design` and the reader runs sync again
+- **THEN** the former `notes.md#Plan.2` keeps its own stored fields and restrictions at `notes.md#Plan`
+- **AND** incoming references to the two sections and their children still identify their original targets
+
+#### Scenario: The source reached disk before the views
+
+- **WHEN** publication stops after replacing the source and the action's time window closes before the next sync
+- **THEN** sync finishes the matching view and declaration updates without repeating the source edit
+- **AND** a second sync leaves the same entries and references in place
+- **WHEN** an external edit instead conflicts with a pending replacement
+- **THEN** sync names the file and keeps both the external edit and the recovery record
+
+#### Scenario: A view changes between the last scan and refresh
+
+- **GIVEN** the new node path will make a reference in the view live, with or without a change to the stored entry
+- **WHEN** another editor saves the view after the scan but before the last revision check
+- **THEN** Ardent preserves the view and stops before writing the source
+- **WHEN** the editor saves the view after the source exchange but before refresh
+- **THEN** Ardent reports a refresh conflict and preserves both the renamed heading and the editor's view
+
+#### Scenario: Several entries move into an existing view
+
+- **WHEN** sync moves a group of entries from one view into another
+- **THEN** the destination has the same order as if sync had inserted each arriving entry by ID
+- **AND** an interruption after saving the destination leaves each move recoverable without duplicating or losing an
+  entry
+
+#### Scenario: Publication never started
+
+- **WHEN** the action fails its last check after staging and the reader runs sync twice
+- **THEN** neither sync applies any part of the rejected rename or reports an outstanding rename to finish

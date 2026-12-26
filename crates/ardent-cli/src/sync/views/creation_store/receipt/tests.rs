@@ -252,7 +252,7 @@ entries:
             OLD,
             NEW,
             (&paths, None),
-            (&BTreeMap::new(), &Default::default()),
+            (&BTreeMap::new(), &Default::default(), None),
             (&target, Some(&replacement)),
         )?;
         let view = draft()?;

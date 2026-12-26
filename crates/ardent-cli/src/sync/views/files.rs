@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use crate::staging::Stage;
 use ardent_core::layout;
 use ardent_core::structure;
-use ardent_core::view::ViewFile;
+use ardent_core::view::{ViewEntry, ViewFile};
 use ardent_core::yaml;
 use ardent_format::MAX_SOURCE_BYTES;
 
@@ -364,6 +364,31 @@ impl Stored {
     }
 }
 
+/// Match repeated insert_by_id without disturbing the order of existing entries.
+pub(super) fn merge_entries(view: &mut ViewFile, mut arrivals: Vec<ViewEntry>) {
+    if arrivals.len() == 1
+        && let Some(entry) = arrivals.pop()
+    {
+        view.insert_by_id(entry);
+        return;
+    }
+    arrivals.sort_by(|a, b| a.id.cmp(&b.id));
+    if view.entries.is_empty() {
+        view.entries = arrivals;
+        return;
+    }
+    let mut merged = Vec::with_capacity(view.entries.len() + arrivals.len());
+    let mut incoming = arrivals.into_iter().peekable();
+    for entry in view.entries.drain(..) {
+        while let Some(next) = incoming.next_if(|next| next.id < entry.id) {
+            merged.push(next);
+        }
+        merged.push(entry);
+    }
+    merged.extend(incoming);
+    view.entries = merged;
+}
+
 pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
     let text = yaml::to_string(view)?;
     if text.len() > limit {
@@ -375,9 +400,9 @@ pub(super) fn serialize(view: &ViewFile, limit: usize) -> io::Result<String> {
 }
 
 mod moves;
+pub(super) use moves::{Batch, pending_endpoints, recover};
 #[cfg(test)]
-use moves::{Move, finish};
-pub(super) use moves::{move_entry, move_whole_view, pending_endpoints, recover};
+use moves::{Move, finish, move_entries, move_whole_view};
 
 #[cfg(test)]
 mod tests;

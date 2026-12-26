@@ -13,7 +13,7 @@ use super::{
 };
 
 mod sources;
-use crate::sync::{actions, config_references, settings, source, source_insertion};
+use crate::sync::{Project, actions, config_references, settings, source, source_insertion};
 pub(super) use sources::remember;
 
 #[derive(Clone, Default)]
@@ -35,48 +35,137 @@ pub(crate) fn suffix(root: &Path, file: &str) -> io::Result<Option<String>> {
 }
 
 fn read(root: &Path, files: &BTreeSet<&str>) -> io::Result<BTreeMap<String, String>> {
+    read_matching(root, files, |_| true)
+}
+
+fn read_matching(
+    root: &Path,
+    files: &BTreeSet<&str>,
+    include: impl Fn(&str) -> bool,
+) -> io::Result<BTreeMap<String, String>> {
     if files.is_empty() {
         return Ok(BTreeMap::new());
     }
     let views = sources::for_sources(root, files)?;
     let bytes = read_regular(root, Path::new(config::FILE_NAME))?;
-    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+    from_views(root, &views, &bytes, include)
+}
+
+fn from_views(
+    root: &Path,
+    views: &Files,
+    bytes: &[u8],
+    include: impl Fn(&str) -> bool,
+) -> io::Result<BTreeMap<String, String>> {
+    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
     let config = settings::project(root, text, settings::Read::Browse).map_err(io::Error::other)?;
     let references = config_references::yaml::occurrences(text)?;
-    Ok(position_hashes(
-        &views,
+    Ok(matching_positions(
+        views,
         &references,
         &config.tag_definitions,
+        include,
     ))
+}
+
+/// Evidence for the numbered subtrees that identify the receiver, owners and rule inputs.
+#[derive(Serialize)]
+pub(in crate::sync) struct HeadingPositions {
+    roots: BTreeSet<String>,
+    hashes: BTreeMap<String, String>,
+}
+
+impl HeadingPositions {
+    pub(in crate::sync) fn capture<'a>(
+        dir: &Path,
+        paths: impl Iterator<Item = &'a str>,
+    ) -> io::Result<Self> {
+        let roots = paths
+            .filter_map(|path| {
+                std::iter::successors(Some(path), |node| outline::parent_path(node))
+                    .take_while(|node| numbered(node))
+                    .last()
+                    .map(str::to_owned)
+            })
+            .collect::<BTreeSet<_>>();
+        let files = roots
+            .iter()
+            .map(|path| outline::source_file(path))
+            .collect::<BTreeSet<_>>();
+        let hashes = read_matching(dir, &files.iter().map(String::as_str).collect(), |path| {
+            Self::includes(&roots, path)
+        })?;
+        Ok(Self { roots, hashes })
+    }
+
+    fn includes(roots: &BTreeSet<String>, path: &str) -> bool {
+        std::iter::successors(Some(path), |node| outline::parent_path(node))
+            .any(|node| roots.contains(node))
+    }
+
+    pub(super) fn verify(&self, dir: &Path, views: &Files, config: &[u8]) -> io::Result<()> {
+        if self.roots.is_empty() {
+            return Ok(());
+        }
+        let current = from_views(dir, views, config, |path| Self::includes(&self.roots, path))?;
+        if let Some(file) = self
+            .hashes
+            .keys()
+            .chain(current.keys())
+            .find(|file| self.hashes.get(*file) != current.get(*file))
+        {
+            return Err(changed(file));
+        }
+        Ok(())
+    }
 }
 
 /// The selected file contents belong to one candidate. A plan advances only the
 /// authored positions, since its earlier steps may have published new links.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ReviewedReferences {
+    providers: BTreeMap<String, String>,
     sources: BTreeMap<String, String>,
     tag_views: actions::TagRevisions,
     pub(in crate::sync) positions: PositionDependencies,
 }
 
 impl ReviewedReferences {
-    pub(super) fn observe_source(&mut self, path: &str, revision: &str) {
+    pub(super) fn observe_source(&mut self, path: &str, revision: &str, provider: &str) {
         let file = actions::source_file(path);
         if numbered(path) {
             self.positions.0.insert(file.clone(), None);
+        }
+        self.observe_owner(file, revision, Some(provider));
+    }
+
+    pub(in crate::sync) fn observe_provider(&mut self, file: &str, provider: &str) {
+        self.providers
+            .entry(file.to_owned())
+            .or_insert_with(|| provider.to_owned());
+    }
+
+    pub(in crate::sync) fn observe_owner(
+        &mut self,
+        file: String,
+        revision: &str,
+        provider: Option<&str>,
+    ) {
+        if let Some(provider) = provider {
+            self.observe_provider(&file, provider);
         }
         self.sources
             .entry(file)
             .or_insert_with(|| revision.to_owned());
     }
 
-    pub(super) fn observe_tags(&mut self, path: &Path, digest: &Option<String>) {
+    pub(in crate::sync) fn observe_tags(&mut self, path: &Path, digest: &Option<String>) {
         self.tag_views
             .entry(path.to_owned())
             .or_insert_with(|| digest.clone());
     }
 
-    pub(super) fn bind(
+    pub(in crate::sync) fn bind(
         mut self,
         root: &Path,
         candidate: impl Serialize,
@@ -103,8 +192,21 @@ impl ReviewedReferences {
         root: &Path,
         locked: Option<(&str, &[u8])>,
     ) -> io::Result<()> {
+        self.positions.verify(&root.join(ARDENT_DIR), None)?;
+        self.verify_values(root, locked)
+    }
+
+    pub(in crate::sync) fn verify_heading(
+        self,
+        project: &Project,
+        locked: (&str, &[u8]),
+    ) -> io::Result<()> {
+        self.verify_values(&project.root, Some(locked))?;
+        actions::discovery::verify_providers(project, self.providers)
+    }
+
+    fn verify_values(&self, root: &Path, locked: Option<(&str, &[u8])>) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
-        self.positions.verify(&dir, None)?;
         for (file, revision) in &self.sources {
             let current = match locked {
                 Some((local, bytes)) if local == file => structure::content_hash(bytes),
@@ -140,9 +242,9 @@ fn source_hash(revision: &str) -> &str {
 }
 
 #[derive(Debug)]
-pub(super) struct ReviewedCandidate {
+pub(in crate::sync) struct ReviewedCandidate {
     pub(super) content_digest: String,
-    pub(super) references: ReviewedReferences,
+    pub(in crate::sync) references: ReviewedReferences,
 }
 
 impl ReviewedCandidate {
@@ -250,13 +352,22 @@ pub(super) fn position_hashes(
     references: &[String],
     definitions: &TagDefinitions,
 ) -> BTreeMap<String, String> {
+    matching_positions(views, references, definitions, |_| true)
+}
+
+fn matching_positions(
+    views: &Files,
+    references: &[String],
+    definitions: &TagDefinitions,
+    include: impl Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
     let mut hashes = BTreeMap::new();
     let fixed_strings = definitions.fixed_string_fields();
     for (view_path, stored) in views {
         let project = super::tags::is_tag_file(view_path).then_some(&fixed_strings);
         for (index, entry) in stored.view.entries.iter().enumerate() {
             entry.visit_node_paths(project, |path| {
-                if !numbered(path) {
+                if !numbered(path) || !include(path) {
                     return;
                 }
                 let digest = hashes
@@ -274,7 +385,10 @@ pub(super) fn position_hashes(
             });
         }
     }
-    for path in references.iter().filter(|path| numbered(path)) {
+    for path in references
+        .iter()
+        .filter(|path| numbered(path) && include(path))
+    {
         let digest = hashes
             .entry(actions::source_file(path))
             .or_insert_with(blake3::Hasher::new);
