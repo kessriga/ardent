@@ -64,8 +64,10 @@ check. Give enabled view plugins the proposed outlines and backlinks when they n
 invalid manifests and reject a rename that would change one.
 
 Use one in-memory engine to resolve the project before deciding what a heading edit will publish. When all outlines are
-available, a rename uses the same fingerprint matches as sync for anchors and references in every file. With only the
-edited outline, limit fingerprint recovery to that document. Use staged source bytes for quotes in either case.
+available, a rename uses the same fingerprint matches as sync for anchors and references in every file. Load the other
+outlines if the edited outline cannot resolve all paths in an affected entry. Include inline markers even when the
+stored references omit them. A matching fingerprint alone leaves an unrelated anchor from another file for standalone
+sync. Use staged source bytes for quotes.
 
 When view plugins run, resolve all entries, including their destinations, IDs, field values and references. A plugin can
 create the first link to a target when it normalizes a field. Selecting entries any earlier can hide that link.
@@ -98,8 +100,10 @@ between preview and execution. Independent previews can still allocate fresh cre
 For a heading edit, overlay the planned writes on the stored views and give the plugins that snapshot. Compare each
 plugin's result on the same input in the original and proposed projects. Include indirect changes in review. Recheck
 each contributor's resolved fields against the entries that will reach disk. Follow reads from both field checks and
-summaries. If the required entries change, select again from the resolved project. A temporary change in backlink order
-can disappear after another move. Leave unrelated stale fields and locations for standalone sync.
+summaries. If the required entries change, select again from the resolved project. When a move restores the original
+backlink order, keep checking the reads that required that move. Leave the reader's fields alone if its result is
+unchanged. Validate every entry the rename rewrites, including one that stops contributing a backlink. Leave unrelated
+stale fields and locations for standalone sync.
 
 The reconciliation engine decides which entries change, which summaries they read and which files publication will
 replace. Key each affected entry by original file and position. Track why it participates, its destination and its

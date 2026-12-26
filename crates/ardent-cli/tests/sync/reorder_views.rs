@@ -667,6 +667,114 @@ entries:
 }
 
 #[test]
+fn retiring_a_backlink_still_checks_the_rewritten_entry() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n")?;
+    project.write("b.md", "# B\n")?;
+    project.write("z.md", "# @[README.md#Readme]\n")?;
+    write_view(
+        &project,
+        "a",
+        "a.md#A",
+        "link: '@[notes.md#Plan]', target: 'README.md#Readme'",
+    )?;
+    write_view(
+        &project,
+        "b",
+        "b.md#B",
+        "text: First, file: z.md, link: '@[a.md#A]', summary-error: Broken",
+    )?;
+    assert!(project.sync()?.stderr().contains("summary:"));
+    project.write("z.md", "# Plain\n")?;
+    let provider = project.path(&view("b"));
+    let before = fs::read_to_string(&provider)?;
+    assert!(before.contains("@[README.md#Readme]"));
+    for command in ["preview", "run"] {
+        let result = heading_action(&project, &[command])?;
+        assert_ne!(result.code(), Some(0));
+        let error = result.stderr();
+        assert!(
+            error.contains("views/b.md/") && error.contains("summary:"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&provider)?, before);
+        assert_eq!(fs::read_to_string(project.path("notes.md"))?, "# Plan\n");
+    }
+
+    fs::write(
+        &provider,
+        before.replace("summary-error: Broken", "target: 'd.md#D'"),
+    )?;
+    project.write("d.md", "# D\n")?;
+    write_view(&project, "d", "d.md#D", "text: Third, link: '@[d.md#D]'")?;
+    let review = heading_review(&project)?;
+    publish_heading(&project, &review)?;
+    let saved = fs::read_to_string(&provider)?;
+    assert!(saved.contains("link-summary: Third") && saved.contains("last-label: Plain"));
+    let nested = project.path(&view("d"));
+    let references = fs::read_to_string(&nested)?;
+    assert!(references.contains("refs:"));
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(provider)?, saved);
+    assert_eq!(fs::read_to_string(nested)?, references);
+    Ok(())
+}
+
+#[test]
+fn a_recovered_move_preserves_backlink_order_without_rewriting_the_reader() -> TestResult {
+    // The stored summary can also happen to agree with the temporary order.
+    for initial in ["First", "Second"] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n")?;
+        project.write("b.md", "# Z\n\nunique move\n")?;
+        project.write("y.md", "# Y\n")?;
+        write_view(
+            &project,
+            "a",
+            "notes.md#Design",
+            &format!("text: {initial}, link: '@[README.md#Readme]'"),
+        )?;
+        write_view(
+            &project,
+            "b",
+            "b.md#Z",
+            "text: Second, link: '@[README.md#Readme]'",
+        )?;
+        write_view(&project, "y", "y.md#Y", "target: 'README.md#Readme'")?;
+        project.sync()?.assert_success();
+
+        let reader = project.path(&view("y"));
+        let stale = fs::read_to_string(&reader)?;
+        assert!(stale.contains(&format!("link-summary: {initial}")));
+        let first = project.path(&view("a"));
+        fs::write(
+            &first,
+            fs::read_to_string(&first)?.replace(&format!("text: {initial}"), "text: Updated"),
+        )?;
+        project.write("b.md", "# B\n")?;
+        project.write("z.md", "# Z\n\nunique move\n")?;
+        let review = heading_review(&project)?;
+        let notes = review["notes"].to_string();
+        assert!(
+            notes.contains("z.md#Z") && !notes.contains("y.md#Y"),
+            "{notes}"
+        );
+        publish_heading(&project, &review)?;
+        assert!(project.path(&view("z")).exists());
+        assert!(!project.path(&view("b")).exists());
+        assert_eq!(fs::read_to_string(&reader)?, stale);
+        project.sync()?.assert_success();
+        assert!(fs::read_to_string(reader)?.contains("link-summary: Updated"));
+    }
+    Ok(())
+}
+
+#[test]
 fn temporary_backlink_order_leaves_unaffected_entries_alone() -> TestResult {
     let project = Project::new()?;
     install_test_view(&project)?;
@@ -805,10 +913,42 @@ fn repaired_ids_keep_the_approved_backlink_order() -> TestResult {
 }
 
 #[test]
-fn unrelated_plugin_activation_and_summary_failure_keep_approval() -> TestResult {
+fn foreign_paths_in_a_rewritten_entry_resolve_before_plugin_activation() -> TestResult {
     let project = Project::new()?;
     install_test_view(&project)?;
     project.write("notes.md", "# Plan\n")?;
+    project.write("other.md", "# Old\n\nunique index body\n")?;
+    project.write("b.md", "# B\n\nunique owner\n")?;
+    let original = ".ardent/views/b.md/comments.yaml";
+    project.write(original, "schema: 1\nentries:\n- anchor: {path: 'b.md#B', fingerprint: '0000000000000000', status: confirmed}\n  fields: {note: 'See @[notes.md#Plan] and @[other.md#Old]'}\n")?;
+    project.sync()?.assert_success();
+    project.write("other.md", "# Index\n\nunique index body\n")?;
+    project.write("b.md", "# Gone\n")?;
+    project.write("z.md", "# B\n\nunique owner\n")?;
+    let review = heading_review(&project)?;
+    let notes = review["notes"].to_string();
+    assert!(
+        notes.contains("z.md#B") && notes.contains("@[other.md#Index]"),
+        "{notes}"
+    );
+    write_view(&project, "b", "b.md#Gone", "text: Unrelated")?;
+    assert_eq!(heading_review(&project)?, review);
+    publish_heading(&project, &review)?;
+    assert!(!project.path(original).exists());
+    let moved = project.path(".ardent/views/z.md/comments.yaml");
+    let saved = fs::read_to_string(&moved)?;
+    assert!(saved.contains("@[notes.md#Design] and @[other.md#Index]"));
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(moved)?, saved);
+    Ok(())
+}
+
+#[test]
+fn unrelated_plugin_activation_and_summary_failure_keep_approval() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n## Child\n")?;
     project.write("a.md", "# A\n")?;
     project.sync()?.assert_success();
     let review = heading_review(&project)?;
@@ -827,9 +967,14 @@ fn unrelated_plugin_activation_and_summary_failure_keep_approval() -> TestResult
     );
     let unrelated = project.path(&view("a"));
     let saved = fs::read(&unrelated)?;
+    // This missing anchor has the same fingerprint as Plan.
+    let comment = ".ardent/views/missing.md/comments.yaml";
+    let stored = "schema: 1\nentries:\n- anchor: {path: 'missing.md#Old', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: Unrelated}\n";
+    project.write(comment, stored)?;
     assert_eq!(heading_review(&project)?, review);
     publish_heading(&project, &review)?;
     assert_eq!(fs::read(unrelated)?, saved);
+    assert_eq!(fs::read_to_string(project.path(comment))?, stored);
     Ok(())
 }
 

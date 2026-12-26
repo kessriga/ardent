@@ -318,7 +318,7 @@ impl Engine<'_> {
                     Some(&mut summaries),
                 )?;
             }
-            let indirect = selected.check_fields(
+            selected.check_fields(
                 self.index,
                 self.files,
                 &result.candidates,
@@ -326,7 +326,7 @@ impl Engine<'_> {
                 &mut previous,
                 &mut errors,
             )?;
-            let targets = selected.validate(
+            let observed = selected.validate(
                 &plan,
                 self.files,
                 summaries,
@@ -334,7 +334,6 @@ impl Engine<'_> {
                 self.plugins,
                 &mut errors,
             )?;
-            let observed = scope::Dependencies { indirect, targets };
             if observed != dependencies {
                 dependencies = observed;
                 continue;

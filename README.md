@@ -1239,8 +1239,8 @@ If a stored path has disappeared, Ardent checks other tracked files before it tr
 preview includes declaration references that follow the heading. If several nodes match, Ardent marks the chosen match
 as unconfirmed and keeps the previous path. View plugins check the proposed values using the backlink order after the
 move. If a plugin stores the first backlink's summary, the rename saves the new summary even when the entry has no
-direct link to the heading. To find these changes, Ardent may read all tracked outlines when a stored view uses an
-enabled plugin. Review shows field changes alongside reference updates.
+direct link to the heading. Ardent may read all tracked outlines when a stored view uses an enabled plugin or when an
+affected entry has an anchor or reference in another file. Review shows field changes alongside reference updates.
 
 Adding an unrelated view leaves approval valid. Sync still reports a broken backlink summary. Fix it before renaming a
 heading if the rename changes that entry or reads its summary, even through another summary. An existing summary error

@@ -168,6 +168,7 @@ impl Relocation<'_> {
         text: &str,
         document: Document<'_>,
         plugins: &ViewPlugins,
+        reverse: &BTreeMap<String, String>,
     ) -> io::Result<(Context, bool)> {
         let local = || {
             let mut context = Context::default();
@@ -206,16 +207,26 @@ impl Relocation<'_> {
                 index.node_type(&link.path).is_none()
                     && index.matching_paths(&link.fingerprint).next().is_some()
             };
-            all.values()
-                .flat_map(|file| &file.view.entries)
-                .any(|entry| {
-                    (outline::source_file(&entry.anchor.link.path) == document.file
+            all.iter().any(|(path, file)| {
+                let literals = tags::is_tag_file(path).then_some(&self.literals);
+                file.view.entries.iter().any(|entry| {
+                    if (outline::source_file(&entry.anchor.link.path) == document.file
                         && missing(&entry.anchor.link))
                         || entry.refs.iter().any(missing)
+                    {
+                        return true;
+                    }
+                    // A rewritten entry must resolve all its paths, including uncached markers.
+                    let mut touched = false;
+                    let mut outside = false;
+                    entry.visit_node_paths(literals, |path| {
+                        touched |= outline::remap_path(reverse, path).is_some();
+                        outside |= index.node_type(path).is_none();
+                    });
+                    touched && outside
                 })
-                || config_references::metadata(text)?.iter().any(missing)
+            }) || config_references::metadata(text)?.iter().any(missing)
         };
-        // Exact links need only this file. Fingerprint ties and view snapshots need the project.
         let project = needs_matches || !plugins.loaded.is_empty();
         if project {
             context = local();
@@ -331,14 +342,15 @@ impl Relocation<'_> {
         if let Some(document) = heading {
             let raw = effects.rewritten.config.as_deref().unwrap_or(text);
             let mut plugins = ViewPlugins::load(dir, raw, &all)?;
-            let (context, project) = self.heading_context(dir, &all, raw, document, &plugins)?;
-            effects.project_matches = project;
-            let index = context.index();
             let reverse: BTreeMap<_, _> = self
                 .paths
                 .iter()
                 .map(|(old, new)| (new.clone(), old.clone()))
                 .collect();
+            let (context, project) =
+                self.heading_context(dir, &all, raw, document, &plugins, &reverse)?;
+            effects.project_matches = project;
+            let index = context.index();
             effects.destinations = index
                 .nodes()
                 .filter(|node| outline::remap_path(&reverse, &node.path).is_some())

@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 11:00'
+updated_date: '2026-12-26 11:34'
 labels: []
 dependencies:
   - TASK-68
@@ -130,6 +130,10 @@ Resolve candidate anchors, references and plugin fields against the same availab
 entries and the actual backlink reads to select the rename's publication scope. Verify direct and approved renames with
 external moves, retargeted references, plugin-derived links, changed approvals, unrelated stale entries and a cache-free
 sync.
+
+Use the same definition of an edit for review and validation. Preserve the backlink reads that justify a move when the
+resulting order leaves a reader unchanged. Load foreign outlines for affected entries even when no view plugin runs.
+Reproduce each case through the CLI, run the timed fast gate and review which module owns each decision.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -302,4 +306,15 @@ compile-fail checks. All 109 temporary CLI cases passed. Direct and approved edi
 targets and plugin-derived links agreed with cache-free sync. An old approval failed before writing when its contributor
 moved. Interrupted moves of 32 and 64 entries recovered without duplicates. The debug preview of 320 moves took 0.37
 seconds and peaked at 125 MiB. All 21 OpenSpec checks passed. The full gate and archive remain open.
+
+Review and validation now agree on which entries change. The engine rechecks the reads that require a move even if
+restoring backlink order removes the need to update the reader. Affected entries resolve foreign paths with or without a
+view plugin. An unrelated anchor that shares a fingerprint stays outside the rename.
+
+The first fast run exposed two regressions in foreign tag ownership and unrelated duplicate IDs. After correcting the
+selection rule, just check-fast passed in 569.49 seconds, including 42 hosted heading tests and 172 sync tests. All 109
+previous CLI cases and 26 more checks in temporary projects passed. The full gate and archive remain open.
+
+Project-wide field checks still stop a rename when a plugin keeps adding and removing a link on unrelated entries.
+Preview and both execution paths preserved all files. Resolving the cycle made the original approval usable again.
 <!-- SECTION:NOTES:END -->
