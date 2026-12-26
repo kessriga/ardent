@@ -8,11 +8,12 @@ use ardent_core::view::{self, AnchorIndex, Fields, Reference, ViewEntry, ViewFil
 use serde::Serialize;
 
 use super::super::{Candidate, Files, tags};
-use super::Slot;
+use super::{Originals, Slot};
 use crate::sync::config_references;
 
 pub(in crate::sync::views) struct HeadingScope {
     pub(in crate::sync::views) destinations: BTreeSet<String>,
+    pub(super) declarations: config_references::SavedReferences,
     direct: BTreeSet<Slot>,
     pub(in crate::sync::views) needs_project: bool,
 }
@@ -43,29 +44,30 @@ impl HeadingScope {
         let possible_match = |link: &Reference| {
             missing(link) && index.matching_paths(&link.fingerprint).next().is_some()
         };
-        let declarations = config_references::yaml::paths(config)?;
-        let mut needs_project = config_references::saved_references(
+        let originals = Originals {
+            files,
+            before: Some(before),
+        };
+        let declarations = config_references::saved_references(
             config,
-            &declarations,
             index,
-            Some(super::references(files)),
-        )?
-        .values()
-        .any(possible_match);
+            Some(originals.references()),
+            Some(paths),
+        )?;
+        let mut needs_project = declarations.values().any(possible_match);
         let mut direct = BTreeSet::new();
         for (path, stored) in files {
-            let original = before.get(path).unwrap_or(&stored.view);
+            let original = originals.view(path, &stored.view);
             let project = tags::is_tag_file(path).then_some(literals);
             for (slot, entry) in stored.view.entries.iter().enumerate() {
                 let anchor = &entry.anchor.link;
-                let mut markers = BTreeSet::new();
-                entry.visit_reference_markers(project, |path| {
-                    markers.insert(path);
-                });
+                let markers = entry.reference_markers(project);
                 let touched = original.entries[slot] != *entry
                     || destinations.contains(&anchor.path)
                     || !entry.disabled_action_candidates.is_disjoint(&destinations)
-                    || markers.iter().any(|path| destinations.contains(*path));
+                    || markers.iter().any(|path| destinations.contains(*path))
+                    // Retire cached links that would otherwise become backlinks at the destination.
+                    || entry.refs.iter().any(|link| destinations.contains(&link.path));
                 if touched {
                     direct.insert((path.clone(), slot));
                 }
@@ -92,6 +94,7 @@ impl HeadingScope {
         }
         Ok(Self {
             destinations,
+            declarations,
             direct,
             needs_project,
         })
@@ -120,8 +123,7 @@ impl HeadingScope {
                 .disabled_action_candidates
                 .is_disjoint(&self.destinations)
             || (destination && outline::source_file(&input.anchor.link.path) == file)
-            || (dependencies.indirect.contains(key)
-                && (!candidate.valid || !input.fields.iter().eq(new.fields.iter())));
+            || dependencies.indirect.contains(key);
         // A read can reach a missing backlink or retire a stale one.
         if !edit
             && !input
@@ -213,6 +215,7 @@ impl Dependencies {
     pub(super) fn observe(
         &mut self,
         key: &Slot,
+        input: &Fields,
         previous: Option<&Fields>,
         proposed: Option<&Fields>,
         candidate: &Candidate,
@@ -224,7 +227,9 @@ impl Dependencies {
             _ => true,
         };
         if differs(previous) {
-            self.indirect.insert(key.clone());
+            if !candidate.valid || !input.iter().eq(candidate.entry.fields.iter()) {
+                self.indirect.insert(key.clone());
+            }
             // Keep a move that restores backlink order even if the reader needs no write.
             if !reads.is_empty() && differs(candidate.valid.then_some(&candidate.entry.fields)) {
                 self.readers.insert(key.clone());

@@ -114,7 +114,11 @@ impl Engine<'_> {
                 &report.tag_definitions,
                 self.index,
                 complete,
-                super::references(self.files),
+                Originals {
+                    files: self.files,
+                    before: None,
+                }
+                .references(),
             )?
         } else {
             None
@@ -150,7 +154,7 @@ impl Engine<'_> {
             edit.config,
             edit.definitions,
             self.index,
-            super::references(self.files),
+            &edit.scope.declarations,
             &edit.scope.destinations,
             &mut result.declarations,
         )?;

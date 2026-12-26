@@ -4,9 +4,10 @@ use std::io;
 use std::path::Path;
 
 use ardent_core::view::{DeletedSubtree, FieldValue, Status};
-use ardent_core::{config, layout::ARDENT_DIR};
+use ardent_core::{config, layout::ARDENT_DIR, structure, yaml};
+use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{RECORD, Target, parse, recover, require_settled, stage};
+use super::{RECORD, Receipt, Target, files, parse, recover, require_settled, stage};
 
 const SOURCE: &str = "notes.md";
 const VIEW: &str = "views/notes.md/deadlines.yaml";
@@ -199,6 +200,32 @@ fn recover_the_reviewed_swap_and_its_incoming_reference_once() -> io::Result<()>
 }
 
 #[test]
+fn replay_distinguishes_cached_links_from_authored_links() -> io::Result<()> {
+    let dir = interrupted(NEW, Interruption::AfterPublication)?;
+    let metadata = dir.path().join(ARDENT_DIR);
+    let record = fs::read_to_string(metadata.join(RECORD))?;
+    let receipt: Receipt = yaml::read(&record, 1).map_err(io::Error::other)?;
+    let mut original = parse(&fs::read(metadata.join(VIEW))?)?;
+    let entry = &mut original.entries[0];
+    entry.refs.push(entry.anchor.link.clone());
+    let input = files::serialize(&original, MAX_SOURCE_BYTES)?;
+    let mut heading = original.clone();
+    assert!(heading.remap_heading(&receipt.paths, None));
+    assert!(heading.entries[0].refs.is_empty());
+    assert!(original.remap_node_paths(&receipt.paths));
+    assert_eq!(original.entries[0].refs[0].path, TWO);
+    for view in [heading, original] {
+        let expected = files::serialize(&view, MAX_SOURCE_BYTES)?;
+        let digest = structure::content_hash(expected.as_bytes());
+        assert_eq!(
+            receipt.remap_view(&metadata, Path::new(VIEW), input.as_bytes(), &digest)?,
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn recover_deletion_without_renumbering_from_persisted_fingerprints() -> io::Result<()> {
     let child = format!("{ONE}/child");
     let unused = format!("{TWO}/unused");
@@ -353,9 +380,8 @@ fn an_external_in_place_edit_cannot_commit_a_staged_reorder() -> io::Result<()> 
 
 #[test]
 fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
-    use crate::sync::views::{Candidate, ViewPlan, files};
+    use crate::sync::views::{Candidate, ViewPlan};
     use ardent_core::view::ViewFile;
-    use ardent_format::MAX_SOURCE_BYTES;
     let mut view = parse(b"schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: 'Plan note'}\n")?;
     let incomplete = view.clone();
     view.entries[0].id = Some("5k2m9qx7tb".into());
@@ -372,6 +398,7 @@ fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
             .enumerate()
             .map(|(i, entry)| Candidate {
                 entry,
+                resolved_fields: None,
                 destination: if i == 0 { VIEW.into() } else { INCOMING.into() },
                 valid: true,
             })

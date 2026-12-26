@@ -110,6 +110,14 @@ usable if the same identities, effects and permissions still hold and all checks
 - **WHEN** the stored fingerprint identifies the descendant under the proposed name
 - **THEN** the review identifies the declaration owner and the rename saves the recovered reference
 
+#### Scenario: A declaration has no fingerprint of its own
+
+- **GIVEN** a declaration names a missing node and a view still stores its confirmed fingerprint after a marker was
+  removed
+- **WHEN** the fingerprint matches both the proposed heading and a node in another file
+- **THEN** the rename leaves the declaration unchanged
+- **AND** if only the proposed heading matches, the preview includes the declaration repair
+
 #### Scenario: A view plugin checks an affected entry
 
 - **WHEN** an enabled view plugin normalizes a field using the proposed project outlines
@@ -257,6 +265,12 @@ usable if the same identities, effects and permissions still hold and all checks
 - **AND** a fresh preview identifies the owner even when the stored reference already has the destination's fingerprint
   and confirmed status
 - **AND** a reference that needs no storage changes can become live without rewriting its view
+
+#### Scenario: A removed marker used to point into the renamed subtree
+
+- **GIVEN** a comment has no remaining marker for a missing child but retains the old reference in `refs`
+- **WHEN** a caller renames the parent heading and the comment has no other role in the edit
+- **THEN** the rename leaves the comment unchanged even if its owner is missing
 
 #### Scenario: Positions change without a change to the heading text
 

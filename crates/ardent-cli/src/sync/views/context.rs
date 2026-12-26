@@ -498,6 +498,7 @@ entries:
             for entry in view.entries {
                 entries.push(Candidate {
                     entry,
+                    resolved_fields: None,
                     destination: file.clone(),
                     valid: true,
                 });

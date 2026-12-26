@@ -45,6 +45,21 @@ edits. Sync SHALL never publish a rejected rename.
 - **THEN** the rename rebuilds the contributing references from the fields even when the initial lookup was empty
 - **AND** a fresh sync leaves the references, order and stored summary unchanged
 
+#### Scenario: A removed marker leaves a cached reference to the destination
+
+- **GIVEN** a comment no longer links to `notes.md#Design` but its `refs` still names that node path
+- **WHEN** a caller renames `notes.md#Plan` to `notes.md#Design`
+- **THEN** the preview includes removal of the obsolete reference
+- **AND** the comment supplies no backlink to the new heading after publication or a cache rebuild
+
+#### Scenario: A reference repair is independent of the plugin result
+
+- **GIVEN** an entry already stores the heading label and backlink summary that the rename would produce
+- **AND** a different field in that entry references a node renamed outside Ardent
+- **WHEN** the rename needs no change to the backlink order
+- **THEN** the original approval stays valid and the rename leaves the entry and its backlink providers unchanged
+- **AND** standalone sync repairs the unrelated reference
+
 #### Scenario: A backlink comes from the wrong view
 
 - **GIVEN** a changed entry reads a summary from a backlink stored in the wrong file

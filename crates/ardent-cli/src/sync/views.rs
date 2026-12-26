@@ -65,6 +65,8 @@ fn plugin_name(path: &Path) -> io::Result<&str> {
 
 struct Candidate {
     entry: ViewEntry,
+    // Keep the input before plugin normalization only when reference recovery changed it.
+    resolved_fields: Option<Box<Fields>>,
     destination: PathBuf,
     valid: bool,
 }

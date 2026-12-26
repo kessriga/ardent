@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 16:41'
+updated_date: '2026-12-26 17:10'
 labels: []
 dependencies:
   - TASK-68
@@ -143,6 +143,10 @@ unresolved local markers in the fast gate and temporary CLI projects.
 Use recovered node paths to check owners when an external edit moved a child. Select indirect writes from field
 differences and failed checks while keeping reads that preserve backlink order. Load outlines for current markers and
 recoverable references. Verify deleted markers, declaration recovery and stale backlink removal separately.
+
+Use authored markers to relocate links. Retire stale backlinks to the new heading during reconciliation. Compare plugin
+results on the same input after resolving references. Cover obsolete links, unrelated repairs and ambiguous declaration
+recovery in the fast gate.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -346,4 +350,12 @@ and foreign references. All 21 OpenSpec checks passed. The first just check-fast
 binary tests took 427.60 seconds. The fast recipe now leaves 20 overlapping property-edit cases and six named creation
 previews to just check. Both groups retain representative tests. The rerun passed in 514.39 seconds with all 42 hosted
 heading tests and 177 sync tests. The full gate is unchanged and remains pending.
+
+Heading edits now move references with their authored markers and remove stale backlinks to the destination. The engine
+uses the original views to recover declaration fingerprints and gives each plugin the same input after reference
+recovery. A separate reference repair can wait for sync. Recovery checks the recorded hash for both old and new writes.
+
+The timed just check-fast run passed in 592.96 seconds, including all 42 hosted heading tests and 180 sync tests. All 47
+temporary CLI cases passed, including direct and approved edits, competing declaration matches, failing providers and
+cache rebuilds. All 21 OpenSpec checks passed. The full gate remains pending.
 <!-- SECTION:NOTES:END -->

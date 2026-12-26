@@ -1245,7 +1245,8 @@ rename a parent after moving or renaming one of its children outside Ardent.
 
 Ardent may read all tracked outlines when a stored view uses an enabled plugin or when an affected entry has an anchor
 or reference in another file. A missing local reference with no stored fingerprint needs only the local outline. If you
-remove a reference from a comment, its old record in `refs` alone no longer triggers a search.
+remove a reference from a comment, the old record in `refs` does not follow the heading. If a stale record already
+points to the new node path, the preview includes its removal so the renamed heading has no false backlink.
 
 Adding an unrelated view leaves approval valid. Sync still reports a broken backlink summary. Fix it before renaming a
 heading if the rename changes that entry or reads its summary, even through another summary. An existing summary error
@@ -1261,8 +1262,8 @@ If a plugin reads backlinks, Ardent checks which entries supply them even when t
 of date. A heading you moved in another editor can change which backlink comes first. So can a link that a plugin adds
 to a field. Ardent uses the same outlines and matching rules as sync to find these entries. The preview includes the
 changes needed to save the resulting summary. If the stored summary is already correct, Ardent still moves entries
-needed to keep that order. If an unrelated paragraph edit changes only the anchor fingerprint of the entry that stores
-the summary, Ardent leaves that repair for sync.
+needed to keep that order. A changed anchor fingerprint or an unrelated reference that needs repair in the same entry
+can wait for sync. Neither change alone makes Ardent rewrite the entry or its backlink providers.
 
 The preview identifies each entry that gets an ID, gains a creation time or changes position. It shows the file, anchor
 and original position (counting from 1), including entries that shift when a neighbor gets an ID. Saving a view rewrites

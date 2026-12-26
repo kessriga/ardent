@@ -295,6 +295,34 @@ impl<'a> AnchorIndex<'a> {
 }
 
 impl ViewFile {
+    /// Move only authored links with the heading. Leave cached links on untouched entries for sync.
+    pub fn remap_heading(
+        &mut self,
+        paths: &BTreeMap<String, String>,
+        project: Option<&BTreeSet<String>>,
+    ) -> bool {
+        let mut changed = false;
+        for entry in &mut self.entries {
+            let saved = std::mem::take(&mut entry.refs);
+            if !saved.is_empty() {
+                let markers = entry.reference_markers(project);
+                entry.refs = saved
+                    .iter()
+                    .filter(|link| {
+                        link.status == Status::Deleted || markers.contains(link.path.as_str())
+                    })
+                    .cloned()
+                    .collect();
+            }
+            if entry.remap_node_paths(paths, None, project) {
+                changed = true;
+            } else {
+                entry.refs = saved;
+            }
+        }
+        changed
+    }
+
     /// Apply a verified sibling permutation once to links in this file, including project-defined children.
     pub fn remap_node_paths(&mut self, paths: &BTreeMap<String, String>) -> bool {
         self.remap_after_deletion(paths, None, None)
@@ -355,7 +383,16 @@ impl ViewEntry {
         self.visit_reference_markers(project, visit);
     }
 
-    /// Visit the targets still named in fields and declarations, even before sync rebuilds `refs`.
+    /// The targets still named in fields and declarations, even before sync rebuilds `refs`.
+    pub fn reference_markers(&self, project: Option<&BTreeSet<String>>) -> BTreeSet<&str> {
+        let mut markers = BTreeSet::new();
+        self.visit_reference_markers(project, |path| {
+            markers.insert(path);
+        });
+        markers
+    }
+
+    /// Visit each authored marker in field and declaration order.
     pub fn visit_reference_markers<'a>(
         &'a self,
         project: Option<&BTreeSet<String>>,

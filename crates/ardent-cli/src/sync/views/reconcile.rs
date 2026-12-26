@@ -64,13 +64,6 @@ pub(in crate::sync) struct Plan {
 
 type Slot = (PathBuf, usize);
 
-fn references(files: &Files) -> impl Iterator<Item = &Reference> {
-    files
-        .values()
-        .flat_map(|file| &file.view.entries)
-        .flat_map(|entry| &entry.refs)
-}
-
 #[derive(Serialize)]
 struct IdOwner {
     file: PathBuf,
@@ -90,6 +83,19 @@ struct Originals<'a> {
 }
 
 impl Originals<'_> {
+    fn view<'a>(&'a self, path: &Path, fallback: &'a ViewFile) -> &'a ViewFile {
+        self.before
+            .and_then(|views| views.get(path))
+            .unwrap_or(fallback)
+    }
+
+    fn references(&self) -> impl Iterator<Item = &Reference> {
+        self.files
+            .iter()
+            .flat_map(|(path, file)| &self.view(path, &file.view).entries)
+            .flat_map(|entry| &entry.refs)
+    }
+
     fn owner(&self, (file, slot): &Slot) -> IdOwner {
         IdOwner {
             file: file.clone(),
@@ -99,11 +105,7 @@ impl Originals<'_> {
     }
 
     fn anchor(&self, path: &Path, slot: usize) -> &Anchor {
-        let view = self
-            .before
-            .and_then(|views| views.get(path))
-            .unwrap_or_else(|| &self.files[path].view);
-        &view.entries[slot].anchor
+        &self.view(path, &self.files[path].view).entries[slot].anchor
     }
 }
 

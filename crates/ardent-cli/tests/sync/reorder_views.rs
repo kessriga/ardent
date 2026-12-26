@@ -113,6 +113,40 @@ fn restored_confirmed_reference_becomes_live_without_a_view_write() -> TestResul
 }
 
 #[test]
+fn a_removed_destination_marker_cannot_publish_a_backlink() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Design\n")?;
+    project.write("other.md", "# Index\n")?;
+    write_view(
+        &project,
+        "other",
+        "other.md#Index",
+        "note: 'See @[notes.md#Design]'",
+    )?;
+    project.sync()?.assert_success();
+    let path = project.path(&view("other"));
+    let stale = fs::read_to_string(&path)?.replace("See @[notes.md#Design]", "No links");
+    fs::write(&path, &stale)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.sync()?.assert_success();
+    let review = heading_review(&project)?;
+    fs::write(&path, stale)?;
+    assert_stale_heading(&project, &review)?;
+    let review = heading_review(&project)?;
+    assert!(review["notes"].to_string().contains("other.md#Index"));
+    publish_heading(&project, &review)?;
+    let saved = fs::read_to_string(&path)?;
+    assert!(saved.contains("No links") && !saved.contains("refs:"));
+    let backlinks = project.path(".ardent/cache/backlinks.yaml");
+    assert!(!fs::read_to_string(&backlinks)?.contains("notes.md#Design"));
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(path)?, saved);
+    assert!(!fs::read_to_string(backlinks)?.contains("notes.md#Design"));
+    Ok(())
+}
+
+#[test]
 fn approval_covers_generated_metadata_and_final_entry_order() -> TestResult {
     for existing_id in ["", "id: 4k2m9qx7tb\n  "] {
         let project = Project::new()?;
@@ -762,11 +796,12 @@ fn a_reader_already_matching_the_result_leaves_its_providers_alone() -> TestResu
     project.write("a.md", "# A\n")?;
     project.write("b.md", "# B\n")?;
     project.write("z.md", "# Z\n")?;
+    project.write("unrelated.md", "# Old\n\nunique unrelated body\n")?;
     write_view(
         &project,
         "a",
         "a.md#A",
-        "text: Reader, file: notes.md, target: 'README.md#Readme'",
+        "text: Reader, file: notes.md, target: 'README.md#Readme', note: 'See @[unrelated.md#Old]'",
     )?;
     write_view(
         &project,
@@ -785,6 +820,8 @@ fn a_reader_already_matching_the_result_leaves_its_providers_alone() -> TestResu
     let review = heading_review(&project)?;
     project.write("a.md", "# A\n\nEdited paragraph\n")?;
     assert_eq!(heading_review(&project)?["digest"], review["digest"]);
+    project.write("unrelated.md", "# New\n\nunique unrelated body\n")?;
+    assert_eq!(heading_review(&project)?["digest"], review["digest"]);
     let notes = review["notes"].to_string();
     assert!(
         !notes.contains("a.md#A") && !notes.contains("b.md#B"),
@@ -794,7 +831,8 @@ fn a_reader_already_matching_the_result_leaves_its_providers_alone() -> TestResu
     assert_eq!(fs::read(&reader)?, current);
     assert_eq!(fs::read(&provider)?, stale);
     project.sync()?.assert_success();
-    assert_ne!(fs::read(reader)?, current);
+    assert_ne!(fs::read(&reader)?, current);
+    assert!(fs::read_to_string(reader)?.contains("@[unrelated.md#New]"));
     assert!(fs::read_to_string(provider)?.contains("last-label: Update"));
     Ok(())
 }
@@ -826,6 +864,71 @@ entries:
 ",
     )?;
     assert_eq!(heading_review(&project)?["digest"], review["digest"]);
+    Ok(())
+}
+
+#[test]
+fn a_removed_orphan_marker_does_not_move_with_a_parent() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Plan\n## Child\n\nunique child\n")?;
+    project.write("other.md", "# Index\n\nunique owner\n")?;
+    write_view(
+        &project,
+        "other",
+        "other.md#Index",
+        "note: 'See @[notes.md#Plan/Child]'",
+    )?;
+    project.sync()?.assert_success();
+    project.write("notes.md", "# Plan\n")?;
+    project.sync()?.assert_success();
+    let path = project.path(&view("other"));
+    let stale = fs::read_to_string(&path)?.replace("See @[notes.md#Plan/Child]", "No links");
+    assert!(stale.contains("status: orphan"));
+    fs::write(&path, &stale)?;
+    project.write("other.md", "# Elsewhere\n\nunrelated replacement\n")?;
+    let review = heading_review(&project)?;
+    assert!(!review["notes"].to_string().contains("other.md"));
+    publish_heading(&project, &review)?;
+    assert_eq!(fs::read_to_string(path)?, stale);
+    Ok(())
+}
+
+#[test]
+fn legacy_declarations_need_a_unique_match_across_files() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Earlier\n\nunique heading body\n")?;
+    project.write("other.md", "# Holder\n\nholder body\n")?;
+    write_view(
+        &project,
+        "other",
+        "other.md#Holder",
+        "note: 'See @[notes.md#Earlier]'",
+    )?;
+    project.sync()?.assert_success();
+    let path = project.path(&view("other"));
+    let stale = fs::read_to_string(&path)?.replace("See @[notes.md#Earlier]", "No links");
+    assert!(stale.contains("path: notes.md#Earlier"));
+    fs::write(path, stale)?;
+    let config = ".ardent/config.yaml";
+    let original = "schema: 1
+formats: {markdown: {}}
+tag-definitions:
+  review:
+    properties: {target: reference}
+    fields: {review.target: '@[notes.md#Earlier]'}
+";
+    project.write(config, original)?;
+    project.write("notes.md", "# Plan\n\nunique heading body\n")?;
+    assert!(
+        heading_review(&project)?["notes"]
+            .to_string()
+            .contains("config.yaml")
+    );
+    project.write("twin.md", "# Twin\n\nunique heading body\n")?;
+    let review = heading_review(&project)?;
+    assert!(!review["notes"].to_string().contains("config.yaml"));
+    publish_heading(&project, &review)?;
+    assert_eq!(fs::read_to_string(project.path(config))?, original);
     Ok(())
 }
 

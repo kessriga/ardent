@@ -133,6 +133,9 @@ pub(super) fn entries(
                 }
             }
             entries.push(Candidate {
+                resolved_fields: (matches!(scope, Scope::Document(_))
+                    && !entry.fields.iter().eq(original.fields.iter()))
+                .then(|| Box::new(entry.fields.clone())),
                 entry,
                 destination,
                 valid: true,

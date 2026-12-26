@@ -404,6 +404,15 @@ impl Receipt {
     fn remap_view(&self, dir: &Path, path: &Path, bytes: &[u8], after: &str) -> io::Result<String> {
         let remap = |fields| {
             let mut view = parse_view(path, bytes)?;
+            // The receipt hash distinguishes heading edits from older writes that moved every cached link.
+            if self.deleted.is_none() && view.remap_heading(&self.paths, fields) {
+                if let Ok(text) = files::serialize(&view, MAX_SOURCE_BYTES)
+                    && structure::content_hash(text.as_bytes()) == after
+                {
+                    return Ok(text);
+                }
+                view = parse_view(path, bytes)?;
+            }
             view.remap_after_deletion(&self.paths, self.deleted.as_ref(), fields);
             files::serialize(&view, MAX_SOURCE_BYTES)
         };

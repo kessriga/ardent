@@ -43,16 +43,29 @@ fn resolve_with_stored_refs<'a>(
     complete: bool,
     stored: impl Iterator<Item = &'a Reference>,
 ) -> io::Result<(String, bool)> {
-    resolve_selected(text, index, complete, stored, None)
+    let saved = saved_references(text, index, complete.then_some(stored), None)?;
+    resolve_selected(text, index, complete, &saved, None)
         .map(|(text, recovered, _)| (text, recovered))
+}
+
+pub(super) struct SavedReferences {
+    paths: BTreeSet<String>,
+    previous: BTreeMap<String, Reference>,
+}
+
+impl SavedReferences {
+    pub(super) fn values(&self) -> impl Iterator<Item = &Reference> {
+        self.previous.values()
+    }
 }
 
 pub(super) fn saved_references<'a>(
     text: &str,
-    paths: &BTreeSet<String>,
     index: &AnchorIndex<'_>,
     stored: Option<impl Iterator<Item = &'a Reference>>,
-) -> io::Result<BTreeMap<String, Reference>> {
+    moves: Option<&BTreeMap<String, String>>,
+) -> io::Result<SavedReferences> {
+    let paths = yaml::paths(text)?;
     let mut previous: BTreeMap<_, _> = metadata(text)?
         .into_iter()
         .map(|reference| (reference.path.clone(), reference))
@@ -63,13 +76,14 @@ pub(super) fn saved_references<'a>(
         && let Some(stored) = stored
     {
         let mut legacy = BTreeMap::new();
-        for reference in stored.filter(|r| {
-            r.status == Status::Confirmed
-                && paths.contains(&r.path)
-                && index.node_type(&r.path).is_none()
-        }) {
+        for reference in stored.filter(|r| r.status == Status::Confirmed) {
+            let moved = moves.and_then(|m| outline::remap_path(m, &reference.path));
+            let path = moved.as_ref().unwrap_or(&reference.path);
+            if !paths.contains(path) || index.node_type(path).is_some() {
+                continue;
+            }
             legacy
-                .entry(&reference.path)
+                .entry(path.clone())
                 .and_modify(|prior: &mut Option<&Reference>| {
                     if prior.is_some_and(|p| p.fingerprint != reference.fingerprint) {
                         *prior = None;
@@ -77,57 +91,60 @@ pub(super) fn saved_references<'a>(
                 })
                 .or_insert(Some(reference));
         }
-        for reference in legacy.into_values().flatten() {
-            if index.matching_paths(&reference.fingerprint).count() == 1 {
-                previous.insert(reference.path.clone(), reference.clone());
+        for (path, agreed) in legacy {
+            if let Some(reference) = agreed
+                && index.matching_paths(&reference.fingerprint).take(2).count() == 1
+            {
+                let mut saved = reference.clone();
+                saved.path.clone_from(&path);
+                previous.insert(path, saved);
             }
         }
     }
     previous.retain(|path, _| paths.contains(path));
-    Ok(previous)
+    Ok(SavedReferences { paths, previous })
 }
 
-fn resolve_selected<'a>(
+fn resolve_selected(
     text: &str,
     index: &AnchorIndex<'_>,
     complete: bool,
-    stored: impl Iterator<Item = &'a Reference>,
+    saved: &SavedReferences,
     destinations: Option<&BTreeSet<String>>,
 ) -> io::Result<(String, bool, BTreeSet<String>)> {
-    let paths = yaml::paths(text)?;
-    let previous = saved_references(text, &paths, index, complete.then_some(stored))?;
+    let SavedReferences { paths, previous } = saved;
     let mut affected = BTreeMap::new();
     let mut recovers_existing = false;
     let mut replacements = BTreeMap::new();
     let mut refs = BTreeMap::new();
     for path in paths {
-        let reference = if let Some(mut reference) = previous.get(&path).cloned() {
+        let reference = if let Some(mut reference) = previous.get(path).cloned() {
             if complete {
                 index.resolve(&mut reference);
             } else {
                 index.resolve_exact(&mut reference);
             }
             reference
-        } else if let Some(reference) = index.reference(&path) {
+        } else if let Some(reference) = index.reference(path) {
             reference
         } else {
             continue;
         };
         if let Some(selected) = destinations {
             if !selected.contains(&reference.path) {
-                if let Some(original) = previous.get(&path) {
-                    refs.entry(path).or_insert_with(|| original.clone());
+                if let Some(original) = previous.get(path) {
+                    refs.entry(path.clone()).or_insert_with(|| original.clone());
                 }
                 continue;
             }
-            if previous.get(&path) != Some(&reference) {
+            if previous.get(path) != Some(&reference) {
                 affected.insert(path.clone(), reference.path.clone());
             }
         }
-        recovers_existing |= previous.get(&path).is_some_and(|saved| *saved != reference);
-        if reference.path != path {
+        recovers_existing |= previous.get(path).is_some_and(|saved| *saved != reference);
+        if reference.path != *path {
             recovers_existing = true;
-            replacements.insert(path, reference.path.clone());
+            replacements.insert(path.clone(), reference.path.clone());
         }
         refs.entry(reference.path.clone()).or_insert(reference);
     }
@@ -212,17 +229,17 @@ impl Repair {
         Self::checked(root, original, resolved, text, recovers_existing)
     }
 
-    pub(super) fn heading<'a>(
+    pub(super) fn heading(
         root: &Path,
         original: &str,
         resolved: &TagDefinitions,
         index: &AnchorIndex<'_>,
-        stored: impl Iterator<Item = &'a Reference>,
+        saved: &SavedReferences,
         destinations: &BTreeSet<String>,
         owners: &mut BTreeSet<String>,
     ) -> io::Result<Option<Self>> {
         let (text, recovered, affected) =
-            resolve_selected(original, index, true, stored, Some(destinations))?;
+            resolve_selected(original, index, true, saved, Some(destinations))?;
         owners.extend(affected);
         Self::checked(root, original, resolved, text, recovered)
     }

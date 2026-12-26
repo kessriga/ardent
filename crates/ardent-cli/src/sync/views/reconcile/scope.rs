@@ -443,13 +443,17 @@ impl HeadingViews {
             };
             let mut previous = previous.iter_mut().find(|p| p.name == name);
             for (slot, candidate) in entries.iter().enumerate() {
-                let input = &files[path].view.entries[slot].fields;
+                let input = candidate
+                    .resolved_fields
+                    .as_deref()
+                    .unwrap_or(&files[path].view.entries[slot].fields);
                 let proposed = plugin.check(input);
                 let key = (path.clone(), slot);
                 let mut reads = plugin.take_backlink_reads();
                 if let Some(prior) = previous.as_deref_mut() {
                     self.observed.observe(
                         &key,
+                        input,
                         prior.check(input).ok().as_ref(),
                         proposed.as_ref().ok(),
                         candidate,

@@ -281,7 +281,11 @@ impl Relocation<'_> {
                 }
             }
             let mut view = stored.view.clone();
-            let changed = self.view(path, &mut view);
+            let changed = if heading.is_some() {
+                view.remap_heading(self.paths, project)
+            } else {
+                self.view(path, &mut view)
+            };
             if changed && let Some(fields) = project {
                 effects
                     .recorded_strings

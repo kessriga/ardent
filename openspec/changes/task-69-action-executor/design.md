@@ -67,10 +67,14 @@ Use one in-memory engine to resolve the project before deciding what a heading e
 available, a rename uses the same fingerprint matches as sync for anchors and references in every file. The engine
 selects entries whose stored paths changed or refer to a node in the proposed subtree. Use that selection to load other
 outlines for foreign paths, including inline markers, and for missing local paths with stored fingerprints. A missing
-local marker alone needs no search. Match saved fingerprints to the markers still present in fields and declarations.
-Keep the full stored reference list for removing stale backlinks and recovering older declarations that lack their own
-fingerprints. A matching fingerprint alone leaves an unrelated anchor from another file for standalone sync. Use staged
-source bytes for quotes.
+local marker alone needs no search. Move saved references with markers still present in fields and declarations. Leave
+untouched entries as stored. If a removed marker has a saved reference to the proposed destination, include its removal
+in review so the backlink index agrees with a fresh sync.
+
+Use the original views to recover older declarations that lack their own fingerprints. Map their saved paths to the
+proposed names and require one agreed fingerprint and one matching node across the project. Carry the checked references
+from outline selection into the declaration repair. A matching fingerprint alone leaves an unrelated anchor from another
+file for standalone sync. Use staged source bytes for quotes.
 
 When view plugins run, resolve all entries, including their destinations, IDs, field values and references. A plugin can
 create the first link to a target when it normalizes a field. Selecting entries any earlier can hide that link.
@@ -103,15 +107,15 @@ them to seed the ID generator and reserve each result against all existing IDs. 
 between preview and execution. Independent previews can still allocate fresh creation times.
 
 For a heading edit, overlay the planned writes on the stored views and give the plugins that snapshot. Compare each
-plugin's result on the same input in the original and proposed projects. When that result changes, check for a failed
-calculation or a difference between the stored and resolved fields. Either brings the reader into the edit. A stale
-anchor fingerprint alone leaves it out. Include indirect changes in review. Recheck each contributor's resolved fields
-against the entries that will reach disk. Follow reads from both field checks and summaries. If the required entries
-change, select again from the resolved project. When the proposed result differs from both the original and the fully
-resolved result, retain the reads that expose the temporary backlink order. Keep checking those reads even if a move
-restores the original order and the reader needs no write. A reader that already produces the resolved result needs no
-such move. Validate every entry the rename rewrites, including one that stops contributing a backlink. Leave unrelated
-stale fields and locations for standalone sync.
+plugin's result in the original and proposed projects using the same fields after reference recovery. When that result
+changes, include the reader if the check fails or the final fields differ from that input. An unrelated reference repair
+or a stale anchor fingerprint alone leaves it out. Include indirect changes in review. Recheck each contributor's
+resolved fields against the entries that will reach disk. Follow reads from both field checks and summaries. If the
+required entries change, select again from the resolved project. When the proposed result differs from both the original
+and the fully resolved result, retain the reads that expose the temporary backlink order. Keep checking those reads even
+if a move restores the original order and the reader needs no write. A reader that already produces the resolved result
+needs no such move. Validate every entry the rename rewrites, including one that stops contributing a backlink. Leave
+unrelated stale fields and locations for standalone sync.
 
 The reconciliation engine decides which entries change, which summaries they read and which files publication will
 replace. Key each affected entry by original file and position. Record its role as an edit, a backlink contributor or a
