@@ -64,10 +64,11 @@ check. Give enabled view plugins the proposed outlines and backlinks when they n
 invalid manifests and reject a rename that would change one.
 
 Use one in-memory engine to resolve the project before deciding what a heading edit will publish. When all outlines are
-available, a rename uses the same fingerprint matches as sync for anchors and references in every file. Load the other
-outlines if the edited outline cannot resolve all paths in an affected entry. Include inline markers even when the
-stored references omit them. A matching fingerprint alone leaves an unrelated anchor from another file for standalone
-sync. Use staged source bytes for quotes.
+available, a rename uses the same fingerprint matches as sync for anchors and references in every file. The engine
+selects entries whose stored paths changed or refer to a node in the proposed subtree. Use that selection to load other
+outlines for foreign paths, including inline markers, and for missing local paths with stored fingerprints. A missing
+local marker alone needs no search. A matching fingerprint alone leaves an unrelated anchor from another file for
+standalone sync. Use staged source bytes for quotes.
 
 When view plugins run, resolve all entries, including their destinations, IDs, field values and references. A plugin can
 create the first link to a target when it normalizes a field. Selecting entries any earlier can hide that link.
@@ -75,8 +76,10 @@ Standalone sync can publish the resulting project plan. A heading edit uses the 
 set of writes. Only ID assignments and creation times in those writes carry over to later hosted steps.
 
 Keep the stored anchor for review. If the proposed rename remaps that anchor, check its owner at the pre-edit node path.
-If an external edit already moved the owner, check the current node that fingerprint recovery found. Show the old and
-recovered node paths together in review.
+If an external edit already moved the owner, check the current node that fingerprint recovery found. When an entry
+reattaches to the proposed subtree, the action already checks the current heading and its existing descendants. Apply
+these rules to every rewritten entry, including ones that supply backlinks. Show the old and recovered node paths
+together in review.
 
 A reference can become live at the destination with no change to its stored path, status or fingerprint. Include that
 effect and its owner in review. Plan a file replacement only when storage needs one. Check the revision of the view
@@ -100,18 +103,20 @@ between preview and execution. Independent previews can still allocate fresh cre
 For a heading edit, overlay the planned writes on the stored views and give the plugins that snapshot. Compare each
 plugin's result on the same input in the original and proposed projects. Include indirect changes in review. Recheck
 each contributor's resolved fields against the entries that will reach disk. Follow reads from both field checks and
-summaries. If the required entries change, select again from the resolved project. When a move restores the original
-backlink order, keep checking the reads that required that move. Leave the reader's fields alone if its result is
-unchanged. Validate every entry the rename rewrites, including one that stops contributing a backlink. Leave unrelated
-stale fields and locations for standalone sync.
+summaries. If the required entries change, select again from the resolved project. When the proposed result differs from
+both the original and the fully resolved result, retain the reads that expose the temporary backlink order. Keep
+checking those reads even if a move restores the original order and the reader needs no write. A reader that already
+produces the resolved result needs no such move. Validate every entry the rename rewrites, including one that stops
+contributing a backlink. Leave unrelated stale fields and locations for standalone sync.
 
 The reconciliation engine decides which entries change, which summaries they read and which files publication will
-replace. Key each affected entry by original file and position. Track why it participates, its destination and its
-position in the final view. Use that position to read the exact entry publication will save. Report ID assignments,
-creation times and changes of position even on entries whose fields stay the same. A change to metadata alone leaves an
-unrelated summary outside the set the rename must validate. Use the original identity to compare summary failures with
-the original project. Report new failures and any failure on a changed entry or a summary it reads, directly or through
-another summary. Standalone sync still reports an existing error on an unrelated entry in the same file.
+replace. Key each affected entry by original file and position. Record its role as an edit, a backlink contributor or a
+metadata change. For each edit, record the owner to check and the effect to show in review. Use the destination and
+final position to read the exact entry publication will save. Report ID assignments, creation times and changes of
+position even on entries whose fields stay the same. A change to metadata alone leaves an unrelated summary outside the
+set the rename must validate. Use the original identity to compare summary failures with the original project. Report
+new failures and any failure on a changed entry or a summary it reads, directly or through another summary. Standalone
+sync still reports an existing error on an unrelated entry in the same file.
 
 Use the engine's result for owner checks, review, approval and publication. Calculate approval after validation and
 moves settle. Include the logical changes, contributing plugin revisions, original file revisions, absent destinations

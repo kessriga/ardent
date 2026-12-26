@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 11:34'
+updated_date: '2026-12-26 12:40'
 labels: []
 dependencies:
   - TASK-68
@@ -134,6 +134,11 @@ sync.
 Use the same definition of an edit for review and validation. Preserve the backlink reads that justify a move when the
 resulting order leaves a reader unchanged. Load foreign outlines for affected entries even when no view plugin runs.
 Reproduce each case through the CLI, run the timed fast gate and review which module owns each decision.
+
+Consolidate heading participation in reconciliation. Use the same live destinations and stored entries to request
+outlines and select direct edits. Record each entry’s owner and review effect when selecting it. Keep ordering reads
+only when the proposed view differs from the resolved result. Test recovered owners, already correct readers and
+unresolved local markers in the fast gate and temporary CLI projects.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -317,4 +322,13 @@ previous CLI cases and 26 more checks in temporary projects passed. The full gat
 
 Project-wide field checks still stop a rename when a plugin keeps adding and removing a link on unrelated entries.
 Preview and both execution paths preserved all files. Resolving the cycle made the original approval usable again.
+
+Reconciliation now selects entries against real destinations and records each edit, backlink contribution or metadata
+change. Recovered contributors use the same owner checks and review details as direct edits. Reads that preserve
+backlink order stay in scope only when the temporary result differs from the original and the resolved result. Missing
+local markers without fingerprints need no project scan.
+
+The timed just check-fast run passed in 587.53 seconds, including 42 hosted heading tests and 175 sync tests. All 147
+temporary CLI checks passed, including the 12 new cases for recovered owners, unrelated providers, stale approval and
+local and foreign references. All 21 OpenSpec checks passed. The full gate and archive remain open.
 <!-- SECTION:NOTES:END -->

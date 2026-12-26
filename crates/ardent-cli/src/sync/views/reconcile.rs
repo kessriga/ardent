@@ -10,10 +10,12 @@ use ardent_core::view::{self, Anchor, ViewEntry, ViewFile};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::Serialize;
 mod engine;
+mod participation;
 mod scope;
 pub(super) use engine::{Engine, Heading, Project, Resolution};
+pub(super) use participation::{Detail, HeadingScope, Participation};
 use scope::HeadingViews;
-pub(super) use scope::{Change, Detail, Reconciliation};
+pub(super) use scope::{Change, Reconciliation};
 
 /// Reuse generated values when a hosted plan prepares an earlier step again.
 #[derive(Clone, Debug, Default)]

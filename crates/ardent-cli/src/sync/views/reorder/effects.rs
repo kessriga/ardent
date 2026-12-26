@@ -8,12 +8,12 @@ use crate::sync::actions::{StagedSource, discovery::SourceCatalog};
 use crate::sync::views::{
     ActionTags, Context, EntryMetadata, ViewPlan, children,
     identity::HeadingPositions,
-    reconcile::{Change, Detail, Engine, Heading, Reconciliation},
+    reconcile::{Change, Detail, Engine, Heading, HeadingScope, Participation, Reconciliation},
     resolve, view_path,
 };
 use ardent_core::outline::Outline;
 use ardent_core::tags::TagDefinitions;
-use ardent_core::view::{self, FieldValue, Fields};
+use ardent_core::view::{FieldValue, Fields, ViewFile};
 use std::sync::Arc;
 
 #[derive(Default)]
@@ -87,13 +87,15 @@ impl Effects {
         } else {
             format!(" · entry {} · {}", change.slot + 1, metadata.join(", "))
         };
-        if change.edit.is_none() && change.reattach.is_none() && !suffix.is_empty() {
-            self.notes
-                .push(format!("{path} · {}{suffix}", new.anchor.link.path));
-        }
-        if let Some(edit) = change.edit {
+        if let Participation::Edit(edit) = change.participation {
             let original = &edit.original_anchor;
             let detail = match edit.detail {
+                Detail::Reattach(target) => format!(
+                    "reattach {} in {} with {}",
+                    new.anchor.link.path,
+                    target.display(),
+                    field_summary(&new.fields)?
+                ),
                 Detail::Anchor => format!(
                     "move entry to {} with {}",
                     new.anchor.link.path,
@@ -115,14 +117,9 @@ impl Effects {
             };
             self.notes
                 .push(format!("{path} · {original} · {detail}{suffix}"));
-        }
-        if let Some(target) = change.reattach {
-            self.notes.push(format!(
-                "{path} · reattach {} in {} with {}{suffix}",
-                new.anchor.link.path,
-                target.display(),
-                field_summary(&new.fields)?
-            ));
+        } else if !suffix.is_empty() {
+            self.notes
+                .push(format!("{path} · {}{suffix}", new.anchor.link.path));
         }
         Ok(())
     }
@@ -168,87 +165,76 @@ impl Relocation<'_> {
         text: &str,
         document: Document<'_>,
         plugins: &ViewPlugins,
-        reverse: &BTreeMap<String, String>,
-    ) -> io::Result<(Context, bool)> {
+        before: &BTreeMap<PathBuf, ViewFile>,
+    ) -> io::Result<(Context, bool, HeadingScope)> {
         let local = || {
             let mut context = Context::default();
             Arc::make_mut(&mut context.outlines)
                 .insert(document.file.to_owned(), document.outline.clone());
             context
         };
-        let mut context = local();
-        if document.definitions.has_required_children() {
-            let mut local_tags = files::Files::new();
-            for (path, stored) in all.iter().filter(|(path, _)| tags::is_tag_file(path)) {
-                let view = &mut local_tags.entry(path.clone()).or_default().view;
-                view.entries.extend(
-                    stored
-                        .view
-                        .entries
-                        .iter()
-                        .filter(|entry| {
-                            outline::source_file(&entry.anchor.link.path) == document.file
-                        })
-                        .cloned(),
-                );
-            }
-            children::project(
-                dir,
-                &mut context,
-                &local_tags,
-                &Default::default(),
-                document.definitions,
-                true,
-            )?;
-        }
-        let needs_matches = {
-            let index = context.index();
-            let missing = |link: &view::Reference| {
-                index.node_type(&link.path).is_none()
-                    && index.matching_paths(&link.fingerprint).next().is_some()
-            };
-            all.iter().any(|(path, file)| {
-                let literals = tags::is_tag_file(path).then_some(&self.literals);
-                file.view.entries.iter().any(|entry| {
-                    if (outline::source_file(&entry.anchor.link.path) == document.file
-                        && missing(&entry.anchor.link))
-                        || entry.refs.iter().any(missing)
-                    {
-                        return true;
-                    }
-                    // A rewritten entry must resolve all its paths, including uncached markers.
-                    let mut touched = false;
-                    let mut outside = false;
-                    entry.visit_node_paths(literals, |path| {
-                        touched |= outline::remap_path(reverse, path).is_some();
-                        outside |= index.node_type(path).is_none();
-                    });
-                    touched && outside
-                })
-            }) || config_references::metadata(text)?.iter().any(missing)
-        };
-        let project = needs_matches || !plugins.loaded.is_empty();
-        if project {
-            context = local();
-            document.catalog.scan_others(
+        let inspect = |context: &Context| {
+            HeadingScope::inspect(
+                &context.index(),
                 document.file,
-                document.staged,
-                document.active,
-                |file, outline, hash| {
-                    context.source_hashes.insert(file.clone(), hash);
-                    Arc::make_mut(&mut context.outlines).insert(file, outline);
-                },
-            )?;
-            children::project(
-                dir,
-                &mut context,
+                self.paths,
                 all,
-                &Default::default(),
-                document.definitions,
-                true,
-            )?;
+                before,
+                &self.literals,
+                text,
+            )
+        };
+        if plugins.loaded.is_empty() {
+            let mut context = local();
+            if document.definitions.has_required_children() {
+                let mut local_tags = files::Files::new();
+                for (path, stored) in all.iter().filter(|(path, _)| tags::is_tag_file(path)) {
+                    let view = &mut local_tags.entry(path.clone()).or_default().view;
+                    view.entries.extend(
+                        stored
+                            .view
+                            .entries
+                            .iter()
+                            .filter(|entry| {
+                                outline::source_file(&entry.anchor.link.path) == document.file
+                            })
+                            .cloned(),
+                    );
+                }
+                children::project(
+                    dir,
+                    &mut context,
+                    &local_tags,
+                    &Default::default(),
+                    document.definitions,
+                    true,
+                )?;
+            }
+            let scope = inspect(&context)?;
+            if !scope.needs_project {
+                return Ok((context, false, scope));
+            }
         }
-        Ok((context, project))
+        let mut context = local();
+        document.catalog.scan_others(
+            document.file,
+            document.staged,
+            document.active,
+            |file, outline, hash| {
+                context.source_hashes.insert(file.clone(), hash);
+                Arc::make_mut(&mut context.outlines).insert(file, outline);
+            },
+        )?;
+        children::project(
+            dir,
+            &mut context,
+            all,
+            &Default::default(),
+            document.definitions,
+            true,
+        )?;
+        let scope = inspect(&context)?;
+        Ok((context, true, scope))
     }
 
     pub(in crate::sync) fn prepare(
@@ -342,20 +328,10 @@ impl Relocation<'_> {
         if let Some(document) = heading {
             let raw = effects.rewritten.config.as_deref().unwrap_or(text);
             let mut plugins = ViewPlugins::load(dir, raw, &all)?;
-            let reverse: BTreeMap<_, _> = self
-                .paths
-                .iter()
-                .map(|(old, new)| (new.clone(), old.clone()))
-                .collect();
-            let (context, project) =
-                self.heading_context(dir, &all, raw, document, &plugins, &reverse)?;
+            let (context, project, scope) =
+                self.heading_context(dir, &all, raw, document, &plugins, &originals)?;
             effects.project_matches = project;
             let index = context.index();
-            effects.destinations = index
-                .nodes()
-                .filter(|node| outline::remap_path(&reverse, &node.path).is_some())
-                .map(|node| node.path.clone())
-                .collect();
             let resolved = Engine {
                 root: dir,
                 files: &all,
@@ -377,9 +353,10 @@ impl Relocation<'_> {
                 config: raw,
                 original_config: text,
                 before: &originals,
-                destinations: &effects.destinations,
+                scope: &scope,
                 metadata: document.metadata,
             })?;
+            effects.destinations = scope.destinations;
             if let Some(repair) = resolved.repair {
                 let updated = repair.text.clone();
                 effects.repair = Some((raw.to_owned(), repair));

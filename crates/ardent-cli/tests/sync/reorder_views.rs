@@ -667,6 +667,121 @@ entries:
 }
 
 #[test]
+fn a_backlink_reattaches_to_the_heading_being_renamed() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Temporary\n")?;
+    project.write("a.md", "# A\n")?;
+    let plan = "# Plan\n\nunique moved plan\n";
+    project.write("b.md", plan)?;
+    write_view(
+        &project,
+        "b",
+        "b.md#Plan",
+        "text: First, link: '@[README.md#Readme]'",
+    )?;
+    project.sync()?.assert_success();
+    project.write("b.md", "# Gone\n")?;
+    project.write("notes.md", plan)?;
+    write_view(
+        &project,
+        "a",
+        "a.md#A",
+        "link: '@[notes.md#Plan]', target: 'README.md#Readme'",
+    )?;
+
+    let review = heading_review(&project)?;
+    let notes = review["notes"].to_string();
+    assert!(
+        notes.contains("b.md#Plan") && notes.contains("reattach notes.md#Design"),
+        "{notes}"
+    );
+    publish_heading(&project, &review)?;
+    assert!(!project.path(&view("b")).exists());
+    let reader = fs::read_to_string(project.path(&view("a")))?;
+    let provider = fs::read_to_string(project.path(&view("notes")))?;
+    assert!(reader.contains("link-summary: First"), "{reader}");
+    assert!(provider.contains("path: notes.md#Design"), "{provider}");
+    fs::remove_dir_all(project.path(".ardent/cache"))?;
+    project.sync()?.assert_success();
+    assert_eq!(fs::read_to_string(project.path(&view("a")))?, reader);
+    assert_eq!(fs::read_to_string(project.path(&view("notes")))?, provider);
+    Ok(())
+}
+
+#[test]
+fn a_reader_already_matching_the_result_leaves_its_providers_alone() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Design\n")?;
+    project.write("a.md", "# A\n")?;
+    project.write("b.md", "# B\n")?;
+    project.write("z.md", "# Z\n")?;
+    write_view(
+        &project,
+        "a",
+        "a.md#A",
+        "text: Reader, file: notes.md, target: 'README.md#Readme'",
+    )?;
+    write_view(
+        &project,
+        "b",
+        "b.md#B",
+        "text: First, link: '@[README.md#Readme]', file: z.md",
+    )?;
+    project.sync()?.assert_success();
+    let reader = project.path(&view("a"));
+    let provider = project.path(&view("b"));
+    let current = fs::read(&reader)?;
+    let stale = fs::read(&provider)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("z.md", "# Update\n")?;
+
+    let review = heading_review(&project)?;
+    let notes = review["notes"].to_string();
+    assert!(
+        !notes.contains("a.md#A") && !notes.contains("b.md#B"),
+        "{notes}"
+    );
+    publish_heading(&project, &review)?;
+    assert_eq!(fs::read(reader)?, current);
+    assert_eq!(fs::read(&provider)?, stale);
+    project.sync()?.assert_success();
+    assert!(fs::read_to_string(provider)?.contains("last-label: Update"));
+    Ok(())
+}
+
+#[test]
+fn missing_local_markers_do_not_require_other_outlines() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("other.md", "# Index\n")?;
+    project.sync()?.assert_success();
+    project.write(
+        ".ardent/views/notes.md/comments.yaml",
+        "schema: 1
+entries:
+- anchor: {path: 'notes.md#Plan', fingerprint: '0000000000000000', status: confirmed}
+  fields: {note: 'See @[notes.md#NotHere]'}
+",
+    )?;
+    let review = heading_review(&project)?;
+    fs::File::create(project.path("huge.md"))?
+        .set_len(ardent_format::MAX_SOURCE_BYTES as u64 + 1)?;
+    assert_eq!(heading_review(&project)?["digest"], review["digest"]);
+    project.write(
+        ".ardent/views/other.md/comments.yaml",
+        "schema: 1
+entries:
+- anchor: {path: 'other.md#Index', fingerprint: '0000000000000000', status: confirmed}
+  fields: {note: 'See @[notes.md#Design/Absent]'}
+",
+    )?;
+    assert_eq!(heading_review(&project)?["digest"], review["digest"]);
+    Ok(())
+}
+
+#[test]
 fn retiring_a_backlink_still_checks_the_rewritten_entry() -> TestResult {
     let project = Project::new()?;
     install_test_view(&project)?;

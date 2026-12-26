@@ -1239,8 +1239,11 @@ If a stored path has disappeared, Ardent checks other tracked files before it tr
 preview includes declaration references that follow the heading. If several nodes match, Ardent marks the chosen match
 as unconfirmed and keeps the previous path. View plugins check the proposed values using the backlink order after the
 move. If a plugin stores the first backlink's summary, the rename saves the new summary even when the entry has no
-direct link to the heading. Ardent may read all tracked outlines when a stored view uses an enabled plugin or when an
-affected entry has an anchor or reference in another file. Review shows field changes alongside reference updates.
+direct link to the heading. The preview shows field changes alongside reference updates. If a backlink follows a heading
+you moved in another editor, the preview shows both the stored anchor and the new node path.
+
+Ardent may read all tracked outlines when a stored view uses an enabled plugin or when an affected entry has an anchor
+or reference in another file. A missing local reference with no stored fingerprint needs only the local outline.
 
 Adding an unrelated view leaves approval valid. Sync still reports a broken backlink summary. Fix it before renaming a
 heading if the rename changes that entry or reads its summary, even through another summary. An existing summary error
@@ -1255,7 +1258,8 @@ duplicates wait for the next sync, even if they share a file with an affected en
 If a plugin reads backlinks, Ardent checks which entries supply them even when their saved references are missing or out
 of date. A heading you moved in another editor can change which backlink comes first. So can a link that a plugin adds
 to a field. Ardent uses the same outlines and matching rules as sync to find these entries. The preview includes the
-changes needed to save the resulting summary. Unrelated repairs wait for sync.
+changes needed to save the resulting summary. If the stored summary is already correct, Ardent still moves entries
+needed to keep that order. Unrelated repairs wait for sync.
 
 The preview identifies each entry that gets an ID, gains a creation time or changes position. It shows the file, anchor
 and original position (counting from 1), including entries that shift when a neighbor gets an ID. Saving a view rewrites

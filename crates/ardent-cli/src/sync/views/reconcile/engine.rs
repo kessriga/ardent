@@ -12,7 +12,9 @@ use ardent_format::ViewPlugin;
 use super::super::{
     Candidate, Candidates, Context, Files, Report, blocked, context, requirements, resolve, tags,
 };
-use super::{EntryMetadata, HeadingViews, Originals, Plan, scope};
+use super::{
+    EntryMetadata, HeadingScope, HeadingViews, Originals, Plan, participation::Dependencies, scope,
+};
 use crate::sync::config_references::Repair;
 
 pub(in crate::sync::views) struct Engine<'a> {
@@ -39,7 +41,7 @@ pub(in crate::sync::views) struct Heading<'a> {
     pub config: &'a str,
     pub original_config: &'a str,
     pub before: &'a BTreeMap<PathBuf, ViewFile>,
-    pub destinations: &'a BTreeSet<String>,
+    pub scope: &'a HeadingScope,
     pub metadata: Option<&'a EntryMetadata>,
 }
 
@@ -156,7 +158,7 @@ impl Engine<'_> {
             edit.definitions,
             self.index,
             self.references(),
-            edit.destinations,
+            &edit.scope.destinations,
             &mut result.declarations,
         )?;
         result.metadata = edit.metadata.cloned().unwrap_or_default();
@@ -171,7 +173,7 @@ impl Engine<'_> {
             .plan
             .entries(Some(self.files), &result.candidates)
             .filter(|(path, _, entry)| {
-                tags::is_tag_file(path) && edit.destinations.contains(&entry.anchor.link.path)
+                tags::is_tag_file(path) && edit.scope.destinations.contains(&entry.anchor.link.path)
             })
             .map(|(_, _, entry)| entry);
         if let Some(path) = tags::duplicate_assignments(entries, self.index).first() {
@@ -298,7 +300,7 @@ impl Engine<'_> {
         } else {
             self.original_plugins(edit, &result.candidates)?
         };
-        let mut dependencies = scope::Dependencies::default();
+        let mut dependencies = Dependencies::default();
         for _ in 0..32 {
             let mut selected = edit.changes(self.files, &result.candidates, &dependencies);
             let (mut errors, mut warnings) = (Vec::new(), Vec::new());
