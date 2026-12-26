@@ -1229,10 +1229,11 @@ references. Long values appear as counts. Approval covers their full contents. I
 same node, including a child supplied by a tag, resolve the conflict before renaming the heading.
 
 Discard the preview to cancel. Ask for a new preview if another editor changes a file the rename would replace or adds a
-reference to the old or new node path. When an entry moves between views, approval covers both files, even if the
-destination file does not exist yet. This includes comments and references that follow the heading by fingerprint after
-an external rename. A change to the resulting children or assignments also requires a new preview. A reference to an
-unrelated list item in a separate view leaves approval valid.
+reference to the old or new node path. This includes a restored reference that already has the destination's fingerprint
+and confirmed status. When an entry moves between views, approval covers both files, even if the destination file does
+not exist yet. This includes comments and references that follow the heading by fingerprint after an external rename. A
+change to the resulting children or assignments also requires a new preview. A reference to an unrelated list item in a
+separate view leaves approval valid.
 
 If a stored path has disappeared, Ardent checks other tracked files before it treats a fingerprint match as unique. The
 preview includes declaration references that follow the heading. If several nodes match, Ardent marks the chosen match
@@ -1247,10 +1248,13 @@ on an unrelated entry can wait, even when both entries share a view. If another 
 the rename will replace, preview again. A broken plugin manifest also blocks the rename when it protects an affected
 view.
 
-Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. If an ID
-occurs more than once, the preview shows which entry gets a new ID. Repeating the preview with unchanged inputs gives
-the same entries the same IDs, so approval preserves the order of backlinks. Later steps in an approved plan use the
-same IDs and creation times. Unrelated views wait for the next sync.
+Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. If an
+affected entry shares its ID with another entry, the preview shows which entry gets a new ID. Unrelated duplicates wait
+for the next sync, even if they share a file with an affected entry.
+
+Preview again if a plugin changes which entries get IDs or creation times, or changes the order of backlinks. Repeating
+a preview with unchanged inputs gives the same entries the same IDs. The clock can advance between previews. Later steps
+in an approved plan use the IDs and creation times from the first step that supplied them.
 
 Ardent checks permissions, format ownership and preconditions again before writing. If an ignore rule hides a file a
 precondition reads, Ardent stops the rename. A change to a value used only by a rule can still pass that check. If a

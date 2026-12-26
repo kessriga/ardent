@@ -5,9 +5,12 @@ use std::path::{Path, PathBuf};
 
 use ardent_core::structure;
 use ardent_core::view::{self, AnchorIndex, Fields, ViewEntry, ViewFile};
-use ardent_format::{MAX_SOURCE_BYTES, ViewPlugin};
+use ardent_format::{MAX_SOURCE_BYTES, RuntimeError, ViewPlugin};
+use serde::Serialize;
 
-use super::super::{Candidates, Files, context, plugin_name, resolve, tags};
+use super::super::{
+    Candidate, Candidates, Files, Participation, context, plugin_name, resolve, tags,
+};
 use super::{EntryMetadata, Heading, Plan, Repairs, Resolution};
 use crate::sync::{actions::TagRevisions, config_references::Repair};
 
@@ -16,15 +19,16 @@ type Slot = (PathBuf, usize);
 
 #[derive(Default)]
 pub(in crate::sync) struct Reconciliation {
-    files: TagRevisions,
+    guarded: TagRevisions,
     approval: String,
     metadata: EntryMetadata,
     plan: Plan,
 }
 
 impl Reconciliation {
+    /// Guard every affected file through refresh, including references that need no rewrite.
     pub(in crate::sync) fn files(&self) -> &TagRevisions {
-        &self.files
+        &self.guarded
     }
 
     pub(in crate::sync) fn approval(&self) -> &str {
@@ -50,6 +54,7 @@ pub(in crate::sync::views) struct HeadingResult {
     pub publication: Reconciliation,
 }
 
+#[derive(Serialize)]
 pub(in crate::sync::views) struct Change {
     pub path: PathBuf,
     pub entry: ViewEntry,
@@ -57,17 +62,20 @@ pub(in crate::sync::views) struct Change {
     pub reattach: Option<PathBuf>,
 }
 
+#[derive(Serialize)]
 pub(in crate::sync::views) struct Edit {
     pub owner: String,
     pub detail: Detail,
     pub moved_to: Option<PathBuf>,
 }
 
+#[derive(Serialize)]
 pub(in crate::sync::views) enum Detail {
     Anchor,
     Fields,
     FieldsAndReferences,
     References,
+    LiveReferences,
 }
 
 struct ChangeKind {
@@ -81,7 +89,7 @@ pub(super) struct HeadingViews {
     reads: BTreeSet<String>,
     changes: BTreeMap<PathBuf, BTreeMap<usize, ChangeKind>>,
     origins: BTreeMap<PathBuf, BTreeMap<Option<String>, VecDeque<Slot>>>,
-    proposal: String,
+    pub(super) repairs: Repairs,
     plugins: BTreeMap<String, String>,
 }
 
@@ -100,7 +108,7 @@ impl Heading<'_> {
             for ((old, input), candidate) in original.entries.iter().zip(&raw.entries).zip(entries)
             {
                 if old == input && !touches(input) && !touches(&candidate.entry) {
-                    candidate.selected = false;
+                    candidate.participation = Participation::Preserved;
                 }
             }
         }
@@ -115,32 +123,40 @@ impl Heading<'_> {
             let raw = &files[path].view;
             let original = self.before.get(path).unwrap_or(raw);
             for (slot, candidate) in entries.iter().enumerate() {
+                if !candidate.selected() {
+                    continue;
+                }
                 let old = &original.entries[slot];
                 let input = &raw.entries[slot];
                 let new = &candidate.entry;
                 let moved = candidate.destination != *path;
-                if !candidate.selected || (old == new && !moved) {
+                let unchanged = old == new && !moved;
+                if unchanged && !matches!(candidate.participation, Participation::Direct) {
                     continue;
                 }
                 let reattached = self.destinations.contains(&new.anchor.link.path)
-                    && (moved
-                        || old.anchor.link.path == input.anchor.link.path
-                            && input.anchor != new.anchor);
-                let edit = (old != input || !reattached && old != new).then(|| Edit {
-                    owner: old.anchor.link.path.clone(),
-                    detail: if old.anchor.link.path != new.anchor.link.path {
-                        Detail::Anchor
-                    } else if old.fields.iter().eq(new.fields.iter()) {
-                        Detail::References
-                    } else if old.refs == new.refs {
-                        Detail::Fields
-                    } else {
-                        Detail::FieldsAndReferences
-                    },
-                    moved_to: (moved && !reattached).then(|| candidate.destination.clone()),
-                });
-                scope.include(files, path);
-                scope.include(files, &candidate.destination);
+                    && (moved || old.anchor.link.path == input.anchor.link.path);
+                let edit =
+                    (!reattached || old.anchor.link.path != input.anchor.link.path).then(|| Edit {
+                        owner: old.anchor.link.path.clone(),
+                        detail: if unchanged {
+                            Detail::LiveReferences
+                        } else if old.anchor.link.path != new.anchor.link.path {
+                            Detail::Anchor
+                        } else if old.fields.iter().eq(new.fields.iter()) {
+                            Detail::References
+                        } else if old.refs == new.refs {
+                            Detail::Fields
+                        } else {
+                            Detail::FieldsAndReferences
+                        },
+                        moved_to: (moved && !reattached).then(|| candidate.destination.clone()),
+                    });
+                // A stored reference can become live without changing any bytes.
+                if !unchanged || new.id.is_none() || new.created.is_none() {
+                    scope.include(files, path);
+                    scope.include(files, &candidate.destination);
+                }
                 scope.changes.entry(path.clone()).or_default().insert(
                     slot,
                     ChangeKind {
@@ -161,28 +177,51 @@ impl HeadingViews {
             .is_some_and(|entries| entries.contains_key(&slot))
     }
 
+    pub(super) fn affected_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.changes.keys().chain(self.files.keys())
+    }
+
     pub(super) fn include(&mut self, files: &Files, path: &Path) {
         self.files
             .entry(path.to_owned())
             .or_insert_with(|| files.get(path).and_then(|stored| stored.digest.clone()));
     }
 
-    pub(super) fn bind(&mut self, candidates: &Candidates, repairs: &Repairs) -> io::Result<()> {
-        let mut digest = blake3::Hasher::new();
-        serde_json::to_writer(&mut digest, &(&self.files, repairs))?;
+    pub(super) fn affected_ids<'a>(&self, candidates: &'a Candidates) -> BTreeSet<&'a str> {
+        let mut ids = BTreeSet::new();
         for (path, entries) in candidates {
             if let Some(changes) = self.changes.get(path) {
-                for &slot in changes.keys() {
-                    let candidate = &entries[slot];
-                    serde_json::to_writer(
-                        &mut digest,
-                        &(path, slot, &candidate.entry, &candidate.destination),
-                    )?;
-                }
+                ids.extend(
+                    changes
+                        .keys()
+                        .filter_map(|&slot| entries[slot].entry.id.as_deref()),
+                );
             }
         }
-        self.proposal = digest.finalize().to_hex().to_string();
-        Ok(())
+        ids
+    }
+
+    fn approval(
+        &self,
+        changes: &[Change],
+        views: &mut BTreeMap<PathBuf, ViewFile>,
+        config: Option<(String, String)>,
+    ) -> io::Result<String> {
+        let mut digest = blake3::Hasher::new();
+        serde_json::to_writer(
+            &mut digest,
+            &(&self.files, &self.repairs, &self.plugins, config, changes),
+        )?;
+        for (path, view) in views {
+            serde_json::to_writer(&mut digest, &(path, view.entries.len()))?;
+            for entry in &mut view.entries {
+                // Authored timestamps are bound by the original revisions. Generated times vary across previews.
+                let created = entry.created.take();
+                serde_json::to_writer(&mut digest, &(created.is_some(), &*entry))?;
+                entry.created = created;
+            }
+        }
+        Ok(digest.finalize().to_hex().to_string())
     }
 
     // Preserved duplicate or missing IDs retain their relative order.
@@ -332,11 +371,13 @@ impl Resolution {
                     structure::content_hash(text.as_bytes()),
                 )
             });
-        let approval = structure::content_hash(&serde_json::to_vec(&(
-            &self.scope.proposal,
-            &self.scope.plugins,
-            config,
-        ))?);
+        let approval = self.scope.approval(&changes, &mut views, config)?;
+        let mut guarded = self.scope.files;
+        for change in &changes {
+            guarded
+                .entry(change.path.clone())
+                .or_insert_with(|| files[&change.path].digest.clone());
+        }
         Ok(HeadingResult {
             owners,
             changes,
@@ -345,7 +386,7 @@ impl Resolution {
             declarations: self.declarations,
             warnings: self.warnings,
             publication: Reconciliation {
-                files: self.scope.files,
+                guarded,
                 approval,
                 metadata: self.metadata,
                 plan: self.plan,
@@ -370,6 +411,42 @@ fn affected_by_snapshot(
     }
 }
 
+impl Candidate {
+    fn check_fields(
+        &mut self,
+        plugin: &mut ViewPlugin,
+        previous: Option<&mut ViewPlugin>,
+        reads: Option<&mut BTreeSet<String>>,
+    ) -> Result<Fields, RuntimeError> {
+        // An intermediate move can change the first backlink for only one round.
+        let original = match &self.participation {
+            Participation::Direct => return plugin.check(&self.entry.fields),
+            Participation::Preserved => &self.entry,
+            Participation::Indirect(original) => original,
+        };
+        let proposed = plugin.check(&original.fields);
+        if !previous.is_some_and(|prior| {
+            affected_by_snapshot(prior, &original.fields, proposed.as_ref().ok())
+        }) {
+            if let Participation::Indirect(original) =
+                std::mem::replace(&mut self.participation, Participation::Preserved)
+            {
+                self.entry = *original;
+            }
+            return proposed;
+        }
+        if matches!(self.participation, Participation::Preserved) {
+            self.participation = Participation::Indirect(Box::new(self.entry.clone()));
+            return proposed;
+        }
+        proposed?;
+        if let Some(reads) = reads {
+            reads.extend(plugin.take_backlink_reads());
+        }
+        plugin.check(&self.entry.fields)
+    }
+}
+
 /// Check one snapshot. A validity change can change the layout even if no field changes.
 pub(super) fn normalize(
     index: &AnchorIndex<'_>,
@@ -388,23 +465,22 @@ pub(super) fn normalize(
         };
         let mut previous = previous.iter_mut().find(|p| p.name == name);
         for (slot, candidate) in entries.iter_mut().enumerate() {
-            let entry = &mut candidate.entry;
-            let fields = plugin.check(&entry.fields);
-            changed |= candidate.valid != fields.is_ok();
+            let mut reads = scope
+                .as_deref_mut()
+                .filter(|s| s.changed(path, slot))
+                .map(|s| &mut s.reads);
+            let selected = candidate.selected();
+            let fields =
+                candidate.check_fields(plugin, previous.as_deref_mut(), reads.as_deref_mut());
+            changed |= selected != candidate.selected() || candidate.valid != fields.is_ok();
             candidate.valid = fields.is_ok();
-            if !candidate.selected {
-                if !previous.as_deref_mut().is_some_and(|prior| {
-                    affected_by_snapshot(prior, &entry.fields, fields.as_ref().ok())
-                }) {
-                    continue;
-                }
-                candidate.selected = true;
+            if !candidate.selected() {
+                continue;
             }
-            if let Some(selected) = &mut scope
-                && selected.changed(path, slot)
-            {
-                selected.reads.extend(plugin.take_backlink_reads());
+            if let Some(reads) = reads {
+                reads.extend(plugin.take_backlink_reads());
             }
+            let entry = &mut candidate.entry;
             match fields {
                 Ok(fields) if !entry.fields.iter().eq(fields.iter()) => {
                     let previous = entry.clone();

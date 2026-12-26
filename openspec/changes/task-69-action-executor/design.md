@@ -68,8 +68,13 @@ supplies the proposed document, the earlier steps and the affected node paths. T
 declaration references, checks which entries must stay in place and plans the writes. A heading edit leaves unrelated
 repairs to standalone sync.
 
+A reference can become live at the destination with no change to its stored path, status or fingerprint. Include that
+effect and its owner in review. Plan a file replacement only when storage needs one. Check the revision of the view
+again before the source exchange and during refresh, even if its contents can stay as they are.
+
 Keep the original file and position of each entry when deciding ID ownership. Reserve IDs on preserved entries first.
-Use the schema's file order to decide which entry keeps a duplicate ID. Bind the repair and the owner to approval. Reuse
+For a rename, check duplicates for the IDs of affected entries. Reserve every existing ID when assigning new ones. Use
+the schema's file order to decide which entry keeps a duplicate ID. Bind the repair and the owner to approval. Reuse
 generated IDs and creation times across reconciliation rounds and across review, preflight and execution of a hosted
 plan. A separate CLI process can replay an ID repair from the original view path, file revision and entry position. Use
 them to seed the ID generator and reserve each result against all existing IDs. This keeps the order of arrivals stable
@@ -79,7 +84,9 @@ Build the plugin snapshot from the proposed contents of each view after all move
 which backlink appears first. A preserved view still supplies its resolved references. For entries outside the edited
 paths, compare the plugin's result on the same input in the original and proposed projects. Include indirect changes in
 review. Preserve the resolved destination until that comparison finishes. Use the original entry and location for
-entries outside the edit. Leave stale fields alone when both results agree.
+entries outside the edit. Recheck indirect changes against their original input in every round. A temporary change in
+backlink order can disappear after another move. Restore the original entry if the two projects once again give the same
+result. Leave stale fields for standalone sync.
 
 The reconciliation engine decides which entries change, which summaries they read and which files publication will
 replace. Keep the original file and position of each entry through ID assignment and moves. Use this identity to compare
@@ -87,9 +94,15 @@ summary failures with the original project. Report new failures and any failure 
 reads, directly or through another summary. Standalone sync still reports an existing error on an unrelated entry in the
 same file.
 
-Use the engine's result for owner checks, review, approval and publication. Bind the contributing plugin revisions and
-the original revision of each file to approval, including an absent destination. A shared file requires a fresh preview
-if any entry in it changes. Loading a plugin to check an unrelated entry does not bind it to the rename.
+Use the engine's result for owner checks, review, approval and publication. Calculate approval after validation and
+moves settle. Include the logical changes, contributing plugin revisions, original file revisions, absent destinations
+and the final entries in publication order. Bind each assigned ID and whether each entry has a creation time. The
+original file revision covers authored timestamps. Independent previews can supply different generated timestamps. A
+shared file that will be replaced requires a fresh preview if any entry in it changes. Loading a plugin to check an
+unrelated entry does not bind it to the rename.
+
+When attaching the publication plan to the review, the executor checks the staged replacements and the engine's
+approval. Identical path rewrites can lead to different final view contents.
 
 If a plugin changes a field or an entry's validity, plan again from the original slots with those results. Stop when the
 fields and validity agree with that layout. Fail after 32 rounds without publishing a partial result. Review and storage

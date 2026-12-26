@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-25 22:33'
+updated_date: '2026-12-26 00:29'
 labels: []
 dependencies:
   - TASK-68
@@ -111,6 +111,11 @@ Give reconciliation one typed result for changed entries, backlink dependencies 
 diagnostics, review, approval and publication from that result. Compare direct and reviewed edits with the same
 unrelated failure in a shared or separate file, a failure actually read and a concurrent edit. Run the timed fast gate
 and documentation checks.
+
+Cover restored destination links, changes to generated IDs and order, and duplicates on unrelated entries. Separate
+logical effects from writes, restrict duplicate repair to relevant IDs and bind approval to the settled layout. Merge
+the overlapping conflict scenarios. Run the timed fast gate, reproduce the review cases and assess whether any caller
+still decides scope or approval independently.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -237,4 +242,17 @@ heading cases, 160 sync cases and four compile-fail checks passed. All 63 extra 
 separate files, indirect reads and the exact 64 MiB limit. Two syncs recovered interrupted moves from one source and
 from 64 sources without duplicates. Previewing 320 source files took 0.36 seconds and peaked at 124 MiB. The
 maintainer’s full gate and OpenSpec archive remain pending.
+
+Reconciliation distinguishes effects, replacements and files to recheck. A restored reference now appears in review and
+stays under revision checks through refresh even when the file needs no rewrite. Approval covers the final order, IDs
+and presence of creation times. The executor checks the same approval before accepting a publication plan. An unrelated
+duplicate ID or a summary affected only by a temporary move waits for sync.
+
+The fast gate passed in 555.38, 563.14 and 575.44 seconds. The final run covered 42 hosted heading tests, 164 sync tests
+and four compile-fail checks. All 70 extra CLI cases passed. Interrupted moves of 32 and 64 entries recovered without
+duplicates. Previewing 320 source files took 0.37 seconds and peaked at 125 MiB. All 21 OpenSpec checks passed.
+
+Review, validation and publication use the engine's result. The remaining split is between receipt recovery for path
+rewrites and refresh for the checked view updates. Sync still handles interruptions. The maintainer's full gate and
+OpenSpec archive remain open.
 <!-- SECTION:NOTES:END -->

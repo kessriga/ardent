@@ -1536,6 +1536,45 @@ entries:
 }
 
 #[test]
+fn restored_references_remain_guarded_without_a_view_write() -> io::Result<()> {
+    let (dir, project) = format_project("markdown", "notes.md", b"# Design\n## Child\n")?;
+    let root = dir.path();
+    let path = root.join(LINKS);
+    fs::create_dir_all(path.parent().expect("view directory"))?;
+    fs::write(root.join("other.md"), "# Index\n")?;
+    fs::write(
+        &path,
+        "schema: 1
+entries:
+- anchor: {path: 'other.md#Index', fingerprint: '0000000000000000', status: confirmed}
+  fields: {note: 'See @[notes.md#Design]'}
+",
+    )?;
+    resync(root)?;
+    let saved = fs::read_to_string(&path)?;
+    fs::remove_file(&path)?;
+    fs::write(root.join("notes.md"), SOURCE)?;
+    resync(root)?;
+    let external = saved.replace("See", "Updated");
+    assert_ne!(saved, external);
+    for reviewed in [false, true] {
+        fs::write(&path, &saved)?;
+        let file = path.clone();
+        let data = external.clone();
+        let result = attempt(&project, reviewed, |_| {
+            sync::actions::AFTER_HEADING_SCAN.set(Some(Box::new(move || fs::write(file, data))));
+            Ok(())
+        });
+        let error = result.expect_err("the restored reference changed after the final scan");
+        assert!(error.to_string().contains("links.yaml"), "{error}");
+        assert_eq!(fs::read_to_string(&path)?, external);
+        assert_eq!(fs::read(root.join("notes.md"))?, SOURCE);
+        sync::creation_store::require_settled(root)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn sync_only_changes_are_guarded_on_both_sides_of_the_source_exchange() -> io::Result<()> {
     let (dir, project) = fixture()?;
     let root = dir.path();

@@ -38,6 +38,13 @@ edits. Sync SHALL never publish a rejected rename.
 - **AND** the rename leaves an unrelated stale field unchanged
 - **AND** a fresh sync without cached structures leaves the moved entry and both updated entries unchanged
 
+#### Scenario: A second move restores the original backlink order
+
+- **GIVEN** a plugin stores the first backlink's summary in two other entries and one has a stale summary
+- **WHEN** a heading rename moves two entries and the second move restores the original first backlink
+- **THEN** the preview omits both entries that store the summary and the rename leaves their contents unchanged
+- **AND** standalone sync updates the stale summary
+
 #### Scenario: A plugin changes an entry stored under the wrong source file
 
 - **GIVEN** an entry stored under `a.md` belongs to `z.md` and reads the outline of `notes.md` by filename
@@ -69,7 +76,7 @@ edits. Sync SHALL never publish a rejected rename.
 
 #### Scenario: A view changes between the last scan and refresh
 
-- **GIVEN** the new node path will make a reference in the view live
+- **GIVEN** the new node path will make a reference in the view live, with or without a change to the stored entry
 - **WHEN** another editor saves the view after the scan but before the last revision check
 - **THEN** Ardent preserves the view and stops before writing the source
 - **WHEN** the editor saves the view after the source exchange but before refresh

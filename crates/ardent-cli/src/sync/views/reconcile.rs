@@ -106,14 +106,7 @@ fn id_repairs(
     }
     // Decide ownership in schema order before narrowing a heading change to its files.
     let mut repairs = Repairs::new();
-    let touched = heading.as_ref().map(|scope| {
-        files
-            .iter()
-            .filter(|(path, _)| scope.files.contains_key(*path))
-            .flat_map(|(_, stored)| &stored.view.entries)
-            .filter_map(|entry| entry.id.as_deref())
-            .collect::<HashSet<_>>()
-    });
+    let touched = heading.as_ref().map(|scope| scope.affected_ids(candidates));
     for (path, entries) in candidates {
         if protected(path) {
             continue;
@@ -183,9 +176,6 @@ impl Plan {
             diagnostics,
             heading.as_deref_mut(),
         );
-        if let Some(scope) = &mut heading {
-            scope.bind(candidates, &repairs)?;
-        }
         let mut used = files
             .values()
             .flat_map(|file| file.view.entries.iter().filter_map(|e| e.id.clone()))
@@ -217,7 +207,7 @@ impl Plan {
                     next.entries.push(old.clone());
                     continue;
                 }
-                let (input, destination) = if candidate.selected {
+                let (input, destination) = if candidate.selected() {
                     (&candidate.entry, &candidate.destination)
                 } else {
                     (old, path)
@@ -257,6 +247,9 @@ impl Plan {
                 updates.insert(path.clone(), next);
             }
         }
+        if let Some(scope) = heading {
+            scope.repairs = repairs;
+        }
         let moves = files::Batch::prepare(files, &updates, moves)?;
         Ok(Self {
             updates,
@@ -285,7 +278,7 @@ impl Plan {
                 .iter()
                 .zip(&files[path].view.entries)
                 .map(|(candidate, old)| {
-                    if candidate.selected {
+                    if candidate.selected() {
                         &candidate.entry
                     } else {
                         old

@@ -303,7 +303,8 @@ impl Review {
     /// Attach the host's immutable plan before staging any replacements.
     pub fn bind<P: Publication>(self, publication: P) -> Result<Proposal<P>, Error> {
         let writes = publication.replacements();
-        if writes.len() != self.draft.replacements.len()
+        if publication.reconciliation() != self.draft.reconciliation
+            || writes.len() != self.draft.replacements.len()
             || self.draft.replacements.iter().any(|(path, (_, after))| {
                 writes
                     .get(path)
@@ -322,6 +323,8 @@ impl Review {
 /// A host supplies the exact authored replacements and retains its prepared storage operations.
 pub trait Publication {
     fn replacements(&self) -> &BTreeMap<PathBuf, String>;
+    /// The approval returned by the engine that prepared the remaining view updates.
+    fn reconciliation(&self) -> &str;
 }
 
 pub struct Proposal<P> {
@@ -383,7 +386,44 @@ impl<P> ValidatedChange<P> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, ValidatedChange};
+    use super::{Draft, Error, Origin, Publication, Review, ValidatedChange};
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+
+    #[test]
+    fn identical_replacements_cannot_bind_a_different_view_plan() {
+        struct Plan(BTreeMap<PathBuf, String>);
+        impl Publication for Plan {
+            fn replacements(&self) -> &BTreeMap<PathBuf, String> {
+                &self.0
+            }
+            fn reconciliation(&self) -> &str {
+                "other order"
+            }
+        }
+        let review = Review {
+            draft: Draft {
+                origin: Origin::Property,
+                target: "notes.md#Plan".into(),
+                name: "Design".into(),
+                provider: "markdown".into(),
+                paths: BTreeMap::new(),
+                source: "source".into(),
+                replacements: BTreeMap::new(),
+                reconciliation: "reviewed order".into(),
+                destinations: Default::default(),
+                owners: Default::default(),
+                declarations: Default::default(),
+            },
+            identities: BTreeMap::new(),
+            digest: "review".into(),
+            reads: Default::default(),
+        };
+        assert!(matches!(
+            review.bind(Plan(BTreeMap::new())),
+            Err(Error::StaleReplacement)
+        ));
+    }
 
     #[test]
     fn only_a_matching_exchange_releases_the_prepared_plan() {

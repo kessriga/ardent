@@ -353,7 +353,7 @@ fn an_external_in_place_edit_cannot_commit_a_staged_reorder() -> io::Result<()> 
 
 #[test]
 fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
-    use crate::sync::views::{Candidate, ViewPlan, files};
+    use crate::sync::views::{Candidate, Participation, ViewPlan, files};
     use ardent_core::view::ViewFile;
     use ardent_format::MAX_SOURCE_BYTES;
     let mut view = parse(b"schema: 1\nentries:\n- anchor: {path: 'notes.md#Design', fingerprint: '2bc74ace523e7329', status: confirmed}\n  fields: {note: 'Plan note'}\n")?;
@@ -374,7 +374,7 @@ fn projected_views_must_fit_the_writer_and_the_reader() -> io::Result<()> {
                 entry,
                 destination: if i == 0 { VIEW.into() } else { INCOMING.into() },
                 valid: true,
-                selected: true,
+                participation: Participation::Direct,
             })
             .collect();
         ViewPlan::from_candidates(&all, vec![(VIEW.into(), entries)])

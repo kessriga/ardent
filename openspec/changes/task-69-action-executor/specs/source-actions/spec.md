@@ -136,17 +136,19 @@ usable if the same identities, effects and permissions still hold and all checks
 - **BUT** if the edit changes that entry or reads its summary directly or through another summary, preview and execution
   report the failure before writing
 
-#### Scenario: An unrelated entry changes in a shared file after approval
-
-- **GIVEN** a heading rename will replace a view file that also holds an unrelated entry
-- **WHEN** another editor changes the unrelated entry after preview
-- **THEN** Ardent rejects the old approval and preserves the source and the other editor's change
-
 #### Scenario: An affected entry shares its ID with another view
 
 - **WHEN** the planner decides which entry keeps the ID
 - **THEN** it follows sync's preservation and ordering rules and includes the replacement in review
-- **AND** a duplicate ID confined to unrelated views leaves the review unchanged
+- **AND** a duplicate ID on two unrelated entries waits for standalone sync, even if one shares a file with an affected
+  entry
+
+#### Scenario: A plugin changes which entries receive metadata
+
+- **GIVEN** a preview includes a view where an entry lacks an ID or creation time
+- **WHEN** a plugin reads a changed outline and the resulting plan changes which entries get metadata or their order
+- **THEN** Ardent rejects the old approval before writing
+- **AND** a different clock reading alone leaves approval valid
 
 #### Scenario: A later step uses generated entry metadata
 
@@ -176,7 +178,7 @@ usable if the same identities, effects and permissions still hold and all checks
 
 - **GIVEN** the preview includes a reference rewrite in a view with several entries
 - **WHEN** another editor changes a different entry in the same view file after preview
-- **THEN** execution names the changed file, preserves the external edit and requires fresh review
+- **THEN** execution names the changed file, preserves the source and the external edit, and requires fresh review
 - **AND** the same edit to a separate view with no effect on the action leaves approval valid
 
 #### Scenario: A new incoming reference to an unnumbered heading appears
@@ -211,7 +213,9 @@ usable if the same identities, effects and permissions still hold and all checks
 - **GIVEN** a preview renames `Plan` to `Design`
 - **WHEN** an editor adds a reference to `notes.md#Design` in another view before publication
 - **THEN** Ardent preserves the view and refuses the stale rename
-- **AND** a fresh preview includes the reference update
+- **AND** a fresh preview identifies the owner even when the stored reference already has the destination's fingerprint
+  and confirmed status
+- **AND** a reference that needs no storage changes can become live without rewriting its view
 
 #### Scenario: Positions change without a change to the heading text
 

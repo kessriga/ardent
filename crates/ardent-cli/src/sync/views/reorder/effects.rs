@@ -88,6 +88,7 @@ impl Effects {
                     field_summary(&new.fields)?
                 ),
                 Detail::References => "update references".to_owned(),
+                Detail::LiveReferences => "activate stored references".to_owned(),
             };
             let detail = match &edit.moved_to {
                 Some(target) => format!("move to {} and {detail}", target.display()),

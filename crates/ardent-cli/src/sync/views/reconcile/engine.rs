@@ -277,7 +277,7 @@ impl Engine<'_> {
                 }
             }
             if let Some(mut selected) = selected {
-                if let Some(path) = selected.files.keys().find(|path| invalid(path)) {
+                if let Some(path) = selected.affected_paths().find(|path| invalid(path)) {
                     return Err(io::Error::other(format!(
                         "{}: fix the invalid view plugin or finish its update before renaming",
                         path.display()

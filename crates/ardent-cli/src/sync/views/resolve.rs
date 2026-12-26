@@ -8,7 +8,9 @@ use ardent_core::tags::{TAG_VIEW, TagDefinitions};
 use ardent_core::view::{AnchorIndex, Reference, ViewEntry};
 use ardent_format::MAX_SOURCE_BYTES;
 
-use super::{Candidate, Candidates, Context, Files, blocked, plugin_name, view_path};
+use super::{
+    Candidate, Candidates, Context, Files, Participation, blocked, plugin_name, view_path,
+};
 
 use crate::sync::{actions::StagedSource, source};
 
@@ -127,7 +129,7 @@ pub(super) fn entries(
                 entry,
                 destination,
                 valid: true,
-                selected: true,
+                participation: Participation::Direct,
             });
         }
         if !blocked(root, path, unreadable) {

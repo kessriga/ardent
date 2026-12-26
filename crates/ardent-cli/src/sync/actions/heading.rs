@@ -33,6 +33,10 @@ impl ardent_actions::Publication for Publication {
     fn replacements(&self) -> &BTreeMap<PathBuf, String> {
         &self.effects.writes
     }
+
+    fn reconciliation(&self) -> &str {
+        self.effects.reconciliation.approval()
+    }
 }
 
 enum OwnerInputs<'a> {
