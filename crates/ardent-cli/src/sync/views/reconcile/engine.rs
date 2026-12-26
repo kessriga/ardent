@@ -12,7 +12,7 @@ use ardent_format::ViewPlugin;
 use super::super::{
     Candidate, Candidates, Context, Files, Report, blocked, context, requirements, resolve, tags,
 };
-use super::{EntryMetadata, HeadingViews, Plan, scope};
+use super::{EntryMetadata, HeadingViews, Originals, Plan, scope};
 use crate::sync::config_references::Repair;
 
 pub(in crate::sync::views) struct Engine<'a> {
@@ -243,12 +243,17 @@ impl Engine<'_> {
                 || blocked(self.root, path, self.unreadable)
                 || blocked(self.root, path, &result.protected)
         };
+        let mut backlinks = BTreeSet::new();
         for _ in 0..32 {
-            let mut selected = heading.map(|edit| edit.changes(self.files, &result.candidates));
+            let mut selected =
+                heading.map(|edit| edit.changes(self.files, &result.candidates, &backlinks));
             let (mut errors, mut warnings) = (Vec::new(), Vec::new());
             let plan = Plan::prepare(
                 self.root,
-                self.files,
+                Originals {
+                    files: self.files,
+                    before: heading.map(|edit| edit.before),
+                },
                 &result.candidates,
                 protected,
                 (&mut errors, &mut warnings),
@@ -283,7 +288,17 @@ impl Engine<'_> {
                         path.display()
                     )));
                 }
-                selected.validate(&plan, summaries, &earlier_errors, self.plugins, &mut errors)?;
+                let observed = selected.validate(
+                    &plan,
+                    summaries,
+                    &earlier_errors,
+                    self.plugins,
+                    &mut errors,
+                )?;
+                if observed != backlinks {
+                    backlinks = observed;
+                    continue;
+                }
                 result.scope = selected;
             }
             result.errors.extend(errors);

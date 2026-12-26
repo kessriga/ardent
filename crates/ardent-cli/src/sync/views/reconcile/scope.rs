@@ -11,11 +11,10 @@ use serde::Serialize;
 use super::super::{
     Candidate, Candidates, Files, Participation, context, plugin_name, resolve, tags,
 };
-use super::{EntryMetadata, Heading, Plan, Repairs, Resolution};
+use super::{EntryMetadata, Heading, Plan, Repairs, Resolution, Slot};
 use crate::sync::{actions::TagRevisions, config_references::Repair};
 
 pub(super) type Failures = BTreeMap<Slot, String>;
-type Slot = (PathBuf, usize);
 
 #[derive(Default)]
 pub(in crate::sync) struct Reconciliation {
@@ -89,6 +88,7 @@ pub(super) struct HeadingViews {
     reads: BTreeSet<String>,
     changes: BTreeMap<PathBuf, BTreeMap<usize, ChangeKind>>,
     origins: BTreeMap<PathBuf, BTreeMap<Option<String>, VecDeque<Slot>>>,
+    pub(super) affected_ids: BTreeSet<String>,
     pub(super) repairs: Repairs,
     plugins: BTreeMap<String, String>,
 }
@@ -114,10 +114,23 @@ impl Heading<'_> {
         }
     }
 
-    pub(super) fn changes(&self, files: &Files, candidates: &Candidates) -> HeadingViews {
+    pub(super) fn changes(
+        &self,
+        files: &Files,
+        candidates: &Candidates,
+        backlinks: &BTreeSet<Slot>,
+    ) -> HeadingViews {
         let mut scope = HeadingViews::default();
         for path in self.before.keys() {
             scope.include(files, path);
+        }
+        // Assigning an ID can reorder the backlinks a changed entry reads.
+        for (path, slot) in backlinks {
+            if let Some(id) = &files[path].view.entries[*slot].id {
+                scope.affected_ids.insert(id.clone());
+            } else {
+                scope.include(files, path);
+            }
         }
         for (path, entries) in candidates {
             let raw = &files[path].view;
@@ -157,6 +170,9 @@ impl Heading<'_> {
                     scope.include(files, path);
                     scope.include(files, &candidate.destination);
                 }
+                if let Some(id) = &new.id {
+                    scope.affected_ids.insert(id.clone());
+                }
                 scope.changes.entry(path.clone()).or_default().insert(
                     slot,
                     ChangeKind {
@@ -185,20 +201,6 @@ impl HeadingViews {
         self.files
             .entry(path.to_owned())
             .or_insert_with(|| files.get(path).and_then(|stored| stored.digest.clone()));
-    }
-
-    pub(super) fn affected_ids<'a>(&self, candidates: &'a Candidates) -> BTreeSet<&'a str> {
-        let mut ids = BTreeSet::new();
-        for (path, entries) in candidates {
-            if let Some(changes) = self.changes.get(path) {
-                ids.extend(
-                    changes
-                        .keys()
-                        .filter_map(|&slot| entries[slot].entry.id.as_deref()),
-                );
-            }
-        }
-        ids
     }
 
     fn approval(
@@ -273,7 +275,7 @@ impl HeadingViews {
         previous: &Failures,
         plugins: &[ViewPlugin],
         errors: &mut Vec<String>,
-    ) -> io::Result<()> {
+    ) -> io::Result<BTreeSet<Slot>> {
         let mut reads = std::mem::take(&mut self.reads);
         let mut slots = self.projected_slots(plan)?;
         let mut reached = vec![false; summaries.rows.len()];
@@ -300,9 +302,13 @@ impl HeadingViews {
             .keys()
             .map(|path| plugin_name(path))
             .collect::<io::Result<BTreeSet<_>>>()?;
+        let mut backlinks = BTreeSet::new();
         for (row, used) in summaries.rows.iter().zip(reached) {
             if used {
                 contributors.insert(plugin_name(&row.file)?);
+                if !self.changed(&row.file, row.slot) {
+                    backlinks.insert((row.file.clone(), row.slot));
+                }
             }
             if let Some(failure) = &row.failure
                 && (used || previous.get(&(row.file.clone(), row.slot)) != Some(&failure.reason))
@@ -315,7 +321,7 @@ impl HeadingViews {
             .filter(|plugin| contributors.contains(plugin.name.as_str()))
             .map(|plugin| (plugin.name.clone(), plugin.revision_hash.clone()))
             .collect();
-        Ok(())
+        Ok(backlinks)
     }
 }
 
@@ -373,10 +379,11 @@ impl Resolution {
             });
         let approval = self.scope.approval(&changes, &mut views, config)?;
         let mut guarded = self.scope.files;
-        for change in &changes {
+        let keepers = self.scope.repairs.keepers.values().map(|owner| &owner.file);
+        for path in changes.iter().map(|change| &change.path).chain(keepers) {
             guarded
-                .entry(change.path.clone())
-                .or_insert_with(|| files[&change.path].digest.clone());
+                .entry(path.clone())
+                .or_insert_with(|| files[path].digest.clone());
         }
         Ok(HeadingResult {
             owners,

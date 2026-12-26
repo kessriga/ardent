@@ -191,6 +191,106 @@ entries:
 }
 
 #[test]
+fn duplicate_backlink_ids_settle_before_the_rename_is_approved() -> TestResult {
+    for approved in [false, true] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n# Spare\n# Secondary\n")?;
+        project.write(
+            &view("a"),
+            "schema: 1
+entries:
+- id: 2k2m9qx7tb
+  anchor: {path: 'a.md#A', fingerprint: '0000000000000000', status: confirmed}
+  fields: {link: '@[notes.md#Plan]', target: 'README.md#Readme'}
+- id: zzzzzzzzzz
+  anchor: {path: 'a.md#Spare', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: First, link: '@[README.md#Readme]'}
+- id: yyyyyyyyyy
+  anchor: {path: 'a.md#Secondary', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: Second, link: '@[README.md#Readme]'}
+",
+        )?;
+        project.sync()?.assert_success();
+        let path = project.path(&view("a"));
+        let original = fs::read_to_string(&path)?;
+        assert!(original.contains("link-summary: First"));
+        fs::write(&path, original.replace("yyyyyyyyyy", "zzzzzzzzzz"))?;
+        let review = heading_review(&project)?;
+        let notes = review["notes"]
+            .as_array()
+            .ok_or("missing notes")?
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            notes.contains("link-summary = \"Second\"")
+                && notes.contains("entry 2 (a.md#Spare)")
+                && notes.contains("entry 3 (a.md#Secondary)"),
+            "{notes}"
+        );
+        if approved {
+            publish_heading(&project, &review)?;
+        } else {
+            heading_action(&project, &["run"])?.assert_success();
+        }
+        let saved = fs::read_to_string(&path)?;
+        assert_eq!(saved.matches("id: zzzzzzzzzz").count(), 1);
+        assert!(saved.contains("link-summary: Second"), "{saved}");
+        fs::remove_dir_all(project.path(".ardent/cache"))?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(&path)?, saved);
+    }
+    Ok(())
+}
+
+#[test]
+fn approval_tracks_the_entry_that_keeps_a_duplicate_id() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n# Another\n")?;
+    project.sync()?.assert_success();
+    let entry = |id: &str, owner: &str| {
+        format!(
+            "- id: {id}
+  anchor: {{path: '{owner}', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{text: Note}}
+"
+        )
+    };
+    let header = "schema: 1\nentries:\n";
+    project.write(
+        &view("notes"),
+        &format!("{header}{}", entry("5k2m9qx7tb", "notes.md#Plan")),
+    )?;
+    let first = entry("5k2m9qx7tb", "a.md#A");
+    let second = entry("4k2m9qx7tb", "a.md#Another");
+    let original = format!("{header}{first}{second}");
+    project.write(&view("a"), &original)?;
+    let review = heading_review(&project)?;
+    for change in [
+        format!("{header}{second}{first}"),
+        format!("{header}{}{second}", entry("5k2m9qx7tb", "a.md#Another")),
+        format!(
+            "{header}{}{}",
+            entry("4k2m9qx7tb", "a.md#A"),
+            entry("5k2m9qx7tb", "a.md#Another")
+        ),
+    ] {
+        project.write(&view("a"), &change)?;
+        assert_stale_heading(&project, &review)?;
+        assert_eq!(fs::read_to_string(project.path(&view("a")))?, change);
+    }
+    let unrelated = format!("{header}{first}{}", second.replace("Note", "Later"));
+    project.write(&view("a"), &unrelated)?;
+    publish_heading(&project, &review)?;
+    assert_eq!(fs::read_to_string(project.path(&view("a")))?, unrelated);
+    Ok(())
+}
+
+#[test]
 fn heading_reconciliation_uses_the_final_backlink_order() -> TestResult {
     for approved in [false, true] {
         let project = Project::new()?;

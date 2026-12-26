@@ -1,13 +1,14 @@
 //! Decide entry identities, ordering and file transitions before any view is written.
-use std::collections::{BTreeMap, HashSet, btree_map::Entry};
+use std::collections::{BTreeMap, BTreeSet, HashSet, btree_map::Entry};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{Candidates, Files, blocked, files, parse_view, resolve, tags};
 
-use ardent_core::view::{self, ViewEntry, ViewFile};
+use ardent_core::view::{self, Anchor, ViewEntry, ViewFile};
 use ardent_format::MAX_SOURCE_BYTES;
+use serde::Serialize;
 mod engine;
 mod scope;
 pub(super) use engine::{Engine, Heading, Project, Resolution};
@@ -59,11 +60,39 @@ pub(in crate::sync) struct Plan {
     invalid_tags: HashSet<PathBuf>,
 }
 
-type Repairs = BTreeMap<PathBuf, BTreeMap<usize, PathBuf>>;
+type Slot = (PathBuf, usize);
+
+#[derive(Serialize)]
+struct IdOwner {
+    file: PathBuf,
+    slot: usize,
+    anchor: Anchor,
+}
+
+#[derive(Default, Serialize)]
+struct Repairs {
+    keepers: BTreeMap<String, IdOwner>,
+    replacements: BTreeMap<PathBuf, BTreeSet<usize>>,
+}
+
+struct Originals<'a> {
+    files: &'a Files,
+    before: Option<&'a BTreeMap<PathBuf, ViewFile>>,
+}
+
+impl Originals<'_> {
+    fn anchor(&self, path: &Path, slot: usize) -> &Anchor {
+        let view = self
+            .before
+            .and_then(|views| views.get(path))
+            .unwrap_or_else(|| &self.files[path].view);
+        &view.entries[slot].anchor
+    }
+}
 
 fn id_repairs(
     root: &Path,
-    files: &Files,
+    originals: &Originals<'_>,
     candidates: &Candidates,
     protected: impl Fn(&Path) -> bool,
     (errors, warnings): (&mut Vec<String>, &mut Vec<String>),
@@ -71,8 +100,8 @@ fn id_repairs(
 ) -> Repairs {
     // Entries that cannot be rewritten keep their IDs regardless of file order.
     let mut owners = BTreeMap::new();
-    let mut reserve = |path: &Path, id: &str| {
-        if let Some(first) = owners.insert(id.to_owned(), path.to_owned())
+    let mut reserve = |path: &Path, slot: usize, id: &str| {
+        if let Some((first, _)) = owners.insert(id.to_owned(), (path.to_owned(), slot))
             && heading.is_none()
         {
             let message = format!(
@@ -85,10 +114,10 @@ fn id_repairs(
             }
         }
     };
-    for (path, file) in files.iter().filter(|(path, _)| protected(path)) {
-        for entry in &file.view.entries {
+    for (path, file) in originals.files.iter().filter(|(path, _)| protected(path)) {
+        for (slot, entry) in file.view.entries.iter().enumerate() {
             if let Some(id) = &entry.id {
-                reserve(path, id);
+                reserve(path, slot, id);
             }
         }
     }
@@ -96,17 +125,16 @@ fn id_repairs(
         if protected(path) {
             continue;
         }
-        for id in entries
-            .iter()
-            .filter(|candidate| !candidate.valid)
-            .filter_map(|candidate| candidate.entry.id.as_ref())
-        {
-            reserve(path, id);
+        for (slot, candidate) in entries.iter().enumerate() {
+            if !candidate.valid
+                && let Some(id) = &candidate.entry.id
+            {
+                reserve(path, slot, id);
+            }
         }
     }
     // Decide ownership in schema order before narrowing a heading change to its files.
-    let mut repairs = Repairs::new();
-    let touched = heading.as_ref().map(|scope| scope.affected_ids(candidates));
+    let mut repairs = Repairs::default();
     for (path, entries) in candidates {
         if protected(path) {
             continue;
@@ -115,28 +143,42 @@ fn id_repairs(
             let Some(id) = &candidate.entry.id else {
                 continue;
             };
-            if touched
+            if heading
                 .as_ref()
-                .is_some_and(|ids| !ids.contains(id.as_str()))
+                .is_some_and(|scope| !scope.affected_ids.contains(id))
             {
                 continue;
             }
             match owners.entry(id.clone()) {
                 Entry::Vacant(owner) => {
-                    owner.insert(path.clone());
+                    owner.insert((path.clone(), slot));
                 }
                 Entry::Occupied(owner) => {
                     if let Some(scope) = &mut heading {
-                        scope.include(files, path);
+                        scope.include(originals.files, path);
                     }
+                    let (file, index) = owner.get();
+                    let keeper = repairs
+                        .keepers
+                        .entry(id.clone())
+                        .or_insert_with(|| IdOwner {
+                            file: file.clone(),
+                            slot: *index,
+                            anchor: originals.anchor(file, *index).clone(),
+                        });
                     repairs
+                        .replacements
                         .entry(path.clone())
                         .or_default()
-                        .insert(slot, owner.get().clone());
+                        .insert(slot);
                     warnings.push(format!(
-                        "duplicate entry {id} in {} and {}; assigned a new ID in the latter",
-                        root.join(owner.get()).display(),
-                        root.join(path).display()
+                        "duplicate entry {id} stays with {} entry {} ({}). Assigned a new ID to {} entry {} ({})",
+                        root.join(&keeper.file).display(),
+                        keeper.slot + 1,
+                        keeper.anchor.link.path,
+                        root.join(path).display(),
+                        slot + 1,
+                        originals.anchor(path, slot).link.path
                     ));
                 }
             }
@@ -150,7 +192,10 @@ impl Plan {
     pub(super) fn from_candidates(files: &Files, candidates: Candidates) -> io::Result<Self> {
         Self::prepare(
             Path::new("."),
-            files,
+            Originals {
+                files,
+                before: None,
+            },
             &candidates,
             |_| false,
             (&mut Vec::new(), &mut Vec::new()),
@@ -161,16 +206,17 @@ impl Plan {
 
     fn prepare(
         root: &Path,
-        files: &Files,
+        originals: Originals<'_>,
         candidates: &Candidates,
         protected: impl Fn(&Path) -> bool,
         diagnostics: (&mut Vec<String>, &mut Vec<String>),
         metadata: &mut EntryMetadata,
         mut heading: Option<&mut HeadingViews>,
     ) -> io::Result<Self> {
+        let files = originals.files;
         let repairs = id_repairs(
             root,
-            files,
+            &originals,
             candidates,
             &protected,
             diagnostics,
@@ -215,8 +261,9 @@ impl Plan {
                 let mut entry = input.clone();
                 let new_id = entry.id.is_none()
                     || repairs
+                        .replacements
                         .get(path)
-                        .is_some_and(|slots| slots.contains_key(&slot));
+                        .is_some_and(|slots| slots.contains(&slot));
                 if new_id {
                     let revision = heading.as_ref().and(stored.digest.as_deref());
                     entry.id = Some(metadata.allocate(path, slot, revision, &mut used)?);

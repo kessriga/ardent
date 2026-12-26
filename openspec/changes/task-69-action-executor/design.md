@@ -73,12 +73,17 @@ effect and its owner in review. Plan a file replacement only when storage needs 
 again before the source exchange and during refresh, even if its contents can stay as they are.
 
 Keep the original file and position of each entry when deciding ID ownership. Reserve IDs on preserved entries first.
-For a rename, check duplicates for the IDs of affected entries. Reserve every existing ID when assigning new ones. Use
-the schema's file order to decide which entry keeps a duplicate ID. Bind the repair and the owner to approval. Reuse
-generated IDs and creation times across reconciliation rounds and across review, preflight and execution of a hosted
-plan. A separate CLI process can replay an ID repair from the original view path, file revision and entry position. Use
-them to seed the ID generator and reserve each result against all existing IDs. This keeps the order of arrivals stable
-between preview and execution. Independent previews can still allocate fresh creation times.
+For a rename, check the IDs of changed entries and entries that supply the backlinks they read, including reads through
+another summary. Use the original positions from the summary trace. Assigning an ID can change the first backlink, so
+repeat the check when the set of contributing entries changes.
+
+Reserve every existing ID when assigning new ones. Use the schema's file order to decide which entry keeps a duplicate
+ID. Bind the repair and the original file, position and anchor of that entry to approval. Show both entries with their
+original positions and anchors in review. Reuse generated IDs and creation times across reconciliation rounds and across
+review, preflight and execution of a hosted plan. A separate CLI process can replay an ID repair from the original view
+path, file revision and entry position. Use them to seed the ID generator and reserve each result against all existing
+IDs. This keeps the order of arrivals stable between preview and execution. Independent previews can still allocate
+fresh creation times.
 
 Build the plugin snapshot from the proposed contents of each view after all moves and ID assignments. A move can change
 which backlink appears first. A preserved view still supplies its resolved references. For entries outside the edited
@@ -105,8 +110,8 @@ When attaching the publication plan to the review, the executor checks the stage
 approval. Identical path rewrites can lead to different final view contents.
 
 If a plugin changes a field or an entry's validity, plan again from the original slots with those results. Stop when the
-fields and validity agree with that layout. Fail after 32 rounds without publishing a partial result. Review and storage
-consume the settled plan. Storage never decides whether to run another round.
+fields, validity and contributing entries agree with that layout. Fail after 32 rounds without publishing a partial
+result. Review and storage consume the settled plan. Storage never decides whether to run another round.
 
 Group moves that share a source or destination. Merge arriving entries in ID order without reordering existing entries.
 Check each intermediate view, each final view and the resulting assignments before publication. Keep one merged view per

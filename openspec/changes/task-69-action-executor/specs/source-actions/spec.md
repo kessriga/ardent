@@ -143,6 +143,21 @@ usable if the same identities, effects and permissions still hold and all checks
 - **AND** a duplicate ID on two unrelated entries waits for standalone sync, even if one shares a file with an affected
   entry
 
+#### Scenario: Two entries in the same file supply backlinks with a duplicate ID
+
+- **GIVEN** a changed entry stores the first backlink's summary and two entries supplying backlinks share an ID
+- **WHEN** assigning a new ID changes which backlink comes first
+- **THEN** preview identifies both entries by file, original position and anchor and says which keeps the ID
+- **AND** direct and approved execution save the new first summary
+- **AND** a fresh sync preserves the entry order and summary
+
+#### Scenario: A different entry keeps a duplicate ID after preview
+
+- **GIVEN** an affected entry will receive a new ID and a separate view will keep the original ID
+- **WHEN** the position or anchor of the entry keeping the ID changes in that view
+- **THEN** execution refuses the old approval before writing
+- **AND** an unrelated field edit on another entry in that read-only view leaves approval valid
+
 #### Scenario: A plugin changes which entries receive metadata
 
 - **GIVEN** a preview includes a view where an entry lacks an ID or creation time

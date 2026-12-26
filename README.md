@@ -1248,9 +1248,12 @@ on an unrelated entry can wait, even when both entries share a view. If another 
 the rename will replace, preview again. A broken plugin manifest also blocks the rename when it protects an affected
 view.
 
-Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. If an
-affected entry shares its ID with another entry, the preview shows which entry gets a new ID. Unrelated duplicates wait
-for the next sync, even if they share a file with an affected entry.
+Ardent fills in missing entry IDs and creation times and checks that it can save and reopen each affected view. A rename
+checks duplicate IDs on entries it changes and on entries that supply the backlink summaries it reads. Unrelated
+duplicates wait for the next sync, even if they share a file with an affected entry.
+
+The preview shows which entry keeps a duplicate ID and which gets a new one. It gives each entry's file, position
+(counting from 1) and anchor before the rename. Preview again if the entry keeping the ID moves or its anchor changes.
 
 Preview again if a plugin changes which entries get IDs or creation times, or changes the order of backlinks. Repeating
 a preview with unchanged inputs gives the same entries the same IDs. The clock can advance between previews. Later steps

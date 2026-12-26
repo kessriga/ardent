@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 00:29'
+updated_date: '2026-12-26 09:37'
 labels: []
 dependencies:
   - TASK-68
@@ -116,6 +116,10 @@ Cover restored destination links, changes to generated IDs and order, and duplic
 logical effects from writes, restrict duplicate repair to relevant IDs and bind approval to the settled layout. Merge
 the overlapping conflict scenarios. Run the timed fast gate, reproduce the review cases and assess whether any caller
 still decides scope or approval independently.
+
+Include the entries supplying observed backlinks in duplicate ID repair and check the resulting order again. Bind the
+original winning entry position and anchor to approval. Show both entries in the warning. Test direct and reviewed
+renames, fresh sync, owner changes within a file and unrelated duplicates.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -255,4 +259,14 @@ duplicates. Previewing 320 source files took 0.37 seconds and peaked at 125 MiB.
 Review, validation and publication use the engine's result. The remaining split is between receipt recovery for path
 rewrites and refresh for the checked view updates. Sync still handles interruptions. The maintainer's full gate and
 OpenSpec archive remain open.
+
+Reconciliation now uses the original positions of entries supplying observed backlinks when it assigns and repairs IDs.
+It repeats the checks if the set of contributors changes. Approval binds the file, position and anchor of the entry
+keeping a duplicate ID. The warning identifies both entries by their original positions and anchors.
+
+The timed fast gate passed in 577.04 seconds with 42 hosted heading tests, 166 sync tests and four compile-fail checks.
+All 81 extra CLI cases passed, including fresh sync after direct and approved renames with duplicate IDs, indirect
+summary reads, a change of ID ownership within one file and unrelated edits. Interrupted moves of 32 and 64 entries
+recovered without duplicates. All 21 OpenSpec checks passed. The maintainer's full gate and OpenSpec archive remain
+open.
 <!-- SECTION:NOTES:END -->
