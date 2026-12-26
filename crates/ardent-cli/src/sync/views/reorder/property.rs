@@ -2,10 +2,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
-use ardent_core::layout::{self, ARDENT_DIR};
-use ardent_core::{config, structure, yaml};
+use ardent_core::{config, layout, structure, yaml};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::{Builder, NamedTempFile};
@@ -73,18 +72,7 @@ impl Receipt {
                 .saturating_add(change.after.len());
             size_limit(size)?;
             let config = path.as_os_str() == config::FILE_NAME;
-            let name = path
-                .to_str()
-                .ok_or_else(|| io::Error::other("Invalid property edit path"))?;
-            let normal = !name
-                .split(['/', '\\'])
-                .any(|s| matches!(s, "" | "." | ".." | ".git" | ARDENT_DIR))
-                && path.components().all(|c| matches!(c, Component::Normal(_)));
-            let view = normal
-                && path.starts_with("views")
-                && path.components().count() >= 3
-                && path.extension().is_some_and(|ext| ext == "yaml")
-                && tags::is_tag_file(path);
+            let view = files::valid_view_path(path) && tags::is_tag_file(path);
             if !(config || view) || (config && change.before.is_none()) || pending.contains(path) {
                 return Err(io::Error::other(format!(
                     "Invalid or unavailable property edit target {}",

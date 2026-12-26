@@ -123,7 +123,8 @@ pub(in crate::sync::views) fn move_whole_view(
     Ok(true)
 }
 
-type Arrivals = BTreeMap<PathBuf, Vec<(PathBuf, ViewEntry)>>;
+type Arrival = (PathBuf, ViewEntry);
+type Arrivals = BTreeMap<PathBuf, Vec<Arrival>>;
 
 #[derive(Default)]
 pub(in crate::sync::views) struct Batch {
@@ -205,6 +206,18 @@ impl Batch {
             .iter()
             .chain(&self.remaining)
             .map(|(path, view)| (path.as_path(), view))
+    }
+
+    pub(in crate::sync::views) fn arrivals(
+        &self,
+    ) -> impl Iterator<Item = (&Path, Option<&ViewFile>, &[Arrival])> {
+        self.arrivals.iter().map(|(path, entries)| {
+            let intermediate = self
+                .remaining
+                .contains_key(path)
+                .then(|| &self.merged[path]);
+            (path.as_path(), intermediate, entries.as_slice())
+        })
     }
 
     pub(in crate::sync::views) fn publish(

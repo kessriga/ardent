@@ -143,16 +143,19 @@ fails to settle or cannot reproduce the resolved fields. Review and storage cons
 Group moves that share a source or destination. Merge arriving entries in ID order without reordering existing entries.
 Check each intermediate view, each final view and the resulting assignments before publication. Keep one merged view per
 destination and one remainder per source. Save all arrivals in the group before removing originals. Verify the
-destinations again before saving each remainder. The existing receipt format lets sync recover each entry separately.
+destinations again before saving each remainder. A heading rename records the whole group in its reorder receipt.
+Standalone sync keeps its existing per-entry receipts.
 
 Evaluate every affected node at its proposed path, including children that a reattached tag introduces. Bind the
 resulting node paths, both original file revisions and the projected view contents to review. Record an absent
 destination. If the configuration or view inventory changes during validation, project the effects again from the
-current inputs. Require the same destinations, view contents and replacements. Keep the receipt limited to the path
-rewrites. On success, apply the prepared reattachments and configuration metadata. After an interruption, sync resolves
-the remaining entries from the committed source. Retained entries on deleted nodes can contain references that need
-rewriting. They have no live owner to validate. Load stored view values for current and projected owners even when no
-action declares a precondition. Index each document once to find the affected nodes.
+current inputs. Require the same destinations, view contents and replacements. Record the final configuration and view
+bytes before changing the source. A view rewrite can remove the only fingerprint that recovered a declaration.
+Allocating entry IDs again can also change the order of backlinks and the summaries they supply.
+
+Retained entries on deleted nodes can contain references that need rewriting. They have no live owner to validate. Load
+stored view values for current and projected owners even when no action declares a precondition. Index each document
+once to find the affected nodes.
 
 Derive the review notes, proposed values and staged replacements from this proposal. The CLI and hosted review already
 carry notes. The terminal property preview in `ardent-tui` must display them alongside the diff. A summary can group
@@ -200,17 +203,17 @@ proposal, stop. A reviewed caller needs fresh approval and a direct caller can s
 
 ### Consume the checked change under lock
 
-Stage the exact source, views and configuration from the proposal and verify the original bytes. Keep the existing
-reorder receipt durable before replacing the source. Use the existing callback in `publish_project_checked` under the
-project and source locks for the final checks. Recheck observations, current support, grants, restrictions, arguments,
-structural evidence, command eligibility and preconditions. Bind numbered positions to the affected subtrees and the
-targets the rules read. Use one scan for the final position and incoming reference checks. Recheck the selected file and
-foreign owners against current ignore rules and the format package revisions, including their manifests. If a matching
-fingerprint required checking a foreign assignment, verify its source and tag view. Check new and changed tag views from
-that scan for assignments whose owners disappeared. After checking the original files and rule inputs, evaluate the
-preconditions with the current clock before the source exchange. Recheck the views that sync will update alongside the
-receipt's original files. Pass the expected revisions to the immediate refresh. For each file that the receipt replaces,
-refresh expects the revision after the path rewrite. For other views, it expects the original revision or absence.
+Stage the exact source, views and configuration from the proposal and verify the original bytes. Flush the reorder
+receipt before replacing the source. Use the existing callback in `publish_project_checked` under the project and source
+locks for the final checks. Recheck observations, current support, grants, restrictions, arguments, structural evidence,
+command eligibility and preconditions. Bind numbered positions to the affected subtrees and the targets the rules read.
+Use one scan for the final position and incoming reference checks. Recheck the selected file and foreign owners against
+current ignore rules and the format package revisions, including their manifests. If a matching fingerprint required
+checking a foreign assignment, verify its source and tag view. Check new and changed tag views from that scan for
+assignments whose owners disappeared. After checking the original files and rule inputs, evaluate the preconditions with
+the current clock before the source exchange. Recheck the receipt and each original revision, including absent
+destinations and views that need no rewrite. The immediate refresh checks the final view revisions and rebuilds derived
+data. A later standalone sync can make unrelated repairs.
 
 Bind source and tag revisions, format ownership and absence where the host looks up each input. A reference read selects
 the evidence saved with that target. The caller must not look up a second provider to describe an earlier read.
@@ -218,14 +221,18 @@ the evidence saved with that target. The caller must not look up a second provid
 The proposal owns the resolved changes and observations. Pass that payload through the validated change by value to
 storage for one publication. The staged source must match before storage receives the remaining writes. A source hash
 alone cannot authorize an independent set of view changes. The existing private `ValidatedChange` in
-`source_insertion/replacement.rs` protects a single file exchange. Keep that safeguard below the action decision. On the
-normal path use the prepared view and configuration bytes. Reserve reconstruction from the receipt's paths and hashes
-for recovery.
+`source_insertion/replacement.rs` protects a single file exchange. Keep that safeguard below the action decision.
+
+Use the same publication plan for execution and recovery. Reconciliation supplies each original revision or absence, the
+exact replacement or removal, and the destinations that must receive entries before a source view loses them. For a view
+that both sends and receives entries, record its intermediate contents with all arrivals present. Check that the receipt
+fits the 64 MiB limit and that reading it back preserves the plan. Fail before source exchange if either check fails.
 
 Before the first authored write, discard the attempt's pending intent on rejection. After the source lands, preserve the
-receipt until all matching replacements finish. Recovery checks the original and resulting revisions and preserves
-external conflicts. An expired window cannot undo an action that started. Report a later sync failure as a committed
-edit with a refresh error.
+receipt until every target matches its final revision. Check all targets for conflicts before resuming, accept only the
+original, recorded intermediate or final contents, and skip completed writes. Preserve external edits and the receipt on
+conflict. An expired window cannot undo an action that started. Report a later sync failure as a committed edit with a
+refresh error.
 
 ## Risks / Trade-offs
 
@@ -240,6 +247,6 @@ edit with a refresh error.
 ## Migration Plan
 
 Exercise the new preparation path beside the existing one in tests without publishing twice. Switch the project heading
-edit and its review callers together. Require fresh preview for older digests. Keep the schema 1 recovery reader and
-test interrupted edits from before the change. To roll back, settle any pending publication with the existing recovery
-protocol and revert the heading integration and crate together.
+edit and its review callers together. Require fresh preview for older digests. Keep reading schema 1 receipts that
+describe only path rewrites. A new heading receipt adds a `heading` field that earlier readers reject. Finish pending
+renames with the current version before rolling back.

@@ -246,7 +246,7 @@ fn run_with_lock(
     held_lock: Option<File>,
     startup_status: Option<&dyn Fn(StartupEvent<'_>)>,
     track_tags: &actions::TagRevisions,
-    prepared: Option<views::ViewPlan>,
+    published: Option<actions::TagRevisions>,
 ) -> Result<Report, SyncError> {
     let root = project.root.as_path();
     let ardent_dir = root.join(ARDENT_DIR);
@@ -293,6 +293,9 @@ fn run_with_lock(
         reviewed_tags: track_tags.clone(),
         ..Report::default()
     };
+    if let Some(revisions) = &published {
+        report.reviewed_tags.extend(revisions.clone());
+    }
     let blocked = crate::update::recover(&ardent_dir, &mut report.warnings, &mut report.errors);
     let (config, text, dependencies) = settings()?;
     let (mut patterns, overrides) = project_patterns(root, &config).map_err(pattern_error)?;
@@ -473,8 +476,8 @@ fn run_with_lock(
             .map_err(|error| SyncError::Edit(error.into()))?;
         return Ok(report);
     }
-    let result = if let Some(plan) = prepared {
-        views::refresh_prepared(&ardent_dir, &walk.files, plan, &mut report)
+    let result = if published.is_some() {
+        views::refresh_published(&ardent_dir, &walk.files, &mut report)
     } else {
         views::sync(
             &ardent_dir,

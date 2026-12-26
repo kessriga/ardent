@@ -1286,9 +1286,15 @@ property at a time, with or without preview. A command that requests the rename 
 of every entry and declaration it changes. Both paths can save an edit that introduces a new error. Check the error
 outline after saving.
 
-If the source changed but refresh failed, run `ardent sync` to finish the saved rename. Sync checks each pending view
-and declaration against its original and final revisions. It preserves conflicting external edits and reports the file.
-A rename rejected before the first write leaves nothing for sync to finish.
+If the source changed but refresh failed, run `ardent sync` to finish the saved rename. Ardent saves the planned
+configuration and view contents in `.ardent/.pending-reorder.yaml` before writing the source. Sync keeps the same
+declaration targets, entry IDs, creation times and order even if you have cleared the cache. If another editor changed a
+pending file, sync names the file and keeps both the edit and the recovery record. Finish recovery before switching to
+an older Ardent version.
+
+The recovery record can hold up to 64 MiB, including the contents of every file the rename replaces after saving the
+source. If the record exceeds that limit, Ardent stops before changing the source. A rejected rename leaves nothing for
+sync to finish.
 
 To reorder a permitted subtree, choose a direction and sibling together from `ardent action list --with-revision NODE`.
 For example, in the examples project, use the revision printed for the second item in `notes.md`:

@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::staging::Stage;
-use ardent_core::layout;
+use ardent_core::layout::{self, ARDENT_DIR};
 use ardent_core::structure;
 use ardent_core::view::{ViewEntry, ViewFile};
 use ardent_core::yaml;
@@ -209,6 +209,24 @@ fn clean_parents(
         }
     }
     Ok(())
+}
+
+pub(super) fn conflict(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "Cannot reconcile reorder at {}. The external edit is preserved.",
+        path.display()
+    ))
+}
+
+pub(super) fn valid_view_path(path: &Path) -> bool {
+    path.to_str().is_some_and(|name| {
+        !name
+            .split(['/', '\\'])
+            .any(|s| matches!(s, "" | "." | ".." | ".git" | ARDENT_DIR))
+    }) && path.components().all(|c| matches!(c, Component::Normal(_)))
+        && path.starts_with("views")
+        && path.components().count() >= 3
+        && path.extension().is_some_and(|ext| ext == "yaml")
 }
 
 pub(super) fn check_revision(root: &Path, path: &Path, expected: Option<&str>) -> io::Result<()> {

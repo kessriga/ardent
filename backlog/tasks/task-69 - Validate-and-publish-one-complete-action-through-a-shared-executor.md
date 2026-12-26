@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 17:10'
+updated_date: '2026-12-26 18:42'
 labels: []
 dependencies:
   - TASK-68
@@ -147,6 +147,9 @@ recoverable references. Verify deleted markers, declaration recovery and stale b
 Use authored markers to relocate links. Retire stale backlinks to the new heading during reconciliation. Compare plugin
 results on the same input after resolving references. Cover obsolete links, unrelated repairs and ambiguous declaration
 recovery in the fast gate.
+
+Persist the validated heading replacements before publishing source. Use one writer for normal completion and recovery,
+retain old receipts, and compare interrupted publication at every write boundary with uninterrupted publication.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -358,4 +361,18 @@ recovery. A separate reference repair can wait for sync. Recovery checks the rec
 The timed just check-fast run passed in 592.96 seconds, including all 42 hosted heading tests and 180 sync tests. All 47
 temporary CLI cases passed, including direct and approved edits, competing declaration matches, failing providers and
 cache rebuilds. All 21 OpenSpec checks passed. The full gate remains pending.
+
+Heading reconciliation now saves the exact configuration and view replacements in the schema 1 reorder receipt before
+source exchange. Execution and recovery use one writer. It verifies intermediate and final hashes, saves arrivals before
+removals, and preserves conflicts. Older receipts still use their original path changes. The encoded receipt must fit 64
+MiB.
+
+Tests interrupted a seven-write publication at every boundary, including a cycle, a new view and a removal. Stopping
+real CLI processes after source exchange preserved the recovered declaration target, all six reviewed IDs, entry order
+and backlink summary B after cache rebuilds. All 47 additional CLI cases and 21 strict OpenSpec checks passed.
+
+The first fast run reported 2200.74 seconds across a clock jump and failed on a comma in the test's ID extraction. Fixed
+the assertion and left two overlapping declaration deletion cases to the full gate, covering reference metadata pruning
+and local deletion with shared fingerprints. The final just check-fast passed in 560.11 seconds, including 43 heading
+tests, three publication tests and 180 sync tests. The maintainer's full gate remains open.
 <!-- SECTION:NOTES:END -->

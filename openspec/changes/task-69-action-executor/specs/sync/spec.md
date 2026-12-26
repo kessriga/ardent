@@ -2,10 +2,10 @@
 
 ### Requirement: Reproduce a published Markdown heading rename
 
-After a verified heading rename, a fresh sync without cached structures or diagnostics SHALL reproduce the checked node
-paths, tag assignments, view entry identities, effective values, reference targets, backlinks and diagnostics. Sync
-SHALL finish any outstanding authored updates for a committed rename exactly once and preserve conflicting external
-edits. Sync SHALL never publish a rejected rename.
+After a verified heading rename, sync without cached data SHALL reproduce the checked node paths, tag assignments, view
+entry identities, effective values, reference targets, backlinks and diagnostics. Execution and recovery SHALL use the
+same saved configuration and view replacements. Sync SHALL finish outstanding updates exactly once, preserve conflicting
+external edits and never publish a rejected rename.
 
 #### Scenario: Rebuild without cached structures
 
@@ -117,6 +117,20 @@ edits. Sync SHALL never publish a rejected rename.
 - **AND** a second sync leaves the same entries and references in place
 - **WHEN** an external edit instead conflicts with a pending replacement
 - **THEN** sync names the file and keeps both the external edit and the recovery record
+
+#### Scenario: A view holds the last fingerprint of a declaration target
+
+- **GIVEN** a stored reference supplies the fingerprint that recovers a declaration target
+- **AND** the rename removes that stored reference
+- **WHEN** publication stops after any authored write and the reader runs sync without cached data
+- **THEN** the declaration points to the same recovered node as in an uninterrupted rename
+
+#### Scenario: Recovery resumes between view writes
+
+- **GIVEN** a rename assigns entry IDs and creation times and moves entries between views
+- **WHEN** publication stops after any write and the reader runs sync twice
+- **THEN** both runs preserve the planned IDs, creation times, entry order and backlink summaries
+- **AND** each moved entry appears once at its destination even when a view both sends and receives entries
 
 #### Scenario: A view changes between the last scan and refresh
 

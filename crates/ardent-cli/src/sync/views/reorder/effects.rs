@@ -6,7 +6,7 @@ use super::{
 };
 use crate::sync::actions::{StagedSource, discovery::SourceCatalog};
 use crate::sync::views::{
-    ActionTags, Context, EntryMetadata, ViewPlan, children,
+    ActionTags, Context, EntryMetadata, children,
     identity::HeadingPositions,
     reconcile::{Change, Detail, Engine, Heading, HeadingScope, Participation, Reconciliation},
     resolve, view_path,
@@ -20,7 +20,6 @@ use std::sync::Arc;
 pub(in crate::sync) struct Effects {
     pub rewritten: Rewritten,
     pub reconciliation: Reconciliation,
-    repair: Option<(String, config_references::Repair)>,
     project_matches: bool,
     pub original: BTreeMap<PathBuf, String>,
     pub writes: BTreeMap<PathBuf, String>,
@@ -125,35 +124,12 @@ impl Effects {
     }
 
     pub(in crate::sync) fn check_sync_views(&self, dir: &Path) -> io::Result<()> {
-        let config = Path::new(config::FILE_NAME);
-        if self.repair.is_some() && !self.writes.contains_key(config) {
-            files::check_revision(dir, config, self.original.get(config).map(String::as_str))?;
-        }
         for (path, original) in self.reconciliation.files() {
-            if !self.writes.contains_key(path) {
+            if !self.reconciliation.publication().contains(path) {
                 files::check_revision(dir, path, original.as_deref())?;
             }
         }
         Ok(())
-    }
-
-    /// Sync starts after the receipt has published its path rewrites.
-    pub(in crate::sync) fn guard_refresh(&self, expected: &mut super::actions::TagRevisions) {
-        for (path, original) in self.reconciliation.files() {
-            expected.insert(path.clone(), original.clone());
-        }
-        for (path, text) in &self.writes {
-            if path != Path::new(config::FILE_NAME) {
-                expected.insert(path.clone(), Some(structure::content_hash(text.as_bytes())));
-            }
-        }
-    }
-
-    pub(in crate::sync) fn finish_config(self, dir: &Path) -> io::Result<ViewPlan> {
-        if let Some((original, repair)) = self.repair {
-            repair.publish(dir, &original)?;
-        }
-        Ok(self.reconciliation.into_plan())
     }
 }
 
@@ -362,9 +338,7 @@ impl Relocation<'_> {
             })?;
             effects.destinations = scope.destinations;
             if let Some(repair) = resolved.repair {
-                let updated = repair.text.clone();
-                effects.repair = Some((raw.to_owned(), repair));
-                effects.rewritten.config = Some(updated);
+                effects.rewritten.config = Some(repair.text);
             }
             for change in resolved.changes {
                 effects.describe(change)?;
@@ -412,7 +386,7 @@ impl Relocation<'_> {
         if config_changed
             || prepared.project_matches
             || !prepared.reconciliation.files().is_empty()
-            || prepared.repair.is_some()
+            || prepared.rewritten.config.is_some()
             || changed.is_some()
             || self.literals != prepared.literals
             || all.len() + 1 != prepared.original.len()

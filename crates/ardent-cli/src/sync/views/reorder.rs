@@ -10,6 +10,8 @@ use ardent_format::MAX_SOURCE_BYTES;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
+use super::files::conflict;
+use super::reconcile::Publication;
 use super::transfer::{Projection, Rewritten};
 use super::{files, parse, parse_view, read_regular, tags};
 use crate::staging::Stage;
@@ -53,6 +55,10 @@ pub(in crate::sync) struct Receipt {
     )]
     fixed_string_fields: Option<BTreeSet<String>>,
     views: BTreeMap<PathBuf, Revisions<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heading: Option<Publication>,
+    #[serde(skip)]
+    record_digest: Option<String>,
 }
 
 /// Apply a verified change of node paths once to each original document.
@@ -112,7 +118,7 @@ pub(in crate::sync) fn stage(
     (approved, definitions, prepared): (&actions::TagRevisions, &TagDefinitions, Option<&Effects>),
     (target, replacement): (&Target<'_>, Option<&Replacement>),
 ) -> io::Result<Option<Receipt>> {
-    if paths.is_empty() && deleted.is_none() {
+    if paths.is_empty() && deleted.is_none() && (prepared.is_none() || original == candidate) {
         return Ok(None);
     }
     let dir = root.join(ARDENT_DIR);
@@ -136,6 +142,7 @@ pub(in crate::sync) fn stage(
             return Err(conflict(path));
         }
     }
+    let heading = prepared.map(|effects| effects.reconciliation.publication());
     let mut views = BTreeMap::new();
     let mut config = None;
     for (path, encoded) in &effects.writes {
@@ -148,6 +155,9 @@ pub(in crate::sync) fn stage(
         {
             return Err(conflict(path));
         }
+        if heading.is_some() {
+            continue;
+        }
         Target::open(&dir, path, &original)?.stage(encoded.as_bytes())?;
         let revisions = Revisions {
             before,
@@ -159,22 +169,23 @@ pub(in crate::sync) fn stage(
             views.insert(path.clone(), revisions);
         }
     }
-    if views.is_empty() && config.is_none() && effects.reconciliation.files().is_empty() {
+    let no_replacements =
+        views.is_empty() && config.is_none() && heading.is_none_or(Publication::is_empty);
+    if no_replacements && effects.reconciliation.files().is_empty() {
         return Ok(None);
     }
-    if files::pending_endpoints(&dir)?
-        .iter()
-        .any(|path| views.contains_key(path) || effects.reconciliation.files().contains_key(path))
-    {
+    if files::pending_endpoints(&dir)?.iter().any(|path| {
+        effects.writes.contains_key(path) || effects.reconciliation.files().contains_key(path)
+    }) {
         return Err(io::Error::other(
             "Run ardent sync to finish the pending view move before reordering.",
         ));
     }
-    if views.is_empty() && config.is_none() {
+    if no_replacements {
         return Ok(None);
     }
     let before = target.identity()?;
-    let receipt = Receipt {
+    let mut receipt = Receipt {
         schema: 1,
         identities: Some(Revisions {
             before,
@@ -200,15 +211,30 @@ pub(in crate::sync) fn stage(
                 .collect(),
         }),
         config,
-        fixed_string_fields: effects.recorded_strings.clone(),
+        fixed_string_fields: if heading.is_none() {
+            effects.recorded_strings.clone()
+        } else {
+            None
+        },
         views,
+        heading: heading.cloned(),
+        record_digest: None,
     };
-    receipt.validate()?;
+    receipt.validate(&dir)?;
     let encoded = yaml::to_string(&receipt)?;
     if encoded.len() > MAX_SOURCE_BYTES {
         return Err(io::Error::other(
             "The reorder recovery record exceeds the size limit",
         ));
+    }
+    if let Some(publication) = &receipt.heading {
+        let saved = read_receipt(&encoded)?;
+        if !matches!(saved, Pending::Source(saved) if saved.heading == receipt.heading) {
+            return Err(io::Error::other(
+                "Cannot preserve the reviewed heading replacements",
+            ));
+        }
+        publication.preflight(&dir)?;
     }
     let private = Stage::new(&layout::create_dir(&dir, "cache/tmp")?)?;
     let mut record = NamedTempFile::new_in(private.path())?;
@@ -228,18 +254,14 @@ pub(in crate::sync) fn stage(
         receipt.discard(root)?;
         return Err(error);
     }
+    if receipt.heading.is_some() {
+        receipt.record_digest = Some(structure::content_hash(encoded.as_bytes()));
+    }
     Ok(Some(receipt))
 }
 
-fn conflict(path: &Path) -> io::Error {
-    io::Error::other(format!(
-        "Cannot reconcile reorder at {}. The external edit is preserved.",
-        path.display()
-    ))
-}
-
 impl Receipt {
-    fn validate(&self) -> io::Result<()> {
+    fn validate(&self, dir: &Path) -> io::Result<()> {
         let normal = |path: &Path| {
             path.components()
                 .all(|c| matches!(c, Component::Normal(n) if n != ".git" && n != ARDENT_DIR))
@@ -261,8 +283,16 @@ impl Receipt {
             })
             || self.file.is_empty()
             || !normal(Path::new(&self.file))
-            || (self.paths.is_empty() && self.deleted.is_none())
-            || (self.views.is_empty() && self.config.is_none())
+            || (self.paths.is_empty() && self.deleted.is_none() && self.heading.is_none())
+            || (self.views.is_empty() && self.config.is_none() && self.heading.is_none())
+            || self.heading.as_ref().is_some_and(|plan| {
+                plan.is_empty()
+                    || self.identities.is_none()
+                    || self.deleted.is_some()
+                    || self.config.is_some()
+                    || !self.views.is_empty()
+                    || self.fixed_string_fields.is_some()
+            })
             || destinations.len() != self.paths.len()
             || self.paths.iter().any(|(old, new)| {
                 old == new
@@ -278,6 +308,9 @@ impl Receipt {
             })
         {
             return Err(io::Error::other("Invalid saved reorder record"));
+        }
+        if let Some(heading) = &self.heading {
+            heading.validate(dir)?;
         }
         Ok(())
     }
@@ -311,7 +344,18 @@ impl Receipt {
         Ok(Some(text))
     }
 
+    fn check_record(&self, dir: &Path) -> io::Result<()> {
+        if let Some(expected) = &self.record_digest {
+            files::check_revision(dir, Path::new(RECORD), Some(expected))?;
+        }
+        Ok(())
+    }
+
     pub(in crate::sync) fn check_original_files(&self, dir: &Path) -> io::Result<()> {
+        self.check_record(dir)?;
+        if let Some(heading) = &self.heading {
+            return heading.originals(dir);
+        }
         for (path, rev) in self.files() {
             let bytes = read_regular(dir, path)
                 .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
@@ -340,21 +384,12 @@ impl Receipt {
     }
 
     pub(in crate::sync) fn finish(&self, root: &Path) -> io::Result<()> {
-        self.finish_with(root, None, layout::sync_dir)
-    }
-
-    pub(in crate::sync) fn finish_prepared(
-        &self,
-        root: &Path,
-        effects: &Effects,
-    ) -> io::Result<()> {
-        self.finish_with(root, Some(effects), layout::sync_dir)
+        self.finish_with(root, layout::sync_dir)
     }
 
     fn finish_with(
         &self,
         root: &Path,
-        prepared: Option<&Effects>,
         sync_record_directory: impl FnOnce(&Path) -> io::Result<()>,
     ) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
@@ -367,6 +402,10 @@ impl Receipt {
         }
         if let Some(parent) = root.join(&self.file).parent() {
             layout::sync_dir(parent)?;
+        }
+        if let Some(heading) = &self.heading {
+            self.check_record(&dir)?;
+            heading.publish(&dir, |_| Ok(()))?;
         }
         for (path, rev) in self.files() {
             let bytes = read_regular(&dir, path)
@@ -381,17 +420,11 @@ impl Receipt {
             if digest != rev.before {
                 return Err(conflict(path));
             }
-            let reconstructed;
-            let encoded = if let Some(effects) = prepared {
-                effects.writes.get(path).ok_or_else(|| conflict(path))?
+            let encoded = if path == Path::new(config::FILE_NAME) {
+                let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
+                config_references::remap(text, &self.paths, self.deleted.as_ref())?
             } else {
-                reconstructed = if path == Path::new(config::FILE_NAME) {
-                    let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-                    config_references::remap(text, &self.paths, self.deleted.as_ref())?
-                } else {
-                    self.remap_view(&dir, path, &bytes, &rev.after)?
-                };
-                &reconstructed
+                self.remap_view(&dir, path, &bytes, &rev.after)?
             };
             if structure::content_hash(encoded.as_bytes()) != rev.after {
                 return Err(conflict(path));
@@ -447,9 +480,21 @@ impl Receipt {
 
     pub(in crate::sync) fn discard(&self, root: &Path) -> io::Result<()> {
         let dir = root.join(ARDENT_DIR);
+        self.check_record(&dir)?;
         fs::remove_file(dir.join(RECORD))?;
         layout::sync_dir(&dir)
     }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Pending {
+    Source(Box<Receipt>),
+    Property(property::Receipt),
+}
+
+fn read_receipt(text: &str) -> io::Result<Pending> {
+    yaml::read(text, 1).map_err(io::Error::other)
 }
 
 pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
@@ -459,17 +504,14 @@ pub(in crate::sync) fn recover(root: &Path) -> io::Result<()> {
         result => result?,
     };
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Pending {
-        Source(Box<Receipt>),
-        Property(property::Receipt),
-    }
-    let receipt = match yaml::read(text, 1).map_err(io::Error::other)? {
+    let mut receipt = match read_receipt(text)? {
         Pending::Source(receipt) => receipt,
         Pending::Property(receipt) => return receipt.recover(&dir, text),
     };
-    receipt.validate()?;
+    receipt.validate(&dir)?;
+    if receipt.heading.is_some() {
+        receipt.record_digest = Some(structure::content_hash(&bytes));
+    }
     let (identity, current) = receipt.current_source(root)?;
     // For byte-identical siblings the durable record itself commits the reviewed permutation.
     if receipt.is_published_source(identity, &current) {

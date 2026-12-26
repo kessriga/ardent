@@ -299,7 +299,7 @@ fn failed_directory_flush_after_identical_swap_keeps_the_committed_receipt() -> 
         ardent_core::yaml::read(&fs::read_to_string(metadata.join(RECORD))?, 1)
             .map_err(io::Error::other)?;
     let error = receipt
-        .finish_with(root, None, |path| {
+        .finish_with(root, |path| {
             assert_eq!(path, metadata);
             Err(io::Error::other("directory flush failed"))
         })

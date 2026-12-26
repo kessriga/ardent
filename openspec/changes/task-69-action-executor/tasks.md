@@ -42,6 +42,9 @@
 - [x] 3.4 Compare the checked state with a fresh sync after clearing derived caches. Verify node paths, view entry IDs,
       assignments, restrictions, values, references, backlinks and diagnostics. Check that a committed edit with a
       refresh error can retry sync without another rename. Document recovery in the README.
+- [x] 3.5 Save the complete heading publication before source exchange. Recover the exact reviewed replacements after
+  each write, including recovered declarations, generated entry IDs, ordering and moves. Preserve conflicting edits
+  and support earlier receipts.
 
 ## 4. Verify the integrated change
 

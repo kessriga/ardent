@@ -76,7 +76,8 @@ type Candidates = Vec<(PathBuf, Vec<Candidate>)>;
 mod reconcile;
 mod resolve;
 pub(crate) use reconcile::EntryMetadata;
-pub(in crate::sync) use reconcile::Plan as ViewPlan;
+#[cfg(test)]
+use reconcile::Plan as ViewPlan;
 
 fn blocked(root: &Path, path: &Path, unreadable: &HashSet<PathBuf>) -> bool {
     if unreadable.is_empty() {
@@ -117,22 +118,17 @@ fn reviewed_files(
     Ok((files, unreadable))
 }
 
-/// Apply only the reviewed transitions. A later standalone sync owns any unrelated repairs.
-pub(super) fn refresh_prepared(
+/// Heading publication already wrote the reviewed files. Only derived data remains.
+pub(super) fn refresh_published(
     root: &Path,
     tracked: &[TrackedFile],
-    plan: ViewPlan,
     report: &mut Report,
 ) -> io::Result<()> {
-    let (mut files, mut unreadable) = reviewed_files(root, tracked, report)?;
-    plan.publish(root, &mut files, &mut unreadable, &mut report.errors);
+    let (files, _) = reviewed_files(root, tracked, report)?;
     identity::remember(root, &files);
     report.positions = identity::positions(root, &files, &report.tag_definitions)?;
     if report.errors.is_empty() {
         backlinks::save(root, &files)?;
-        for (path, after) in &mut report.reviewed_tags {
-            *after = files.get(path).and_then(|f| f.digest.clone());
-        }
     }
     Ok(())
 }

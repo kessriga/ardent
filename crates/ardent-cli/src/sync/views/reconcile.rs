@@ -11,9 +11,11 @@ use ardent_format::MAX_SOURCE_BYTES;
 use serde::Serialize;
 mod engine;
 mod participation;
+mod publication;
 mod scope;
 pub(super) use engine::{Engine, Heading, Project, Resolution};
 pub(super) use participation::{Detail, HeadingScope, Participation};
+pub(super) use publication::Publication;
 use scope::HeadingViews;
 pub(super) use scope::{Change, Reconciliation};
 

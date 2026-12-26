@@ -40,7 +40,9 @@ check-fast: fmt-check test-computed
     cargo test --locked -p ardent-cli --bin ardent -- --skip ::live_rust_ \
         execution::tests:: view_verification_hashes publication_holds_the_project_lock picker::tests:: plugin::dependencies:: \
         sync::definition_edit::child_default::tests:: sync::definition_edit::declaration::tests::edits_typed_defaults \
-        sync::views::creation_store:: sync::views::files::tests:: sync::views::rename::tests:: sync::views::tags::tests:: \
+        sync::views::creation_store:: sync::views::files::tests:: sync::views::tags::tests:: \
+        sync::views::rename::tests::rename sync::views::rename::tests::project_rename sync::views::rename::tests::local_rename \
+        sync::views::rename::tests::deletion_removes_only_the_declaring_tags_qualified_uses \
         sync::views::edit::tests::provider_defaults sync::views::edit::tests::a_pending_move first_stored_edit_is_rejected \
         first_stored_edit_retry_refuses first_stored_edit_retries_only first_stored_edit_validates_then_creates \
         editing_rechecks_the_selected_row_and_ editing_rechecks_the_selected_row_before_changing_ \
@@ -70,7 +72,7 @@ check-fast: fmt-check test-computed
         sync::actions::workspace_publish:: sync::actions::workspace_receipt::tests:: \
         browse::single::tests:: browse::watch::tests:: browse::tag_catalog::tests:: browse::commands::tests:: \
         browse::properties::tests:: browse::tests:: browse::computed_tests:: browse::settings::tests:: browse::source_edits::tests:: \
-        sync::tag_definitions::tests:: reorder::property::tests:: reorder::tests:: definition_edit::rename_yaml::tests:: \
+        sync::tag_definitions::tests:: reorder::property::tests:: reorder::tests:: reconcile::publication::tests:: definition_edit::rename_yaml::tests:: \
         target_tag_requires_a_reference_and_a_known_tag list_reference_occurrences_keep_order_duplicates_and_literal_string_lists \
         cancellation_and_external_edits_preserve_the_configuration
     cargo test --locked -p ardent-cli --test sync fast::

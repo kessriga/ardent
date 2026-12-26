@@ -1901,3 +1901,78 @@ fn plugin_normalization_uses_the_proposed_project_snapshot() -> io::Result<()> {
     assert_eq!(fs::read_to_string(path)?, published);
     Ok(())
 }
+
+#[test]
+fn interrupted_rename_keeps_the_only_fingerprint_and_reviewed_entry_ids() -> io::Result<()> {
+    use ardent_core::view::ViewFile;
+
+    let source = b"# Plan\n\nunique parent\n## Child\n\nunique old heading body\n";
+    let (dir, project) = format_project("markdown", "notes.md", source)?;
+    let root = dir.path();
+    let path = root.join(".ardent/views/notes.md/comments.yaml");
+    fs::create_dir_all(path.parent().expect("view directory"))?;
+    let entry = |note: &str| {
+        format!(
+            "  - anchor: {{path: '{OLD}', fingerprint: '0000000000000000', status: confirmed}}\n    fields: {{note: '{note}'}}\n"
+        )
+    };
+    fs::write(
+        &path,
+        format!(
+            "schema: 1\nentries:\n{}",
+            entry("See @[notes.md#Plan/Child]")
+        ),
+    )?;
+    resync(root)?;
+    let mut comments = fs::read_to_string(&path)?.replace("See @[notes.md#Plan/Child]", "No links");
+    assert!(comments.contains("path: notes.md#Plan/Child"));
+    for label in ["A", "B", "C", "D", "E", "F"] {
+        comments.push_str(&entry(label));
+    }
+    fs::write(&path, comments)?;
+    fs::write(
+        root.join(CONFIG),
+        "schema: 1\nformats: {markdown: {}}\ntag-definitions:\n  review:\n    properties: {target: reference}\n    fields: {review.target: '@[notes.md#Plan/Child]'}\n",
+    )?;
+    fs::write(
+        root.join("notes.md"),
+        "# Plan\n\nunique parent\n## Renamed\n\nunique old heading body\n",
+    )?;
+    let (digest, notes) = review(&project, OLD)?;
+    let mut ids = notes
+        .iter()
+        .filter_map(|note| note.split_once("assign ID ")?.1.split(',').next())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 6, "{notes:?}");
+    let original = ViewFile::from_yaml(&fs::read_to_string(&path)?).map_err(io::Error::other)?;
+    ids.push(
+        original.entries[0]
+            .id
+            .as_deref()
+            .expect("existing entry ID"),
+    );
+    ids.sort_unstable();
+    let (created, _, _) = project
+        .select(OLD, None, None)?
+        .commit(&project, |selected| {
+            let edit = selected.confirmed_action(OLD, &request(), &digest, &|| true)?;
+            sync::actions::AFTER_HEADING_SOURCE
+                .set(Some(Box::new(|| Err(io::Error::other("interrupted")))));
+            Ok(edit)
+        })?;
+    assert!(created.refresh_error.is_some());
+    fs::rename(root.join(".ardent/cache"), root.join(".ardent/old-cache"))?;
+    resync(root)?;
+    let published = fs::read_to_string(&path)?;
+    assert!(fs::read_to_string(root.join(CONFIG))?.contains("@[notes.md#Design/Renamed]"));
+    let view = ViewFile::from_yaml(&published).map_err(io::Error::other)?;
+    let stored = view
+        .entries
+        .iter()
+        .map(|entry| entry.id.as_deref().expect("published ID"))
+        .collect::<Vec<_>>();
+    assert_eq!(stored, ids);
+    resync(root)?;
+    assert_eq!(fs::read_to_string(&path)?, published);
+    Ok(())
+}

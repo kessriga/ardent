@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use super::super::{Candidates, Files, context, plugin_name, resolve};
 use super::{
-    EntryMetadata, Heading, Participation, Plan, Repairs, Resolution, Slot,
+    EntryMetadata, Heading, Participation, Plan, Publication, Repairs, Resolution, Slot,
     participation::{Affected, Dependencies},
 };
 use crate::sync::{actions::TagRevisions, config_references::Repair};
@@ -22,7 +22,7 @@ pub(in crate::sync) struct Reconciliation {
     guarded: TagRevisions,
     approval: String,
     metadata: EntryMetadata,
-    plan: Plan,
+    publication: Publication,
 }
 
 impl Reconciliation {
@@ -39,8 +39,13 @@ impl Reconciliation {
         &self.metadata
     }
 
-    pub(in crate::sync) fn into_plan(self) -> Plan {
-        self.plan
+    pub(in crate::sync::views) fn publication(&self) -> &Publication {
+        &self.publication
+    }
+
+    pub(in crate::sync) fn published_revisions(mut self) -> TagRevisions {
+        self.publication.track(&mut self.guarded);
+        self.guarded
     }
 }
 
@@ -333,7 +338,10 @@ impl HeadingViews {
 
 impl Resolution {
     pub(super) fn finish(self, files: &Files, heading: &Heading<'_>) -> io::Result<HeadingResult> {
-        let results = self.plan.checked_results(MAX_SOURCE_BYTES)?;
+        let mut results = self.plan.checked_results(MAX_SOURCE_BYTES)?;
+        for path in heading.before.keys() {
+            results.entry(path).or_insert(&files[path].view);
+        }
         let mut views = BTreeMap::new();
         for path in self.scope.files.keys() {
             let view = results
@@ -382,17 +390,23 @@ impl Resolution {
                 changes.push(change);
             }
         }
-        let config = self
+        let updated = self
             .repair
             .as_ref()
             .map(|repair| repair.text.as_str())
-            .or_else(|| (heading.config != heading.original_config).then_some(heading.config))
-            .map(|text| {
-                (
-                    structure::content_hash(heading.original_config.as_bytes()),
-                    structure::content_hash(text.as_bytes()),
-                )
-            });
+            .or_else(|| (heading.config != heading.original_config).then_some(heading.config));
+        let publication = Publication::prepare(
+            files,
+            &self.plan,
+            results,
+            updated.map(|text| (heading.original_config, text)),
+        )?;
+        let config = updated.map(|text| {
+            (
+                structure::content_hash(heading.original_config.as_bytes()),
+                structure::content_hash(text.as_bytes()),
+            )
+        });
         let approval = self.scope.approval(&changes, &mut views, config)?;
         let mut guarded = self.scope.files;
         let keepers = self
@@ -418,7 +432,7 @@ impl Resolution {
                 guarded,
                 approval,
                 metadata,
-                plan: self.plan,
+                publication,
             },
         })
     }

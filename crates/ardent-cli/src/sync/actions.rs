@@ -214,16 +214,15 @@ enum Authorization<'a> {
 }
 
 impl AuthorizedEdit<'_> {
-    pub(in crate::sync) fn consume(
-        self,
-        staged: blake3::Hash,
-    ) -> io::Result<Option<Box<views::reorder::Effects>>> {
+    pub(in crate::sync) fn consume(self, staged: blake3::Hash) -> io::Result<Option<TagRevisions>> {
         match self.0 {
             Authorization::Source(edit) if blake3::hash(&edit.bytes) == staged => Ok(None),
             Authorization::Source(_) => Err(io::Error::other("Staged source changed")),
             Authorization::Heading(change) => {
                 let publication = change.consume(staged.to_hex().as_str())?;
-                Ok(Some(Box::new(publication.effects)))
+                Ok(Some(
+                    publication.effects.reconciliation.published_revisions(),
+                ))
             }
         }
     }
@@ -455,7 +454,7 @@ fn refresh(
     file: &str,
     lock: File,
     track_tags: &TagRevisions,
-    plan: Option<views::ViewPlan>,
+    published: Option<TagRevisions>,
 ) -> io::Result<Report> {
     super::run_with_lock(
         project,
@@ -463,7 +462,7 @@ fn refresh(
         Some(lock),
         None,
         track_tags,
-        plan,
+        published,
     )
     .map_err(|error| io::Error::other(error.to_string()))
 }
@@ -523,20 +522,12 @@ fn refresh_after_edit(
     file: &str,
     lock: File,
     approved: &mut PlanRevisions,
-    heading: Option<Box<views::reorder::Effects>>,
+    published: Option<TagRevisions>,
 ) -> io::Result<Option<String>> {
-    let mut report = if let Some(effects) = heading {
-        let mut expected = approved.tags.clone();
-        effects.guard_refresh(&mut expected);
-        let plan = effects.finish_config(&project.root.join(ARDENT_DIR))?;
-        let mut report = refresh(project, file, lock, &expected, Some(plan))?;
-        report
-            .reviewed_tags
-            .retain(|path, _| approved.tags.contains_key(path));
-        report
-    } else {
-        refresh(project, file, lock, &approved.tags, None)?
-    };
+    let mut report = refresh(project, file, lock, &approved.tags, published)?;
+    report
+        .reviewed_tags
+        .retain(|path, _| approved.tags.contains_key(path));
     tracked(&report, file)?;
     for (path, error) in report.files {
         if let Some(error) = error {
@@ -991,8 +982,8 @@ impl Selection {
                 None => Ok(None),
             }
         })();
-        let prepared_effects = match publish {
-            Ok(effects) => effects,
+        let published = match publish {
+            Ok(revisions) => revisions,
             Err(error) => {
                 // Sync needs the receipts if the candidate is still at the destination.
                 if error
@@ -1017,11 +1008,7 @@ impl Selection {
                 hook()?;
             }
             if let Some(receipt) = reordered {
-                if let Some(effects) = &prepared_effects {
-                    receipt.finish_prepared(&project.root, effects)?;
-                } else {
-                    receipt.finish(&project.root)?;
-                }
+                receipt.finish(&project.root)?;
                 receipt.track(&mut revisions.tags);
             }
             if let Some(receipt) = pending {
@@ -1035,7 +1022,7 @@ impl Selection {
                     *expected = Some(receipt.view_after);
                 }
             }
-            refresh_after_edit(project, &self.file, self.lock, revisions, prepared_effects)
+            refresh_after_edit(project, &self.file, self.lock, revisions, published)
         })();
         let (revision, refresh_error) = match refreshed {
             Ok(suffix) => (views::identity::with_suffix(base, suffix), None),

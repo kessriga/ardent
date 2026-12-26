@@ -10,7 +10,7 @@ use ardent_core::layout::{self, RecoveryRequired};
 use ardent_format::MAX_SOURCE_BYTES;
 
 use super::{Directory, FileIdentity, Stage, Target, source, stale};
-use crate::sync::{actions::AuthorizedEdit, views::reorder::Effects};
+use crate::sync::actions::{AuthorizedEdit, TagRevisions};
 
 const CANDIDATE: &str = "candidate";
 
@@ -181,14 +181,14 @@ impl Replacement {
         target: &Target<'_>,
         original: &[u8],
         authorize: impl FnOnce() -> io::Result<AuthorizedEdit<'a>>,
-    ) -> io::Result<Option<Box<Effects>>> {
+    ) -> io::Result<Option<TagRevisions>> {
         let staged = self.digest;
-        let mut effects = None;
+        let mut published = None;
         self.publish_project(target, original, || {
-            effects = authorize()?.consume(staged)?;
+            published = authorize()?.consume(staged)?;
             Ok(())
         })?;
-        Ok(effects)
+        Ok(published)
     }
 
     fn publish_project(
