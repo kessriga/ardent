@@ -710,6 +710,51 @@ fn a_backlink_reattaches_to_the_heading_being_renamed() -> TestResult {
 }
 
 #[test]
+fn renaming_a_parent_checks_the_recovered_child_owner() -> TestResult {
+    for (file, anchor) in [
+        ("notes", "notes.md#Design/Renamed"),
+        ("other", "other.md#Other/Renamed"),
+    ] {
+        let project = Project::new()?;
+        project.write(
+            "notes.md",
+            "# Plan\n\nunique parent\n## Child\n\nunique child\n",
+        )?;
+        write_view(
+            &project,
+            "notes",
+            "notes.md#Plan/Child",
+            "note: 'Track child'",
+        )?;
+        project.sync()?.assert_success();
+        if file == "notes" {
+            project.write(
+                "notes.md",
+                "# Plan\n\nunique parent\n## Renamed\n\nunique child\n",
+            )?;
+        } else {
+            project.write("notes.md", "# Plan\n\nunique parent\n")?;
+            project.write("other.md", "# Other\n## Renamed\n\nunique child\n")?;
+        }
+
+        let review = heading_review(&project)?;
+        let notes = review["notes"].to_string();
+        assert!(
+            notes.contains("notes.md#Plan/Child") && notes.contains(anchor),
+            "{notes}"
+        );
+        publish_heading(&project, &review)?;
+        let path = project.path(&view(file));
+        let saved = fs::read_to_string(&path)?;
+        assert!(saved.contains(anchor), "{saved}");
+        fs::remove_dir_all(project.path(".ardent/cache"))?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(path)?, saved);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_reader_already_matching_the_result_leaves_its_providers_alone() -> TestResult {
     let project = Project::new()?;
     install_test_view(&project)?;
@@ -738,15 +783,18 @@ fn a_reader_already_matching_the_result_leaves_its_providers_alone() -> TestResu
     project.write("z.md", "# Update\n")?;
 
     let review = heading_review(&project)?;
+    project.write("a.md", "# A\n\nEdited paragraph\n")?;
+    assert_eq!(heading_review(&project)?["digest"], review["digest"]);
     let notes = review["notes"].to_string();
     assert!(
         !notes.contains("a.md#A") && !notes.contains("b.md#B"),
         "{notes}"
     );
     publish_heading(&project, &review)?;
-    assert_eq!(fs::read(reader)?, current);
+    assert_eq!(fs::read(&reader)?, current);
     assert_eq!(fs::read(&provider)?, stale);
     project.sync()?.assert_success();
+    assert_ne!(fs::read(reader)?, current);
     assert!(fs::read_to_string(provider)?.contains("last-label: Update"));
     Ok(())
 }
@@ -778,6 +826,36 @@ entries:
 ",
     )?;
     assert_eq!(heading_review(&project)?["digest"], review["digest"]);
+    Ok(())
+}
+
+#[test]
+fn a_removed_marker_does_not_require_its_cached_target() -> TestResult {
+    let project = Project::new()?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("other.md", "# Index\n\nunique index\n")?;
+    write_view(
+        &project,
+        "notes",
+        "notes.md#Plan",
+        "note: 'See @[other.md#Index]'",
+    )?;
+    project.sync()?.assert_success();
+    let path = project.path(&view("notes"));
+    let cached = fs::read_to_string(&path)?.replace("See @[other.md#Index]", "No links");
+    assert!(cached.contains("path: other.md#Index"));
+    fs::write(&path, &cached)?;
+    let review = heading_review(&project)?;
+    let huge = project.path("huge.md");
+    fs::File::create(&huge)?.set_len(ardent_format::MAX_SOURCE_BYTES as u64 + 1)?;
+    assert_eq!(heading_review(&project)?["digest"], review["digest"]);
+    fs::remove_file(huge)?;
+    publish_heading(&project, &review)?;
+    let saved = fs::read_to_string(path)?;
+    assert!(
+        saved.contains("No links") && !saved.contains("other.md#Index"),
+        "{saved}"
+    );
     Ok(())
 }
 

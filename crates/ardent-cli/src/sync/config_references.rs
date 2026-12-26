@@ -18,7 +18,7 @@ pub(super) fn has_references(config: &Config) -> bool {
     !config.refs.is_empty() || config.tag_definitions.has_project_references()
 }
 
-pub(super) fn metadata(text: &str) -> io::Result<Vec<Reference>> {
+fn metadata(text: &str) -> io::Result<Vec<Reference>> {
     #[derive(Deserialize)]
     struct Metadata {
         #[serde(default)]
@@ -47,20 +47,21 @@ fn resolve_with_stored_refs<'a>(
         .map(|(text, recovered, _)| (text, recovered))
 }
 
-fn resolve_selected<'a>(
+pub(super) fn saved_references<'a>(
     text: &str,
+    paths: &BTreeSet<String>,
     index: &AnchorIndex<'_>,
-    complete: bool,
-    stored: impl Iterator<Item = &'a Reference>,
-    destinations: Option<&BTreeSet<String>>,
-) -> io::Result<(String, bool, BTreeSet<String>)> {
-    let paths = yaml::paths(text)?;
+    stored: Option<impl Iterator<Item = &'a Reference>>,
+) -> io::Result<BTreeMap<String, Reference>> {
     let mut previous: BTreeMap<_, _> = metadata(text)?
         .into_iter()
         .map(|reference| (reference.path.clone(), reference))
         .collect();
     // Older projects can already have a selected target's fingerprint in a stored view.
-    if previous.is_empty() && complete {
+    if previous.is_empty()
+        && !paths.is_empty()
+        && let Some(stored) = stored
+    {
         let mut legacy = BTreeMap::new();
         for reference in stored.filter(|r| {
             r.status == Status::Confirmed
@@ -82,6 +83,19 @@ fn resolve_selected<'a>(
             }
         }
     }
+    previous.retain(|path, _| paths.contains(path));
+    Ok(previous)
+}
+
+fn resolve_selected<'a>(
+    text: &str,
+    index: &AnchorIndex<'_>,
+    complete: bool,
+    stored: impl Iterator<Item = &'a Reference>,
+    destinations: Option<&BTreeSet<String>>,
+) -> io::Result<(String, bool, BTreeSet<String>)> {
+    let paths = yaml::paths(text)?;
+    let previous = saved_references(text, &paths, index, complete.then_some(stored))?;
     let mut affected = BTreeMap::new();
     let mut recovers_existing = false;
     let mut replacements = BTreeMap::new();

@@ -43,30 +43,51 @@ impl HeadingScope {
         let possible_match = |link: &Reference| {
             missing(link) && index.matching_paths(&link.fingerprint).next().is_some()
         };
-        let mut needs_project = config_references::metadata(config)?
-            .iter()
-            .any(possible_match);
+        let declarations = config_references::yaml::paths(config)?;
+        let mut needs_project = config_references::saved_references(
+            config,
+            &declarations,
+            index,
+            Some(super::references(files)),
+        )?
+        .values()
+        .any(possible_match);
         let mut direct = BTreeSet::new();
         for (path, stored) in files {
             let original = before.get(path).unwrap_or(&stored.view);
             let project = tags::is_tag_file(path).then_some(literals);
             for (slot, entry) in stored.view.entries.iter().enumerate() {
                 let anchor = &entry.anchor.link;
-                let mut touched = original.entries[slot] != *entry;
-                let mut foreign = false;
-                entry.visit_node_paths(project, |path| {
-                    touched |= destinations.contains(path);
-                    foreign |= outline::source_file(path) != file;
+                let mut markers = BTreeSet::new();
+                entry.visit_reference_markers(project, |path| {
+                    markers.insert(path);
                 });
+                let touched = original.entries[slot] != *entry
+                    || destinations.contains(&anchor.path)
+                    || !entry.disabled_action_candidates.is_disjoint(&destinations)
+                    || markers.iter().any(|path| destinations.contains(*path));
                 if touched {
                     direct.insert((path.clone(), slot));
-                    // A missing local marker can only move across files if it has a stored fingerprint.
-                    needs_project |= foreign || missing(anchor) || entry.refs.iter().any(missing);
-                } else {
-                    needs_project |= (outline::source_file(&anchor.path) == file
-                        && possible_match(anchor))
-                        || entry.refs.iter().any(possible_match);
                 }
+                if needs_project {
+                    continue;
+                }
+                let mut cached = entry
+                    .refs
+                    .iter()
+                    .filter(|link| markers.contains(link.path.as_str()));
+                needs_project = if touched {
+                    missing(anchor)
+                        || cached.any(missing)
+                        || markers
+                            .iter()
+                            .copied()
+                            .chain(entry.disabled_action_candidates.iter().map(String::as_str))
+                            .any(|path| outline::source_file(path) != file)
+                } else {
+                    (outline::source_file(&anchor.path) == file && possible_match(anchor))
+                        || cached.any(possible_match)
+                };
             }
         }
         Ok(Self {
@@ -99,7 +120,8 @@ impl HeadingScope {
                 .disabled_action_candidates
                 .is_disjoint(&self.destinations)
             || (destination && outline::source_file(&input.anchor.link.path) == file)
-            || ((changed || !candidate.valid) && dependencies.indirect.contains(key));
+            || (dependencies.indirect.contains(key)
+                && (!candidate.valid || !input.fields.iter().eq(new.fields.iter())));
         // A read can reach a missing backlink or retire a stale one.
         if !edit
             && !input
@@ -114,13 +136,7 @@ impl HeadingScope {
             let original_anchor = &old.anchor.link.path;
             let remapped = original_anchor != &input.anchor.link.path;
             // The heading action checks the pre-edit owners of projected destinations.
-            let owner = if remapped {
-                Some(original_anchor)
-            } else if destination {
-                None
-            } else {
-                Some(&new.anchor.link.path)
-            };
+            let owner = (!destination).then_some(&new.anchor.link.path);
             let detail = if destination && (moved || !remapped) {
                 Detail::Reattach(candidate.destination.clone())
             } else if !changed || !candidate.valid {

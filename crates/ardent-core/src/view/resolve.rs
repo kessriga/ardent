@@ -340,21 +340,33 @@ impl ViewEntry {
         project: Option<&BTreeSet<String>>,
         mut visit: impl FnMut(&str),
     ) {
-        let mut visit = |path: &str| {
+        let mut stored = |path: &str| {
             if !path.starts_with(deleted::PREFIX) {
                 visit(path);
             }
         };
-        visit(&self.anchor.link.path);
+        stored(&self.anchor.link.path);
         for path in &self.disabled_action_candidates {
-            visit(path);
+            stored(path);
         }
         for reference in &self.refs {
-            visit(&reference.path);
+            stored(&reference.path);
         }
-        let mut visit_text = |text: &str| {
+        self.visit_reference_markers(project, visit);
+    }
+
+    /// Visit the targets still named in fields and declarations, even before sync rebuilds `refs`.
+    pub fn visit_reference_markers<'a>(
+        &'a self,
+        project: Option<&BTreeSet<String>>,
+        mut visit: impl FnMut(&'a str),
+    ) {
+        let mut visit_text = |text: &'a str| {
             for range in reference_ranges(text) {
-                visit(&text[range]);
+                let path = &text[range];
+                if !path.starts_with(deleted::PREFIX) {
+                    visit(path);
+                }
             }
         };
         for (key, field) in &self.fields {

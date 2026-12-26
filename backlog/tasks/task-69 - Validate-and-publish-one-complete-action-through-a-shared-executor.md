@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 12:40'
+updated_date: '2026-12-26 16:41'
 labels: []
 dependencies:
   - TASK-68
@@ -139,6 +139,10 @@ Consolidate heading participation in reconciliation. Use the same live destinati
 outlines and select direct edits. Record each entry’s owner and review effect when selecting it. Keep ordering reads
 only when the proposed view differs from the resolved result. Test recovered owners, already correct readers and
 unresolved local markers in the fast gate and temporary CLI projects.
+
+Use recovered node paths to check owners when an external edit moved a child. Select indirect writes from field
+differences and failed checks while keeping reads that preserve backlink order. Load outlines for current markers and
+recoverable references. Verify deleted markers, declaration recovery and stale backlink removal separately.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -331,4 +335,15 @@ local markers without fingerprints need no project scan.
 The timed just check-fast run passed in 587.53 seconds, including 42 hosted heading tests and 175 sync tests. All 147
 temporary CLI checks passed, including the 12 new cases for recovered owners, unrelated providers, stale approval and
 local and foreign references. All 21 OpenSpec checks passed. The full gate and archive remain open.
+
+Heading edits now check the recovered owner when another editor moved a child. A changed anchor fingerprint alone leaves
+a plugin reader and its providers untouched. Outline loading follows the markers still present in fields and
+declarations. The engine retains the stored references for retiring backlinks and for older declarations that lack
+fingerprints.
+
+All 29 temporary CLI cases passed, including direct and approved execution, stale approvals, failing providers and local
+and foreign references. All 21 OpenSpec checks passed. The first just check-fast run passed in 621.20 seconds. The 448
+binary tests took 427.60 seconds. The fast recipe now leaves 20 overlapping property-edit cases and six named creation
+previews to just check. Both groups retain representative tests. The rerun passed in 514.39 seconds with all 42 hosted
+heading tests and 177 sync tests. The full gate is unchanged and remains pending.
 <!-- SECTION:NOTES:END -->

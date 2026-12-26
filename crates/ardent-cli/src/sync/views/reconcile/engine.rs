@@ -81,13 +81,6 @@ impl Engine<'_> {
         })
     }
 
-    fn references(&self) -> impl Iterator<Item = &Reference> {
-        self.files
-            .values()
-            .flat_map(|file| &file.view.entries)
-            .flat_map(|entry| &entry.refs)
-    }
-
     pub(in crate::sync::views) fn project(
         mut self,
         project: Project<'_>,
@@ -121,7 +114,7 @@ impl Engine<'_> {
                 &report.tag_definitions,
                 self.index,
                 complete,
-                self.references(),
+                super::references(self.files),
             )?
         } else {
             None
@@ -157,7 +150,7 @@ impl Engine<'_> {
             edit.config,
             edit.definitions,
             self.index,
-            self.references(),
+            super::references(self.files),
             &edit.scope.destinations,
             &mut result.declarations,
         )?;

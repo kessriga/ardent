@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Candidates, Files, blocked, files, parse_view, resolve, tags};
 
-use ardent_core::view::{self, Anchor, ViewEntry, ViewFile};
+use ardent_core::view::{self, Anchor, Reference, ViewEntry, ViewFile};
 use ardent_format::MAX_SOURCE_BYTES;
 use serde::Serialize;
 mod engine;
@@ -63,6 +63,13 @@ pub(in crate::sync) struct Plan {
 }
 
 type Slot = (PathBuf, usize);
+
+fn references(files: &Files) -> impl Iterator<Item = &Reference> {
+    files
+        .values()
+        .flat_map(|file| &file.view.entries)
+        .flat_map(|entry| &entry.refs)
+}
 
 #[derive(Serialize)]
 struct IdOwner {
