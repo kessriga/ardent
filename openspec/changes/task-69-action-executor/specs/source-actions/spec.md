@@ -158,6 +158,23 @@ usable if the same identities, effects and permissions still hold and all checks
 - **THEN** execution refuses the old approval before writing
 - **AND** an unrelated field edit on another entry in that read-only view leaves approval valid
 
+#### Scenario: Several preserved entries keep the same affected ID
+
+- **GIVEN** a heading edit will replace an ID that several preserved entries share
+- **WHEN** a caller previews the edit
+- **THEN** review identifies every preserved owner by file, original position and anchor and reports the remaining
+  conflict
+- **AND** adding, removing or changing any of those identities invalidates approval before publication
+- **AND** a fresh approval permits the replacement and leaves the preserved owners unchanged
+
+#### Scenario: A backlink provider needs metadata
+
+- **GIVEN** a changed entry reads a backlink from another view where an entry lacks an ID and creation time
+- **WHEN** assigning an ID changes the order of the entries
+- **THEN** review identifies the file and each affected entry by anchor and original position
+- **AND** it shows the assigned ID, the addition of a creation time and each new position
+- **AND** publication saves the entries in the reviewed order
+
 #### Scenario: A plugin changes which entries receive metadata
 
 - **GIVEN** a preview includes a view where an entry lacks an ID or creation time

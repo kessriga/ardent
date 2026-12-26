@@ -167,7 +167,7 @@ impl Engine<'_> {
         }
         let entries = result
             .plan
-            .entries(self.files, &result.candidates)
+            .entries(Some(self.files), &result.candidates)
             .filter(|(path, _, entry)| {
                 tags::is_tag_file(path) && edit.destinations.contains(&entry.anchor.link.path)
             })
@@ -243,10 +243,10 @@ impl Engine<'_> {
                 || blocked(self.root, path, self.unreadable)
                 || blocked(self.root, path, &result.protected)
         };
-        let mut backlinks = BTreeSet::new();
+        let mut targets = BTreeSet::new();
         for _ in 0..32 {
             let mut selected =
-                heading.map(|edit| edit.changes(self.files, &result.candidates, &backlinks));
+                heading.map(|edit| edit.changes(self.files, &result.candidates, &targets));
             let (mut errors, mut warnings) = (Vec::new(), Vec::new());
             let plan = Plan::prepare(
                 self.root,
@@ -264,7 +264,7 @@ impl Engine<'_> {
             if !self.plugins.is_empty() {
                 context::install_entries(
                     self.context,
-                    plan.entries(self.files, &result.candidates),
+                    plan.entries(heading.map(|_| self.files), &result.candidates),
                     self.plugins,
                     &mut errors,
                     heading.map(|_| &mut summaries),
@@ -290,13 +290,14 @@ impl Engine<'_> {
                 }
                 let observed = selected.validate(
                     &plan,
+                    self.files,
                     summaries,
                     &earlier_errors,
                     self.plugins,
                     &mut errors,
                 )?;
-                if observed != backlinks {
-                    backlinks = observed;
+                if observed != targets {
+                    targets = observed;
                     continue;
                 }
                 result.scope = selected;

@@ -1,5 +1,6 @@
 use super::super::{Project, Run, TestResult, common};
-use ardent_core::view::{FieldValue, ViewFile};
+use ardent_core::view::{FieldValue, Status, ViewFile};
+use ardent_core::yaml;
 use std::{fs, io};
 
 fn assert_result(project: &Project, stdout: Vec<u8>, target: &str) -> TestResult {
@@ -192,7 +193,11 @@ entries:
 
 #[test]
 fn duplicate_backlink_ids_settle_before_the_rename_is_approved() -> TestResult {
-    for approved in [false, true] {
+    for (approved, cached) in [
+        (false, Some(Status::Confirmed)),
+        (true, Some(Status::Orphan)),
+        (true, None),
+    ] {
         let project = Project::new()?;
         install_test_view(&project)?;
         project.write("notes.md", "# Plan\n")?;
@@ -216,7 +221,17 @@ entries:
         let path = project.path(&view("a"));
         let original = fs::read_to_string(&path)?;
         assert!(original.contains("link-summary: First"));
-        fs::write(&path, original.replace("yyyyyyyyyy", "zzzzzzzzzz"))?;
+        let mut stored = ViewFile::from_yaml(&original)?;
+        stored.entries[2].id = stored.entries[1].id.clone();
+        if let Some(status) = cached {
+            stored.entries[2].refs[0].status = status;
+        } else {
+            // The first lookup returns no backlinks at all.
+            stored.entries[1].refs.clear();
+            stored.entries[2].refs.clear();
+        }
+        let input = yaml::to_string(&stored)?;
+        fs::write(&path, &input)?;
         let review = heading_review(&project)?;
         let notes = review["notes"]
             .as_array()
@@ -225,6 +240,7 @@ entries:
             .filter_map(serde_json::Value::as_str)
             .collect::<Vec<_>>()
             .join("\n");
+        assert_eq!(fs::read_to_string(&path)?, input);
         assert!(
             notes.contains("link-summary = \"Second\"")
                 && notes.contains("entry 2 (a.md#Spare)")
@@ -243,6 +259,142 @@ entries:
         project.sync()?.assert_success();
         assert_eq!(fs::read_to_string(&path)?, saved);
     }
+    Ok(())
+}
+
+#[test]
+fn review_follows_backlinks_to_their_final_file_and_position() -> TestResult {
+    for misplaced in [false, true] {
+        let project = Project::new()?;
+        install_test_view(&project)?;
+        project.write("notes.md", "# Plan\n")?;
+        project.write("a.md", "# A\n")?;
+        project.write("b.md", "# First\n# Second\n")?;
+        write_view(
+            &project,
+            "a",
+            "a.md#A",
+            "link: '@[notes.md#Plan]', target: 'README.md#Readme'",
+        )?;
+        project.write(
+            &view("b"),
+            "schema: 1
+entries:
+- id: zzzzzzzzzz
+  anchor: {path: 'b.md#First', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: First, link: '@[README.md#Readme]'}
+- id: yyyyyyyyyy
+  anchor: {path: 'b.md#Second', fingerprint: '0000000000000000', status: confirmed}
+  fields: {text: Second, link: '@[README.md#Readme]'}
+",
+        )?;
+        project.sync()?.assert_success();
+        let observer = project.path(&view("a"));
+        let providers = project.path(&view("b"));
+        let mut a = ViewFile::from_yaml(&fs::read_to_string(&observer)?)?;
+        let mut b = ViewFile::from_yaml(&fs::read_to_string(&providers)?)?;
+        if misplaced {
+            let mut second = b.entries.remove(1);
+            second.id = b.entries[0].id.clone();
+            a.entries.push(second);
+            fs::write(&observer, yaml::to_string(&a)?)?;
+        } else {
+            b.entries[1].id = None;
+            b.entries[1].created = None;
+        }
+        let before = yaml::to_string(&b)?;
+        fs::write(&providers, &before)?;
+        let review = heading_review(&project)?;
+        let notes = review["notes"].to_string();
+        assert_eq!(fs::read_to_string(&providers)?, before);
+        assert!(
+            notes.contains("views/b.md/test-view.yaml") && notes.contains("b.md#Second"),
+            "{notes}"
+        );
+        if misplaced {
+            assert!(
+                notes.contains("move to views/b.md/test-view.yaml"),
+                "{notes}"
+            );
+        } else {
+            for detail in [
+                "add creation time",
+                "b.md#First",
+                "move to position 1",
+                "move to position 2",
+            ] {
+                assert!(notes.contains(detail), "{notes}");
+            }
+        }
+        publish_heading(&project, &review)?;
+        let saved = fs::read_to_string(&observer)?;
+        let stored = fs::read_to_string(&providers)?;
+        let expected = if misplaced { "First" } else { "Second" };
+        assert!(
+            saved.contains(&format!("link-summary: {expected}")),
+            "{saved}"
+        );
+        assert_eq!(ViewFile::from_yaml(&saved)?.entries.len(), 1);
+        let entries = ViewFile::from_yaml(&stored)?.entries;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].anchor.link.path, format!("b.md#{expected}"));
+        let assigned = entries[0].id.as_deref().ok_or("missing ID")?;
+        assert!(notes.contains(&format!("assign ID {assigned}")), "{notes}");
+        assert!(entries[0].created.is_some());
+        fs::remove_dir_all(project.path(".ardent/cache"))?;
+        project.sync()?.assert_success();
+        assert_eq!(fs::read_to_string(&observer)?, saved);
+        assert_eq!(fs::read_to_string(&providers)?, stored);
+    }
+    Ok(())
+}
+
+#[test]
+fn approval_binds_every_preserved_owner_of_an_affected_id() -> TestResult {
+    let project = Project::new()?;
+    install_test_view(&project)?;
+    project.write("notes.md", "# Plan\n")?;
+    project.write("a.md", "# A\n")?;
+    project.write("b.md", "# B\n")?;
+    project.sync()?.assert_success();
+    let entry = |anchor: &str, fields: &str| {
+        format!(
+            "schema: 1
+entries:
+- id: 5k2m9qx7tb
+  anchor: {{path: '{anchor}', fingerprint: '0000000000000000', status: confirmed}}
+  fields: {{{fields}}}
+"
+        )
+    };
+    let active = entry("notes.md#Plan", "text: Active");
+    let a = entry("a.md#A", "file: a.md, expect-label: Wrong");
+    let b = entry("b.md#B", "file: b.md, expect-label: Wrong");
+    project.write(&view("notes"), &active)?;
+    project.write(&view("b"), &b)?;
+    let single = heading_review(&project)?;
+    project.write(&view("a"), &a)?;
+    assert_stale_heading(&project, &single)?;
+    assert_eq!(fs::read_to_string(project.path(&view("notes")))?, active);
+    let both = heading_review(&project)?;
+    let notes = both["notes"].to_string();
+    for detail in ["cannot be repaired", "entry 1 (a.md#A)", "entry 1 (b.md#B)"] {
+        assert!(notes.contains(detail), "{notes}");
+    }
+    project.write(&view("a"), &a.replace("a.md#A", "a.md#Other"))?;
+    assert_stale_heading(&project, &both)?;
+    project.write(&view("a"), &a)?;
+    publish_heading(&project, &both)?;
+    assert_eq!(fs::read_to_string(project.path(&view("a")))?, a);
+    assert_eq!(fs::read_to_string(project.path(&view("b")))?, b);
+    assert!(!fs::read_to_string(project.path(&view("notes")))?.contains("5k2m9qx7tb"));
+    let error = project.sync()?.stderr();
+    assert!(
+        error.contains("cannot be repaired")
+            && error.contains("a.md#A")
+            && error.contains("b.md#B"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -531,7 +683,6 @@ fn unrelated_plugin_activation_and_summary_failure_keep_approval() -> TestResult
 
 #[test]
 fn an_unrelated_summary_failure_is_local_even_in_a_rewritten_view() -> TestResult {
-    use ardent_core::yaml;
     for (spare, approved) in [("a", false), ("b", false), ("a", true), ("b", true)] {
         let project = Project::new()?;
         install_test_view(&project)?;
@@ -569,7 +720,15 @@ fn an_unrelated_summary_failure_is_local_even_in_a_rewritten_view() -> TestResul
         let saved = fs::read_to_string(&path)?;
         if approved {
             let mut review = heading_review(&project)?;
-            assert!(!review["notes"].to_string().contains("Spare"), "{review}");
+            let notes = review["notes"].to_string();
+            assert_eq!(notes.contains("Spare"), spare == "a", "{review}");
+            assert!(!notes.contains("Loop"), "{review}");
+            if spare == "a" {
+                assert!(
+                    notes.contains("assign ID") && notes.contains("move to position 1"),
+                    "{review}"
+                );
+            }
             let edited = saved.replace("Loop", "Updated");
             fs::write(&path, &edited)?;
             if spare == "a" {
@@ -885,7 +1044,7 @@ fn action_revision_detects_new_incoming_references_in_an_unrelated_view() -> Tes
 
 #[test]
 fn recover_an_older_reorder_that_treated_a_fixed_string_as_a_reference() -> TestResult {
-    use ardent_core::{structure, yaml};
+    use ardent_core::structure;
 
     let project = Project::new()?;
     let first = "list.md#list.1/item.1";

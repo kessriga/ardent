@@ -71,7 +71,7 @@ struct IdOwner {
 
 #[derive(Default, Serialize)]
 struct Repairs {
-    keepers: BTreeMap<String, IdOwner>,
+    keepers: BTreeMap<String, Vec<IdOwner>>,
     replacements: BTreeMap<PathBuf, BTreeSet<usize>>,
 }
 
@@ -81,6 +81,14 @@ struct Originals<'a> {
 }
 
 impl Originals<'_> {
+    fn owner(&self, (file, slot): &Slot) -> IdOwner {
+        IdOwner {
+            file: file.clone(),
+            slot: *slot,
+            anchor: self.anchor(file, *slot).clone(),
+        }
+    }
+
     fn anchor(&self, path: &Path, slot: usize) -> &Anchor {
         let view = self
             .before
@@ -96,22 +104,21 @@ fn id_repairs(
     candidates: &Candidates,
     protected: impl Fn(&Path) -> bool,
     (errors, warnings): (&mut Vec<String>, &mut Vec<String>),
-    mut heading: Option<&mut HeadingViews>,
+    heading: Option<&mut HeadingViews>,
 ) -> Repairs {
     // Entries that cannot be rewritten keep their IDs regardless of file order.
-    let mut owners = BTreeMap::new();
+    let relevant = |id: &str| {
+        heading
+            .as_ref()
+            .is_none_or(|scope| scope.affected_ids.contains(id))
+    };
+    let mut owners = BTreeMap::<String, Vec<Slot>>::new();
     let mut reserve = |path: &Path, slot: usize, id: &str| {
-        if let Some((first, _)) = owners.insert(id.to_owned(), (path.to_owned(), slot))
-            && heading.is_none()
-        {
-            let message = format!(
-                "duplicate entry {id} in {} and {} cannot be repaired while both entries are preserved",
-                root.join(first).display(),
-                root.join(path).display()
-            );
-            if !errors.contains(&message) {
-                errors.push(message);
-            }
+        if relevant(id) {
+            owners
+                .entry(id.to_owned())
+                .or_default()
+                .push((path.to_owned(), slot));
         }
     };
     for (path, file) in originals.files.iter().filter(|(path, _)| protected(path)) {
@@ -135,6 +142,23 @@ fn id_repairs(
     }
     // Decide ownership in schema order before narrowing a heading change to its files.
     let mut repairs = Repairs::default();
+    for (id, slots) in owners.iter().filter(|(_, slots)| slots.len() > 1) {
+        let keepers: Vec<_> = slots.iter().map(|slot| originals.owner(slot)).collect();
+        let conflicts = if heading.is_some() {
+            &mut *warnings
+        } else {
+            &mut *errors
+        };
+        for keeper in &keepers {
+            conflicts.push(format!(
+                "duplicate entry {id} cannot be repaired while preserved by {} entry {} ({})",
+                root.join(&keeper.file).display(),
+                keeper.slot + 1,
+                keeper.anchor.link.path
+            ));
+        }
+        repairs.keepers.insert(id.clone(), keepers);
+    }
     for (path, entries) in candidates {
         if protected(path) {
             continue;
@@ -143,45 +167,48 @@ fn id_repairs(
             let Some(id) = &candidate.entry.id else {
                 continue;
             };
-            if heading
-                .as_ref()
-                .is_some_and(|scope| !scope.affected_ids.contains(id))
-            {
+            if !relevant(id) {
                 continue;
             }
             match owners.entry(id.clone()) {
                 Entry::Vacant(owner) => {
-                    owner.insert((path.clone(), slot));
+                    owner.insert(vec![(path.clone(), slot)]);
                 }
                 Entry::Occupied(owner) => {
-                    if let Some(scope) = &mut heading {
-                        scope.include(originals.files, path);
-                    }
-                    let (file, index) = owner.get();
-                    let keeper = repairs
-                        .keepers
-                        .entry(id.clone())
-                        .or_insert_with(|| IdOwner {
-                            file: file.clone(),
-                            slot: *index,
-                            anchor: originals.anchor(file, *index).clone(),
-                        });
+                    let keepers = repairs.keepers.entry(id.clone()).or_insert_with(|| {
+                        owner
+                            .get()
+                            .iter()
+                            .map(|slot| originals.owner(slot))
+                            .collect()
+                    });
                     repairs
                         .replacements
                         .entry(path.clone())
                         .or_default()
                         .insert(slot);
-                    warnings.push(format!(
-                        "duplicate entry {id} stays with {} entry {} ({}). Assigned a new ID to {} entry {} ({})",
-                        root.join(&keeper.file).display(),
-                        keeper.slot + 1,
-                        keeper.anchor.link.path,
+                    let assignment = format!(
+                        "Assigned a new ID to {} entry {} ({})",
                         root.join(path).display(),
                         slot + 1,
                         originals.anchor(path, slot).link.path
-                    ));
+                    );
+                    warnings.push(match keepers.as_slice() {
+                        [keeper] => format!(
+                            "duplicate entry {id} stays with {} entry {} ({}). {assignment}",
+                            root.join(&keeper.file).display(),
+                            keeper.slot + 1,
+                            keeper.anchor.link.path
+                        ),
+                        _ => format!("duplicate entry {id}. {assignment}"),
+                    });
                 }
             }
+        }
+    }
+    if let Some(scope) = heading {
+        for path in repairs.replacements.keys() {
+            scope.include(originals.files, path);
         }
     }
     repairs
@@ -253,7 +280,10 @@ impl Plan {
                     next.entries.push(old.clone());
                     continue;
                 }
-                let (input, destination) = if candidate.selected() {
+                let (input, destination) = if heading
+                    .as_ref()
+                    .is_none_or(|scope| scope.participates(path, slot))
+                {
                     (&candidate.entry, &candidate.destination)
                 } else {
                     (old, path)
@@ -315,23 +345,16 @@ impl Plan {
     /// Overlay the planned writes in publication order, including both ends of a move.
     fn entries<'a>(
         &'a self,
-        files: &'a Files,
+        files: Option<&'a Files>,
         candidates: &'a Candidates,
     ) -> impl Iterator<Item = (&'a Path, usize, &'a ViewEntry)> {
-        // Preserved files still contribute their resolved references to the plugin snapshot.
         let mut layout = BTreeMap::new();
         for (path, entries) in candidates {
-            let entries: Vec<_> = entries
-                .iter()
-                .zip(&files[path].view.entries)
-                .map(|(candidate, old)| {
-                    if candidate.selected() {
-                        &candidate.entry
-                    } else {
-                        old
-                    }
-                })
-                .collect();
+            // Scoped edits leave entries outside the plan exactly as stored.
+            let entries: Vec<_> = match files {
+                Some(files) => files[path].view.entries.iter().collect(),
+                None => entries.iter().map(|candidate| &candidate.entry).collect(),
+            };
             layout.insert(path.as_path(), entries);
         }
         for (path, view) in self.writes() {

@@ -72,6 +72,25 @@ impl Effects {
     fn describe(&mut self, change: Change) -> io::Result<()> {
         let path = change.path.display();
         let new = change.entry;
+        let mut metadata = Vec::new();
+        if let Some(id) = change.assigned_id {
+            metadata.push(format!("assign ID {id}"));
+        }
+        if change.added_creation_time {
+            metadata.push("add creation time".to_owned());
+        }
+        if let Some(position) = change.position {
+            metadata.push(format!("move to position {}", position + 1));
+        }
+        let suffix = if metadata.is_empty() {
+            String::new()
+        } else {
+            format!(" · entry {} · {}", change.slot + 1, metadata.join(", "))
+        };
+        if change.edit.is_none() && change.reattach.is_none() && !suffix.is_empty() {
+            self.notes
+                .push(format!("{path} · {}{suffix}", new.anchor.link.path));
+        }
         if let Some(edit) = change.edit {
             let owner = &edit.owner;
             let detail = match edit.detail {
@@ -94,11 +113,12 @@ impl Effects {
                 Some(target) => format!("move to {} and {detail}", target.display()),
                 None => detail,
             };
-            self.notes.push(format!("{path} · {owner} · {detail}"));
+            self.notes
+                .push(format!("{path} · {owner} · {detail}{suffix}"));
         }
         if let Some(target) = change.reattach {
             self.notes.push(format!(
-                "{path} · reattach {} in {} with {}",
+                "{path} · reattach {} in {} with {}{suffix}",
                 new.anchor.link.path,
                 target.display(),
                 field_summary(&new.fields)?

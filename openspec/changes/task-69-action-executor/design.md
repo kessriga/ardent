@@ -74,30 +74,33 @@ again before the source exchange and during refresh, even if its contents can st
 
 Keep the original file and position of each entry when deciding ID ownership. Reserve IDs on preserved entries first.
 For a rename, check the IDs of changed entries and entries that supply the backlinks they read, including reads through
-another summary. Use the original positions from the summary trace. Assigning an ID can change the first backlink, so
-repeat the check when the set of contributing entries changes.
+another summary. Record each target the plugin looks up, even if it gets an empty list. Match these targets against both
+stored and resolved references. This finds links missing from the stored list and removes links that the fields no
+longer contain. Use each contributor's resolved references and destination in the next round. Repeat until the reads,
+contents and order agree.
 
 Reserve every existing ID when assigning new ones. Use the schema's file order to decide which entry keeps a duplicate
-ID. Bind the repair and the original file, position and anchor of that entry to approval. Show both entries with their
-original positions and anchors in review. Reuse generated IDs and creation times across reconciliation rounds and across
-review, preflight and execution of a hosted plan. A separate CLI process can replay an ID repair from the original view
-path, file revision and entry position. Use them to seed the ID generator and reserve each result against all existing
-IDs. This keeps the order of arrivals stable between preview and execution. Independent previews can still allocate
-fresh creation times.
+ID. When several preserved entries share an affected ID, report the remaining conflict and leave their IDs intact. Bind
+the repair and every owner's original file, position and anchor to approval. Guard those files through refresh. Reuse
+generated IDs and creation times across reconciliation rounds and across review, preflight and execution of a hosted
+plan. A separate CLI process can replay an ID repair from the original view path, file revision and entry position. Use
+them to seed the ID generator and reserve each result against all existing IDs. This keeps the order of arrivals stable
+between preview and execution. Independent previews can still allocate fresh creation times.
 
 Build the plugin snapshot from the proposed contents of each view after all moves and ID assignments. A move can change
-which backlink appears first. A preserved view still supplies its resolved references. For entries outside the edited
-paths, compare the plugin's result on the same input in the original and proposed projects. Include indirect changes in
-review. Preserve the resolved destination until that comparison finishes. Use the original entry and location for
-entries outside the edit. Recheck indirect changes against their original input in every round. A temporary change in
-backlink order can disappear after another move. Restore the original entry if the two projects once again give the same
-result. Leave stale fields for standalone sync.
+which backlink appears first. For entries outside the edited paths, compare the plugin's result on the same input in the
+original and proposed projects. Include indirect changes in review. Preserve the resolved destination until that
+comparison finishes. Use the original entry and location for entries outside the edit. Recheck indirect changes against
+their original input in every round. A temporary change in backlink order can disappear after another move. Restore the
+original entry if the two projects once again give the same result. Leave stale fields for standalone sync.
 
 The reconciliation engine decides which entries change, which summaries they read and which files publication will
-replace. Keep the original file and position of each entry through ID assignment and moves. Use this identity to compare
-summary failures with the original project. Report new failures and any failure on a changed entry or a summary it
-reads, directly or through another summary. Standalone sync still reports an existing error on an unrelated entry in the
-same file.
+replace. Key each affected entry by original file and position. Track why it participates, its destination and its
+position in the final view. Use that position to read the exact entry publication will save. Report ID assignments,
+creation times and changes of position even on entries whose fields stay the same. A change to metadata alone leaves an
+unrelated summary outside the set the rename must validate. Use the original identity to compare summary failures with
+the original project. Report new failures and any failure on a changed entry or a summary it reads, directly or through
+another summary. Standalone sync still reports an existing error on an unrelated entry in the same file.
 
 Use the engine's result for owner checks, review, approval and publication. Calculate approval after validation and
 moves settle. Include the logical changes, contributing plugin revisions, original file revisions, absent destinations

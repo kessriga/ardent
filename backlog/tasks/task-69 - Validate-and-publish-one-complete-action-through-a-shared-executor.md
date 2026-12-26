@@ -5,7 +5,7 @@ status: In Progress
 assignee:
   - '@codex'
 created_date: '2026-12-18 01:15'
-updated_date: '2026-12-26 09:37'
+updated_date: '2026-12-26 10:21'
 labels: []
 dependencies:
   - TASK-68
@@ -120,6 +120,11 @@ still decides scope or approval independently.
 Include the entries supplying observed backlinks in duplicate ID repair and check the resulting order again. Bind the
 original winning entry position and anchor to approval. Show both entries in the warning. Test direct and reviewed
 renames, fresh sync, owner changes within a file and unrelated duplicates.
+
+Represent each affected entry once using its original location, resolved destination, final contents and reason. Use
+those records to reconcile observed backlinks, describe metadata writes and bind all preserved ID owners to approval.
+Cover stale references, misplaced entries, missing metadata and competing preserved owners across preview, publication
+and fresh sync.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -269,4 +274,16 @@ All 81 extra CLI cases passed, including fresh sync after direct and approved re
 summary reads, a change of ID ownership within one file and unrelated edits. Interrupted moves of 32 and 64 entries
 recovered without duplicates. All 21 OpenSpec checks passed. The maintainer's full gate and OpenSpec archive remain
 open.
+
+Reconciliation tracks the original position, destination, final position and reason for each affected entry. It checks
+stored and resolved references for every backlink target a plugin reads, including empty results. Review uses the
+planned entries to show assigned IDs, creation times and changes of position. It reports every preserved owner of an
+affected duplicate ID and binds each identity to approval. Protected owners stay intact and sync reports conflicts that
+remain.
+
+The final just check-fast run passed in 587.84 seconds, including 42 hosted heading tests, 168 sync tests and four
+compile-fail checks. All 96 temporary CLI cases passed, including missing and orphaned references, misplaced entries,
+competing preserved owners and both sides of the view size limits. After interrupted moves of 32 and 64 entries, two
+syncs left one copy of each entry. A debug preview of 320 moves took 0.37 seconds and peaked at 125 MiB. All 21 OpenSpec
+checks passed. The full gate and archive remain open.
 <!-- SECTION:NOTES:END -->

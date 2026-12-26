@@ -1083,7 +1083,7 @@ impl ViewPlugin {
         self.host = host;
     }
 
-    /// Take the nonempty backlink lists supplied to the last call on this instance.
+    /// Take the targets queried by the last call, including lookups that returned no backlinks.
     pub fn take_backlink_reads(&mut self) -> BTreeSet<String> {
         match &mut self.runtime {
             Loaded::Active(runtime) => runtime.take_backlink_reads(),

@@ -38,6 +38,20 @@ edits. Sync SHALL never publish a rejected rename.
 - **AND** the rename leaves an unrelated stale field unchanged
 - **AND** a fresh sync without cached structures leaves the moved entry and both updated entries unchanged
 
+#### Scenario: Stored references omit a contributing entry
+
+- **GIVEN** a changed entry reads a backlink list and a contributing entry has missing or orphaned references
+- **WHEN** a caller saves a heading rename directly or with approval
+- **THEN** the rename rebuilds the contributing references from the fields even when the initial lookup was empty
+- **AND** a fresh sync leaves the references, order and stored summary unchanged
+
+#### Scenario: A backlink comes from the wrong view
+
+- **GIVEN** a changed entry reads a summary from a backlink stored in the wrong file
+- **WHEN** the rename moves that contributor to its own view and assigns IDs
+- **THEN** preview and publication use the final order in the destination
+- **AND** a fresh sync preserves both views and the stored summary
+
 #### Scenario: A second move restores the original backlink order
 
 - **GIVEN** a plugin stores the first backlink's summary in two other entries and one has a stale summary

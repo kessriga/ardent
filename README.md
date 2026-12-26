@@ -1252,8 +1252,16 @@ Ardent fills in missing entry IDs and creation times and checks that it can save
 checks duplicate IDs on entries it changes and on entries that supply the backlink summaries it reads. Unrelated
 duplicates wait for the next sync, even if they share a file with an affected entry.
 
-The preview shows which entry keeps a duplicate ID and which gets a new one. It gives each entry's file, position
-(counting from 1) and anchor before the rename. Preview again if the entry keeping the ID moves or its anchor changes.
+If a plugin reads backlinks, Ardent checks the links in the entries' fields even when their saved references are missing
+or out of date. It moves contributing entries to the correct views before deciding which summary comes first.
+
+The preview identifies each entry that gets an ID, gains a creation time or changes position. It shows the file, anchor
+and original position (counting from 1), including entries that shift when a neighbor gets an ID. Saving a view rewrites
+its YAML and can remove comments.
+
+For a duplicate ID, review lists every entry that keeps the ID and each replacement. If several entries must stay as
+they are, Ardent warns that the conflict remains. Fix those entries before syncing again. Preview again if an owner
+appears, disappears, moves or changes its anchor.
 
 Preview again if a plugin changes which entries get IDs or creation times, or changes the order of backlinks. Repeating
 a preview with unchanged inputs gives the same entries the same IDs. The clock can advance between previews. Later steps
