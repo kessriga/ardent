@@ -43,14 +43,21 @@ check-fast: fmt-check test-computed
         sync::views::creation_store:: sync::views::files::tests:: sync::views::rename::tests:: sync::views::tags::tests:: \
         sync::views::edit::tests::provider_defaults sync::views::edit::tests::a_pending_move first_stored_edit_is_rejected \
         first_stored_edit_retry_refuses first_stored_edit_retries_only first_stored_edit_validates_then_creates \
-        editing_rechecks_the_selected_row_ adding_a_requirement_preserves_a_date saving_an_empty_required_string \
+        editing_rechecks_the_selected_row_and_ editing_rechecks_the_selected_row_before_changing_ \
+        editing_rechecks_the_selected_row_before_renaming_a_rule_input editing_rechecks_the_selected_row_before_saving_a_tag_assignment \
+        editing_rechecks_the_selected_row_provider_ editing_rechecks_the_selected_row_when_a_required_value \
+        editing_rechecks_the_selected_row_protects_a_child editing_rechecks_the_selected_row_preserves_a_formula \
+        adding_a_requirement_preserves_a_date saving_an_empty_required_string \
         required_reference_list_repair_checks_the_whole_draft project_tags::tests:: \
         sync::startup::tests:: source_insertion::replacement::tests:: source_insertion::windows_metadata::tests:: \
         tag_lifecycle:: agent::tags:: agent::conversation_tests:: agent::codex::tests:: agent::codex::transport:: \
         agent::plan::tests::discovery_checks_whole_argument_maps agent::plan::tests::rule_rejection_stops_a_projected_step agent::plan::tests::chained_properties_can_repair \
         agent::plan::tests::review_rejects_ agent::plan::tests::approved_plan_rejects_ \
         agent::plan::tests::source_free_children_list_their_grants agent::plan::tests::a_union_preview agent::plan::tests::previews_the_properties_of agent::plan::tests::review_and_apply_a_complete \
-        agent::plan::tests::heading:: initialization::complex_rust_initializers initialization::named_creation_preview initialization::a_named_field initialization::dependent_creation_previews initialization::impossible_domain \
+        agent::plan::tests::heading:: initialization::complex_rust_initializers initialization::a_named_field \
+        initialization::named_creation_preview_and_ initialization::named_creation_preview_checks_live_owners \
+        initialization::named_creation_preview_rechecks_only_references initialization::named_creation_preview_rechecks_the_clock \
+        initialization::named_creation_preview_discards_the_reorder initialization::dependent_creation_previews initialization::impossible_domain \
         initialization::a_generated_attribute initialization::rust_field_creation initialization::required_reference_targets \
         initialization::listing_actions_and_child_types initialization::plan_advances_its_own_cross_file_positions \
         sync::views::identity::tests:: agent::plan::tests::an_agent_can_chain_its_own_identical_moves \
